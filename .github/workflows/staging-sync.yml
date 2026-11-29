@@ -27,7 +27,10 @@ concurrency:
 jobs:
   sync:
     name: Sync main into staging
-    if: vars.STAGING_SYNC_CLIENT_ID != ''
+    # 只在 main 上跑：workflow_dispatch 可以指定其他分支，那個分支上的 workflow 檔就能拿到私鑰。
+    # 私鑰另外放在只允許 main 的 environment（staging-sync，由 scripts/setup-staging-sync.sh 建立），兩道一起擋。
+    if: github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
+    environment: staging-sync
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,6 +41,7 @@ jobs:
           private-key: ${{ secrets.STAGING_SYNC_PRIVATE_KEY }}
       - uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
       - name: Merge main into staging and open the PR

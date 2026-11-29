@@ -35,11 +35,13 @@ wizard 會帶你建立 GitHub App、存私鑰、安裝到 repo、（選用）設
 | 名稱 | 種類 | 用途 |
 | --- | --- | --- |
 | `STAGING_SYNC_CLIENT_ID` | variable | App 的 Client ID；沒設時 workflow 整個略過，不會每晚失敗 |
-| `STAGING_SYNC_PRIVATE_KEY` | secret | App 的私鑰 |
+| `STAGING_SYNC_PRIVATE_KEY` | secret（放在 environment `staging-sync`，只允許 `main` 分支） | App 的私鑰 |
 | `STAGING_SYNC_AUTO_MERGE` | variable | `true` 才開啟自動合併 |
 | `STAGING_SYNC_NOTIFY` | variable（選用） | 衝突 issue @ 的人，預設 `Ray05202006` |
 
 App 需要的權限：Contents、Issues、Pull requests、Workflows（皆 Read and write）。**Workflows 不能漏**：main 的合併常帶著 `.github/workflows/` 的變更，沒有這項，推送會被 GitHub 拒絕。
+
+私鑰能推送並改 workflow 檔，所以有兩道防線：job 以 `github.ref == 'refs/heads/main'` 限制（`workflow_dispatch` 可指定其他分支，那個分支上的 workflow 檔就能拿到 secrets），且私鑰放在只允許 `main` 的 environment，不是 repo 層級 secret。這個 environment 沒設 required reviewers，夜間排程才不用人按。
 
 不用 `GITHUB_TOKEN` 的原因：它推送或開的 PR 不會觸發其他 workflow，同步 PR 就不會跑 CI。
 

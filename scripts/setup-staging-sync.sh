@@ -258,7 +258,20 @@ if [[ ! -f "$PEM_PATH" ]] || ! grep -q "BEGIN RSA PRIVATE KEY\|BEGIN PRIVATE KEY
   warn "這不是私鑰檔：$PEM_PATH"
   exit 1
 fi
-set_secret STAGING_SYNC_PRIVATE_KEY "$(<"$PEM_PATH")"
+# 私鑰放在只允許 main 分支的 environment，而不是 repo 層級 secret：別的分支上的 workflow 檔拿不到它。
+gh api -X PUT "repos/$REPO/environments/staging-sync" \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true' >/dev/null
+if ! gh api "repos/$REPO/environments/staging-sync/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main; then
+  gh api -X POST "repos/$REPO/environments/staging-sync/deployment-branch-policies" -f name=main -f type=branch >/dev/null
+fi
+say "✓ environment staging-sync 已建立，只允許 main 分支部署"
+if printf '%s' "$(<"$PEM_PATH")" | gh secret set STAGING_SYNC_PRIVATE_KEY --env staging-sync >/dev/null; then
+  say "✓ 已把私鑰存成 environment secret STAGING_SYNC_PRIVATE_KEY"
+else
+  SKIPPED+=("environment secret STAGING_SYNC_PRIVATE_KEY（手動：gh secret set STAGING_SYNC_PRIVATE_KEY --env staging-sync）")
+  warn "存私鑰失敗，先不要刪掉 .pem"
+fi
 if confirm "私鑰已存進 GitHub secret，現在刪掉本機的 .pem 檔嗎？（建議）"; then
   rm -f -- "$PEM_PATH" && say "已刪除 $PEM_PATH"
 fi
