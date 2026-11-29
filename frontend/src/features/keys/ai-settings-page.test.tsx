@@ -261,7 +261,6 @@ describe('ClassroomAiSettingsPage', () => {
     expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
     expect(await screen.findByText(/可離開此頁/)).toBeInTheDocument()
     expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
-    // 「已儲存」與重新載入在同一個事件發出，但請求要等 effect 才送出；等實際請求而非假設已送出
     await waitFor(() => expect(reloads).toBeGreaterThan(before))
   }, 15_000)
 
