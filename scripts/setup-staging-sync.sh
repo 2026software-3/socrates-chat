@@ -268,6 +268,12 @@ fi
 say "✓ environment staging-sync 已建立，只允許 main 分支部署"
 if printf '%s' "$(<"$PEM_PATH")" | gh secret set STAGING_SYNC_PRIVATE_KEY --env staging-sync >/dev/null; then
   say "✓ 已把私鑰存成 environment secret STAGING_SYNC_PRIVATE_KEY"
+  # 早期版本（或手動）可能留下 repo 層級的同名 secret；它任何分支的 workflow 都讀得到，要刪掉。
+  if gh secret list --json name --jq '.[].name' 2>/dev/null | grep -qx STAGING_SYNC_PRIVATE_KEY; then
+    gh secret delete STAGING_SYNC_PRIVATE_KEY >/dev/null
+    say "✓ 已刪除舊的 repo 層級 secret STAGING_SYNC_PRIVATE_KEY"
+  fi
+  warn "若 App 頁面的 Private keys 還有舊的（或你重複產生過），請在那裡 Delete 掉不用的，只留剛存的這把。"
 else
   SKIPPED+=("environment secret STAGING_SYNC_PRIVATE_KEY（手動：gh secret set STAGING_SYNC_PRIVATE_KEY --env staging-sync）")
   warn "存私鑰失敗，先不要刪掉 .pem"
