@@ -194,13 +194,14 @@ jobs:
           retention-days: 14
 
   scripts:
-    name: Scripts (project-status tests)
+    name: Scripts (project-status, staging-sync tests)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: .github/scripts/project-status.test.sh
+      - run: .github/scripts/staging-sync.test.sh
 
   # 永遠執行的匯總檢查（Protect main ruleset 的單一 required status check）。
   # 未觸發的區塊為 skipped 視為通過；任一已觸發 job 失敗或取消皆擋下 PR。

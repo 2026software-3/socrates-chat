@@ -582,6 +582,7 @@ export const routesWithoutFigma = [
   ['/admin/complaints', 'features/complaints/admin-complaints-page.tsx', '管理者客訴列表'],
   ['/admin/services', 'features/admin/services-page.tsx', '服務健康度（S-09.3）'],
   ['/admin/diagnostics', 'features/admin/diagnostics-page.tsx', '診斷'],
+  ['/admin/metrics', 'features/admin/metrics-page.tsx', '系統指標（#581）'],
   ['/admin/announcements', 'features/announcements/admin-announcements-page.tsx', '公告與維護模式（S-15）'],
   ['/admin/system-ai', 'features/keys/system-ai-page.tsx', '系統 AI 設定'],
   ['/admin/teachers/keys', 'features/keys/admin-keys-page.tsx', '教師金鑰'],
