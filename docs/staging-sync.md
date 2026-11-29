@@ -1,0 +1,50 @@
+# Staging 每晚同步
+
+把 `main` 自動合進 `deploy/msi-cubi-staging` 的流程。部署本身不變：合併進 staging 分支就會觸發 `staging-deploy.yml`，並在 `staging-deploy` environment 等人核准。這裡自動化的只有「開同步 PR」這一步。正式環境（`deploy/msi-cubi-intel`）不在範圍內，仍由人從 staging 開 PR 合併。
+
+## 運作
+
+| 項目 | 內容 |
+| --- | --- |
+| Workflow | `.github/workflows/staging-sync.yml`（放在 main，因為排程只跑預設分支） |
+| 腳本 | `.github/scripts/staging-sync.sh`，測試 `.github/scripts/staging-sync.test.sh`（CI 的 `scripts` job 會跑） |
+| 排程 | 每晚 02:00（Asia/Taipei），也可手動 `gh workflow run staging-sync.yml -f dry_run=false` |
+| 同步分支 | `auto/main-into-staging`，每次從 staging 現況重建（機器人專用，用 `--force-with-lease` 更新；內容沒變就不重推） |
+| PR | 從 `auto/main-into-staging` 到 `deploy/msi-cubi-staging`，標題 `chore(merge): 合併 origin/main（到 #N）到 deploy/msi-cubi-staging`，內文列出帶進來的提交與 migration |
+
+合併這個 PR 必須用 **merge commit**，不能 squash，否則 main 的提交不會成為 staging 的祖先，隔天會重複同步同一批。
+
+## 衝突
+
+腳本合不起來時，不推任何東西，改開（或在既有的那張追加留言）一個帶 `deploy-conflict` 標籤的 issue，列出衝突檔案並 @ 維護者。staging 有自己的功能堆疊（例如 F-32），所以衝突是預期內的事，不會讓 workflow 失敗。解法：從 staging 開分支、合入 `origin/main`、解衝突，再以 `chore(merge)` PR 合進 staging。下次同步發現 main 已在 staging 內，會自動關掉那張 issue。
+
+## 自動合併（選用）
+
+`STAGING_SYNC_AUTO_MERGE=true` 時，腳本對同步 PR 開啟 auto-merge（merge commit）。前提是 repo 開了 Allow auto-merge，且 staging 的 ruleset 有 required check `CI Gate`；沒有 required check 時 GitHub 會拒絕，腳本只發 `::warning::`，PR 留給人合併。
+
+啟用後一般成員不能直接 push 到 `deploy/msi-cubi-staging`（要走 PR），org admin 可 bypass。合併後的部署仍要在 `staging-deploy` environment 核准。
+
+## 一次性設定
+
+```bash
+scripts/setup-staging-sync.sh
+```
+
+wizard 會帶你建立 GitHub App、存私鑰、安裝到 repo、（選用）設定 auto-merge 前置條件，最後 dry run 驗證。需要 org owner 權限。
+
+| 名稱 | 種類 | 用途 |
+| --- | --- | --- |
+| `STAGING_SYNC_CLIENT_ID` | variable | App 的 Client ID；沒設時 workflow 整個略過，不會每晚失敗 |
+| `STAGING_SYNC_PRIVATE_KEY` | secret | App 的私鑰 |
+| `STAGING_SYNC_AUTO_MERGE` | variable | `true` 才開啟自動合併 |
+| `STAGING_SYNC_NOTIFY` | variable（選用） | 衝突 issue @ 的人，預設 `Ray05202006` |
+
+App 需要的權限：Contents、Issues、Pull requests、Workflows（皆 Read and write）。**Workflows 不能漏**：main 的合併常帶著 `.github/workflows/` 的變更，沒有這項，推送會被 GitHub 拒絕。
+
+不用 `GITHUB_TOKEN` 的原因：它推送或開的 PR 不會觸發其他 workflow，同步 PR 就不會跑 CI。
+
+## 不做的事
+
+- 不碰 `deploy/msi-cubi-intel`；staging→正式的 PR 之後另做，永遠人工合併。
+- 不自動解衝突。
+- migration 只往前：同步 PR 內文會標出新增的 migration，因為上了 staging 就要顧到之後上正式環境。
