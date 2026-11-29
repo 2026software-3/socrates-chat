@@ -261,7 +261,7 @@ describe('ClassroomAiSettingsPage', () => {
     expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
     expect(await screen.findByText(/可離開此頁/)).toBeInTheDocument()
     expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
-    expect(reloads).toBeGreaterThan(before)
+    await waitFor(() => expect(reloads).toBeGreaterThan(before))
   }, 15_000)
 
   it('translates verification failures and points at the failing model', async () => {
