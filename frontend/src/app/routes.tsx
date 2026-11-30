@@ -94,8 +94,10 @@ function RequireAccess({ access, children }: { access: Access; children: ReactNo
 /** 首頁：純管理者進維運首頁，教師進教室列表，學生直接進選題。 */
 function Home() {
   const auth = useAuth()
+  const { hash, search } = useLocation()
   if (auth.status === 'authed' && isOpsAdmin(auth.me.roles)) return <Navigate to="/admin" replace />
   if (auth.status === 'authed' && !participates(auth.me.roles)) return <Navigate to="/teacher/classrooms" replace />
+  if (hash === '#practice') return <Navigate to={`/practice${search}`} replace />
   return <AvailablePage />
 }
 

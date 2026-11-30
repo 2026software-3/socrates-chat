@@ -1,12 +1,12 @@
-import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Button as VeduteButton } from '@/components/vedute/button'
 import { errorText, useI18n, useT } from '@/i18n'
-import { api } from '@/lib/api'
-import type { Available, Conversation } from '@/lib/types'
+import type { Available } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+import { useTopicStart } from './use-topic-start'
 
 /**
  * 學生的題目詳情頁：開始討論前先看題目與引導問題（S-04.8）。
@@ -19,31 +19,23 @@ export function TopicDetailPage() {
   const navigate = useNavigate()
   const { topicId = '' } = useParams()
   const [search] = useSearchParams()
-  const activityId = search.get('activity')
+  const fromPractice = useMatch('/practice/:topicId') !== null
+  const activityId = fromPractice ? null : search.get('activity')
+  const query = search.get('q')
   const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
-  const [starting, setStarting] = useState(false)
-  const [startError, setStartError] = useState<unknown>()
-
-  async function start() {
-    if (starting) return
-    setStarting(true)
-    setStartError(undefined)
-    try {
-      const created = await api.post<Conversation>(
-        '/api/conversations',
-        activityId ? { activity_id: activityId, topic_id: topicId } : { topic_id: topicId },
-      )
-      navigate(`/conversations/${created.id}`)
-    } catch (e) {
-      setStartError(e)
-      setStarting(false)
-    }
-  }
+  const { startingId, error: startError, start } = useTopicStart()
+  const starting = startingId !== undefined
 
   if (!data) return loading ? <LoadingBlock /> : <ErrorBlock error={error} onRetry={reload} />
 
   const topic = data.topics.find((x) => x.id === topicId)
-  const back = (
+  const back = fromPractice ? (
+    <VeduteButton asChild variant="quiet" className="self-start">
+      <Link to={query ? `/practice?${new URLSearchParams({ q: query })}` : '/practice'}>
+        {t('student.practice.back')}
+      </Link>
+    </VeduteButton>
+  ) : (
     <Link to="/" className="text-muted-foreground text-sm underline">
       {t('student.detail.back')}
     </Link>
@@ -109,8 +101,12 @@ export function TopicDetailPage() {
           >
             {t(existing.ended ? 'chat.list.viewSummary' : 'student.available.continue')}
           </Button>
+        ) : fromPractice ? (
+          <VeduteButton onClick={() => void start(topicId)} disabled={starting}>
+            {t(starting ? 'student.available.starting' : 'student.available.startPractice')}
+          </VeduteButton>
         ) : (
-          <Button onClick={() => void start()} disabled={starting}>
+          <Button onClick={() => void start(topicId, activityId)} disabled={starting}>
             {starting ? t('student.available.starting') : t('student.available.start')}
           </Button>
         )}

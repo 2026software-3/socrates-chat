@@ -48,7 +48,7 @@ export type ShellArea = {
 export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
   student: [
     { id: 'classrooms', numeral: 'I', to: '/', labelKey: 'shell.area.student.classrooms', building: 'basilica' },
-    { id: 'practice', numeral: 'II', to: '/#practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
+    { id: 'practice', numeral: 'II', to: '/practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
     { id: 'conversations', numeral: 'III', to: '/conversations', labelKey: 'shell.area.student.conversations', building: 'rostra' },
     {
       id: 'tasks',
@@ -209,6 +209,7 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
 
   if (role === 'student') {
     if (pathname === '/') return hash === '#practice' ? byId('practice') : byId('classrooms')
+    if (matchesPrefix(pathname, '/practice')) return byId('practice')
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')
     if (matchesPrefix(pathname, '/tasks')) return byId('tasks')

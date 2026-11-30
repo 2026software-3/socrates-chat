@@ -2,6 +2,8 @@ import { defineMessages } from '@/i18n/define'
 
 export const studentMessages = defineMessages({
   'zh-TW': {
+    'student.practice.privacy': '個人練習的對話內容不會顯示給教師。',
+    'student.practice.back': '返回個人練習',
     'student.available.noMatch': '沒有符合的題目。',
     'student.available.bank': '題庫',
     'student.available.startPractice': '開始練習',
@@ -35,6 +37,8 @@ export const studentMessages = defineMessages({
     'student.available.topicDone': '已完成',
   },
   en: {
+    'student.practice.privacy': 'Teachers cannot view your personal practice conversations.',
+    'student.practice.back': 'Back to personal practice',
     'student.available.noMatch': 'No matching topics.',
     'student.available.bank': 'Topic bank',
     'student.available.startPractice': 'Start practice',
@@ -68,6 +72,8 @@ export const studentMessages = defineMessages({
     'student.available.topicDone': 'Done',
   },
   es: {
+    'student.practice.privacy': 'El profesorado no puede ver tus conversaciones de práctica personal.',
+    'student.practice.back': 'Volver a la práctica personal',
     'student.available.noMatch': 'Ningún tema coincide.',
     'student.available.bank': 'Banco de temas',
     'student.available.startPractice': 'Empezar práctica',
