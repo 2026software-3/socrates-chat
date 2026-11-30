@@ -35,6 +35,7 @@ test('student can cancel, finish, review and reopen a completed discussion', asy
   const summary = page.getByRole('region', { name: '查看摘要' })
   await expect(summary).toBeFocused()
   await expect(summary.getByText('合成立場：減少傷害')).toBeInViewport()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
   await summary.getByRole('button', { name: '總結論證樹' }).click()
   const tree = page.getByRole('dialog', { name: '總結論證樹' })
   await expect(tree.getByText('責任也會影響判斷')).toBeVisible()

@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect } from 'react'
 import type { ShellArea } from './areas'
 
+export type ConversationWorkspaceMode = 'active' | 'read-only'
+
 export type ShellHeaderContextValue = {
   mode: 'work' | 'focus'
   area?: ShellArea
@@ -9,21 +11,21 @@ export type ShellHeaderContextValue = {
   setFocusTitle: (title: string | null) => void
   setFocusDetail: (detail: string | null) => void
   focusActions?: HTMLDivElement | null
-  setConversationWorkspace?: (active: boolean) => void
+  setConversationWorkspace?: (mode: ConversationWorkspaceMode | null) => void
 }
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
 
-/** Gives the active student conversation its wide shell and desktop action slot. */
-export function useConversationWorkspace(active: boolean) {
+/** Gives student conversations a wide shell, with desktop actions during active discussion. */
+export function useConversationWorkspace(mode: ConversationWorkspaceMode) {
   const context = useContext(ShellHeaderContext)
   const setWorkspace = context?.setConversationWorkspace
   useEffect(() => {
-    if (!active || !setWorkspace) return
-    setWorkspace(true)
-    return () => setWorkspace(false)
-  }, [active, setWorkspace])
-  return active ? context?.focusActions : null
+    if (!setWorkspace) return
+    setWorkspace(mode)
+    return () => setWorkspace(null)
+  }, [mode, setWorkspace])
+  return mode === 'active' ? context?.focusActions : null
 }
 
 /**

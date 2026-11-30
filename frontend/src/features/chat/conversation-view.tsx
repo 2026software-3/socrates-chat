@@ -124,8 +124,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   const ended = status === 'ended'
   const desktop = useMediaQuery('(min-width: 1024px)', false)
-  const focusActions = useConversationWorkspace(true)
-  const activeFocusActions = ended ? null : focusActions
+  const activeFocusActions = useConversationWorkspace(ended ? 'read-only' : 'active')
   const viewport = useRef<HTMLDivElement>(null)
   const endedTitle = useRef<HTMLHeadingElement>(null)
   const endedSummary = useRef<HTMLElement>(null)
@@ -183,7 +182,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     <AssistantRuntimeProvider runtime={runtime}>
       {desktop && activeFocusActions ? createPortal(<>{endControl}<VeduteButton variant="quiet" disabled><Search aria-hidden />{t('chat.design.search')}
       </VeduteButton></>, activeFocusActions) : null}
-      <div className={ended ? 'dialogue-ended-scroll dialogue-scroll min-h-0 flex-1 overflow-y-auto' : 'contents'}>
+      <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
         <header className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
@@ -247,7 +246,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         />
       </div>
         {ended ? (
-          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 md:px-8">
+          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
             <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
