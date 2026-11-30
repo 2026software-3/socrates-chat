@@ -1,15 +1,18 @@
 import { Lock } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Available } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { useTopicStart } from './use-topic-start'
 import { studentActivityStatus } from './activity-availability'
+
+const MAX_TIMEOUT_MS = 2_147_483_647
 
 /**
  * 學生的題目詳情頁：開始討論前先看題目與引導問題（S-04.8）。
@@ -23,18 +26,41 @@ export function TopicDetailPage() {
   const { topicId = '' } = useParams()
   const [search] = useSearchParams()
   const fromPractice = useMatch('/practice/:topicId') !== null
+  const fromClassroom = !fromPractice && search.get('from') === 'classroom'
   const activityId = fromPractice ? null : search.get('activity')
   const query = search.get('q')
   const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
-  const { startingId, error: startError, start } = useTopicStart()
+  const [now, setNow] = useState(Date.now)
+  const { startingId, error: startError, start } = useTopicStart(fromClassroom ? () => setNow(Date.now()) : undefined)
   const starting = startingId !== undefined
-  const [now] = useState(Date.now)
+  const activity = activityId ? data?.activities.find((item) => item.id === activityId) : undefined
+  // 與活動目錄相同，只使用這個活動底下這一題的既有對話。
+  const progress = activity?.topics.find((p) => p.topic_id === topicId)
+  const activityStatus = activity ? studentActivityStatus(activity, now) : undefined
+  const transitionAt = fromClassroom && progress
+    ? activityStatus === 'upcoming' ? activity?.opens_at : activityStatus === 'open' ? activity?.closes_at : null
+    : null
+
+  useEffect(() => {
+    if (!transitionAt) return
+    const boundary = Date.parse(transitionAt)
+    if (!Number.isFinite(boundary)) return
+    const refreshClock = () => setNow(Date.now())
+    // 以實際排程時的時間計算，涵蓋 Catalog 已載入但頁面時間尚未更新的情況。
+    const remaining = boundary - Math.max(now, Date.now())
+    const timer = window.setTimeout(refreshClock, Math.min(Math.max(0, remaining), MAX_TIMEOUT_MS))
+    window.addEventListener('focus', refreshClock)
+    document.addEventListener('visibilitychange', refreshClock)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refreshClock)
+      document.removeEventListener('visibilitychange', refreshClock)
+    }
+  }, [transitionAt, now])
 
   if (!data) return loading ? <LoadingBlock /> : <ErrorBlock error={error} onRetry={reload} />
 
   const topic = data.topics.find((x) => x.id === topicId)
-  const activity = activityId ? data.activities.find((item) => item.id === activityId) : undefined
-  const fromClassroom = !fromPractice && search.get('from') === 'classroom'
   const classroomReturn = fromClassroom && activity?.classroom_id
   const back = fromPractice ? (
     <VeduteButton asChild variant="quiet" className="self-start">
@@ -62,8 +88,6 @@ export function TopicDetailPage() {
     )
   }
   const questions = topic.guiding_questions ?? []
-  // 從活動進來時，這位學生在此活動此題是否已有對話（與活動頁的 TopicAction 判斷一致）
-  const progress = activity?.topics.find((p) => p.topic_id === topicId)
   const existing =
     progress?.conversation_id
       ? {
@@ -71,7 +95,6 @@ export function TopicDetailPage() {
           ended: progress.conversation_status === 'ended',
         }
       : undefined
-  const activityStatus = activity ? studentActivityStatus(activity, now) : undefined
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -100,6 +123,13 @@ export function TopicDetailPage() {
           <AlertTitle>{errorText(t, startError)}</AlertTitle>
         </Alert>
       ) : null}
+      {fromClassroom && progress && !existing ? (
+        <VeduteAlert className={activityStatus === 'ended' ? 'border-ink-faint bg-paper p-3' : 'sr-only'}>
+          {activityStatus === 'ended' && (
+            <span className="flex items-center gap-2"><Lock aria-hidden className="size-4 shrink-0" />{t('student.activities.deadlinePassed')}</span>
+          )}
+        </VeduteAlert>
+      ) : null}
       <div>
         {fromClassroom && (!progress || activityStatus === 'upcoming' || activityStatus === 'hidden') ? (
           <VeduteButton variant="quiet" disabled>
@@ -125,7 +155,13 @@ export function TopicDetailPage() {
           </VeduteButton>
         ) : (
           <Button onClick={() => {
-            if (fromClassroom && (!activity || studentActivityStatus(activity, Date.now()) !== 'open')) return
+            if (fromClassroom) {
+              const currentTime = Date.now()
+              if (!activity || studentActivityStatus(activity, currentTime) !== 'open') {
+                setNow(currentTime)
+                return
+              }
+            }
             void start(topicId, activityId)
           }} disabled={starting}>
             {starting ? t('student.available.starting') : t('student.available.start')}

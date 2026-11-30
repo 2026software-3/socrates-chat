@@ -1,13 +1,14 @@
-import { screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { TopicDetailPage } from '@/features/student/topic-detail-page'
 import { AvailablePage } from '@/features/student/available-page'
 import { makeConversation } from '@/features/chat/test-data'
-import type { Available, Topic } from '@/lib/types'
+import { api } from '@/lib/api'
+import type { Available, StudentActivity, Topic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -175,5 +176,124 @@ describe('student topic detail page', () => {
     expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Trolley problem/ }))
     expect(await screen.findByText('chat page')).toBeInTheDocument()
+  })
+})
+
+describe('S02 activity deadline on the topic detail page', () => {
+  const initiallyOpen = new Date('2026-11-02T01:00:00Z')
+  const deadline = new Date('2026-11-02T01:01:00Z')
+  const timeToDeadline = deadline.getTime() - initiallyOpen.getTime()
+
+  function openTopic(status?: 'active' | 'ended') {
+    const activity: StudentActivity = {
+      id: 'act-1', title: '合成活動', title_pending: false, description: '', description_pending: false,
+      topic_ids: ['top-1'], opens_at: null, closes_at: deadline.toISOString(),
+      classroom_id: 'room-a', classroom_name: '合成 A 班', status: 'published', is_archived: false,
+      created_at: '2026-01-01T00:00:00Z', completed: false,
+      topics: [{
+        topic_id: 'top-1', title: 'Trolley problem', title_pending: false,
+        conversation_id: status ? 'c1' : null, conversation_status: status ?? null, summary_ready: status === 'ended',
+      }],
+    }
+    mockCatalog([topic()], [activity])
+    vi.setSystemTime(initiallyOpen)
+    return renderDetail('/topics/top-1?activity=act-1&from=classroom')
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('can start a discussion in the selected activity before its deadline', async () => {
+    let body: unknown
+    server.use(http.post('/api/conversations', async ({ request }) => {
+      body = await request.json()
+      return HttpResponse.json(makeConversation({ id: 'c1' }), { status: 201 })
+    }))
+    openTopic()
+
+    await userEvent.click(await screen.findByRole('button', { name: '開始討論' }))
+    expect(await screen.findByText('chat page')).toBeInTheDocument()
+    expect(body).toEqual({ activity_id: 'act-1', topic_id: 'top-1' })
+  })
+
+  it('disables starting and announces the deadline while the topic stays open', async () => {
+    const post = vi.spyOn(api, 'post')
+    const setTimer = vi.spyOn(window, 'setTimeout')
+    openTopic()
+    const start = await screen.findByRole('button', { name: '開始討論' })
+    await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
+    const scheduled = setTimer.mock.calls.find(([, delay]) => delay === timeToDeadline)
+
+    vi.setSystemTime(deadline.getTime() - 1)
+    expect(start).toBeEnabled()
+    vi.setSystemTime(deadline)
+    act(scheduled![0] as () => void)
+    const ended = screen.getByRole('button', { name: '已結束' })
+    expect(ended).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    fireEvent.click(ended)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('explains a deadline reached at click time before the scheduled UI update', async () => {
+    const post = vi.spyOn(api, 'post')
+    openTopic()
+    const start = await screen.findByRole('button', { name: '開始討論' })
+
+    // 設定系統時鐘不執行計時器，模擬背景分頁或事件競態。
+    vi.setSystemTime(deadline)
+    expect(start).toBeEnabled()
+    fireEvent.click(start)
+
+    expect(screen.getByRole('button', { name: '已結束' })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('shows the deadline if the server rejects a request made just before it', async () => {
+    const post = vi.spyOn(api, 'post')
+    server.use(http.post('/api/conversations', () => {
+      vi.setSystemTime(deadline)
+      return apiError(400, 'invalid_conversation_source')
+    }))
+    openTopic()
+    fireEvent.click(await screen.findByRole('button', { name: '開始討論' }))
+
+    expect(await screen.findByRole('button', { name: '已結束' })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['active', '繼續：Trolley problem'],
+    ['ended', '查看總結：Trolley problem'],
+  ] as const)('keeps the %s conversation action after the activity deadline', async (status, label) => {
+    const post = vi.spyOn(api, 'post')
+    openTopic(status)
+    await screen.findByRole('button', { name: label })
+
+    vi.setSystemTime(deadline)
+    fireEvent.focus(window)
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: label }))
+
+    expect(await screen.findByText('chat page')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('clears the activity timer when leaving the topic detail page', async () => {
+    const setTimer = vi.spyOn(window, 'setTimeout')
+    const clearTimer = vi.spyOn(window, 'clearTimeout')
+    const detail = openTopic()
+    await screen.findByRole('button', { name: '開始討論' })
+    await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
+
+    const deadlineTimer = setTimer.mock.calls.findIndex(([, delay]) => delay === timeToDeadline)
+    const handle = setTimer.mock.results[deadlineTimer].value
+    expect(clearTimer).not.toHaveBeenCalledWith(handle)
+    detail.unmount()
+    expect(clearTimer).toHaveBeenCalledWith(handle)
   })
 })

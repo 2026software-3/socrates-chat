@@ -1,4 +1,4 @@
-import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+import { expect, expectNoA11yViolations, expectScreenshot, FIXED_NOW, test } from './fixtures'
 
 test('shows the next activity, progress and a locked upcoming activity', async ({ page, loginAs }) => {
   await loginAs('student')
@@ -54,4 +54,27 @@ test('opens the topic with guiding questions and returns to the same classroom b
   await expect(page).toHaveURL(/\/classrooms\/room-a\/activities$/)
   await page.getByRole('link', { name: '繼續：正義是強者的利益嗎？' }).click()
   await expect(page).toHaveURL(/\/conversations\/e2e-conv-1$/)
+})
+
+test('locks a topic detail when its activity deadline passes without navigation', async ({ page, loginAs }) => {
+  await page.clock.install({ time: FIXED_NOW })
+  await loginAs('student')
+  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
+  await page.goto('/topics/topic-courage?activity=next-activity&from=classroom')
+  const start = page.getByRole('button', { name: '開始討論' })
+  await expect(start).toBeEnabled()
+  await start.focus()
+  const created: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/conversations') created.push(request.url())
+  })
+
+  await page.clock.fastForward(4 * 86_400_000)
+
+  await expect(page.getByRole('button', { name: '已結束' })).toBeDisabled()
+  await expect(page.getByText('活動已截止，無法開始新的對話。')).toBeVisible()
+  await page.keyboard.press('Enter')
+  expect(created).toHaveLength(0)
+  await expect(page).toHaveURL(/\/topics\/topic-courage\?/)
+  await expectNoA11yViolations(page)
 })
