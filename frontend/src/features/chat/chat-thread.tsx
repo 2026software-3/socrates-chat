@@ -34,6 +34,7 @@ const MAX_LENGTH = 4000
  */
 export function ChatThread({
   showComposer,
+  showUnanswered = true,
   composerDisabled,
   language,
   onVoiceSource,
@@ -43,6 +44,7 @@ export function ChatThread({
   viewport,
 }: {
   showComposer: boolean
+  showUnanswered?: boolean
   composerDisabled: boolean
   /** 這場對話的語言；語音辨識與合成跟隨它（S-12.1） */
   language: string
@@ -100,7 +102,7 @@ export function ChatThread({
         </AuiIf>
         <div className="dialogue-thread-messages flex flex-col gap-2">
           <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id}
-            presentation={presentation} animateInk={animateInk} />}</ThreadPrimitive.Messages>
+            presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
       </div>
@@ -130,13 +132,13 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, presentation, animateInk }: {
-  active: boolean; replyId?: string; presentation: ReplyPresentation; animateInk: boolean
+function ChatMessage({ active, replyId, presentation, animateInk, showUnanswered }: {
+  active: boolean; replyId?: string; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
   return role === 'user' ? <StudentMessage /> : (
-    <AiMessage active={active} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} />
+    <AiMessage active={active} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
   )
 }
 
@@ -161,8 +163,8 @@ function useStatusErrorText(): string | undefined {
   return code === undefined ? undefined : errorText(t, new ApiError(0, code, ''))
 }
 
-function AiMessage({ active, presentation, animateInk }: {
-  active: boolean; presentation?: ReplyPresentation; animateInk: boolean
+function AiMessage({ active, presentation, animateInk, showUnanswered }: {
+  active: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const t = useT()
   const status = useAuiState((s) => s.message.status?.type)
@@ -171,7 +173,7 @@ function AiMessage({ active, presentation, animateInk }: {
   const running = status === 'running' || Boolean(presentation?.pending)
   const hasText = presentation ? Boolean(presentation.text) : storedText
   const failure = useStatusErrorText()
-  const current = active && last && status === 'complete' && !running && hasText
+  const current = (active || showUnanswered) && last && status === 'complete' && !running && hasText
 
   // 達回合上限而自動結束時沒有 AI 回覆：不顯示空泡泡
   if (!hasText && !running && failure === undefined) return null
@@ -185,7 +187,7 @@ function AiMessage({ active, presentation, animateInk }: {
     >
       {hasText || (active && running) ? (
         <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
-          ? t('chat.design.awaitingAnswer') : undefined}>
+          ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
           {hasText ? (
             presentation ? <StreamingText presentation={presentation} running={running} animateInk={animateInk} />
               : <MessagePrimitive.Parts components={{ Text: PlainText }} />

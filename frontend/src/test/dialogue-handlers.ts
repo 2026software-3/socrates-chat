@@ -1,5 +1,6 @@
 import { delay, http, HttpResponse } from 'msw'
-import { makeDetail, makeMessage } from '@/features/chat/test-data'
+import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat/test-data'
+import type { ArgumentNode } from '@/features/chat/argument-tree-panel'
 
 const encoder = new TextEncoder()
 const first = '如果交換位置，你還會採用同一個判斷標準嗎？'
@@ -12,6 +13,20 @@ const initialMessages = [
   makeMessage({ id: 'preview-5', role: 'ai', content: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？' }),
 ]
 const history = Array.from({ length: 8 }, (_, index) => initialMessages.map((entry) => ({ ...entry, id: `${index}-${entry.id}` }))).flat()
+const endPreviews = ['dialogue-end', 'dialogue-end-error']
+const treeRoot: ArgumentNode = {
+  id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
+  evidence: '應考量不同選擇可能造成的傷害。', parent: null, relation: null, origin: 'user',
+  children: [{
+    id: 'preview-reason', kind: 'premise', label: '責任也會影響判斷', source_round: 2,
+    evidence: '我也會考慮是誰做出了選擇。', parent: 'preview-root', relation: 'support', origin: 'user', children: [],
+  }, {
+    id: 'preview-counterexample', kind: 'rebuttal', label: '親手改變方向', source_round: 2,
+    evidence: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？', parent: 'preview-root',
+    relation: 'attack', origin: 'assistant_question_scenario', children: [],
+  }],
+}
+
 function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof makeMessage>) {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -61,11 +76,30 @@ export const dialogueHandlers = [
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
     const messages = scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38) : initialMessages
     const id = `dialogue-${scenario}`
+    const ended = endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended'
     return HttpResponse.json(makeDetail({
       id, title, language, activity_id: 'act-1',
+      ...(ended ? { status: 'ended', ended_at: '2026-03-05T09:00:00Z' } : {}),
       turn_count: scenario === 'wrap' ? 15 : messages.filter((part) => part.role === 'student').length,
       stage: scenario === 'wrap' ? 3 : 1, converge_ready: scenario === 'wrap',
     }, messages))
+  }),
+  ...endPreviews.flatMap((id) => {
+    const path = `/api/conversations/${id}`
+    const summary = makeSummary({ stance: '合成立場：減少傷害', reasons: '合成理由：同時考量責任。' })
+    return [
+      http.post(`${path}/end`, () => {
+        if (id.endsWith('-error')) return HttpResponse.json({ error: { code: 'reply_in_progress', request_id: 'dialogue-e2e' } }, { status: 409 })
+        sessionStorage.setItem(id, 'ended')
+        return HttpResponse.json(summary, { status: 202 })
+      }),
+      http.get(`${path}/summary`, () => HttpResponse.json(summary)),
+      http.get(`${path}/radar`, () => HttpResponse.json(makeRadar())),
+      http.get(`${path}/argument-tree`, () => HttpResponse.json({
+        status: 'ready', tree: { topic_id: 't1', title: '電車難題', node_count: 3, review_status: 'ready', root: treeRoot },
+        prompt_version: 'preview', completed_at: '2026-03-05T09:00:00Z',
+      })),
+    ]
   }),
   http.post('/api/conversations/dialogue-:scenario/messages', async ({ params, request }) => {
     const { content } = await request.json() as { content: string }

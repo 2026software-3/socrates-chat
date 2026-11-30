@@ -679,21 +679,42 @@ describe('ConversationPage: ending', () => {
       }),
     )
     const pending = makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null })
-    const calls = mockSummaries(pending, pending, makeSummary())
+    let summaryCalls = 0
+    let releaseSummary: () => void = () => undefined
+    const summaryGate = new Promise<void>((resolve) => { releaseSummary = resolve })
+    server.use(
+      http.get('/api/conversations/c1/summary', async () => {
+        summaryCalls += 1
+        if (summaryCalls <= 2) return HttpResponse.json(pending)
+        await summaryGate
+        return HttpResponse.json(makeSummary())
+      }),
+    )
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: '結束討論' }))
-    const dialog = await screen.findByRole('alertdialog')
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
     expect(ends).toBe(0)
-    await userEvent.click(within(dialog).getByRole('button', { name: '結束並產生總結' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '結束討論' })).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: '結束討論' }))
+    const reopened = await screen.findByRole('alertdialog')
+    await userEvent.click(within(reopened).getByRole('button', { name: '結束並產生總結' }))
+
+    const completion = await screen.findByRole('dialog', { name: /已完成討論/ })
+    await userEvent.click(within(completion).getByRole('button', { name: '回顧對話' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '對話紀錄' })).toBeInTheDocument()
 
     expect(await screen.findByText('正在產生總結…')).toBeInTheDocument()
+    releaseSummary()
     expect(await screen.findByText('合成立場：支持扳動拉桿')).toBeInTheDocument()
     expect(screen.getByText('合成理由：結果論')).toBeInTheDocument()
     expect(screen.getByText('立場')).toBeInTheDocument()
     expect(screen.getByText('核心理由')).toBeInTheDocument()
     expect(screen.queryByText('思考轉折')).not.toBeInTheDocument()
     expect(ends).toBe(1)
-    expect(calls.count).toBe(3)
+    expect(summaryCalls).toBe(3)
     // 結束後唯讀，沒有編輯控制
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
@@ -708,7 +729,8 @@ describe('ConversationPage: ending', () => {
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '結束並產生總結' }))
     expect(await within(dialog).findByText('還沒有討論內容，無法結束。')).toBeInTheDocument()
-    await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '繼續討論' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeInTheDocument()
   })
@@ -746,6 +768,8 @@ describe('ConversationPage: ending', () => {
     expect(screen.getByRole('textbox', { name: '訊息輸入', hidden: true })).toBeDisabled()
     await userEvent.click(confirm)
     release()
+    const completion = await screen.findByRole('dialog', { name: /已完成討論/ })
+    await userEvent.click(within(completion).getByRole('button', { name: '回顧對話' }))
     await screen.findByText('合成立場：支持扳動拉桿')
     expect(ends).toBe(1)
   })
@@ -760,6 +784,7 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
     expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
   })
 })

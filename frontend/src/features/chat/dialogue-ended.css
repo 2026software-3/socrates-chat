@@ -1,0 +1,38 @@
+@reference '../../index.css';
+
+.dialogue-end-scrim { background: color-mix(in srgb, var(--color-ink) 48%, transparent); }
+
+.dialogue-end-modal {
+  @apply fixed top-1/2 left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto border border-ink bg-surface p-5 text-ink md:p-7;
+  width: calc(100% - --spacing(12));
+  max-height: calc(100dvh - --spacing(8));
+}
+
+.dialogue-end-confirmation { max-width: --spacing(120); }
+.dialogue-end-completion { max-width: --spacing(128); }
+.dialogue-end-actions { @apply mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3; }
+.dialogue-ended-workspace { height: calc(100dvh - --spacing(16)); min-height: --spacing(128); }
+.dialogue-ended-workspace .vedute-dialogue-bubble[data-speaker="socrates"] {
+  width: 100%;
+  max-width: --spacing(140);
+}
+@media (width < 64rem) {
+  .dialogue-ended-workspace { padding-block-end: --spacing(8); }
+  .dialogue-ended-workspace:not([data-map-open]) .dialogue-thread { margin-block-start: --spacing(9); }
+}
+
+@media (width < 48rem) {
+  .dialogue-ended-workspace .dialogue-thread-messages { gap: 0; }
+}
+
+@media (width >= 48rem) and (width < 64rem) {
+  .dialogue-end-confirmation { max-width: --spacing(117.5); }
+  .dialogue-ended-workspace { padding-block-end: --spacing(5.5); }
+}
+
+@media (width >= 64rem) {
+  .dialogue-end-completion { max-width: --spacing(164); }
+  .dialogue-ended-workspace { height: calc(100dvh - --spacing(18)); }
+  .dialogue-ended-workspace .dialogue-thread-history { flex: 0 1 auto; min-height: 0; }
+  .dialogue-ended-workspace .dialogue-thread [role=log] { flex: 0 1 auto; }
+}

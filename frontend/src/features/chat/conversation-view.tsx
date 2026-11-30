@@ -3,7 +3,7 @@ import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMess
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
-import { ArrowUpRight, Network, Search } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Network, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
@@ -16,8 +16,8 @@ import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-v
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
-import { ResponsiveStageScale, StageIndicator } from '@/features/chat/stage-indicator'
+import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
+import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
@@ -47,6 +47,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [suggestEnd, setSuggestEnd] = useState(detail.converge_ready)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
+  const [completionOpen, setCompletionOpen] = useState(false)
+  const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
     Math.max(0, detail.messages.filter((m) => m.role === 'student').length - detail.turn_count),
@@ -72,6 +74,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         onDone: (done) => {
           setStage(done.stage)
           setSuggestEnd(done.suggest_end)
+          setHasClosingRemark(done.question_type === 'wrap_up' && Boolean(done.ended))
           // AI 的結束語：討論已結束、總結產生中
           if (done.ended) setStatus('ended')
         },
@@ -108,6 +111,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           .then((d) => {
             setStage(d.stage)
             setSuggestEnd(d.converge_ready)
+            setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
             setStatus(d.status)
             // 回合數以後端為準：多出來的學生訊息是後端沒算回合的接話
             const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
@@ -120,8 +124,12 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   const ended = status === 'ended'
   const desktop = useMediaQuery('(min-width: 1024px)', false)
-  const activeFocusActions = useConversationWorkspace(!ended)
+  const focusActions = useConversationWorkspace(true)
+  const activeFocusActions = ended ? null : focusActions
   const viewport = useRef<HTMLDivElement>(null)
+  const endedTitle = useRef<HTMLHeadingElement>(null)
+  const endedSummary = useRef<HTMLElement>(null)
+  const completionTarget = useRef<'review' | 'summary'>('review')
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
@@ -138,11 +146,27 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       await api.post(`/api/conversations/${detail.id}/end`)
       wakeAiJobs()
       setStatus('ended')
+      setCompletionOpen(true)
     } catch (e) {
       setEndError(e)
     } finally {
       setEnding(false)
     }
+  }
+
+  function goToSummary() {
+    endedSummary.current?.scrollIntoView?.({ block: 'start' })
+    endedSummary.current?.focus({ preventScroll: true })
+  }
+
+  function dismissCompletion(target: 'review' | 'summary') {
+    completionTarget.current = target
+    setCompletionOpen(false)
+  }
+
+  function restoreCompletionFocus() {
+    if (completionTarget.current === 'summary') goToSummary()
+    else endedTitle.current?.focus({ preventScroll: true })
   }
 
   const endControl = (
@@ -157,39 +181,15 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      {ended ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <header className="flex flex-wrap items-end justify-between gap-4 border-b px-4 pt-6 pb-4 md:px-8">
-            <div className="flex min-w-0 flex-col gap-1">
-              <h1 className="type-h3 wrap-anywhere">{detail.title}</h1>
-              {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
-              <Badge variant="secondary">{t('chat.status.ended')}</Badge>
-              {guidingQuestion && <p data-testid="guiding-question" className="type-note whitespace-pre-line">{guidingQuestion}</p>}
-              <div className="flex flex-wrap items-center gap-2">
-                <RoundCount uncounted={uncounted} />
-                <StageIndicator stage={stage} />
-              </div>
-            </div>
-            {report}
-          </header>
-          <ChatThread showComposer={false} composerDisabled={ending} language={detail.language}
-            onVoiceSource={(source) => messageSource.set(source)} viewport={viewport} />
-          <div className="space-y-4 px-4 pb-6 md:px-8">
-            <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
-            <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
-            {summaryReady && <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} />}
-            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} />
-          </div>
-        </div>
-      ) : <>
       {desktop && activeFocusActions ? createPortal(<>{endControl}<VeduteButton variant="quiet" disabled><Search aria-hidden />{t('chat.design.search')}
       </VeduteButton></>, activeFocusActions) : null}
-      <div className="dialogue-workspace min-h-0 flex-1">
+      <div className={ended ? 'dialogue-ended-scroll dialogue-scroll min-h-0 flex-1 overflow-y-auto' : 'contents'}>
+      <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
         <header className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
           <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="type-h3 text-ink wrap-anywhere lg:type-h1"><span aria-hidden="true" className="lg:hidden">{t('chat.design.topic')}: </span>{detail.title}</h1>
+              <h1 ref={endedTitle} tabIndex={ended ? -1 : undefined} className="type-h3 text-ink wrap-anywhere lg:type-h1"><span aria-hidden="true" className="lg:hidden">{t('chat.design.topic')}: </span>{detail.title}</h1>
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
               <Badge className="sr-only">{t(`chat.status.${status}`)}</Badge>
             </div>
@@ -206,7 +206,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
                 <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
                 <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
               </div>
-              <p className="type-note text-ink-soft">{t('chat.design.mapEmpty')}</p>
+              <p className="type-note text-ink-soft">{t(ended ? 'chat.end.treeLocation' : 'chat.design.mapEmpty')}</p>
               {!ended && (
                 <VeduteButton variant="quiet" className="mt-auto self-start" disabled>
                   {t('chat.design.expandMap')}<ArrowUpRight aria-hidden />
@@ -223,17 +223,22 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           <div className="flex flex-wrap items-baseline gap-2">
             <RoundCount uncounted={uncounted} />
             {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
+            {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
           </div>
           <ResponsiveStageScale stage={stage} />
         </div>
 
         <ChatThread
           showComposer={!ended}
+          showUnanswered={!hasClosingRemark}
           composerDisabled={ending}
           language={detail.language}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
-          footer={report}
+          footer={!ended ? report : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+            <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
+            <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
+          </div>}
           viewport={viewport}
           toolbar={!ended && <>
             <VeduteButton variant="icon" disabled aria-label={t('chat.design.thinkingMap')}><Network aria-hidden /></VeduteButton>
@@ -241,7 +246,17 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </>}
         />
       </div>
-      </>}
+        {ended ? (
+          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6 md:px-8">
+            <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
+            {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
+            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+            {report}
+          </section>
+        ) : null}
+      </div>
+      {completionOpen && <DiscussionCompleted title={detail.title} onReview={() => dismissCompletion('review')}
+        onSummary={() => dismissCompletion('summary')} onRestore={restoreCompletionFocus} />}
     </AssistantRuntimeProvider>
   )
 }
@@ -267,12 +282,14 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
   const t = useT()
   const running = useAuiState((s) => s.thread.isRunning)
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
 
   if (ended) return null
 
   const endButton = (
     <VeduteButton
       variant={suggestEnd ? 'primary' : 'quiet'}
+      ref={trigger}
       disabled={running || pending}
       onClick={() => {
         onClearError()
@@ -294,12 +311,10 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
           {endButton}
         </div>
       ) : endButton}
-      <ConfirmDialog
+      <EndConfirmation
         open={open}
-        onOpenChange={setOpen}
-        title={t('chat.end.confirmTitle')}
-        description={t('chat.end.confirmBody')}
-        confirmLabel={t('chat.end.confirm')}
+        onDismiss={() => setOpen(false)}
+        onRestore={() => trigger.current?.focus({ preventScroll: true })}
         pending={pending}
         error={error}
         // 成功後對話變成 ended，整個元件卸載；失敗則保持開啟並顯示錯誤
