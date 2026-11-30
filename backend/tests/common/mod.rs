@@ -137,6 +137,8 @@ pub enum Script {
     Reply(Vec<&'static str>),
     /// 直接失敗（尚未串流任何內容）
     Fail,
+    /// 供應商回了這個 HTTP 狀態碼的錯誤（尚未串流任何內容）
+    FailStatus(u16),
     /// 給出這些片段後中途失敗
     FailAfter(Vec<&'static str>),
     /// 永遠不回應
@@ -227,6 +229,9 @@ impl AiProvider for FakeAi {
             })
             .flatten()
             .boxed()),
+            Some(Script::FailStatus(status)) => {
+                Err(AiError::unclassified().with_http_status(status))
+            }
             Some(Script::Fail) | None => Err(AiError::unclassified()),
         }
     }

@@ -279,7 +279,7 @@ impl AiError {
         self
     }
 
-    pub(crate) fn with_http_status(mut self, status: u16) -> Self {
+    pub fn with_http_status(mut self, status: u16) -> Self {
         self.http_status = Some(status);
         self
     }
