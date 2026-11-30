@@ -209,6 +209,7 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
 
   if (role === 'student') {
     if (pathname === '/') return hash === '#practice' ? byId('practice') : byId('classrooms')
+    if (matchesPrefix(pathname, '/classrooms')) return byId('classrooms')
     if (matchesPrefix(pathname, '/practice')) return byId('practice')
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')

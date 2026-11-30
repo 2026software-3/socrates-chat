@@ -59,7 +59,7 @@ describe('app shell', () => {
     mockMe(makeMe({ student: true }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     await userEvent.click(screen.getByRole('button', { name: '我已被加入，重新檢查' }))
-    expect(await screen.findByRole('heading', { name: '選擇題目' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '我的教室' })).toBeInTheDocument()
   })
 
   it('offers a way to switch account from the pending page', async () => {
@@ -89,7 +89,7 @@ describe('app shell', () => {
     mockMe(makeMe({ student: true }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '選擇題目' })
+    await screen.findByRole('heading', { name: '我的教室' })
     expect(screen.getByText('名單外的帳號看不到這張地圖。')).toBeInTheDocument()
   })
 
@@ -99,11 +99,11 @@ describe('app shell', () => {
     expect(await screen.findByRole('heading', { name: '尚未開通' })).toBeInTheDocument()
   })
 
-  it('takes students straight to topic selection from the home page', async () => {
+  it('takes students straight to their classroom directory', async () => {
     mockMe(makeMe({ student: true }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
-    expect(await screen.findByRole('heading', { name: '選擇題目' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '我的教室' })).toBeInTheDocument()
   })
 
   it('takes teachers to their classrooms — they do not take part in discussions', async () => {
@@ -126,10 +126,11 @@ describe('app shell', () => {
 
   it('shows student navigation only to students', async () => {
     mockMe(makeMe({ student: true }))
+    server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
     const nav = await screen.findByRole('navigation', { name: '主導覽' })
     expect(within(nav).getByRole('link', { name: /我的教室/ })).toHaveAttribute('href', '/')
-    expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('href', '/#practice')
+    expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('href', '/practice')
     expect(within(nav).getByRole('link', { name: /我的對話/ })).toHaveAttribute('href', '/conversations')
     expect(within(nav).getByRole('link', { name: /點數與任務/ })).toHaveAttribute('href', '/tasks')
     expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/parts')
@@ -274,10 +275,10 @@ describe('app shell', () => {
     )
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '選擇題目' })
+    await screen.findByRole('heading', { name: '我的教室' })
     await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Test User' }))
     await userEvent.selectOptions(screen.getByLabelText('語言'), 'English')
-    expect(await screen.findByRole('heading', { name: 'Choose a topic' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'My classrooms' })).toBeInTheDocument()
     await waitFor(() => expect(updates).toEqual([{ language: 'en' }]))
     // <html lang> 由 I18nProvider 的 useEffect 設定：畫面換了語言之後才會更新，要等它而不是立刻斷言
     await waitFor(() => expect(document.documentElement.lang).toBe('en'))
@@ -289,7 +290,7 @@ describe('app shell', () => {
     mockMe(makeMe({ student: true }, { language: 'es' }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
-    expect(await screen.findByRole('heading', { name: 'Elegir un tema' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Mis aulas' })).toBeInTheDocument()
     // 同上：<html lang> 在被動效果裡更新，畫面出現西班牙文時它不一定已經更新（CI 上偶發看到 zh-TW）
     await waitFor(() => expect(document.documentElement.lang).toBe('es'))
   })

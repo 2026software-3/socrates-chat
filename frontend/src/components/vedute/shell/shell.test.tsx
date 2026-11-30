@@ -390,14 +390,14 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     )
     renderApp(null, { route: '/' })
     const nav = await screen.findByRole('navigation', { name: '主導覽' })
-    await screen.findByText('自由意志')
+    await screen.findByText('目前沒有可選活動的教室。')
     await userEvent.click(within(nav).getByRole('link', { name: /個人練習/ }))
     expect(await screen.findByRole('heading', { level: 1, name: '個人練習' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 2, name: '自由意志' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('aria-current', 'page')
 
     await userEvent.click(within(nav).getByRole('link', { name: /我的教室/ }))
-    expect(await screen.findByRole('heading', { level: 1, name: '選擇題目' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '我的教室' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: /我的教室/ })).toHaveAttribute('aria-current', 'page')
   })
 

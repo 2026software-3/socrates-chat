@@ -1,9 +1,10 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useMatch, useNavigate, useParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock, PageHeader } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Button as VeduteButton } from '@/components/vedute/button'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Available, Conversation, Page, StudentActivity, TopicProgress } from '@/lib/types'
@@ -35,8 +36,13 @@ async function hasArchivedConversation(activityId: string): Promise<boolean> {
   }
 }
 
-/** 學生選擇討論來源：教師活動與題庫分成兩區（F-04.1）。 */
-export function AvailablePage() {
+export function ClassroomActivitiesPage() {
+  const { classroomId } = useParams()
+  return <AvailablePage key={classroomId} classroomId={classroomId} />
+}
+
+/** 沿用既有活動操作，教室路由只顯示該教室的可選活動。 */
+export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
   const t = useT()
   const { lang } = useI18n()
   const navigate = useNavigate()
@@ -78,7 +84,12 @@ export function AvailablePage() {
 
   const needle = query.trim().toLowerCase()
   const matches = (i: Item) => !needle || searchTexts(i).some((v) => v.toLowerCase().includes(needle))
-  const activities = (data?.activities ?? [])
+  const sourceActivities = data?.activities ?? []
+  const scopedActivities = classroomId === undefined
+    ? sourceActivities
+    : sourceActivities.filter((activity) => activity.classroom_id === classroomId)
+  const classroom = classroomId === undefined ? undefined : scopedActivities[0]
+  const activities = scopedActivities
     .map((a): Item => ({ kind: 'activity', key: `a:${a.id}`, activity: a }))
     .filter(matches)
   // 依教室分組，每組以教室名稱為標題（S-14）；組依教室名稱排序，發布新活動不會讓整組換位置
@@ -107,6 +118,8 @@ export function AvailablePage() {
   let body
   if (!data && loading) body = <LoadingBlock />
   else if (!data) body = <ErrorBlock error={error} onRetry={reload} />
+  else if (classroomId !== undefined && !classroom)
+    body = <EmptyBlock>{t('student.classrooms.unavailable')}</EmptyBlock>
   else if (data.activities.length === 0 && data.topics.length === 0)
     body = <EmptyBlock>{t('student.available.empty')}</EmptyBlock>
   else
@@ -125,7 +138,7 @@ export function AvailablePage() {
             ))
           )}
         </Block>
-        <div id="practice" className="scroll-mt-16">
+        {classroomId === undefined && <div id="practice" className="scroll-mt-16">
           <Section
             title={t('student.available.topics')}
             emptyText={needle ? t('student.available.noMatch') : t('student.available.noTopics')}
@@ -134,13 +147,23 @@ export function AvailablePage() {
             onStart={start}
             layout="list"
           />
-        </div>
+        </div>}
       </div>
     )
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t('student.available.title')} description={t('student.available.subtitle')} />
+      {classroomId === undefined ? (
+        <PageHeader title={t('student.available.title')} description={t('student.available.subtitle')} />
+      ) : (
+        <>
+          <PageHeader title={t('student.available.activities')} description={classroom?.classroom_name} />
+          <VeduteButton asChild variant="quiet" className="self-start">
+            <Link to="/">{t('student.classrooms.back')}</Link>
+          </VeduteButton>
+        </>
+      )}
+      {(classroom || classroomId === undefined) && <>
       <p className="text-muted-foreground text-xs">{t('classroomAi.privacy')}</p>
       <div>
         <label htmlFor="available-search" className="sr-only">
@@ -155,6 +178,7 @@ export function AvailablePage() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
+      </>}
       {startError ? (
         <div ref={errorRef}>
           <Alert variant="destructive" role="alert">
@@ -258,6 +282,7 @@ type ActivityCardProps = {
 function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
   const t = useT()
   const navigate = useNavigate()
+  const inClassroom = useMatch('/classrooms/:classroomId/activities') !== null
   const done = activity.topics.filter((x) => x.summary_ready).length
   return (
     <article className="bg-background flex h-full flex-col gap-3 rounded-xl border p-5 break-words">
@@ -285,7 +310,7 @@ function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
                 {topic.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
                 <span className="text-muted-foreground text-xs">{t(topicStatusKey(topic))}</span>
                 <Link
-                  to={`/topics/${encodeURIComponent(topic.topic_id)}?activity=${encodeURIComponent(activity.id)}`}
+                  to={`/topics/${encodeURIComponent(topic.topic_id)}?activity=${encodeURIComponent(activity.id)}${inClassroom ? '&from=classroom' : ''}`}
                   className="text-xs underline"
                   aria-label={t('student.available.viewTopicNamed', { title: topic.title })}
                 >

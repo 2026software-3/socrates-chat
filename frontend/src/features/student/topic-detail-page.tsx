@@ -29,10 +29,18 @@ export function TopicDetailPage() {
   if (!data) return loading ? <LoadingBlock /> : <ErrorBlock error={error} onRetry={reload} />
 
   const topic = data.topics.find((x) => x.id === topicId)
+  const activity = activityId ? data.activities.find((item) => item.id === activityId) : undefined
+  const classroomReturn = search.get('from') === 'classroom' && activity?.classroom_id
   const back = fromPractice ? (
     <VeduteButton asChild variant="quiet" className="self-start">
       <Link to={query ? `/practice?${new URLSearchParams({ q: query })}` : '/practice'}>
         {t('student.practice.back')}
+      </Link>
+    </VeduteButton>
+  ) : classroomReturn ? (
+    <VeduteButton asChild variant="quiet" className="self-start">
+      <Link to={`/classrooms/${encodeURIComponent(classroomReturn)}/activities`}>
+        {t('student.classrooms.backToActivities')}
       </Link>
     </VeduteButton>
   ) : (
@@ -50,9 +58,7 @@ export function TopicDetailPage() {
   }
   const questions = topic.guiding_questions ?? []
   // 從活動進來時，這位學生在此活動此題是否已有對話（與活動頁的 TopicAction 判斷一致）
-  const progress = activityId
-    ? data.activities.find((a) => a.id === activityId)?.topics.find((p) => p.topic_id === topicId)
-    : undefined
+  const progress = activity?.topics.find((p) => p.topic_id === topicId)
   const existing =
     progress?.conversation_id
       ? {

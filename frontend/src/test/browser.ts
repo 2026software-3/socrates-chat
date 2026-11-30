@@ -99,8 +99,27 @@ const e2eHandlers = [
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
-  // 學生首頁（選題）
-  http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  http.get('/api/catalog', () => {
+    const scenario = sessionStorage.getItem('socrates:e2e-my-classrooms')
+    if (scenario === 'error') return apiError(500, 'internal')
+    if (scenario === 'empty') return HttpResponse.json({ ...CATALOG, activities: [] })
+    if (scenario !== 'list') return HttpResponse.json(CATALOG)
+    const activity = CATALOG.activities[0]
+    return HttpResponse.json({
+      ...CATALOG,
+      activities: [
+        { ...activity, closes_at: '2026-11-20T00:00:00Z' },
+        {
+          ...activity, id: 'act-2', title: '合成活動：知識如何形成？', closes_at: '2026-11-15T00:00:00Z',
+          topic_ids: ['topic-knowledge'],
+          topics: [{ ...activity.topics[0], topic_id: 'topic-knowledge', title: '什麼算是知識？' }],
+        },
+        { ...activity, id: 'act-3', title: '合成活動：自由是什麼？', classroom_id: 'room-b',
+          classroom_name: '合成 B 班：哲學入門與跨領域思辨討論、閱讀及寫作長名稱測試教室' },
+        { ...activity, id: 'act-4', title: '合成活動：公平如何判斷？', classroom_id: 'room-c', classroom_name: '合成 C 班' },
+      ],
+    })
+  }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
