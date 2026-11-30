@@ -1,3 +1,5 @@
+import { Lock } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
@@ -7,6 +9,7 @@ import { errorText, useI18n, useT } from '@/i18n'
 import type { Available } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { useTopicStart } from './use-topic-start'
+import { studentActivityStatus } from './activity-availability'
 
 /**
  * 學生的題目詳情頁：開始討論前先看題目與引導問題（S-04.8）。
@@ -25,12 +28,14 @@ export function TopicDetailPage() {
   const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
   const { startingId, error: startError, start } = useTopicStart()
   const starting = startingId !== undefined
+  const [now] = useState(Date.now)
 
   if (!data) return loading ? <LoadingBlock /> : <ErrorBlock error={error} onRetry={reload} />
 
   const topic = data.topics.find((x) => x.id === topicId)
   const activity = activityId ? data.activities.find((item) => item.id === activityId) : undefined
-  const classroomReturn = search.get('from') === 'classroom' && activity?.classroom_id
+  const fromClassroom = !fromPractice && search.get('from') === 'classroom'
+  const classroomReturn = fromClassroom && activity?.classroom_id
   const back = fromPractice ? (
     <VeduteButton asChild variant="quiet" className="self-start">
       <Link to={query ? `/practice?${new URLSearchParams({ q: query })}` : '/practice'}>
@@ -66,6 +71,7 @@ export function TopicDetailPage() {
           ended: progress.conversation_status === 'ended',
         }
       : undefined
+  const activityStatus = activity ? studentActivityStatus(activity, now) : undefined
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -95,7 +101,11 @@ export function TopicDetailPage() {
         </Alert>
       ) : null}
       <div>
-        {existing ? (
+        {fromClassroom && (!progress || activityStatus === 'upcoming' || activityStatus === 'hidden') ? (
+          <VeduteButton variant="quiet" disabled>
+            <Lock aria-hidden />{t(activityStatus === 'upcoming' ? 'student.activities.upcoming' : 'student.classrooms.unavailable')}
+          </VeduteButton>
+        ) : existing ? (
           // 每題在一個活動裡只有一場對話：已開始過就只能繼續或查看總結，不能再開始（後端會回 409）
           <Button
             variant="outline"
@@ -107,12 +117,17 @@ export function TopicDetailPage() {
           >
             {t(existing.ended ? 'chat.list.viewSummary' : 'student.available.continue')}
           </Button>
+        ) : fromClassroom && activityStatus === 'ended' ? (
+          <VeduteButton variant="quiet" disabled>{t('student.activities.ended')}</VeduteButton>
         ) : fromPractice ? (
           <VeduteButton onClick={() => void start(topicId)} disabled={starting}>
             {t(starting ? 'student.available.starting' : 'student.available.startPractice')}
           </VeduteButton>
         ) : (
-          <Button onClick={() => void start(topicId, activityId)} disabled={starting}>
+          <Button onClick={() => {
+            if (fromClassroom && (!activity || studentActivityStatus(activity, Date.now()) !== 'open')) return
+            void start(topicId, activityId)
+          }} disabled={starting}>
             {starting ? t('student.available.starting') : t('student.available.start')}
           </Button>
         )}

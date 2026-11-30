@@ -5,6 +5,7 @@ import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
 import { conversationListHandlers } from '@/test/conversation-list-handlers'
 import { practiceHandlers } from '@/test/practice-handlers'
+import { makeConversation, makeDetail } from '@/features/chat/test-data'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 /**
@@ -82,6 +83,17 @@ const CATALOG: Available = {
   topics: [{ id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true }],
 }
 
+function classroomActivityDate(days: number) {
+  const midnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+  return new Date(midnight + days * 86_400_000).toISOString()
+}
+
+const S02_SCENARIO = 'socrates:e2e-classroom-activities'
+const S02_STARTED = 'socrates:e2e-classroom-conversation-started'
+const S02_NEXT_TITLE = '公平與選擇：資源有限時，我們應當如何在不同需要之間做出合理的取捨？'
+const S02_CONVERSATION = { id: 'e2e-classroom-conversation', activity_id: 'next-activity', topic_id: 'topic-courage',
+  title: S02_NEXT_TITLE, activity_title: S02_NEXT_TITLE, classroom_name: '合成 A 班', turn_count: 0 }
+
 /** Playwright 的假後端：先比對這裡的端點，再落到 Vitest 共用的預設端點。 */
 const e2eHandlers = [
   http.get('/api/me', () => {
@@ -100,6 +112,37 @@ const e2eHandlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.get('/api/catalog', () => {
+    const activityView = sessionStorage.getItem(S02_SCENARIO)
+    const fromClassroom = location.pathname.startsWith('/classrooms/')
+      || (location.pathname.startsWith('/topics/') && new URLSearchParams(location.search).get('from') === 'classroom')
+    if (activityView && fromClassroom) {
+      if (activityView === 'error') return apiError(500, 'internal')
+      if (activityView === 'empty') return HttpResponse.json({ ...CATALOG, activities: [] })
+      const activity = CATALOG.activities[0]
+      const topic = activity.topics[0]
+      const nextTopic = { ...activity.topics[1], title: S02_NEXT_TITLE }
+      if (sessionStorage.getItem(S02_STARTED)) {
+        nextTopic.conversation_id = S02_CONVERSATION.id
+        nextTopic.conversation_status = 'active'
+      }
+      return HttpResponse.json({
+        ...CATALOG,
+        topics: [...CATALOG.topics,
+          { id: topic.topic_id, title: topic.title, description: '', is_active: true, guiding_questions: ['誰有權決定什麼是正義？'] },
+          { id: nextTopic.topic_id, title: nextTopic.title, description: '', is_active: true, guiding_questions: [] },
+        ],
+        activities: [
+          { ...activity, closes_at: classroomActivityDate(13), topic_ids: [topic.topic_id],
+            topics: [{ ...topic, conversation_id: 'e2e-conv-1', conversation_status: 'active' }] },
+          { ...activity, id: S02_CONVERSATION.activity_id, title: S02_NEXT_TITLE,
+            closes_at: classroomActivityDate(4), topic_ids: [nextTopic.topic_id], topics: [nextTopic] },
+          { ...activity, id: 'future-activity', title: '自由的界線', opens_at: classroomActivityDate(29),
+            description: '', topic_ids: [topic.topic_id], topics: [topic] },
+          { ...activity, id: 'ended-activity', title: '已截止的合成活動', status: 'closed',
+            description: '', topic_ids: [topic.topic_id], topics: [topic] },
+        ],
+      })
+    }
     const scenario = sessionStorage.getItem('socrates:e2e-my-classrooms')
     if (scenario === 'error') return apiError(500, 'internal')
     if (scenario === 'empty') return HttpResponse.json({ ...CATALOG, activities: [] })
@@ -122,7 +165,24 @@ const e2eHandlers = [
   }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
-  http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
+  http.get('/api/conversations', () => {
+    const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
+      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice', stage: 2 })] : []
+    if (items.length && sessionStorage.getItem(S02_STARTED)) items.unshift(makeConversation(S02_CONVERSATION))
+    return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.post('/api/conversations', async ({ request }) => {
+    if (sessionStorage.getItem(S02_SCENARIO) !== 'list' || !location.pathname.startsWith('/classrooms/')) return
+    const source = await request.json() as { activity_id?: string; topic_id?: string }
+    if (source.activity_id !== S02_CONVERSATION.activity_id || source.topic_id !== S02_CONVERSATION.topic_id) {
+      return apiError(400, 'invalid_conversation_source')
+    }
+    if (sessionStorage.getItem(S02_STARTED)) return apiError(409, 'activity_already_started')
+    sessionStorage.setItem(S02_STARTED, 'true')
+    return HttpResponse.json(makeConversation(S02_CONVERSATION), { status: 201 })
+  }),
+  http.get(`/api/conversations/${S02_CONVERSATION.id}`, () => sessionStorage.getItem(S02_STARTED)
+    ? HttpResponse.json(makeDetail(S02_CONVERSATION, [])) : apiError(404, 'not_found')),
   http.get('/api/conversations/e2e-conv-1', () =>
     HttpResponse.json({
       id: 'e2e-conv-1',

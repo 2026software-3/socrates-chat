@@ -1,15 +1,15 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Link, useMatch, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock, PageHeader } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Button as VeduteButton } from '@/components/vedute/button'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Available, Conversation, Page, StudentActivity, TopicProgress } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { ClassroomProviderNote } from '@/features/keys/classroom-provider-note'
+import { ClassroomActivities } from './classroom-activities'
 
 type Source = { activity_id: string; topic_id: string } | { topic_id: string }
 
@@ -47,7 +47,8 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
   const { lang } = useI18n()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
+  const catalog = useFetch<Available>(`/api/catalog?language=${lang}`)
+  const { data, error, loading, reload } = catalog
   const [startingKey, setStartingKey] = useState<string>()
   const [startError, setStartError] = useState<unknown>()
   const busy = useRef(false)
@@ -55,8 +56,8 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
 
   // 錯誤出現時捲到可見處（卡片可能在畫面外）
   useEffect(() => {
-    if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [startError])
+    if (classroomId === undefined && startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [classroomId, startError])
 
   async function start(key: string, source: Source) {
     if (busy.current) return // 防止連點建立兩場對話
@@ -82,14 +83,13 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
     }
   }
 
+  if (classroomId !== undefined) {
+    return <ClassroomActivities classroomId={classroomId} catalog={catalog} startingKey={startingKey} startError={startError} onStart={start} />
+  }
+
   const needle = query.trim().toLowerCase()
   const matches = (i: Item) => !needle || searchTexts(i).some((v) => v.toLowerCase().includes(needle))
-  const sourceActivities = data?.activities ?? []
-  const scopedActivities = classroomId === undefined
-    ? sourceActivities
-    : sourceActivities.filter((activity) => activity.classroom_id === classroomId)
-  const classroom = classroomId === undefined ? undefined : scopedActivities[0]
-  const activities = scopedActivities
+  const activities = (data?.activities ?? [])
     .map((a): Item => ({ kind: 'activity', key: `a:${a.id}`, activity: a }))
     .filter(matches)
   // 依教室分組，每組以教室名稱為標題（S-14）；組依教室名稱排序，發布新活動不會讓整組換位置
@@ -118,8 +118,6 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
   let body
   if (!data && loading) body = <LoadingBlock />
   else if (!data) body = <ErrorBlock error={error} onRetry={reload} />
-  else if (classroomId !== undefined && !classroom)
-    body = <EmptyBlock>{t('student.classrooms.unavailable')}</EmptyBlock>
   else if (data.activities.length === 0 && data.topics.length === 0)
     body = <EmptyBlock>{t('student.available.empty')}</EmptyBlock>
   else
@@ -138,7 +136,7 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
             ))
           )}
         </Block>
-        {classroomId === undefined && <div id="practice" className="scroll-mt-16">
+        <div id="practice" className="scroll-mt-16">
           <Section
             title={t('student.available.topics')}
             emptyText={needle ? t('student.available.noMatch') : t('student.available.noTopics')}
@@ -147,23 +145,13 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
             onStart={start}
             layout="list"
           />
-        </div>}
+        </div>
       </div>
     )
 
   return (
     <div className="flex flex-col gap-6">
-      {classroomId === undefined ? (
-        <PageHeader title={t('student.available.title')} description={t('student.available.subtitle')} />
-      ) : (
-        <>
-          <PageHeader title={t('student.available.activities')} description={classroom?.classroom_name} />
-          <VeduteButton asChild variant="quiet" className="self-start">
-            <Link to="/">{t('student.classrooms.back')}</Link>
-          </VeduteButton>
-        </>
-      )}
-      {(classroom || classroomId === undefined) && <>
+      <PageHeader title={t('student.available.title')} description={t('student.available.subtitle')} />
       <p className="text-muted-foreground text-xs">{t('classroomAi.privacy')}</p>
       <div>
         <label htmlFor="available-search" className="sr-only">
@@ -178,7 +166,6 @@ export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      </>}
       {startError ? (
         <div ref={errorRef}>
           <Alert variant="destructive" role="alert">
@@ -282,7 +269,6 @@ type ActivityCardProps = {
 function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
   const t = useT()
   const navigate = useNavigate()
-  const inClassroom = useMatch('/classrooms/:classroomId/activities') !== null
   const done = activity.topics.filter((x) => x.summary_ready).length
   return (
     <article className="bg-background flex h-full flex-col gap-3 rounded-xl border p-5 break-words">
@@ -310,7 +296,7 @@ function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
                 {topic.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
                 <span className="text-muted-foreground text-xs">{t(topicStatusKey(topic))}</span>
                 <Link
-                  to={`/topics/${encodeURIComponent(topic.topic_id)}?activity=${encodeURIComponent(activity.id)}${inClassroom ? '&from=classroom' : ''}`}
+                  to={`/topics/${encodeURIComponent(topic.topic_id)}?activity=${encodeURIComponent(activity.id)}`}
                   className="text-xs underline"
                   aria-label={t('student.available.viewTopicNamed', { title: topic.title })}
                 >
