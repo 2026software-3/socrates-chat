@@ -43,7 +43,7 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await expect(page).toHaveURL(/\/topics\/topic-justice\?activity=act-1$/)
 
     await expect(page.getByRole('heading', { level: 1, name: '正義是強者的利益嗎？' })).toBeVisible()
-    await expect(page.getByText('開放中')).toBeVisible()
+    await expect(page.getByText('進行中')).toBeVisible()
     await expect(page.getByRole('heading', { name: '活動說明' })).toBeVisible()
     await expect(page.getByRole('heading', { name: '引導問題' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
