@@ -362,19 +362,16 @@ fn assert_clean_refusal(r: &Reply, s: &Scene, what: &str) {
             r.body
         );
     }
-    for secret in [
-        B_ROOM_NAME,
-        B_EMAIL,
-        "合成訊息",
-        s.room_b.as_str(),
-        s.act_b.as_str(),
-        s.conv_b.as_str(),
+    // 失敗訊息只寫是哪一類資料，不把電子郵件等值本身印出來
+    for (kind, value) in [
+        ("教室名稱", B_ROOM_NAME),
+        ("電子郵件", B_EMAIL),
+        ("訊息內容", "合成訊息"),
+        ("教室 id", s.room_b.as_str()),
+        ("活動 id", s.act_b.as_str()),
+        ("對話 id", s.conv_b.as_str()),
     ] {
-        assert!(
-            !r.body.contains(secret),
-            "{what} 外露了 {secret}: {}",
-            r.body
-        );
+        assert!(!r.body.contains(value), "{what} 外露了別班的{kind}");
     }
 }
 
@@ -572,17 +569,26 @@ async fn filtering_by_another_classrooms_ids_returns_nothing(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
     let b_student = user_id(&pool, B_EMAIL).await;
-    for (cookie, path) in [
-        (&s.a.teacher, format!("/api/summaries?activity={}", s.act_b)),
-        (&s.a.teacher, format!("/api/summaries?student={b_student}")),
+    for (cookie, what, path) in [
+        (
+            &s.a.teacher,
+            "教師以別班活動篩選總結",
+            format!("/api/summaries?activity={}", s.act_b),
+        ),
+        (
+            &s.a.teacher,
+            "教師以別班學生篩選總結",
+            format!("/api/summaries?student={b_student}"),
+        ),
         (
             &s.a.student,
+            "學生以別班活動篩選對話",
             format!("/api/conversations?activity_id={}", s.act_b),
         ),
     ] {
         let res = send(&app, get(&path, Some(cookie))).await;
-        assert_eq!(res.status(), StatusCode::OK, "{path}");
-        assert_eq!(json_body(res).await["items"], json!([]), "{path}");
+        assert_eq!(res.status(), StatusCode::OK, "{what}");
+        assert_eq!(json_body(res).await["items"], json!([]), "{what}");
     }
     // 指定別人的教室與指定不存在的教室回應相同
     for room in [s.room_b.as_str(), NOPE] {
