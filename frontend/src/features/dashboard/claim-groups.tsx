@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
+import { ChevronDown, Users } from 'lucide-react'
+import { Button } from '@/components/vedute/button'
+import { StackBar } from '@/components/vedute/stack-bar'
+import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { api } from '@/lib/api'
@@ -13,14 +15,19 @@ import type { TopicDistribution } from '@/lib/types'
  * 顯示人數與比例；展開可看這群人的核心理由（AI 總結的文字，沒有姓名與原文）。
  * 分組由 AI 完成，可能不夠穩定，所以教師可以按「重新分組」。
  */
-export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topic: TopicDistribution; activityId: string; onChanged: () => void; canRegroup: boolean }) {
+export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activityTitle }: { activityTitle: string; topic: TopicDistribution; activityId: string; onChanged: () => void; canRegroup: boolean }) {
   const t = useT()
   const { lang } = useI18n()
   const pct = useMemo(() => new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 0 }), [lang])
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<unknown>()
-  const total = topic.claims.reduce((n, g) => n + g.count, 0)
+  const total = topic.claims.reduce((n, group) => n + group.count, 0)
+  const groups = topic.claims.map((group) => ({
+    ...group,
+    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
+    percentage: pct.format(total > 0 ? group.count / total : 0),
+  }))
 
   // 重新分組是背景工作（S-20）：切頁也照跑，進度由全域追蹤器顯示。這裡只看這個題目有沒有進行中的重新分組，
   // 它結束（成功或失敗）時重新載入儀表板；失敗另由全域通知說明。
@@ -51,57 +58,61 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
   }
 
   return (
-    <section className="space-y-3">
-      <h4 className="text-sm font-medium">{t('dashboard.claims')}</h4>
-      {topic.claims.length === 0 ? (
-        <p className="text-muted-foreground rounded-md border border-dashed p-4 text-center text-sm">{t('dashboard.claims.empty')}</p>
+    <div className="space-y-3">
+      {groups.length === 0 ? (
+        <p className="type-note border border-dashed border-ink-faint p-4 text-center text-ink-soft">{t('dashboard.claims.empty')}</p>
       ) : (
-        <ul aria-label={t('dashboard.claims')} className="space-y-2">
-          {topic.claims.map((g) => {
-            const share = total > 0 ? g.count / total : 0
-            const name = g.other ? t('dashboard.claims.other') : (g.name ?? '')
-            return (
-              <li key={g.other ? '__other__' : g.name} data-testid="claim-group" className="rounded-md border">
-                <details className="group">
-                  <summary className="grid cursor-pointer list-none grid-cols-[minmax(5rem,9rem)_1fr_4.75rem] items-center gap-x-3 p-2.5 text-sm">
-                    <span className="font-medium break-words">{name}</span>
-                    <span className="bg-muted h-3 overflow-hidden rounded-full" aria-hidden>
-                      <span className="bg-primary block h-full rounded-full" style={{ width: `${share * 100}%` }} />
-                    </span>
-                    <span className="text-right tabular-nums">
-                      {g.count}
-                      <span className="text-muted-foreground ml-1">({pct.format(share)})</span>
-                    </span>
-                  </summary>
-                  <div className="space-y-4 border-t p-3">
-                    {g.reasons.length > 0 ? (
-                      <div className="space-y-1">
-                        <p className="text-muted-foreground text-xs font-medium">{t('dashboard.claims.reasons')}</p>
-                        <ul className="list-disc space-y-1 pl-5 text-sm">
-                          {g.reasons.map((r) => (
-                            <li key={r} className="break-words">
-                              {r}
-                            </li>
-                          ))}
+        <>
+          <StackBar
+            className="min-w-0 wrap-anywhere [&_li]:min-w-0 [&_li]:items-baseline [&_li>span:last-child]:shrink-0"
+            ariaLabel={t('dashboard.claims')}
+            segments={groups.map(({ label, count }) => ({ label, value: count }))}
+          />
+          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {groups.map(({ label, other, name, count, percentage, reasons }) => {
+              const header = (
+                <>
+                  <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
+                  <span className="type-note whitespace-nowrap text-ink-soft">
+                    {count}<span className="ml-1">({percentage})</span>
+                  </span>
+                </>
+              )
+              const layout = 'type-body-strong flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 p-2'
+              return (
+                <li key={other ? '__other__' : name} data-testid="claim-group" className="min-w-0 border border-ink-faint">
+                  {reasons.length === 0 ? (
+                    <div className={layout}>{header}</div>
+                  ) : (
+                    <details className="group">
+                      <summary className={`${layout} cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-solid -outline-offset-2 focus-visible:outline-chalk`}>
+                        {header}
+                        <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
+                      </summary>
+                      <div className="space-y-1 border-t border-ink-faint p-3">
+                        <p className="type-note text-ink-soft">{t('dashboard.claims.reasons')}</p>
+                        <ul className="type-note list-disc space-y-1 pl-5 text-ink">
+                          {reasons.map((reason) => <li key={reason} className="wrap-anywhere">{reason}</li>)}
                         </ul>
                       </div>
-                    ) : null}
-                  </div>
-                </details>
-              </li>
-            )
-          })}
-        </ul>
+                    </details>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
       {topic.ungrouped > 0 ? (
-        <p role="status" className="text-muted-foreground text-xs">
+        <p role="status" className="type-note text-ink-soft">
           {t('dashboard.claims.ungrouped', { count: topic.ungrouped })}
         </p>
       ) : null}
       {canRegroup && (topic.claims.length > 0 || topic.ungrouped > 0) ? (
         <div className="space-y-2">
-          <p className="text-muted-foreground text-xs">{t('dashboard.claims.regroupHelp')}</p>
-          <Button variant="outline" size="sm" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+          <p className="type-note text-ink-soft">{t('dashboard.claims.regroupHelp')}</p>
+          <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+            <Users aria-hidden="true" />
             {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
           </Button>
           <ConfirmDialog
@@ -114,10 +125,11 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
             error={error}
             onConfirm={() => void regroup()}
           >
-            <span className="text-muted-foreground">{t('dashboard.claims.regroupNote')}</span>
+            <ConfirmFact label={t('teacher.activities.fact.title')}>{activityTitle}</ConfirmFact>
+            <span className="type-note text-ink-soft">{t('dashboard.claims.regroupNote')}</span>
           </ConfirmDialog>
         </div>
       ) : null}
-    </section>
+    </div>
   )
 }

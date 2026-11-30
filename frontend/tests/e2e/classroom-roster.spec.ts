@@ -1,0 +1,202 @@
+import type { Locator, Page } from '@playwright/test'
+import {
+  ARCHIVED_ROSTER_ROOM, ARCHIVED_ROSTER_TITLE, LONG_EMAIL, LONG_NAME,
+  ROSTER_CURSOR, ROSTER_ROOM, ROSTER_STUDENT, ROSTER_TITLE,
+} from '../../src/test/e2e-classroom-roster-data'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+
+const detail = `/teacher/classrooms/${ROSTER_ROOM}`
+const rosterApi = `/api/classrooms/${ROSTER_ROOM}/students`
+
+async function open(page: Page, path: string, scenario: 'roster' | 'error-then-empty' = 'roster') {
+  await page.evaluate((value) => {
+    sessionStorage.setItem('e2e-classroom-roster-scenario', value)
+    if (value === 'error-then-empty') sessionStorage.setItem('e2e-classroom-roster-loading', 'pending')
+  }, scenario)
+  await page.goto(path)
+}
+
+async function expect44(target: Locator) {
+  await expect(target).toBeVisible()
+  const { width, height } = await target.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return { width: Number.parseFloat(style.width), height: Number.parseFloat(style.height) }
+  })
+  expect(width).toBeGreaterThanOrEqual(44)
+  expect(height).toBeGreaterThanOrEqual(44)
+}
+
+async function expectNoOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+}
+
+test('opens the roster with the keyboard and fits long student data at every width', async ({ page, loginAs }, info) => {
+  await loginAs('teacher')
+  await open(page, detail)
+  await expect(page.getByRole('heading', { level: 1, name: ROSTER_TITLE })).toBeVisible()
+  const tabs = page.getByRole('tablist', { name: ROSTER_TITLE })
+  const activity = tabs.getByRole('tab', { name: '討論活動' })
+  const distribution = tabs.getByRole('tab', { name: /論點分[布佈]/ })
+  const roster = tabs.getByRole('tab', { name: '學生名單' })
+  await expect(tabs.getByRole('tab')).toHaveCount(3)
+  await expect(activity).toHaveAttribute('aria-selected', 'true')
+  await activity.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(distribution).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(roster).toBeFocused()
+  await expect(roster).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Enter')
+  await expect(roster).toHaveAttribute('aria-selected', 'true')
+  await expect(roster).toBeFocused()
+  await expect(page).toHaveURL(new RegExp(`${detail}/students$`))
+  const panel = page.getByRole('tabpanel', { name: '學生名單' })
+  const name = panel.getByText(LONG_NAME)
+  const link = panel.getByRole('link', { name: LONG_EMAIL })
+  const importButton = panel.getByRole('button', { name: '匯入', exact: true })
+  await expect(name).toBeVisible()
+  await expect(link).toHaveAttribute('href', `${detail}/students/${ROSTER_STUDENT}`)
+  await expect(panel.getByText('pending@example.com')).toBeVisible()
+  await expect(panel.getByRole('link', { name: 'pending@example.com' })).toHaveCount(0)
+
+  for (const target of [
+    activity, distribution, roster, panel.getByRole('searchbox'), panel.getByRole('button', { name: '搜尋' }),
+    link, panel.getByRole('button', { name: `移除 ${LONG_EMAIL}` }),
+    panel.getByRole('button', { name: '載入更多' }), importButton,
+    panel.getByLabel('名單（姓名,學號）'), panel.getByLabel('從 .csv 或 .txt 檔載入'),
+  ]) await expect44(target)
+
+  for (const text of [name, link.locator('span')]) {
+    expect(await text.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+  }
+  for (const text of [panel.getByText('合成待加入學生'), panel.getByText('pending@example.com')]) {
+    expect(await text.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getClientRects().length
+    })).toBe(1)
+  }
+  await expectNoOverflow(page)
+  await expectNoA11yViolations(page)
+  // Focus is asserted above. Capture the standard selected tab without a transient focus ring.
+  await roster.evaluate((element: HTMLElement) => element.blur())
+  await expect(roster).not.toBeFocused()
+  await expect(importButton).not.toBeFocused()
+  await expect(importButton).not.toHaveCSS('outline-style', 'solid')
+  await expectScreenshot(page, 'classroom-roster.png')
+
+  if (info.project.name === 'mobile') {
+    const navigation = page.getByRole('navigation', { name: '主要區域' })
+    await expect(navigation).toBeInViewport()
+    for (const target of [link, panel.getByRole('button', { name: '載入更多' }), importButton]) {
+      await target.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      await expect.poll(async () => {
+        const [control, dock] = await Promise.all([target.boundingBox(), navigation.boundingBox()])
+        return Boolean(control && dock && control.y >= 0 && control.y + control.height <= dock.y)
+      }).toBe(true)
+      await target.click({ trial: true })
+    }
+  }
+})
+
+test('opens the existing roster URL, searches and paginates in the same classroom, and returns from a student', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, `${detail}/students`)
+  const roster = page.getByRole('tab', { name: '學生名單', selected: true })
+  await expect(roster).toBeVisible()
+  const panel = page.getByRole('tabpanel', { name: '學生名單' })
+  const search = panel.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toBeVisible()
+  await expect(panel.getByRole('link', { name: 'later@example.com' })).toHaveCount(0)
+  await search.fill('合成')
+  const searched = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname === rosterApi && url.searchParams.get('q') === '合成' && !url.searchParams.has('cursor')
+  })
+  await search.press('Enter')
+  await searched
+
+  const next = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname === rosterApi && url.searchParams.get('q') === '合成' && url.searchParams.get('cursor') === ROSTER_CURSOR
+  })
+  await panel.getByRole('button', { name: '載入更多' }).click()
+  await next
+  await expect(panel.getByRole('link', { name: 'later@example.com' })).toBeVisible()
+  await panel.getByRole('link', { name: LONG_EMAIL }).click()
+  await expect(page).toHaveURL(new RegExp(`${detail}/students/${ROSTER_STUDENT}$`))
+  await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: '學生名單' }).click()
+  await expect(roster).toBeVisible()
+  await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: ROSTER_TITLE }).click()
+  await expect(page.getByRole('tab', { name: '討論活動', selected: true })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`${detail}$`))
+})
+
+test('shows a skeleton, retries a read error and displays the empty roster', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, `${detail}/students`, 'error-then-empty')
+  const panel = page.getByRole('tabpanel', { name: '學生名單' })
+  await expect(panel.locator('[aria-busy="true"]')).toBeVisible()
+  await page.evaluate(() => {
+    sessionStorage.removeItem('e2e-classroom-roster-loading')
+    window.dispatchEvent(new Event('e2e-roster-resume'))
+  })
+  const alert = panel.getByRole('alert')
+  await expect(alert).toContainText('系統發生錯誤')
+  const retry = alert.getByRole('button', { name: '重試' })
+  await expect44(retry)
+  await page.evaluate(() => sessionStorage.setItem('e2e-classroom-roster-retry', 'ready'))
+  await retry.click()
+  await expect(panel.getByText(/名單是空的/)).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await expectNoOverflow(page)
+  await expectNoA11yViolations(page)
+})
+
+test('keeps the archived roster readable and its membership controls disabled', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, `/teacher/classrooms/${ARCHIVED_ROSTER_ROOM}/students`)
+  await expect(page.getByRole('heading', { level: 1, name: ARCHIVED_ROSTER_TITLE })).toBeVisible()
+  await expect(page.getByText('已封存（唯讀）', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'AI 模型設定' })).toHaveAttribute('href', `/teacher/classrooms/${ARCHIVED_ROSTER_ROOM}/ai`)
+  const panel = page.getByRole('tabpanel', { name: '學生名單' })
+  await expect(panel.getByRole('searchbox')).toBeEnabled()
+  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toHaveAttribute('href', new RegExp(`${ARCHIVED_ROSTER_ROOM}/students/${ROSTER_STUDENT}$`))
+  const removeButton = panel.getByRole('button', { name: `移除 ${LONG_EMAIL}` })
+  await expect(removeButton).toBeDisabled()
+  await expect(removeButton.locator('svg.lucide-lock-keyhole')).toBeVisible()
+  const importButton = panel.getByRole('button', { name: '匯入', exact: true })
+  await expect(importButton).toBeDisabled()
+  await expect(importButton.locator('svg.lucide-lock-keyhole')).toBeVisible()
+  await expect(panel.getByLabel('名單（姓名,學號）')).toBeDisabled()
+  await expect(panel.getByLabel('從 .csv 或 .txt 檔載入')).toBeDisabled()
+  await importButton.evaluate((element: HTMLButtonElement) => element.form?.requestSubmit())
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await expectNoOverflow(page)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'classroom-roster-archived.png')
+})
+
+test('an administrator uses the same roster with the admin return links', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  const adminDetail = `/admin/classrooms/${ROSTER_ROOM}`
+  await open(page, `${adminDetail}/students`)
+  const panel = page.getByRole('tabpanel', { name: '學生名單' })
+  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toHaveAttribute('href', `${adminDetail}/students/${ROSTER_STUDENT}`)
+  await expect(panel.getByRole('button', { name: /重設.*密碼/ }).first()).toBeVisible()
+  await expect(page.getByRole('link', { name: '查看診斷紀錄' })).toHaveAttribute('href', `/admin/diagnostics?classroom_id=${ROSTER_ROOM}`)
+  await expectNoOverflow(page)
+  await expectNoA11yViolations(page)
+})
+
+test('a student cannot open the staff roster or send a roster request', async ({ page, loginAs }) => {
+  await loginAs('student')
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === rosterApi) requests.push(request.url())
+  })
+  await open(page, `${detail}/students`)
+  await expect(page.getByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '學生名單' })).toHaveCount(0)
+  expect(requests).toEqual([])
+})

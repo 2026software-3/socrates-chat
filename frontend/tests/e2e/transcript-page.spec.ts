@@ -1,0 +1,178 @@
+import type { Locator, Page } from '@playwright/test'
+import { LONG_NAME, ROSTER_ROOM, ROSTER_STUDENT } from '../../src/test/e2e-classroom-roster-data'
+import {
+  TRANSCRIPT_END, TRANSCRIPT_ID, TRANSCRIPT_MESSAGES, TRANSCRIPT_SCENARIO, TRANSCRIPT_TITLE,
+} from '../../src/test/e2e-transcript-data'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+
+const classroom = `/teacher/classrooms/${ROSTER_ROOM}`
+const student = `${classroom}/students/${ROSTER_STUDENT}`
+const transcript = `${classroom}/conversations/${TRANSCRIPT_ID}`
+const apiPath = `/api/summaries/${TRANSCRIPT_ID}/messages`
+const studentReturn = (page: Page) => page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: LONG_NAME })
+const messages = (page: Page) => page.getByRole('list', { name: '對話內容' })
+
+async function open(page: Page, path = transcript, scenario = 'transcript') {
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: TRANSCRIPT_SCENARIO, value: scenario })
+  await page.goto(path)
+}
+
+async function expect44(target: Locator) {
+  await expect(target).toBeVisible()
+  const bounds = await target.boundingBox()
+  expect(bounds?.width).toBeGreaterThanOrEqual(44)
+  expect(bounds?.height).toBeGreaterThanOrEqual(44)
+}
+
+async function expectWrap(target: Locator) {
+  const metrics = await target.evaluate((element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    return {
+      lines: new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size,
+      overflow: element.scrollWidth - element.clientWidth,
+    }
+  })
+  expect(metrics.lines).toBeGreaterThan(1)
+  expect(metrics.overflow).toBeLessThanOrEqual(0)
+}
+
+test('teacher transcript stays readable, keyboard-accessible and read-only at every width', async ({ page, loginAs }, info) => {
+  await loginAs('teacher')
+  await open(page)
+  const content = page.getByRole('main')
+  await expect(content.getByRole('heading', { name: TRANSCRIPT_TITLE, level: 1 })).toBeVisible()
+  const displayedDate = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeZone: 'Asia/Taipei' })
+    .format(new Date(TRANSCRIPT_END))
+  await expect(content.getByText(`結束於 ${displayedDate}`)).toBeVisible()
+  await expect(content.getByRole('status').filter({ hasText: '唯讀' })).toBeVisible()
+  const list = messages(page)
+  const entries = list.getByRole('listitem')
+  await expect(entries).toHaveCount(TRANSCRIPT_MESSAGES.length)
+  const texts = entries.locator('p')
+  expect(await texts.allTextContents()).toEqual([...TRANSCRIPT_MESSAGES])
+  for (let index = 0; index < TRANSCRIPT_MESSAGES.length; index += 1) {
+    await expect(entries.nth(index).getByText(index % 2 ? LONG_NAME : 'AI', { exact: true })).toBeVisible()
+  }
+  await expect(entries.last().getByText('語音輸入')).toBeVisible()
+  await expect(entries.first().getByText('語音輸入')).toHaveCount(0)
+  const ai = await entries.first().locator(':scope > div').boundingBox()
+  const studentMessage = await entries.nth(1).locator(':scope > div').boundingBox()
+  const row = await entries.first().boundingBox()
+  expect(ai?.x).toBe(row?.x)
+  expect(studentMessage!.x).toBeGreaterThan(row!.x)
+  expect(studentMessage!.x + studentMessage!.width).toBeCloseTo(row!.x + row!.width, 0)
+  await expect(texts.nth(1)).toHaveCSS('white-space', 'pre-wrap')
+  await expectWrap(texts.nth(1))
+  if (info.project.name === 'mobile') await expectWrap(entries.nth(1).getByText(LONG_NAME))
+  expect(await page.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+  expect(await list.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+
+  await expect(content.getByRole('textbox')).toHaveCount(0)
+  for (const role of ['button', 'link'] as const) {
+    await expect(content.getByRole(role, { name: /傳送|送出|編輯|刪除|錄音|結束對話/u })).toHaveCount(0)
+  }
+  const back = page.getByRole('banner').getByRole('link', { name: '返回教室' })
+  const crumb = studentReturn(page)
+  await expect(back).toHaveAttribute('href', classroom)
+  for (const target of [back, crumb, content.getByRole('link', { name: '教室管理' })]) await expect44(target)
+  await crumb.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(crumb).toBeFocused()
+  await expect(crumb).toHaveCSS('outline-style', 'solid')
+  await expectNoA11yViolations(page)
+  await page.mouse.move(0, 0)
+  await crumb.evaluate((element) => { element.blur(); window.scrollTo(0, 0) })
+  await expectScreenshot(page, 'transcript.png')
+
+  if (info.project.name === 'mobile') {
+    // The transcript uses the focus shell. Verify the final message can be reached without a work-area dock.
+    await expect(page.getByRole('navigation', { name: '主要區域' })).toHaveCount(0)
+    await texts.last().scrollIntoViewIfNeeded()
+    await expect(texts.last()).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await expect(back).toBeInViewport()
+  }
+})
+
+test.describe('transcript flows independent of viewport', () => {
+  test.skip(({ viewport }) => viewport?.width !== 1440, 'Functional flows use the desktop project')
+
+  test('follows the existing summary entry, reloads the deep link and returns through the student roster', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await open(page, student)
+    const link = page.getByRole('link', { name: '查看完整對話' })
+    await expect(link).toHaveAttribute('href', transcript)
+    const requested = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return url.pathname === apiPath && url.searchParams.get('language') === 'zh-TW'
+    })
+    await link.click()
+    await requested
+    await expect(page).toHaveURL(transcript)
+    await expect(messages(page).getByRole('listitem')).toHaveCount(TRANSCRIPT_MESSAGES.length)
+    await page.reload()
+    await expect(messages(page).getByRole('listitem')).toHaveCount(TRANSCRIPT_MESSAGES.length)
+    await studentReturn(page).press('Enter')
+    await expect(page).toHaveURL(student)
+    await expect(link).toBeVisible()
+    await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: '學生名單' }).click()
+    await expect(page).toHaveURL(`${classroom}/students`)
+    await expect(page.getByRole('tab', { name: '學生名單', selected: true })).toBeVisible()
+  })
+
+  test('keeps every administrator message masked', async ({ page, loginAs }) => {
+    await loginAs('admin')
+    await open(page, transcript.replace('/teacher/', '/admin/'))
+    await expect(messages(page).getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length)
+    expect(await messages(page).locator('p').allTextContents()).toEqual(TRANSCRIPT_MESSAGES.map(() => 'message'))
+    await expect(studentReturn(page)).toHaveAttribute('href', student.replace('/teacher/', '/admin/'))
+  })
+
+  test('rejects student access to both staff routes before requesting a transcript', async ({ page, loginAs }) => {
+    await loginAs('student')
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === apiPath) requests.push(request.url())
+    })
+    for (const path of [transcript, transcript.replace('/teacher/', '/admin/')]) {
+      await open(page, path)
+      await expect(page.getByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
+      await expect(messages(page)).toHaveCount(0)
+    }
+    expect(requests).toEqual([])
+  })
+
+  test('shows a skeleton, retries the same request and preserves navigation when empty', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    const reads: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === apiPath) reads.push(url.pathname + url.search)
+    })
+    await open(page, transcript, 'retry')
+    await expect(page.locator('[aria-busy="true"] .vedute-skeleton').first()).toBeVisible()
+    await page.evaluate(() => {
+      sessionStorage.setItem('e2e-transcript-read', 'released')
+      window.dispatchEvent(new Event('e2e-transcript-release'))
+    })
+    const alert = page.getByRole('alert').filter({ hasText: '系統發生錯誤' })
+    const retry = alert.getByRole('button', { name: '重試' })
+    await expect(alert).toHaveClass(/vedute-alert/)
+    await expect(alert).toContainText('e2e-transcript')
+    await expect44(retry)
+    await retry.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(retry).toBeFocused()
+    await expect(retry).toHaveCSS('outline-style', 'solid')
+    await page.evaluate(() => sessionStorage.setItem('e2e-transcript-read', 'retry'))
+    await retry.press('Enter')
+    await expect(messages(page).getByRole('listitem')).toHaveCount(TRANSCRIPT_MESSAGES.length)
+    expect(reads.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(reads)).toEqual(new Set([`${apiPath}?language=zh-TW`]))
+    await open(page, transcript, 'empty')
+    await expect(page.getByText('這場對話沒有訊息。')).toBeVisible()
+    await expect(page.getByText(/唯讀/u)).toBeVisible()
+    await expect(studentReturn(page)).toHaveAttribute('href', student)
+  })
+})

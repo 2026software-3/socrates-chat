@@ -1,4 +1,5 @@
-import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { LockKeyhole, Search, UserRound } from 'lucide-react'
+import { useRef, useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
@@ -13,6 +14,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { Button as VeduteButton } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { StatusChip } from '@/components/vedute/status-chip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -32,7 +38,12 @@ import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/l
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
-function ImportPanel({ classroomId, onImported }: { classroomId: string; onImported: () => void }) {
+function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
+  classroomId: string
+  readOnly: boolean
+  classroomDetail: boolean
+  onImported: () => void
+}) {
   const t = useT()
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
@@ -40,10 +51,11 @@ function ImportPanel({ classroomId, onImported }: { classroomId: string; onImpor
   const [result, setResult] = useState<RosterImportResult>()
   const busy = useRef(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
+  const SubmitButton = classroomDetail ? VeduteButton : Button
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || readOnly) return
     try {
       setText(await file.text())
       setError(undefined)
@@ -54,7 +66,7 @@ function ImportPanel({ classroomId, onImported }: { classroomId: string; onImpor
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (busy.current) return
+    if (busy.current || readOnly) return
     if (!text.trim()) {
       setError(t('teacher.roster.textRequired'))
       return
@@ -88,6 +100,7 @@ function ImportPanel({ classroomId, onImported }: { classroomId: string; onImpor
             <Label htmlFor="roster-text">{t('teacher.roster.textLabel')}</Label>
             <Textarea
               id="roster-text"
+              disabled={readOnly}
               rows={6}
               placeholder={t('teacher.roster.textPlaceholder')}
               value={text}
@@ -98,16 +111,17 @@ function ImportPanel({ classroomId, onImported }: { classroomId: string; onImpor
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="roster-file">{t('teacher.roster.fileLabel')}</Label>
-            <Input id="roster-file" type="file" accept=".csv,.txt,text/csv,text/plain" onChange={(e) => void onFile(e)} />
+            <Input id="roster-file" disabled={readOnly} type="file" accept=".csv,.txt,text/csv,text/plain" className={classroomDetail ? 'min-h-11' : undefined} onChange={(e) => void onFile(e)} />
           </div>
           {error ? (
             <Alert variant="destructive" role="alert">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-          <Button type="submit" disabled={pending}>
+          <SubmitButton type="submit" disabled={pending || readOnly}>
+            {classroomDetail && readOnly ? <LockKeyhole aria-hidden="true" /> : null}
             {pending ? t('teacher.working') : t('teacher.roster.importButton')}
-          </Button>
+          </SubmitButton>
         </form>
         {/* 常駐的 live region，內容出現時才會被朗讀 */}
         <div aria-live="polite">
@@ -252,8 +266,36 @@ export function RosterPage() {
   )
 }
 
+function RosterReadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const t = useT()
+  return (
+    <VeduteAlert kind="error">
+      <p className="type-body-strong">{errorText(t, error)}</p>
+      {isApiError(error) && error.requestId ? (
+        <p className="type-note">{t('common.requestId', { id: error.requestId })}</p>
+      ) : null}
+      <div><VeduteButton variant="quiet" onClick={onRetry}>{t('common.retry')}</VeduteButton></div>
+    </VeduteAlert>
+  )
+}
+
+function RosterEmpty({ children }: { children: ReactNode }) {
+  return <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">{children}</p>
+}
+
+type RosterActionButtonProps = Pick<ComponentProps<typeof Button>, 'aria-label' | 'children' | 'disabled' | 'onClick'> & {
+  classroomDetail: boolean
+  destructive?: boolean
+}
+
+function RosterActionButton({ classroomDetail, destructive, ...props }: RosterActionButtonProps) {
+  return classroomDetail
+    ? <VeduteButton variant="quiet" {...props} />
+    : <Button variant={destructive ? 'destructive' : 'outline'} size="sm" {...props} />
+}
+
 /** 單一教室的學生名單與操作。 */
-export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
+export function ClassroomRoster({ classroom, classroomDetail = false }: { classroom: Classroom; classroomDetail?: boolean }) {
   const t = useT()
   const base = useClassroomsBase()
   // 搜尋與人數都由後端計算：送出搜尋後從第一頁重新載入，其餘頁按「載入更多」才取
@@ -276,8 +318,18 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
 
   const students = roster.items
   const total = roster.page?.total ?? 0
+  const Empty = classroomDetail ? RosterEmpty : EmptyBlock
+  const ReadError = classroomDetail ? RosterReadError : ErrorBlock
+  const searchField = {
+    id: 'roster-search',
+    type: 'search',
+    maxLength: 100,
+    value: input,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => setInput(event.target.value),
+  }
 
   function open(a: AccountAction) {
+    if (classroom.is_archived && a.kind === 'remove') return
     setReason('')
     setConfirmText('')
     setActionError(undefined)
@@ -312,19 +364,19 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
   const resetButton = (s: StudentRow) => {
     const target = isAdmin ? resetTargetOf(s, classroom.name) : undefined
     if (!target) return null
+    const label = t('admin.reset.resetConfirm')
     return (
-      <Button
-        variant="outline"
-        size="sm"
-        aria-label={
-          target.kind === 'email'
+      <RosterActionButton
+        classroomDetail={classroomDetail}
+        aria-label={classroomDetail
+          ? `${label} ${s.email ?? s.student_number}`
+          : target.kind === 'email'
             ? t('admin.reset.resetPassword', { email: target.email })
-            : t('admin.reset.resetStudent', { studentNumber: target.studentNumber })
-        }
+            : t('admin.reset.resetStudent', { studentNumber: target.studentNumber })}
         onClick={() => setToReset(target)}
       >
-        {t('admin.reset.resetConfirm')}
-      </Button>
+        {label}
+      </RosterActionButton>
     )
   }
 
@@ -334,54 +386,57 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
       {resetButton(s)}
       {isAdmin && s.has_account ? (
         s.disabled ? (
-          <Button
-            variant="outline"
-            size="sm"
+          <RosterActionButton
+            classroomDetail={classroomDetail}
             disabled={pending}
             aria-label={t('teacher.roster.enableLabel', { email: s.email ?? s.student_number })}
             onClick={() => void enable(s.id!)}
           >
             {t('teacher.roster.enable')}
-          </Button>
+          </RosterActionButton>
         ) : (
-          <Button
-            variant="outline"
-            size="sm"
+          <RosterActionButton
+            classroomDetail={classroomDetail}
             aria-label={t('teacher.roster.disableLabel', { email: s.email ?? s.student_number })}
             onClick={() => open({ kind: 'disable', email: s.email ?? s.student_number, id: s.id! })}
           >
             {t('teacher.roster.disable')}
-          </Button>
+          </RosterActionButton>
         )
       ) : null}
-      <Button
-        variant="outline"
-        size="sm"
+      <RosterActionButton
+        classroomDetail={classroomDetail}
+        disabled={classroom.is_archived}
         aria-label={t('teacher.roster.removeLabel', { email: s.email ?? s.student_number })}
         onClick={() => open({ kind: 'remove', email: s.email ?? s.student_number, id: s.id })}
       >
+        {classroomDetail && classroom.is_archived ? <LockKeyhole aria-hidden="true" /> : null}
         {t('teacher.roster.remove')}
-      </Button>
-      <Button
-        variant="destructive"
-        size="sm"
-        aria-label={t('teacher.roster.deleteLabel', { email: s.email ?? s.student_number })}
+      </RosterActionButton>
+      <RosterActionButton
+        classroomDetail={classroomDetail}
+        destructive
+        aria-label={classroomDetail
+          ? `${t('teacher.roster.deleteAccount')} ${s.email ?? s.student_number}`
+          : t('teacher.roster.deleteLabel', { email: s.email ?? s.student_number })}
         onClick={() => open({ kind: 'delete', email: s.email ?? s.student_number, id: s.id, studentNumber: s.student_number })}
       >
         {t('teacher.roster.deleteAccount')}
-      </Button>
+      </RosterActionButton>
     </>
   )
 
   /** 有帳號的學生可點進去看他的討論情形。 */
-  const studentLink = (s: StudentRow) =>
-    s.has_account ? (
-      <Link to={`${base}/${classroom.id}/students/${s.id}`} className="underline-offset-4 hover:underline">
-        {s.email ?? s.student_number}
-      </Link>
-    ) : (
-      s.email ?? s.student_number
-    )
+  function studentLink(s: StudentRow) {
+    const label = s.email ?? s.student_number
+    if (!s.has_account) return label
+    const to = `${base}/${classroom.id}/students/${s.id}`
+    return classroomDetail ? (
+      <VeduteButton asChild variant="link" className="max-w-full whitespace-normal">
+        <Link to={to}><span className="min-w-0 wrap-anywhere">{label}</span></Link>
+      </VeduteButton>
+    ) : <Link to={to} className="underline-offset-4 hover:underline">{label}</Link>
+  }
 
   const target = action?.email ?? ''
   const closeDialog = (o: boolean) => {
@@ -390,41 +445,100 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-medium">{t('teacher.roster.heading', { name: classroom.name })}</h2>
-      {roster.loading && !students ? <LoadingBlock /> : null}
-      {roster.error ? <ErrorBlock error={roster.error} onRetry={roster.reload} /> : null}
-      {actionError && action === null ? (
-        <Alert variant="destructive" role="alert">
-          <AlertDescription>{actionError}</AlertDescription>
-        </Alert>
+      <h2 className={classroomDetail ? 'type-h2' : 'text-xl font-medium'}>
+        {classroomDetail ? t('classrooms.students') : t('teacher.roster.heading', { name: classroom.name })}
+      </h2>
+      {roster.loading && !students ? (
+        classroomDetail ? (
+          <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </SkeletonRegion>
+        ) : <LoadingBlock />
       ) : null}
-      {students && total === 0 && !query ? <EmptyBlock>{t('teacher.roster.empty')}</EmptyBlock> : null}
+      {roster.error ? <ReadError error={roster.error} onRetry={roster.reload} /> : null}
+      {actionError && action === null ? (
+        classroomDetail ? <VeduteAlert kind="error">{actionError}</VeduteAlert> : (
+          <Alert variant="destructive" role="alert">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        )
+      ) : null}
+      {students && total === 0 && !query ? (
+        <Empty>{t(classroom.is_archived ? 'teacher.roster.emptyArchived' : 'teacher.roster.empty')}</Empty>
+      ) : null}
       {students && (total > 0 || query) ? (
         <div className="space-y-3">
-          <p className="text-sm font-medium" aria-live="polite">
+          <p className={classroomDetail ? 'type-body-strong' : 'text-sm font-medium'} aria-live="polite">
             {t('teacher.roster.count', { count: total })}
           </p>
           <form
-            className="flex max-w-sm items-end gap-2"
+            className={classroomDetail ? 'flex items-end gap-2' : 'flex max-w-sm items-end gap-2'}
             role="search"
             onSubmit={(e) => {
               e.preventDefault()
               setQuery(input.trim())
             }}
           >
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor="roster-search">{t('teacher.roster.searchLabel')}</Label>
-              <Input id="roster-search" type="search" maxLength={100} value={input} onChange={(e) => setInput(e.target.value)} />
-            </div>
-            <Button type="submit" variant="outline">
-              {t('teacher.roster.searchButton')}
-            </Button>
+            {classroomDetail ? (
+              <>
+                <div className="min-w-0 flex-1">
+                  <Field {...searchField} label={(
+                    <span className="inline-flex items-center gap-2">
+                      <Search aria-hidden="true" className="size-4 shrink-0" />
+                      {t('teacher.roster.searchLabel')}
+                    </span>
+                  )} />
+                </div>
+                <VeduteButton type="submit" variant="quiet">{t('teacher.roster.searchButton')}</VeduteButton>
+              </>
+            ) : (
+              <>
+                <div className="flex-1 space-y-1.5">
+                  <Label htmlFor={searchField.id}>{t('teacher.roster.searchLabel')}</Label>
+                  <Input {...searchField} />
+                </div>
+                <Button type="submit" variant="outline">{t('teacher.roster.searchButton')}</Button>
+              </>
+            )}
           </form>
           {students.length === 0 ? (
-            <EmptyBlock>{t('teacher.roster.noMatch')}</EmptyBlock>
+            <Empty>{t('teacher.roster.noMatch')}</Empty>
           ) : (
             <>
-              {!wide ? (
+              {classroomDetail ? (
+                <ul aria-label={t('teacher.roster.title')} className="divide-y divide-ink-faint border border-ink bg-surface">
+                  {students.map((s) => {
+                    const status = statusOf(s)
+                    const initial = Array.from(s.display_name?.trim() ?? '')[0]
+                    return (
+                      <li key={s.id} className="flex min-w-0 flex-col gap-2 p-4 md:flex-row md:items-center md:gap-4">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <span aria-hidden="true" className="type-note grid size-10 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper text-ink">
+                            {initial ?? <UserRound className="size-4" />}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                              {s.display_name ? <p className="type-h3 min-w-0">{s.display_name}</p> : null}
+                              <StatusChip tone={status === 'active' ? 'active' : status === 'pending' ? 'draft' : 'inactive'}>
+                                {t(`teacher.roster.status.${status}`)}
+                              </StatusChip>
+                            </div>
+                            <p className="type-body">{studentLink(s)}</p>
+                            {s.email ? <p className="type-note text-ink-soft">{s.student_number}</p> : null}
+                            <p className="type-note text-ink-soft">
+                              {t('teacher.roster.completedColumn')}：{s.completed_conversations}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 md:max-w-xs md:shrink-0 md:justify-end">
+                          {rowActions(s)}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : !wide ? (
                 /* 手機：每位學生一張卡片，操作按鈕不會被擠到畫面外 */
                 <ul className="space-y-3" aria-label={t('teacher.roster.title')}>
                   {students.map((s) => {
@@ -479,12 +593,21 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
               )}
             </>
           )}
-          <LoadMore hasMore={roster.hasMore} loading={roster.loadingMore} error={roster.moreError} onLoadMore={roster.loadMore} />
+          {classroomDetail ? (
+            roster.moreError ? <RosterReadError error={roster.moreError} onRetry={roster.loadMore} />
+              : roster.hasMore ? (
+                <VeduteButton variant="quiet" disabled={roster.loadingMore} onClick={roster.loadMore}>
+                  {t(roster.loadingMore ? 'common.loadingMore' : 'common.loadMore')}
+                </VeduteButton>
+              ) : null
+          ) : <LoadMore hasMore={roster.hasMore} loading={roster.loadingMore} error={roster.moreError} onLoadMore={roster.loadMore} />}
         </div>
       ) : null}
 
       <ImportPanel
         classroomId={classroom.id}
+        classroomDetail={classroomDetail}
+        readOnly={classroom.is_archived}
         onImported={() => {
           setActionError(undefined)
           roster.reload()
@@ -494,14 +617,18 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
       <ResetPasswordDialog target={toReset} onClose={() => setToReset(undefined)} />
 
       <AccountDialog
-        open={action?.kind === 'remove'}
+        open={!classroom.is_archived && action?.kind === 'remove'}
         onOpenChange={closeDialog}
         title={t('teacher.roster.removeTitle')}
         description={t('teacher.roster.removeBody', { email: target, classroom: classroom.name })}
         confirmLabel={t('teacher.roster.remove')}
         pending={pending}
         error={action?.kind === 'remove' ? actionError : undefined}
-        onConfirm={() => void run(() => api.delete(`/api/classrooms/${classroom.id}/roster/${encodeURIComponent(action?.kind === 'remove' ? target.includes('@') ? target : action.id : '')}`), 'teacher.roster.removed')}
+        onConfirm={() => {
+          if (classroom.is_archived || action?.kind !== 'remove') return
+          const identifier = target.includes('@') ? target : action.id
+          void run(() => api.delete(`/api/classrooms/${classroom.id}/roster/${encodeURIComponent(identifier)}`), 'teacher.roster.removed')
+        }}
       />
 
       <AccountDialog

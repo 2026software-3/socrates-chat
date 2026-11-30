@@ -1,21 +1,21 @@
-import { Pencil } from 'lucide-react'
+import { ArrowRight, Pencil, Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
-import { ArchiveViewToggle } from '@/components/archive-view-toggle'
 import { ConfirmDialog } from '@/features/chat/confirm-dialog'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Page } from '@/components/page'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
+import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
+import { Textarea } from '@/components/vedute/textarea'
 import { useT, errorText } from '@/i18n'
-import { api } from '@/lib/api'
+import { api, isApiError } from '@/lib/api'
 import type { Classroom } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
@@ -78,58 +78,73 @@ function ClassroomForm({
 
   return (
     <form onSubmit={(event) => void submit(event)} className="space-y-3" noValidate>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-name`}>{t('classrooms.name')}</Label>
-        <Input
-          id={`${idPrefix}-name`}
-          required
-          maxLength={255}
-          autoComplete="off"
-          placeholder={placeholder}
-          value={values.name}
-          aria-invalid={error ? true : undefined}
-          onChange={(event) => setValues({ ...values, name: event.target.value })}
-        />
-      </div>
+      <Field
+        id={`${idPrefix}-name`}
+        label={t('classrooms.name')}
+        required
+        maxLength={255}
+        autoComplete="off"
+        placeholder={placeholder}
+        value={values.name}
+        aria-invalid={error ? true : undefined}
+        onChange={(event) => setValues({ ...values, name: event.target.value })}
+      />
       {nameOnly ? null : (
-      <>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-year`}>{t('classrooms.year')}</Label>
-        <Input
-          id={`${idPrefix}-year`}
-          maxLength={100}
-          value={values.year_label}
-          onChange={(event) => setValues({ ...values, year_label: event.target.value })}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-description`}>{t('classrooms.description')}</Label>
-        <Textarea
-          id={`${idPrefix}-description`}
-          rows={3}
-          maxLength={2000}
-          value={values.description}
-          onChange={(event) => setValues({ ...values, description: event.target.value })}
-        />
-      </div>
-      </>
+        <>
+          <Field
+            id={`${idPrefix}-year`}
+            label={t('classrooms.year')}
+            maxLength={100}
+            value={values.year_label}
+            onChange={(event) => setValues({ ...values, year_label: event.target.value })}
+          />
+          <Textarea
+            id={`${idPrefix}-description`}
+            label={t('classrooms.description')}
+            maxLength={2000}
+            value={values.description}
+            onChange={(event) => setValues({ ...values, description: event.target.value })}
+          />
+        </>
       )}
       {error ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{error instanceof Error && error.name !== 'ApiError' ? error.message : errorText(t, error)}</AlertTitle>
+        <Alert kind="error">
+          <p>{error instanceof Error && error.name !== 'ApiError' ? error.message : errorText(t, error)}</p>
         </Alert>
       ) : null}
       <div className="flex justify-end gap-2">
         {onCancel ? (
-          <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
+          <Button type="button" variant="quiet" disabled={pending} onClick={onCancel}>
             {t('common.cancel')}
           </Button>
         ) : null}
-        <Button type="submit" disabled={pending || !values.name.trim()}>
+        <Button type="submit" variant={nameOnly ? 'quiet' : 'primary'} disabled={pending || !values.name.trim()}>
           {pending ? pendingLabel : submitLabel}
         </Button>
       </div>
     </form>
+  )
+}
+
+const views = [
+  { value: 'active', archived: false, label: 'archiveView.active' },
+  { value: 'archived', archived: true, label: 'archiveView.archived' },
+] as const
+
+const classroomGrid = 'grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3'
+
+function ClassroomError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const t = useT()
+  return (
+    <Alert kind="error">
+      <p className="type-body-strong">{errorText(t, error)}</p>
+      {isApiError(error) && error.requestId ? (
+        <p className="type-note">{t('common.requestId', { id: error.requestId })}</p>
+      ) : null}
+      {onRetry ? (
+        <div><Button variant="quiet" onClick={onRetry}>{t('common.retry')}</Button></div>
+      ) : null}
+    </Alert>
   )
 }
 
@@ -140,13 +155,17 @@ export function ClassroomsPage() {
   const canCreate = auth.status === 'authed' && auth.me.roles.teacher
   const { data, error, loading, reload } = useFetch<Classroom[]>('/api/classrooms')
   const [editing, setEditing] = useState<Classroom>()
-  const [showArchived, setShowArchived] = useState(false)
   const [deleting, setDeleting] = useState<Classroom>()
   const [archiving, setArchiving] = useState<string>()
   const [archiveError, setArchiveError] = useState<unknown>()
   const [notice, setNotice] = useState('')
   const [creating, setCreating] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState<Classroom>()
+
+  function openCreate() {
+    setNotice('')
+    setCreating(true)
+  }
 
   async function create(values: ClassroomValues) {
     setNotice('')
@@ -191,102 +210,117 @@ export function ClassroomsPage() {
     reload()
   }
 
-  const visible = data?.filter((room) => room.is_archived === showArchived)
+  const classroomViews = views.map((view) => ({
+    ...view,
+    rooms: data?.filter((room) => room.is_archived === view.archived),
+  }))
   const missingModel = data?.filter((room) => room.ai_model_missing).length ?? 0
   const title = canCreate ? t('classrooms.title.teacher') : t('classrooms.title.admin')
 
   return (
-    <Page
-      title={title}
-      actions={
-        canCreate ? (
-          <Button type="button" onClick={() => { setNotice(''); setCreating(true) }}>
-            {t('classrooms.new')}
-          </Button>
-        ) : undefined
-      }
-    >
-      <p className="text-muted-foreground text-sm">{t('classrooms.intro')}</p>
-      {archiveError ? <ErrorBlock error={archiveError} /> : null}
+    <Page title={title}>
+      {archiveError ? <ClassroomError error={archiveError} /> : null}
       {canCreate && missingModel > 0 ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{t('classrooms.noModel.banner', { count: missingModel })}</AlertTitle>
+        <Alert kind="error">
+          <p>{t('classrooms.noModel.banner', { count: missingModel })}</p>
         </Alert>
       ) : null}
-      {notice ? <p role="status" className="text-sm text-green-700 dark:text-green-400">{notice}</p> : null}
-      <ArchiveViewToggle archived={showArchived} onChange={setShowArchived} />
-      {loading && !data ? <LoadingBlock /> : null}
-      {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
-      {visible && visible.length === 0 ? (
-        <EmptyBlock>
-          {showArchived ? t('classrooms.emptyArchived') : canCreate ? t('classrooms.empty') : t('classrooms.empty.admin')}
-        </EmptyBlock>
-      ) : null}
-      {visible && visible.length > 0 ? (
-        <div className="rounded-md border">
-          <Table aria-label={title}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('classrooms.col.name')}</TableHead>
-                <TableHead>{t('classrooms.col.detail')}</TableHead>
-                <TableHead>{t('classrooms.col.status')}</TableHead>
-                <TableHead>{t('classrooms.col.actions')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.map((classroom) => (
-                <TableRow key={classroom.id}>
-                  <TableCell className="font-medium">
-                    <Link to={`${base}/${classroom.id}`} className="underline underline-offset-2">
-                      {classroom.name}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground max-w-80 whitespace-normal">
-                    {[classroom.year_label, classroom.description].filter(Boolean).join(' · ') || '—'}
-                  </TableCell>
-                  <TableCell>
-                    {classroom.is_archived ? t('classrooms.archived') : t('classrooms.active')}
-                    {canCreate && classroom.ai_model_missing ? (
-                      <Link to={`${base}/${classroom.id}/ai`} className="text-destructive mt-1 block text-xs underline underline-offset-2">
-                        {t('classrooms.noModel.row')}
-                      </Link>
-                    ) : null}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-1">
-                      <Button asChild variant="ghost">
-                        <Link to={`${base}/${classroom.id}`}>{t(classroom.is_archived ? 'classrooms.view' : 'classrooms.open')}</Link>
-                      </Button>
-                      <Button
-                        disabled={classroom.is_archived || !!archiving}
-                        type="button"
-                        variant="ghost"
-                        aria-label={t('classrooms.edit', { name: classroom.name })}
-                        onClick={() => {
-                          setNotice('')
-                          setEditing(classroom)
-                        }}
-                      >
-                        <Pencil aria-hidden />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        disabled={!!archiving}
-                        onClick={() => (classroom.is_archived ? void toggleArchive(classroom) : setConfirmArchive(classroom))}
-                      >
-                        {t(classroom.is_archived ? 'classrooms.restore' : 'classrooms.archive')}
-                      </Button>
-                      <Button variant="ghost" disabled={!!archiving} onClick={() => setDeleting(classroom)}>
-                        {t('classrooms.delete')}
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+      {notice ? <p role="status" className="type-note text-aerugo">{notice}</p> : null}
+      <Tabs defaultValue="active" activationMode="manual" className="max-w-5xl">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <TabsList aria-label={t('archiveView.label')}>
+            {classroomViews.map(({ value, label, rooms }) => (
+              <TabsTrigger key={value} value={value}>
+                {t(label)}{rooms ? `・${rooms.length}` : null}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {canCreate ? (
+            <Button onClick={openCreate}>{t('classrooms.new')}</Button>
+          ) : null}
         </div>
-      ) : null}
+        {classroomViews.map(({ value, archived, rooms }) => (
+          <TabsContent key={value} value={value} className="space-y-4">
+            {loading && !data ? (
+              <SkeletonRegion loadingLabel={t('common.loading')} className={classroomGrid}>
+                <PlateCardSkeleton />
+              </SkeletonRegion>
+            ) : null}
+            {error ? <ClassroomError error={error} onRetry={reload} /> : null}
+            {rooms?.length === 0 ? (
+              <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
+                {t(archived ? 'classrooms.emptyArchived' : canCreate ? 'classrooms.empty' : 'classrooms.empty.admin')}
+              </p>
+            ) : null}
+            {rooms && rooms.length > 0 ? (
+              <div className={classroomGrid}>
+                {rooms.map((classroom, index) => (
+                  <PlateCard
+                    key={classroom.id}
+                    numeral={index + 1}
+                    title={<h2 className="break-words">{classroom.name}</h2>}
+                    archived={archived}
+                    meta={
+                      <div className="space-y-2">
+                        {classroom.year_label || classroom.description ? (
+                          <p className="type-note text-ink-soft break-words">
+                            {[classroom.year_label, classroom.description].filter(Boolean).join(' · ')}
+                          </p>
+                        ) : null}
+                        {archived ? <p className="type-note text-ink-soft">{t('classrooms.archived')}</p> : null}
+                        {canCreate && classroom.ai_model_missing ? (
+                          <Button asChild variant="link">
+                            <Link to={`${base}/${classroom.id}/ai`}>{t('classrooms.noModel.row')}</Link>
+                          </Button>
+                        ) : null}
+                        <div className="flex flex-wrap gap-1">
+                          <Button
+                            variant="icon"
+                            disabled={archived || !!archiving}
+                            aria-label={t('classrooms.edit', { name: classroom.name })}
+                            onClick={() => {
+                              setNotice('')
+                              setEditing(classroom)
+                            }}
+                          >
+                            <Pencil aria-hidden />
+                          </Button>
+                          <Button
+                            variant="quiet"
+                            disabled={!!archiving}
+                            onClick={() => (archived ? void toggleArchive(classroom) : setConfirmArchive(classroom))}
+                          >
+                            {t(archived ? 'classrooms.restore' : 'classrooms.archive')}
+                          </Button>
+                          <Button variant="quiet" disabled={!!archiving} onClick={() => setDeleting(classroom)}>
+                            {t('classrooms.delete')}
+                          </Button>
+                        </div>
+                      </div>
+                    }
+                    action={
+                      <Button asChild variant={archived ? 'quiet' : 'primary'}>
+                        <Link to={`${base}/${classroom.id}`}>
+                          {t(archived ? 'classrooms.view' : 'classrooms.open')}
+                          <ArrowRight aria-hidden="true" />
+                        </Link>
+                      </Button>
+                    }
+                  />
+                ))}
+                {canCreate && !archived ? (
+                  <div className="hidden min-h-60 border border-dashed border-ink-faint md:grid">
+                    <Button variant="ghost" className="flex-col" onClick={openCreate}>
+                      <Plus aria-hidden="true" />
+                      <span className="type-note">{t('classrooms.create')}</span>
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </TabsContent>
+        ))}
+      </Tabs>
 
       {deleting ? (
         <NameConfirmDialog

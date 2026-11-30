@@ -1,6 +1,13 @@
+import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
+import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
+import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
 import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
+import { mockClassrooms } from '@/test/e2e-classrooms'
+import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
+import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
+import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
@@ -156,6 +163,20 @@ export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...def
 
 /** 啟動 worker；沒有假資料的 /api 請求在 console 報錯，tests/e2e/fixtures.ts 會讓測試失敗。 */
 export function startWorker() {
+  const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
+  if (transcriptScenario) mockTranscript(worker, transcriptScenario, currentRole() === 'admin')
+  const distributionScenario = sessionStorage.getItem(DISTRIBUTION_SCENARIO)
+  if (distributionScenario) mockClassroomDistribution(worker, distributionScenario, currentRole() === 'admin')
+  const activitiesScenario = sessionStorage.getItem('e2e-activities-scenario')
+  if (activitiesScenario) mockClassroomActivities(worker, activitiesScenario)
+  const classroomScenario = sessionStorage.getItem('e2e-classrooms-scenario')
+  if (classroomScenario === 'management' || classroomScenario === 'error-then-empty') {
+    mockClassrooms(worker, classroomScenario)
+  }
+  const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
+  if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
+    mockClassroomRoster(worker, rosterScenario)
+  }
   return worker.start({
     quiet: true,
     onUnhandledRequest(request, print) {
