@@ -406,6 +406,12 @@ impl Routed {
             model = %target.model,
             class = error.class.code(),
             status = status.as_str(),
+            // 供應商拒絕的原因（只有狀態碼、秒數、固定代碼與剩餘額度，不含 key 或本文）
+            http_status = error.http_status(),
+            retry_after_secs = error.retry_after().map(|d| d.as_secs()),
+            provider_code = error.provider_code(),
+            ratelimit_remaining_requests = error.ratelimit_remaining_requests(),
+            ratelimit_remaining_tokens = error.ratelimit_remaining_tokens(),
             "API key failed; trying the next"
         );
         self.mark(key, status, error.retry_after()).await;
@@ -470,7 +476,7 @@ impl Drop for UsageGuard {
             std::mem::take(&mut self.model),
         );
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
+            handle.spawn(crate::telemetry::inherit_trace(async move {
                 let recorded = match classroom {
                     Some(classroom) => {
                         teacher_key_usage::record(&pool, key, classroom, provider, &model, tokens)
@@ -483,7 +489,7 @@ impl Drop for UsageGuard {
                 if let Err(e) = recorded {
                     teacher_key_usage::log_record_failure(&e);
                 }
-            });
+            }));
         }
     }
 }

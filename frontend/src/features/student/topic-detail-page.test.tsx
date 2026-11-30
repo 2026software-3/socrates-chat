@@ -25,7 +25,9 @@ const topic = (over: Partial<Topic> = {}): Topic => ({
 const makeActivity = (over: Partial<StudentActivity> = {}): StudentActivity => ({
   id: 'act-1',
   title: '倫理學第一週討論',
+  title_pending: false,
   description: '請閱讀課前資料後，選擇一個立場並說明你的理由。',
+  description_pending: false,
   topic_ids: ['top-1'],
   opens_at: '2026-11-01T08:00:00Z',
   closes_at: '2026-11-30T23:59:00Z',
@@ -155,19 +157,47 @@ describe('student topic detail page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getAllByText('倫理學第一週討論')).toHaveLength(2)
     expect(screen.getAllByText('哲學概論 A 班')).toHaveLength(2)
-    expect(screen.getByText('開放中')).toBeInTheDocument()
+    expect(screen.getByText('進行中')).toBeInTheDocument()
+    expect(screen.getByText(/發布人/)).toBeInTheDocument()
     expect(screen.getByText(/發布時間/)).toBeInTheDocument()
     expect(screen.getByText(/截止時間/)).toBeInTheDocument()
     expect(screen.getByText('請閱讀課前資料後，選擇一個立場並說明你的理由。')).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: /返回/ })[0]).toHaveAttribute('href', '/')
+    expect(screen.getByRole('region', { name: '教師推薦書籍' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /返回活動列表/ })).toHaveAttribute('href', '/')
   })
 
-  it('shows closed status chip when an activity is closed', async () => {
+  it('hides start button when activity is closed and student has no conversation yet', async () => {
     mockCatalog([topic()], [makeActivity({ status: 'closed' })])
     renderDetail('/topics/top-1?activity=act-1')
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
-    expect(screen.getByText('已截止')).toBeInTheDocument()
+    expect(screen.getByText('已結束')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+  })
+
+  it('shows 查看我的對話 when activity is closed and student already has a conversation', async () => {
+    mockCatalog(
+      [topic()],
+      [
+        makeActivity({
+          status: 'closed',
+          topics: [
+            {
+              topic_id: 'top-1',
+              title: 'Trolley problem',
+              conversation_id: 'c9',
+              conversation_status: 'ended',
+              summary_ready: true,
+              title_pending: false,
+            },
+          ],
+        }),
+      ],
+    )
+    renderDetail('/topics/top-1?activity=act-1')
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /查看總結/ })).toHaveTextContent('查看我的對話')
   })
 
   it('shows a not-found message for an unknown topic', async () => {

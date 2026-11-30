@@ -2140,6 +2140,80 @@
         }
       }
     },
+    "/api/admin/announcements/{id}/retranslate": {
+      "post": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "立即重新翻譯待完成的譯文（管理者）",
+        "description": "重試這則公告標示待完成的 en、es 譯文，供自動重試用完或重啟後使用；已完成與手動輸入的譯文不動。仍失敗的語言保留待完成，並再排入自動重試。",
+        "operationId": "retranslate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "公告 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "重試後的公告",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/complaints": {
       "get": {
         "tags": [
@@ -2701,6 +2775,58 @@
           },
           "403": {
             "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/metrics": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "匯出 Prometheus 系統指標",
+        "description": "以 Prometheus 文字格式（0.0.4）匯出 HTTP、AI、背景工作、連線池與周邊服務的 Counter／Gauge／Histogram 指標。限系統管理者或設定了 `METRICS_TOKEN` 的 Bearer 憑證使用，不含任何個資或對話原文。",
+        "operationId": "scrape",
+        "responses": {
+          "200": {
+            "description": "Prometheus 文字格式指標",
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入或 Bearer token 無效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "非系統管理者",
             "content": {
               "application/json": {
                 "schema": {
@@ -9769,6 +9895,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "題名顯示語言",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11174,6 +11309,17 @@
         ],
         "summary": "個人儀表板",
         "operationId": "personal",
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "description": "題名顯示語言",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "個人統計",
@@ -11979,7 +12125,16 @@
           {
             "name": "q",
             "in": "query",
-            "description": "搜尋學生姓名、電子郵件或題目標題（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "description": "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "題名顯示語言，省略時使用保存的題名",
             "required": false,
             "schema": {
               "type": "string"
@@ -12102,6 +12257,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "題名顯示語言",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14652,6 +14816,9 @@
               "format": "uuid"
             },
             "description": "活動題目清單（S-04.7、F-29.1）"
+          },
+          "translations": {
+            "$ref": "#/components/schemas/BTreeMap"
           }
         }
       },
@@ -16303,7 +16470,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Definitions for scores 1 through 5, in that order."
+            "description": "Legacy: 1..5; stance: -2,-1,0,1,2. Preserve existing rubrics unchanged."
           }
         }
       },
@@ -16358,6 +16525,7 @@
       "DimensionsView": {
         "type": "object",
         "required": [
+          "scale",
           "locked",
           "pending_languages"
         ],
@@ -16392,6 +16560,9 @@
               "null"
             ],
             "description": "The only language in which the rubric is written and may be edited."
+          },
+          "scale": {
+            "type": "string"
           }
         }
       },
@@ -17991,6 +18162,7 @@
       "RadarView": {
         "type": "object",
         "required": [
+          "scale",
           "status",
           "retryable"
         ],
@@ -18024,16 +18196,18 @@
             ],
             "description": "評分提示版本；只有 `ready` 時有值"
           },
+          "scale": {
+            "type": "string"
+          },
           "scores": {
             "type": [
               "object",
               "null"
             ],
-            "description": "以維度識別碼為 key 的 0 到 5 整數分；只有 `ready` 時有值，且六個維度齊全",
+            "description": "Only ready: legacy has all six scores 0..5; stance has -2..2 and omits unknown keys.",
             "additionalProperties": {
               "type": "integer",
-              "format": "int32",
-              "minimum": 0
+              "format": "int32"
             },
             "propertyNames": {
               "type": "string"
@@ -18049,6 +18223,7 @@
         "required": [
           "conversation_id",
           "title",
+          "title_pending",
           "stage",
           "turn_count"
         ],
@@ -18083,6 +18258,9 @@
           },
           "title": {
             "type": "string"
+          },
+          "title_pending": {
+            "type": "boolean"
           },
           "turn_count": {
             "type": "integer",
@@ -18571,6 +18749,8 @@
           {
             "type": "object",
             "required": [
+              "title_pending",
+              "description_pending",
               "classroom_name",
               "topics",
               "completed"
@@ -18583,6 +18763,12 @@
               "completed": {
                 "type": "boolean",
                 "description": "每一題都有已產生總結的對話才算完成（S-04.7）"
+              },
+              "description_pending": {
+                "type": "boolean"
+              },
+              "title_pending": {
+                "type": "boolean"
               },
               "topics": {
                 "type": "array",

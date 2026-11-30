@@ -14,9 +14,12 @@ import { server } from '@/test/server'
 
 const emptyDashboard = { total_conversations: 0, completed: 0, total_turns: 0, recent: [] }
 
-/** 學生的個人檔案（統計資料頁籤）會讀個人儀表板；教師與管理者不會（見下面的測試）。 */
-function mockDashboard(data: object = emptyDashboard) {
-  server.use(http.get('/api/dashboard/me', () => HttpResponse.json(data)))
+/** 學生的個人檔案（統計資料頁籤）會讀個人儀表板與點數；教師與管理者不會（見下面的測試）。 */
+function mockDashboard(data: object = emptyDashboard, balance = 120) {
+  server.use(
+    http.get('/api/dashboard/me', () => HttpResponse.json(data)),
+    http.get('/api/points', () => HttpResponse.json({ balance })),
+  )
 }
 
 const openStaff = async (roles: Partial<Roles>, overrides: Partial<Me> = {}) => {
@@ -25,8 +28,8 @@ const openStaff = async (roles: Partial<Roles>, overrides: Partial<Me> = {}) => 
   await screen.findByRole('heading', { level: 1, name: '帳號' })
 }
 
-const openStudent = async (overrides: Partial<Me> = {}, dashboard: object = emptyDashboard) => {
-  mockDashboard(dashboard)
+const openStudent = async (overrides: Partial<Me> = {}, dashboard: object = emptyDashboard, balance = 120) => {
+  mockDashboard(dashboard, balance)
   mockMe(makeMe({ student: true }, overrides))
   renderApp(null, { route: '/account' })
   await screen.findByRole('heading', { level: 1, name: '個人檔案' })
@@ -66,18 +69,15 @@ describe('the account page for teachers and admins', () => {
   ])('gives %s the same 個人設定 form as students, plus read-only account info', async (_label, roles, roleText) => {
     await openStaff(roles)
     const card = within(settingsCard())
-    // 與學生同一個表單：同一個標題、可編輯的顯示名稱、「儲存」與「更改密碼」
     expect(card.getByRole('heading', { level: 2, name: '個人設定' })).toBeInTheDocument()
     expect(card.getByLabelText('顯示名稱')).toHaveValue('Test User')
     expect(card.getByRole('button', { name: '儲存' })).toBeInTheDocument()
     expect(card.getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
-    // 電子郵件與角色是唯讀的帳號資訊（教師與管理者才有這兩列）
     expect(card.getByText('電子郵件')).toBeInTheDocument()
     expect(card.getByText('user@example.com')).toBeInTheDocument()
     expect(card.getByText('角色')).toBeInTheDocument()
     expect(card.getByText(roleText)).toBeInTheDocument()
     expect(card.getAllByRole('textbox')).toHaveLength(1)
-    // 沒有學生才有的頁籤與內容
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Google 帳號' })).not.toBeInTheDocument()
   })
@@ -163,7 +163,6 @@ describe('the account page for teachers and admins', () => {
     await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
     await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456')
     await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
-    // 成功後彈出視窗關閉，確認訊息留在頁面上
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(posts).toEqual([{ current_password: 'old-pass-123', new_password: 'new-pass-456' }])
@@ -185,7 +184,6 @@ describe('the account page for teachers and admins', () => {
     ['an admin-only account', { admin: true }],
   ])('explains inside the card that %s without a built-in password cannot change it here', async (_label, roles) => {
     await openStaff(roles, { can_change_password: false })
-    // 表單照常可編輯顯示名稱，按鈕本來的位置改為說明（與學生同一句）
     expect(within(settingsCard()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
     expect(within(settingsCard()).getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(within(settingsCard()).getByText('user@example.com')).toBeInTheDocument()
@@ -279,6 +277,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     {
       conversation_id: '11111111-1111-4111-8111-111111111111',
       title: '電車難題',
+      title_pending: false,
       claim: '不應該扳動',
       stance: '義務論',
       stage: 3,
@@ -294,7 +293,6 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(within(tablist).getByRole('tab', { name: '統計資料', selected: false })).toBeInTheDocument()
     expect(within(tablist).getByRole('tab', { name: '隱私設定', selected: false })).toBeInTheDocument()
 
-    // 個人設定：顯示名稱、Google 帳號、更改密碼
     expect(screen.getByRole('heading', { name: '個人設定' })).toBeInTheDocument()
     expect(screen.getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Google 帳號' })).toBeInTheDocument()
@@ -303,8 +301,8 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.queryByRole('heading', { level: 1, name: '我的儀表板' })).not.toBeInTheDocument()
   })
 
-  it('switches to 統計資料 tab and shows stats, recent discussions with 查看總結, and privacy note', async () => {
-    await openStudent({}, { total_conversations: 5, completed: 2, total_turns: 17, recent })
+  it('switches to 統計資料 tab and shows stats, points, recent discussions with 查看總結, and privacy note', async () => {
+    await openStudent({}, { total_conversations: 5, completed: 2, total_turns: 17, recent }, 85)
     await userEvent.click(screen.getByRole('tab', { name: '統計資料' }))
 
     expect(await screen.findByText('已完成的討論')).toBeInTheDocument()
@@ -313,6 +311,8 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.getByText('3')).toBeInTheDocument()
     expect(screen.getByText('對話總數')).toBeInTheDocument()
     expect(screen.getByText('5')).toBeInTheDocument()
+    expect(screen.getByText('17 回合')).toBeInTheDocument()
+    expect(screen.getByText('85 點')).toBeInTheDocument()
 
     expect(screen.getByText('電車難題')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /查看總結/ })).toHaveAttribute(
@@ -323,7 +323,10 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
   })
 
   it('shows a retryable Vedute Alert when dashboard stats fail to load without hiding other tabs', async () => {
-    server.use(http.get('/api/dashboard/me', () => apiError(500, 'internal')))
+    server.use(
+      http.get('/api/dashboard/me', () => apiError(500, 'internal')),
+      http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
+    )
     mockMe(makeMe({ student: true }))
     renderApp(null, { route: '/account' })
     await screen.findByRole('heading', { level: 1, name: '個人檔案' })
@@ -337,10 +340,8 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     await openStudent({ display_name: '蘇格拉底學生' })
     await userEvent.click(screen.getByRole('tab', { name: '隱私設定' }))
 
-    // 最上方龐貝藍提示
     expect(screen.getByRole('status')).toHaveTextContent('公開功能還沒開放，規則待確認。目前所有資料只有你自己看得到。')
 
-    // 規劃中（disabled off）項目
     const displayNameSwitch = screen.getByRole('switch', { name: '顯示名稱' })
     const avatarSwitch = screen.getByRole('switch', { name: '角色外觀' })
     expect(displayNameSwitch).toBeDisabled()
@@ -349,7 +350,6 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(avatarSwitch).not.toBeChecked()
     expect(screen.getAllByText('規劃中・目前只有你看得到')).toHaveLength(2)
 
-    // 永不公開（locked）項目
     for (const label of ['電子郵件', '統計資料', '對話內容', '學習總結']) {
       const sw = screen.getByRole('switch', { name: label })
       expect(sw).toBeDisabled()
@@ -358,7 +358,6 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     }
     expect(screen.getAllByText('永不公開')).toHaveLength(4)
 
-    // 右側預覽名片
     const previewHeading = screen.getByRole('heading', { name: '同學看到的樣子（預覽）' })
     const previewCard = previewHeading.closest('section') as HTMLElement
     expect(within(previewCard).getByText('蘇格拉底學生')).toBeInTheDocument()
