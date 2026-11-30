@@ -64,6 +64,14 @@
   @apply border-ink;
 }
 
+.vedute-button[data-vedute-variant="destructive"] {
+  @apply border-error bg-error text-paper;
+}
+
+.vedute-button[data-vedute-variant="destructive"]:not(:disabled):is(:hover, :active) {
+  @apply border-chalk-deep bg-chalk-deep text-paper;
+}
+
 .vedute-button[data-vedute-variant="link"] {
   @apply underline decoration-chalk underline-offset-5;
   text-decoration-thickness: var(--stroke-emphasis);

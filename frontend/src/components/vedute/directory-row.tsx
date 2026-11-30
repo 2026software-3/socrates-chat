@@ -42,6 +42,7 @@ export type DirectoryRowProps = {
   meta?: ReactNode
   trailing?: ReactNode
   actions?: ReactNode
+  secondaryAction?: ReactNode
   className?: string
 }
 
@@ -54,6 +55,7 @@ export function DirectoryRow({
   meta,
   trailing,
   actions,
+  secondaryAction,
   className,
 }: DirectoryRowProps) {
   const resolvedTone = tone ?? (variant === 'topic' ? 'topic' : 'active')
@@ -66,12 +68,13 @@ export function DirectoryRow({
       className={cn(
         'flex items-start gap-3 md:items-center md:gap-4',
         rowFrameClass(variant, resolvedTone),
+        secondaryAction && 'relative',
         className,
       )}
     >
       {stamp && <div className="shrink-0">{stamp}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className={cn('flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <div className="type-h3 min-w-0 line-clamp-2 text-ink">{title}</div>
             {status && <div className="shrink-0">{status}</div>}
@@ -82,12 +85,17 @@ export function DirectoryRow({
             </div>
           )}
         </div>
-        {(trailing || actions) && (
+        {(trailing || actions || secondaryAction) && (
           <div className="flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4">
             {trailing && <div className="shrink-0">{trailing}</div>}
-            {actions && (
+            {(actions || secondaryAction) && (
               <div className={cn('flex shrink-0 items-center gap-1', !trailing && 'ml-auto')}>
                 {actions}
+                {secondaryAction && (
+                  <div className="max-md:absolute max-md:top-3.5 max-md:right-3">
+                    {secondaryAction}
+                  </div>
+                )}
               </div>
             )}
           </div>
