@@ -13,6 +13,9 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const NOPE: &str = "00000000-0000-4000-8000-000000000000";
+/// `common::seed_classroom` 替教師 A 建立的教室名稱。
+const A_ROOM_NAME: &str = "測試教室";
+const A_ACTIVITY_TITLE: &str = "A 班活動";
 const B_ROOM_NAME: &str = "B 班";
 const B_ACTIVITY_TITLE: &str = "B 班活動";
 const B_EMAIL: &str = "bee@example.com";
@@ -103,6 +106,7 @@ async fn user_id(pool: &PgPool, email: &str) -> Uuid {
 struct Scene {
     a: Actors,
     other_teacher: String,
+    b_student: String,
     room_b: String,
     topic: String,
     act_a: String,
@@ -127,7 +131,7 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let b_student = login_as(app, "sub-bee", B_EMAIL).await;
     let peer = add_student(app, &a, "sub-peer", PEER_EMAIL).await;
 
-    let act_a = new_activity(app, &a.teacher, &a.classroom, &topic, "A 班活動").await;
+    let act_a = new_activity(app, &a.teacher, &a.classroom, &topic, A_ACTIVITY_TITLE).await;
     let act_b = new_activity(app, &other_teacher, &room_b, &topic, B_ACTIVITY_TITLE).await;
     let conv_a = start(app, &a.student, json!({"activity_id": act_a})).await;
     let peer_conv = start(app, &peer, json!({"activity_id": act_a})).await;
@@ -136,9 +140,10 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     for conv in [&conv_a, &peer_conv, &conv_b, &practice] {
         finish(pool, conv).await;
     }
-    Scene {
+    let s = Scene {
         a,
         other_teacher,
+        b_student,
         room_b,
         topic,
         act_a,
@@ -147,6 +152,100 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
         peer_conv,
         conv_b,
         practice,
+    };
+    assert_owners_can_read(app, &s).await;
+    s
+}
+
+/// 一間教室底下的教室、活動、對話與名單，用來產生端點，也用來檢查回應有沒有外露這些值。
+struct Target {
+    room: String,
+    room_name: &'static str,
+    roster_email: &'static str,
+    roster_size: i64,
+    act: String,
+    act_title: &'static str,
+    conv: String,
+}
+
+impl Target {
+    /// 同一組名稱與名單，但教室、活動、對話都換成不存在的 id；用來和真正的資源比對回應。
+    fn missing(&self) -> Self {
+        Self {
+            room: NOPE.to_string(),
+            room_name: self.room_name,
+            roster_email: self.roster_email,
+            roster_size: self.roster_size,
+            act: NOPE.to_string(),
+            act_title: self.act_title,
+            conv: NOPE.to_string(),
+        }
+    }
+}
+
+impl Scene {
+    fn target_a(&self) -> Target {
+        Target {
+            room: self.a.classroom.clone(),
+            room_name: A_ROOM_NAME,
+            roster_email: PEER_EMAIL,
+            roster_size: 2,
+            act: self.act_a.clone(),
+            act_title: A_ACTIVITY_TITLE,
+            conv: self.conv_a.clone(),
+        }
+    }
+
+    fn target_b(&self) -> Target {
+        Target {
+            room: self.room_b.clone(),
+            room_name: B_ROOM_NAME,
+            roster_email: B_EMAIL,
+            roster_size: 1,
+            act: self.act_b.clone(),
+            act_title: B_ACTIVITY_TITLE,
+            conv: self.conv_b.clone(),
+        }
+    }
+}
+
+/// 正向對照：兩班各自的教師與學生讀自己的資源都是 200。
+/// 沒有這個對照，只要路由或共用守衛壞到所有請求都回 403／404，
+/// 後面所有「被拒絕」「與不存在相同」的斷言仍然會成立。
+async fn assert_owners_can_read(app: &Router, s: &Scene) {
+    for (teacher, student, t) in [
+        (&s.a.teacher, &s.a.student, s.target_a()),
+        (&s.other_teacher, &s.b_student, s.target_b()),
+    ] {
+        for (who, cookie, path) in [
+            ("教師", teacher, format!("/api/classrooms/{}", t.room)),
+            (
+                "教師",
+                teacher,
+                format!("/api/classrooms/{}/students", t.room),
+            ),
+            ("教師", teacher, format!("/api/activities/{}", t.act)),
+            (
+                "教師",
+                teacher,
+                format!("/api/summaries?classroom_id={}", t.room),
+            ),
+            (
+                "教師",
+                teacher,
+                format!("/api/summaries/{}/messages", t.conv),
+            ),
+            ("學生", student, format!("/api/conversations/{}", t.conv)),
+            ("學生", student, "/api/conversations".to_string()),
+        ] {
+            let res = send(app, get(&path, Some(cookie))).await;
+            assert_eq!(
+                res.status(),
+                StatusCode::OK,
+                "{}的{who}讀自己的資源應成功：GET {path}",
+                t.room_name
+            );
+        }
     }
 }
 
@@ -160,9 +259,18 @@ fn ep(method: &'static str, path: String, body: Option<Value>) -> Endpoint {
     Endpoint { method, path, body }
 }
 
-/// 教室範圍的端點。寫入請求的內容都是有效的，權限一旦漏掉就會真的生效
-/// （例如刪除教室帶的是正確的確認名稱）。
-fn classroom_endpoints(room: &str, roster_email: &str) -> Vec<Endpoint> {
+impl Endpoint {
+    /// 學生功能：開始對話與自己的對話操作（含總結、雷達、論證樹）。
+    /// 其餘（教室、活動、教師讀總結原文與翻譯）都是教師功能。
+    /// 只有身分與端點的角色相符，請求才會走到擁有權檢查；不相符時在角色守衛就被擋下。
+    fn is_student_side(&self) -> bool {
+        self.path.starts_with("/api/conversations")
+    }
+}
+
+/// 教室範圍的端點。寫入請求的內容都是有效的（`room_name` 是該教室真正的名稱），
+/// 權限一旦漏掉就會真的生效，例如刪除教室帶的是正確的確認名稱。
+fn classroom_endpoints(room: &str, room_name: &str, roster_email: &str) -> Vec<Endpoint> {
     vec![
         ep("GET", format!("/api/classrooms/{room}"), None),
         ep(
@@ -173,7 +281,7 @@ fn classroom_endpoints(room: &str, roster_email: &str) -> Vec<Endpoint> {
         ep(
             "DELETE",
             format!("/api/classrooms/{room}"),
-            Some(json!({"confirm_name": B_ROOM_NAME})),
+            Some(json!({"confirm_name": room_name})),
         ),
         ep("GET", format!("/api/classrooms/{room}/students"), None),
         ep("GET", format!("/api/classrooms/{room}/roster"), None),
@@ -291,31 +399,25 @@ fn conversation_endpoints(conv: &str) -> Vec<Endpoint> {
     ]
 }
 
-/// B 班與不存在的資源各自一組端點，順序相同，可以逐一比對。
-fn b_and_missing(s: &Scene) -> Vec<(Endpoint, Endpoint)> {
-    let set = |room: &str, act: &str, conv: &str| {
-        let mut all = classroom_endpoints(room, B_EMAIL);
-        all.extend(activity_endpoints(act, &s.topic, room, B_ACTIVITY_TITLE));
-        all.extend(conversation_endpoints(conv));
-        all
-    };
-    set(&s.room_b, &s.act_b, &s.conv_b)
+/// 一間教室的全部端點（教室、活動、對話）。
+fn endpoints(t: &Target, topic: &str) -> Vec<Endpoint> {
+    let mut all = classroom_endpoints(&t.room, t.room_name, t.roster_email);
+    all.extend(activity_endpoints(&t.act, topic, &t.room, t.act_title));
+    all.extend(conversation_endpoints(&t.conv));
+    all
+}
+
+/// 真正的資源與不存在的資源各自一組端點，順序相同，可以逐一比對。
+fn real_and_missing(t: &Target, topic: &str) -> Vec<(Endpoint, Endpoint)> {
+    endpoints(t, topic)
         .into_iter()
-        .zip(set(NOPE, NOPE, NOPE))
+        .zip(endpoints(&t.missing(), topic))
         .collect()
 }
 
 /// A 班這一側的全部端點（自己教室、自己的活動與對話）。
 fn a_side(s: &Scene) -> Vec<Endpoint> {
-    let mut all = classroom_endpoints(&s.a.classroom, PEER_EMAIL);
-    all.extend(activity_endpoints(
-        &s.act_a,
-        &s.topic,
-        &s.a.classroom,
-        "A 班活動",
-    ));
-    all.extend(conversation_endpoints(&s.conv_a));
-    all
+    endpoints(&s.target_a(), &s.topic)
 }
 
 struct Reply {
@@ -344,8 +446,8 @@ async fn call(app: &Router, endpoint: &Endpoint, cookie: Option<&str>) -> Reply 
     Reply { status, code, body }
 }
 
-/// 拒絕的回應只有統一的錯誤格式，不帶任何別班的名稱、電子郵件、訊息或 id。
-fn assert_clean_refusal(r: &Reply, s: &Scene, what: &str) {
+/// 拒絕的回應只有統一的錯誤格式，不帶目標教室的名稱、電子郵件、訊息或 id。
+fn assert_clean_refusal(r: &Reply, t: &Target, what: &str) {
     assert!(
         r.status.is_client_error(),
         "{what} 應被拒絕，實際 {} {}",
@@ -364,44 +466,34 @@ fn assert_clean_refusal(r: &Reply, s: &Scene, what: &str) {
     }
     // 失敗訊息只寫是哪一類資料，不把電子郵件等值本身印出來
     for (kind, value) in [
-        ("教室名稱", B_ROOM_NAME),
-        ("電子郵件", B_EMAIL),
+        ("教室名稱", t.room_name),
+        ("電子郵件", t.roster_email),
         ("訊息內容", "合成訊息"),
-        ("教室 id", s.room_b.as_str()),
-        ("活動 id", s.act_b.as_str()),
-        ("對話 id", s.conv_b.as_str()),
+        ("教室 id", t.room.as_str()),
+        ("活動 id", t.act.as_str()),
+        ("對話 id", t.conv.as_str()),
     ] {
-        assert!(!r.body.contains(value), "{what} 外露了別班的{kind}");
+        assert!(!r.body.contains(value), "{what} 外露了目標教室的{kind}");
     }
 }
 
-/// B 班的教室、活動、名單與對話都還在，沒有被越權請求改動。
-async fn assert_b_untouched(app: &Router, pool: &PgPool, s: &Scene) {
+/// 教室、活動、名單與對話都還在，沒有被越權請求改動；`owner` 是該教室教師的 cookie。
+async fn assert_untouched(app: &Router, pool: &PgPool, owner: &str, t: &Target) {
     let res = send(
         app,
-        get(
-            &format!("/api/classrooms/{}", s.room_b),
-            Some(&s.other_teacher),
-        ),
+        get(&format!("/api/classrooms/{}", t.room), Some(owner)),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
     let room = json_body(res).await;
-    assert_eq!(room["name"], B_ROOM_NAME);
+    assert_eq!(room["name"], t.room_name);
     assert_eq!(room["is_archived"], false);
     assert!(room["description"].as_str().unwrap_or("").is_empty());
 
-    let res = send(
-        app,
-        get(
-            &format!("/api/activities/{}", s.act_b),
-            Some(&s.other_teacher),
-        ),
-    )
-    .await;
+    let res = send(app, get(&format!("/api/activities/{}", t.act), Some(owner))).await;
     assert_eq!(res.status(), StatusCode::OK);
     let act = json_body(res).await;
-    assert_eq!(act["title"], B_ACTIVITY_TITLE);
+    assert_eq!(act["title"], t.act_title);
     assert_eq!(act["status"], "published");
     assert_eq!(act["is_archived"], false);
 
@@ -410,12 +502,12 @@ async fn assert_b_untouched(app: &Router, pool: &PgPool, s: &Scene) {
                 (SELECT count(*) FROM enrollments WHERE classroom_id = $1),
                 (SELECT count(*) FROM messages WHERE conversation_id = $2)",
     )
-    .bind(s.room_b.parse::<Uuid>().unwrap())
-    .bind(s.conv_b.parse::<Uuid>().unwrap())
+    .bind(t.room.parse::<Uuid>().unwrap())
+    .bind(t.conv.parse::<Uuid>().unwrap())
     .fetch_one(pool)
     .await
     .unwrap();
-    assert_eq!((activities, roster, messages), (1, 1, 1));
+    assert_eq!((activities, roster, messages), (1, t.roster_size, 1));
 }
 
 // ---- 未登入、名單外、停用 ----
@@ -424,6 +516,7 @@ async fn assert_b_untouched(app: &Router, pool: &PgPool, s: &Scene) {
 async fn every_classroom_scoped_endpoint_requires_login(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    let a = s.target_a();
     for endpoint in a_side(&s) {
         let r = call(&app, &endpoint, None).await;
         let what = format!("未登入 {} {}", endpoint.method, endpoint.path);
@@ -432,7 +525,7 @@ async fn every_classroom_scoped_endpoint_requires_login(pool: PgPool) {
             (StatusCode::UNAUTHORIZED, "unauthorized"),
             "{what}"
         );
-        assert_clean_refusal(&r, &s, &what);
+        assert_clean_refusal(&r, &a, &what);
     }
 }
 
@@ -440,6 +533,7 @@ async fn every_classroom_scoped_endpoint_requires_login(pool: PgPool) {
 async fn accounts_outside_every_roster_are_refused_everywhere(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    let a = s.target_a();
     for endpoint in a_side(&s) {
         let r = call(&app, &endpoint, Some(&s.a.outsider)).await;
         let what = format!("名單外 {} {}", endpoint.method, endpoint.path);
@@ -450,7 +544,7 @@ async fn accounts_outside_every_roster_are_refused_everywhere(pool: PgPool) {
             "{what}: {}",
             r.body
         );
-        assert_clean_refusal(&r, &s, &what);
+        assert_clean_refusal(&r, &a, &what);
     }
 }
 
@@ -458,6 +552,7 @@ async fn accounts_outside_every_roster_are_refused_everywhere(pool: PgPool) {
 async fn a_disabled_account_is_refused_everywhere_even_with_a_live_session(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    let a = s.target_a();
     // 停用時會清掉 session；這裡模擬 session 還留著，驗證每個端點自己也擋停用帳號
     for email in ["student@example.com", "teacher@example.com"] {
         sqlx::query("UPDATE users SET disabled_at = now() WHERE email = $1")
@@ -475,7 +570,7 @@ async fn a_disabled_account_is_refused_everywhere_even_with_a_live_session(pool:
                 (StatusCode::FORBIDDEN, "account_disabled"),
                 "{what}"
             );
-            assert_clean_refusal(&r, &s, &what);
+            assert_clean_refusal(&r, &a, &what);
         }
     }
     let (activities, messages): (i64, i64) =
@@ -496,44 +591,82 @@ async fn a_disabled_account_is_refused_everywhere_even_with_a_live_session(pool:
 async fn another_classrooms_resources_look_exactly_like_missing_ones(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
-    for (who, cookie) in [
-        ("A 班學生", &s.a.student),
-        ("A 班教師", &s.a.teacher),
-        ("名單外帳號", &s.a.outsider),
+    let (a, b) = (s.target_a(), s.target_b());
+    // 第三欄：這個身分走的是學生功能（Some(true)）還是教師功能（Some(false)）；名單外帳號沒有角色。
+    // 與不存在的資源比對回應，只有角色相符、請求真的走到擁有權檢查時才有意義：
+    // 角色不符時別班與不存在的資源在角色守衛就得到同一個 403，相等不代表什麼，
+    // 這些組合只要求回應乾淨（沒有外露內容）。
+    for (who, cookie, side, target) in [
+        ("A 班教師", &s.a.teacher, Some(false), &b),
+        ("A 班學生", &s.a.student, Some(true), &b),
+        ("名單外帳號", &s.a.outsider, None, &b),
+        ("B 班教師", &s.other_teacher, Some(false), &a),
+        ("B 班學生", &s.b_student, Some(true), &a),
+        ("名單外帳號", &s.a.outsider, None, &a),
     ] {
-        for (b, missing) in b_and_missing(&s) {
-            let rb = call(&app, &b, Some(cookie)).await;
+        for (real, missing) in real_and_missing(target, &s.topic) {
+            let rr = call(&app, &real, Some(cookie)).await;
+            let what = format!(
+                "{who} 對 {} 的 {} {}",
+                target.room_name, real.method, real.path
+            );
+            assert_clean_refusal(&rr, target, &what);
+            if side != Some(real.is_student_side()) {
+                continue;
+            }
             let rn = call(&app, &missing, Some(cookie)).await;
-            let what = format!("{who} {} {}", b.method, b.path);
-            assert_clean_refusal(&rb, &s, &what);
             assert_eq!(
-                (rb.status, rb.code.as_str()),
+                (rr.status, rr.code.as_str()),
                 (rn.status, rn.code.as_str()),
-                "{what} 的回應與不存在的資源不同，會外露 B 班的資源存在"
+                "{what} 的回應與不存在的資源不同，會外露別班的資源存在"
             );
         }
     }
-    assert_b_untouched(&app, &pool, &s).await;
+    assert_untouched(&app, &pool, &s.other_teacher, &b).await;
+    assert_untouched(&app, &pool, &s.a.teacher, &a).await;
 }
 
 #[sqlx::test]
 async fn admins_can_read_any_classroom(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    // 這些端點本來就不會輸出訊息內容或總結，只確認管理者讀得到、也沒有帶出種子訊息
     for path in [
         format!("/api/classrooms/{}", s.room_b),
         format!("/api/classrooms/{}/students", s.room_b),
         format!("/api/classrooms/{}/roster", s.room_b),
         format!("/api/classrooms/{}/ai-usage", s.room_b),
         format!("/api/dashboard/class?classroom_id={}", s.room_b),
-        format!("/api/summaries?classroom_id={}", s.room_b),
         format!("/api/activities/{}", s.act_b),
-        format!("/api/summaries/{}/messages", s.conv_b),
     ] {
         let res = send(&app, get(&path, Some(&s.a.admin))).await;
         assert_eq!(res.status(), StatusCode::OK, "管理者 GET {path}");
-        // 管理介面一律遮蔽訊息內容（S-02.1）
         assert!(!text_body(res).await.contains("合成訊息"), "{path}");
+    }
+
+    // 逐字稿：每則訊息的內容都被換成 `message`（S-02.1、S-02.2）
+    let path = format!("/api/summaries/{}/messages", s.conv_b);
+    let res = send(&app, get(&path, Some(&s.a.admin))).await;
+    assert_eq!(res.status(), StatusCode::OK, "管理者 GET {path}");
+    let transcript = json_body(res).await;
+    let messages = transcript["messages"].as_array().unwrap();
+    assert!(!messages.is_empty(), "{path} 應有種子訊息");
+    assert!(
+        messages.iter().all(|m| m["content"] == "message"),
+        "{path} 的訊息內容沒有被遮蔽"
+    );
+
+    // 總結：立場、理由、主張都被換成 `message`，種子文字不會出現
+    let path = format!("/api/summaries?classroom_id={}", s.room_b);
+    let res = send(&app, get(&path, Some(&s.a.admin))).await;
+    assert_eq!(res.status(), StatusCode::OK, "管理者 GET {path}");
+    let list = json_body(res).await;
+    let rows = list["items"].as_array().unwrap();
+    assert!(!rows.is_empty(), "{path} 應有種子總結");
+    for row in rows {
+        for field in ["stance", "reasons", "claim"] {
+            assert_eq!(row[field], "message", "{path} 的 {field} 沒有被遮蔽");
+        }
     }
 }
 
@@ -541,6 +674,7 @@ async fn admins_can_read_any_classroom(pool: PgPool) {
 async fn students_cannot_reach_a_classmates_conversation(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    let a = s.target_a();
     for (peer, missing) in conversation_endpoints(&s.peer_conv)
         .into_iter()
         .zip(conversation_endpoints(NOPE))
@@ -548,7 +682,7 @@ async fn students_cannot_reach_a_classmates_conversation(pool: PgPool) {
         let rp = call(&app, &peer, Some(&s.a.student)).await;
         let rn = call(&app, &missing, Some(&s.a.student)).await;
         let what = format!("同班同學的對話 {} {}", peer.method, peer.path);
-        assert_clean_refusal(&rp, &s, &what);
+        assert_clean_refusal(&rp, &a, &what);
         assert_eq!(
             (rp.status, rp.code.as_str()),
             (rn.status, rn.code.as_str()),
@@ -610,6 +744,7 @@ async fn filtering_by_another_classrooms_ids_returns_nothing(pool: PgPool) {
 async fn teachers_never_reach_their_students_personal_practice(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
+    let a = s.target_a();
     for (practice, missing) in conversation_endpoints(&s.practice)
         .into_iter()
         .zip(conversation_endpoints(NOPE))
@@ -617,7 +752,7 @@ async fn teachers_never_reach_their_students_personal_practice(pool: PgPool) {
         let rp = call(&app, &practice, Some(&s.a.teacher)).await;
         let rn = call(&app, &missing, Some(&s.a.teacher)).await;
         let what = format!("教師 {} {}", practice.method, practice.path);
-        assert_clean_refusal(&rp, &s, &what);
+        assert_clean_refusal(&rp, &a, &what);
         assert_eq!(
             (rp.status, rp.code.as_str()),
             (rn.status, rn.code.as_str()),
@@ -661,9 +796,14 @@ async fn an_archived_classroom_refuses_every_write(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
 
     let room = a.classroom.as_str();
-    let teacher_writes = classroom_endpoints(room, PEER_EMAIL)
+    let teacher_writes = classroom_endpoints(room, A_ROOM_NAME, PEER_EMAIL)
         .into_iter()
-        .chain(activity_endpoints(&s.act_a, &s.topic, room, "A 班活動"))
+        .chain(activity_endpoints(
+            &s.act_a,
+            &s.topic,
+            room,
+            A_ACTIVITY_TITLE,
+        ))
         .filter(|e| {
             // 刪除教室與活動不受封存限制（S-14）；從活動開始對話是學生的操作，另外驗證
             !matches!(e.method, "GET" | "DELETE") && e.path != "/api/conversations"
@@ -703,7 +843,7 @@ async fn an_archived_classroom_refuses_every_write(pool: PgPool) {
             r.body
         );
     }
-    // 不能從封存教室的活動開始新對話
+    // 不能從封存教室的活動開始新對話：和活動不存在、未發布等一樣回 400（不區分原因，S-14）
     let r = call(
         &app,
         &ep(
@@ -714,7 +854,12 @@ async fn an_archived_classroom_refuses_every_write(pool: PgPool) {
         Some(&a.student),
     )
     .await;
-    assert!(r.status.is_client_error(), "{}", r.body);
+    assert_eq!(
+        (r.status, r.code.as_str()),
+        (StatusCode::BAD_REQUEST, "invalid_conversation_source"),
+        "{}",
+        r.body
+    );
 
     // 什麼都沒變：沒有新活動、名單照舊、活動仍是原標題與狀態、沒有新訊息與對話
     let (activities, roster, conversations, messages, title, status): (
