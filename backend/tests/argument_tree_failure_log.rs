@@ -130,13 +130,16 @@ async fn failure_logs_carry_the_http_status_and_the_rejecting_rule_but_no_conten
 
     // 日誌不含對話原文或模型輸出
     let all = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-    for secret in [
+    for (idx, secret) in [
         "MARKER-QUOTE",
         "MARKER-TITLE",
         "MARKER-OUTPUT",
         "我支持工具",
         "可以省時",
-    ] {
-        assert!(!all.contains(secret), "日誌不得含 {secret}");
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(!all.contains(secret), "日誌不得含敏感內容（index={idx}）");
     }
 }
