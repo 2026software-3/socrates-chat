@@ -662,6 +662,84 @@ async fn rate_limited_primary_switches_to_the_fallback_and_the_conversation_stay
     assert_eq!(w.system.request_count(), 0, "不得使用系統 key");
 }
 
+impl World {
+    /// 把這場對話「換用備援」的時間往前挪，模擬黏著期已過。
+    async fn age_fallback(&self, minutes: i32) {
+        sqlx::query(
+            "UPDATE conversations SET ai_fallback_at = now() - make_interval(mins => $2) WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&self.conv).unwrap())
+        .bind(minutes)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+    /// 主模型的 key 冷卻已過。
+    async fn cool_down_keys(&self) {
+        sqlx::query(
+            "UPDATE teacher_api_keys SET status_at = now() - interval '2 hours' WHERE status <> 'ok'",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[sqlx::test]
+async fn the_fallback_sticks_only_for_a_while_then_the_conversation_retries_the_primary(
+    pool: PgPool,
+) {
+    let w = world(pool).await;
+    w.add_key(w.owner, "openai", KEY_1).await;
+    w.add_key(w.owner, "deepseek", KEY_2).await;
+    w.configure_with_fallback().await;
+    w.fake.set(
+        KEY_1,
+        Behavior::Status(429, r#"{"error":{"message":"slow"}}"#),
+    );
+    assert_eq!(error_code(&w.say().await), None);
+    assert_eq!(w.position().await, 1);
+    // 主模型恢復、key 冷卻也過了，但黏著期內仍留在備援（同場不來回換模型）
+    w.fake.set(KEY_1, Behavior::Ok);
+    w.cool_down_keys().await;
+    w.age_fallback(5).await;
+    assert_eq!(error_code(&w.say().await), None);
+    assert_eq!(
+        w.models_seen().last().map(String::as_str),
+        Some(FALLBACK_MODEL)
+    );
+    assert_eq!(w.position().await, 1);
+    // 黏著期過了：重新從主模型開始，成功後位置歸零
+    w.age_fallback(11).await;
+    let events = w.say().await;
+    assert_eq!(error_code(&events), None, "{events:?}");
+    assert_eq!(w.models_seen().last().map(String::as_str), Some(MODEL));
+    assert_eq!(w.position().await, 0);
+    // 之後的回合都從主模型開始
+    assert_eq!(error_code(&w.say().await), None);
+    assert_eq!(w.models_seen().last().map(String::as_str), Some(MODEL));
+}
+
+#[sqlx::test]
+async fn a_fallback_position_with_no_timestamp_does_not_trap_the_conversation(pool: PgPool) {
+    // 這個欄位加進來之前就已經卡在備援的對話：沒有時間戳，視為已過期
+    let w = world(pool).await;
+    w.add_key(w.owner, "openai", KEY_1).await;
+    w.add_key(w.owner, "deepseek", KEY_2).await;
+    w.configure_with_fallback().await;
+    sqlx::query(
+        "UPDATE conversations SET ai_fallback_position = 1, ai_fallback_at = NULL WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(&w.conv).unwrap())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let events = w.say().await;
+    assert_eq!(error_code(&events), None, "{events:?}");
+    assert_eq!(w.models_seen(), vec![MODEL]);
+    assert_eq!(w.position().await, 0);
+}
+
 #[sqlx::test]
 async fn changing_the_settings_restarts_conversations_on_the_primary_model(pool: PgPool) {
     let w = world(pool).await;
