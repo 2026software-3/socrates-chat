@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
@@ -896,7 +896,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
 
     chat.push(delta('三句。'))
     chat.finish()
-    expect(await screen.findByText(/第三句/u)).toBeInTheDocument() // 文字照常顯示
+    expect(await within(screen.getByRole('log')).findByText(/第三句/u)).toBeVisible() // 文字照常顯示
     await new Promise((r) => setTimeout(r, 20))
     expect(texts(spoken)).toEqual(['第一句。'])
   })

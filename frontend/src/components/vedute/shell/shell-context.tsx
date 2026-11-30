@@ -8,9 +8,23 @@ export type ShellHeaderContextValue = {
   registerPageHeader: () => () => void
   setFocusTitle: (title: string | null) => void
   setFocusDetail: (detail: string | null) => void
+  focusActions?: HTMLDivElement | null
+  setConversationWorkspace?: (active: boolean) => void
 }
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
+
+/** Gives the active student conversation its wide shell and desktop action slot. */
+export function useConversationWorkspace(active: boolean) {
+  const context = useContext(ShellHeaderContext)
+  const setWorkspace = context?.setConversationWorkspace
+  useEffect(() => {
+    if (!active || !setWorkspace) return
+    setWorkspace(true)
+    return () => setWorkspace(false)
+  }, [active, setWorkspace])
+  return active ? context?.focusActions : null
+}
 
 /**
  * Connects `<Page>` / `<PageHeader>` to the active Vedute shell:

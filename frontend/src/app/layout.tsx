@@ -68,6 +68,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const [pageHeaderCount, setPageHeaderCount] = useState(0)
   const [focusTitle, setFocusTitle] = useState<string | null>(null)
   const [focusDetail, setFocusDetail] = useState<string | null>(null)
+  const [focusActions, setFocusActions] = useState<HTMLDivElement | null>(null)
+  const [conversationWorkspace, setConversationWorkspace] = useState(false)
 
   // 跨斷點（如手機旋轉成平板、平板拉寬成桌機）時清除對應面板狀態，避免隱藏後的 focus trap 繼續攔截鍵盤
   useEffect(() => {
@@ -147,8 +149,10 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
       registerPageHeader,
       setFocusTitle,
       setFocusDetail,
+      focusActions,
+      setConversationWorkspace,
     }),
-    [focusConfig, currentArea, headerSlot, registerPageHeader],
+    [focusConfig, currentArea, headerSlot, registerPageHeader, focusActions],
   )
 
   const showNotifications = me.roles.student || me.roles.teacher
@@ -157,10 +161,11 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = BUILDINGS[focusConfig.building]
     const isConversation = pathname.startsWith('/conversations/')
+    const wideConversation = isConversation && conversationWorkspace
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
-          <div className="flex min-h-svh flex-col bg-surface">
+          <div className={wideConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
               backLabel={t(focusConfig.backLabelKey)}
@@ -168,6 +173,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               numeral={focusConfig.numeral}
               latin={focusBuilding.latin}
               detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
+              trailing={wideConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />
             <AiJobsIndicator />
             <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 px-4 pt-3 empty:hidden">
@@ -176,7 +183,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             </div>
             <main
               className={
-                isConversation
+                wideConversation
+                  ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
+                  : isConversation
                   ? 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
                   : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
               }

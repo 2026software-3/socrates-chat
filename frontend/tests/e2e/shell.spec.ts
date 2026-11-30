@@ -154,7 +154,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     }
   })
 
-  test('focus shell on conversation page shows BackHeader with title and round count without sidebar, tab bar, or colophon', async ({
+  test('focus shell on conversation page shows its page name and a content round count without work navigation', async ({
     page,
     loginAs,
   }) => {
@@ -162,14 +162,14 @@ test.describe('Vedute work shell across roles and viewports', () => {
     await page.goto('/conversations/e2e-conv-1')
     const header = page.getByRole('banner')
     await expect(header.getByRole('link', { name: /返回我的對話/ })).toBeVisible()
-    await expect(header.getByText('正義是強者的利益嗎？')).toBeVisible()
-    await expect(header.getByText('講壇・第 1 輪')).toBeVisible()
+    await expect(header.getByText('對話', { exact: true })).toBeVisible()
+    await expect(header.getByText('講壇', { exact: true })).toBeVisible()
+    await expect(page.getByText('回合：1', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 1, name: '正義是強者的利益嗎？' })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主導覽' })).toBeHidden()
     await expect(page.getByRole('navigation', { name: '主要區域' })).toBeHidden()
     await expect(page.getByRole('contentinfo')).toBeHidden()
-    // Exclude pre-existing legacy voice button (aria-label="語音對話" / visible "即時") in voice-controls.tsx; rebuilt in #683.
-    await expectNoA11yViolations(page, { exclude: ['button[aria-label="語音對話"]'] })
+    await expectNoA11yViolations(page)
     await expectScreenshot(page, 'shell-focus.png')
   })
 

@@ -238,6 +238,58 @@ textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
 }
 
+/* Dialogue widths and side rules follow the Dialogue specification. */
+.vedute-dialogue-bubble {
+  max-width: min(84%, --spacing(140));
+}
+
+.vedute-dialogue-bubble[data-speaker="student"] {
+  border-inline-end: var(--stroke-emphasis) solid var(--color-ink-faint);
+}
+
+.vedute-dialogue-bubble[data-speaker="socrates"] {
+  border-inline-start: --spacing(0.75) solid var(--color-caeruleum);
+  background: color-mix(in srgb, var(--color-caeruleum-wash) 50%, var(--color-surface));
+}
+
+.vedute-dialogue-bubble[data-current] {
+  border-inline-start-color: var(--color-chalk);
+  background: var(--color-caeruleum-wash);
+}
+
+textarea.vedute-dialogue-input {
+  @apply type-body max-h-40 min-w-0 flex-1 resize-none;
+  --vedute-field-base: var(--color-paper-deep);
+  --vedute-field-line: var(--color-caeruleum);
+}
+
+.vedute-button.vedute-dialogue-mic,
+.vedute-button.vedute-dialogue-send {
+  @apply size-11 shrink-0 rounded-full;
+}
+
+.vedute-button.vedute-dialogue-mic:not(:disabled) {
+  @apply border border-ink bg-surface text-ink;
+}
+
+.vedute-button.vedute-dialogue-send {
+  @apply border-transparent bg-chalk text-surface;
+}
+
+.vedute-button.vedute-dialogue-send[data-locked] {
+  @apply bg-paper-deep text-ink-soft;
+}
+
+.vedute-button.vedute-dialogue-send svg,
+.vedute-button.vedute-dialogue-mic svg {
+  @apply size-5;
+}
+
+.vedute-button.vedute-dialogue-send:hover:not(:disabled) {
+  @apply bg-chalk-deep text-surface;
+}
+
+
 /* 下拉選單：一張壓在紙上的紙條。紙底、1px 墨框、內側一圈淡墨版痕線，不加投影（The Pressed Not Lifted Rule）。 */
 .vedute-select-trigger {
   @apply flex cursor-pointer items-center justify-between gap-2 text-left;
