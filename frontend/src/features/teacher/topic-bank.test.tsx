@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { TopicsPage } from '@/features/admin/topics-page'
 import { renderTeacherPage } from '@/features/teacher/test-helpers'
 import type { Topic } from '@/lib/types'
+import { apiError } from '@/test/render'
 import { server } from '@/test/server'
 
 const trolley: Topic = {
@@ -12,6 +13,8 @@ const trolley: Topic = {
   title: '電車難題',
   description: '你會拉桿嗎？',
   is_active: true,
+  title_pending: false,
+  pending_questions: [],
 }
 
 describe('teacher topic bank', () => {
@@ -54,7 +57,7 @@ describe('teacher topic bank', () => {
   })
 
   it('retries pending dimensions and edits one language on a locked topic', async () => {
-    const empty = { dimensions: null, locked: false, prompt_version: null, pending_languages: [] }
+    const empty = { scale: 'legacy', dimensions: null, locked: false, prompt_version: null, pending_languages: [] }
     const dimension = {
       id: 'd1',
       name: { zh_tw: '謹慎', en: 'Caution', es: 'Cautela' },
@@ -62,14 +65,21 @@ describe('teacher topic bank', () => {
       rubric: ['一', '二', '三', '四', '五'],
     }
     const ready = {
+      scale: 'legacy',
       dimensions: Array.from({ length: 6 }, (_, index) => ({ ...dimension, id: `d${index + 1}` })),
       locked: true, prompt_version: 'topic-dimensions-v1', pending_languages: [],
     }
     let submitted: unknown
+    let generated = false
     server.use(
       http.get('/api/topics', () => HttpResponse.json([trolley])),
-      http.get('/api/topics/t1/dimensions', () => HttpResponse.json(empty)),
-      http.post('/api/topics/t1/dimensions/retry', () => HttpResponse.json(ready)),
+      // 重新產生是背景工作（S-20）：202 後等工作結束，再讀一次維度
+      http.get('/api/topics/t1/dimensions', () => HttpResponse.json(generated ? ready : empty)),
+      http.post('/api/topics/t1/dimensions/retry', () => {
+        generated = true
+        return HttpResponse.json({ job_id: 'jd', status: 'pending' }, { status: 202 })
+      }),
+      http.get('/api/ai-jobs/jd', () => HttpResponse.json({ id: 'jd', kind: 'topic_dimensions', status: 'ready', label_key: 'jobs.topic_dimensions', scope: { topic_id: 't1' }, started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:00:01Z', retryable: false })),
       http.patch('/api/topics/t1/dimensions', async ({ request }) => {
         submitted = await request.json()
         return HttpResponse.json(ready)
@@ -105,6 +115,7 @@ describe('teacher topic bank', () => {
       rubric: ['一', '二', '三', '四', '五'],
     }
     const view = {
+      scale: 'legacy',
       dimensions: Array.from({ length: 6 }, (_, index) => ({ ...dimension, id: `d${index + 1}` })),
       locked: false, prompt_version: 'topic-dimensions-v1', rubric_language: 'zh-TW', pending_languages: [],
     }
@@ -138,8 +149,8 @@ describe('teacher topic bank', () => {
       http.get('/api/topics/t1/dimensions', () => {
         attempts += 1
         return attempts === 1
-          ? HttpResponse.json({ error: { code: 'internal' } }, { status: 500 })
-          : HttpResponse.json({ dimensions: null, locked: false, pending_languages: [] })
+          ? apiError(500, 'internal')
+          : HttpResponse.json({ scale: 'legacy', dimensions: null, locked: false, pending_languages: [] })
       }),
     )
     renderTeacherPage(<TopicsPage />)
@@ -148,4 +159,25 @@ describe('teacher topic bank', () => {
     await userEvent.click(await within(dialog).findByRole('button', { name: '重試' }))
     expect(await within(dialog).findByText('維度尚未完成。題目仍可用於對話。')).toBeInTheDocument()
   })
+})
+
+it('labels new topic rubric entries from -2 to 2 instead of 1 to 5', async () => {
+  const dimension = {
+    id: 'd1', name: { zh_tw: '公開理由', en: 'Public reasons', es: 'Razones públicas' },
+    description: { zh_tw: '是否贊成公開理由', en: 'Whether reasons should be public', es: 'Si las razones deben ser públicas' },
+    rubric: ['強烈反對', '稍微反對', '無感', '稍微贊成', '強烈贊成'],
+  }
+  server.use(
+    http.get('/api/topics', () => HttpResponse.json([trolley])),
+    http.get('/api/topics/t1/dimensions', () => HttpResponse.json({
+      scale: 'stance', dimensions: Array.from({ length: 6 }, (_, i) => ({ ...dimension, id: `d${i + 1}` })),
+      locked: false, rubric_language: 'zh-TW', prompt_version: 'topic-stance-dimensions-v1', pending_languages: [],
+    })),
+  )
+  renderTeacherPage(<TopicsPage />)
+  await userEvent.click(await screen.findByRole('button', { name: '雷達維度' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findAllByLabelText('-2 分')).toHaveLength(6)
+  expect(within(dialog).getAllByLabelText('0 分')).toHaveLength(6)
+  expect(within(dialog).queryByLabelText('5 分')).not.toBeInTheDocument()
 })

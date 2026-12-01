@@ -1,6 +1,7 @@
 import type { Feature, NavItem } from '@/app/feature'
 import { classroomRoutes } from '@/features/classrooms/routes'
 import {
+  BooksPage,
   AdminAnnouncementsPage,
   AdminKeysPage,
   AdminsPage,
@@ -8,6 +9,7 @@ import {
   AdminPartsPage,
   AdminTasksPage,
   DiagnosticsPage,
+  MetricsPage,
   RosterPage,
   ServicesPage,
   SystemAiPage,
@@ -17,6 +19,7 @@ import {
 
 export const adminFeature: Feature = {
   routes: [
+    { path: '/admin/books', element: <BooksPage />, access: 'admin' },
     { path: '/admin', element: <AdminHome />, access: 'admin' },
     ...classroomRoutes('/admin', 'admin'),
     { path: '/admin/teachers', element: <TeachersPage />, access: 'admin' },
@@ -27,6 +30,7 @@ export const adminFeature: Feature = {
     { path: '/admin/topics', element: <TopicsPage />, access: 'admin' },
     { path: '/admin/services', element: <ServicesPage />, access: 'admin' },
     { path: '/admin/diagnostics', element: <DiagnosticsPage />, access: 'admin' },
+    { path: '/admin/metrics', element: <MetricsPage />, access: 'admin' },
     { path: '/admin/tasks', element: <AdminTasksPage />, access: 'admin' },
     { path: '/admin/parts', element: <AdminPartsPage />, access: 'admin' },
     { path: '/admin/announcements', element: <AdminAnnouncementsPage />, access: 'admin' },
@@ -38,6 +42,7 @@ export const adminFeature: Feature = {
     { to: '/admin/system-ai', labelKey: 'systemAi.nav', access: 'admin' },
     { to: '/admin/services', labelKey: 'admin.nav.services', access: 'admin' },
     { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics', access: 'admin' },
+    { to: '/admin/metrics', labelKey: 'admin.nav.metrics', access: 'admin' },
     { to: '/admin/tasks', labelKey: 'tasks.admin', access: 'admin' },
     { to: '/admin/parts', labelKey: 'parts.admin', access: 'admin' },
     { to: '/admin/announcements', labelKey: 'admin.nav.announcements', access: 'admin' },
@@ -52,7 +57,10 @@ export const opsNav: NavItem[] = [
   { to: '/admin/admins', labelKey: 'admin.nav.admins', access: 'admin' },
   { to: '/admin/system-ai', labelKey: 'systemAi.nav', access: 'admin' },
   { to: '/admin/topics', labelKey: 'admin.nav.topics', access: 'admin' },
+  { to: '/admin/books', labelKey: 'books.nav', access: 'admin' },
   { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics', access: 'admin' },
+  { to: '/admin/services', labelKey: 'admin.nav.services', access: 'admin' },
+  { to: '/admin/metrics', labelKey: 'admin.nav.metrics', access: 'admin' },
   { to: '/admin/tasks', labelKey: 'tasks.admin', access: 'admin' },
   { to: '/admin/parts', labelKey: 'parts.admin', access: 'admin' },
   { to: '/admin/announcements', labelKey: 'admin.nav.announcements', access: 'admin' },

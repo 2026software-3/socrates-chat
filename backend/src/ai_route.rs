@@ -46,6 +46,9 @@ use crate::{
 pub const COOLDOWN_RATE_LIMITED: Duration = Duration::from_secs(60);
 pub const COOLDOWN_QUOTA: Duration = Duration::from_secs(600);
 pub const COOLDOWN_INVALID: Duration = Duration::from_secs(600);
+/// 對話換用備援後，後續回合留在備援多久才重新試主模型（同場不來回換模型，也不每回合都先打一次剛失敗的主模型）。
+/// 與額度用盡的冷卻同長；暫定值，待需求方確認。
+pub const FALLBACK_STICKY: Duration = COOLDOWN_QUOTA;
 /// 供應商的 `Retry-After` 最多採信這麼久，避免一個異常值讓 key 長期停用。
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
@@ -120,15 +123,19 @@ impl AppState {
             .map_err(|_| unavailable(classroom, "lookup_failed"))?
             .ok_or_else(|| unavailable(classroom, "model_not_configured"))?;
         // 同一場對話已換用備援就從那個位置開始，不跳回主模型
+        // 但只黏 `FALLBACK_STICKY`：過了就重新從主模型開始，主模型的 key 恢復後對話不會永遠卡在備援。
         let start_position: i16 = match conversation {
-            Some(id) => {
-                sqlx::query_scalar("SELECT ai_fallback_position FROM conversations WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&self.pool)
-                    .await
-                    .map_err(|_| unavailable(classroom, "lookup_failed"))?
-                    .unwrap_or(0)
-            }
+            Some(id) => sqlx::query_scalar(
+                "SELECT CASE WHEN ai_fallback_at > now() - make_interval(secs => $2)
+                                 THEN ai_fallback_position ELSE 0::smallint END
+                       FROM conversations WHERE id = $1",
+            )
+            .bind(id)
+            .bind(FALLBACK_STICKY.as_secs_f64())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| unavailable(classroom, "lookup_failed"))?
+            .unwrap_or(0),
             None => 0,
         };
         let mut models = vec![setting.primary.clone()];
@@ -406,6 +413,12 @@ impl Routed {
             model = %target.model,
             class = error.class.code(),
             status = status.as_str(),
+            // 供應商拒絕的原因（只有狀態碼、秒數、固定代碼與剩餘額度，不含 key 或本文）
+            http_status = error.http_status(),
+            retry_after_secs = error.retry_after().map(|d| d.as_secs()),
+            provider_code = error.provider_code(),
+            ratelimit_remaining_requests = error.ratelimit_remaining_requests(),
+            ratelimit_remaining_tokens = error.ratelimit_remaining_tokens(),
             "API key failed; trying the next"
         );
         self.mark(key, status, error.retry_after()).await;
@@ -418,24 +431,36 @@ impl Routed {
         }
     }
 
-    /// 這個目標成功了：若是備援，記回對話，之後同場都從這裡開始。
+    /// 這個目標成功了：若是備援，記回對話並更新時間，黏著期內同場都從這裡開始；
+    /// 若主模型成功，位置歸零，之後回合都從主模型開始。
     async fn settled_on(&self, target: &Target) {
         self.settled.fetch_max(target.position, Ordering::Relaxed);
-        if target.position == 0 {
-            return;
-        }
         let Some(conversation) = self.conversation else {
             return;
         };
-        if let Err(e) = sqlx::query(
-            "UPDATE conversations SET ai_fallback_position = $2
-              WHERE id = $1 AND ai_fallback_position < $2",
-        )
-        .bind(conversation)
-        .bind(target.position)
-        .execute(&self.pool)
-        .await
-        {
+        let recorded = if target.position == 0 {
+            sqlx::query(
+                "UPDATE conversations SET ai_fallback_position = 0, ai_fallback_at = NULL
+                  WHERE id = $1 AND (ai_fallback_position <> 0 OR ai_fallback_at IS NOT NULL)",
+            )
+            .bind(conversation)
+            .execute(&self.pool)
+            .await
+        } else {
+            // 黏著期內已經在更後面的備援就不往回退；同一個位置只更新時間；已過期的紀錄直接取代
+            sqlx::query(
+                "UPDATE conversations SET ai_fallback_position = $2, ai_fallback_at = now()
+                  WHERE id = $1
+                    AND (ai_fallback_position <= $2 OR ai_fallback_at IS NULL
+                         OR ai_fallback_at <= now() - make_interval(secs => $3))",
+            )
+            .bind(conversation)
+            .bind(target.position)
+            .bind(FALLBACK_STICKY.as_secs_f64())
+            .execute(&self.pool)
+            .await
+        };
+        if let Err(e) = recorded {
             tracing::warn!(class = %crate::error::db_error_class(&e), "failed to record fallback position");
         }
     }
@@ -470,7 +495,7 @@ impl Drop for UsageGuard {
             std::mem::take(&mut self.model),
         );
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
+            handle.spawn(crate::telemetry::inherit_trace(async move {
                 let recorded = match classroom {
                     Some(classroom) => {
                         teacher_key_usage::record(&pool, key, classroom, provider, &model, tokens)
@@ -483,7 +508,7 @@ impl Drop for UsageGuard {
                 if let Err(e) = recorded {
                     teacher_key_usage::log_record_failure(&e);
                 }
-            });
+            }));
         }
     }
 }

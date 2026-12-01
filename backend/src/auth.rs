@@ -343,7 +343,7 @@ pub(crate) async fn callback(
     }
     match finish_login(&state, p, preferred_language(&headers)).await {
         Ok((token, user)) => {
-            diagnostics::login_success(&state.pool, "google_login", user);
+            diagnostics::login_success(&state, "google_login", user);
             (
                 [(
                     header::SET_COOKIE,
@@ -358,7 +358,7 @@ pub(crate) async fn callback(
             // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
-                    &state.pool,
+                    &state,
                     "google_login",
                     error.user,
                     Failure::AccountDisabled,
@@ -814,7 +814,7 @@ pub(crate) struct LoginResponse {
     summary = "內建帳號登入（學號或電子郵件加密碼）",
     request_body = LoginBody,
     security(()),
-    responses((status = 200, description = "成功並設定 sid cookie", body = LoginResponse), (status = 401, description = "invalid_credentials", body = crate::error::ErrorBody), (status = 403, description = "account_disabled", body = crate::error::ErrorBody), (status = 429, description = "too_many_attempts", body = crate::error::ErrorBody))
+    responses((status = 200, description = "成功並設定 sid cookie", body = LoginResponse), (status = 401, description = "invalid_credentials", body = crate::error::ErrorBody), (status = 403, description = "account_disabled", body = crate::error::ErrorBody), (status = 429, description = "too_many_attempts", body = crate::error::ErrorBody), (status = 503, description = "maintenance：維護模式中只有管理者能登入", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn password_login(
     State(state): State<AppState>,
@@ -843,7 +843,7 @@ pub(crate) async fn password_login(
         let locks =
             auth_store::record_login_failure(&state.pool, &login_account, &ip_key, now).await?;
         diagnostics::login_failure(
-            &state.pool,
+            &state,
             "password_login",
             user,
             Failure::InvalidCredentials,
@@ -853,7 +853,7 @@ pub(crate) async fn password_login(
         // 只有帳號層級的鎖定才記 account_lock；只觸發 IP 層級鎖定的不算針對帳號
         if locks.account {
             diagnostics::account_lock(
-                &state.pool,
+                &state,
                 user,
                 INVALID_CREDENTIALS.status,
                 INVALID_CREDENTIALS.code,
@@ -865,7 +865,7 @@ pub(crate) async fn password_login(
     // 密碼正確才揭露帳號已停用，不讓人用來探測帳號狀態
     if account.disabled {
         diagnostics::login_failure(
-            &state.pool,
+            &state,
             "password_login",
             Some(account.id),
             Failure::AccountDisabled,
@@ -889,7 +889,7 @@ pub(crate) async fn password_login(
         .clone()
         .unwrap_or_else(|| account.id.to_string());
     audit(&state.pool, account.id, "login", &target, None).await?;
-    diagnostics::login_success(&state.pool, "password_login", account.id);
+    diagnostics::login_success(&state, "password_login", account.id);
     Ok((
         [(
             header::SET_COOKIE,
@@ -1023,7 +1023,6 @@ pub(crate) struct ResetResponse {
     temporary_password: String,
 }
 
-/// 檢查是否試圖由其他管理者重設 `ADMIN_EMAILS` 第一個管理者的密碼。
 fn ensure_can_reset_email(
     primary_admin: Option<&str>,
     actor_email: Option<&str>,
@@ -1162,14 +1161,12 @@ mod tests {
     fn ensure_can_reset_email_protects_only_first_env_admin_from_others() {
         let primary = Some("first@example.com");
 
-        // 本人可重設自己
         assert!(
             ensure_can_reset_email(primary, Some("first@example.com"), "first@example.com").is_ok()
         );
         assert!(
             ensure_can_reset_email(primary, Some("FIRST@example.com"), "first@example.com").is_ok()
         );
-        // 其他管理者不能重設第一個管理者
         let err = ensure_can_reset_email(primary, Some("second@example.com"), "first@example.com")
             .unwrap_err();
         assert_eq!(err.code, "protected_admin");
@@ -1178,12 +1175,10 @@ mod tests {
         assert_eq!(err.code, "protected_admin");
         let err = ensure_can_reset_email(primary, None, "first@example.com").unwrap_err();
         assert_eq!(err.code, "protected_admin");
-        // 其他管理者不受保護
         assert!(
             ensure_can_reset_email(primary, Some("third@example.com"), "second@example.com")
                 .is_ok()
         );
-        // ADMIN_EMAILS 為空時沒有受保護帳號
         assert!(
             ensure_can_reset_email(None, Some("second@example.com"), "first@example.com").is_ok()
         );
