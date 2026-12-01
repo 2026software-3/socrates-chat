@@ -212,10 +212,23 @@ test.describe('Vedute work shell across roles and viewports', () => {
 test.describe('topbar location optical alignment', () => {
   test.use({ deviceScaleFactor: 4 })
 
-  async function inkRows(page: Page, clip: { x: number; y: number; width: number; height: number }) {
+  const ALIGNMENT_TOLERANCE_PX = 0.5
+  const TOPBAR_BORDER_BOTTOM_PX = 1
+  const PIN_RING_INSET_PX = 7
+  const INK_LUMA_BELOW_PAPER = 60
+
+  type Box = { x: number; y: number; width: number; height: number }
+  const insidePinRing = (pin: Box): Box => ({
+    x: pin.x + PIN_RING_INSET_PX,
+    y: pin.y + PIN_RING_INSET_PX,
+    width: pin.width - 2 * PIN_RING_INSET_PX,
+    height: pin.height - 2 * PIN_RING_INSET_PX,
+  })
+
+  async function inkRows(page: Page, clip: Box) {
     const png = await page.screenshot({ clip, scale: 'device' })
     return page.evaluate(
-      async ({ b64, clip }) => {
+      async ({ b64, clip, inkLumaBelowPaper }) => {
         const img = new Image()
         img.src = `data:image/png;base64,${b64}`
         await img.decode()
@@ -231,14 +244,14 @@ test.describe('topbar location optical alignment', () => {
         let bottom = -1
         for (let y = 0; y < img.height; y++)
           for (let x = 0; x < img.width; x++)
-            if (paper - luma((y * img.width + x) * 4) > 60) {
+            if (paper - luma((y * img.width + x) * 4) > inkLumaBelowPaper) {
               top = Math.min(top, y)
               bottom = Math.max(bottom, y)
             }
         const scale = img.width / clip.width
         return { top: clip.y + top / scale, bottom: clip.y + (bottom + 1) / scale }
       },
-      { b64: png.toString('base64'), clip },
+      { b64: png.toString('base64'), clip, inkLumaBelowPaper: INK_LUMA_BELOW_PAPER },
     )
   }
   const mid = (r: { top: number; bottom: number }) => (r.top + r.bottom) / 2
@@ -255,32 +268,28 @@ test.describe('topbar location optical alignment', () => {
 
     const header = (await banner.boundingBox())!
     const insc = (await inscription.boundingBox())!
-    let centre = header.y + (header.height - 1) / 2
-    const inkClip = { x: insc.x, y: header.y, width: insc.width, height: header.height - 1 }
+    const headerContentHeight = header.height - TOPBAR_BORDER_BOTTOM_PX
+    let centre = header.y + headerContentHeight / 2
+    const inkClip = { x: insc.x, y: header.y, width: insc.width, height: headerContentHeight }
 
     if (testInfo.project.name !== 'mobile') {
       const pin = (await banner.locator('.vedute-pin').filter({ visible: true }).boundingBox())!
       centre = pin.y + pin.height / 2
-      const numeral = await inkRows(page, { x: pin.x + 7, y: pin.y + 7, width: pin.width - 14, height: pin.height - 14 })
-      expect(Math.abs(mid(numeral) - centre), 'numeral centred in the pin').toBeLessThanOrEqual(0.5)
+      const numeral = await inkRows(page, insidePinRing(pin))
+      expect(Math.abs(mid(numeral) - centre), 'numeral centred in the pin').toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
     }
 
     const latin = await inkRows(page, inkClip)
-    expect(Math.abs(mid(latin) - centre), 'inscription centred on the pin').toBeLessThanOrEqual(0.5)
+    expect(Math.abs(mid(latin) - centre), 'inscription centred on the pin').toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
 
     if (testInfo.project.name === 'desktop') {
       const label = (await banner.getByText('我的教室', { exact: true }).boundingBox())!
-      const zh = await inkRows(page, { x: label.x, y: header.y, width: label.width, height: header.height - 1 })
-      expect(Math.abs(zh.bottom - latin.bottom), 'area label bottom on the inscription bottom').toBeLessThanOrEqual(0.5)
+      const zh = await inkRows(page, { x: label.x, y: header.y, width: label.width, height: headerContentHeight })
+      expect(Math.abs(zh.bottom - latin.bottom), 'area label bottom on the inscription bottom').toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
     }
 
     const headerPin = (await page.locator('.vedute-pin-lg').filter({ visible: true }).first().boundingBox())!
-    const headerNumeral = await inkRows(page, {
-      x: headerPin.x + 7,
-      y: headerPin.y + 7,
-      width: headerPin.width - 14,
-      height: headerPin.height - 14,
-    })
-    expect(Math.abs(mid(headerNumeral) - (headerPin.y + headerPin.height / 2)), 'numeral centred in the header pin').toBeLessThanOrEqual(0.5)
+    const headerNumeral = await inkRows(page, insidePinRing(headerPin))
+    expect(Math.abs(mid(headerNumeral) - (headerPin.y + headerPin.height / 2)), 'numeral centred in the header pin').toBeLessThanOrEqual(ALIGNMENT_TOLERANCE_PX)
   })
 })
