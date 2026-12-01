@@ -1,0 +1,92 @@
+name: Staging promote PR
+
+# staging 部署成功後，開（或更新）一個「staging → 正式」的發布 PR：auto/staging-into-intel → deploy/msi-cubi-intel。
+# 這個 workflow 只開 PR，**永不合併**：合併（push 到 deploy/msi-cubi-intel）是人的決定，之後還要在 prod-deploy environment 核准。
+# 只發布已部署成功的 staging commit，之後才推到 staging 的提交不會被帶進來。細節見 .github/scripts/staging-promote.sh 與 docs/prod-promote.md。
+#
+# 為什麼放在 main：workflow_run 與 schedule 一樣只認預設分支上的 workflow；腳本也取自 main，不取自 deploy 分支上的 commit。
+# 為什麼用 GitHub App token：GITHUB_TOKEN 開的 PR 不會觸發 CI。App、variables、secrets 與 staging-sync 共用（scripts/setup-staging-sync.sh）；
+# 沒設好之前這支 workflow 會自動略過。
+on:
+  workflow_run:
+    workflows: ["Staging deploy (msi_cubi)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print what would happen, do not push or touch PRs and issues
+        type: boolean
+        default: true
+      staging_sha:
+        description: Staging commit to promote (default - the head of the latest successful staging deploy)
+        type: string
+        required: false
+
+# actions: read 只給「查最近一次成功的 staging 部署」用（手動觸發時），推送與開 PR 用 App token。
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: staging-promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Open the staging to production PR
+    # 只在 main 上跑，且 workflow_run 只認 staging 分支上成功的部署：同名 workflow 也可能在別的分支或 fork 上跑。
+    if: >-
+      github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'deploy/msi-cubi-staging' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    environment: staging-sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.STAGING_SYNC_CLIENT_ID }}
+          private-key: ${{ secrets.STAGING_SYNC_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - name: Pick the staging commit to promote
+        id: staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_AT: ${{ github.event.workflow_run.updated_at }}
+          INPUT_SHA: ${{ inputs.staging_sha }}
+        run: |
+          set -euo pipefail
+          sha=""; url=""; at=""
+          if [[ "$EVENT" == workflow_run ]]; then
+            sha="$RUN_SHA"; url="$RUN_URL"; at="$RUN_AT"
+          elif [[ -n "$INPUT_SHA" ]]; then
+            sha="$INPUT_SHA"; url=""; at=""
+          else
+            read -r sha url at < <(gh api "repos/$REPO/actions/runs?branch=deploy%2Fmsi-cubi-staging&event=push&status=success&per_page=30" \
+              --jq '[.workflow_runs[] | select(.name == "Staging deploy (msi_cubi)")][0] | select(. != null) | [.head_sha, .html_url, .updated_at] | @tsv') || true
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::找不到可以發布的 staging commit（得到：$sha）"; exit 1; }
+          { echo "sha=$sha"; echo "url=$url"; echo "at=$at"; } >>"$GITHUB_OUTPUT"
+      - name: Open or update the promotion PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          STAGING_SHA: ${{ steps.staging.outputs.sha }}
+          STAGING_DEPLOY_URL: ${{ steps.staging.outputs.url }}
+          STAGING_DEPLOYED_AT: ${{ steps.staging.outputs.at }}
+          NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
+          BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+        run: .github/scripts/staging-promote.sh
