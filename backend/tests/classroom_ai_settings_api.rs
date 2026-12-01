@@ -157,10 +157,14 @@ fn code(v: &Value) -> &str {
 async fn slow_model_checks_are_not_cut_off_by_the_general_request_timeout(pool: PgPool) {
     // 登入（密碼雜湊）與綁定 key 用一般逾時的 app；session 存在資料庫，換 app 照樣有效
     let seeded = world(pool.clone()).await;
+    // 只有送出設定的請求受短逾時的 app 管（它回 202 就結束，離逾時很遠）；每次模型檢查 1.1 秒，
+    // 比逾時久，所以背景檢查一定比一般請求逾時更久。輪詢另用一般設定的 app：兩個 app 共用同一個資料庫與
+    // session，輪詢不會被 408 打斷（以前用同一個 app 輪詢，機器一忙就讀到錯誤回應）。
+    let poll_app = seeded.app;
     let mut config = test_config();
-    config.request_timeout = std::time::Duration::from_millis(100);
+    config.request_timeout = std::time::Duration::from_secs(1);
     let (app, models) = build_with(pool, true, None, config);
-    *models.delay.lock().unwrap() = std::time::Duration::from_millis(300);
+    *models.delay.lock().unwrap() = std::time::Duration::from_millis(1100);
     let w = World {
         app,
         a: seeded.a,
@@ -168,7 +172,18 @@ async fn slow_model_checks_are_not_cut_off_by_the_general_request_timeout(pool: 
     };
     let fb =
         json!([{"provider":"anthropic","model":"claude-x"},{"provider":"openai","model":"gpt-b"}]);
-    let (s, v) = put(&w, put_body("openai", "gpt-a", fb, true)).await;
+    let (s, v) = call(
+        &w.app,
+        "PUT",
+        &path(&w),
+        Some(&w.a.teacher),
+        Some(put_body("openai", "gpt-a", fb, true)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let job = wait_for_job(&poll_app, &w.a.teacher, v["job_id"].as_str().unwrap()).await;
+    assert_eq!(job["status"], "ready", "{job}");
+    let (s, v) = call(&poll_app, "GET", &path(&w), Some(&w.a.teacher), None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(w.models.calls.lock().unwrap().len(), 3);
 }

@@ -982,30 +982,52 @@ async fn failed_translation_uses_original_and_can_be_corrected_by_admin(pool: Pg
 
 #[sqlx::test]
 async fn slow_translations_are_not_cut_off_by_the_standard_request_timeout(pool: PgPool) {
+    // 翻譯卡在閘門上，測試等過一般請求逾時才打開：翻譯「一定」比逾時更久，不必靠機器碰巧慢。
+    // 只有建立的請求受短逾時的 app 管（它只做幾個查詢，離逾時很遠）；輪詢另用一般設定的 app，
+    // 兩個 app 共用同一個資料庫與 session，輪詢不會被 408 打斷。
+    let (open, gate) = tokio::sync::watch::channel(false);
     let ai = FakeAi::with(vec![
-        Script::Paced(
+        Script::Gated(
             vec![r#"{"name":"New","description":"Description"}"#],
-            std::time::Duration::from_millis(150),
+            gate.clone(),
         ),
-        Script::Paced(
+        Script::Gated(
             vec![r#"{"name":"Nuevo","description":"Descripción"}"#],
-            std::time::Duration::from_millis(150),
+            gate,
         ),
     ]);
+    // 建立的請求要在這段時間內完成；機器忙時 100ms 的逾時實測會讓建立本身回 408，所以放寬到 1 秒
+    let request_timeout = std::time::Duration::from_secs(1);
     let config = socrates_chat_backend::config::Config {
-        request_timeout: std::time::Duration::from_millis(100),
-        ai_total_timeout: std::time::Duration::from_secs(1),
+        request_timeout,
+        ai_total_timeout: std::time::Duration::from_secs(30),
         ..test_config()
     };
-    let setup_app = test_app(pool.clone());
-    let a = seed_actors(&setup_app).await;
+    let poll_app = test_app(pool.clone());
+    let a = seed_actors(&poll_app).await;
     let app = test_app_with_config(pool, ai, config);
     let body = json!({"id":"slow_translation", "condition_type":"completed_conversations", "threshold":1,
         "source_language":"zh-TW", "name":"新成就", "description":"說明"});
     let (status, result) = call(&app, "POST", LIST, &a.admin, body).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
-    // 翻譯在背景完成，不受一般請求逾時影響
-    let (job, view) = finish_translation(&app, &a.admin, &result, "slow_translation").await;
+    let job_id = result["job_id"]
+        .as_str()
+        .expect("有待補譯的語言就有 job_id");
+    // flaky-ok: 只檢查下限——睡得比逾時更久，機器再慢也只會睡得更久，不會讓斷言誤報
+    tokio::time::sleep(request_timeout + std::time::Duration::from_millis(100)).await;
+    // 一般請求逾時過了，翻譯仍在背景進行（沒被逾時砍掉、也還沒結束）
+    let (status, running) = call(
+        &poll_app,
+        "GET",
+        &format!("/api/ai-jobs/{job_id}"),
+        &a.admin,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{running}");
+    assert_eq!(running["status"], "pending", "{running}");
+    open.send(true).expect("閘門的接收端還在");
+    let (job, view) = finish_translation(&poll_app, &a.admin, &result, "slow_translation").await;
     assert_eq!(job["status"], "ready");
     assert_eq!(view["pending_languages"], json!([]));
 }
