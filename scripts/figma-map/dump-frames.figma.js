@@ -4,12 +4,14 @@ const PAGE_ID = '21:241'
 const page = await figma.getNodeByIdAsync(PAGE_ID)
 await figma.setCurrentPageAsync(page)
 const line = (n, indent) => `${indent}${n.type === 'SECTION' ? 'S' : 'F'} ${n.id} ${Math.round(n.width)}x${Math.round(n.height)} ${n.name}`
-const isScreen = (n) => n.type === 'FRAME' && n.width >= 300
+const MIN_SCREEN_WIDTH = 300
+const isScreen = (n) => n.type === 'FRAME' && n.width >= MIN_SCREEN_WIDTH
+const isOverlaySection = (n) => n.name.startsWith('Overlays')
 const out = [`# ${page.name} (${page.id})`]
 for (const n of page.children) {
   if (n.type === 'SECTION') {
     out.push(line(n, ''))
-    if (n.name.startsWith('Overlays')) continue
+    if (isOverlaySection(n)) continue
     for (const c of n.children) if (isScreen(c)) out.push(line(c, '  '))
   } else if (isScreen(n)) {
     out.push(line(n, ''))

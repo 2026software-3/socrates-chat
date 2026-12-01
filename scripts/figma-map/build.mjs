@@ -177,9 +177,10 @@ for (const [route, file, what] of routesWithoutFigma) {
 }
 out('')
 
-function blockAfter(src, idx, open, close) {
+function firstBracketContents(src, searchFrom, open, close) {
   let depth = 0
-  for (let i = idx; i < src.length; i++) {
+  let contentStart = -1
+  for (let i = searchFrom; i < src.length; i++) {
     const ch = src[i]
     if (ch === '/' && src[i + 1] === '/') {
       i = src.indexOf('\n', i + 2)
@@ -197,9 +198,9 @@ function blockAfter(src, idx, open, close) {
       continue
     }
     if (ch === open) {
-      if (depth++ === 0) idx = i + 1
+      if (depth++ === 0) contentStart = i + 1
     } else if (ch === close && depth > 0 && --depth === 0) {
-      return src.slice(idx, i)
+      return src.slice(contentStart, i)
     }
   }
   return null
@@ -250,7 +251,7 @@ function frontendRoutes() {
     }
   }
   const featuresDecl = app.match(/\bconst\s+features\b[^=]*=/)
-  const featuresBody = featuresDecl ? blockAfter(app, featuresDecl.index + featuresDecl[0].length, '[', ']') : null
+  const featuresBody = featuresDecl ? firstBracketContents(app, featuresDecl.index + featuresDecl[0].length, '[', ']') : null
   const featureIds = featuresBody ? stripComments(featuresBody).match(/[A-Za-z_$][\w$]*/g) ?? [] : []
   if (featureIds.length === 0) problems.push('讀不到 app/routes.tsx 的 features 陣列，請更新 build.mjs 的 frontendRoutes()')
 
@@ -264,9 +265,9 @@ function frontendRoutes() {
     }
     const src = read(file)
     const decl = src.match(new RegExp(`\\bconst\\s+${exportName}\\b[^=]*=`))
-    const obj = decl ? blockAfter(src, decl.index + decl[0].length, '{', '}') : null
+    const obj = decl ? firstBracketContents(src, decl.index + decl[0].length, '{', '}') : null
     const routesField = obj?.match(/\broutes\s*:/)
-    const routesArr = routesField ? blockAfter(obj, routesField.index + routesField[0].length, '[', ']') : null
+    const routesArr = routesField ? firstBracketContents(obj, routesField.index + routesField[0].length, '[', ']') : null
     if (routesArr === null) {
       problems.push(`讀不到 ${file} 中 ${exportName}.routes，請更新 build.mjs 的 frontendRoutes()`)
       continue
