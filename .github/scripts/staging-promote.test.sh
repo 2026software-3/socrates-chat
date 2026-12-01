@@ -30,14 +30,16 @@ FAKE
 chmod +x "$TMP/bin/gh"
 
 commit() {
-  mkdir -p "$(dirname "$1/$2")"
-  printf '%s\n' "$3" >"$1/$2"
-  git -C "$1" add -A
-  git -C "$1" commit -q -m "$4"
+  local repo="$1" file="$2" content="$3" message="$4"
+  mkdir -p "$(dirname "$repo/$file")"
+  printf '%s\n' "$content" >"$repo/$file"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m "$message"
 }
 remove() {
-  git -C "$1" rm -q "$2"
-  git -C "$1" commit -q -m "$3"
+  local repo="$1" file="$2" message="$3"
+  git -C "$repo" rm -q "$file"
+  git -C "$repo" commit -q -m "$message"
 }
 
 setup() {
@@ -51,28 +53,38 @@ setup() {
   git -C "$TMP/seed" push -q origin "$INTEL:refs/heads/$STAGING"
 }
 on_staging() {
+  local file="$1" content="$2" message="$3"
   git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
-  commit "$TMP/seed" "$1" "$2" "$3"
+  commit "$TMP/seed" "$file" "$content" "$message"
   git -C "$TMP/seed" push -q origin "staging-work:refs/heads/$STAGING"
 }
 on_intel() {
+  local file="$1" content="$2" message="$3"
   git -C "$TMP/seed" switch -q -C intel-work "origin/$INTEL"
-  commit "$TMP/seed" "$1" "$2" "$3"
+  commit "$TMP/seed" "$file" "$content" "$message"
   git -C "$TMP/seed" push -q origin "intel-work:refs/heads/$INTEL"
 }
 staging_rm() {
+  local file="$1" message="$2"
   git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
-  remove "$TMP/seed" "$1" "$2"
+  remove "$TMP/seed" "$file" "$message"
   git -C "$TMP/seed" push -q origin "staging-work:refs/heads/$STAGING"
 }
-remote_sha() { git -C "$TMP/origin.git" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || true; }
-remote_file() { git -C "$TMP/origin.git" show "$1:$2" 2>/dev/null || true; }
+remote_sha() {
+  local branch="$1"
+  git -C "$TMP/origin.git" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || true
+}
+remote_file() {
+  local branch="$1" file="$2"
+  git -C "$TMP/origin.git" show "$branch:$file" 2>/dev/null || true
+}
 
 out="" code=0 calls=""
 run() {
+  local env_overrides=("$@")
   rm -rf "$TMP/runner" "$TMP/calls"
   git clone -q "$TMP/origin.git" "$TMP/runner" 2>/dev/null
-  out=$(cd "$TMP/runner" && env PATH="$TMP/bin:$PATH" FAKE_DIR="$TMP" GH_TOKEN=x REPO=o/r NOTIFY=alice "$@" "$HERE/staging-promote.sh" 2>&1)
+  out=$(cd "$TMP/runner" && env PATH="$TMP/bin:$PATH" FAKE_DIR="$TMP" GH_TOKEN=x REPO=o/r NOTIFY=alice "${env_overrides[@]}" "$HERE/staging-promote.sh" 2>&1)
   code=$?
   calls=""
   [[ -f "$TMP/calls" ]] && calls=$(<"$TMP/calls")
@@ -80,17 +92,18 @@ run() {
 
 failures=0
 check() {
-  if [[ "$2" -eq 0 ]]; then echo "ok   - $1"; else
-    echo "FAIL - $1 (exit $code)"
+  local name="$1" failed_conditions="$2"
+  if [[ "$failed_conditions" -eq 0 ]]; then echo "ok   - $name"; else
+    echo "FAIL - $name (exit $code)"
     echo "$out" | sed 's/^/       out: /'
     echo "$calls" | sed 's/^/       gh:  /'
     failures=$((failures + 1))
   fi
 }
-has() { [[ "$calls" == *"$1"* ]]; echo $?; }
-hasnt() { [[ "$calls" != *"$1"* ]]; echo $?; }
-outhas() { [[ "$out" == *"$1"* ]]; echo $?; }
-eq() { [[ "$1" == "$2" ]]; echo $?; }
+has() { local text="$1"; [[ "$calls" == *"$text"* ]]; echo $?; }
+hasnt() { local text="$1"; [[ "$calls" != *"$text"* ]]; echo $?; }
+outhas() { local text="$1"; [[ "$out" == *"$text"* ]]; echo $?; }
+eq() { local actual="$1" expected="$2"; [[ "$actual" == "$expected" ]]; echo $?; }
 
 setup
 run

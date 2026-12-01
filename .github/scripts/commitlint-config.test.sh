@@ -6,16 +6,18 @@ failures=0
 LONG="$(printf 'x%.0s' $(seq 1 150))"
 
 lint() {
-  printf '%s\n' "$1" | npx --yes -p @commitlint/cli -p @commitlint/config-conventional \
+  local message="$1"
+  printf '%s\n' "$message" | npx --yes -p @commitlint/cli -p @commitlint/config-conventional \
     commitlint --config "$ROOT/commitlint.config.mjs" >/dev/null 2>&1
 }
 expect() {
-  lint "$3"
+  local name="$1" want="$2" message="$3"
+  lint "$message"
   local got=$?
-  if { [[ "$2" == pass ]] && [[ $got -eq 0 ]]; } || { [[ "$2" == fail ]] && [[ $got -ne 0 ]]; }; then
-    echo "ok   - $1"
+  if { [[ "$want" == pass ]] && [[ $got -eq 0 ]]; } || { [[ "$want" == fail ]] && [[ $got -ne 0 ]]; }; then
+    echo "ok   - $name"
   else
-    echo "FAIL - $1 (wanted $2, commitlint exited $got)"
+    echo "FAIL - $name (wanted $want, commitlint exited $got)"
     failures=$((failures + 1))
   fi
 }

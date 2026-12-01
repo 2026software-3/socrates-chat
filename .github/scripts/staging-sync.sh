@@ -46,10 +46,10 @@ staging_sha=$(git rev-parse "origin/$STAGING_BRANCH")
 open_conflict_issue() { gh issue list --repo "$REPO" --label "$CONFLICT_LABEL" --state open --json number --jq '.[0].number // empty'; }
 
 close_conflict_issue() {
-  local issue
+  local reason="$1" issue
   issue=$(open_conflict_issue)
   [[ -n "$issue" ]] || return 0
-  write "close conflict issue #$issue" gh issue close "$issue" --repo "$REPO" --comment "$1"
+  write "close conflict issue #$issue" gh issue close "$issue" --repo "$REPO" --comment "$reason"
 }
 
 if git merge-base --is-ancestor "$main_sha" "$staging_sha"; then
