@@ -224,7 +224,7 @@ pub(crate) struct Claimed {
 }
 
 /// 用 savepoint 包起來且不回傳錯誤：雷達圖的任何問題都不能讓總結交易失敗。
-pub(crate) async fn claim_after_summary(
+pub(crate) async fn claim_after_summary_best_effort(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     stale_secs: f64,

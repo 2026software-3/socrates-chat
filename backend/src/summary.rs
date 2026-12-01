@@ -197,7 +197,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             let mut radar = None;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
-                radar = crate::radar::claim_after_summary(
+                radar = crate::radar::claim_after_summary_best_effort(
                     &mut tx,
                     id,
                     state.config.generation_stale_secs(),
