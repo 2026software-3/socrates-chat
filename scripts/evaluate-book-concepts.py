@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Small source-search experiment, not production retrieval or an LLM evaluation."""
 import argparse
 from datetime import datetime, timezone
 import json

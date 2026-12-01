@@ -1,4 +1,3 @@
-"""cascade 的 ASR 與 TTS 轉接層；中文轉簡體，並保留 PCM 回應。"""
 import os
 import time
 
@@ -24,7 +23,6 @@ def models():
 
 @app.post("/v1/audio/transcriptions")
 async def transcriptions(request: Request):
-    """原樣轉發給 whisper，音訊不落地。"""
     res = await client.post(
         WHISPER_UPSTREAM,
         content=await request.body(),

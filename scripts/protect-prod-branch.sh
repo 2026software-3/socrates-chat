@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# 讓 deploy/msi-cubi-intel（正式環境）只能經 PR 以 merge commit 更新，org admin 仍可 bypass。
-#
-# 為什麼：ruleset「Protect deploy/msi-cubi-intel」目前只擋刪除與 non-fast-forward，沒有要求走 PR。
 # staging-sync／staging-promote 用的 GitHub App 有 Contents 寫入權，理論上能直接推這條分支，
 # 而推送會觸發正式部署（雖然還要 prod-deploy environment 核准）。加上「必須經 PR」後，App 只能推 auto/* 分支。
 # 也順便擋掉 squash：發布 PR 一定要用 merge commit，否則 staging 與正式的歷史又會分叉（見 docs/prod-promote.md）。
 #
-# 用法：scripts/protect-prod-branch.sh        （需要 repo admin；會先顯示變更、備份原 ruleset、再問你）
+# 需要 repo admin。
 set -euo pipefail
 
 command -v gh >/dev/null 2>&1 || { echo "找不到 gh" >&2; exit 1; }

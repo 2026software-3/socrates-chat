@@ -38,7 +38,6 @@ for arg in sys.argv[1:]:
             print(f'   {key}: ' + stat([x[key] for x in r if x.get(key) is not None]))
         continue
     if r and r[0].get('scen') == 'pause':
-        # 被切成兩句時，第一個轉錄早於最後的 speech_stopped，間隔沒有意義，只看轉錄次數
         print(f'{name} pause n={len(r)} 轉錄次數（1 表示沒被切成兩句）: ' + str([x.get('transcripts') for x in r]))
         continue
     ok = [x for x in r if x.get('first_audio_s') and x.get('transcript_s') and x.get('stopped_s') is not None]

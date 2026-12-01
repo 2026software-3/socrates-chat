@@ -1,4 +1,3 @@
-"""Contract tests for the cascade speech adapter."""
 import unittest
 
 import httpx

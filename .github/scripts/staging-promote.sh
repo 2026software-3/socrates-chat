@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-# Opens (or refreshes) ONE rolling PR that promotes the staging deploy branch to production:
-#   deploy/msi-cubi-staging  ->  deploy/msi-cubi-intel   (via $PROMOTE_BRANCH)
-# It never merges the PR: merging is a human decision, and the push to the production branch is then
-# gated again by the prod-deploy environment approval.
-#
-# Why a release branch instead of a PR straight from staging: earlier promotions were squashed, so the
-# two branches have diverged and a direct merge conflicts in dozens of files. $PROMOTE_BRANCH is rebuilt
-# on every run as: origin/<production> + a merge commit of the staging commit, conflicts resolved to the
-# staging side (-X theirs). Because that can silently produce odd results, the PR body lists every file
-# that still differs from staging so a reviewer can check them one by one.
-#
-# Guards (any of them stops the run with an issue labelled $CONFLICT_LABEL; nothing is pushed):
-#   - a conflict that "staging wins" cannot settle (modify/delete)
-#   - an existing migration that the result modifies or deletes (migrations only move forward; S-09.3)
-#
-# Only a staging commit that has actually been deployed is promoted: STAGING_SHA is the head of a successful
-# staging-deploy run, so a commit pushed after that (still waiting for approval) is not carried along.
-#
 # Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; not GITHUB_TOKEN), REPO (owner/name),
 #      STAGING_BRANCH (deploy/msi-cubi-staging), INTEL_BRANCH (deploy/msi-cubi-intel), PROMOTE_BRANCH (auto/staging-into-intel),
 #      STAGING_SHA (default: the head of STAGING_BRANCH; must be on that branch),
@@ -41,7 +23,6 @@ MARKER="<!-- staging-promote -->"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# write <description> <command...>: runs a command that changes GitHub or the remote, unless DRY_RUN.
 write() {
   local what="$1"
   shift
@@ -53,7 +34,7 @@ write() {
 }
 
 git fetch --quiet origin "$STAGING_BRANCH" "$INTEL_BRANCH"
-git fetch --quiet origin "$PROMOTE_BRANCH" 2>/dev/null || true # absent until the first run
+git fetch --quiet origin "$PROMOTE_BRANCH" 2>/dev/null || true
 
 staging_head=$(git rev-parse "origin/$STAGING_BRANCH")
 intel_sha=$(git rev-parse "origin/$INTEL_BRANCH")
@@ -65,7 +46,7 @@ fi
 
 open_conflict_issue() { gh issue list --repo "$REPO" --label "$CONFLICT_LABEL" --state open --json number --jq '.[0].number // empty'; }
 
-close_conflict_issue() { # reason
+close_conflict_issue() {
   local issue
   issue=$(open_conflict_issue)
   [[ -n "$issue" ]] || return 0
@@ -83,7 +64,6 @@ if git diff --quiet "$intel_sha" "$staging_sha"; then
   exit 0
 fi
 
-# refuse <headline> <details-file>: stop without pushing, and tell a human through an issue.
 refuse() {
   local headline="$1" details="$2"
   echo "::warning::$headline"
@@ -124,7 +104,6 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
   refuse "有以 staging 為準也解不了的衝突：${unresolved[*]}" "$WORK/details.md"
 fi
 
-# Migrations only move forward: the result may add files, never modify or delete one production already has.
 bad_migrations=$(git diff --name-status --no-renames "$intel_sha" HEAD -- backend/migrations | grep -v '^A' || true)
 if [[ -n "$bad_migrations" ]]; then
   {

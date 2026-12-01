@@ -6,7 +6,6 @@
 補丁只多一個條件：`is_user_speaking` 時 respond_to_waiting 不開口；說完（speech_stopped）後原本就會再呼叫
 一次，等待中的發言這時才開口。沒有重疊的回合行為不變。
 
-只認得 0.2.0 的原始碼：找不到預期的程式碼就報錯，不會默默跳過（升版時要重新檢視）。
 用法：python3 patch_dialog.py        （就地修改已安裝的 dialog.py，可重複執行）"""
 import importlib.util
 import pathlib
