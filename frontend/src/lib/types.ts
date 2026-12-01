@@ -410,7 +410,13 @@ export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
   encryption_configured: boolean
-  setting: { provider: string; provider_name: string; model: string } | null
+  setting: {
+    provider: string
+    provider_name: string
+    model: string
+    /** 備援模型，依嘗試順序，最多 3 個，可跨供應商 */
+    fallbacks: { provider: string; provider_name: string; model: string }[]
+  } | null
   host_model: string
   keys: SystemAiKey[]
   providers: AiProvider[]

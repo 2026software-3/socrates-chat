@@ -276,10 +276,45 @@ pub async fn set_setting(
     Ok(())
 }
 
-/// 清除設定（系統用途的 AI 暫時無法使用）；原本有設定才回 `true`。
-pub async fn clear_setting(db: impl sqlx::PgExecutor<'_>) -> Result<bool, sqlx::Error> {
+/// 備援模型最多幾個（與教室相同）。
+pub const MAX_FALLBACKS: usize = 3;
+
+/// 備援模型，依嘗試順序。
+pub async fn get_fallbacks(pool: &PgPool) -> Result<Vec<Setting>, sqlx::Error> {
+    sqlx::query_as("SELECT provider, model FROM system_ai_fallbacks ORDER BY position")
+        .fetch_all(pool)
+        .await
+}
+
+/// 整組取代備援模型（順序即清單順序，最多 `MAX_FALLBACKS` 個）。
+/// 傳入交易的連線（`&mut *tx`）就與 `set_setting` 同一個交易。
+pub async fn set_fallbacks(
+    conn: &mut sqlx::PgConnection,
+    fallbacks: &[Setting],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM system_ai_fallbacks")
+        .execute(&mut *conn)
+        .await?;
+    for (i, f) in fallbacks.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO system_ai_fallbacks (position, provider, model) VALUES ($1, $2, $3)",
+        )
+        .bind(i16::try_from(i + 1).unwrap_or(i16::MAX))
+        .bind(&f.provider)
+        .bind(&f.model)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// 清除設定（系統用途的 AI 暫時無法使用），備援一併清除；原本有設定才回 `true`。
+pub async fn clear_setting(conn: &mut sqlx::PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query("DELETE FROM system_ai_fallbacks")
+        .execute(&mut *conn)
+        .await?;
     Ok(sqlx::query("DELETE FROM system_ai_settings")
-        .execute(db)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
         > 0)

@@ -603,3 +603,154 @@ async fn system_usage_is_listed_by_model_for_admins_only(pool: PgPool) {
         );
     }
 }
+
+async fn put_model(app: &Router, cookie: &str, body: Value) -> (StatusCode, Value) {
+    call(
+        app,
+        "PUT",
+        &format!("{BASE}/model"),
+        Some(cookie),
+        Some(body),
+    )
+    .await
+}
+
+#[sqlx::test]
+async fn admin_sets_ordered_fallbacks_across_providers_and_each_one_is_verified(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "openai", KEY_A).await;
+    add(&app, &a.admin, "deepseek", KEY_B).await;
+    let body = json!({
+        "provider": "openai", "model": "gpt-x",
+        "fallbacks": [
+            {"provider": "deepseek", "model": "  ds-1  "},
+            {"provider": "openai", "model": "gpt-y"}
+        ]
+    });
+    let (s, o) = put_model(&app, &a.admin, body).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(o["source"], "database");
+    assert_eq!(
+        o["setting"]["fallbacks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (
+                f["provider"].as_str().unwrap(),
+                f["model"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("deepseek", "ds-1"), ("openai", "gpt-y")]
+    );
+    // 主模型與每個備援都用該供應商的系統 key 驗證過
+    let mut calls = fake.model_calls.lock().unwrap().clone();
+    calls.sort();
+    assert_eq!(
+        calls,
+        [
+            ("deepseek".into(), "ds-1".into(), KEY_B.into()),
+            ("openai".into(), "gpt-x".into(), KEY_A.into()),
+            ("openai".into(), "gpt-y".into(), KEY_A.into()),
+        ]
+    );
+    // 整組取代：再存一次沒有備援的設定，備援清空
+    let (s, o) = put_model(
+        &app,
+        &a.admin,
+        json!({"provider": "openai", "model": "gpt-x"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(o["setting"]["fallbacks"], json!([]));
+    // 清除設定時備援一併清除
+    put_model(
+        &app,
+        &a.admin,
+        json!({"provider": "openai", "model": "gpt-x", "fallbacks": [{"provider": "deepseek", "model": "ds-1"}]}),
+    )
+    .await;
+    call(
+        &app,
+        "DELETE",
+        &format!("{BASE}/model"),
+        Some(&a.admin),
+        None,
+    )
+    .await;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM system_ai_fallbacks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[sqlx::test]
+async fn fallback_errors_name_which_entry_failed_and_nothing_is_saved(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "openai", KEY_A).await;
+    let with =
+        |fallbacks: Value| json!({"provider": "openai", "model": "gpt-x", "fallbacks": fallbacks});
+    // 備援的供應商沒有 key
+    let (s, e) = put_model(
+        &app,
+        &a.admin,
+        with(
+            json!([{"provider": "openai", "model": "ok"}, {"provider": "deepseek", "model": "ds"}]),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, code(&e)),
+        (StatusCode::BAD_REQUEST, "no_key_for_provider")
+    );
+    assert_eq!(e["error"]["target"], "fallback_2");
+    // 超過三個
+    let four: Vec<Value> = (0..4)
+        .map(|i| json!({"provider": "openai", "model": format!("m{i}")}))
+        .collect();
+    let (s, e) = put_model(&app, &a.admin, with(Value::Array(four))).await;
+    assert_eq!(
+        (s, code(&e)),
+        (StatusCode::BAD_REQUEST, "too_many_fallbacks")
+    );
+    // 不支援的供應商、空模型
+    let (_, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "nope", "model": "m"}])),
+    )
+    .await;
+    assert_eq!(
+        (code(&e), e["error"]["target"].as_str()),
+        ("invalid_provider", Some("fallback_1"))
+    );
+    let (_, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "openai", "model": " "}])),
+    )
+    .await;
+    assert_eq!(
+        (code(&e), e["error"]["target"].as_str()),
+        ("invalid_model", Some("fallback_1"))
+    );
+    // 備援驗證失敗：整組都不儲存
+    *fake.model_failure.lock().unwrap() = Some(ModelCheckError::ModelNotFound);
+    let (s, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "openai", "model": "nope"}])),
+    )
+    .await;
+    assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "model_not_found"));
+    assert_eq!(e["error"]["target"], "primary");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM system_ai_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}

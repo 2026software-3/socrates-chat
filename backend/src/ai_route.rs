@@ -224,32 +224,42 @@ impl AppState {
             return None;
         }
         let cipher = self.config.teacher_key_cipher.as_deref()?;
-        let setting = system_key_store::get_setting(&self.pool).await.ok()??;
-        let provider = ai_providers::find(&setting.provider)?;
-        let mut usable: Vec<UsableKey> =
-            system_key_store::keys_for(&self.pool, cipher, provider.id)
-                .await
-                .ok()?
-                .into_iter()
-                .filter(is_eligible)
-                .collect();
-        if usable.is_empty() {
-            return None;
+        let primary = system_key_store::get_setting(&self.pool).await.ok()??;
+        let mut models = vec![primary];
+        models.extend(system_key_store::get_fallbacks(&self.pool).await.ok()?);
+        // 主模型與每個備援（可跨供應商）各用自己供應商的系統 key；沒有可用 key 的略過，
+        // 其餘照順序嘗試（與教室的備援相同，只在限流、額度用盡或 key 失效時換）。
+        let mut targets = Vec::new();
+        for (position, m) in models.into_iter().enumerate() {
+            let Some(provider) = ai_providers::find(&m.provider) else {
+                continue;
+            };
+            let mut usable: Vec<UsableKey> =
+                system_key_store::keys_for(&self.pool, cipher, provider.id)
+                    .await
+                    .ok()?
+                    .into_iter()
+                    .filter(is_eligible)
+                    .collect();
+            if usable.is_empty() {
+                continue;
+            }
+            let start = self.key_rotation.fetch_add(1, Ordering::Relaxed) % usable.len();
+            usable.rotate_left(start);
+            targets.push(Target {
+                position: i16::try_from(position).unwrap_or(i16::MAX),
+                provider,
+                model: m.model,
+                keys: usable,
+            });
         }
-        let start = self.key_rotation.fetch_add(1, Ordering::Relaxed) % usable.len();
-        usable.rotate_left(start);
-        let model = setting.model;
+        let model = targets.first()?.model.clone();
         let routed = Routed {
             pool: self.pool.clone(),
             classroom: None,
             conversation: None,
             endpoint: self.route_endpoint.clone(),
-            targets: vec![Target {
-                position: 0,
-                provider,
-                model: model.clone(),
-                keys: usable,
-            }],
+            targets,
             client: client().ok()?,
             failed: Mutex::default(),
             settled: AtomicI16::new(0),

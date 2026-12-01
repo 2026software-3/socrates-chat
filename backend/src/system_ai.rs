@@ -20,7 +20,7 @@ use crate::{
     AppState, accounts,
     ai_providers::{self, KeyCheck},
     auth::RequireAdmin,
-    classroom_ai_settings::check_error,
+    classroom_ai_settings::{FALLBACK_TARGETS, check_error, entry},
     error::ApiError,
     system_key_store::{self as store, SystemKey},
     teacher_key_store::KeyStatus,
@@ -28,7 +28,6 @@ use crate::{
     usage_api::{self, RangeQuery, UsageReport},
 };
 
-const MAX_MODEL_CHARS: usize = 200;
 const USAGE_DAYS: i32 = 30;
 
 pub fn routes() -> Router<AppState> {
@@ -49,10 +48,19 @@ pub fn routes() -> Router<AppState> {
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct ModelChoiceItem {
+    provider: String,
+    provider_name: String,
+    model: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ModelSetting {
     provider: String,
     provider_name: String,
     model: String,
+    /// 備援模型，依嘗試順序，最多 3 個，可跨供應商
+    fallbacks: Vec<ModelChoiceItem>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -97,11 +105,19 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
     let keys = store::list(&state.pool).await?;
     let usage = store::usage_by_key(&state.pool, USAGE_DAYS).await?;
     let setting = store::get_setting(&state.pool).await?;
+    let fallbacks = if setting.is_some() {
+        store::get_fallbacks(&state.pool).await?
+    } else {
+        Vec::new()
+    };
+    // 主模型或任何一個備援有該供應商的 key，就能用
     let in_use = state.config.classroom_ai_routing
         && state.config.teacher_key_cipher.is_some()
-        && setting
-            .as_ref()
-            .is_some_and(|s| keys.iter().any(|k| k.provider == s.provider));
+        && setting.as_ref().is_some_and(|s| {
+            std::iter::once(s)
+                .chain(&fallbacks)
+                .any(|m| keys.iter().any(|k| k.provider == m.provider))
+        });
     Ok(Overview {
         source: if in_use { "database" } else { "host_file" },
         routing_enabled: state.config.classroom_ai_routing,
@@ -110,6 +126,14 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
             provider_name: provider_name(&s.provider),
             provider: s.provider,
             model: s.model,
+            fallbacks: fallbacks
+                .into_iter()
+                .map(|f| ModelChoiceItem {
+                    provider_name: provider_name(&f.provider),
+                    provider: f.provider,
+                    model: f.model,
+                })
+                .collect(),
         }),
         host_model: state.config.openai_model.clone(),
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
@@ -226,24 +250,37 @@ pub(crate) async fn list_models(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct FallbackBody {
+    #[schema(example = "deepseek")]
+    provider: String,
+    #[schema(example = "deepseek-chat", max_length = 200)]
+    model: String,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ModelBody {
     #[schema(example = "openai")]
     provider: String,
     #[schema(example = "gpt-4o-mini", max_length = 200)]
     model: String,
+    /// 備援模型，依嘗試順序，最多 3 個，可跨供應商；整組取代，不給就是沒有備援
+    #[serde(default)]
+    fallbacks: Vec<FallbackBody>,
 }
 
-/// 設定系統用途的供應商與模型。儲存前用該供應商的一把系統 key 送一次最小的串流與 JSON 請求驗證
-/// （會產生少量費用），通過才儲存；沒有該供應商的 key 時不能設定。
+/// 設定系統用途的主模型與備援（整組取代）。儲存前對主模型與每個備援，各用該供應商的一把系統 key
+/// 送一次最小的串流與 JSON 請求驗證（會產生少量費用），全部通過才儲存；任何一個供應商沒有系統 key 就不能設定。
+/// 錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）說明是哪一個。
 #[utoipa::path(
     put,
     path = "/api/admin/system-ai/model",
     tag = "admin",
-    summary = "設定系統用途的供應商與模型（儲存前驗證）",
+    summary = "設定系統用途的主模型與備援（儲存前驗證）",
     request_body = ModelBody,
     responses(
         (status = 200, body = Overview),
-        (status = 400, description = "供應商不支援、模型格式不正確、沒有該供應商的 key 或模型驗證失敗"),
+        (status = 400, description = "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_streaming_unsupported、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"),
         (status = 429, description = "驗證太頻繁（key_test_rate_limited）"),
         crate::error::CommonErrors
     )
@@ -253,23 +290,30 @@ pub(crate) async fn set_model(
     State(state): State<AppState>,
     Json(body): Json<ModelBody>,
 ) -> Result<Json<Overview>, ApiError> {
-    let provider = ai_providers::find(&body.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
-    let model = body.model.trim();
-    if model.is_empty() || model.chars().count() > MAX_MODEL_CHARS {
+    if body.fallbacks.len() > store::MAX_FALLBACKS {
         return Err(ApiError::bad_request(
-            "invalid_model",
-            "模型名稱不可為空或超過 200 個字元",
+            "too_many_fallbacks",
+            "備援模型最多 3 個",
         ));
     }
+    let mut entries = vec![entry("primary", &body.provider, &body.model)?];
+    for (i, f) in body.fallbacks.iter().enumerate() {
+        entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
+    }
     let cipher = teacher_keys::cipher(&state)?;
-    let keys = store::keys_for(&state.pool, cipher, provider.id).await?;
-    let key = keys.first().ok_or(ApiError::bad_request(
-        "no_key_for_provider",
-        "還沒有這個供應商的系統 key，請先新增",
-    ))?;
+    // 每個供應商都要有系統 key，驗證時各用該供應商的第一把
+    let mut checks = Vec::new();
+    for e in &entries {
+        let keys = store::keys_for(&state.pool, cipher, e.provider.id).await?;
+        let key = keys.into_iter().next().ok_or(
+            ApiError::bad_request(
+                "no_key_for_provider",
+                "還沒有這個供應商的系統 key，請先新增",
+            )
+            .with_target(e.target),
+        )?;
+        checks.push((e, key));
+    }
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -277,18 +321,32 @@ pub(crate) async fn set_model(
             "驗證太頻繁，請稍後再試",
         ));
     }
-    state
-        .model_verifier
-        .verify_model(provider, model, key.secret())
-        .await
-        .map_err(|reason| check_error(reason, "primary"))?;
+    let results = futures_util::future::join_all(checks.iter().map(|(e, key)| {
+        state
+            .model_verifier
+            .verify_model(e.provider, &e.model, key.secret())
+    }))
+    .await;
+    // 依清單順序回報第一個失敗的，整組都不儲存
+    for ((e, _), result) in checks.iter().zip(results) {
+        result.map_err(|reason| check_error(reason, e.target))?;
+    }
+    let primary = &entries[0];
+    let fallbacks: Vec<store::Setting> = entries[1..]
+        .iter()
+        .map(|e| store::Setting {
+            provider: e.provider.id.to_owned(),
+            model: e.model.clone(),
+        })
+        .collect();
     let mut tx = state.pool.begin().await?;
-    store::set_setting(&mut *tx, cu.user.id, provider.id, model).await?;
+    store::set_setting(&mut *tx, cu.user.id, primary.provider.id, &primary.model).await?;
+    store::set_fallbacks(&mut tx, &fallbacks).await?;
     accounts::audit(
         &mut *tx,
         cu.user.id,
         "system_ai_model_set",
-        provider.id,
+        primary.provider.id,
         None,
     )
     .await?;
@@ -310,7 +368,7 @@ pub(crate) async fn clear_model(
 ) -> Result<Json<Overview>, ApiError> {
     let mut tx = state.pool.begin().await?;
     let previous = store::get_setting(&state.pool).await?;
-    if store::clear_setting(&mut *tx).await? {
+    if store::clear_setting(&mut tx).await? {
         let target = previous.map_or("system", |s| {
             ai_providers::find(&s.provider).map_or("system", |p| p.id)
         });
