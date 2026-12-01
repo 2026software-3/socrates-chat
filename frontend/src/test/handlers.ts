@@ -5,8 +5,13 @@ import { http, HttpResponse } from 'msw'
  * Playwright 的瀏覽器 worker（src/test/browser.ts）都從這裡開始。
  */
 export const defaultHandlers = [
+  // 書庫的其他版本查找；沒有特別要測的測試：沒有候選
+  http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   // 外框會顯示 AI 用量；沒有特別要測的測試一律回用量很低的合成值
+  http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
+  // 學生頂列會讀取點數餘額；沒有特別要測的測試回 0
+  http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
   // 沒有特別要測的測試：沒有公告、沒有維護
   http.get('/api/announcements', () => HttpResponse.json({ maintenance: false, announcements: [] })),
   http.get('/api/notifications', () => HttpResponse.json([])),
@@ -14,7 +19,7 @@ export const defaultHandlers = [
   http.get('/api/classrooms/:id/ai-provider', () => HttpResponse.json({ provider: null })),
   // 沒有特別要測單場雷達圖的測試：總結尚未成功，雷達圖面板不顯示
   http.get('/api/conversations/:id/radar', () =>
-    HttpResponse.json({ status: 'summary_not_ready', retryable: false, scores: null, dimensions: null, rules_version: null, completed_at: null }),
+    HttpResponse.json({ scale: 'legacy', status: 'summary_not_ready', retryable: false, scores: null, dimensions: null, rules_version: null, completed_at: null }),
   ),
   // 教室 AI 設定的模型欄位：沒有特別要測模型清單的測試，視為沒有 key（純文字輸入）
   http.get('/api/teacher/keys/models', ({ request }) =>

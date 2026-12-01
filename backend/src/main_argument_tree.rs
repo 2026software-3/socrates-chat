@@ -196,14 +196,70 @@ fn mask_metadata(value: &mut Value) {
 #[derive(Debug)]
 pub enum TreeError {
     Invalid(String),
+    /// 模型輸出可解析，但違反樹的某一條驗證規則。`String` 可能含模型產生的文字，只供 `Display`，不得寫進日誌。
+    Rejected(Rule, String),
     Api(String),
     Json(serde_json::Error),
+}
+
+/// 樹的驗證規則。`code()` 是固定字串，可以安全寫進日誌與診斷：不含對話或模型輸出的內容。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    TopicIdMismatch,
+    EmptyTitle,
+    NodeCount,
+    NodeIdOrLabel,
+    SourceRoundOutOfRange,
+    OriginKindMismatch,
+    QuoteNotInRound,
+    RootCount,
+    RootShape,
+    ParentMissing,
+    ParentSelfOrNoRelation,
+    RelationKindMismatch,
+    DuplicateIndependentJudgment,
+    Cycle,
+    NotConnectedToRoot,
+}
+
+impl Rule {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::TopicIdMismatch => "topic_id_mismatch",
+            Self::EmptyTitle => "empty_title",
+            Self::NodeCount => "node_count",
+            Self::NodeIdOrLabel => "node_id_or_label",
+            Self::SourceRoundOutOfRange => "source_round_out_of_range",
+            Self::OriginKindMismatch => "origin_kind_mismatch",
+            Self::QuoteNotInRound => "quote_not_in_round",
+            Self::RootCount => "root_count",
+            Self::RootShape => "root_shape",
+            Self::ParentMissing => "parent_missing",
+            Self::ParentSelfOrNoRelation => "parent_self_or_no_relation",
+            Self::RelationKindMismatch => "relation_kind_mismatch",
+            Self::DuplicateIndependentJudgment => "duplicate_independent_judgment",
+            Self::Cycle => "cycle",
+            Self::NotConnectedToRoot => "not_connected_to_root",
+        }
+    }
+}
+
+impl TreeError {
+    /// 失敗的原因類別，固定字串；`Json` 是輸出不符合 schema 或不是 JSON。
+    pub const fn rule_code(&self) -> &'static str {
+        match self {
+            Self::Rejected(rule, _) => rule.code(),
+            Self::Json(_) => "output_json",
+            Self::Invalid(_) => "input_invalid",
+            Self::Api(_) => "api",
+        }
+    }
 }
 
 impl fmt::Display for TreeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(s) => write!(f, "tree validation: {s}"),
+            Self::Invalid(s) | Self::Rejected(_, s) => write!(f, "tree validation: {s}"),
             Self::Api(s) => write!(f, "tree API: {s}"),
             Self::Json(e) => write!(f, "tree JSON: {e}"),
         }
@@ -289,15 +345,19 @@ pub fn parse_and_build(input: &Transcript, raw: &str) -> Result<(Outline, Displa
 pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<DisplayTree, TreeError> {
     input.validate()?;
     if outline.topic_id != input.topic_id {
-        return Err(TreeError::Invalid("topic_id 與輸入不一致".into()));
+        return Err(TreeError::Rejected(
+            Rule::TopicIdMismatch,
+            "topic_id 與輸入不一致".into(),
+        ));
     }
     if outline.title.trim().is_empty() {
-        return Err(TreeError::Invalid("title 為空".into()));
+        return Err(TreeError::Rejected(Rule::EmptyTitle, "title 為空".into()));
     }
     if outline.nodes.is_empty() || outline.nodes.len() > MAX_NODES {
-        return Err(TreeError::Invalid(format!(
-            "節點數需介於 1 與 {MAX_NODES} 之間"
-        )));
+        return Err(TreeError::Rejected(
+            Rule::NodeCount,
+            format!("節點數需介於 1 與 {MAX_NODES} 之間"),
+        ));
     }
 
     let mut by_id: HashMap<&str, usize> = HashMap::new();
@@ -308,16 +368,16 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
             || node.label.trim().is_empty()
             || by_id.insert(node.id.as_str(), i).is_some()
         {
-            return Err(TreeError::Invalid(format!(
-                "節點 ID 或 label 不合法：{}",
-                node.id
-            )));
+            return Err(TreeError::Rejected(
+                Rule::NodeIdOrLabel,
+                format!("節點 ID 或 label 不合法：{}", node.id),
+            ));
         }
         if node.source_round == 0 || node.source_round > input.rounds.len() {
-            return Err(TreeError::Invalid(format!(
-                "{} 引用了不存在的輪次",
-                node.id
-            )));
+            return Err(TreeError::Rejected(
+                Rule::SourceRoundOutOfRange,
+                format!("{} 引用了不存在的輪次", node.id),
+            ));
         }
         let round = &input.rounds[node.source_round - 1];
         let original = match (node.origin, node.kind) {
@@ -331,10 +391,10 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
                 | NodeKind::Precision
                 | NodeKind::IndependentJudgment,
             ) => {
-                return Err(TreeError::Invalid(format!(
-                    "{} 將 AI 情境與使用者主張混淆",
-                    node.id
-                )));
+                return Err(TreeError::Rejected(
+                    Rule::OriginKindMismatch,
+                    format!("{} 將 AI 情境與使用者主張混淆", node.id),
+                ));
             }
             (Origin::User, _) => &round.user_answer,
             (Origin::AssistantQuestionScenario, NodeKind::OpposingProposition) => {
@@ -342,10 +402,10 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
             }
         };
         if node.evidence.is_empty() || !original.contains(&node.evidence) {
-            return Err(TreeError::Invalid(format!(
-                "{} 原文引文不在對應輪次",
-                node.id
-            )));
+            return Err(TreeError::Rejected(
+                Rule::QuoteNotInRound,
+                format!("{} 原文引文不在對應輪次", node.id),
+            ));
         }
     }
 
@@ -357,7 +417,10 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         .filter_map(|(i, n)| n.parent.is_none().then_some(i))
         .collect();
     if roots.len() != 1 {
-        return Err(TreeError::Invalid("主論點必須恰好只有一個根節點".into()));
+        return Err(TreeError::Rejected(
+            Rule::RootCount,
+            "主論點必須恰好只有一個根節點".into(),
+        ));
     }
     let root_idx = roots[0];
     let root = &outline.nodes[root_idx];
@@ -366,7 +429,8 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         || root.origin != Origin::User
         || root.relation.is_some()
     {
-        return Err(TreeError::Invalid(
+        return Err(TreeError::Rejected(
+            Rule::RootShape,
             "根節點須為使用者 Claim，ID 為 topic_id-C0，且 relation=null".into(),
         ));
     }
@@ -377,13 +441,16 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
             continue;
         };
         let parent_idx = by_id.get(parent_id).copied().ok_or_else(|| {
-            TreeError::Invalid(format!("{} 指向不存在的 parent {}", node.id, parent_id))
+            TreeError::Rejected(
+                Rule::ParentMissing,
+                format!("{} 指向不存在的 parent {}", node.id, parent_id),
+            )
         })?;
         if i == parent_idx || node.relation.is_none() {
-            return Err(TreeError::Invalid(format!(
-                "{} parent 自指或缺少 relation",
-                node.id
-            )));
+            return Err(TreeError::Rejected(
+                Rule::ParentSelfOrNoRelation,
+                format!("{} parent 自指或缺少 relation", node.id),
+            ));
         }
         // 類別與關係對應，避免「解釋」被當支持、「遲疑」被當證據。
         // 這是結構約束；是否真的構成支持/反駁，仍需人工審核語意。
@@ -396,10 +463,13 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
             NodeKind::OpposingProposition => Relation::ContextOnly,
         };
         if node.relation != Some(expected) {
-            return Err(TreeError::Invalid(format!(
-                "{} kind={:?} 應使用 relation={:?}，實際={:?}",
-                node.id, node.kind, expected, node.relation
-            )));
+            return Err(TreeError::Rejected(
+                Rule::RelationKindMismatch,
+                format!(
+                    "{} kind={:?} 應使用 relation={:?}，實際={:?}",
+                    node.id, node.kind, expected, node.relation
+                ),
+            ));
         }
         // 同輪、同類型的判斷接成父子通常是重複敘述，而非獨立的推理階層。
         let parent_node = &outline.nodes[parent_idx];
@@ -407,10 +477,13 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
             && parent_node.kind == NodeKind::IndependentJudgment
             && node.source_round == parent_node.source_round
         {
-            return Err(TreeError::Invalid(format!(
-                "{} 與其父節點為同輪重複的 IndependentJudgment，請合併或分支",
-                node.id
-            )));
+            return Err(TreeError::Rejected(
+                Rule::DuplicateIndependentJudgment,
+                format!(
+                    "{} 與其父節點為同輪重複的 IndependentJudgment，請合併或分支",
+                    node.id
+                ),
+            ));
         }
         children[parent_idx].push(i);
     }
@@ -421,13 +494,21 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         let mut cursor = node.id.as_str();
         loop {
             if !seen.insert(cursor) {
-                return Err(TreeError::Invalid(format!("{} 上方存在循環", node.id)));
+                return Err(TreeError::Rejected(
+                    Rule::Cycle,
+                    format!("{} 上方存在循環", node.id),
+                ));
             }
             let current = &outline.nodes[by_id[cursor]];
             match current.parent.as_deref() {
                 Some(parent) => cursor = parent,
                 None if cursor == root_id => break,
-                None => return Err(TreeError::Invalid(format!("{} 沒有連到主根", node.id))),
+                None => {
+                    return Err(TreeError::Rejected(
+                        Rule::NotConnectedToRoot,
+                        format!("{} 沒有連到主根", node.id),
+                    ));
+                }
             }
         }
     }
@@ -770,6 +851,111 @@ mod tests {
         data.nodes[1].origin = Origin::AssistantQuestionScenario;
         assert!(validate_and_build(&transcript(), &data).is_err());
     }
+    type Mutation = Box<dyn FnOnce(&mut Outline)>;
+
+    /// 把合法的 outline 改壞一處，回傳驗證失敗的規則代碼。
+    fn rule_after(mutate: impl FnOnce(&mut Outline)) -> &'static str {
+        let mut data = outline();
+        mutate(&mut data);
+        validate_and_build(&transcript(), &data)
+            .expect_err("改壞的 outline 應該驗證失敗")
+            .rule_code()
+    }
+
+    #[test]
+    fn main_argument_tree_reports_which_rule_rejected_the_output() {
+        let cases: Vec<(&str, Mutation)> = vec![
+            (
+                "topic_id_mismatch",
+                Box::new(|o| o.topic_id = "OTHER".into()),
+            ),
+            ("empty_title", Box::new(|o| o.title = "  ".into())),
+            ("node_count", Box::new(|o| o.nodes.clear())),
+            (
+                "node_id_or_label",
+                Box::new(|o| o.nodes[1].label = String::new()),
+            ),
+            (
+                "source_round_out_of_range",
+                Box::new(|o| o.nodes[1].source_round = 99),
+            ),
+            (
+                "origin_kind_mismatch",
+                Box::new(|o| o.nodes[1].origin = Origin::AssistantQuestionScenario),
+            ),
+            (
+                "quote_not_in_round",
+                Box::new(|o| o.nodes[1].evidence.push_str("不存在")),
+            ),
+            (
+                "root_count",
+                Box::new(|o| {
+                    o.nodes[1].parent = None;
+                    o.nodes[1].relation = None;
+                }),
+            ),
+            (
+                "root_shape",
+                Box::new(|o| o.nodes[0].kind = NodeKind::Premise),
+            ),
+            (
+                "parent_missing",
+                Box::new(|o| o.nodes[1].parent = Some("TEST-FAKE".into())),
+            ),
+            (
+                "parent_self_or_no_relation",
+                Box::new(|o| o.nodes[1].relation = None),
+            ),
+            (
+                "relation_kind_mismatch",
+                Box::new(|o| o.nodes[1].relation = Some(Relation::Attack)),
+            ),
+            (
+                "duplicate_independent_judgment",
+                Box::new(|o| {
+                    o.nodes[4].kind = NodeKind::IndependentJudgment;
+                    o.nodes[4].relation = Some(Relation::Reflect);
+                    o.nodes[4].parent = Some("TEST-J1".into());
+                    o.nodes[4].source_round = o.nodes[3].source_round;
+                    o.nodes[4].evidence = o.nodes[3].evidence.clone();
+                }),
+            ),
+            (
+                "cycle",
+                Box::new(|o| {
+                    o.nodes[1].parent = Some("TEST-J1".into());
+                    o.nodes[3].parent = Some("TEST-P1".into());
+                }),
+            ),
+        ];
+        for (expected, mutate) in cases {
+            assert_eq!(rule_after(mutate), expected);
+        }
+    }
+
+    #[test]
+    fn main_argument_tree_rule_codes_never_contain_model_text() {
+        // 規則代碼是固定字串；錯誤訊息裡的節點 ID 與引文是模型產生的，不能出現在代碼中
+        let mut data = outline();
+        data.nodes[1].id = "TEST-SECRET-model-text".into();
+        data.nodes[1].evidence = "secret-model-quote".into();
+        let error = validate_and_build(&transcript(), &data).expect_err("應失敗");
+        assert!(!error.rule_code().contains("secret"));
+        assert!(!error.rule_code().contains("SECRET"));
+        assert!(
+            error
+                .rule_code()
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_')
+        );
+    }
+
+    #[test]
+    fn main_argument_tree_reports_unparseable_output_as_output_json() {
+        let error = parse_and_build(&transcript(), r#"{"private":"x"}"#).expect_err("應失敗");
+        assert_eq!(error.rule_code(), "output_json");
+    }
+
     #[test]
     fn main_argument_tree_does_not_require_final_closure() {
         let tree = validate_and_build(&transcript(), &outline()).unwrap();

@@ -25,7 +25,8 @@ use genai::{
 
 use crate::{
     ai::{
-        AiError, AiProvider, AiRequest, AiStream, ChatRole, StructuredCompletion, StructuredRequest,
+        AiError, AiProvider, AiRequest, AiStream, ChatRole, ErrorKind, StructuredCompletion,
+        StructuredRequest,
     },
     diagnostics::Failure,
 };
@@ -128,7 +129,7 @@ pub struct GenaiProvider {
 impl GenaiProvider {
     /// 最近一次呼叫的用量；沒有回報時兩欄都是 `None`。
     pub fn last_usage(&self) -> TokenUsage {
-        *self.usage.lock().unwrap()
+        *self.usage.lock().expect("usage lock poisoned")
     }
 }
 
@@ -168,7 +169,7 @@ impl AiProvider for GenaiProvider {
                     Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(String::new())),
                     Ok(ChatStreamEvent::End(end)) => {
                         if let Some(u) = end.captured_usage {
-                            *usage.lock().unwrap() = TokenUsage::from(&u);
+                            *usage.lock().expect("usage lock poisoned") = TokenUsage::from(&u);
                         }
                         None
                     }
@@ -198,7 +199,7 @@ impl AiProvider for GenaiProvider {
             .await
             .map_err(|e| classify(&e).with_model(&model))?;
 
-        *self.usage.lock().unwrap() = TokenUsage::from(&response.usage);
+        *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
         let used_model = response.provider_model_iden.model_name.to_string();
         let content = response
             .into_first_text()
@@ -215,26 +216,45 @@ impl AiProvider for GenaiProvider {
 
 fn classify(error: &genai::Error) -> AiError {
     if let Some(status) = error.status() {
-        let class = status_class(status.as_u16(), failed_body(error));
-        let retry_after = error
-            .headers()
-            .and_then(|h| h.get("retry-after"))
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .map(Duration::from_secs);
+        let body = failed_body(error);
+        let class = status_class(status.as_u16(), body);
+        let header_number = |name: &str| {
+            error
+                .headers()
+                .and_then(|h| h.get(name))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        let retry_after = header_number("retry-after").map(Duration::from_secs);
+        // 只取 `error.code` 的字串值；本文其餘部分（含 message）不看也不留
+        let code = body_json(body).and_then(|v| {
+            v.pointer("/error/code")
+                .and_then(|c| c.as_str())
+                .map(str::to_owned)
+        });
         return AiError::classified(class)
             .with_retry_after(retry_after)
-            .with_http_status(status.as_u16());
+            .with_http_status(status.as_u16())
+            .with_rate_limit_details(
+                code.as_deref(),
+                header_number("x-ratelimit-remaining-requests"),
+                header_number("x-ratelimit-remaining-tokens"),
+            )
+            .with_kind(ErrorKind::HttpStatus);
     }
-    AiError::classified(match error {
+    let (class, kind) = match error {
         genai::Error::WebModelCall { webc_error, .. }
         | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
-            webc::Error::Reqwest(e) if e.is_timeout() => Failure::Timeout,
-            webc::Error::Reqwest(e) if e.is_connect() => Failure::ConnectionFailed,
+            webc::Error::Reqwest(e) if e.is_timeout() => (Failure::Timeout, ErrorKind::Timeout),
+            webc::Error::Reqwest(e) if e.is_connect() => {
+                (Failure::ConnectionFailed, ErrorKind::Connect)
+            }
             // 供應商正常回應，但內容不是 JSON
             webc::Error::ResponseFailedNotJson { .. }
-            | webc::Error::ResponseFailedInvalidJson { .. } => Failure::InvalidOutput,
-            _ => Failure::ServiceError,
+            | webc::Error::ResponseFailedInvalidJson { .. } => {
+                (Failure::InvalidOutput, ErrorKind::InvalidJsonResponse)
+            }
+            _ => (Failure::ServiceError, ErrorKind::WebCall),
         },
         // 串流是惰性的：HTTP 錯誤與連線錯誤都包在這裡的 `BoxError` 裡
         genai::Error::WebStream { error, .. } => {
@@ -242,20 +262,35 @@ fn classify(error: &genai::Error) -> AiError {
                 return classify(inner);
             }
             if is_connection_error(error.as_ref()) {
-                Failure::ConnectionFailed
+                (Failure::ConnectionFailed, ErrorKind::StreamTransport)
             } else {
-                Failure::ServiceError
+                (Failure::ServiceError, ErrorKind::StreamTransport)
             }
         }
+        // 串流中途的錯誤事件（例如 Gemini 的 `{"error":{"code":503,"status":"UNAVAILABLE"}}`）：
+        // 只留固定的狀態代碼與數字代碼，訊息本文丟掉
+        genai::Error::ChatResponse { body, .. } => {
+            let Some(event) = body.get("error") else {
+                return AiError::classified(Failure::ServiceError)
+                    .with_kind(ErrorKind::StreamNoContent);
+            };
+            return AiError::classified(Failure::ServiceError)
+                .with_kind(ErrorKind::StreamErrorEvent)
+                .with_error_event(
+                    event.get("status").and_then(|v| v.as_str()),
+                    event.get("code").and_then(|v| v.as_u64()),
+                );
+        }
+        genai::Error::StreamParse { .. } => (Failure::InvalidOutput, ErrorKind::StreamParse),
         // 供應商正常回應，但內容無法解析成預期格式
-        genai::Error::NoChatResponse { .. }
-        | genai::Error::ChatResponseGeneration { .. }
+        genai::Error::NoChatResponse { .. } => (Failure::InvalidOutput, ErrorKind::NoResponse),
+        genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
-        | genai::Error::StreamParse { .. }
         | genai::Error::JsonValueExt(_)
-        | genai::Error::SerdeJson(_) => Failure::InvalidOutput,
-        _ => Failure::ServiceError,
-    })
+        | genai::Error::SerdeJson(_) => (Failure::InvalidOutput, ErrorKind::ResponseFormat),
+        _ => (Failure::ServiceError, ErrorKind::Other),
+    };
+    AiError::classified(class).with_kind(kind)
 }
 
 /// 沿 `source()` 鏈找 io 層的連線失敗；不具名 genai 內部使用的 reqwest 版本。

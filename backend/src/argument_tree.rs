@@ -171,16 +171,23 @@ pub(crate) async fn create(
     tx.commit().await?;
     let language = conversation.language;
     let classroom = conversation.classroom_id;
-    tokio::spawn(async move {
-        if let Err(error) =
-            generate(&state, id, attempt, input, language, classroom, &mut charge).await
-        {
-            tracing::error!(class = %db_error_class(&error), "argument tree generation bookkeeping failed");
-            let _ = sqlx::query("UPDATE conversation_argument_trees SET status = 'failed', updated_at = now(), completed_at = now()
-                                WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'")
-                .bind(id).bind(attempt).execute(&state.pool).await;
-        }
-    });
+    tokio::spawn(crate::diagnostics::inherit_request(
+        crate::telemetry::in_component_span("background_job", "argument_tree", async move {
+            let job_metric = state.metrics.track_background_job("argument_tree");
+            match generate(&state, id, attempt, input, language, classroom, &mut charge).await {
+                Ok(true) => job_metric.finish("ok"),
+                Ok(false) => job_metric.finish("failed"),
+                Err(error) => {
+                    charge.refund();
+                    tracing::error!(class = %db_error_class(&error), "argument tree generation bookkeeping failed");
+                    let _ = sqlx::query("UPDATE conversation_argument_trees SET status = 'failed', updated_at = now(), completed_at = now()
+                                        WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'")
+                        .bind(id).bind(attempt).execute(&state.pool).await;
+                    job_metric.finish("failed");
+                }
+            }
+        }),
+    ));
     Ok((
         StatusCode::ACCEPTED,
         Json(ArgumentTreeView {
@@ -209,11 +216,17 @@ struct AiCharge {
     user: Uuid,
     slot: Option<Instant>,
 }
-impl Drop for AiCharge {
-    fn drop(&mut self) {
+impl AiCharge {
+    fn refund(&mut self) {
         if let Some(slot) = self.slot.take() {
             self.state.refund_ai(self.user, slot);
         }
+    }
+}
+
+impl Drop for AiCharge {
+    fn drop(&mut self) {
+        self.refund();
     }
 }
 
@@ -241,6 +254,8 @@ impl Stage {
 struct GenerationFailure {
     stage: Stage,
     error: AiError,
+    /// 驗證沒過時是哪一條規則（固定字串，不含任何對話或模型輸出的內容）
+    rule: Option<&'static str>,
 }
 
 /// 呼叫模型並驗證結果；回傳（模型、可保存的樹）。
@@ -250,8 +265,14 @@ async fn produce(
     input: &Transcript,
     language: &str,
     classroom: Option<Uuid>,
-) -> Result<(String, Value), GenerationFailure> {
-    let fail = |stage, error| GenerationFailure { stage, error };
+) -> Result<(String, Value), Box<GenerationFailure>> {
+    let fail = |stage, error| {
+        Box::new(GenerationFailure {
+            stage,
+            error,
+            rule: None,
+        })
+    };
     let model_input =
         model_input(input).map_err(|_| fail(Stage::Input, AiError::unclassified()))?;
     let schema = serde_json::from_str(OUTPUT_SCHEMA)
@@ -276,15 +297,30 @@ async fn produce(
     .await
     .map_err(|_| fail(Stage::Provider, AiError::classified(Failure::Timeout)))?
     .map_err(|error| fail(Stage::Provider, error))?;
-    let invalid = || {
-        fail(
-            Stage::Validation,
-            AiError::invalid_output().with_model(&completion.model),
-        )
+    let invalid = |rule: &'static str| {
+        Box::new(GenerationFailure {
+            rule: Some(rule),
+            ..*fail(
+                Stage::Validation,
+                AiError::invalid_output().with_model(&completion.model),
+            )
+        })
     };
-    let (_, tree) = parse_and_build(input, &completion.content).map_err(|_| invalid())?;
-    let tree = serde_json::to_value(tree).map_err(|_| invalid())?;
+    let (_, tree) =
+        parse_and_build(input, &completion.content).map_err(|error| invalid(error.rule_code()))?;
+    let tree = serde_json::to_value(tree).map_err(|_| invalid("tree_serialization"))?;
     Ok((completion.model, tree))
+}
+
+/// 失敗日誌。`http_status` 只有供應商有回 HTTP 回應時才有；`rule` 只有驗證沒過時才有。
+fn log_failure(failure: &GenerationFailure) {
+    tracing::warn!(
+        class = failure.error.class.code(),
+        code = failure.stage.error_code(),
+        http_status = failure.error.http_status(),
+        rule = failure.rule,
+        "argument tree generation failed"
+    );
 }
 
 async fn generate(
@@ -295,11 +331,15 @@ async fn generate(
     language: String,
     classroom: Option<Uuid>,
     charge: &mut AiCharge,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let activity = AiActivity::new("argument_tree", Some(charge.user), classroom);
     let started = Instant::now();
-    let (outcome, trace) =
-        diagnostics::traced(produce(state, id, &input, &language, classroom)).await;
+    let (outcome, trace) = crate::telemetry::in_component_span(
+        "ai",
+        "argument_tree",
+        diagnostics::traced(produce(state, id, &input, &language, classroom)),
+    )
+    .await;
     match outcome {
         Ok((model, tree)) => {
             activity.record(state, Some(&model), 0, started, None, &trace);
@@ -310,14 +350,13 @@ async fn generate(
             if updated.rows_affected() > 0 {
                 charge.slot = None;
             }
+            Ok(true)
         }
         Err(failure) => {
-            // 只記分類與階段，不記任何對話或模型輸出的內容
-            tracing::warn!(
-                class = failure.error.class.code(),
-                code = failure.stage.error_code(),
-                "argument tree generation failed"
-            );
+            // A visible failure must already have its quota returned for immediate retries.
+            charge.refund();
+            // 只記分類、階段、供應商的 HTTP 狀態碼與驗證規則名稱，不記任何對話或模型輸出的內容
+            log_failure(&failure);
             activity.failure_code(failure.stage.error_code()).record(
                 state,
                 None,
@@ -329,7 +368,7 @@ async fn generate(
             sqlx::query("UPDATE conversation_argument_trees SET status = 'failed', updated_at = now(), completed_at = now()
                          WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'")
                 .bind(id).bind(attempt).execute(&state.pool).await?;
+            Ok(false)
         }
     }
-    Ok(())
 }
