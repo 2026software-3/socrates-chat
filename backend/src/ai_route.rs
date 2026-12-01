@@ -22,7 +22,9 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    },
     ai_providers::{self, Provider},
     classroom_ai_store,
     diagnostics::Failure,
@@ -536,7 +538,7 @@ impl AiProvider for Routed {
                                     drop(guard);
                                     None
                                 })
-                                .filter_map(|x: Option<Result<String, AiError>>| async move { x }),
+                                .filter_map(|x: Option<Result<AiChunk, AiError>>| async move { x }),
                             )
                             .boxed());
                     }

@@ -434,7 +434,7 @@ async fn probe_stream(
             .await?;
         let mut got_text = false;
         while let Some(item) = stream.next().await {
-            if !item?.is_empty() {
+            if matches!(item?, crate::ai::AiChunk::Text(t) if !t.is_empty()) {
                 got_text = true;
             }
         }

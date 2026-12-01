@@ -16,7 +16,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use super::*;
 use crate::{
-    ai::{ChatRole, ChatTurn},
+    ai::{AiChunk, ChatRole, ChatTurn},
     diagnostics::Failure,
     logging,
 };
@@ -300,7 +300,8 @@ async fn drain(provider: &GenaiProvider) -> (String, Option<AiError>) {
     let mut text = String::new();
     while let Some(item) = stream.next().await {
         match item {
-            Ok(t) => text.push_str(&t),
+            Ok(AiChunk::Text(t)) => text.push_str(&t),
+            Ok(AiChunk::ReasoningStarted) => {}
             Err(e) => return (text, Some(e)),
         }
     }

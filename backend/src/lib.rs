@@ -774,7 +774,7 @@ mod timeout_observability_tests {
         #[async_trait::async_trait]
         impl AiProvider for StubAi {
             async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
-                let res = self.0.clone();
+                let res = self.0.clone().map(crate::ai::AiChunk::Text);
                 Ok(futures_util::stream::once(async move { res }).boxed())
             }
         }

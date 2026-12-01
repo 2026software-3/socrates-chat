@@ -27,8 +27,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, rules_version,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
+        TurnMeta, build_system_prompt, closing_instruction, rules_version,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, heard_only, load_messages},
@@ -590,7 +590,8 @@ async fn attempt(
             Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
             Ok(Some(Err(error))) => return Err((error, emitted)),
             Ok(None) => break,
-            Ok(Some(Ok(chunk))) => {
+            Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+            Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                 got_chunk = true;
                 let out = splitter.push(&chunk);
                 if !out.is_empty() {

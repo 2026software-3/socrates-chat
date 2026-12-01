@@ -17,7 +17,9 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    },
     app,
     config::Config,
     identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
@@ -189,13 +191,14 @@ impl AiProvider for FakeAi {
             self.scripts.lock().unwrap().pop_front()
         };
         match script {
-            Some(Script::Reply(chunks)) => {
-                Ok(stream::iter(chunks.into_iter().map(|c| Ok(c.to_string()))).boxed())
-            }
+            Some(Script::Reply(chunks)) => Ok(stream::iter(
+                chunks.into_iter().map(|c| Ok(AiChunk::Text(c.to_string()))),
+            )
+            .boxed()),
             Some(Script::FailAfter(chunks)) => Ok(stream::iter(
                 chunks
                     .into_iter()
-                    .map(|c| Ok(c.to_string()))
+                    .map(|c| Ok(AiChunk::Text(c.to_string())))
                     .chain([Err(AiError::unclassified())]),
             )
             .boxed()),
@@ -203,7 +206,7 @@ impl AiProvider for FakeAi {
             Some(Script::Paced(chunks, delay)) => Ok(stream::iter(chunks)
                 .then(move |c| async move {
                     tokio::time::sleep(delay).await;
-                    Ok(c.to_string())
+                    Ok(AiChunk::Text(c.to_string()))
                 })
                 .boxed()),
             Some(Script::Gated(chunks, mut gate)) => Ok(stream::once(async move {
@@ -211,7 +214,7 @@ impl AiProvider for FakeAi {
                 stream::iter(
                     chunks
                         .into_iter()
-                        .map(|c| Ok::<String, AiError>(c.to_string())),
+                        .map(|c| Ok::<AiChunk, AiError>(AiChunk::Text(c.to_string()))),
                 )
             })
             .flatten()
