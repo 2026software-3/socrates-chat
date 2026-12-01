@@ -62,7 +62,6 @@ function Item({
   )
 }
 
-/** 後台首頁的服務健康度（F-39.4）：整體狀態、資料庫、周邊服務、連線池、程序、維護模式、背景清理與請求統計。 */
 export function ServiceHealth({ period }: { period: Period }) {
   const t = useT()
   const health = useFetch<HealthView>(`/api/admin/health?period_days=${PERIOD_DAYS[period]}`)

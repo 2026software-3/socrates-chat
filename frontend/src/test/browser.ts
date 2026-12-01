@@ -5,11 +5,6 @@ import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
-/**
- * Playwright 用的瀏覽器假後端（只在 `vite --mode e2e` 啟動，見 src/main.tsx）。
- * 正式建置不會載入這個檔案。資料全部是合成的。
- */
-
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
   teacher: { student: false, teacher: true, admin: false },
@@ -80,7 +75,6 @@ const CATALOG: Available = {
   topics: [{ id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true }],
 }
 
-/** Playwright 的假後端：先比對這裡的端點，再落到 Vitest 共用的預設端點。 */
 const e2eHandlers = [
   http.get('/api/me', () => {
     const role = currentRole()
@@ -97,7 +91,6 @@ const e2eHandlers = [
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
-  // 學生首頁（選題）
   http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
@@ -144,9 +137,7 @@ const e2eHandlers = [
       guiding_questions: [],
     }),
   ),
-  // 教師首頁（我的教室）
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
-  // 管理者首頁
   http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
   http.get('/api/dashboard/class', () =>
     HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
@@ -311,7 +302,6 @@ const e2eHandlers = [
 
 export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
-/** 啟動 worker；沒有假資料的 /api 請求在 console 報錯，tests/e2e/fixtures.ts 會讓測試失敗。 */
 export function startWorker() {
   return worker.start({
     quiet: true,

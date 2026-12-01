@@ -146,12 +146,10 @@ describe('SystemAiPage', () => {
     const user = userEvent.setup()
     expect(screen.getByText(/備援：Anthropic／claude-a/)).toBeInTheDocument()
     expect(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-1-model' })).toHaveValue('claude-a')
-    // 新增第二個備援：還沒填完就不能儲存
     await user.click(screen.getByRole('button', { name: '新增備援' }))
     expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
     await user.selectOptions(screen.getByLabelText('供應商', { selector: '#sys-fallback-2-provider' }), 'openai')
     await user.type(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-2-model' }), ' gpt-y ')
-    // 把備援 2 上移到第一個
     await user.click(screen.getByRole('button', { name: '上移備援 2' }))
     expect(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-1-model' })).toHaveValue(' gpt-y ')
     await user.click(screen.getByRole('button', { name: '驗證並儲存' }))

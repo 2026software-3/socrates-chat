@@ -8,7 +8,6 @@ import { api, isAbortError } from '@/lib/api'
 import { safeBookUrl } from './book-validation'
 import type { BookCandidate } from './types'
 
-/** Search is read-only. The containing form alone owns persistence. */
 export function BookSearch({ title, disabled, choose }: { title: string; disabled: boolean; choose: (book: BookCandidate, fillOnly: boolean) => void }) {
   const t = useT()
   const id = useId()

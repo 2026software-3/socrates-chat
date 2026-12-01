@@ -193,14 +193,12 @@ describe('realtime session', () => {
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '第一次' })
     expect(cb.onReplyEnd).not.toHaveBeenCalled()
 
-    // 第二句辨識完成時第一次回覆還開著：直接打斷它，第二句接著回覆
     transcript('乙')
     expect(ws.ofType('response.cancel')).toHaveLength(1)
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
     expect(cb.onTranscript).toHaveBeenLastCalledWith('乙')
     expect(cb.onReplyEnd.mock.invocationCallOrder[0]).toBeLessThan(cb.onTranscript.mock.invocationCallOrder[1]!)
 
-    // 被打斷的回覆之後到的文字不能顯示；伺服器取消後馬上開第二次回覆
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '遲到' })
     ws.event(done('resp_1', 'cancelled'))
     ws.event(created('resp_2'))
@@ -224,7 +222,6 @@ describe('realtime session', () => {
     expect(cb.onPhase).toHaveBeenLastCalledWith('speaking')
     ws.event(done('resp_1'))
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
-    // 伺服器比播放早：還在唸就不能回到聆聽
     expect(cb.onPhase).toHaveBeenLastCalledWith('speaking')
     expect(cb.onSettled).not.toHaveBeenCalled()
     audio.sources[0].onended?.()
@@ -256,7 +253,6 @@ describe('realtime session', () => {
     const [truncate] = ws.ofType('conversation.item.truncate')
     expect(truncate).toMatchObject({ item_id: 'item_1', content_index: 0, audio_end_ms: 0 })
     expect(truncate.event_id).toEqual(expect.any(String))
-    // 伺服器取消前已送出的片段與文字都是過期的
     ws.event(audioDelta('resp_1'))
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '遲到' })
     expect(audio.sources).toHaveLength(2)
@@ -336,7 +332,6 @@ describe('realtime session', () => {
     ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成的發言' })
     ws.event(created('resp_1'))
     ws.event(done('resp_1', 'cancelled'))
-    // 空的取消不是一則回覆：不能把這一輪收成「正常結束」，否則逾時時沒有可標記失敗的回合、也就沒有重試按鈕
     expect(cb.onReplyEnd).not.toHaveBeenCalled()
     vi.advanceTimersByTime(25_000)
     expect(cb.onReplyFailed).toHaveBeenCalledTimes(1)
@@ -348,7 +343,6 @@ describe('realtime session', () => {
     const ws = FakeSocket.last
     ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成的發言' })
     ws.event(created('resp_1'))
-    // 回覆已開：AI 慢是正常的（後端另有首字逾時），不能因為還沒出字就判定沒送出
     vi.advanceTimersByTime(120_000)
     expect(cb.onReplyFailed).not.toHaveBeenCalled()
     expect(cb.onClosed).not.toHaveBeenCalled()

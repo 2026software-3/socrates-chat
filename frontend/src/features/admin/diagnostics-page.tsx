@@ -48,7 +48,6 @@ import { usePagedFetch } from '@/lib/use-fetch'
 
 const PAGE_SIZE = 50
 
-/** 網址上的篩選用 RFC 3339（UTC）；表單裡的時間是本地時間。 */
 function toDraft(applied: Filters): Filters {
   return { ...applied, from: isoToLocal(applied.from), to: isoToLocal(applied.to) }
 }
@@ -59,7 +58,6 @@ function statusTone(status: number): AdminTone {
   return 'active'
 }
 
-/** 管理者診斷頁：依時間、類型、失敗分類與 request ID 查詢最近 30 天的失敗事件（S-09.3）。 */
 export function DiagnosticsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -74,7 +72,6 @@ export function DiagnosticsPage() {
     [lang],
   )
 
-  // 從別的頁面（教室、帳號、概況）連過來或按上一頁時，表單跟著網址走
   useEffect(() => {
     setDraft(toDraft(applied))
     setFormError(undefined)
@@ -466,7 +463,6 @@ function RelatedChip({ label, clear, onClear }: { label: string; clear: string; 
   )
 }
 
-/** 單筆事件的完整欄位。只有分類、固定代碼與內部識別碼，沒有電子郵件、學號或對話內容。 */
 function EventDetails({
   event,
   onFilter,

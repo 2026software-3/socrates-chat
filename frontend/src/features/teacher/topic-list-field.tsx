@@ -6,7 +6,6 @@ import { Label } from '@/components/ui/label'
 import { useT } from '@/i18n'
 import type { Topic } from '@/lib/types'
 
-/** 一個活動最多可含的題目數（S-04.7）；後端同樣限制，超過回 `invalid_topic`。 */
 const MAX_ACTIVITY_TOPICS = 5
 
 function IconButton({
@@ -27,10 +26,6 @@ function IconButton({
   )
 }
 
-/**
- * 活動的題目清單：依序列出已選題目，可上下移動與移除，並從題庫加入（最多 5 個）。
- * `lockedCount` 為已有對話而鎖定的題目數：它們固定排在最前面，不能移除、更換或移動，其後的新題目仍可自由調整。
- */
 export function TopicListField({
   idPrefix,
   topicIds,
@@ -42,12 +37,9 @@ export function TopicListField({
 }: {
   idPrefix: string
   topicIds: string[]
-  /** 可加入的題目（啟用中的題庫題目），依題庫順序。 */
   topicById: ReadonlyMap<string, Topic>
   lockedCount: number
-  /** 送出時清單是空的。 */
   invalid: boolean
-  /** 題庫載入失敗。 */
   failed: boolean
   onChange: (topicIds: string[]) => void
 }) {
@@ -86,7 +78,6 @@ export function TopicListField({
             return (
               <li key={id} className="flex items-center gap-1 pl-1">
                 <span className="min-w-0 flex-1 text-sm break-words">{title}</span>
-                {/* 已鎖定的題目固定在最前面：第一個新題目不能往上越過它們 */}
                 <IconButton
                   icon={ArrowUp}
                   label={t('teacher.activities.topicMoveUp', { title })}

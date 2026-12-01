@@ -190,7 +190,6 @@ export const adminMessages = defineMessages({
     'admin.nav.topics': '題目庫',
     'admin.teachers.title': '教師管理',
     'admin.topics.title': '題目庫',
-    // 教師管理
     'admin.teachers.intro': '新增教師身分後立即生效；教師與管理者不需要列在修課名單中。',
     'admin.teachers.emailLabel': '教師電子郵件',
     'admin.teachers.emailPlaceholder': 'teacher@example.com',
@@ -235,7 +234,6 @@ export const adminMessages = defineMessages({
     'admin.reset.copy': '複製',
     'admin.reset.copied': '已複製',
     'admin.reset.tempClose': '我已記下，關閉',
-    // 題目庫
     'admin.topics.intro': '停用的題目學生不會再看到，但已經開始的對話不受影響。',
     'admin.topics.create': '新增題目',
     'admin.topics.titleLabel': '題目名稱',
@@ -295,7 +293,6 @@ export const adminMessages = defineMessages({
     'admin.topics.saving': '儲存中…',
     'admin.topics.noDescription': '（沒有說明）',
     'admin.topics.list': '題目清單',
-    // 系統指標（Prometheus）
     'admin.metrics.title': '系統指標',
     'admin.metrics.intro': '即時呈現後端程序記憶體中的 Prometheus 聚合指標（HTTP、AI、背景工作、連線池與周邊服務）；不含個資或對話原文。',
     'admin.metrics.refresh': '重新整理',

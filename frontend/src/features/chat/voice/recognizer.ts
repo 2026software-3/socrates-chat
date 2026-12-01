@@ -1,11 +1,3 @@
-/**
- * 語音辨識（S-05.3）。預設用瀏覽器的 Web Speech API；瀏覽器不支援，或出現
- * `network`／`service-not-allowed`／`language-not-supported` 錯誤時改用 OpenAI（經後端），
- * 之後這次登入（分頁工作階段）持續使用 OpenAI。拒絕麥克風權限不會改用，因為改了也一樣無法錄音。
- *
- * 音訊不保存：瀏覽器模式的音訊不經過我們的後端；OpenAI 備援只在記憶體中上傳，沒有任何存放。
- * 這裡不記錄任何辨識內容。
- */
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { MicrophoneError, openMicrophone, type Microphone } from '@/features/chat/voice/audio/microphone'
 import { ApiError, apiErrorFrom } from '@/lib/api'
@@ -13,17 +5,8 @@ import { ApiError, apiErrorFrom } from '@/lib/api'
 export type RecognitionSource = 'speech-browser' | 'speech-openai'
 
 export type RecognizerEvents = {
-  /** 辨識到文字：`final=false` 是尚未確定的即時結果；OpenAI 備援只會給一次 `final=true`。 */
   onText: (text: string, final: boolean) => void
-  /** 辨識結束（自然結束、被停止或出錯後）。 */
   onEnd: () => void
-  /**
-   * - `permission`：使用者拒絕麥克風權限
-   * - `fallback`：瀏覽器辨識不可用，呼叫端應改用 OpenAI 備援重新開始
-   * - `device`：沒有麥克風、麥克風被占用或中途被拔除
-   * - `unavailable`：備援服務沒有啟用
-   * - `failed`：其他失敗
-   */
   onError: (kind: RecognizerError) => void
 }
 
@@ -32,11 +15,10 @@ export type RecognizerError = 'permission' | 'fallback' | 'device' | 'unavailabl
 export type Recognizer = {
   source: RecognitionSource
   start: () => void
-  /** 停止收音；OpenAI 備援會在這時才上傳並辨識。 */
   stop: () => void
 }
 
-// ---- Web Speech API 的最小型別（lib.dom 沒有 SpeechRecognition 本體）----
+// lib.dom 沒有 SpeechRecognition 本體
 
 type BrowserRecognition = {
   lang: string
@@ -61,7 +43,6 @@ export function browserRecognitionCtor(): BrowserRecognitionCtor | undefined {
 
 const FALLBACK_KEY = 'voice.useOpenAi'
 
-/** 這次登入是否已改用 OpenAI（瀏覽器出過需要改用的錯誤）。 */
 function fallbackLatched(): boolean {
   try {
     return sessionStorage.getItem(FALLBACK_KEY) === '1'
@@ -74,11 +55,9 @@ export function latchOpenAiFallback() {
   try {
     sessionStorage.setItem(FALLBACK_KEY, '1')
   } catch {
-    // 忽略
   }
 }
 
-/** 目前該用哪種辨識：沒有 SpeechRecognition，或這次登入已改用 OpenAI 時用 OpenAI。 */
 export function pickRecognitionSource(): RecognitionSource {
   return browserRecognitionCtor() && !fallbackLatched() ? 'speech-browser' : 'speech-openai'
 }
@@ -87,7 +66,6 @@ export function createBrowserRecognizer(lang: string, ev: RecognizerEvents): Rec
   const Ctor = browserRecognitionCtor()
   let rec: BrowserRecognition | undefined
   let stopped = false
-  // 目前這輪辨識已確定的文字（continuous 模式下依序累加）
   let committed = ''
 
   function begin() {
@@ -126,7 +104,7 @@ export function createBrowserRecognizer(lang: string, ev: RecognizerEvents): Rec
           break
         case 'no-speech':
         case 'aborted':
-          break // 安靜或被我們中斷：不是錯誤
+          break
         default:
           stopped = true
           ev.onError('failed')
@@ -171,9 +149,6 @@ export function createBrowserRecognizer(lang: string, ev: RecognizerEvents): Rec
   }
 }
 
-// ---- OpenAI 備援（經後端）----
-
-/** 上傳錄音並取得文字；不保存音訊。 */
 export async function transcribeViaBackend(blob: Blob, conversationLang: string): Promise<string> {
   let res: Response
   try {
@@ -202,7 +177,7 @@ function microphoneFailure(e: unknown): RecognizerError | undefined {
   if (!(e instanceof MicrophoneError)) return 'failed'
   switch (e.kind) {
     case 'aborted':
-      return undefined // 呼叫端已停止，`stop` 會負責收尾
+      return undefined
     case 'permission':
       return 'permission'
     case 'no-device':
@@ -215,7 +190,6 @@ function microphoneFailure(e: unknown): RecognizerError | undefined {
   }
 }
 
-/** 備援辨識：錄音到停止為止，再整段送後端辨識（沒有即時文字，也沒有自動靜音偵測，需手動結束）。 */
 export function createOpenAiRecognizer(conversationLang: string, ev: RecognizerEvents): Recognizer {
   let recorder: MediaRecorder | undefined
   let mic: Microphone | undefined
@@ -239,7 +213,6 @@ export function createOpenAiRecognizer(conversationLang: string, ev: RecognizerE
       }
       openMicrophone({
         signal: opening.signal,
-        // 錄音中麥克風消失：丟掉這段，讓畫面回到可操作的狀態
         onEnded() {
           cancelled = true
           ev.onError('device')

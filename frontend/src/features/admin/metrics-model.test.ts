@@ -142,7 +142,6 @@ describe('estimateHistogramQuantile', () => {
       ],
       0.95,
     )
-    // rank = 85.5, inside (0.1, 0.25] with delta 5 -> 0.1 + 0.15 * (0.5 / 5) = 0.115
     expect(p95).toBeCloseTo(0.115, 6)
   })
 })
@@ -161,7 +160,6 @@ describe('summarizeMetrics', () => {
     expect(summary.live.voiceSessionsActive).toBe(1)
     expect(summary.live.backgroundJobsInFlight).toBe(1)
     expect(summary.live.dbPool).toEqual({ active: 2, idle: 6, max: 10, size: 8 })
-    // Unhealthy services sort first
     expect(summary.live.servicesUp).toEqual([
       { service: 'tts', up: false },
       { service: 'asr', up: true },
@@ -173,7 +171,6 @@ describe('summarizeMetrics', () => {
     expect(summary.http.timeoutsTotal).toBe(1)
     expect(summary.http.errorsTotal).toBe(5)
     expect(summary.http.topErrors).toEqual([{ code: 'unauthorized', count: 5 }])
-    // Route with 5xx sorts first
     expect(summary.http.routes[0]).toMatchObject({
       method: 'POST',
       route: '/api/conversations/{id}/messages',

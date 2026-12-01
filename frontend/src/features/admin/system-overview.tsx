@@ -40,7 +40,6 @@ const AI_TONE: Record<AiStatus, AdminTone> = {
   has_failures: 'error',
 }
 
-/** 系統概況：服務與資料庫狀態、AI 狀態與失敗次數、登入失敗、帳號鎖定與近期錯誤（S-09.3）。 */
 export function SystemOverview() {
   const t = useT()
   const [period, setPeriod] = useState<Period>('24h')
@@ -108,7 +107,6 @@ function OverviewSkeleton() {
 function Overview({ data, period }: { data: SystemStatus; period: Period }) {
   const t = useT()
   const stats = data.statistics
-  // 統計卡片連到診斷頁，並帶入同一段期間
   const since = useMemo(
     () => new Date(Date.now() - PERIOD_HOURS[period] * 3_600_000).toISOString(),
     [period],

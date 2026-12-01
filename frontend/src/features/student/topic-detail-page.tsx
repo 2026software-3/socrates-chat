@@ -8,11 +8,6 @@ import { api } from '@/lib/api'
 import type { Available, Conversation } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/**
- * 學生的題目詳情頁：開始討論前先看題目與引導問題（S-04.8）。
- * 引導問題只是給學生想清楚用，沒有引導問題就不顯示該區塊。
- * 從活動的題目進來時帶 `?activity=<id>`，開始討論就算在該活動底下。
- */
 export function TopicDetailPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -57,7 +52,6 @@ export function TopicDetailPage() {
     )
   }
   const questions = topic.guiding_questions ?? []
-  // 從活動進來時，這位學生在此活動此題是否已有對話（與活動頁的 TopicAction 判斷一致）
   const progress = activityId
     ? data.activities.find((a) => a.id === activityId)?.topics.find((p) => p.topic_id === topicId)
     : undefined
@@ -98,7 +92,6 @@ export function TopicDetailPage() {
       ) : null}
       <div>
         {existing ? (
-          // 每題在一個活動裡只有一場對話：已開始過就只能繼續或查看總結，不能再開始（後端會回 409）
           <Button
             variant="outline"
             onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
