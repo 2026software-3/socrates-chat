@@ -107,6 +107,16 @@ function isFullTailwindOpacity(suffix: string): boolean {
   return /^\d+$/.test(suffix) && parseFloat(suffix) >= 100
 }
 
+function hasDisabledVariant(text: string, classIndex: number | undefined): boolean {
+  return /\S*disabled\S*:$/.test(text.slice(0, classIndex))
+}
+
+function partialOpacitiesWithoutDisabledVariant(text: string): RegExpMatchArray[] {
+  return [...text.matchAll(ANY_OPACITY)].filter(
+    (m) => !hasDisabledVariant(text, m.index) && !isFullTailwindOpacity(m[1] ?? ''),
+  )
+}
+
 function scanText(text: string, { skipHex = false } = {}): Hit[] {
   const hits: Hit[] = []
   const add = (re: RegExp, rule: Rule, message: (m: RegExpMatchArray) => string) => {
@@ -130,40 +140,50 @@ function mentionsDisabled(node: ts.Node, sf: ts.SourceFile) {
   return /disabled/i.test(node.getText(sf))
 }
 
-function disabledWhenTrue(cond: ts.Expression, sf: ts.SourceFile): boolean | undefined {
-  if (ts.isParenthesizedExpression(cond)) return disabledWhenTrue(cond.expression, sf)
+type DisabledPolarity = 'disabled-when-true' | 'disabled-when-false' | 'unrelated'
+
+function negate(polarity: DisabledPolarity): DisabledPolarity {
+  if (polarity === 'disabled-when-true') return 'disabled-when-false'
+  if (polarity === 'disabled-when-false') return 'disabled-when-true'
+  return 'unrelated'
+}
+
+function disabledPolarity(cond: ts.Expression, sf: ts.SourceFile): DisabledPolarity {
+  if (ts.isParenthesizedExpression(cond)) return disabledPolarity(cond.expression, sf)
   if (ts.isPrefixUnaryExpression(cond) && cond.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = disabledWhenTrue(cond.operand, sf)
-    return inner === undefined ? undefined : !inner
+    return negate(disabledPolarity(cond.operand, sf))
   }
   if (ts.isBinaryExpression(cond)) {
     const op = cond.operatorToken.kind
     if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken)
-      return mentionsDisabled(cond, sf) ? false : undefined
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken)
-      return disabledWhenTrue(cond.left, sf) ?? disabledWhenTrue(cond.right, sf)
+      return mentionsDisabled(cond, sf) ? 'disabled-when-false' : 'unrelated'
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+      const left = disabledPolarity(cond.left, sf)
+      return left === 'unrelated' ? disabledPolarity(cond.right, sf) : left
+    }
   }
-  return mentionsDisabled(cond, sf) ? true : undefined
+  return mentionsDisabled(cond, sf) ? 'disabled-when-true' : 'unrelated'
 }
 
 function underDisabledCondition(node: ts.Node, sf: ts.SourceFile) {
   let child = node
-  let innerKey: string | undefined
+  let nearestPropertyName: string | undefined
   for (let parent = node.parent; parent; child = parent, parent = parent.parent) {
     if (ts.isConditionalExpression(parent)) {
       if (child === parent.condition) return false
-      const polarity = disabledWhenTrue(parent.condition, sf)
-      if (polarity === undefined) return false
-      return child === parent.whenTrue ? polarity : !polarity
+      const polarity = disabledPolarity(parent.condition, sf)
+      if (polarity === 'unrelated') return false
+      const disabledBranch = polarity === 'disabled-when-true' ? parent.whenTrue : parent.whenFalse
+      return child === disabledBranch
     }
     if (ts.isBinaryExpression(parent)) {
       if (parent.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken || child !== parent.right) return false
-      return disabledWhenTrue(parent.left, sf) === true
+      return disabledPolarity(parent.left, sf) === 'disabled-when-true'
     }
     if (ts.isPropertyAssignment(parent)) {
       if (child !== parent.initializer) return false
-      if (mentionsDisabled(parent.name, sf)) return innerKey !== 'false'
-      innerKey ??= parent.name.getText(sf)
+      if (mentionsDisabled(parent.name, sf)) return nearestPropertyName !== 'false'
+      nearestPropertyName ??= parent.name.getText(sf)
       continue
     }
     if (ts.isParenthesizedExpression(parent) || ts.isObjectLiteralExpression(parent)) continue
@@ -194,10 +214,8 @@ function lintTs(file: string, source: string): Violation[] {
         const start = node.getStart(sf) + 1
         for (const hit of scanText(node.text)) report(start + hit.index, hit.rule, hit.message)
         if (underDisabledCondition(node, sf)) {
-          for (const m of node.text.matchAll(ANY_OPACITY)) {
-            if (!/\S*disabled\S*:$/.test(node.text.slice(0, m.index)) && !isFullTailwindOpacity(m[1] ?? '')) {
-              report(start + (m.index ?? 0), 'opacity-disabled', opacityMessage(`${m[0]}（停用時才加上）`))
-            }
+          for (const m of partialOpacitiesWithoutDisabledVariant(node.text)) {
+            report(start + (m.index ?? 0), 'opacity-disabled', opacityMessage(`${m[0]}（停用時才加上）`))
           }
         }
       }
@@ -256,10 +274,8 @@ function scanDisabledCssStatements(code: string): Hit[] {
     if (offset === -1) return
     const trimmed = stmt.slice(offset).trimEnd()
     if (/^@apply\b/.test(trimmed)) {
-      for (const m of stmt.matchAll(ANY_OPACITY)) {
-        if (!/\S*disabled\S*:$/.test(stmt.slice(0, m.index)) && !isFullTailwindOpacity(m[1] ?? '')) {
-          hits.push({ rule: 'opacity-disabled', index: start + (m.index ?? 0), message: opacityMessage(m[0]) })
-        }
+      for (const m of partialOpacitiesWithoutDisabledVariant(stmt)) {
+        hits.push({ rule: 'opacity-disabled', index: start + (m.index ?? 0), message: opacityMessage(m[0]) })
       }
       return
     }
@@ -296,8 +312,12 @@ function scanDisabledCssStatements(code: string): Hit[] {
   return hits
 }
 
+function blankOutCssComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+}
+
 function lintCss(file: string, source: string): Violation[] {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+  const code = blankOutCssComments(source)
   const hits = [...scanText(code), ...scanDisabledCssStatements(code)].sort((a, b) => a.index - b.index)
   return hits.map((hit) => {
     const before = code.slice(0, hit.index)

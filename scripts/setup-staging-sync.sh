@@ -201,7 +201,7 @@ finish() {
 run_wizard() {
 
 TOTAL_STAGES=6
-ENV_FILE="$(mktemp)"
+ENV_FILE=/dev/null
 
 banner "Staging sync: GitHub App 與設定"
 

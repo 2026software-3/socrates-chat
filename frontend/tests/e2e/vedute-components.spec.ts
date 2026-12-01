@@ -1,6 +1,11 @@
 import type { Locator } from '@playwright/test'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
+const COLOR_CHALK = 'rgb(169, 68, 43)'
+const COLOR_PAPER_DEEP = 'rgb(221, 212, 190)'
+const COLOR_INK_SOFT = 'rgb(74, 64, 56)'
+const TRANSPARENT = 'rgba(0, 0, 0, 0)'
+
 // Capture the short press state in the browser before its release timer can expire.
 async function quickPress(button: Locator) {
   return button.evaluate(async (element: HTMLElement) => {
@@ -116,20 +121,20 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   })
   for (const [control, selected] of [[pageTwo, pageTwo], [nextPage, pager.getByRole('button', { name: '第 3 頁' })]]) {
     await control.hover()
-    await expect(control).toHaveCSS('color', 'rgb(169, 68, 43)')
-    await expect(control).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(control).toHaveCSS('color', COLOR_CHALK)
+    await expect(control).toHaveCSS('background-color', TRANSPARENT)
     expect(await quickPress(control)).toMatchObject({
-      pressed: true, color: pressedPageColor, background: 'rgba(0, 0, 0, 0)',
+      pressed: true, color: pressedPageColor, background: TRANSPARENT,
     })
     await expect(selected).toHaveAttribute('aria-current', 'page')
-    await expect(control).toHaveCSS('color', 'rgb(169, 68, 43)')
+    await expect(control).toHaveCSS('color', COLOR_CHALK)
   }
 
   const help = page.getByRole('link', { name: '操作通知說明' })
   await help.hover()
   await page.mouse.down()
   await expect(help).toHaveCSS('text-decoration-thickness', '2px')
-  await expect(help).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(help).toHaveCSS('background-color', TRANSPARENT)
   await page.mouse.move(0, 0)
   await page.mouse.up()
 
@@ -138,7 +143,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await icon.hover()
   await expect(icon).not.toHaveCSS('color', normalIconColor)
   await expect(icon.locator('svg')).toHaveCSS('stroke-width', '2.5px')
-  await expect(icon).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(icon).toHaveCSS('background-color', TRANSPARENT)
   await page.mouse.down()
   await expect(icon).toHaveCSS('translate', 'none')
   await expect(icon.locator('svg')).toHaveCSS('scale', 'none')
@@ -154,15 +159,15 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.getByRole('combobox', { name: '教室' }).click()
   const enabledOption = page.getByRole('option', { name: '倫理學討論室' })
   await enabledOption.hover()
-  await expect(enabledOption).toHaveCSS('background-color', 'rgb(221, 212, 190)')
+  await expect(enabledOption).toHaveCSS('background-color', COLOR_PAPER_DEEP)
   await expect(enabledOption).toHaveCSS('text-decoration-line', 'none')
   const archived = page.getByRole('option', { name: /形上學討論室/ })
   await expect(archived).toBeDisabled()
   await expect(archived).toContainText('已封存')
   await archived.hover()
   await expect(archived).toHaveCSS('cursor', 'not-allowed')
-  await expect(archived).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(archived).toHaveCSS('color', 'rgb(74, 64, 56)')
+  await expect(archived).toHaveCSS('background-color', TRANSPARENT)
+  await expect(archived).toHaveCSS('color', COLOR_INK_SOFT)
   await expect(archived.locator('span').first()).toHaveCSS('text-decoration-line', 'line-through')
   await archived.click({ force: true })
   await expect(page.getByRole('listbox')).toBeVisible()
@@ -197,10 +202,10 @@ test('Vedute select distinguishes the current value from keyboard focus', async 
   await expect(next).toBeFocused()
   await expect(current).toHaveCSS('font-weight', '700')
   await expect(current.locator('[data-vedute-check] svg')).toBeVisible()
-  await expect(current).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(next).toHaveCSS('background-color', 'rgb(221, 212, 190)')
+  await expect(current).toHaveCSS('background-color', TRANSPARENT)
+  await expect(next).toHaveCSS('background-color', COLOR_PAPER_DEEP)
   await expect(next.locator('[data-vedute-check]')).toHaveCount(0)
-  expect(await next.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe('rgb(169, 68, 43)')
+  expect(await next.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(COLOR_CHALK)
   await expect(menu).toHaveCSS('box-shadow', 'none')
   const menuBox = (await menu.boundingBox())!
   expect(Math.abs(menuBox.x - fieldBox.x)).toBeLessThanOrEqual(1)
