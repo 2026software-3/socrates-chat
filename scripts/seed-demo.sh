@@ -10,10 +10,6 @@ cd "$(dirname "$0")/.."
 
 DEMO_PSQL="${DEMO_PSQL:-docker compose exec -T db psql -U socrates -d socrates}"
 
-run_demo_sql() {
-  $DEMO_PSQL -v ON_ERROR_STOP=1 -q -v demo_accounts="$(<backend/src/demo_accounts.json)"
-}
-
 echo "→ 檢查示範帳號"
 have=$($DEMO_PSQL -tA -c "SELECT count(*) FROM users WHERE student_id LIKE '115000%' OR email = 'demo.teacher@example.com'")
 if [ "$have" -lt 11 ]; then
@@ -22,7 +18,7 @@ if [ "$have" -lt 11 ]; then
 fi
 
 echo "→ 建立教室、修課名單與題目"
-run_demo_sql <<'SQL'
+$DEMO_PSQL -v ON_ERROR_STOP=1 -q <<'SQL'
 BEGIN;
 DELETE FROM conversations WHERE classroom_id IN (SELECT id FROM classrooms WHERE description LIKE '[demo]%');
 DELETE FROM activities WHERE classroom_id IN (SELECT id FROM classrooms WHERE description LIKE '[demo]%');
@@ -40,9 +36,11 @@ FROM (VALUES
 ) AS t(n, y, d);
 UPDATE classrooms SET is_archived = true WHERE description LIKE '[demo]%' AND name LIKE '%已封存%';
 
-CREATE TEMP TABLE demo_student ON COMMIT DROP AS
-SELECT 'student' || n AS alias, account ->> 'student_id' AS student_id
-FROM jsonb_array_elements(:'demo_accounts'::jsonb -> 'students') WITH ORDINALITY AS t(account, n);
+CREATE TEMP TABLE demo_student (alias text PRIMARY KEY, student_id text NOT NULL) ON COMMIT DROP;
+INSERT INTO demo_student VALUES
+  ('student1','11500001A'),('student2','11500002B'),('student3','11500003C'),('student4','11500004D'),
+  ('student5','11500005E'),('student6','11500006F'),('student7','11500007G'),('student8','11500008H'),
+  ('student9','11500009J'),('student10','11500010K');
 
 INSERT INTO enrollments (classroom_id, user_id, student_id)
 SELECT c.id, u.id, u.student_id
@@ -67,7 +65,7 @@ COMMIT;
 SQL
 
 echo "→ 匯入示範活動、對話與總結"
-run_demo_sql <<'SQL'
+$DEMO_PSQL -v ON_ERROR_STOP=1 -q <<'SQL'
 BEGIN;
 INSERT INTO activities (title, description, topic_id, classroom_id, status, created_by)
 SELECT t.title, '[demo] ' || t.descr, t.topic::uuid, c.id, t.status, c.created_by
@@ -86,9 +84,11 @@ JOIN classrooms c ON c.name = t.classroom AND c.description LIKE '[demo]%';
 UPDATE activities SET opens_at = now() + interval '2 days', closes_at = now() + interval '9 days'
 WHERE title = '期末回顧（預定開放）' AND description LIKE '[demo]%';
 
-CREATE TEMP TABLE demo_student ON COMMIT DROP AS
-SELECT 'student' || n AS alias, account ->> 'student_id' AS student_id
-FROM jsonb_array_elements(:'demo_accounts'::jsonb -> 'students') WITH ORDINALITY AS t(account, n);
+CREATE TEMP TABLE demo_student (alias text PRIMARY KEY, student_id text NOT NULL) ON COMMIT DROP;
+INSERT INTO demo_student VALUES
+  ('student1','11500001A'),('student2','11500002B'),('student3','11500003C'),('student4','11500004D'),
+  ('student5','11500005E'),('student6','11500006F'),('student7','11500007G'),('student8','11500008H'),
+  ('student9','11500009J'),('student10','11500010K');
 
 CREATE TEMP TABLE demo_conv (
   student text, classroom text, act text, state text, claim text, grp text, reasons text,
