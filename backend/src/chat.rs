@@ -1,8 +1,3 @@
-//! 對話與訊息（F-06.1、F-06.3、F-06.5；規格見 S-02.5、S-03.3、S-08.1）。
-//!
-//! 對話內容只有擁有者能讀寫，其他人存取一律回 404，不洩漏對話是否存在。
-//! 教師唯讀檢視自己教室已結束的活動對話走 `summary::transcript`（S-02.1）；管理者看不到原文。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -24,7 +19,6 @@ use crate::{
     summary,
 };
 
-/// 單則訊息的長度上限（字元），避免單次請求過大。
 pub const MAX_MESSAGE_CHARS: usize = 4000;
 
 pub fn routes() -> Router<AppState> {
@@ -147,14 +141,12 @@ pub(crate) struct ConversationPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上封存篩選。
 #[derive(Deserialize)]
 pub(crate) struct ConversationQuery {
     language: Option<String>,
     #[serde(flatten)]
     page: Pagination,
     archived: Option<String>,
-    /// 只列這個活動的對話
     activity_id: Option<String>,
 }
 
@@ -192,12 +184,10 @@ pub(crate) async fn create(
     State(state): State<AppState>,
     Json(b): Json<NewConversation>,
 ) -> Result<(StatusCode, Json<Conversation>), ApiError> {
-    // 來源必須是已發布的活動，或已啟用的題目。
     // 活動列以 FOR SHARE 鎖住到交易結束：教師修改活動題目清單時會鎖同一列再檢查有沒有對話，
     // 所以新對話與題目變更不會同時成立（S-04.7）。
     let mut tx = state.pool.begin().await?;
     // 活動必須在學生所屬教室的名單內；不在名單內與不存在的活動回應相同（不外露資源是否存在，S-14）。
-    // 活動對話的教室取自活動；從題目庫開始的個人練習沒有教室。
     type Source = (Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String);
     let source: Option<Source> =
         match (b.activity_id, b.topic_id) {
@@ -340,7 +330,6 @@ pub async fn owned_conversation(
     owned_conversation_in(&state.pool, user_id, id).await
 }
 
-/// 同 [`owned_conversation`]，可在交易或指定連線中執行。
 pub(crate) async fn owned_conversation_in<'e>(
     conn: impl sqlx::PgExecutor<'e>,
     user_id: Uuid,
@@ -473,7 +462,6 @@ pub(crate) async fn send_message(
     }
 }
 
-/// `submit_message` 的結果。
 pub(crate) enum Submitted {
     /// 達回合上限：對話已結束，不產生回覆。
     Ended(Event),
@@ -486,8 +474,6 @@ pub(crate) enum Submitted {
 
 /// 保存學生訊息並更新回合數；文字與語音對話共用。`answered_only` 時，上一則學生訊息
 /// 還沒有回覆就拒絕：語音對話沒有重試的畫面，不能把新的發言疊上去。
-///
-/// 資料庫往返（不含教室的封存檢查）：`BEGIN`、查詢對話、claim 回合與寫入（一個語句）、`COMMIT`。
 pub(crate) async fn submit_message(
     state: &AppState,
     user: Uuid,
@@ -539,7 +525,6 @@ pub(crate) async fn submit_message(
     })
 }
 
-/// claim 回合並保存學生訊息的結果。
 #[derive(FromRow)]
 struct Claimed {
     turn_count: i32,
@@ -639,7 +624,6 @@ async fn claim_answered_turn(
     .bind(source)
     .fetch_one(&mut *conn)
     .await?;
-    // 到達回合上限：不再追問，直接產生總結並結束（S-03.3）
     let auto_ended = !dimension_rules
         && turn >= state.config.max_turns as i32
         && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
@@ -738,7 +722,6 @@ pub(crate) async fn remove(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     // 刪除自己的對話不受教室封存限制（S-14）
-    // 該場的訊息（以及之後的總結與分析）一併刪除
     let r = sqlx::query("DELETE FROM conversations WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(cu.user.id)

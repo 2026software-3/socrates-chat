@@ -1,8 +1,3 @@
-//! 題目庫（F-03）、討論活動（F-02）與學生可選項目（F-04）。
-//!
-//! 題目庫由教師（含助教）與管理者維護，活動由教師建立與發布，所有教師權限相同（S-01.3）。
-//! 系統啟動時會補上內建題目「電車難題」（`seed_builtin_topics`）。
-
 use crate::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
@@ -65,8 +60,6 @@ pub fn routes() -> Router<AppState> {
 fn valid_text(s: &str) -> bool {
     !s.trim().is_empty()
 }
-
-// ---- 題目庫 ----
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Topic {
@@ -323,7 +316,6 @@ async fn fetch_topic<'e>(
 pub const TROLLEY_TOPIC_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
 
 /// 補上內建題目「電車難題」；已存在（含被教師修改或停用）時不動它。
-/// 直接寫入引導問題（S-04.8 修訂：不再寫 description），內容與遷移既有題目的轉換結果相同。
 pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO topics (id, title, guiding_questions, radar_scale) VALUES ($1, $2, $3, 'stance')
@@ -340,8 +332,6 @@ pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     Ok(())
 }
-
-// ---- 活動 ----
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewActivity {
@@ -409,7 +399,6 @@ fn validate_not_past(
 /// 活動最多可含的題目數（資料表 `activity_topics.position` 的 CHECK 為同一個數字）。
 const MAX_TOPICS_PER_ACTIVITY: usize = 5;
 
-/// 題目清單格式：至少一個、不超過上限、不重複。
 fn validate_topic_list(ids: &[Uuid]) -> Result<(), ApiError> {
     if ids.is_empty() {
         return Err(ApiError::bad_request("invalid_topic", "請選擇題目"));
@@ -477,14 +466,12 @@ pub(crate) struct ActivityPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上教室篩選。
 #[derive(Deserialize)]
 pub(crate) struct ActivityQuery {
     #[serde(flatten)]
     page: Pagination,
     #[serde(flatten)]
     classroom: ClassroomFilter,
-    /// true 只列已封存的活動；預設只列未封存的
     archived: Option<String>,
 }
 
@@ -736,7 +723,6 @@ async fn set_status(
         .await?
         .ok_or_else(ApiError::not_found)?;
     crate::classrooms::ensure_writable(&state.pool, activity.classroom_id).await?;
-    // 已封存的活動要先復原才能改變開放狀態
     Err(ApiError::conflict("activity_archived", "活動已封存"))
 }
 
@@ -784,7 +770,6 @@ async fn set_archived(
     archived: bool,
     reason: Option<String>,
 ) -> Result<Json<Activity>, ApiError> {
-    // 鎖住活動列，封存與稽核在同一個交易內；狀態沒有改變時不重複寫稽核
     let mut tx = state.pool.begin().await?;
     let current: Option<(bool, bool)> = sqlx::query_as(
         "SELECT a.is_archived, cl.is_archived FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
@@ -900,8 +885,6 @@ pub(crate) async fn delete_activity(
     .await?;
     Ok(StatusCode::NO_CONTENT)
 }
-
-// ---- 學生可選項目 ----
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Available {

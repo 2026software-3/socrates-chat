@@ -1,4 +1,3 @@
-//! F-40.8-DB (#602): 教師 key 的 AI 用量累計與彙總；資料皆為合成。
 mod common;
 
 use common::*;
@@ -49,7 +48,6 @@ async fn world(pool: &PgPool) -> World {
     }
 }
 
-/// 直接寫入指定「日」的列，用來測時間範圍；`days_ago` 相對於 Asia/Taipei 的今天。
 async fn row(pool: &PgPool, w: &World, days_ago: i32, requests: i64, input: i64, output: i64) {
     sqlx::query(
         "INSERT INTO teacher_key_usage (key_id, classroom_id, provider, model, day, requests, input_tokens, output_tokens)
@@ -147,7 +145,6 @@ async fn ranges_cover_today_7_days_30_days_and_all_with_exact_boundaries(pool: P
         }
     };
     assert_eq!(req(Range::Today).await, 1);
-    // 最近 7 天含今天，共 7 個日曆日（今天與前 6 天）
     assert_eq!(req(Range::Last7Days).await, 111);
     assert_eq!(req(Range::Last30Days).await, 11_111);
     assert_eq!(req(Range::All).await, 1_111_111);

@@ -1,9 +1,3 @@
-//! 教室的 AI 對話模型與備援設定（F-40.4-BE，#597；S-03.1）。
-//!
-//! 只有教室建立者（教師）能讀寫；管理者能否檢視規格未明，預設不開放（待確認）。
-//! 儲存前先確認教師有每個供應商的 key，再用 F-40.3 的 `verify_model` 驗證每個模型，全部通過才儲存。
-//! 學生只看得到供應商名稱，看不到模型 ID、備援或 key。
-
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -136,7 +130,6 @@ pub(crate) async fn get_settings(
     Ok(Json(view(&state, classroom.id).await?))
 }
 
-/// 驗證失敗的固定代碼（背景工作也用它當 `error_code`）。
 fn check_code(reason: ModelCheckError) -> &'static str {
     match reason {
         ModelCheckError::AuthFailed => "model_auth_failed",
@@ -230,7 +223,6 @@ pub(crate) async fn put_settings(
         entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
     }
 
-    // 每個供應商都要有教師自己的 key（可跨供應商）
     let cipher = state
         .config
         .teacher_key_cipher
@@ -243,7 +235,6 @@ pub(crate) async fn put_settings(
     let mut secrets = Vec::new();
     for e in &entries {
         let mut usable = keys::keys_for(&state.pool, cipher, cu.user.id, e.provider.id).await?;
-        // 優先用狀態正常的 key
         usable.sort_by_key(|k| k.status != keys::KeyStatus::Ok);
         let key = usable.into_iter().next().ok_or(
             ApiError::bad_request("no_key_for_provider", "請先綁定這個供應商的 API key")
@@ -252,7 +243,6 @@ pub(crate) async fn put_settings(
         secrets.push(key);
     }
 
-    // 第一次選定某家供應商（含備援）要先確認資料流
     let confirmed = store::confirmed_providers(&state.pool, classroom.id).await?;
     if !body.data_flow_confirmed
         && entries
@@ -308,7 +298,6 @@ pub(crate) async fn put_settings(
             let state = task_state;
             let job_metric = state.metrics.track_background_job("classroom_ai_verify");
             let _ = ai_job_store::mark_running(&state.pool, job).await;
-            // 各模型同時驗證（最多四個，各自有逾時）；失敗時回報清單中第一個不通過的
             let checks =
                 futures_util::future::join_all(entries.iter().zip(&secrets).map(|(e, key)| {
                     state

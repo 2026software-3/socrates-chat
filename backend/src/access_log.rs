@@ -1,13 +1,9 @@
-//! 每個請求完成時輸出一筆 `request completed` 的 tracing event（stdout 是完整請求日誌的來源）。
-//! 串流回應的 error code 要等本文結束才知道，所以延後到本文結束或被丟棄時才輸出。
-
 use std::{sync::Arc, time::Instant};
 
 use tracing::Span;
 
 use crate::metrics::{InFlightGuard, Metrics};
 
-/// 沒有對應路由的請求，記錄時的 route 名稱。
 pub(crate) const FALLBACK_ROUTE: &str = "<fallback>";
 
 /// 一個已完成的請求；只含路由模板與固定的 error code，不含原始 URL、header 或 body。
@@ -22,7 +18,6 @@ pub(crate) struct RequestLogEntry {
     pub error_code: Option<String>,
 }
 
-/// 輸出一筆已完成請求的 tracing event；日誌等級依結果區分（5xx → error、4xx 或串流錯誤 → warn、其餘 → info）。
 pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
     span.in_scope(|| {
         if entry.status >= 500 {
@@ -66,15 +61,11 @@ pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
     });
 }
 
-/// 一個尚未收到結尾空行的事件最多保留的位元組數；超過就丟棄（`error` 事件只有幾十個位元組）。
 const MAX_PENDING: usize = 64 * 1024;
 
-/// 串流回應的結果：本文中最後一個 `error` 事件的 code。`done` 與其他事件沒有 error code。
 #[derive(Default)]
 pub(crate) struct SseOutcome {
-    /// 尚未收滿一個事件（以空行結束）的位元組；事件可能跨越多個片段。
     pending: Vec<u8>,
-    /// `pending` 中已經找過空行的長度，下一個片段從這裡接著找，不必從頭重掃。
     scanned: usize,
     error_code: Option<String>,
 }
@@ -106,7 +97,6 @@ impl SseOutcome {
     }
 }
 
-/// 若這個事件是 `error`，回傳它的 code（缺少或無法解析時為 `"error"`）。
 fn error_code_of(event: &str) -> Option<String> {
     let mut name = None;
     let mut data = None;
@@ -132,7 +122,6 @@ fn error_code_of(event: &str) -> Option<String> {
 pub(crate) struct StreamLog {
     span: Span,
     started: Instant,
-    /// 結束時取出補上耗時與 error code 後輸出，因此不必複製。
     entry: Option<RequestLogEntry>,
     outcome: SseOutcome,
     metrics: Arc<Metrics>,
@@ -210,7 +199,6 @@ impl RequestGuard {
         }
     }
 
-    /// 正常完成或交棒給 `StreamLog` 時呼叫：解除中止追蹤並取回 `InFlightGuard` 與請求中繼資料。
     pub fn disarm(mut self) -> (InFlightGuard, RequestLogEntry) {
         let in_flight = self
             .in_flight
@@ -404,7 +392,6 @@ mod tests {
             error_code: None,
         };
 
-        // 1. Disarmed guard must NOT log "request aborted"
         let g_ok = RequestGuard::new(
             span.clone(),
             Instant::now(),
@@ -416,7 +403,6 @@ mod tests {
         assert_eq!(entry.route, "/api/ok");
         drop(in_flight);
 
-        // 2. Dropped armed guard logs WARN "request aborted" with reason=client_disconnected
         {
             let _g_aborted = RequestGuard::new(
                 span.clone(),
@@ -427,7 +413,6 @@ mod tests {
             );
         }
 
-        // 3. Unwinding armed guard logs ERROR "request aborted" with reason=panic
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _g_panicked = RequestGuard::new(
                 span,

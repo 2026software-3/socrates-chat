@@ -1,9 +1,4 @@
-//! 教師 key 路徑的 AI 轉接層（S-03.1「多供應商與教師選模型」、#594）。
-//!
-//! 以 genai 呼叫多家供應商；每次呼叫都用明確的目標（協定家族、端點、模型、key），
-//! 不讀環境變數。系統 key 路徑的 `OpenAiProvider` 不受影響。
-//!
-//! 日誌規則：genai 的錯誤（含 `Display`）可能帶請求內容與回應本文，也就是學生對話原文。
+//! genai 的錯誤（含 `Display`）可能帶請求內容與回應本文，也就是學生對話原文。
 //! 這一層把它轉成自己的 `AiError` 後就丟掉，不記錄、不轉印；genai 自己寫的日誌由
 //! `logging::env_filter` 整個關掉。
 
@@ -30,7 +25,6 @@ use crate::{
     diagnostics::Failure,
 };
 
-/// 一次呼叫的目標。`endpoint` 由呼叫端（供應商名單，F-40.3）提供固定端點，這一層不驗證。
 #[derive(Clone)]
 pub struct AiTarget {
     adapter: AdapterKind,
@@ -96,7 +90,6 @@ impl From<&Usage> for TokenUsage {
     }
 }
 
-/// 共用的 genai client；每次呼叫再以 `provider` 綁上目標。
 #[derive(Clone)]
 pub struct GenaiClient {
     inner: genai::Client,
@@ -126,7 +119,6 @@ pub struct GenaiProvider {
 }
 
 impl GenaiProvider {
-    /// 最近一次呼叫的用量；沒有回報時兩欄都是 `None`。
     pub fn last_usage(&self) -> TokenUsage {
         *self.usage.lock().expect("usage lock poisoned")
     }
@@ -211,8 +203,6 @@ impl AiProvider for GenaiProvider {
     }
 }
 
-// ---- 錯誤轉換：只留分類與 Retry-After，其餘（含本文）一律丟掉 ----
-
 fn classify(error: &genai::Error) -> AiError {
     if let Some(status) = error.status() {
         let body = failed_body(error);
@@ -225,7 +215,6 @@ fn classify(error: &genai::Error) -> AiError {
                 .and_then(|v| v.trim().parse::<u64>().ok())
         };
         let retry_after = header_number("retry-after").map(Duration::from_secs);
-        // 只取 `error.code` 的字串值；本文其餘部分（含 message）不看也不留
         let code = body_json(body).and_then(|v| {
             v.pointer("/error/code")
                 .and_then(|c| c.as_str())
@@ -245,7 +234,6 @@ fn classify(error: &genai::Error) -> AiError {
         | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
             webc::Error::Reqwest(e) if e.is_timeout() => Failure::Timeout,
             webc::Error::Reqwest(e) if e.is_connect() => Failure::ConnectionFailed,
-            // 供應商正常回應，但內容不是 JSON
             webc::Error::ResponseFailedNotJson { .. }
             | webc::Error::ResponseFailedInvalidJson { .. } => Failure::InvalidOutput,
             _ => Failure::ServiceError,
@@ -261,7 +249,6 @@ fn classify(error: &genai::Error) -> AiError {
                 Failure::ServiceError
             }
         }
-        // 供應商正常回應，但內容無法解析成預期格式
         genai::Error::NoChatResponse { .. }
         | genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
@@ -311,7 +298,7 @@ fn status_class(status: u16, body: Option<&str>) -> Failure {
         408 | 504 => Failure::Timeout,
         429 if is_quota_body(body) => Failure::QuotaExceeded,
         429 => Failure::RateLimited,
-        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型（S-03.1）
+        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
         529 => Failure::RateLimited,
         _ if body_error_type(body, "overloaded_error") => Failure::RateLimited,
         _ => Failure::ServiceError,
@@ -322,7 +309,6 @@ fn body_json(body: Option<&str>) -> Option<serde_json::Value> {
     body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
 }
 
-/// 只比對固定的錯誤類型代碼，本文其餘部分不看也不留。
 fn body_error_type(body: Option<&str>, kind: &str) -> bool {
     body_json(body).is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
 }
@@ -339,7 +325,6 @@ fn body_reason(body: Option<&str>, reason: &str) -> bool {
     })
 }
 
-/// 只認固定的供應商代碼 `insufficient_quota`，本文其餘部分不看也不留。
 fn is_quota_body(body: Option<&str>) -> bool {
     let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
         return false;

@@ -1,4 +1,3 @@
-//! F-29.4: activity topics remain separate, including topics without summaries.
 mod common;
 use axum::http::StatusCode;
 use common::*;
@@ -54,7 +53,6 @@ async fn groups_regroup_and_deletion_are_scoped_to_one_activity_topic(pool: PgPo
     ]);
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
-    // Keep scripted AI replies for summaries and grouping, not topic dimension generation.
     let t1 = seed_topic("第一題").await;
     let t2 = seed_topic("第二題").await;
     let res = send(
@@ -140,7 +138,6 @@ async fn groups_regroup_and_deletion_are_scoped_to_one_activity_topic(pool: PgPo
     )
     .await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
-    // 重新分組在背景完成（S-20）
     let job = json_body(res).await["job_id"].as_str().unwrap().to_owned();
     assert_eq!(
         wait_for_job(&app, &a.teacher, &job).await["status"],
@@ -191,7 +188,6 @@ async fn migration_splits_existing_groups_without_losing_summaries_or_membership
     .unwrap();
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 升級前的資料庫還沒有 guiding_questions 欄位，題目 API 會寫入該欄位，所以以 raw SQL 插入。
     let raw_topic = |title: &'static str| {
         let pool = pool.clone();
         async move {
@@ -207,7 +203,6 @@ async fn migration_splits_existing_groups_without_losing_summaries_or_membership
     };
     let t1 = raw_topic("甲題").await;
     let t2 = raw_topic("乙題").await;
-    // 發布 API 會讀 activities.translations（舊結構沒有），所以發布以 raw SQL 進行。
     let act = create_activity(&app, &a, "舊活動", &t1).await;
     let act_id: uuid::Uuid = act.parse().unwrap();
     sqlx::query("UPDATE activities SET status = 'published' WHERE id = $1")
@@ -229,7 +224,6 @@ async fn migration_splits_existing_groups_without_losing_summaries_or_membership
     .await
     .unwrap();
     for topic in [&t1, &t2] {
-        // 升級前的資料庫沒有 topics.guiding_questions，建立對話的 API 會讀它，所以對話以 raw SQL 插入。
         let id: uuid::Uuid = sqlx::query_scalar(
             "INSERT INTO conversations (user_id, activity_id, topic_id, classroom_id, title, description, language)
              SELECT u.id, $1, $2, $3, '題目', '', 'zh-TW' FROM users u WHERE u.email = 'student@example.com'

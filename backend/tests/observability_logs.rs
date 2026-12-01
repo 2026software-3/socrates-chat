@@ -1,4 +1,3 @@
-//! Tracing 與 Logging 整合測試（不需資料庫，使用 lazy pool）。
 //! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次（做法同 `log_hygiene.rs`）。
 
 mod common;
@@ -65,7 +64,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     let upstream_trace = "abcdef0123456789abcdef0123456789";
     let upstream_parent = "1122334455667788";
 
-    // 1. 200 OK with incoming W3C traceparent
     let ok_res = send(
         &app,
         Request::get("/health")
@@ -79,7 +77,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     .await;
     assert_eq!(ok_res.status(), StatusCode::OK);
 
-    // 2. 404 Not Found with sensitive-looking raw URL path
     let missing_res = send(
         &app,
         Request::get("/api/nonexistent/alice@example.com")
@@ -89,7 +86,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     .await;
     assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
 
-    // 3. 403 CSRF with untrusted Origin
     let csrf_res = send(
         &app,
         Request::post("/api/conversations")
@@ -105,7 +101,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
             .contains_key(telemetry::TRACEPARENT_HEADER)
     );
 
-    // 4. Metrics scrape with valid bearer token
     let metrics_res = send(
         &app,
         Request::get("/api/admin/metrics")
@@ -116,7 +111,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     .await;
     assert_eq!(metrics_res.status(), StatusCode::OK);
 
-    // 5. 503 readiness check failure -> ERROR level request completed + component span
     let ready_res = send(
         &app,
         Request::get("/ready")
@@ -175,7 +169,6 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     assert_eq!(ready_log["fields"]["error_code"], "database_unavailable");
     assert_eq!(ready_log["fields"]["trace_id"], upstream_trace);
 
-    // 6. Panic hook：重複安裝具冪等性，只記錄原始碼位置與執行緒，絕不洩漏 panic payload（S-02.2）
     const PANIC_SECRET: &str = "TOP-SECRET-PANIC-PAYLOAD-987654321";
     logging::install_panic_hook();
     logging::install_panic_hook();

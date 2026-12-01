@@ -1,10 +1,3 @@
-//! 分散式追蹤上下文（W3C Trace Context）與元件子 Span 工具。
-//!
-//! 每個進入的 HTTP 請求會解析或建立 `TraceContext`（`trace_id`、`span_id`、`parent_span_id`），
-//! 以 `traceparent` 標頭回應並向下游內部服務傳遞；背景工作與主要元件（AI、資料庫探測、周邊服務探測、
-//! 外部書目、客訴寄信）則建立子 span，形成 `Trace -> Span -> Event` 的樹狀結構。
-//! 不記錄任何原始 URL、訊息原文或敏感個資（S-02.2）。
-
 use std::future::Future;
 
 use tracing::Instrument;
@@ -50,7 +43,6 @@ impl TraceContext {
         }
     }
 
-    /// 產生同一條 Trace 下的子 span 上下文。
     pub fn child_span(&self) -> Self {
         Self {
             trace_id: self.trace_id.clone(),
@@ -135,7 +127,6 @@ tokio::task_local! {
     static TRACE_CONTEXT: TraceContext;
 }
 
-/// 在目前 task 上綁定 `TraceContext`。
 pub fn scope_trace<F: Future>(ctx: TraceContext, future: F) -> impl Future<Output = F::Output> {
     TRACE_CONTEXT.scope(ctx, future)
 }
@@ -145,7 +136,6 @@ pub fn current_trace() -> Option<TraceContext> {
     TRACE_CONTEXT.try_with(Clone::clone).ok()
 }
 
-/// 取得目前的 W3C `traceparent` 標頭值（供跨服務傳遞）。
 pub fn current_traceparent() -> Option<String> {
     current_trace().map(|ctx| ctx.traceparent())
 }
@@ -172,8 +162,6 @@ pub fn inherit_trace<F: Future>(future: F) -> impl Future<Output = F::Output> {
     .instrument(span)
 }
 
-/// 在元件子 span 內執行非同步作業，建立 `Trace -> Span -> Event` 樹狀結構。
-///
 /// 子 span 會帶上同一條 `trace_id`、`parent_span_id` 與新的 `span_id`，並保留外層請求的
 /// `request_id` 與 `route`（若存在），確保內部日誌事件與既有監控欄位完全相容。
 pub fn in_component_span<F: Future>(
@@ -392,7 +380,7 @@ mod tests {
     }
 
     /// 包裝後的 future 不能把內層 future 內嵌進自己：未最佳化的建置裡，內嵌會讓大型背景工作
-    /// 在 `tokio::spawn` 之前先吃掉呼叫端的堆疊（曾讓 `POST /api/topics` 的測試 stack overflow）。
+    /// 在 `tokio::spawn` 之前先吃掉呼叫端的堆疊。
     #[test]
     fn wrappers_do_not_inline_the_wrapped_future() {
         let large = async move {

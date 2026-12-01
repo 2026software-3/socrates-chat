@@ -1,5 +1,3 @@
-//! F-19.2 對話完成發點（S-07.2）：總結產生成功時，在同一個交易內入帳 10 點（假 AI、合成資料）。
-//!
 //! 刪除對話後重新完成是否再次發點尚待確認（S-04.7 待確認項目），這裡不測試、也不固定那種情況的行為。
 
 mod common;
@@ -20,7 +18,6 @@ async fn balance(app: &Router, cookie: &str) -> i64 {
     json_body(res).await["balance"].as_i64().unwrap()
 }
 
-/// 帳本中這位使用者的紀錄：(delta, reason, source_type, source_id)。
 async fn ledger(pool: &PgPool, email: &str) -> Vec<(i32, String, String, String)> {
     sqlx::query_as(
         "SELECT l.delta, l.reason, l.source_type, l.source_id
@@ -33,7 +30,6 @@ async fn ledger(pool: &PgPool, email: &str) -> Vec<(i32, String, String, String)
     .unwrap()
 }
 
-/// 開始對話、說一句話並結束，等總結產生完成。
 async fn finish_conversation(app: &Router, pool: &PgPool, a: &Actors) -> String {
     let conv = start_conversation(app, a).await;
     seed_student_message(pool, &conv, "我會拉桿，因為五個人比一個人多。").await;
@@ -60,7 +56,6 @@ async fn completing_a_conversation_awards_ten_points_once(pool: PgPool) {
     );
 
     assert_eq!(balance(&app, &a.student).await, 20);
-    // 帳本只存 ID 與數值，不含對話內容（S-07.2 2.1、S-02.2）
     assert_eq!(
         ledger(&pool, "student@example.com")
             .await
@@ -78,7 +73,6 @@ async fn completing_a_conversation_awards_ten_points_once(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_failed_summary_awards_nothing_until_a_retry_succeeds(pool: PgPool) {
-    // 第一輪（含自動重試）兩次都失敗，之後手動重試成功
     let app = test_app_with_ai(
         pool.clone(),
         FakeAi::with(vec![Fail, Fail, Reply(vec![GOOD])]),
@@ -89,7 +83,6 @@ async fn a_failed_summary_awards_nothing_until_a_retry_succeeds(pool: PgPool) {
         settled_summary(&app, &a.student, &conv).await["status"],
         "failed"
     );
-    // 未產生總結的對話不發點（S-07.2 2.2）
     assert_eq!(balance(&app, &a.student).await, 0);
 
     assert_eq!(
@@ -105,8 +98,6 @@ async fn a_failed_summary_awards_nothing_until_a_retry_succeeds(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_superseded_generation_awards_nothing(pool: PgPool) {
-    // 第一代很慢才回出好結果；在它完成前手動重試開出第二代，而第二代卡住。
-    // 第一代完成時代數已不符，不能把總結改成 ready，也不能發點。
     let config = Config {
         ai_total_timeout: Duration::from_secs(3),
         ..test_config()
@@ -125,7 +116,6 @@ async fn a_superseded_generation_awards_nothing(pool: PgPool) {
         StatusCode::ACCEPTED
     );
 
-    // 等第一代的結果回來並被丟棄：第一代的背景工作結束，只剩卡住的第二代（不賭睡眠時間）
     wait_until_background_tasks_at_most(1).await;
     let res = send(
         &app,
@@ -142,7 +132,6 @@ async fn a_superseded_generation_awards_nothing(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_failed_award_rolls_back_the_summary_and_a_retry_awards_once(pool: PgPool) {
-    // 入帳失敗時，總結不能已經變成 ready（同一個交易，S-07.2 2.2）
     sqlx::query(
         "CREATE FUNCTION reject_ledger_insert() RETURNS trigger AS $$
          BEGIN RAISE EXCEPTION 'ledger unavailable'; END $$ LANGUAGE plpgsql",
@@ -188,7 +177,6 @@ async fn a_failed_award_rolls_back_the_summary_and_a_retry_awards_once(pool: PgP
 
 #[sqlx::test]
 async fn an_active_conversation_awards_nothing(pool: PgPool) {
-    // 經由真正的送出訊息流程：AI 回覆完成但對話還沒結束
     let app = test_app_with_ai(pool.clone(), FakeAi::with(vec![Reply(vec!["為什麼？"])]));
     let a = seed_actors(&app).await;
     let conv = start_conversation(&app, &a).await;
@@ -200,7 +188,6 @@ async fn an_active_conversation_awards_nothing(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_pending_summary_awards_nothing_yet(pool: PgPool) {
-    // 對話已結束但總結還在產生：總結 ready 前不發點
     let ai = FakeAi::with(vec![Hang]);
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
@@ -220,7 +207,6 @@ async fn points_go_only_to_the_conversation_owner(pool: PgPool) {
 
     assert_eq!(balance(&app, &a.student).await, 20);
     assert_eq!(balance(&app, &other).await, 0);
-    // 教師與管理者不會因學生完成對話而入帳
     for email in ["teacher@example.com", "admin@example.com"] {
         assert!(ledger(&pool, email).await.is_empty());
     }

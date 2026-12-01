@@ -1,8 +1,3 @@
-//! F-24.1-AI (#521): score one finished conversation on its topic's six dimensions.
-//!
-//! Only AI-facing work lives here: the scoring prompt, its version, and strict validation of
-//! the model's answer (S-04.2, S-04.3, S-04.6). Persistence is `radar_store`; triggering,
-//! retrying and authorization belong to the backend integration.
 use std::{collections::BTreeMap, fmt, time::Duration};
 
 use serde::{
@@ -21,8 +16,6 @@ use crate::{
 pub const PROMPT_VERSION: &str = "radar-scoring-v1";
 pub const STANCE_VERSION: &str = "radar-stance-v1";
 
-/// One topic dimension as the scorer needs it: the stable id plus the text the rubric was
-/// written in (F-03.4 keeps the rubric in a single language).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Dimension {
     pub id: String,
@@ -38,7 +31,6 @@ pub struct Dimension {
 pub enum Rejected {
     /// Not exactly one JSON object.
     Unparseable,
-    /// The same dimension appears twice.
     Duplicate,
     /// A value is not a non-negative JSON integer (`2.5`, `2.0`, `"3"`, `null`, `-1`).
     NotAnInteger,
@@ -160,7 +152,7 @@ impl<'de> Deserialize<'de> for StrictObject {
 }
 
 /// Accept a model answer only when it is a complete, valid score set for `rubric`; otherwise
-/// refuse all of it. No partial scores, no filling in missing dimensions (S-04.6).
+/// refuse all of it. No partial scores, no filling in missing dimensions.
 ///
 /// Text around the object (a code fence, a stray sentence) is tolerated; a second object,
 /// repeated keys, non-integers, unknown or missing dimensions and out-of-range values are not.
@@ -202,7 +194,7 @@ pub fn parse_scores(raw: &str, rubric: &Rubric) -> Result<Scores, Rejected> {
 
 /// Ask the provider once and validate the answer. A refused answer is reported as
 /// `AiError::invalid_output()`, the same way an incomplete summary is, so callers apply the
-/// usual S-03.5 retry and failure handling. `ai` is expected to be the masking provider
+/// usual retry and failure handling. `ai` is expected to be the masking provider
 /// (`AppState::ai`), which strips personal data from outbound text.
 pub async fn score(
     ai: &dyn AiProvider,
@@ -348,8 +340,6 @@ mod tests {
     #[test]
     fn the_prompt_states_the_scoring_rules_of_the_spec() {
         let system = build_request("t", &[], &dimensions(), &[]).system;
-        // S-04.2: only what the student expressed; revisions after follow-ups count;
-        // 0 means not enough evidence and is never omitted.
         for rule in [
             "only what the student actually expressed",
             "changed after follow-up questions counts",

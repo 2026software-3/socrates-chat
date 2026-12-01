@@ -24,7 +24,6 @@ async fn complete(
         .unwrap()
 }
 
-/// Number of unlock rows and achievement ledger rows the user has.
 async fn counts(pool: &PgPool, user_id: Uuid) -> (i64, i64) {
     sqlx::query_as(
         "SELECT (SELECT count(*) FROM achievement_unlocks WHERE user_id=$1),
@@ -82,8 +81,7 @@ async fn simultaneous_completions_cannot_skip_a_threshold(pool: PgPool) {
 #[sqlx::test]
 async fn completion_unlocks_progress_levels_and_taipei_streak_once(pool: PgPool) {
     let user_id = user(&pool).await;
-    let start = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap(); // Taipei 00:05
-    // 50 completions over three Taipei days: 17 + 17 + 16.
+    let start = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap();
     let mut unlocked_by_completion = Vec::new();
     for i in 0..50 {
         let at = start + Duration::days(i / 17);
@@ -123,7 +121,6 @@ async fn completion_unlocks_progress_levels_and_taipei_streak_once(pool: PgPool)
 #[sqlx::test]
 async fn score_task_and_purchase_signals_are_idempotent(pool: PgPool) {
     let user_id = user(&pool).await;
-    // Incomplete or out-of-range score sets never qualify.
     for scores in [&[5; 5][..], &[1, 1, 1, 1, 1, 4], &[1, 1, 1, 1, 1, 6]] {
         assert!(
             record_dimension_score(&pool, user_id, scores)
@@ -188,7 +185,6 @@ async fn streak_unlocks(pool: &PgPool, user_id: Uuid) -> i64 {
 #[sqlx::test]
 async fn a_missed_day_resets_the_streak_until_three_adjacent_days_follow(pool: PgPool) {
     let user_id = user(&pool).await;
-    // Taipei days 1, 2, 4: the gap on day 3 means no streak of three yet.
     let day = |n: i64| Utc.with_ymd_and_hms(2026, 10, 1, 4, 0, 0).unwrap() + Duration::days(n - 1);
     for n in [1, 2, 4] {
         complete(&pool, user_id, Uuid::new_v4(), day(n)).await;
@@ -204,7 +200,6 @@ async fn a_missed_day_resets_the_streak_until_three_adjacent_days_follow(pool: P
     let sixth = complete(&pool, user_id, Uuid::new_v4(), day(6)).await;
     assert!(sixth.iter().any(|u| u.achievement_id == "three_day_streak"));
 
-    // A later break neither revokes nor unlocks it again.
     let after_gap = complete(&pool, user_id, Uuid::new_v4(), day(20)).await;
     assert!(after_gap.is_empty());
     assert_eq!(streak_unlocks(&pool, user_id).await, 1);
@@ -213,9 +208,8 @@ async fn a_missed_day_resets_the_streak_until_three_adjacent_days_follow(pool: P
 #[sqlx::test]
 async fn streak_days_are_split_at_taipei_midnight_not_utc_midnight(pool: PgPool) {
     let user_id = user(&pool).await;
-    // 15:30 and 16:30 UTC are on the same UTC date but either side of Taipei midnight.
-    let late = Utc.with_ymd_and_hms(2026, 10, 20, 15, 59, 0).unwrap(); // Taipei 23:59
-    let after_midnight = late + Duration::minutes(2); // Taipei 00:01 next day
+    let late = Utc.with_ymd_and_hms(2026, 10, 20, 15, 59, 0).unwrap();
+    let after_midnight = late + Duration::minutes(2);
     complete(&pool, user_id, Uuid::new_v4(), late).await;
     complete(&pool, user_id, Uuid::new_v4(), after_midnight).await;
     assert_eq!(
@@ -233,9 +227,8 @@ async fn streak_days_are_split_at_taipei_midnight_not_utc_midnight(pool: PgPool)
     .await;
     assert!(third.iter().any(|u| u.achievement_id == "three_day_streak"));
 
-    // Two completions inside one Taipei day count as a single day.
     let other = common::seed_user(&pool, "same-day@example.com").await;
-    let morning = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap(); // Taipei 00:05
+    let morning = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap();
     for at in [
         morning,
         morning + Duration::hours(20),

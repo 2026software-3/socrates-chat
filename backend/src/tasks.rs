@@ -1,4 +1,3 @@
-//! F-19.3：每日／每週完成對話任務。週期固定 Asia/Taipei，領取與成就在同一交易。
 use std::num::NonZeroU32;
 
 use axum::{
@@ -96,8 +95,6 @@ pub(crate) async fn list(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<TaskView>>, ApiError> {
-    // 週期起點、進度與是否已領取合成一個語句（一次資料庫往返）；週期與進度的算法與 `period_start`、`progress` 相同，
-    // `source_id` 的格式與 `source_id()` 相同（`<id>:<YYYY-MM-DD>`）
     Ok(Json(
         sqlx::query_as(
             "SELECT t.id, t.period, t.goal, t.reward, p.start AS period_start,

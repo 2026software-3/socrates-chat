@@ -1,4 +1,3 @@
-//! F-40.9 (#605): 管理者查看教師 key 的設定狀態並刪除；刪除後通知教師並寫稽核。所有資料皆為合成。
 mod common;
 
 use std::sync::Arc;
@@ -111,13 +110,11 @@ async fn only_admins_may_list_or_delete_and_nobody_may_add_or_replace(pool: PgPo
         let (s, _) = call(&w.app, "DELETE", &del, cookie, None).await;
         assert_eq!(s, expected, "delete as {cookie:?}");
     }
-    // 沒有被拒絕的請求動到資料
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM teacher_api_keys")
         .fetch_one(&w.pool)
         .await
         .unwrap();
     assert_eq!(n, 1);
-    // 管理者也不能新增或更換
     for method in ["POST", "PUT", "PATCH"] {
         let (s, _) = call(
             &w.app,
@@ -181,7 +178,6 @@ async fn deleting_removes_the_key_and_its_usage_notifies_the_teacher_and_audits_
     .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
-    // key 與用量一併刪除，教室統計扣除
     let keys: i64 = sqlx::query_scalar("SELECT count(*) FROM teacher_api_keys")
         .fetch_one(&w.pool)
         .await
@@ -192,7 +188,6 @@ async fn deleting_removes_the_key_and_its_usage_notifies_the_teacher_and_audits_
         .unwrap();
     assert_eq!(after.requests, 0);
 
-    // 教師收到站內通知（只有類型與時間）
     let (s, v) = call(
         &w.app,
         "GET",
@@ -209,7 +204,6 @@ async fn deleting_removes_the_key_and_its_usage_notifies_the_teacher_and_audits_
     let mut fields: Vec<_> = list[0].as_object().unwrap().keys().cloned().collect();
     fields.sort();
     assert_eq!(fields, ["created_at", "id", "kind"]);
-    // 別人看不到、也不能標記這則通知
     let (s, v) = call(
         &w.app,
         "GET",
@@ -239,7 +233,6 @@ async fn deleting_removes_the_key_and_its_usage_notifies_the_teacher_and_audits_
     .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 
-    // 稽核：操作者、受影響的教師帳號、動作；不含 key 與用量
     let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "SELECT actor_id, action, target_email FROM audit_logs WHERE action = 'teacher_key_deleted'",
     )
@@ -298,7 +291,6 @@ async fn deleting_a_missing_key_is_not_found_and_leaves_no_notice_or_audit(pool:
             .await
             .unwrap();
     assert_eq!((notices, audits), (0, 0));
-    // 同一把 key 刪第二次也是 404
     let ok = format!("{LIST}/{}", w.key);
     let (s, _) = call(&w.app, "DELETE", &ok, Some(&w.a.admin), None).await;
     assert_eq!(s, StatusCode::NO_CONTENT);

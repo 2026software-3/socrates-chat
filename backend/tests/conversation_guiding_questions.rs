@@ -1,5 +1,3 @@
-//! F-32.4 對話詳情附上該題目目前的引導問題（S-04.8），讓對話頁能顯示其中一題。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -37,7 +35,6 @@ async fn conversation_detail_returns_topic_guiding_questions(pool: PgPool) {
         json!(["問題一", "問題二"])
     );
 
-    // 教師之後修改引導問題，對話詳情跟著變（讀的是題目目前的值）
     let res = send(
         &app,
         json_req(

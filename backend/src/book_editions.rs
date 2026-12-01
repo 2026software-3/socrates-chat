@@ -1,4 +1,3 @@
-//! Other-edition suggestions are read-only until a teacher confirms the import.
 use crate::{
     AppState,
     accounts::{confirmation, ensure_confirmed},

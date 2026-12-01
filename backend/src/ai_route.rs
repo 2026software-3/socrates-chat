@@ -1,18 +1,9 @@
-//! 教室對話呼叫的 AI 路由（F-40.5，#599；S-03.1「教室 AI 呼叫」）。
-//!
 //! 所有「為教室內對話內容所做的 AI 呼叫」都先經 `AppState::ai_for_conversation(教室, 對話)`，由這一個函式決定用誰的 key：
 //! - 沒有教室（個人練習與全域操作）→ 系統 key（`state.ai`）。
 //! - 「過渡中」的教室（NTNU 上線前已存在、教師還沒設定）→ 系統 key，行為不變。
 //! - 其他教室 → 只用該教室建立者在該供應商的 key，以教室設定的模型呼叫；**絕不退回系統 key，也絕不用別人的 key**。
 //!   建立者帳號停用、不再是教師、沒設定模型、沒有可用 key 時，回 `Failure::ClassroomUnavailable`
 //!   （學生看到「教室的 AI 服務暫時無法使用，請聯絡教師」）；復原或重新授予教師身分後自動恢復。
-//!
-//! 同一供應商的多把 key 輪流使用；遇到失效（401／403）、額度用盡（402、`insufficient_quota`）或限流（429）
-//! 就記錄該 key 的狀態與時間，改試下一把。進入非正常狀態的 key 冷卻一段時間後再試（暫定值，待需求方確認）。
-//! 只在尚未送出任何內容時換 key（串流的第一個元素就是錯誤）；其餘錯誤照原樣回給呼叫端，沿用 S-03.5 的重試規則。
-//! 每次呼叫都記一筆用量（F-40.8）。備援模型切換在 F-40.6。
-//!
-//! 日誌與診斷事件不含 key 或對話原文。
 
 use std::{
     collections::HashSet,
@@ -42,27 +33,20 @@ use crate::{
     teacher_key_usage,
 };
 
-/// 進入各狀態後多久不再嘗試該 key。暫定值，待需求方確認。
 pub const COOLDOWN_RATE_LIMITED: Duration = Duration::from_secs(60);
 pub const COOLDOWN_QUOTA: Duration = Duration::from_secs(600);
 pub const COOLDOWN_INVALID: Duration = Duration::from_secs(600);
 /// 對話換用備援後，後續回合留在備援多久才重新試主模型（同場不來回換模型，也不每回合都先打一次剛失敗的主模型）。
-/// 與額度用盡的冷卻同長；暫定值，待需求方確認。
 pub const FALLBACK_STICKY: Duration = COOLDOWN_QUOTA;
 /// 供應商的 `Retry-After` 最多採信這麼久，避免一個異常值讓 key 長期停用。
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
-/// 解析結果：要用的 provider，以及供診斷記錄的模型名稱。
 pub(crate) struct Route {
     pub ai: Arc<dyn AiProvider>,
     pub model: String,
 }
 
-/// 教室的 AI 不可用。`reason` 只記在日誌（不含 key 或對話內容），讓維運者知道是哪一項沒設好：
-/// `classroom_not_found`、`owner_disabled`、`owner_not_teacher`、`key_encryption_not_configured`、
-/// `model_not_configured`、`no_key_for_provider`、`keys_cooling_down`、`all_keys_failed`、`lookup_failed`。
 fn unavailable(scope: impl Into<Option<Uuid>>, reason: &'static str) -> AiError {
-    // 沒有教室編號的是系統用途的路由
     let classroom = scope.into();
     tracing::warn!(?classroom, reason, "classroom AI unavailable");
     AiError::classified(Failure::ClassroomUnavailable)
@@ -147,14 +131,12 @@ impl AppState {
             0
         };
         let mut targets = Vec::new();
-        // 有 key 但都在冷卻中，和根本沒有該供應商的 key，在日誌裡分開記
         let mut any_key = false;
         for (position, m) in models.into_iter().enumerate() {
             let position = position as i16;
             if position < start_position {
                 continue;
             }
-            // 設定裡的供應商一定在名單內；不在就略過這個目標
             let Some(provider) = ai_providers::find(&m.provider) else {
                 continue;
             };
@@ -166,7 +148,6 @@ impl AppState {
             if usable.is_empty() {
                 continue;
             }
-            // 輪流：每次呼叫從下一把開始
             let start = self.key_rotation.fetch_add(1, Ordering::Relaxed) % usable.len();
             usable.rotate_left(start);
             targets.push(Target {
@@ -206,9 +187,6 @@ impl AppState {
         })
     }
 
-    /// 系統用途的 AI：沒有教室的呼叫、過渡中的教室、翻譯、主張分組、維度與公告翻譯等。
-    /// 管理者在介面設定了供應商、模型與系統 key 就用它們（多把輪流、失效或限流自動換下一把）；
-    /// 沒有設定、沒有可用的 key 或全部失敗時，退回 `self.ai`；它的主機 key 池已淘汰、永遠是空的，所以會失敗（AI 無法使用），不會連到任何服務。
     pub(crate) async fn system_route(&self) -> Route {
         match self.configured_system_route().await {
             Some(route) => route,
@@ -227,8 +205,6 @@ impl AppState {
         let primary = system_key_store::get_setting(&self.pool).await.ok()??;
         let mut models = vec![primary];
         models.extend(system_key_store::get_fallbacks(&self.pool).await.ok()?);
-        // 主模型與每個備援（可跨供應商）各用自己供應商的系統 key；沒有可用 key 的略過，
-        // 其餘照順序嘗試（與教室的備援相同，只在限流、額度用盡或 key 失效時換）。
         let mut targets = Vec::new();
         for (position, m) in models.into_iter().enumerate() {
             let Some(provider) = ai_providers::find(&m.provider) else {
@@ -274,7 +250,6 @@ impl AppState {
     }
 }
 
-/// 系統用途：管理者設定的 key 都不能用時，退回 `self.ai`（沒有 key，會直接失敗）。
 struct WithFallback {
     primary: Arc<dyn AiProvider>,
     fallback: Arc<dyn AiProvider>,
@@ -303,11 +278,9 @@ impl AiProvider for WithFallback {
     }
 }
 
-/// 正常的 key，或冷卻已過的非正常 key（再給一次機會）。
 fn is_eligible(key: &UsableKey) -> bool {
     let cooldown = match key.status {
         KeyStatus::Ok => return true,
-        // 供應商要求等更久就照它的（最多一小時），否則固定冷卻
         KeyStatus::RateLimited => key
             .retry_after
             .map_or(COOLDOWN_RATE_LIMITED, |d| d.min(MAX_RETRY_AFTER))
@@ -324,7 +297,6 @@ fn is_eligible(key: &UsableKey) -> bool {
     }
 }
 
-/// 會讓我們改試下一把 key 的失敗，以及該記成什麼狀態。
 fn failover_status(error: &AiError) -> Option<KeyStatus> {
     match error.class {
         Failure::InvalidKey => Some(KeyStatus::Invalid),
@@ -334,7 +306,6 @@ fn failover_status(error: &AiError) -> Option<KeyStatus> {
     }
 }
 
-/// 一個候選模型（主模型或第 n 個備援）與教師在該供應商可用的 key（依輪流順序）。
 struct Target {
     /// 0 是主模型，1–3 是備援
     position: i16,
@@ -383,7 +354,6 @@ impl Routed {
         }
     }
 
-    /// 這個目標或 key 在這次解析中是否還不值得試。
     fn skip(&self, target: &Target, key: Option<&UsableKey>) -> bool {
         target.position < self.settled.load(Ordering::Relaxed)
             || key.is_some_and(|k| self.failed.lock().is_ok_and(|f| f.contains(&k.id)))
@@ -434,7 +404,6 @@ impl Routed {
         self.mark(key, status, error.retry_after()).await;
     }
 
-    /// 這把 key 成功了：之前非正常的狀態恢復。
     async fn recovered(&self, key: &UsableKey) {
         if key.status != KeyStatus::Ok {
             self.mark(key, KeyStatus::Ok, None).await;
@@ -561,7 +530,6 @@ impl AiProvider for Routed {
                         self.recovered(key).await;
                         self.settled_on(target).await;
                         let rest = stream::once(async move { Ok(first) }).chain(stream);
-                        // guard 跟著串流：串流結束或被丟棄時記用量
                         return Ok(rest
                             .chain(
                                 stream::once(async move {
