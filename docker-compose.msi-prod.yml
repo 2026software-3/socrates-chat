@@ -32,6 +32,18 @@ services:
       CASCADE_REALTIME_URL: ws://cascade:8110/v1/realtime
       # 語音訊息的 STT：沿用 NPU 上的 Whisper（OpenAI 相容的 /v1/audio/transcriptions）
       OPENAI_STT_BASE_URL: http://cascade-whisper:8101/v1
+      # cascade 回呼的內部端點（/internal/cascade/*）改由獨立的 3001 提供，公開的 3000 回 404（S-19 7.4）。
+      # 下面的 cascade 必須同時改指 3001，只改一邊語音會整個壞掉（docs/ntnu-ops.md §8.5）
+      INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
+    # 3001 只綁 tailnet 位址（遠端語音節點從 tailnet 回呼），不綁 0.0.0.0：宿舍網路與公網都連不到。
+    # 3002 是 staging 的內部埠，不要重複
+    ports:
+      - "${PROXY_TAILNET_IP:-100.71.164.60}:3001:3001"
+
+  cascade:
+    environment:
+      # 同一個 compose 網路內直接連 app 的內部埠
+      CASCADE_LLM_BASE_URL: http://app:3001/internal/cascade/v1
 
   proxy:
     restart: unless-stopped

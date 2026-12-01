@@ -314,14 +314,32 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 - 下線用 `status: "draining"`（不接新場次、進行中的繼續到結束）；節點遭入侵或必須立刻切斷用 `"disabled"` 或刪除（密鑰立即失效，進行中的場次約 2.5 秒內結束）。
 - 學生的音訊走 `ws://` 是明文：遠端節點的 `realtime_url` 必須在私網（tailnet 之類的加密網路）內，否則用 `wss://`。後端只強制節點網址的主機在內網（私有 IP、內部主機名稱，見 S-19 7.1），不強制加密，由部署方負責。
 
-### 讓內部端點只在私網（`INTERNAL_LISTEN_ADDR`）
+### 內部端點只在 tailnet（`INTERNAL_LISTEN_ADDR`）
 
-現況下 `/internal/cascade/*` 與公開路由同埠，funnel 直接指向該埠，因此可從網際網路打到，只靠 Bearer。遠端節點要回呼它，所以要把它搬到獨立的埠。**下面兩件事必須在同一次部署一起做**，只做第一件會讓語音整個壞掉：
+`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 回 404，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
 
-1. 後端環境設 `INTERNAL_LISTEN_ADDR=0.0.0.0:3001`。公開埠的 `/internal/cascade/*` 之後回 404。
-2. 本機 cascade 的回呼改指向內部埠：`CASCADE_LLM_BASE_URL=http://app:3001/internal/cascade/v1`，並重建 `cascade` 容器。`docker-compose.ntnu.yml` 不進版控，**不要**把 3001 發佈到主機的公開介面；只在 compose 網路內讓 cascade 連，遠端節點要連時用 `tailscale serve`（不是 funnel）把它開在 tailnet。
+| 環境 | 後端內部埠（容器內） | msi_cubi 對 tailnet 開的位址 | msi_cubi 自己的 cascade 回呼 |
+| --- | --- | --- | --- |
+| 正式 | `0.0.0.0:3001` | `100.71.164.60:3001` | `http://app:3001/internal/cascade/v1`（compose 網路內） |
+| staging | `0.0.0.0:3001` | `100.71.164.60:3002` | 沒有自己的 cascade |
 
-啟用後確認：公開網址 `curl -i https://<公開網址>/internal/cascade/v1/models` 回 404；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。這條路徑尚未在 NTNU 實測。
+- `INTERNAL_LISTEN_ADDR` 與 msi_cubi cascade 的 `CASCADE_LLM_BASE_URL` 寫在同一個疊加檔，一起改、一起部署；只改一邊，正式的語音會整個壞掉。
+- 內部埠不綁 `0.0.0.0`，宿舍網路與公網都連不到；tailnet 內仍要節點密鑰（Bearer）。
+- 改 cascade 的環境變數會讓自動部署直接重建 cascade（不像換映像會先等場次結束），核准這種部署前先確認沒有語音場次：`docker logs --since 10m socrates-ntnu-cascade-1`。
+- 確認：`curl -i https://se3socrateschat.ntnu.cc/internal/cascade/v1/models` 回 404；從 tailnet 內 `curl -i http://100.71.164.60:3001/internal/cascade/v1/models` 回 401（沒帶密鑰）；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。
+
+### 遠端節點：同一台機器同時服務正式與 staging
+
+一個 cascade 容器只有一個回呼位址和一把密鑰，所以一台機器要同時接兩個後端，就一個後端一個 cascade 容器，共用同一組 tts、whisper、adapter（`docker-compose.cascade-2.yml` 的 `cascade-b`；共用 TTS 代表一邊負載高會拖慢另一邊，2026-11-26 決定接受）。
+
+| 容器 | 接的後端 | 回呼（`CASCADE_LLM_BASE_URL`） | 節點網址（`realtime_url`） |
+| --- | --- | --- | --- |
+| `cascade` | staging | `http://100.71.164.60:3002/internal/cascade/v1` | `ws://<節點 tailnet IP>:8110/v1/realtime` |
+| `cascade-b` | 正式 | `http://100.71.164.60:3001/internal/cascade/v1` | `ws://<節點 tailnet IP>:8111/v1/realtime` |
+
+- 兩邊各自用管理 API 登錄節點，各拿一把密鑰。新增的節點一律是 `active`，所以新增後先 `PATCH` 成 `draining`，等節點的 cascade 用新密鑰起來、`/health` 正常後再改回 `active`，免得學生被分到還沒啟動的節點（雖然連不上時會自動改用下一個節點）。
+- `max_sessions` 兩邊都設 1：後端不知道另一個環境的場次，同一台機器最多同時 2 場。
+- 節點的 realtime 埠沒有驗證，只能讓 msi_cubi 經 tailnet 連到；不要開到公網。
 
 ## 9. 客訴通知信（SMTP）
 
