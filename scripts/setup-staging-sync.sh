@@ -330,7 +330,7 @@ if gh api "repos/$REPO/contents/.github/workflows/staging-sync.yml?ref=main" >/d
   RUN_ID=$(gh run list --workflow staging-sync.yml --limit 1 --json databaseId --jq '.[0].databaseId')
   say "https://github.com/$REPO/actions/runs/$RUN_ID"
   if gh run watch "$RUN_ID" --exit-status >/dev/null 2>&1; then
-    say "✓ dry run 成功。今晚 02:00（台北）起每晚自動跑；要立刻真跑一次：gh workflow run staging-sync.yml -f dry_run=false"
+    say "✓ dry run 成功。今晚 01:23（台北）起每晚自動跑；要立刻真跑一次：gh workflow run staging-sync.yml -f dry_run=false"
   else
     warn "dry run 失敗，看上面的連結。常見原因：App 沒裝到這個 repo、Workflows 權限沒給、Client ID 貼錯。"
     SKIPPED+=("dry run 失敗：$RUN_ID")
