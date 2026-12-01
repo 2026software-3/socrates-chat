@@ -1,5 +1,5 @@
 //! 所有「為教室內對話內容所做的 AI 呼叫」都先經 `AppState::ai_for_conversation(教室, 對話)`，由這一個函式決定用誰的 key：
-//! - 沒有教室（個人練習與全域操作）→ 系統 key（`state.ai`）。
+//! - 沒有教室（個人練習與全域操作）→ 系統 AI 設定（`system_route`）。
 //! - 「過渡中」的教室（NTNU 上線前已存在、教師還沒設定）→ 系統 key，行為不變。
 //! - 其他教室 → 只用該教室建立者在該供應商的 key，以教室設定的模型呼叫；**絕不退回系統 key，也絕不用別人的 key**。
 //!   建立者帳號停用、不再是教師、沒設定模型、沒有可用 key 時，回 `Failure::ClassroomUnavailable`
@@ -24,6 +24,7 @@ use crate::{
     AppState,
     ai::{
         AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+        SystemAiUnavailable,
     },
     ai_providers::{self, Provider},
     classroom_ai_store,
@@ -175,7 +176,7 @@ impl AppState {
             .clone();
         let routed = Routed {
             pool: self.pool.clone(),
-            classroom: Some(classroom),
+            owner: Owner::Classroom(classroom),
             conversation,
             endpoint: self.route_endpoint.clone(),
             targets,
@@ -234,7 +235,7 @@ impl AppState {
         let model = targets.first()?.model.clone();
         let routed = Routed {
             pool: self.pool.clone(),
-            classroom: None,
+            owner: Owner::System(SystemAiUnavailable::new(&self.config.openai_model)),
             conversation: None,
             endpoint: self.route_endpoint.clone(),
             targets,
@@ -243,40 +244,9 @@ impl AppState {
             settled: AtomicI16::new(0),
         };
         Some(Route {
-            ai: Arc::new(WithFallback {
-                primary: Arc::new(MaskingAi::new(Arc::new(routed))),
-                fallback: self.ai.clone(),
-            }),
+            ai: Arc::new(MaskingAi::new(Arc::new(routed))),
             model,
         })
-    }
-}
-
-struct WithFallback {
-    primary: Arc<dyn AiProvider>,
-    fallback: Arc<dyn AiProvider>,
-}
-
-#[async_trait]
-impl AiProvider for WithFallback {
-    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
-        match self.primary.stream_chat(req.clone()).await {
-            Err(e) if e.class == Failure::ClassroomUnavailable => {
-                tracing::warn!("system AI keys unavailable; using the host key list");
-                self.fallback.stream_chat(req).await
-            }
-            other => other,
-        }
-    }
-
-    async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
-        match self.primary.complete_json(req.clone()).await {
-            Err(e) if e.class == Failure::ClassroomUnavailable => {
-                tracing::warn!("system AI keys unavailable; using the host key list");
-                self.fallback.complete_json(req).await
-            }
-            other => other,
-        }
     }
 }
 
@@ -316,10 +286,14 @@ struct Target {
     keys: Vec<UsableKey>,
 }
 
+enum Owner {
+    Classroom(Uuid),
+    System(SystemAiUnavailable),
+}
+
 struct Routed {
     pool: PgPool,
-    /// 對話所屬的教室；`None` 是系統用途（用系統 key，用量記在系統用量）
-    classroom: Option<Uuid>,
+    owner: Owner,
     conversation: Option<Uuid>,
     /// 測試用：把所有供應商端點換成假服務
     endpoint: Option<String>,
@@ -332,6 +306,20 @@ struct Routed {
 }
 
 impl Routed {
+    fn classroom(&self) -> Option<Uuid> {
+        match self.owner {
+            Owner::Classroom(classroom) => Some(classroom),
+            Owner::System(_) => None,
+        }
+    }
+
+    fn all_keys_failed(&self) -> AiError {
+        match &self.owner {
+            Owner::Classroom(classroom) => unavailable(*classroom, "all_keys_failed"),
+            Owner::System(unavailable) => unavailable.error(),
+        }
+    }
+
     fn provider_for(&self, target: &Target, key: &UsableKey) -> Arc<GenaiProvider> {
         Arc::new(
             self.client.provider(AiTarget::new(
@@ -349,7 +337,7 @@ impl Routed {
         UsageGuard {
             pool: self.pool.clone(),
             key_id: key.id,
-            classroom: self.classroom,
+            classroom: self.classroom(),
             provider: target.provider.id,
             model: target.model.clone(),
             gp: gp.clone(),
@@ -370,7 +358,7 @@ impl Routed {
         {
             failed.insert(key.id);
         }
-        let recorded = if self.classroom.is_some() {
+        let recorded = if self.classroom().is_some() {
             keys::set_status_after(&self.pool, key, status, retry_after).await
         } else {
             system_key_store::set_status_after(&self.pool, key, status, retry_after).await
@@ -389,7 +377,7 @@ impl Routed {
         status: KeyStatus,
     ) {
         tracing::warn!(
-            classroom = ?self.classroom,
+            classroom = ?self.classroom(),
             key_id = %key.id,
             provider = target.provider.id,
             model = %target.model,
@@ -550,7 +538,7 @@ impl AiProvider for Routed {
                 }
             }
         }
-        Err(unavailable(self.classroom, "all_keys_failed"))
+        Err(self.all_keys_failed())
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
@@ -577,6 +565,6 @@ impl AiProvider for Routed {
                 }
             }
         }
-        Err(unavailable(self.classroom, "all_keys_failed"))
+        Err(self.all_keys_failed())
     }
 }

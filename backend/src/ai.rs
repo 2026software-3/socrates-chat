@@ -985,6 +985,34 @@ fn build_system_prompt_es(c: &PromptContext) -> String {
     )
 }
 
+pub struct SystemAiUnavailable {
+    model: String,
+}
+
+impl SystemAiUnavailable {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_owned(),
+        }
+    }
+
+    pub(crate) fn error(&self) -> AiError {
+        tracing::error!("system AI has no configured model or usable key");
+        AiError::classified(crate::diagnostics::Failure::InvalidKey).with_model(&self.model)
+    }
+}
+
+#[async_trait]
+impl AiProvider for SystemAiUnavailable {
+    async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
+        Err(self.error())
+    }
+
+    async fn complete_json(&self, _: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        Err(self.error())
+    }
+}
+
 #[derive(Clone)]
 pub struct OpenAiProvider {
     http: reqwest::Client,

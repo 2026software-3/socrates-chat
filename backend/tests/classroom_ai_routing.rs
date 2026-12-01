@@ -956,7 +956,7 @@ async fn system_purposes_use_the_admin_configured_key_and_model_and_record_syste
 }
 
 #[sqlx::test]
-async fn system_purposes_keep_using_the_host_key_until_a_model_is_set(pool: PgPool) {
+async fn system_purposes_use_the_app_state_ai_until_a_model_is_set(pool: PgPool) {
     let w = world(pool.clone()).await;
     w.system_setup(false).await;
     let events = w.say().await;
@@ -966,23 +966,18 @@ async fn system_purposes_keep_using_the_host_key_until_a_model_is_set(pool: PgPo
 }
 
 #[sqlx::test]
-async fn a_failing_system_key_is_recorded_and_the_host_key_takes_over(pool: PgPool) {
+async fn a_failing_system_key_is_recorded_and_system_ai_becomes_unavailable(pool: PgPool) {
     let w = world(pool.clone()).await;
     let key = w.system_setup(true).await;
     w.fake.set(SYSTEM_KEY, Behavior::Status(401, "{}"));
     let events = w.say().await;
-    assert_eq!(error_code(&events), None, "{events:?}");
-    assert_eq!(w.system_status(key).await, "invalid");
     assert_eq!(
-        w.system.request_count(),
-        1,
-        "管理者設定的 key 都不能用時退回主機的 key"
+        error_code(&events).as_deref(),
+        Some("ai_unavailable"),
+        "{events:?}"
     );
-    let before = w.fake.keys_seen().len();
-    let events = w.say().await;
-    assert_eq!(error_code(&events), None, "{events:?}");
-    assert_eq!(w.fake.keys_seen().len(), before);
-    assert_eq!(w.system.request_count(), 2);
+    assert_eq!(w.system_status(key).await, "invalid");
+    assert_eq!(w.system.request_count(), 0, "不該用主機的 key");
 }
 
 #[sqlx::test]
