@@ -31,7 +31,7 @@ export function findOperation(method: string, path: string) {
   return specPath && operation ? { specPath, operation } : undefined
 }
 
-const MAINTENANCE_EXEMPT = /^\/api\/(announcements|openapi\.json|auth\/(login|logout|google\/.+)|docs.*)$/
+const MAINTENANCE_EXEMPT = /^\/api\/(announcements|openapi\.json|auth\/(login|logout|google\/(login|callback))|docs.*)$/
 
 const validators = new Map<string, ValidateFunction>()
 function validatorFor(ref: string) {
