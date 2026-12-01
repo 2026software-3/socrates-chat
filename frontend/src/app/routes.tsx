@@ -68,7 +68,7 @@ function RequireAccess({ access, children }: { access: Access; children: ReactNo
   const t = useT()
   const { pathname } = useLocation()
   if (auth.status !== 'authed') return null
-  if (isOpsAdmin(auth.me.roles) && !pathname.startsWith('/admin') && access !== 'any') return <Navigate to="/admin" replace />
+  if (isOpsAdmin(auth.me.roles) && !pathname.startsWith('/admin') && access !== 'anyRole') return <Navigate to="/admin" replace />
   if (access === 'member' && !participates(auth.me.roles)) return <Navigate to="/teacher/classrooms" replace />
   if (!canAccess(access, auth.me.roles)) {
     return (
