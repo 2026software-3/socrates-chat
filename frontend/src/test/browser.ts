@@ -3,6 +3,7 @@ import { setupWorker } from 'msw/browser'
 import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
 import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import { dialogueHandlers } from '@/test/dialogue-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 /**
@@ -24,11 +25,12 @@ function currentRole(): E2eRole | null {
 }
 
 function me(role: E2eRole): Me {
+  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],
     display_name: NAMES[role],
-    language: 'zh-TW',
+    language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
     must_change_password: false,
     can_change_password: true,
@@ -309,7 +311,7 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+export const worker = setupWorker(...dialogueHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
 /** 啟動 worker；沒有假資料的 /api 請求在 console 報錯，tests/e2e/fixtures.ts 會讓測試失敗。 */
 export function startWorker() {

@@ -3,6 +3,7 @@ import { Mic, RotateCcw, Send, Square, Volume2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Button as VeduteButton } from '@/components/vedute/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
@@ -112,6 +113,7 @@ export function VoiceControls({
   realtime,
   input,
   sendButton,
+  textComposer,
 }: {
   language: string
   onSource: (source: RecognitionSource) => void
@@ -122,6 +124,7 @@ export function VoiceControls({
   input: ReactNode
   /** 送出按鈕（放在膠囊最右側） */
   sendButton: ReactNode
+  textComposer?: { input: ReactNode; sendButton: ReactNode }
 }) {
   const t = useT()
   const aui = useAui()
@@ -150,6 +153,7 @@ export function VoiceControls({
   const converse = v.mode === 'converse' || live
   const listening = v.phase === 'listening' || v.phase === 'countdown' || v.phase === 'review'
   const dictating = v.mode === 'dictate' && v.phase === 'listening'
+  const textMode = textComposer && !converse && v.mode !== 'dictate'
 
   const status = live
     ? t(REALTIME_STATUS[rt.phase])
@@ -186,7 +190,20 @@ export function VoiceControls({
       }}
     >
       {/* 膠囊輸入列：輸入框在左，語音（即時對話、語音輸入）與送出在右 */}
-      <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
+      {textMode ? (
+        <div className="flex items-end gap-1.5 md:gap-3">
+          {textComposer.input}
+          <VeduteButton variant="icon" aria-label={t('voice.converse.start')} onClick={toggleConversation}
+            disabled={disabled || (rt.available && replyPending)}>
+            <Volume2 aria-hidden />
+          </VeduteButton>
+          <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.dictate.start')}
+            disabled={disabled} onClick={v.toggleDictate}>
+            <Mic aria-hidden />
+          </VeduteButton>
+          {textComposer.sendButton}
+        </div>
+      ) : <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
         <fieldset disabled={live} className="contents">
           {input}
         </fieldset>
@@ -218,7 +235,7 @@ export function VoiceControls({
         <fieldset disabled={live} className="contents">
           {sendButton}
         </fieldset>
-      </div>
+      </div>}
       {live ? <p className="text-muted-foreground px-2 text-xs">{t('voice.realtime.privacy')}</p> : null}
       {converse ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2">

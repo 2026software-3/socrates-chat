@@ -1,0 +1,89 @@
+@reference '../../index.css';
+
+.dialogue-workspace {
+  display: grid;
+  grid-template: 'topic end' auto 'progress end' auto 'thread thread' minmax(0, 1fr) / minmax(0, 1fr) auto;
+  column-gap: --spacing(2);
+  padding: --spacing(3);
+}
+
+.dialogue-topic {
+  display: contents;
+}
+
+.dialogue-topic-main { grid-area: topic; }
+.dialogue-end { grid-area: end; align-self: start; }
+.dialogue-progress { grid-area: progress; }
+.dialogue-thread { grid-area: thread; }
+
+.dialogue-scroll { scrollbar-width: none; }
+.dialogue-scroll::-webkit-scrollbar { display: none; }
+
+.vedute-button.dialogue-report[data-vedute-variant='link'] {
+  @apply type-note text-ink-soft decoration-ink-faint;
+}
+
+.vedute-button.dialogue-report[data-vedute-variant='link']:hover {
+  @apply text-ink decoration-ink;
+}
+
+@media (width < 64rem) {
+  .dialogue-progress { margin-block-start: --spacing(1); }
+
+}
+
+@media (width >= 48rem) {
+  .dialogue-workspace { padding-inline: --spacing(5.5); }
+}
+
+@media (width >= 64rem) {
+  .dialogue-workspace {
+    grid-template: 'topic progress' auto 'topic thread' minmax(0, 1fr) / min(23%, --spacing(76)) minmax(0, 1fr);
+    column-gap: --spacing(8);
+    row-gap: --spacing(3.5);
+    padding: --spacing(7) --spacing(9) --spacing(6);
+  }
+
+  .dialogue-topic { grid-area: topic; display: flex; min-height: 0; flex-direction: column; gap: --spacing(2); }
+  .dialogue-topic > :not(aside) { flex-shrink: 0; }
+  .dialogue-topic .dialogue-end:empty { display: none; }
+  .dialogue-map-summary { flex: 0 1 --spacing(80); min-height: min-content; }
+  /* 176 × 330 is the Figma frame. The portrait yields space to the card's content. */
+  .dialogue-portrait { flex: 0 1 --spacing(82.5); }
+  .dialogue-progress { min-height: --spacing(7); }
+}
+
+@media (width >= 64rem) and (height <= 48rem) {
+  .dialogue-topic { gap: --spacing(1); }
+  .dialogue-topic > p { margin-block-end: 0; }
+  .dialogue-topic > aside { gap: --spacing(2); }
+  .dialogue-map-summary { gap: --spacing(1); padding: --spacing(2); }
+}
+
+.dialogue-thinking {
+  color: var(--color-ink-soft);
+  background: linear-gradient(90deg, var(--color-ink-faint) 35%, var(--color-ink) 50%, var(--color-ink-faint) 65%) 0 0 / 300% 100%;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: dialogue-sweep 1.6s linear infinite;
+}
+
+.dialogue-caret {
+  display: inline-block;
+  width: --spacing(0.5);
+  height: 1lh;
+  margin-inline-start: --spacing(0.5);
+  vertical-align: text-bottom;
+  background-color: var(--color-ink);
+  animation: dialogue-caret 1s steps(1) infinite;
+}
+
+.dialogue-ink-in { animation: dialogue-ink-in 120ms ease-out both; }
+@keyframes dialogue-sweep { from { background-position-x: 100%; } to { background-position-x: 0; } }
+@keyframes dialogue-caret { 50% { opacity: 0; } }
+@keyframes dialogue-ink-in { from { color: var(--color-ink-faint); } to { color: var(--color-ink); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .dialogue-thinking { animation: none; background: none; -webkit-text-fill-color: currentColor; }
+  .dialogue-caret, .dialogue-ink-in { animation: none; }
+}
