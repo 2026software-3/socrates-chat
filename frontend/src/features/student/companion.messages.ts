@@ -1,0 +1,43 @@
+import { defineMessages } from '@/i18n/define'
+
+export const companionMessages = defineMessages({
+  'zh-TW': {
+    'companion.looks': '我的造型', 'companion.dress': '換裝', 'companion.store': '商店',
+    'companion.description': '預覽蘇格拉底與換裝介面。',
+    'companion.look': '造型 {number}', 'companion.base': '蘇格拉底預設造型',
+    'companion.edit': '編輯', 'companion.share': '分享我的蘇格拉底',
+    'companion.exit': '退出', 'companion.clear': '清除', 'companion.save': '儲存',
+    'companion.equip': '配戴', 'companion.remove': '卸下',
+    'companion.categories': '部件類別', 'companion.clothes': '衣服', 'companion.hats': '帽子',
+    'companion.shoes': '鞋子', 'companion.accessories': '配飾',
+    'companion.previewNotice': '目前各造型皆顯示預設角色，分享尚未開放。',
+    'companion.dressNotice': '目前僅提供預覽，配戴和儲存尚未開放。',
+    'companion.partsUnavailable': '此類別目前沒有可供預覽的部件。',
+  },
+  en: {
+    'companion.looks': 'My outfits', 'companion.dress': 'Dress up', 'companion.store': 'Store',
+    'companion.description': 'Preview Socrates and the dressing room.',
+    'companion.look': 'Outfit {number}', 'companion.base': 'Default Socrates outfit',
+    'companion.edit': 'Edit', 'companion.share': 'Share my Socrates',
+    'companion.exit': 'Exit', 'companion.clear': 'Clear', 'companion.save': 'Save',
+    'companion.equip': 'Equip', 'companion.remove': 'Remove',
+    'companion.categories': 'Part categories', 'companion.clothes': 'Clothes', 'companion.hats': 'Hats',
+    'companion.shoes': 'Shoes', 'companion.accessories': 'Accessories',
+    'companion.previewNotice': 'Each outfit currently shows the default character. Sharing is unavailable.',
+    'companion.dressNotice': 'Preview only. Equipping and saving are currently unavailable.',
+    'companion.partsUnavailable': 'There are currently no parts to preview in this category.',
+  },
+  es: {
+    'companion.looks': 'Mis atuendos', 'companion.dress': 'Cambiar atuendo', 'companion.store': 'Tienda',
+    'companion.description': 'Consulta la vista previa de Sócrates y del vestidor.',
+    'companion.look': 'Atuendo {number}', 'companion.base': 'Atuendo predeterminado de Sócrates',
+    'companion.edit': 'Editar', 'companion.share': 'Compartir mi Sócrates',
+    'companion.exit': 'Salir', 'companion.clear': 'Quitar todo', 'companion.save': 'Guardar',
+    'companion.equip': 'Poner', 'companion.remove': 'Quitar',
+    'companion.categories': 'Categorías de piezas', 'companion.clothes': 'Ropa', 'companion.hats': 'Sombreros',
+    'companion.shoes': 'Calzado', 'companion.accessories': 'Accesorios',
+    'companion.previewNotice': 'Cada atuendo muestra el personaje predeterminado. La opción de compartir no está disponible.',
+    'companion.dressNotice': 'Solo vista previa. Las opciones de poner piezas y guardar no están disponibles.',
+    'companion.partsUnavailable': 'En esta categoría no hay piezas disponibles para la vista previa.',
+  },
+})

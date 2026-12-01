@@ -1,0 +1,44 @@
+@reference "../../index.css";
+
+.vedute-task-card {
+  @apply grid min-h-34 min-w-0 gap-2 border border-ink-faint bg-paper p-3 md:min-h-42 lg:min-h-60 lg:items-center lg:pt-6 lg:text-center;
+  grid-template-rows: auto 1fr auto;
+}
+
+.vedute-task-card[data-state="claimed"],
+.vedute-task-card[data-state="ready"] {
+  @apply border-aerugo bg-aerugo-wash;
+}
+
+.vedute-task-card[data-skeleton] {
+  @apply border-transparent bg-transparent;
+}
+
+.vedute-task-card-action.vedute-button,
+.vedute-task-card-claimed {
+  @apply w-full self-end md:w-auto md:justify-self-end lg:justify-self-center;
+}
+
+.vedute-task-card-action.vedute-button {
+  @apply type-note whitespace-normal px-2 md:px-4;
+}
+
+.vedute-task-card-action.vedute-button[data-vedute-variant="primary"]:enabled:not(:hover, :active) {
+  @apply bg-ochra text-surface;
+}
+
+.vedute-task-progress {
+  @apply h-2 w-full max-w-106 appearance-none overflow-hidden rounded-full bg-ink-faint;
+}
+
+.vedute-task-progress::-webkit-progress-bar {
+  @apply rounded-full bg-transparent;
+}
+
+.vedute-task-progress::-webkit-progress-value {
+  @apply rounded-full bg-aerugo;
+}
+
+.vedute-task-progress::-moz-progress-bar {
+  @apply rounded-full bg-aerugo;
+}

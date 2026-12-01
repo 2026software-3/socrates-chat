@@ -23,6 +23,7 @@ import {
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
 import { WorkspaceContext } from '@/components/page'
+import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
 import { AnnouncementBar } from '@/features/announcements/announcement-banner'
 import { NotificationBanner } from '@/features/notifications/notification-banner'
@@ -33,12 +34,6 @@ import type { Lang } from '@/i18n/define'
 import { api } from '@/lib/api'
 import type { Me } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
-
-function useStudentPoints(enabled: boolean): number | null {
-  const { data, error } = useFetch<{ balance: number }>(enabled ? '/api/points' : null)
-  if (!enabled || error || !data) return null
-  return data.balance
-}
 
 /**
  * Vedute 工作情境與專注情境殼層（F-41.4，取代舊 AppShell）。
@@ -91,7 +86,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
 
-  const points = useStudentPoints(role === 'student' && focusConfig === null)
+  const balance = useFetch<{ balance: number }>(
+    role === 'student' && focusConfig === null ? '/api/points' : null,
+  )
 
   const handleOpenDrawer = useCallback(() => {
     setDrawerAt(locationKey)
@@ -203,7 +200,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             me={me}
             role={role}
             area={currentArea}
-            points={points}
+            points={balance.error ? null : balance.data?.balance}
             drawerOpen={drawerOpen}
             sheetOpen={sheetOpen}
             onOpenDrawer={handleOpenDrawer}
@@ -260,7 +257,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                 </div>
 
                 <div className="w-full flex-1 px-4 py-6 md:px-7 md:py-8 lg:px-10">
-                  {children}
+                  <StudentPointsContext.Provider value={role === 'student' ? balance : null}>
+                    {children}
+                  </StudentPointsContext.Provider>
                 </div>
               </main>
 

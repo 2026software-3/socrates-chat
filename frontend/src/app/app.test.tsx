@@ -132,7 +132,7 @@ describe('app shell', () => {
     expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('href', '/#practice')
     expect(within(nav).getByRole('link', { name: /我的對話/ })).toHaveAttribute('href', '/conversations')
     expect(within(nav).getByRole('link', { name: /點數與任務/ })).toHaveAttribute('href', '/tasks')
-    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/parts')
+    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/companion')
     expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
     expect(within(nav).queryByRole('link', { name: /學生帳號/ })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: /教師管理/ })).not.toBeInTheDocument()

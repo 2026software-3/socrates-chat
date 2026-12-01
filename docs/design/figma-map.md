@@ -156,8 +156,8 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
 | S06 成就圖鑑 | 尚無路由 | — | — | #682（待確認） | 已重畫 |
 | S07 點數紀錄 | 尚無路由 | — | — | #682 | 已重畫 |
-| S08 我的蘇格拉底 | 尚無路由 | — | — | #682 | 已重畫 |
-| S09 換裝 | 尚無路由 | — | — | #682（待確認） | 已重畫 |
+| S08 我的蘇格拉底 | `/companion` | — | — | #682 | 已重畫 |
+| S09 換裝 | `/companion/dress` | — | — | #682（待確認） | 已重畫 |
 | S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | —（待確認） | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)

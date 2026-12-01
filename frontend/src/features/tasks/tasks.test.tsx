@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -12,6 +12,61 @@ const tasks = [
 
 describe('tasks', () => {
   beforeEach(() => { mockMe(makeMe({ student: true })) })
+
+  it('groups tasks by period and counts tasks that reached their goal before claiming', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json(tasks)))
+    renderApp(null, { route: '/tasks' })
+
+    const daily = await screen.findByRole('region', { name: '每日任務' })
+    const weekly = screen.getByRole('region', { name: '每週任務' })
+    expect(within(daily).getByRole('progressbar', { name: '每日任務完成進度' })).toHaveAttribute('value', '1')
+    expect(within(weekly).getByRole('progressbar', { name: '每週任務完成進度' })).toHaveAttribute('value', '0')
+    expect(within(weekly).getByRole('button', { name: '領取獎勵' })).toBeDisabled()
+  })
+
+  it('refreshes the existing balance and announces the reward after claiming', async () => {
+    let claimed = false
+    server.use(
+      http.get('/api/points', () => HttpResponse.json({ balance: claimed ? 133 : 128 })),
+      http.get('/api/tasks', () => HttpResponse.json([{ ...tasks[0], claimed }])),
+      http.post('/api/tasks/daily_dialogue/claim', () => {
+        claimed = true
+        return HttpResponse.json({ ...tasks[0], claimed })
+      }),
+    )
+    renderApp(null, { route: '/tasks' })
+
+    const header = await screen.findByRole('banner')
+    expect(await within(header).findByText('128')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '領取獎勵' }))
+    expect(await within(header).findByText('133')).toBeInTheDocument()
+    expect(screen.getAllByRole('status').some((status) => status.textContent === '已領取獎勵，獲得 5 點。')).toBe(true)
+  })
+
+  it('recovers from a claim conflict by fetching the current period before another claim', async () => {
+    const periods: string[] = []
+    server.use(
+      http.get('/api/tasks', () => HttpResponse.json([{
+        ...tasks[0], period_start: periods.length ? '2026-11-08' : '2026-11-07', claimed: periods.length > 1,
+      }])),
+      http.post('/api/tasks/daily_dialogue/claim', async ({ request }) => {
+        const body = await request.json() as { period_start: string }
+        periods.push(body.period_start)
+        return periods.length === 1
+          ? HttpResponse.json({ error: { code: 'conflict', request_id: 'stale-period' } }, { status: 409 })
+          : HttpResponse.json({ ...tasks[0], period_start: body.period_start, claimed: true })
+      }),
+    )
+    renderApp(null, { route: '/tasks' })
+    const claim = await screen.findByRole('button', { name: '領取獎勵' })
+    await userEvent.click(claim)
+    expect(await screen.findByRole('button', { name: '關閉通知' })).toBeInTheDocument()
+    await waitFor(() => expect(claim).toBeEnabled())
+    await userEvent.click(claim)
+    expect(await screen.findByText('已領取')).toBeInTheDocument()
+    expect(periods).toEqual(['2026-11-07', '2026-11-08'])
+  })
+
   it('shows progress and allows claiming a completed task once', async () => {
     let claimed = false
     server.use(
@@ -24,7 +79,7 @@ describe('tasks', () => {
     )
     renderApp(null, { route: '/tasks' })
     expect(await screen.findByText('每日對話')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '領取' }))
+    await userEvent.click(within(screen.getByRole('region', { name: '每日任務' })).getByRole('button', { name: '領取獎勵' }))
     expect(await screen.findByText('已領取')).toBeInTheDocument()
     expect(screen.getByText('每週對話')).toBeInTheDocument()
   })
@@ -53,7 +108,7 @@ describe('tasks', () => {
       }),
     )
     renderApp(null, { route: '/tasks' })
-    const claimButton = await screen.findByRole('button', { name: '領取' })
+    const claimButton = await screen.findByRole('button', { name: '領取獎勵' })
     const enabledAfterClaim: boolean[] = []
     const observer = new MutationObserver((records) => {
       // 按鈕的 disabled 屬性被移除，代表在刷新完成前已可再次點擊
@@ -63,7 +118,7 @@ describe('tasks', () => {
     await userEvent.click(claimButton)
     try {
       await waitFor(() => expect(refreshing).toBe(true))
-      expect(screen.getByRole('button', { name: '領取' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: '領取獎勵' })).toBeDisabled()
     } finally {
       finishRefresh()
     }
@@ -84,16 +139,16 @@ describe('tasks', () => {
       }),
     )
     renderApp(null, { route: '/tasks' })
-    await userEvent.click(await screen.findByRole('button', { name: '領取' }))
+    await userEvent.click(await screen.findByRole('button', { name: '領取獎勵' }))
     expect(await screen.findByRole('button', { name: '重試' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '領取' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '領取獎勵' })).toBeDisabled()
   })
 
   it('shows the empty state when there are no tasks', async () => {
     server.use(http.get('/api/tasks', () => HttpResponse.json([])))
     renderApp(null, { route: '/tasks' })
     expect(await screen.findByText('目前沒有任務。')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '領取' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '領取獎勵' })).not.toBeInTheDocument()
   })
 })
 
