@@ -308,10 +308,19 @@ pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
 
 /// 等一個背景 AI 工作（`ai_jobs`，S-20）離開 pending／running，回傳它的最終狀態；最多 10 秒，逾時就失敗。
 /// 看的是這個工作本身，比「等所有背景工作結束」穩：後者的基準會受別的背景工作影響。
+///
+/// 輪詢本身出錯（工作不存在、被請求逾時擋掉的 408 等）不是工作的狀態，當場失敗並說明收到什麼；
+/// 以前把沒有 `status` 欄位的錯誤回應當成「已結束」回傳，呼叫端只看到 `Null` ≠ `"ready"`。
+/// 要測短請求逾時的測試，請用另一個一般設定的 app 來輪詢（它們共用同一個資料庫）。
 pub async fn wait_for_job(app: &Router, cookie: &str, id: &str) -> Value {
     for _ in 0..1000 {
-        let job =
-            json_body(send(app, get(&format!("/api/ai-jobs/{id}"), Some(cookie))).await).await;
+        let res = send(app, get(&format!("/api/ai-jobs/{id}"), Some(cookie))).await;
+        let http = res.status();
+        let job = json_body(res).await;
+        assert!(
+            http == StatusCode::OK && job["status"].is_string(),
+            "輪詢背景工作 {id} 時收到 {http}：{job}"
+        );
         if job["status"] != "pending" {
             return job;
         }

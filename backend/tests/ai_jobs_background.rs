@@ -68,6 +68,15 @@ async fn used(app: &Router, cookie: &str) -> i64 {
     json_body(res).await["used"].as_i64().unwrap()
 }
 
+/// 輪詢本身出錯（工作不存在、被請求逾時擋掉等）時，`wait_for_job` 要當場失敗並說明收到什麼，
+/// 不能把錯誤回應當成工作的最終狀態回傳：以前會回 `Null`，讓呼叫端的斷言（`Null` ≠ `"ready"`）莫名其妙失敗。
+#[sqlx::test]
+#[should_panic(expected = "輪詢背景工作")]
+async fn waiting_for_a_job_fails_loudly_when_the_poll_itself_errors(pool: PgPool) {
+    let s = scene(&pool, FakeAi::with(vec![])).await;
+    wait_for_job(&s.app, &s.a.teacher, &Uuid::new_v4().to_string()).await;
+}
+
 #[sqlx::test]
 async fn regroup_returns_202_and_finishes_in_the_background(pool: PgPool) {
     let s = scene(&pool, FakeAi::with(vec![Reply(vec![GROUPS])])).await;
