@@ -26,6 +26,8 @@ pub const PROMPT_VERSION: &str = "topic-dimensions-v1";
 pub const STANCE_VERSION: &str = "topic-stance-dimensions-v1";
 const LANGUAGES: [&str; 3] = ["zh-TW", "en", "es"];
 const IDS: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
+const ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE: usize = 2;
+const GENERATION_ATTEMPTS: usize = 2;
 
 #[derive(Default)]
 pub struct Jobs(Mutex<HashSet<Uuid>>);
@@ -414,7 +416,7 @@ async fn generate_inner(state: &AppState, id: Uuid, source: &str) -> Result<bool
     let Some(_job) = state.dimension_jobs.start(id) else {
         return Ok(true);
     };
-    for _ in 0..2 {
+    for _ in 0..ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE {
         let topic = {
             let mut conn = state.pool.acquire().await?;
             load(&mut conn, id).await?
@@ -458,7 +460,7 @@ async fn prepare(
         );
     }
     let generation = async {
-        for _ in 0..2 {
+        for _ in 0..GENERATION_ATTEMPTS {
             if let Ok(raw) = ask(state, request.clone()).await
                 && let Some(valid) = parse_generation(&raw)
             {

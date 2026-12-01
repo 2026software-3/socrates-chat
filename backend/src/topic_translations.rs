@@ -125,7 +125,11 @@ async fn complete_fields(
     }
     use futures_util::{StreamExt, stream};
     let mut pending = stream::iter(jobs).buffer_unordered(4);
-    let deadline = tokio::time::Instant::now() + state.config.request_timeout.mul_f32(0.75);
+    let deadline = tokio::time::Instant::now()
+        + state
+            .config
+            .request_timeout
+            .mul_f32(SHARE_OF_REQUEST_TIMEOUT_FOR_TRANSLATION);
     while let Ok(Some((language, key, value))) =
         tokio::time::timeout_at(deadline, pending.next()).await
     {
@@ -144,6 +148,7 @@ fn compact(mut translations: Translations) -> Translations {
     translations
 }
 
+const SHARE_OF_REQUEST_TIMEOUT_FOR_TRANSLATION: f32 = 0.75;
 const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(600);
 const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
