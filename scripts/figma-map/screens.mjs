@@ -202,7 +202,7 @@ export const pages = [
       {
         name: 'S08 我的蘇格拉底',
         match: /^S08 /,
-        route: null,
+        route: '/companion',
         feature: null,
         tests: [],
         issue: 682,
@@ -210,7 +210,7 @@ export const pages = [
       {
         name: 'S09 換裝',
         match: /^S09 /,
-        route: null,
+        route: '/companion/dress',
         feature: null,
         tests: [],
         issue: 682,
