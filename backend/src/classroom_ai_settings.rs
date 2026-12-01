@@ -24,7 +24,7 @@ use crate::{
 };
 
 const MAX_MODEL_CHARS: usize = 200;
-const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
+pub(crate) const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -163,13 +163,13 @@ pub(crate) fn check_error(reason: ModelCheckError, target: &'static str) -> ApiE
     ApiError::bad_request(code, message).with_target(target)
 }
 
-struct Entry {
-    target: &'static str,
-    provider: &'static Provider,
-    model: String,
+pub(crate) struct Entry {
+    pub(crate) target: &'static str,
+    pub(crate) provider: &'static Provider,
+    pub(crate) model: String,
 }
 
-fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
+pub(crate) fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
     let provider = ai_providers::find(provider)
         .ok_or(ApiError::bad_request("invalid_provider", "不支援這個供應商").with_target(target))?;
     let model = model.trim();

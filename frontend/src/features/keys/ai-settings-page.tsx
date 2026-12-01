@@ -69,7 +69,7 @@ export function ClassroomAiSettingsPage() {
   )
 }
 
-function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
+export function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
   if (target === 'primary') return t('aiSettings.primary')
   const m = /^fallback_(\d)$/.exec(target ?? '')
   return m ? t('aiSettings.fallbackN', { n: m[1] }) : undefined

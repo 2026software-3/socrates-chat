@@ -1048,3 +1048,84 @@ async fn the_system_setting_does_not_affect_a_configured_classroom(pool: PgPool)
     );
     assert_eq!(w.system.request_count(), 0);
 }
+
+const SYSTEM_FALLBACK_MODEL: &str = "system-fallback-model";
+const SYSTEM_KEY_2: &str = "sk-synthetic-DDDD-1111-2222-3333-dddd";
+
+impl World {
+    /// 系統主模型 openai，備援 deepseek（各有自己的系統 key）。
+    async fn system_setup_with_fallback(&self) {
+        self.system_setup(true).await;
+        system_key_store::add(
+            &self.pool,
+            &KeyCipher::parse(ENC).unwrap(),
+            self.owner,
+            "deepseek",
+            SYSTEM_KEY_2,
+        )
+        .await
+        .unwrap();
+        system_key_store::set_fallbacks(
+            &mut self.pool.acquire().await.unwrap(),
+            &[system_key_store::Setting {
+                provider: "deepseek".into(),
+                model: SYSTEM_FALLBACK_MODEL.into(),
+            }],
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[sqlx::test]
+async fn a_rate_limited_system_primary_switches_to_the_fallback_of_another_provider(pool: PgPool) {
+    let w = world(pool).await;
+    w.system_setup_with_fallback().await;
+    w.fake.set(
+        SYSTEM_KEY,
+        Behavior::Status(429, r#"{"error":{"message":"slow"}}"#),
+    );
+    let events = w.say().await;
+    assert_eq!(error_code(&events), None, "{events:?}");
+    assert!(reply_text(&events).contains("請說說你的理由"), "{events:?}");
+    assert_eq!(w.models_seen(), vec![SYSTEM_MODEL, SYSTEM_FALLBACK_MODEL]);
+    assert_eq!(w.fake.keys_seen(), vec![SYSTEM_KEY, SYSTEM_KEY_2]);
+    assert_eq!(w.system.request_count(), 0, "不該用主機的 key");
+}
+
+#[sqlx::test]
+async fn a_system_fallback_without_a_usable_key_is_skipped_and_the_primary_still_works(
+    pool: PgPool,
+) {
+    let w = world(pool.clone()).await;
+    w.system_setup(true).await;
+    // 備援的供應商沒有任何系統 key：不影響主模型
+    system_key_store::set_fallbacks(
+        &mut pool.acquire().await.unwrap(),
+        &[system_key_store::Setting {
+            provider: "deepseek".into(),
+            model: SYSTEM_FALLBACK_MODEL.into(),
+        }],
+    )
+    .await
+    .unwrap();
+    let events = w.say().await;
+    assert_eq!(error_code(&events), None, "{events:?}");
+    assert_eq!(w.models_seen(), vec![SYSTEM_MODEL]);
+}
+
+#[sqlx::test]
+async fn ordinary_system_failures_do_not_switch_to_the_system_fallback(pool: PgPool) {
+    let w = world(pool).await;
+    w.system_setup_with_fallback().await;
+    w.fake.set(
+        SYSTEM_KEY,
+        Behavior::Status(500, r#"{"error":{"message":"boom"}}"#),
+    );
+    let _ = w.say().await;
+    assert!(
+        !w.models_seen().contains(&SYSTEM_FALLBACK_MODEL.to_owned()),
+        "5xx 不換備援：{:?}",
+        w.models_seen()
+    );
+}
