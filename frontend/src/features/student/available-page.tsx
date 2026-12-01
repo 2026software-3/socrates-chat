@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock, PageHeader } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { api, isApiError } from '@/lib/api'
 import type { Available, Conversation, Page, StudentActivity, TopicProgress } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { ClassroomProviderNote } from '@/features/keys/classroom-provider-note'
+import { ClassroomActivities } from './classroom-activities'
 
 type Source = { activity_id: string; topic_id: string } | { topic_id: string }
 
@@ -35,14 +36,19 @@ async function hasArchivedConversation(activityId: string): Promise<boolean> {
   }
 }
 
-/** 學生選擇討論來源：教師活動與題庫分成兩區（F-04.1）。 */
-export function AvailablePage() {
+export function ClassroomActivitiesPage() {
+  const { classroomId } = useParams()
+  return <AvailablePage key={classroomId} classroomId={classroomId} />
+}
+
+/** 沿用既有活動操作，教室路由只顯示該教室的可選活動。 */
+export function AvailablePage({ classroomId }: { classroomId?: string } = {}) {
   const t = useT()
   const { lang } = useI18n()
   const navigate = useNavigate()
-  const { hash } = useLocation()
   const [query, setQuery] = useState('')
-  const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
+  const catalog = useFetch<Available>(`/api/catalog?language=${lang}`)
+  const { data, error, loading, reload } = catalog
   const [startingKey, setStartingKey] = useState<string>()
   const [startError, setStartError] = useState<unknown>()
   const busy = useRef(false)
@@ -50,21 +56,8 @@ export function AvailablePage() {
 
   // 錯誤出現時捲到可見處（卡片可能在畫面外）
   useEffect(() => {
-    if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [startError])
-
-  // 側欄「II 個人練習」連到 `/#practice` 時捲到個人練習區；清掉 hash 回到「I 我的教室」時捲回頂端
-  const wasPracticeRef = useRef(false)
-  useEffect(() => {
-    if (!data) return
-    if (hash === '#practice') {
-      wasPracticeRef.current = true
-      document.getElementById('practice')?.scrollIntoView?.({ block: 'start' })
-    } else if (wasPracticeRef.current) {
-      wasPracticeRef.current = false
-      document.documentElement.scrollIntoView?.({ block: 'start' })
-    }
-  }, [hash, data])
+    if (classroomId === undefined && startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [classroomId, startError])
 
   async function start(key: string, source: Source) {
     if (busy.current) return // 防止連點建立兩場對話
@@ -88,6 +81,10 @@ export function AvailablePage() {
       busy.current = false
       setStartingKey(undefined)
     }
+  }
+
+  if (classroomId !== undefined) {
+    return <ClassroomActivities classroomId={classroomId} catalog={catalog} startingKey={startingKey} startError={startError} onStart={start} />
   }
 
   const needle = query.trim().toLowerCase()

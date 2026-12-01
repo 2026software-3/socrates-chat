@@ -1,0 +1,284 @@
+import { Archive, ArrowRight, CalendarClock, Eye, ListChecks, Lock, MessageSquare, Play, Timer } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
+import { PageHeader } from '@/components/page'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { Field } from '@/components/vedute/field'
+import { Meta } from '@/components/vedute/meta'
+import { StageScale } from '@/components/vedute/stage-scale'
+import { Stamp } from '@/components/vedute/stamp'
+import { StatusChip } from '@/components/vedute/status-chip'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
+import { ClassroomProviderNote } from '@/features/keys/classroom-provider-note'
+import { errorText, useI18n, useT } from '@/i18n'
+import { formatDate } from '@/lib/format'
+import type { Available, Conversation, Page, StudentActivity, TopicProgress } from '@/lib/types'
+import { useFetch, type FetchState } from '@/lib/use-fetch'
+import { studentActivityStatus, type StudentActivityStatus } from './activity-availability'
+
+type ActivityCommands = {
+  startingKey?: string
+  onStart: (key: string, source: { activity_id: string; topic_id: string }) => void
+}
+
+const activityKey = (activity: StudentActivity, topic: TopicProgress) => `a:${activity.id}:${topic.topic_id}`
+type TopicActionMode = StudentActivityStatus | 'readonly'
+
+export function ClassroomActivities({
+  classroomId, catalog, startError, ...commands
+}: ActivityCommands & { classroomId: string; catalog: FetchState<Available>; startError: unknown }) {
+  const t = useT()
+  const { lang } = useI18n()
+  const errorRef = useRef<HTMLDivElement>(null)
+  const activities = (catalog.data?.activities ?? []).filter(
+    (activity) => activity.classroom_id === classroomId && activity.status !== 'draft' && !activity.is_archived,
+  )
+  const classroom = activities[0]
+  const hasConversations = activities.some((activity) => activity.topics.some((topic) => topic.conversation_id))
+  // 只用本人對話的第一頁補足確實配對到的階段。缺資料的題目仍以 Catalog 進度呈現。
+  const { data: progress } = useFetch<Page<Conversation>>(hasConversations ? `/api/conversations?language=${lang}` : null)
+  useEffect(() => {
+    if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [startError])
+
+  return (
+    <div className="flex max-w-235 flex-col gap-4">
+      <PageHeader title={t('student.available.activities')} crumbs={classroom ? [{ label: classroom.classroom_name }] : undefined} />
+      <Button asChild variant="quiet" className="self-start">
+        <Link to="/">{t('student.classrooms.back')}</Link>
+      </Button>
+      {catalog.error && (
+        <Alert kind="error">
+          <p>{errorText(t, catalog.error)}</p>
+          {catalog.error.requestId && <p className="type-note">{t('common.requestId', { id: catalog.error.requestId })}</p>}
+          <Button variant="quiet" onClick={catalog.reload}>{t('common.retry')}</Button>
+        </Alert>
+      )}
+      {startError ? <div ref={errorRef}><Alert kind="error">{errorText(t, startError)}</Alert></div> : null}
+      {catalog.loading && !catalog.data ? (
+        <div role="status" className="flex flex-col gap-3">
+          <span className="sr-only">{t('common.loading')}</span>
+          <DirectoryRowSkeleton /><DirectoryRowSkeleton />
+        </div>
+      ) : null}
+      {classroom ? (
+        <>
+          <ClassroomProviderNote classroomId={classroomId} />
+          <p className="type-note text-ink-soft">{t('classroomAi.privacy')}</p>
+          <Meta variant="bibliographic" icon={ListChecks} value={t('student.activities.scope')} />
+          <ClassroomActivityList activities={activities} conversations={progress?.items} {...commands} />
+        </>
+      ) : catalog.data ? <p className="type-body border border-ink-faint p-6">{t('student.classrooms.unavailable')}</p> : null}
+    </div>
+  )
+}
+
+export function ClassroomActivityList({
+  activities, conversations = [], archived = false, ...commands
+}: ActivityCommands & { activities: StudentActivity[]; conversations?: Conversation[]; archived?: boolean }) {
+  const t = useT()
+  const { lang } = useI18n()
+  const [now, setNow] = useState(Date.now)
+  const [input, setInput] = useState('')
+  const [query, setQuery] = useState('')
+  const composing = useRef(false)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000 * 30)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const needle = query.trim().toLowerCase()
+  const rows = activities.map((activity, index) => ({
+    activity, numeral: index + 1, status: studentActivityStatus(activity, now),
+  })).filter(({ status }) => status !== 'hidden')
+  const matches = ({ activity }: (typeof rows)[number]) =>
+    [activity.title, activity.description, ...activity.topics.map((topic) => topic.title)]
+      .some((value) => value.toLowerCase().includes(needle))
+  const visible = rows.filter(matches)
+  const open = visible.filter(({ status }) => status !== 'ended')
+  const ended = visible.filter(({ status }) => status === 'ended')
+  const next = archived ? undefined : rows
+    .filter(({ activity, status }) => status === 'open' && !activity.completed && activity.closes_at && Date.parse(activity.closes_at) > now)
+    .map(({ activity }) => ({
+      activity,
+      topic: activity.topics.find((topic) => topic.conversation_id && topic.conversation_status === 'active')
+        ?? activity.topics.find((topic) => !topic.conversation_id),
+    }))
+    .filter(({ topic }) => topic !== undefined)
+    .sort((a, b) => Date.parse(a.activity.closes_at!) - Date.parse(b.activity.closes_at!) || a.activity.id.localeCompare(b.activity.id))[0]
+  const byConversation = new Map(conversations.map((conversation) => [conversation.id, conversation]))
+
+  function progressFor(activity: StudentActivity, topic: TopicProgress) {
+    const progress = topic.conversation_id ? byConversation.get(topic.conversation_id) : undefined
+    return progress?.activity_id === activity.id && progress.topic_id === topic.topic_id ? progress : undefined
+  }
+
+  function stageScale(progress: Conversation) {
+    return <StageScale stage={progress.stage} labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]} ariaLabel={t('chat.stage.label')} />
+  }
+
+  function renderRows(items: typeof rows) {
+    if (!items.length) return <p role="status" className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
+    return (
+      <ul role="list" className="flex flex-col gap-3">
+        {items.map(({ activity, numeral, status }) => {
+          const active = !archived && status === 'open'
+          const upcoming = !archived && status === 'upcoming'
+          const mainTopic = activity.topics.length === 1 ? activity.topics[0] : undefined
+          const date = status === 'upcoming' ? activity.opens_at : activity.closes_at
+          const label = t(status === 'upcoming' ? 'student.activities.upcoming' : status === 'ended' ? 'student.activities.ended' : activity.completed ? 'student.available.completed' : 'student.activities.open')
+          const progress = mainTopic ? progressFor(activity, mainTopic) : undefined
+          const mode: TopicActionMode = archived ? 'readonly' : status
+          return (
+            <li key={activity.id}>
+              <DirectoryRow
+                tone={active ? 'active' : 'ended'}
+                stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
+                title={<h2 className="wrap-anywhere">{activity.title}</h2>}
+                status={<StatusChip tone={active ? 'active' : 'inactive'}>{label}</StatusChip>}
+                meta={
+                  <>
+                    {mainTopic && mainTopic.title !== activity.title && (
+                      <span className="basis-full type-note wrap-anywhere text-ink-soft">{mainTopic.title}</span>
+                    )}
+                    {mainTopic?.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
+                    {date && <Meta variant="bibliographic" icon={CalendarClock} value={t(status === 'upcoming' ? 'student.activities.opensAt' : 'student.activities.deadline', { date: formatDate(date, lang) })} />}
+                    <Meta variant="bibliographic" icon={MessageSquare} value={t('student.available.progress', { done: activity.topics.filter((topic) => topic.summary_ready).length, total: activity.topics.length })} />
+                    {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: progress.turn_count })} />}
+                    {activity.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
+                  </>
+                }
+                trailing={progress && active ? stageScale(progress) : null}
+                actions={mainTopic ? (
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {mode !== 'readonly' && !upcoming && <TopicLink activity={activity} topic={mainTopic} />}
+                    <TopicButton activity={activity} topic={mainTopic} mode={mode} {...commands} />
+                  </div>
+                ) : upcoming ? <Button variant="quiet" disabled><Lock aria-hidden />{label}</Button> : null}
+              />
+              {activity.description && (
+                <p className="type-note px-4 pt-2 whitespace-pre-line wrap-anywhere text-ink-soft">{activity.description}</p>
+              )}
+              {activity.description_pending && <p className="type-note px-4 text-ink-soft">{t('admin.dimensions.translationPending')}</p>}
+              {!mainTopic && activity.topics.length > 0 && (
+                <ul role="list" aria-label={activity.title} className="flex flex-col gap-2 px-4 pt-2">
+                  {activity.topics.map((topic) => {
+                    const topicProgress = progressFor(activity, topic)
+                    return (
+                    <li key={topic.topic_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint pb-2">
+                      <div className="min-w-0">
+                        <h3 className="type-body-strong wrap-anywhere">{topic.title}</h3>
+                        {topic.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
+                        {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: topicProgress.turn_count })} />}
+                      </div>
+                      {active && topicProgress ? stageScale(topicProgress) : null}
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {mode !== 'readonly' && !upcoming && <TopicLink activity={activity} topic={topic} />}
+                        {!upcoming && <TopicButton activity={activity} topic={topic} mode={mode} {...commands} />}
+                      </div>
+                    </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
+
+  return (
+    <>
+      {archived && (
+        <Alert className="bg-paper px-4 py-3">
+          <p className="flex items-center gap-2"><Archive aria-hidden className="size-4 shrink-0" />{t('student.activities.readOnly')}</p>
+        </Alert>
+      )}
+      {next?.topic && (
+        <section aria-label={t('student.activities.next')} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
+          <Meta variant="bibliographic" icon={Timer} value={t('student.activities.nextDue', {
+            days: Math.ceil((Date.parse(next.activity.closes_at!) - now) / 86_400_000),
+          })} />
+          <h2 className="type-h2 wrap-anywhere">{next.topic.title}</h2>
+          {next.activity.title !== next.topic.title && <p className="type-note wrap-anywhere text-ink-soft">{next.activity.title}</p>}
+          {next.activity.description && <p className="type-body whitespace-pre-line wrap-anywhere">{next.activity.description}</p>}
+          <Meta variant="bibliographic" icon={CalendarClock} value={t('student.activities.deadline', { date: formatDate(next.activity.closes_at, lang) })} />
+          <div className="flex flex-col md:items-start">
+            <TopicButton activity={next.activity} topic={next.topic} mode="open" {...commands} />
+          </div>
+        </section>
+      )}
+      <div className="max-w-sm">
+        <Field type="search" className="min-h-11" label={t('student.available.searchLabel')} value={input}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={(event) => {
+            composing.current = false
+            setInput(event.currentTarget.value)
+            setQuery(event.currentTarget.value)
+          }}
+          onChange={(event) => {
+            const value = event.currentTarget.value
+            setInput(value)
+            if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) setQuery(value)
+          }}
+        />
+      </div>
+      {archived ? renderRows(visible) : (
+        <Tabs defaultValue="open">
+          <TabsList aria-label={t('student.available.activities')}>
+            <TabsTrigger value="open">{t('student.activities.open')}</TabsTrigger>
+            <TabsTrigger value="ended">{t('student.activities.ended')}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="open">{renderRows(open)}</TabsContent>
+          <TabsContent value="ended">
+            <Alert className="mb-3">{t('student.activities.incompleteHistory')}</Alert>
+            {ended.length > 0 ? renderRows(ended) : null}
+          </TabsContent>
+        </Tabs>
+      )}
+    </>
+  )
+}
+
+function TopicLink({ activity, topic }: { activity: StudentActivity; topic: TopicProgress }) {
+  const t = useT()
+  return (
+    <Button asChild variant="quiet">
+      <Link to={`/topics/${encodeURIComponent(topic.topic_id)}?${new URLSearchParams({ activity: activity.id, from: 'classroom' })}`}
+        aria-label={t('student.available.viewTopicNamed', { title: topic.title })}>
+        {t('student.available.viewTopic')}
+      </Link>
+    </Button>
+  )
+}
+
+function TopicButton({
+  activity, topic, mode, startingKey, onStart,
+}: ActivityCommands & { activity: StudentActivity; topic: TopicProgress; mode: TopicActionMode }) {
+  const t = useT()
+  const key = activityKey(activity, topic)
+  if (mode === 'upcoming') return <Button variant="quiet" disabled><Lock aria-hidden />{t('student.activities.upcoming')}</Button>
+  if (topic.conversation_id) {
+    const label = mode === 'readonly' ? t('student.activities.review') : topic.conversation_status === 'ended' ? t('chat.list.viewSummary') : t('student.available.continue')
+    return (
+      <Button asChild variant={mode === 'open' && topic.conversation_status === 'active' ? 'primary' : 'quiet'}>
+        <Link to={`/conversations/${encodeURIComponent(topic.conversation_id)}`} aria-label={t('student.activities.actionNamed', { action: label, title: topic.title })}>
+          {label} {mode === 'readonly' ? <Eye aria-hidden /> : <ArrowRight aria-hidden />}
+        </Link>
+      </Button>
+    )
+  }
+  if (mode !== 'open') return null
+  return (
+    <Button disabled={startingKey !== undefined}
+      aria-label={startingKey === key ? undefined : t('student.available.startNamed', { title: topic.title })}
+      onClick={() => {
+        if (studentActivityStatus(activity, Date.now()) === 'open') onStart(key, { activity_id: activity.id, topic_id: topic.topic_id })
+      }}>
+      {t(startingKey === key ? 'student.available.starting' : 'student.available.start')} <Play aria-hidden />
+    </Button>
+  )
+}

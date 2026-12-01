@@ -15,19 +15,32 @@ function setup(list: Conversation[] | 'error', language: 'zh-TW' | 'en' | 'es' =
 }
 
 describe('ConversationListPage', () => {
+  it('shows the saved stage and gates deletion behind edit mode', async () => {
+    setup([makeConversation({ stage: 2 })])
+    renderApp(null, { route: '/conversations' })
+    const scale = await screen.findByRole('list', { name: '追問階段' })
+    expect(within(scale).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+    expect(screen.queryByRole('button', { name: /刪除對話/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '編輯對話' }))
+    expect(screen.getByRole('button', { name: /刪除對話/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /繼續對話/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '完成編輯' }))
+    expect(screen.getByRole('link', { name: /繼續對話/ })).toBeInTheDocument()
+  })
+
   it('lists conversations with title, status, turns, date and a link', async () => {
     setup([
       makeConversation(),
       makeConversation({ id: 'c2', title: '合成題目：功利主義', status: 'ended', turn_count: 5 }),
     ])
     renderApp(null, { route: '/conversations' })
-    const link = await screen.findByRole('link', { name: '開啟對話：合成題目：電車難題' })
+    const link = await screen.findByRole('link', { name: '繼續對話：合成題目：電車難題' })
     expect(link).toHaveAttribute('href', '/conversations/c1')
-    const first = link.closest('tr') as HTMLElement
+    const first = link.closest('li') as HTMLElement
     expect(within(first).getByText('進行中')).toBeInTheDocument()
-    expect(within(first).getByText('3')).toBeInTheDocument()
+    expect(within(first).getAllByText('回合：3')[0]).toBeInTheDocument()
     expect(within(first).getByText(/2026/)).toBeInTheDocument()
-    const second = screen.getByRole('link', { name: '開啟對話：合成題目：功利主義' }).closest('tr') as HTMLElement
+    const second = screen.getByRole('link', { name: '回顧對話：合成題目：功利主義' }).closest('li') as HTMLElement
     expect(within(second).getByText('已結束')).toBeInTheDocument()
   })
 
@@ -39,7 +52,7 @@ describe('ConversationListPage', () => {
     ])
     renderApp(null, { route: '/conversations' })
     const row = async (title: string) =>
-      (await screen.findByRole('link', { name: `開啟對話：${title}` })).closest('tr') as HTMLElement
+      (await screen.findByRole('link', { name: `繼續對話：${title}` })).closest('li') as HTMLElement
     expect(within(await row('合成題目：甲')).getByText('合成 A 班')).toBeInTheDocument()
     expect(within(await row('合成題目：乙')).getByText('合成 B 班（已封存）')).toBeInTheDocument()
     expect(within(await row('合成題目：丙')).getByText('個人練習')).toBeInTheDocument()
@@ -62,10 +75,10 @@ describe('ConversationListPage', () => {
       makeConversation({ id: 'c2', activity_id: null, activity_title: null, title: '合成題目：自由意志' }),
     ])
     renderApp(null, { route: '/conversations' })
-    const activityRow = (await screen.findByRole('link', { name: '開啟對話：合成題目：電車難題' })).closest('tr') as HTMLElement
+    const activityRow = (await screen.findByRole('link', { name: '繼續對話：合成題目：電車難題' })).closest('li') as HTMLElement
     expect(within(activityRow).getByText('教室活動・倫理學第一週')).toBeInTheDocument()
     expect(within(activityRow).queryByText(/^題目：/)).not.toBeInTheDocument()
-    const personalRow = screen.getByRole('link', { name: '開啟對話：合成題目：自由意志' }).closest('tr') as HTMLElement
+    const personalRow = screen.getByRole('link', { name: '繼續對話：合成題目：自由意志' }).closest('li') as HTMLElement
     expect(within(personalRow).getByText('個人練習')).toBeInTheDocument()
     expect(within(personalRow).queryByText(/教室活動/)).not.toBeInTheDocument()
     expect(within(personalRow).queryByText(/^題目：/)).not.toBeInTheDocument()
@@ -74,7 +87,7 @@ describe('ConversationListPage', () => {
   it('falls back to the plain source label when the activity name is missing', async () => {
     setup([makeConversation({ activity_id: 'a1', activity_title: null })])
     renderApp(null, { route: '/conversations' })
-    const row = (await screen.findByRole('link', { name: /開啟對話/ })).closest('tr') as HTMLElement
+    const row = (await screen.findByRole('link', { name: /繼續對話/ })).closest('li') as HTMLElement
     expect(within(row).getByText('教室活動')).toBeInTheDocument()
   })
 
@@ -83,6 +96,17 @@ describe('ConversationListPage', () => {
     renderApp(null, { route: '/conversations', lang: 'en' })
     expect(await screen.findByText('Classroom activity・Ethics week 1')).toBeInTheDocument()
     expect(screen.queryByText(/^Topic:/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['en', 'Edit conversations', 'Questioning stage', 'Delete conversation:'],
+    ['es', 'Editar conversaciones', 'Etapa de preguntas', 'Eliminar conversación:'],
+  ] as const)('localizes the edit control, progress and row actions in %s', async (lang, edit, stage, remove) => {
+    setup([makeConversation()], lang)
+    renderApp(null, { route: '/conversations', lang })
+    expect(await screen.findByRole('list', { name: stage })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: edit }))
+    expect(screen.getByRole('button', { name: `${remove} 合成題目：電車難題` })).toBeInTheDocument()
   })
 
   it('formats the date with the active language', async () => {
@@ -104,7 +128,7 @@ describe('ConversationListPage', () => {
     expect(await screen.findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
     server.use(http.get('/api/conversations', () => HttpResponse.json({items: [makeConversation()], next_cursor: null})))
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
-    expect(await screen.findByRole('link', { name: /開啟對話/ })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /繼續對話/ })).toBeInTheDocument()
   })
 
   it('archives a conversation out of the list and restores it from the archived view', async () => {
@@ -157,52 +181,61 @@ describe('ConversationListPage', () => {
       }),
     )
     renderApp(null, { route: '/conversations' })
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: '刪除對話：合成題目：電車難題' }))
     const dialog = await screen.findByRole('alertdialog')
     expect(deleted).toEqual([])
     await userEvent.click(within(dialog).getByRole('button', { name: '刪除' }))
-    await waitFor(() => expect(screen.queryByRole('link', { name: '開啟對話：合成題目：電車難題' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: '完成編輯' }))
+    expect(screen.queryByRole('link', { name: '繼續對話：合成題目：電車難題' })).not.toBeInTheDocument()
     expect(deleted).toEqual(['c1'])
-    expect(screen.getByRole('link', { name: '開啟對話：合成題目：功利主義' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '繼續對話：合成題目：功利主義' })).toBeInTheDocument()
   })
 
   it('cancelling the confirmation deletes nothing', async () => {
     setup([makeConversation()])
     renderApp(null, { route: '/conversations' })
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: /刪除對話/ }))
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-    expect(screen.getByRole('link', { name: /開啟對話/ })).toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: /刪除對話/ })
+    await waitFor(() => expect(trigger).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: '完成編輯' }))
+    expect(screen.getByRole('link', { name: /繼續對話/ })).toBeInTheDocument()
   })
 
   it('shows the translated error inside the dialog when deleting fails and keeps the row', async () => {
     setup([makeConversation()])
     server.use(http.delete('/api/conversations/c1', () => apiError(500, 'internal')))
     renderApp(null, { route: '/conversations' })
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: /刪除對話/ }))
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '刪除' }))
     expect(await within(dialog).findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
     // 對話框開啟時背景是 aria-hidden
-    expect(screen.getByRole('link', { name: /開啟對話/, hidden: true })).toBeInTheDocument()
+    expect(screen.getByText('合成題目：電車難題')).toBeInTheDocument()
   })
 
   it('treats a 404 on delete as success (already deleted elsewhere): removes the row and closes the dialog', async () => {
     setup([makeConversation()])
     server.use(http.delete('/api/conversations/c1', () => apiError(404, 'not_found')))
     renderApp(null, { route: '/conversations' })
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: /刪除對話/ }))
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '刪除' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-    expect(screen.queryByRole('link', { name: /開啟對話/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('合成題目：電車難題')).not.toBeInTheDocument()
   })
 
   it('omits the last updated date instead of rendering a blank value when the date is invalid', async () => {
     setup([makeConversation({ updated_at: 'not-a-date' })])
     renderApp(null, { route: '/conversations' })
-    await screen.findByRole('link', { name: /開啟對話/ })
+    await screen.findByRole('link', { name: /繼續對話/ })
     expect(screen.queryByText(/2026/)).not.toBeInTheDocument()
   })
   it('navigates next and previous pages using the opaque cursor', async () => {
@@ -216,12 +249,12 @@ describe('ConversationListPage', () => {
         : { items: [makeConversation({ title: 'First page' })], next_cursor: 'opaque+/=' })
     }))
     renderApp(null, { route: '/conversations' })
-    await screen.findByRole('link', { name: '開啟對話：First page' })
+    await screen.findByRole('link', { name: '繼續對話：First page' })
     await userEvent.click(screen.getByRole('button', { name: '下一頁' }))
-    await screen.findByRole('link', { name: '開啟對話：Second page' })
+    await screen.findByRole('link', { name: '繼續對話：Second page' })
     expect(screen.queryByRole('button', { name: '下一頁' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '上一頁' }))
-    await screen.findByRole('link', { name: '開啟對話：First page' })
+    await screen.findByRole('link', { name: '繼續對話：First page' })
     expect(cursors).toEqual([null, 'opaque+/=', null])
   })
 
@@ -239,7 +272,7 @@ describe('ConversationListPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: '下一頁' }))
     expect(await screen.findByText('分頁連結已失效，請重新開啟列表。')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
-    await screen.findByRole('link', { name: '開啟對話：First page' })
+    await screen.findByRole('link', { name: '繼續對話：First page' })
     expect(screen.queryByRole('button', { name: '上一頁' })).not.toBeInTheDocument()
     expect(cursors).toEqual([null, 'stale', null])
   })

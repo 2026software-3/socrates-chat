@@ -10,6 +10,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertTitle } from '@/components/ui/alert'
+import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { AlertDialog as DialogPrimitive } from 'radix-ui'
 import { errorText, useT } from '@/i18n'
 
 type Props = {
@@ -28,6 +31,8 @@ type Props = {
   destructive?: boolean
   /** 說明下方的摘要區塊（設計稿的灰底事實列）。 */
   children?: ReactNode
+  vedute?: boolean
+  onCloseAutoFocus?: (event: Event) => void
 }
 
 /** 需要確認的操作共用的對話框（刪除對話、結束討論）。 */
@@ -43,8 +48,41 @@ export function ConfirmDialog({
   onConfirm,
   destructive = false,
   children,
+  vedute = false,
+  onCloseAutoFocus,
 }: Props) {
   const t = useT()
+  if (vedute) {
+    return (
+      <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next) }}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/40" />
+          <DialogPrimitive.Content
+            className="fixed inset-x-4 top-1/2 z-50 mx-auto flex max-h-svh max-w-sm -translate-y-1/2 flex-col gap-3 overflow-auto bg-paper-deep p-4 text-ink outline-none"
+            onCloseAutoFocus={onCloseAutoFocus}
+            onEscapeKeyDown={(event) => { if (pending) event.preventDefault() }}
+          >
+            <DialogPrimitive.Title className="type-h3">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="type-note text-ink-soft">{description}</DialogPrimitive.Description>
+            {children}
+            {error ? <VeduteAlert kind="error">{errorText(t, error)}</VeduteAlert> : null}
+            <div className="flex flex-wrap gap-2">
+              <DialogPrimitive.Cancel asChild>
+                <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
+              </DialogPrimitive.Cancel>
+              <Button
+                variant={destructive ? 'destructive' : 'primary'}
+                disabled={pending || confirmDisabled}
+                onClick={onConfirm}
+              >
+                {confirmLabel}
+              </Button>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    )
+  }
   return (
     <AlertDialog open={open} onOpenChange={(o) => (pending ? undefined : onOpenChange(o))}>
       <AlertDialogContent>

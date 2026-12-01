@@ -4,7 +4,7 @@ import { Button as ShadcnButton } from '@/components/ui/button'
 
 type ButtonProps = Omit<ComponentProps<typeof ShadcnButton>, 'asChild' | 'children' | 'disabled' | 'size' | 'type' | 'variant' | 'aria-label'> & (
   | { variant: 'icon'; 'aria-label': string }
-  | { variant?: 'primary' | 'quiet' | 'ghost' | 'link'; 'aria-label'?: string }
+  | { variant?: 'primary' | 'quiet' | 'ghost' | 'link' | 'destructive'; 'aria-label'?: string }
 ) & (
   | { asChild: true; children: ReactElement; disabled?: never; type?: never }
   | { asChild?: false; children?: ComponentProps<'button'>['children']; disabled?: boolean; type?: ComponentProps<'button'>['type'] }

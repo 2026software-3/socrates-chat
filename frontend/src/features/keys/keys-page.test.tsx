@@ -297,7 +297,7 @@ describe('KeysPage access', () => {
     mockMe(makeMe({ student: true }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
-    await screen.findByRole('heading', { name: '選擇題目' })
+    await screen.findByRole('heading', { name: '我的教室' })
     expect(screen.queryByRole('link', { name: 'API key' })).not.toBeInTheDocument()
   })
 

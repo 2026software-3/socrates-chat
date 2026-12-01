@@ -7,7 +7,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     loginAs,
   }, testInfo) => {
     await loginAs('student')
-    await expect(page.getByRole('heading', { level: 1, name: '選擇題目' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
     await expect(page.getByRole('banner')).toBeVisible()
     await expect(page.getByRole('main')).toBeVisible()
     await expect(page.getByRole('contentinfo')).toBeVisible()
@@ -182,7 +182,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
 
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await loginAs('student')
-    await expect(page.getByRole('heading', { level: 1, name: '選擇題目' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
 
     if (project === 'tablet') {
       const menuBtn = page.getByRole('button', { name: '開啟導覽' })

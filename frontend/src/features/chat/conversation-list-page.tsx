@@ -1,11 +1,15 @@
-import { Archive, ArchiveRestore, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Archive, ArchiveRestore, ArrowRight, Check, Clock, Eye, Lock, MessageSquare, Pencil, School, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { ArchiveViewToggle } from '@/components/archive-view-toggle'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
-import { Button } from '@/components/ui/button'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { PageHeader } from '@/components/page'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { Meta } from '@/components/vedute/meta'
+import { StageScale } from '@/components/vedute/stage-scale'
+import { Stamp } from '@/components/vedute/stamp'
+import { StatusChip } from '@/components/vedute/status-chip'
 import { ConfirmDialog } from '@/features/chat/confirm-dialog'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -19,19 +23,48 @@ export function ConversationListPage() {
   const archived = params.get('archived') === 'true'
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   const cursor = cursors[cursors.length - 1]
-  return <ConversationList key={`${archived}:${cursor ?? ''}`} archived={archived} onViewChange={(next) => { setParams(next ? { archived: 'true' } : {}); setCursors([null]) }} cursor={cursor} onNext={(next) => setCursors((previous) => [...previous, next])} onPrevious={cursors.length > 1 ? () => setCursors((previous) => previous.slice(0, -1)) : undefined} onRestart={() => setCursors([null])} />
+  return (
+    <ConversationList
+      key={`${archived}:${cursor ?? ''}`}
+      archived={archived}
+      cursor={cursor}
+      onViewChange={(next) => {
+        setParams(next ? { archived: 'true' } : {})
+        setCursors([null])
+      }}
+      onNext={(next) => setCursors((previous) => [...previous, next])}
+      onPrevious={cursors.length > 1 ? () => setCursors((previous) => previous.slice(0, -1)) : undefined}
+      onRestart={() => setCursors([null])}
+    />
+  )
 }
 
-function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, onRestart }: { archived: boolean; onViewChange: (archived: boolean) => void; cursor: string | null; onNext: (cursor: string) => void; onPrevious?: () => void; onRestart: () => void }) {
+type ConversationListProps = {
+  archived: boolean
+  cursor: string | null
+  onViewChange: (archived: boolean) => void
+  onNext: (cursor: string) => void
+  onPrevious?: () => void
+  onRestart: () => void
+}
+
+function ConversationList({ archived, cursor, onViewChange, onNext, onPrevious, onRestart }: ConversationListProps) {
   const t = useT()
   const { lang } = useI18n()
-  const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${new URLSearchParams({ language: lang, ...(archived ? { archived: 'true' } : {}), ...(cursor ? { cursor } : {}) }).toString()}`)
+  const query = new URLSearchParams({ language: lang })
+  if (archived) query.set('archived', 'true')
+  if (cursor) query.set('cursor', cursor)
+  const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${query}`)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [target, setTarget] = useState<Conversation>()
   const [pending, setPending] = useState(false)
   const [deleteError, setDeleteError] = useState<unknown>()
 
+  const [editing, setEditing] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const deleteButton = useRef<HTMLButtonElement | null>(null)
   const items = data?.items.filter((c) => !removed.has(c.id))
+  const nextCursor = data?.next_cursor
 
   async function toggleArchive(c: Conversation) {
     try {
@@ -66,54 +99,75 @@ function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, 
   }
 
   return (
-    <Page title={t('chat.list.title')} description={t('chat.list.subtitle')}>
-      <ArchiveViewToggle archived={archived} onChange={onViewChange} />
-      {loading && !data ? <LoadingBlock /> : null}
-      {error && !data ? <ErrorBlock error={error} onRetry={isInvalidCursor(error) ? onRestart : reload} /> : null}
-      {items && items.length === 0 ? (
-        <EmptyBlock>
-          <span className="block">{t(archived ? 'chat.list.emptyArchived' : 'chat.list.empty')}</span>
-          <Button asChild variant="link">
-            <Link to="/">{t('chat.list.browse')}</Link>
+    <div className="flex flex-col gap-4">
+      <PageHeader title={t('chat.list.title')} description={t('chat.list.subtitle')} />
+      <div className="flex flex-wrap items-center justify-between gap-2 lg:flex-row-reverse">
+        {items?.length || editing ? (
+          <Button ref={editButton} variant="quiet" onClick={() => setEditing(!editing)}>
+            {editing ? <Check aria-hidden /> : <Pencil aria-hidden />}
+            {t(editing ? 'chat.list.doneEditing' : 'chat.list.edit')}
           </Button>
-        </EmptyBlock>
-      ) : null}
-      {items && items.length > 0 ? (
-        <div className="rounded-xl border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('chat.list.col.title')}</TableHead>
-                <TableHead>{t('chat.list.col.source')}</TableHead>
-                <TableHead>{t('chat.list.col.turns')}</TableHead>
-                <TableHead>{t('chat.list.col.updated')}</TableHead>
-                <TableHead>{t('chat.list.col.status')}</TableHead>
-                <TableHead>
-                  <span className="sr-only">{t('chat.list.col.actions')}</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((c) => (
-                <ConversationRow
-                  key={c.id}
-                  conversation={c}
-                  onArchive={() => void toggleArchive(c)}
-                  onDelete={() => {
-                    setDeleteError(undefined)
-                    setTarget(c)
-                  }}
-                />
-              ))}
-            </TableBody>
-          </Table>
+        ) : <span />}
+        <div role="group" aria-label={t('archiveView.label')} className="flex gap-2">
+          <Button variant={archived ? 'quiet' : 'primary'} aria-pressed={!archived} onClick={() => { if (archived) onViewChange(false) }}>
+            {t('archiveView.active')}
+          </Button>
+          <Button variant={archived ? 'primary' : 'quiet'} aria-pressed={archived} onClick={() => { if (!archived) onViewChange(true) }}>
+            {t('archiveView.archived')}
+          </Button>
+        </div>
+      </div>
+      {loading && !data ? (
+        <div role="status" className="flex flex-col gap-3">
+          <span className="sr-only">{t('common.loading')}</span>
+          {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} showStage />)}
         </div>
       ) : null}
-      {data || onPrevious ? <div className="flex gap-2">
-        {onPrevious ? <Button variant="outline" onClick={onPrevious}>{t('chat.list.previous')}</Button> : null}
-        {data?.next_cursor ? <Button variant="outline" disabled={loading} onClick={() => onNext(data.next_cursor!)}>{t('chat.list.next')}</Button> : null}
-      </div> : null}
+      {error && !data ? (
+        <Alert kind="error">
+          <p>{errorText(t, error)}</p>
+          {error.requestId && <p className="type-note">{t('common.requestId', { id: error.requestId })}</p>}
+          <Button variant="quiet" onClick={isInvalidCursor(error) && cursor ? onRestart : reload}>{t('common.retry')}</Button>
+        </Alert>
+      ) : null}
+      {items?.length === 0 ? (
+        <div className="flex flex-col items-start gap-2 border border-ink-faint p-6">
+          <p className="type-body">{t(archived ? 'chat.list.emptyArchived' : 'chat.list.empty')}</p>
+          <Button asChild variant="link"><Link to="/">{t('chat.list.browse')}</Link></Button>
+        </div>
+      ) : null}
+      {items?.length ? (
+        <ul role="list" aria-label={t('chat.list.title')} className="flex flex-col gap-3">
+          {items.map((c) => (
+            <li key={c.id}>
+              <ConversationRow
+                conversation={c}
+                editing={editing}
+                onArchive={() => void toggleArchive(c)}
+                onDelete={(button) => {
+                  deleteButton.current = button
+                  setDeleteError(undefined)
+                  setTarget(c)
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {onPrevious || nextCursor ? (
+        <nav aria-label={t('chat.list.pagination')} className="flex gap-2">
+          {onPrevious ? <Button variant="quiet" onClick={onPrevious}>{t('chat.list.previous')}</Button> : null}
+          {nextCursor ? <Button variant="quiet" disabled={loading} onClick={() => onNext(nextCursor)}>{t('chat.list.next')}</Button> : null}
+        </nav>
+      ) : null}
       <ConfirmDialog
+        vedute
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const trigger = deleteButton.current
+          if (trigger?.isConnected) trigger.focus()
+          else editButton.current?.focus()
+        }}
         open={target !== undefined}
         onOpenChange={(o) => {
           if (!o) setTarget(undefined)
@@ -126,7 +180,7 @@ function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, 
         onConfirm={confirmDelete}
         destructive
       />
-    </Page>
+    </div>
   )
 }
 
@@ -143,32 +197,67 @@ function sourceLabel(t: ReturnType<typeof useT>, c: Conversation): string {
   return t(c.activity_id ? 'chat.list.source.activity' : 'chat.list.source.personal')
 }
 
-function ConversationRow({ conversation: c, onArchive, onDelete }: { conversation: Conversation; onArchive: () => void; onDelete: () => void }) {
+function ConversationRow({
+  conversation: c,
+  editing,
+  onArchive,
+  onDelete,
+}: {
+  conversation: Conversation
+  editing: boolean
+  onArchive: () => void
+  onDelete: (button: HTMLButtonElement) => void
+}) {
   const t = useT()
   const { lang } = useI18n()
   const ended = c.status === 'ended'
+  const date = formatDate(c.updated_at, lang)
+  const rounds = t('chat.round', { count: c.turn_count })
+  const action = t(ended ? 'chat.list.review' : 'chat.list.resume')
+
   return (
-    <TableRow>
-      <TableCell className="max-w-72 font-medium break-words whitespace-normal">{c.title}{c.title_pending && <small> {t('admin.dimensions.translationPending')}</small>}</TableCell>
-      <TableCell className="max-w-56 break-words whitespace-normal">{sourceLabel(t, c)}</TableCell>
-      <TableCell className="tabular-nums">{c.turn_count}</TableCell>
-      <TableCell>{formatDate(c.updated_at, lang)}</TableCell>
-      <TableCell>{t(`chat.status.${c.status}`)}</TableCell>
-      <TableCell>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          <Button asChild variant={ended ? 'outline' : 'default'}>
-            <Link to={`/conversations/${c.id}`} aria-label={t('chat.list.open', { title: c.title })}>
-              {t(ended ? 'chat.list.viewSummary' : 'chat.list.openAction')}
+    <DirectoryRow
+      tone={ended ? 'ended' : 'active'}
+      stamp={<Stamp prefix="TAV." numeral="" tone={ended ? 'paper' : 'aerugo'} />}
+      title={<h2>{c.title}{c.title_pending && <small className="type-note"> {t('admin.dimensions.translationPending')}</small>}</h2>}
+      status={<StatusChip tone={ended ? 'inactive' : 'active'}>{t(`chat.status.${c.status}`)}</StatusChip>}
+      meta={
+        <>
+          <Meta variant="bibliographic" icon={c.activity_id || c.classroom_name ? School : Lock} value={sourceLabel(t, c)} />
+          {date && <Meta variant="bibliographic" icon={Clock} value={<time dateTime={c.updated_at}>{date}</time>} />}
+          <span className="md:hidden"><Meta variant="bibliographic" icon={MessageSquare} value={rounds} /></span>
+        </>
+      }
+      trailing={
+        <div className="flex items-center gap-2">
+          <span className="type-note hidden whitespace-nowrap text-ink-soft lg:inline">{rounds}</span>
+          <StageScale
+            stage={c.stage}
+            labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]}
+            ariaLabel={t('chat.stage.label')}
+          />
+        </div>
+      }
+      actions={
+        editing ? (
+          <Button variant="destructive" aria-label={t('chat.list.delete', { title: c.title })} onClick={(event) => onDelete(event.currentTarget)}>
+            <Trash2 aria-hidden />{t('chat.list.deleteAction')}
+          </Button>
+        ) : (
+          <Button asChild variant={ended ? 'quiet' : 'primary'}>
+            <Link to={`/conversations/${c.id}`} aria-label={t('chat.list.open', { action, title: c.title })}>
+              {ended && <Eye aria-hidden />}
+              {action}
+              {!ended && <ArrowRight aria-hidden />}
             </Link>
           </Button>
-          <Button variant="ghost" size="icon" aria-label={t(c.is_archived ? 'chat.list.restoreAria' : 'chat.list.archiveAria', { title: c.title })} title={t(c.is_archived ? 'chat.list.restore' : 'chat.list.archive')} onClick={onArchive}>
-            {c.is_archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-          </Button>
-          <Button variant="ghost" size="icon" aria-label={t('chat.list.delete', { title: c.title })} title={t('common.delete')} onClick={onDelete}>
-            <Trash2 aria-hidden />
-          </Button>
-        </div>
-      </TableCell>
-    </TableRow>
+        )
+      }
+      secondaryAction={
+        <Button variant="icon" aria-label={t(c.is_archived ? 'chat.list.restoreAria' : 'chat.list.archiveAria', { title: c.title })} title={t(c.is_archived ? 'chat.list.restore' : 'chat.list.archive')} onClick={onArchive}>
+          {c.is_archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
+        </Button>
+      }
+    />
   )
 }
