@@ -35,7 +35,7 @@ const MODEL: &str = "classroom-model";
 enum Behavior {
     Ok,
     Status(u16, &'static str),
-    LimitedFor(&'static str),
+    RateLimitedRetryAfterSecs(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -93,10 +93,10 @@ async fn handle(State(f): State<Fake>, headers: HeaderMap, body: Bytes) -> Respo
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
             .unwrap(),
-        Behavior::LimitedFor(secs) => Response::builder()
+        Behavior::RateLimitedRetryAfterSecs(secs) => Response::builder()
             .status(StatusCode::TOO_MANY_REQUESTS)
             .header(header::CONTENT_TYPE, "application/json")
-            .header("retry-after", secs)
+            .header("retry-after", secs.to_string())
             .body(Body::from(r#"{"error":{"message":"slow down"}}"#))
             .unwrap(),
         Behavior::Ok => {
@@ -352,7 +352,7 @@ async fn rejected_limited_or_exhausted_key_is_recorded_and_the_next_key_is_tried
         ),
         (Behavior::Status(402, "{}"), KeyStatus::QuotaExhausted),
     ] {
-        let w = world(pool_clone(&pool).await).await;
+        let w = world(truncate_for_next_round(&pool).await).await;
         let bad = w.add_key(w.owner, "openai", KEY_1).await;
         let good = w.add_key(w.owner, "openai", KEY_2).await;
         w.configure().await;
@@ -369,7 +369,7 @@ async fn rejected_limited_or_exhausted_key_is_recorded_and_the_next_key_is_tried
     }
 }
 
-async fn pool_clone(pool: &PgPool) -> PgPool {
+async fn truncate_for_next_round(pool: &PgPool) -> PgPool {
     wait_until_no_other_db_activity(pool).await;
     sqlx::query("TRUNCATE users, classrooms, teachers RESTART IDENTITY CASCADE")
         .execute(pool)
@@ -427,7 +427,7 @@ async fn rate_limited_key_waits_as_long_as_the_providers_retry_after(pool: PgPoo
     let w = world(pool.clone()).await;
     let key = w.add_key(w.owner, "openai", KEY_1).await;
     w.configure().await;
-    w.fake.set(KEY_1, Behavior::LimitedFor("300"));
+    w.fake.set(KEY_1, Behavior::RateLimitedRetryAfterSecs(300));
     assert_eq!(
         error_code(&w.say().await).as_deref(),
         Some("classroom_ai_unavailable")
@@ -762,7 +762,7 @@ async fn invalid_or_exhausted_primary_keys_also_trigger_the_switch(pool: PgPool)
         let w = world(if i == 0 {
             pool.clone()
         } else {
-            pool_clone(&pool).await
+            truncate_for_next_round(&pool).await
         })
         .await;
         w.add_key(w.owner, "openai", KEY_1).await;
