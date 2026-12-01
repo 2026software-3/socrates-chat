@@ -479,16 +479,16 @@ pub async fn create_classroom(app: &Router, cookie: &str, name: &str) -> String 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-pub async fn import_roster(
+pub async fn import_roster_linking_emails(
     app: &Router,
     cookie: &str,
     classroom: &str,
     text: &str,
 ) -> Response<Body> {
-    import_roster_as(app, Some(cookie), classroom, text).await
+    import_roster_linking_emails_as(app, Some(cookie), classroom, text).await
 }
 
-pub async fn import_roster_as(
+pub async fn import_roster_linking_emails_as(
     app: &Router,
     cookie: Option<&str>,
     classroom: &str,
@@ -648,7 +648,7 @@ pub async fn start_from_activity(app: &Router, cookie: &str, activity_id: &str) 
 }
 
 pub async fn add_student(app: &Router, a: &Actors, sub: &str, email: &str) -> String {
-    let res = import_roster(app, &a.admin, &a.classroom, email).await;
+    let res = import_roster_linking_emails(app, &a.admin, &a.classroom, email).await;
     assert!(res.status().is_success());
     login_as(app, sub, email).await
 }
@@ -782,7 +782,7 @@ pub async fn seed_classroom(app: &Router, admin: &str) -> (String, String) {
 pub async fn seed_actors(app: &Router) -> Actors {
     let admin = login_as(app, "sub-admin", "admin@example.com").await;
     let (teacher, classroom) = seed_classroom(app, &admin).await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &admin,
         &classroom,

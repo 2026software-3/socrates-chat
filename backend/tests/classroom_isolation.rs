@@ -112,7 +112,7 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let topic = create_topic(app, &a, "電車難題").await;
     let room_b = create_classroom(app, &other_teacher, B_ROOM_NAME).await;
     assert!(
-        import_roster(app, &other_teacher, &room_b, B_EMAIL)
+        import_roster_linking_emails(app, &other_teacher, &room_b, B_EMAIL)
             .await
             .status()
             .is_success()

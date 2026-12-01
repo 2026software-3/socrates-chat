@@ -78,7 +78,8 @@ async fn import_credentials_name_the_number_student_number(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    let res = import_roster(&app, &a.teacher, &a.classroom, "合成學生,22222222b").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "合成學生,22222222b").await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     let credential = &body["credentials"][0];

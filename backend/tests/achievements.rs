@@ -279,7 +279,10 @@ async fn zero_point_unlock_writes_no_ledger_row(pool: PgPool) {
 #[sqlx::test]
 async fn achievements_and_points_survive_removal_and_account_disabling(pool: PgPool) {
     use axum::http::StatusCode;
-    use common::{get, import_roster, json_body, json_req, login_as, seed_actors, send, test_app};
+    use common::{
+        get, import_roster_linking_emails, json_body, json_req, login_as, seed_actors, send,
+        test_app,
+    };
     use serde_json::json;
 
     let app = test_app(pool.clone());
@@ -310,7 +313,7 @@ async fn achievements_and_points_survive_removal_and_account_disabling(pool: PgP
     );
     assert_eq!(counts(&pool, user_id).await, (1, 1));
     assert!(
-        import_roster(
+        import_roster_linking_emails(
             &app,
             &actors.teacher,
             &actors.classroom,

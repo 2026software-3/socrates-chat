@@ -372,7 +372,7 @@ async fn roster_import_generates_temporary_passwords_for_new_students(pool: PgPo
     let app = test_app(pool);
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
     let (_teacher, room) = seed_classroom(&app, &admin).await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         &app,
         &admin,
         &room,
@@ -405,7 +405,8 @@ async fn roster_import_generates_temporary_passwords_for_new_students(pool: PgPo
     assert_ne!(res.status(), StatusCode::FORBIDDEN);
     assert_ne!(res.status(), StatusCode::UNAUTHORIZED);
 
-    let res = import_roster(&app, &admin, &room, "甲,11000001A,s1@example.com").await;
+    let res =
+        import_roster_linking_emails(&app, &admin, &room, "甲,11000001A,s1@example.com").await;
     let body = json_body(res).await;
     assert_eq!(body["added"], 0);
     assert_eq!(body["credentials"].as_array().unwrap().len(), 0);
@@ -423,7 +424,7 @@ async fn roster_import_does_not_touch_an_existing_google_account(pool: PgPool) {
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
     let (_teacher, room) = seed_classroom(&app, &admin).await;
     login_as(&app, "sub-s", "student@example.com").await;
-    let res = import_roster_as(&app, Some(&admin), &room, "學生,10000000A").await;
+    let res = import_roster_linking_emails_as(&app, Some(&admin), &room, "學生,10000000A").await;
     let body = json_body(res).await;
     assert_eq!(body["added"], 1);
     assert_eq!(body["credentials"].as_array().unwrap().len(), 1);
@@ -550,7 +551,9 @@ async fn google_login_does_not_inherit_the_must_change_gate(pool: PgPool) {
 async fn teachers_importing_the_roster_get_student_credentials(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    let res = import_roster_as(&app, Some(&a.teacher), &a.classroom, "學生,11000003A").await;
+    let res =
+        import_roster_linking_emails_as(&app, Some(&a.teacher), &a.classroom, "學生,11000003A")
+            .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     assert_eq!(body["added"], 1);

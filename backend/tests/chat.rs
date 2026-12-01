@@ -362,7 +362,7 @@ async fn ended_conversation_rejects_new_messages(pool: PgPool) {
 async fn conversation_content_is_owner_only(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &a.admin,
         &a.classroom,

@@ -94,7 +94,8 @@ async fn another_classroom_student_cannot_discover_activities_or_topics(pool: Pg
     .await;
     assert_eq!(res.status(), StatusCode::OK);
     let room = create_classroom(&app, &a.teacher, "其他學生的教室").await;
-    let res = import_roster(&app, &a.teacher, &room, "other-student@example.com").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &room, "other-student@example.com").await;
     assert!(res.status().is_success());
     let other = login_as(&app, "other-student", "other-student@example.com").await;
     let nonexistent = Uuid::new_v4().to_string();
