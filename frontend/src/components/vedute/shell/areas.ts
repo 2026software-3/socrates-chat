@@ -61,10 +61,15 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     {
       id: 'companion',
       numeral: 'V',
-      to: '/parts',
+      to: '/companion',
       labelKey: 'shell.area.student.companion',
       shortLabelKey: 'shell.area.student.companion.short',
       building: 'castor',
+      subTabs: [
+        { to: '/companion', labelKey: 'companion.looks' },
+        { to: '/companion/dress', labelKey: 'companion.dress' },
+        { to: '/parts', labelKey: 'companion.store' },
+      ],
     },
     {
       id: 'profile',
@@ -212,7 +217,7 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')
     if (matchesPrefix(pathname, '/tasks')) return byId('tasks')
-    if (matchesPrefix(pathname, '/parts')) return byId('companion')
+    if (matchesPrefix(pathname, '/companion') || matchesPrefix(pathname, '/parts')) return byId('companion')
     if (matchesPrefix(pathname, '/account')) return byId('profile')
     return undefined
   }

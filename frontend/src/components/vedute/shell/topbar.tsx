@@ -2,7 +2,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, Menu } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
-import { useT } from '@/i18n'
+import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 import type { Me } from '@/lib/types'
 import { AccountMenu } from './account-menu'
@@ -45,7 +45,7 @@ export function Topbar({
   languageDisabled,
   onLogout,
 }: TopbarProps) {
-  const t = useT()
+  const { lang, t } = useI18n()
   const [accountOpen, setAccountOpen] = useState(false)
   const accountBtnRef = useRef<HTMLButtonElement>(null)
   const locationBtnRef = useRef<HTMLButtonElement>(null)
@@ -117,7 +117,7 @@ export function Topbar({
         {role === 'student' && points !== undefined && points !== null && (
           <div className="hidden items-baseline gap-1.5 whitespace-nowrap md:inline-flex">
             <span className="type-note text-ink-soft">{t('shell.points.label')}</span>
-            <span className="type-body-strong text-ochra tabular-nums">{points}</span>
+            <span className="type-body-strong text-ochra tabular-nums">{points.toLocaleString(lang)}</span>
           </div>
         )}
 

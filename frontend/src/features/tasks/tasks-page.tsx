@@ -1,46 +1,175 @@
-import { useState } from 'react'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
-import { Button } from '@/components/ui/button'
-import { useT } from '@/i18n'
-import { api } from '@/lib/api'
+import { useContext, useId, useRef, useState } from 'react'
+import { PageHeader } from '@/components/page'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
+import { TaskCard, TaskCardSkeleton, TaskProgress } from '@/components/vedute/task-card'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { errorText, useI18n } from '@/i18n'
+import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
+import { AchievementsPreview, PointsHistoryPreview } from './task-previews'
 
 export type Task = { id: string; period: 'daily' | 'weekly'; goal: number; reward: number }
 type TaskView = Task & { period_start: string; progress: number; claimed: boolean }
 
+const periods = ['daily', 'weekly'] as const
+const taskGrid = 'grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5 lg:border lg:border-ink-faint lg:bg-paper lg:p-4'
+
+function TasksSkeleton({ label }: { label: string }) {
+  return (
+    <SkeletonRegion loadingLabel={label} className="space-y-6">
+      {periods.map((period) => (
+        <div key={period} className="space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <Skeleton className="h-7 w-24" />
+            <Skeleton className="h-2 w-3/4 max-w-md" />
+          </div>
+          <div className={taskGrid}><TaskCardSkeleton /></div>
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
+}
+
+function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
+  period: Task['period']
+  tasks: TaskView[]
+  busy: string | undefined
+  claimDisabled: boolean
+  onClaim: (task: TaskView) => void
+}) {
+  const { t, lang } = useI18n()
+  const titleId = useId()
+  const title = t(period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')
+  const taskName = t(period === 'daily' ? 'tasks.daily' : 'tasks.weekly')
+  const numbers = new Intl.NumberFormat(lang)
+  // The group meter counts tasks that have reached their goal, whether or not the reward was claimed.
+  const completed = tasks.filter((task) => task.progress >= task.goal).length
+
+  return (
+    <section aria-labelledby={titleId} className="space-y-3 lg:border-t lg:border-ink-faint lg:pt-3 lg:first:border-t-0 lg:first:pt-0">
+      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-8">
+        <h2 id={titleId} className="type-h2">{title}</h2>
+        <div className="flex flex-1 items-center gap-6">
+          <span className="type-note shrink-0 text-ink-soft lg:type-body-strong">{t('tasks.groupProgress')}</span>
+          <TaskProgress label={t('tasks.groupProgressLabel', { period: title })} value={completed} total={tasks.length} />
+        </div>
+      </div>
+      <div className={taskGrid}>
+        {tasks.map((task) => (
+          <TaskCard key={task.id}
+            title={taskName}
+            progress={t('tasks.progress', { current: numbers.format(task.progress), goal: numbers.format(task.goal) })}
+            reward={t('tasks.reward', { points: numbers.format(task.reward) })}
+            state={task.claimed ? 'claimed' : task.progress < task.goal ? 'incomplete' : 'ready'}
+            statusLabel={t(task.claimed ? 'tasks.claimed' : 'tasks.incomplete')}
+            actionLabel={t(busy === task.id ? 'tasks.claiming' : 'tasks.claim')}
+            disabled={claimDisabled}
+            onClaim={() => onClaim(task)}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
 export function TasksPage() {
-  const t = useT()
+  const { t, lang } = useI18n()
   const { data, loading, error, reload } = useFetch<TaskView[]>('/api/tasks')
+  const balance = useContext(StudentPointsContext)
   const [busy, setBusy] = useState<string>()
-  const [claimError, setClaimError] = useState<unknown>()
+  const [activeTab, setActiveTab] = useState('tasks')
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const inFlight = useRef(false)
+  const nextNotificationId = useRef(0)
   const claimDisabled = busy !== undefined || loading || error !== undefined
+  const numbers = new Intl.NumberFormat(lang)
+  const title = t('shell.area.student.tasks')
 
   async function claim(task: TaskView) {
-    if (claimDisabled) return
+    if (inFlight.current || claimDisabled || task.claimed || task.progress < task.goal) return
+    inFlight.current = true
     setBusy(task.id)
-    setClaimError(undefined)
     try {
-      await api.post(`/api/tasks/${encodeURIComponent(task.id)}/claim`, { period_start: task.period_start })
-      reload()
+      const claimed = await api.post<TaskView>(`/api/tasks/${encodeURIComponent(task.id)}/claim`, { period_start: task.period_start })
+      setNotification({
+        id: ++nextNotificationId.current,
+        kind: 'success',
+        message: t('tasks.claimSuccess', { points: numbers.format(claimed.reward) }),
+      })
     } catch (err) {
-      setClaimError(err)
-      reload()
+      const message = errorText(t, err)
+      const requestId = isApiError(err) && err.requestId
+      setNotification({
+        id: ++nextNotificationId.current,
+        kind: 'error',
+        message: requestId ? `${message} ${t('common.requestId', { id: requestId })}` : message,
+      })
     } finally {
+      // A lost response or conflict can also leave both resources out of date.
+      reload()
+      balance?.reload()
+      inFlight.current = false
       setBusy(undefined)
     }
   }
 
-  return <Page title={t('tasks.title')}>
-    {loading && !data ? <LoadingBlock /> : null}
-    {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
-    {claimError ? <ErrorBlock error={claimError} onRetry={() => { setClaimError(undefined); reload() }} /> : null}
-    {data?.length === 0 ? <EmptyBlock>{t('tasks.empty')}</EmptyBlock> : null}
-    {data?.map((task) => <section key={task.id} className="space-y-2 rounded-md border p-4">
-      <h2 className="font-medium">{t(task.period === 'daily' ? 'tasks.daily' : 'tasks.weekly')}</h2>
-      <p>{t('tasks.progress', { current: task.progress, goal: task.goal })}</p>
-      <p>{t('tasks.reward', { points: task.reward })}</p>
-      {task.claimed ? <span>{t('tasks.claimed')}</span> : task.progress < task.goal ? <span>{t('tasks.incomplete')}</span> :
-        <Button disabled={claimDisabled} onClick={() => void claim(task)}>{busy === task.id ? t('tasks.claiming') : t('tasks.claim')}</Button>}
-    </section>)}
-  </Page>
+  return (
+    <>
+      <PageHeader title={title} description={t('tasks.description')} />
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="max-w-5xl gap-5 md:-mx-1 lg:-mx-2 lg:-mt-3 lg:gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <TabsList aria-label={title}>
+            <TabsTrigger value="tasks">{t('tasks.nav')}</TabsTrigger>
+            <TabsTrigger value="achievements">{t('tasks.achievementsTab')}</TabsTrigger>
+            <TabsTrigger value="history">{t('tasks.historyTab')}</TabsTrigger>
+          </TabsList>
+          {activeTab === 'tasks' && balance?.loading && !balance.data ? (
+            <div className="md:hidden">
+              <SkeletonRegion loadingLabel={t('common.loading')}><Skeleton className="h-5 w-24" /></SkeletonRegion>
+            </div>
+          ) : null}
+          {activeTab === 'tasks' && balance?.data && !balance.error && (
+            <p className="type-body-strong text-ochra md:hidden" aria-live="polite">
+              {t('tasks.balance', { points: numbers.format(balance.data.balance) })}
+            </p>
+          )}
+        </div>
+        <TabsContent value="tasks" className="space-y-4">
+          {balance?.error && (
+            <Alert kind="error">
+              <span>{t('tasks.balanceError')}</span>
+              <Button variant="link" onClick={balance.reload} disabled={balance.loading}>{t('common.retry')}</Button>
+            </Alert>
+          )}
+          {loading && !data && <TasksSkeleton label={t('common.loading')} />}
+          {error && (
+            <Alert kind="error">
+              <span>{errorText(t, error)}</span>
+              {error.requestId && <span>{t('common.requestId', { id: error.requestId })}</span>}
+              <Button variant="link" onClick={reload} disabled={loading}>{t('common.retry')}</Button>
+            </Alert>
+          )}
+          {!error && data?.length === 0 && (
+            <p className="type-body border-y border-ink-faint py-6 text-center text-ink-soft">{t('tasks.empty')}</p>
+          )}
+          {periods.map((period) => {
+            const tasks = data?.filter((task) => task.period === period) ?? []
+            return tasks.length > 0 && (
+              <TaskGroup key={period} period={period} tasks={tasks} busy={busy} claimDisabled={claimDisabled}
+                onClaim={(task) => void claim(task)} />
+            )
+          })}
+        </TabsContent>
+        <TabsContent value="achievements"><AchievementsPreview /></TabsContent>
+        <TabsContent value="history"><PointsHistoryPreview balance={balance} /></TabsContent>
+      </Tabs>
+      <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
+        setNotification((current) => current?.id === id ? null : current)
+      }} />
+    </>
+  )
 }

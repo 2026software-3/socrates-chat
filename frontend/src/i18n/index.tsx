@@ -12,6 +12,7 @@ import { complaintMessages } from '@/features/complaints/messages'
 import { voiceMessages } from '@/features/chat/voice/messages'
 import { dashboardMessages } from '@/features/dashboard/messages'
 import { studentMessages } from '@/features/student/messages'
+import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { teacherMessages } from '@/features/teacher/messages'
@@ -25,6 +26,7 @@ const bundles = [
   bookMessages,
   authMessages,
   studentMessages,
+  companionMessages,
   taskMessages,
   purchaseMessages,
   chatMessages,
