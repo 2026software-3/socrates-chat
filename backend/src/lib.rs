@@ -330,6 +330,38 @@ mod version_tests {
 }
 
 #[cfg(test)]
+mod maintenance_exempt_tests {
+    use super::maintenance_exempt;
+
+    fn frontend_contract_pattern() -> regex::Regex {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../frontend/src/test/contract.ts"
+        );
+        let source = std::fs::read_to_string(path).expect("frontend contract helper is readable");
+        let literal = source
+            .lines()
+            .find_map(|line| line.strip_prefix("const MAINTENANCE_EXEMPT = /"))
+            .and_then(|rest| rest.strip_suffix('/'))
+            .expect("contract.ts declares MAINTENANCE_EXEMPT as a regex literal");
+        regex::Regex::new(&literal.replace("\\/", "/")).expect("MAINTENANCE_EXEMPT compiles")
+    }
+
+    #[test]
+    fn matches_the_frontend_contract_helper_for_every_documented_path() {
+        let frontend = frontend_contract_pattern();
+        let documented = crate::openapi::document().paths.paths.into_keys();
+        for path in documented.chain(["/api/docs".into(), "/api/docs/index.html".into()]) {
+            assert_eq!(
+                maintenance_exempt(&path),
+                frontend.is_match(&path),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod timeout_observability_tests {
     use std::{sync::Arc, time::Duration};
 
