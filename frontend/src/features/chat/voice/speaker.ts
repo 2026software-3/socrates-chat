@@ -44,8 +44,10 @@ type Chunk = { text: string; onStart?: (path: PlaybackPath) => void }
 
 export function createSpeaker(lang: string, conversationLang: string): Speaker {
   let usesBackend = false
-  let backendRequests = 0
-  let perSentence = false
+  let backendRequestsThisTurn = 0
+  let backendPacesBySentence = false
+  const backendRequestsCapped = () => usesBackend && !backendPacesBySentence
+  const onlyLastBackendRequestLeft = () => backendRequestsThisTurn >= BACKEND_SPEECH_MAX_REQUESTS - 1
 
   async function speakWithBrowser({ text, onStart }: Chunk, signal: AbortSignal): Promise<boolean> {
     const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined
@@ -75,7 +77,7 @@ export function createSpeaker(lang: string, conversationLang: string): Speaker {
   }
 
   async function speakWithBackend({ text, onStart }: Chunk, signal: AbortSignal): Promise<void> {
-    backendRequests += 1
+    backendRequestsThisTurn += 1
     let url: string | undefined
     try {
       const res = await fetch('/api/voice/speech', {
@@ -86,7 +88,7 @@ export function createSpeaker(lang: string, conversationLang: string): Speaker {
         signal,
       }).finally(markAiUsageStale)
       if (!res.ok) throw new SpeechUnavailableError()
-      perSentence = res.headers.get('X-Speech-Pacing') === 'sentence'
+      backendPacesBySentence = res.headers.get('X-Speech-Pacing') === 'sentence'
       url = URL.createObjectURL(await res.blob())
       if (signal.aborted) return
       const src = url
@@ -120,9 +122,8 @@ export function createSpeaker(lang: string, conversationLang: string): Speaker {
       if (usesBackend && !signal.aborted) await speakWithBackend(chunk, signal)
     },
     {
-      merge: (chunk, next) =>
-        usesBackend && !perSentence ? { ...chunk, text: `${chunk.text} ${next.text}` } : undefined,
-      hold: () => usesBackend && !perSentence && backendRequests >= BACKEND_SPEECH_MAX_REQUESTS - 1,
+      merge: (chunk, next) => (backendRequestsCapped() ? { ...chunk, text: `${chunk.text} ${next.text}` } : undefined),
+      hold: () => backendRequestsCapped() && onlyLastBackendRequestLeft(),
     },
   )
   let turn = 0
@@ -130,7 +131,7 @@ export function createSpeaker(lang: string, conversationLang: string): Speaker {
   function open(onStart?: (path: PlaybackPath) => void): SpeechTurn {
     const id = String(++turn)
     const outcome = queue.begin(id)
-    backendRequests = 0
+    backendRequestsThisTurn = 0
     let started = false
     const startOnce = (path: PlaybackPath) => {
       if (started) return
