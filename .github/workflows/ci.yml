@@ -59,7 +59,7 @@ jobs:
           if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             frontend=true
           fi
-          if grep -qE '^(\.github/scripts/|\.github/workflows/ci\.yml$|commitlint\.config\.mjs$)' <<< "$files"; then
+          if grep -qE '^(\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$)' <<< "$files"; then
             scripts=true
           fi
 
@@ -201,6 +201,7 @@ jobs:
       - run: .github/scripts/staging-sync.test.sh
       - run: .github/scripts/staging-promote.test.sh
       - run: .github/scripts/commitlint-config.test.sh
+      - run: .github/scripts/maintainers.test.sh
 
   # 永遠執行的匯總檢查（Protect main ruleset 的單一 required status check）。
   # 未觸發的區塊為 skipped 視為通過；任一已觸發 job 失敗或取消皆擋下 PR。
