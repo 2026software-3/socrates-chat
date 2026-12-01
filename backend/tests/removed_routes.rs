@@ -1,6 +1,3 @@
-//! 已移除的路由：舊路徑仍須回 404（或 405），且 OpenAPI 文件不得再列出。
-//! 新增「某路由已移除」的檢查時，加一列到 `REMOVED` 即可。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -8,7 +5,6 @@ use common::*;
 use serde_json::json;
 use sqlx::PgPool;
 
-/// 以哪個角色呼叫。
 #[derive(Clone, Copy)]
 enum As {
     Admin,
@@ -18,13 +14,10 @@ enum As {
 
 struct Removed {
     method: &'static str,
-    /// `{topic}` 會換成實際存在的主題 id，確保 404 來自路由被移除而非 id 不存在。
     path: &'static str,
     as_: As,
     body: Option<&'static str>,
-    /// 允許的狀態碼（路由不存在，或該路徑只剩其他方法時為 405）。
     statuses: &'static [StatusCode],
-    /// OpenAPI 裡不得出現的 (path, method)。
     not_in_openapi: Option<(&'static str, &'static str)>,
 }
 
@@ -127,7 +120,6 @@ async fn removed_routes_stay_removed(pool: PgPool) {
         }
     }
 
-    // 舊的刪除學生路由不得產生副作用：學生仍在、沒有任何稽核紀錄
     let students: i64 =
         sqlx::query_scalar("SELECT count(*) FROM users WHERE email = 'student@example.com'")
             .fetch_one(&pool)

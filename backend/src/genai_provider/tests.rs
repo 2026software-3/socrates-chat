@@ -1,7 +1,3 @@
-//! `GenaiProvider` 對本機假 HTTP 服務的測試（#594）：只從外面觀察它送出什麼、吐出什麼，
-//! 涵蓋 OpenAI 相容、Anthropic、Gemini 三種協定家族；不呼叫真的供應商。
-//! 全部使用合成資料。
-
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -68,7 +64,6 @@ impl Family {
         }
     }
 
-    /// 串流回應：「你」「好」兩段文字；`usage` 為真時帶 11 輸入、7 輸出 token。
     fn stream_body(self, usage: bool) -> String {
         match self {
             Self::OpenAi => {
@@ -150,7 +145,6 @@ impl Family {
         }
     }
 
-    /// 非串流回應（結構化輸出），一律帶 11 輸入、7 輸出 token。
     fn json_body(self, text: &str) -> String {
         match self {
             Self::OpenAi => json!({"id":"c","object":"chat.completion","model":MODEL,
@@ -169,8 +163,6 @@ impl Family {
     }
 }
 
-// ---- 假 HTTP 服務 ----
-
 #[derive(Clone)]
 enum Reply {
     Body {
@@ -179,7 +171,6 @@ enum Reply {
         body: String,
         headers: Vec<(&'static str, &'static str)>,
     },
-    /// 先送出一段串流內容，再把連線異常中斷。
     StreamThenAbort(String),
 }
 
@@ -262,7 +253,6 @@ async fn handle(State(s): State<Srv>, uri: Uri, headers: HeaderMap, body: Bytes)
     }
 }
 
-/// 回傳（端點，收到的請求）。端點以 `/` 結尾，與供應商名單提供的固定端點同形。
 async fn spawn(reply: Reply) -> (String, Requests) {
     let seen: Requests = Arc::default();
     let app = Router::new().fallback(handle).with_state(Srv {
@@ -302,7 +292,6 @@ fn json_request() -> StructuredRequest {
     }
 }
 
-/// 串流到底；回傳已收到的文字與最後的錯誤（若有）。
 async fn drain(provider: &GenaiProvider) -> (String, Option<AiError>) {
     let mut stream = match provider.stream_chat(chat_request()).await {
         Ok(s) => s,
@@ -324,8 +313,6 @@ fn assert_clean(error: &AiError, context: &str) {
         assert!(!shown.contains(s), "{context}: error leaks {s}: {shown}");
     }
 }
-
-// ---- 串流對話 ----
 
 #[tokio::test]
 async fn streams_text_with_the_explicit_key_model_and_messages_for_every_family() {
@@ -387,8 +374,6 @@ async fn usage_stays_unreported_when_the_provider_gives_none() {
     }
 }
 
-// ---- 結構化輸出 ----
-
 #[tokio::test]
 async fn complete_json_sends_the_schema_and_returns_text_model_and_usage() {
     for family in FAMILIES {
@@ -432,8 +417,6 @@ async fn a_successful_reply_without_usable_text_is_invalid_output() {
         assert_clean(&error, &format!("{family:?}"));
     }
 }
-
-// ---- 失敗分類 ----
 
 struct FailureCase {
     status: u16,
@@ -562,7 +545,6 @@ async fn rate_limit_details_keep_only_the_fixed_code_and_remaining_counts() {
     assert_eq!(error.provider_code(), Some("rate_limit_exceeded"));
     assert_eq!(error.ratelimit_remaining_tokens(), Some(12345));
 
-    // 不像固定代碼的值（含空白或過長）、數字代碼、非數字的剩餘量：一律不記
     for body in [
         json!({"error": {"code": format!("{PROVIDER_BODY} with spaces")}}).to_string(),
         json!({"error": {"code": "x".repeat(65)}}).to_string(),
@@ -598,7 +580,6 @@ async fn an_unreachable_endpoint_is_a_connection_failure() {
 #[tokio::test]
 async fn a_connection_cut_mid_stream_is_an_error_after_the_text_already_sent() {
     for family in FAMILIES {
-        // 只取第一段文字之前的內容，後面直接斷線
         let first = family
             .stream_body(false)
             .split("\n\n")
@@ -618,8 +599,6 @@ async fn a_connection_cut_mid_stream_is_an_error_after_the_text_already_sent() {
         assert_clean(&error, &format!("{family:?}"));
     }
 }
-
-// ---- 日誌不洩漏 ----
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -643,8 +622,6 @@ impl<'a> MakeWriter<'a> for Captured {
     }
 }
 
-/// 走過各種失敗路徑（HTTP 錯誤、無法解析的成功回應、串流中斷），以實際會用的 filter
-/// （就算 `RUST_LOG=trace`）擷取全部日誌，不得出現 key、系統提示、學生訊息或供應商回應本文。
 #[tokio::test]
 async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
     let captured = Captured::default();

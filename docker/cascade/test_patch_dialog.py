@@ -1,6 +1,3 @@
-"""patch_dialog 的測試。用法（需安裝 sglang-omni==0.2.0 的 python）：python3 docker/cascade/test_patch_dialog.py
-
-不修改已安裝的套件：把安裝的 dialog.py 讀進來、套補丁後載入成另一個模組來跑。"""
 import importlib.metadata
 import importlib.util
 import pathlib
@@ -39,7 +36,6 @@ def transcript(text: str) -> TimedChunk:
 
 
 def feed(dialog, *steps):
-    """每一步送進一個 chunk，回傳每一步新增的輸出種類。"""
     out, kinds = [], []
     dialog.emit = out.append
     for chunk in steps:
@@ -63,7 +59,6 @@ class PatchDialog(unittest.TestCase):
         return base.Dialog(base.DialogConfig()), patched.Dialog(patched.DialogConfig())
 
     def test_baseline_cuts_the_reply_as_it_opens_when_speech_continues(self):
-        # 保留這個對照：證明下面的差異來自補丁，而不是情境本身
         base, _ = self.dialogs()
         kinds = feed(
             base,
@@ -106,7 +101,6 @@ class PatchDialog(unittest.TestCase):
             patch_dialog.patch_source("class Dialog:\n    pass\n")
 
     def test_startup_script_fails_when_the_installed_source_is_not_the_expected_one(self):
-        # 升版後對不上原始碼：patch_dialog.py 以例外結束（非 0），entrypoint 的 set -e 擋住 exec，cascade 不會帶著沒補丁的 Dialog 啟動
         with tempfile.TemporaryDirectory() as tmp:
             other = pathlib.Path(tmp, "dialog.py")
             other.write_text("class Dialog:\n    pass\n", encoding="utf-8")

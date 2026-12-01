@@ -1,6 +1,5 @@
 export default {
   extends: ['@commitlint/config-conventional'],
-  // 不是人寫的、或只是留在 deploy 分支歷史裡的訊息，不該讓檢查失敗（見 .github/scripts/commitlint-config.test.sh）。
   // 預設的 Merge pull request／Merge branch／Revert 等仍然照樣略過。
   ignores: [
     // GitHub CodeQL autofix 自動產生的提交，沒有 type

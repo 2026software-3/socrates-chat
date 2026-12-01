@@ -1,5 +1,3 @@
-/* Override generated shadcn styles without changing the primitives used by existing pages. */
-/* Timing follows the interior prototype's sheet and scrim transitions. */
 :where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
@@ -181,15 +179,10 @@
   @apply type-switch-label cursor-pointer;
 }
 
-/* 點標籤也會切換開關，所以游標跟開關一致；停用或鎖定時一起變成 not-allowed。 */
 span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   @apply cursor-not-allowed;
 }
 
-/*
- * 紙上橫線：兩層背景畫在欄位最下緣，不用 border。底層是 1px 淡墨線；焦點時上層 2px 紅粉筆線
- * 從左畫到右「蓋住」底層，所以焦點的線只有 2px，不會跟原本的線疊加。
- */
 .vedute-input {
   @apply type-control h-auto min-h-11 w-full rounded-none border-0 bg-transparent px-0 pt-2 text-ink;
   --vedute-field-line: var(--color-chalk);
@@ -238,7 +231,6 @@ textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
 }
 
-/* 下拉選單：一張壓在紙上的紙條。紙底、1px 墨框、內側一圈淡墨版痕線，不加投影（The Pressed Not Lifted Rule）。 */
 .vedute-select-trigger {
   @apply flex cursor-pointer items-center justify-between gap-2 text-left;
 }
@@ -279,7 +271,6 @@ textarea.vedute-input {
   @apply type-control relative flex min-h-11 cursor-pointer items-center gap-3 py-2 pr-3 pl-4 text-ink outline-none select-none;
 }
 
-/* 目前指到（滑鼠或鍵盤）：深紙底＋左側 3px 紅粉筆線，跟頁籤、目前位置同一種記號。 */
 .vedute-select-item::before {
   @apply pointer-events-none absolute inset-y-1 left-1 w-0.75 bg-chalk content-[''];
   scale: 1 0;
@@ -310,12 +301,10 @@ textarea.vedute-input {
   @apply ml-0;
 }
 
-/* 不能選：淡墨字、不反白，原因寫在 hint，不用透明度。 */
 .vedute-select-item[data-disabled] {
   @apply cursor-not-allowed text-ink-soft;
 }
 
-/* 封存、停用的選項把名稱劃掉（原因留在右側 hint，不劃） */
 .vedute-select-item[data-disabled] > span:first-child {
   @apply line-through decoration-ink-soft decoration-1;
 }
@@ -352,9 +341,8 @@ textarea.vedute-input {
 }
 
 /*
- * 停用的頁籤跟停用的按鈕、開關、選項一樣用 not-allowed：頁籤看起來就是可以點的東西，
- * 用 default 會讓人以為游標沒對準或頁面沒反應。shadcn 的 disabled:pointer-events-none 會讓游標穿透，
- * 所以跟 .vedute-button:disabled 一樣改回 pointer-events-auto（按鈕本身仍是 disabled，不會觸發）。
+ * shadcn 的 disabled:pointer-events-none 會讓游標穿透，所以跟 .vedute-button:disabled 一樣改回
+ * pointer-events-auto（按鈕本身仍是 disabled，不會觸發）。
  */
 .vedute-tab:disabled {
   @apply pointer-events-auto cursor-not-allowed text-ink-soft;

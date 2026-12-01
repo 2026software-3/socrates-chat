@@ -1,5 +1,3 @@
-//! `GET /api/admin/metrics` 的角色授權與維護模式整合測試（需 PostgreSQL）。
-
 mod common;
 
 use axum::{
@@ -39,7 +37,6 @@ async fn only_admins_or_valid_bearer_token_can_scrape_metrics(pool: PgPool) {
         }
     }
 
-    // 即使反向代理附帶無關的 Authorization 標頭，持有有效管理者 session cookie 仍可存取
     let with_proxy_auth = send(
         &app,
         Request::get(METRICS)
@@ -51,7 +48,6 @@ async fn only_admins_or_valid_bearer_token_can_scrape_metrics(pool: PgPool) {
     .await;
     assert_eq!(with_proxy_auth.status(), StatusCode::OK);
 
-    // 維護模式開啟時，使用有效 METRICS_TOKEN 的監控抓取仍可正常取得指標
     let enable = send(
         &app,
         json_req(

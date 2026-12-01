@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
-# Tests project-status.sh against a fake `gh`, including transient and permanent API failures.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/bin"
 
-# Fake gh. It answers by looking for a marker in its arguments.
-#   FAKE_ISSUE_FAILS=n   the first n issue queries return a non-JSON body (-1: always)
-#   FAKE_MUTATION_FAILS=n  same for the status mutation
-#   FAKE_STATUS          Status of issue #7 on the Project (default Backlog)
 cat >"$TMP/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 args="$*"
-count() { # counter name, failures allowed (-1 = always) -> exit 0 when this call should fail
+count() {
   local f="$FAKE_DIR/$1" n=0
   [[ -f "$f" ]] && n=$(<"$f")
   echo $((n + 1)) >"$f"
@@ -38,7 +33,7 @@ FAKE
 chmod +x "$TMP/bin/gh"
 
 failures=0
-run() { # name, expected exit, expected output regex, expected mutation count, env...
+run() {
   local name="$1" want_exit="$2" want_out="$3" want_mut="$4" out code muts=0
   shift 4
   rm -f "$TMP"/issue "$TMP"/mutation "$TMP"/mutations

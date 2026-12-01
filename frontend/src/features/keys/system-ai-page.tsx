@@ -30,7 +30,6 @@ const BASE = '/api/admin/system-ai'
 const MAX_FALLBACKS = 3
 const EMPTY: ModelRef = { provider: '', model: '' }
 
-/** 管理者在介面管理系統 AI：供應商、模型與多把系統 key（加密存資料庫，沒設定時系統用途的 AI 無法使用）。 */
 export function SystemAiPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -39,7 +38,6 @@ export function SystemAiPage() {
   const [provider, setProvider] = useState('')
   const [secret, setSecret] = useState('')
   const [model, setModel] = useState<string>()
-  // 備援清單：沒改過就用伺服器目前的設定
   const [editedFallbacks, setEditedFallbacks] = useState<ModelRef[]>()
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<unknown>()
@@ -107,7 +105,6 @@ export function SystemAiPage() {
       setResults((r) => ({ ...r, [k.id]: res.result === 'usable' ? t('keys.test.usable') : t('keys.test.failed') }))
       data.reload()
     } catch (err) {
-      // 離開頁面時請求被中止：不更新畫面
       if (isAbortError(err) || signal?.aborted) return
       setResults((r) => ({ ...r, [k.id]: errorText(t, err) }))
     }

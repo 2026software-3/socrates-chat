@@ -154,7 +154,6 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.getByRole('combobox', { name: '教室' }).click()
   const enabledOption = page.getByRole('option', { name: '倫理學討論室' })
   await enabledOption.hover()
-  // 指到的選項：深紙底＋左側紅粉筆線，不加底線
   await expect(enabledOption).toHaveCSS('background-color', 'rgb(221, 212, 190)')
   await expect(enabledOption).toHaveCSS('text-decoration-line', 'none')
   const archived = page.getByRole('option', { name: /形上學討論室/ })
@@ -172,8 +171,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.getByRole('button', { name: '顯示儲存失敗' }).click()
   const notice = page.locator('.vedute-toast')
   await expect(notice).toHaveCSS('animation-name', 'vedute-toast-enter')
-  // 取代與關閉的離場動畫只有 150–250ms，不在 e2e 取樣中間狀態（機器忙時會錯過）；這裡只驗證結果，
-  // 動畫參數由 primitives.css 決定。
+  // 取代與關閉的離場動畫只有 150–250ms，不在 e2e 取樣中間狀態（機器忙時會錯過）；這裡只驗證結果。
   await page.getByRole('button', { name: '重試' }).click()
   await expect(notice).toHaveCount(1)
   await expect(notice).toContainText('討論活動已儲存。')
@@ -197,7 +195,6 @@ test('Vedute select distinguishes the current value from keyboard focus', async 
   await expect(current).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(next).toBeFocused()
-  // 已選：粗體＋墨色勾；鍵盤指到：深紙底＋左側紅粉筆線（::before）
   await expect(current).toHaveCSS('font-weight', '700')
   await expect(current.locator('[data-vedute-check] svg')).toBeVisible()
   await expect(current).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
@@ -245,7 +242,6 @@ test('Vedute print components interactions, equal card heights, and semantics', 
   await page.goto('/__design')
   await expect(page.getByRole('heading', { name: 'Vedute 版畫元件' })).toBeVisible()
 
-  // WorkRow expand/collapse toggle by click and keyboard
   const collapseJustice = page.getByRole('button', { name: '收合 2 個版本' })
   await expect(collapseJustice).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByText("Justice: What's the Right Thing to Do?")).toBeVisible()
@@ -260,7 +256,6 @@ test('Vedute print components interactions, equal card heights, and semantics', 
   await expect(page.getByRole('button', { name: '收合 1 個版本' })).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByText('柏拉圖')).toBeVisible()
 
-  // PlateCards in the same grid row share equal height on tablet/desktop
   const grid = page.getByTestId('plate-card-grid')
   const cards = grid.locator('[data-vedute-plate-card]')
   await expect(cards).toHaveCount(3)
@@ -270,17 +265,14 @@ test('Vedute print components interactions, equal card heights, and semantics', 
     expect(Math.abs(firstBox.height - secondBox.height)).toBeLessThanOrEqual(1)
   }
 
-  // StackBar segments follow The No Right-or-Wrong Rule (caeruleum -> ochra -> aerugo -> neutral)
   const distribution = page.getByRole('group', { name: '為救五人該犧牲一人嗎 論點分布' })
   const tones = await distribution.locator('[data-vedute-segment]').evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-tone')),
   )
   expect(tones).toEqual(['caeruleum', 'ochra', 'aerugo', 'neutral'])
 
-  // Compact StageScale shows only the current stage label
   await expect(page.locator('[data-vedute-stage-scale][data-variant="compact"]').first()).toContainText('釐清')
 
-  // PlateCardSkeleton -> PlateCard transition should not shift content below it
   const swapRegion = page.getByTestId('plate-card-swap')
   const belowHeading = page.getByRole('heading', { name: '書目與共用書庫' })
   const getDocTop = (el: Element) => el.getBoundingClientRect().top + window.scrollY
@@ -303,7 +295,6 @@ test('Vedute print components interactions, equal card heights, and semantics', 
   await page.getByRole('button', { name: '重置骨架' }).click()
   await expect(loadedCard).toHaveCount(0)
 
-  // No horizontal overflow across mobile, tablet, or desktop viewports
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
   await expectNoA11yViolations(page)

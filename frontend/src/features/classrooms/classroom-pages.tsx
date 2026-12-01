@@ -17,7 +17,6 @@ import { useI18n, useT } from '@/i18n'
 import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
-/** 依網址的教室 id 找教室；載入中、失敗與找不到都在這裡處理，找到才渲染 `children`。 */
 function WithClassroom({ children }: { children: (classroom: Classroom) => React.ReactNode }) {
   const t = useT()
   const base = useClassroomsBase()
@@ -38,7 +37,6 @@ function WithClassroom({ children }: { children: (classroom: Classroom) => React
   return <>{children(classroom)}</>
 }
 
-/** 單一教室：人數摘要、前往學生名單，以及該教室的討論活動（建立、管理，點活動看論點分布）。 */
 export function ClassroomPage() {
   return <WithClassroom>{(classroom) => <ClassroomBody classroom={classroom} />}</WithClassroom>
 }
@@ -91,7 +89,6 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
   )
 }
 
-/** 教室的學生名單與帳號管理；每位學生可點進去看他的討論情形。 */
 export function ClassroomStudentsPage() {
   const t = useT()
   const base = useClassroomsBase()
@@ -113,7 +110,6 @@ export function ClassroomStudentsPage() {
   )
 }
 
-/** 單一活動：論點分布，以及每位學生的總結（可點進學生）。 */
 export function ClassroomActivityPage() {
   const { activityId } = useParams()
   const accountLanguage = useAccountLanguage()
@@ -126,11 +122,9 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   const base = useClassroomsBase()
   const { lang } = useI18n()
   const room = encodeURIComponent(classroom.id)
-  // 活動可能已封存，所以兩種都查；一個教室的活動數不多，一次取 200 筆
   const active = useFetch<PageResult<Activity>>(`/api/activities?classroom_id=${room}&limit=200`)
   const archived = useFetch<PageResult<Activity>>(`/api/activities?classroom_id=${room}&limit=200&archived=true`)
   const topics = useFetch<Topic[]>('/api/topics')
-  // 題名翻譯只是顯示用；載入中或失敗時退回儀表板給的原文標題
   const topicTitles = useMemo(
     () => new Map((topics.data ?? []).map((item) => [item.id, item.translations?.[lang]?.title])),
     [topics.data, lang],
@@ -210,7 +204,6 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
 }
 
-/** 單一學生在這間教室的討論情形：他完成的每場對話總結（不含原文）。 */
 export function ClassroomStudentPage() {
   const { studentId } = useParams()
   const accountLanguage = useAccountLanguage()

@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Opens (or refreshes) a PR that merges main into the staging deploy branch, and keeps it moving:
-#   1. Rebuilds $SYNC_BRANCH as: origin/$STAGING_BRANCH + a merge commit of origin/$MAIN_BRANCH.
-#   2. Clean merge  -> pushes $SYNC_BRANCH (only when its content changed), creates or edits the PR,
-#                      optionally turns on auto-merge, and closes an open conflict issue.
-#   3. Conflict     -> pushes nothing, opens (or comments on) an issue labelled $CONFLICT_LABEL that names the files.
-#      The conflict is expected, not a failure of this script, so it still exits 0.
-# Merging the PR is what updates staging; the push to $STAGING_BRANCH then triggers staging-deploy.yml
-# (which waits for its environment approval). The PR must be merged with a merge commit, never squashed,
+# The PR must be merged with a merge commit, never squashed,
 # otherwise main stays "not merged" and the next run would try the same commits again.
 # $SYNC_BRANCH is owned by this script and rebuilt every run, so it is updated with --force-with-lease.
 #
@@ -34,7 +27,6 @@ MARKER="<!-- staging-sync -->"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# write <description> <command...>: runs a command that changes GitHub or the remote, unless DRY_RUN.
 write() {
   local what="$1"
   shift
@@ -46,14 +38,14 @@ write() {
 }
 
 git fetch --quiet origin "$MAIN_BRANCH" "$STAGING_BRANCH"
-git fetch --quiet origin "$SYNC_BRANCH" 2>/dev/null || true # absent until the first run
+git fetch --quiet origin "$SYNC_BRANCH" 2>/dev/null || true
 
 main_sha=$(git rev-parse "origin/$MAIN_BRANCH")
 staging_sha=$(git rev-parse "origin/$STAGING_BRANCH")
 
 open_conflict_issue() { gh issue list --repo "$REPO" --label "$CONFLICT_LABEL" --state open --json number --jq '.[0].number // empty'; }
 
-close_conflict_issue() { # reason
+close_conflict_issue() {
   local issue
   issue=$(open_conflict_issue)
   [[ -n "$issue" ]] || return 0
@@ -66,7 +58,6 @@ if git merge-base --is-ancestor "$main_sha" "$staging_sha"; then
   exit 0
 fi
 
-# Name the merge after the newest PR number in main's history so the title reads like the manual ones.
 latest_pr=$(git log -n 30 --format=%s "$main_sha" | grep -oE '#[0-9]+' | head -n 1 || true)
 title="chore(merge): 合併 origin/$MAIN_BRANCH（到 ${latest_pr:-${main_sha:0:7}}）到 $STAGING_BRANCH"
 
@@ -99,7 +90,6 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
   exit 0
 fi
 
-# What this PR brings into staging: main's commits (merges excluded) and any migration files.
 {
   echo "$MARKER"
   echo "每晚自動同步：把 \`$MAIN_BRANCH\` 合進 \`$STAGING_BRANCH\`。**請用 merge commit 合併，不要 squash。** 合併後會觸發 staging 部署（需在 \`staging-deploy\` environment 核准）。"

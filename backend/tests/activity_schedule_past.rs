@@ -18,7 +18,6 @@ async fn create_rejects_past_schedule_times(pool: PgPool) {
     let a = seed_actors(&app).await;
     let topic = create_topic(&app, &a, "schedule").await;
     let before = activity_count(&pool).await;
-    // 開始、結束、含時區偏移後仍在過去，都要拒絕且不建立
     for sched in [
         json!({"opens_at": "2020-01-01T00:00:00Z"}),
         json!({"closes_at": "2020-01-01T00:00:00Z"}),
@@ -77,7 +76,6 @@ async fn update_rejects_changed_past_times_but_keeps_unchanged_ones(pool: PgPool
     assert_eq!(body["opens_at"], "2030-01-01T00:00:00Z");
     assert_eq!(body["closes_at"], "2030-02-01T00:00:00Z");
 
-    // 既有的過去時間（例如已結束的活動）：沒改動就照常可更新，null 清除也可以
     sqlx::query(
         "UPDATE activities SET opens_at = now() - interval '2 days',
                 closes_at = now() - interval '1 day' WHERE id = $1::uuid",
@@ -94,7 +92,6 @@ async fn update_rejects_changed_past_times_but_keeps_unchanged_ones(pool: PgPool
         .await;
         assert_eq!(res.status(), StatusCode::OK, "{patch}");
     }
-    // 前端只到分鐘，送達時已過數秒：「現在這一分鐘」要接受
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:00Z").to_string();
     let res = send(
         &app,

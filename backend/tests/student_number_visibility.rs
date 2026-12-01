@@ -1,7 +1,3 @@
-//! F-30.2 學號可見範圍（S-01.4、S-02.2）：該教室的教師、學生本人與管理者看得到學號（管理者不遮蔽）；
-//! 其他教室的教師與其他學生看不到，送往 AI 服務的請求也不含學號。只使用合成資料。
-//! 欄位命名依 #446：學號是 `student_number`，學生的使用者 UUID 是 `student_user_id`。
-
 mod common;
 
 use std::time::Duration;
@@ -13,9 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// `seed_actors` 匯入的預設學生（`student@example.com`）的合成學號。
 const STUDENT_NUMBER: &str = "10000000A";
-/// 同一間教室另一位學生的合成學號；匯入時用小寫，確認儲存與顯示都是大寫。
 const OTHER_NUMBER: &str = "20000000B";
 
 async fn add_teacher(app: &Router, admin: &str, email: &str) {
@@ -32,7 +26,6 @@ async fn add_teacher(app: &Router, admin: &str, email: &str) {
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
 
-/// 第二位學生加入同一間教室並登入（夾具替帳號填上信箱，讓他能用 Google 登入）。
 async fn add_other_student(app: &Router, a: &Actors) -> String {
     let line = format!("同學,{},other@example.com", OTHER_NUMBER.to_lowercase());
     let res = import_roster(app, &a.teacher, &a.classroom, &line).await;
@@ -40,7 +33,6 @@ async fn add_other_student(app: &Router, a: &Actors) -> String {
     login_as(app, "sub-other", "other@example.com").await
 }
 
-/// 直接寫入一份已完成的總結（不經過 AI），並讓對話結束。
 async fn finish(pool: &PgPool, conversation: &str) {
     let id: Uuid = conversation.parse().unwrap();
     sqlx::query(
@@ -82,12 +74,10 @@ async fn students_see_only_their_own_student_number(pool: PgPool) {
         ok_json(&app, "/api/me", &other).await["student_number"],
         OTHER_NUMBER
     );
-    // 教師與管理者的帳號沒有學號
     for cookie in [&a.teacher, &a.admin] {
         assert!(ok_json(&app, "/api/me", cookie).await["student_number"].is_null());
     }
 
-    // 學生能用的端點都不帶出同學的學號
     for path in [
         "/api/me",
         "/api/conversations",
@@ -102,7 +92,6 @@ async fn students_see_only_their_own_student_number(pool: PgPool) {
             "{path} leaks a classmate's student number"
         );
     }
-    // 名單、學生帳號與總結列表都只給教師與管理者
     for path in [
         format!("/api/classrooms/{}/roster", a.classroom),
         format!("/api/classrooms/{}/students", a.classroom),
@@ -114,8 +103,6 @@ async fn students_see_only_their_own_student_number(pool: PgPool) {
     }
 }
 
-/// 學號屬於帳號、與角色無關：學生的信箱後來被加進教師名單，同時具備教師與學生身分時，
-/// `/api/me` 仍回傳自己的學號（只會是自己的，不會外露他人資料）。
 #[sqlx::test]
 async fn a_student_who_is_also_a_teacher_still_sees_their_own_student_number(pool: PgPool) {
     let app = test_app(pool);
@@ -181,7 +168,6 @@ async fn summary_list_shows_the_student_number_to_the_classroom_teacher_and_unma
     let teacher = ok_json(&app, "/api/summaries", &a.teacher).await;
     let row = &items(&teacher)[0];
     assert_eq!(row["student_number"], STUDENT_NUMBER);
-    // 使用者 UUID 是 `student_user_id`，`?student=` 篩選沿用它
     assert!(Uuid::parse_str(row["student_user_id"].as_str().unwrap()).is_ok());
 
     let admin = ok_json(&app, "/api/summaries", &a.admin).await;
@@ -206,7 +192,6 @@ async fn other_teachers_outsiders_and_anonymous_users_cannot_see_student_numbers
     add_teacher(&app, &a.admin, "t2@example.com").await;
     let other_teacher = login_as(&app, "sub-t2", "t2@example.com").await;
 
-    // 其他教師：與不存在的教室相同的 404，不外露教室是否存在
     for path in [
         format!("/api/classrooms/{}/roster", a.classroom),
         format!("/api/classrooms/{}/students", a.classroom),
@@ -240,7 +225,6 @@ async fn other_teachers_outsiders_and_anonymous_users_cannot_see_student_numbers
             );
         }
     }
-    // 名單外帳號的 /api/me 也沒有學號
     assert!(ok_json(&app, "/api/me", &a.outsider).await["student_number"].is_null());
 }
 
@@ -251,7 +235,6 @@ const REPLY: [&str; 2] = [
 
 const SUMMARY: &str = r#"{"stance": "會拉桿", "reasons": "五個人比一個人多", "claim": "應該拉桿"}"#;
 
-/// 總結與主張分組都在背景任務完成；等分組結果寫進資料庫才算完成。
 async fn wait_for_claim_group(pool: &PgPool) {
     for _ in 0..400 {
         let grouped: bool = sqlx::query_scalar(

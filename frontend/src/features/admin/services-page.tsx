@@ -92,27 +92,22 @@ const matches = (filter: Filter, status: ServiceStatus) =>
 
 const EMPTY_CHECKED: Record<string, ServiceRow> = {}
 
-/** 後台「服務」分頁（F-39.3）：各容器服務的狀態、可用率與最近的狀態變化，可立即檢查。 */
 export function ServicesPage() {
   const t = useT()
   const [period, setPeriod] = useState<Period>('24h')
   const [filter, setFilter] = useState<Filter>('all')
   const view = useFetch<ServicesView>(`/api/admin/services?period_days=${PERIOD_DAYS[period]}`)
-  // 「立即檢查」的結果：只有目前狀態，可用率與歷史仍用列表的
   const [checked, setChecked] = useState<{ source: ServicesView | undefined; rows: Record<string, ServiceRow> }>({
     source: undefined,
     rows: {},
   })
-  // 列表重新載入後，舊的立即檢查結果就不再適用
   const fresh = checked.source === view.data ? checked.rows : EMPTY_CHECKED
 
   const rows = useMemo(() => {
-    // 語音節點與其他服務同列：節點多帶 node_status 與場次，卡片再顯示出來
     const merged = [...(view.data?.services ?? []), ...(view.data?.voice_nodes ?? [])].map((row) => {
       const latest = fresh[row.name]
       return latest ? { ...row, ...latest, availability: row.availability, recent_events: row.recent_events } : row
     })
-    // 異常的排在前面；其餘維持後端的順序
     return [...merged].sort((a, b) => Number(b.status === 'unhealthy') - Number(a.status === 'unhealthy'))
   }, [view.data, fresh])
 
@@ -205,7 +200,6 @@ function ServiceFact({
   )
 }
 
-/** 語音節點才有的欄位：節點狀態與目前場次。 */
 function VoiceNodeFacts({ row }: { row: VoiceNodeRow }) {
   const t = useT()
   return (

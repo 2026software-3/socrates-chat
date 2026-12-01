@@ -1,15 +1,8 @@
-//! 伺服器端語音對話：把 sglang-omni 的 Streaming Cascade 接到現有的對話流程。預設關閉。
-//!
-//! 瀏覽器只連 `GET /api/conversations/{id}/voice`，這裡檢查身分後轉送到 cascade 的
-//! `/v1/realtime`。cascade 辨識出學生的話後呼叫內部的 `/v1/chat/completions`，
-//! 由這裡走與文字相同的流程：存訊息、扣用量、組提示、遮蔽個資、呼叫 OpenAI、存回覆。
-//! cascade 自己的 system prompt 與歷史不會送給 OpenAI。
-//!
 //! cascade 沒有逐會話傳身分的管道，所以用 `instructions` 帶一次性代號：它會原樣成為
 //! system message 的開頭。這個值只有後端知道，瀏覽器不能送 `session.update`，
 //! 也看不到回傳的 `session.*`。
 //!
-//! 音訊只轉送、不保存，也不寫日誌（S-05.4）。音訊上傳已由需求方接受（S-05.5）。
+//! 音訊只轉送、不保存，也不寫日誌（S-05.4）。
 
 use std::{
     collections::{HashMap, HashSet},
@@ -67,7 +60,6 @@ const UNAVAILABLE: ApiError = ApiError::new(
     "語音服務尚未啟用",
 );
 
-/// 瀏覽器的入口。
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/conversations/{id}/voice", get(socket))
 }
@@ -83,7 +75,6 @@ pub fn internal_routes() -> Router<AppState> {
 /// 最慢約 2.5 秒內結束。
 const REVOKE_CHECK: Duration = Duration::from_millis(500);
 
-/// 放進 `instructions` 的文字，也是 system message 的開頭。
 pub fn voice_session_prompt(token: &str) -> String {
     format!("{SESSION_PREFIX}{token}")
 }
@@ -118,7 +109,6 @@ struct Live {
 struct Sessions {
     by_token: HashMap<String, Live>,
     users: HashSet<Uuid>,
-    /// 各節點進行中的場次數
     counts: HashMap<NodeId, usize>,
 }
 
@@ -142,10 +132,8 @@ impl Sessions {
     }
 }
 
-/// 開啟語音場次失敗的原因。
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {
-    /// 這位學生已有進行中的場次
     UserBusy,
     /// 沒有可用的節點（全部不健康、暫停或已滿）
     NoNode,
@@ -156,7 +144,6 @@ pub enum OpenError {
 pub struct VoiceSessions(Mutex<Sessions>);
 
 impl VoiceSessions {
-    /// 目前進行中的語音對話場次數（供指標使用）。
     pub(crate) fn active_count(&self) -> usize {
         lock(&self.0).by_token.len()
     }
@@ -244,17 +231,14 @@ impl VoiceSessions {
         true
     }
 
-    /// 各節點進行中的場次數。
     pub fn counts(&self) -> HashMap<NodeId, usize> {
         lock(&self.0).counts.clone()
     }
 
-    /// 代號綁定的節點。
     pub fn node_of(&self, token: &str) -> Option<NodeId> {
         lock(&self.0).by_token.get(token).map(|live| live.node)
     }
 
-    /// 代號對應的（學生、對話）。
     pub fn lookup(&self, token: &str) -> Option<(Uuid, Uuid)> {
         lock(&self.0)
             .by_token
@@ -327,7 +311,6 @@ impl VoiceSession {
         self.node
     }
 
-    /// 後端要主動告訴瀏覽器的事件；只能取走一次。
     pub fn take_notices(&mut self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.notices.take()
     }
@@ -364,7 +347,6 @@ impl HeardTracker {
         }
     }
 
-    /// 這個事件代表學生聽到的字元數時回傳。
     pub fn from_cascade(&mut self, event: &serde_json::Value) -> Option<usize> {
         match event_kind(event)? {
             "response.created" => {
@@ -768,7 +750,6 @@ impl Drop for ReplyWatch {
     }
 }
 
-/// cascade 的 LLM 節點：學生的一句話走與文字相同的回覆流程。
 async fn chat(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -802,7 +783,6 @@ async fn chat(
     turn
 }
 
-/// 保存學生這句話並開始回覆。
 async fn spoken_turn(
     state: &AppState,
     token: &str,

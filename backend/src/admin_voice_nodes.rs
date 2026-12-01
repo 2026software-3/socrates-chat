@@ -1,8 +1,3 @@
-//! 語音節點管理 API（S-19 7.1，僅系統管理者）。環境節點只在列表出現，不能改也不能刪。
-//!
-//! 節點密鑰是 32 個隨機位元組的十六進位字串，只在建立與輪換的回應出現一次；資料庫只存 SHA-256。
-//! 稽核只記操作者、動作、節點 `id` 與名稱，不記網址與密鑰。
-
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -235,7 +230,6 @@ fn name_taken(e: sqlx::Error) -> ApiError {
     }
 }
 
-/// 32 個隨機位元組的十六進位，與它的 SHA-256。
 fn new_token() -> (String, [u8; 32]) {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);

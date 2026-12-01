@@ -41,7 +41,6 @@ import { useTextFetch } from '@/lib/use-fetch'
 
 const DEFAULT_ROUTE_LIMIT = 20
 
-/** 後台「系統指標」分頁：讀取 `GET /api/admin/metrics`（Prometheus 0.0.4），視覺化呈現即時執行狀態與聚合指標（S-09.3）。 */
 export function MetricsPage() {
   const t = useT()
   const { lang } = useI18n()

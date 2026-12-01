@@ -1,10 +1,3 @@
-//! 管理者在介面管理系統 AI：供應商、模型與系統 key（多把輪流使用）。
-//!
-//! 系統用途 = 沒有教室的個人練習、過渡中的教室、翻譯、主張分組、維度與公告翻譯等不屬於任何教師的 AI 呼叫。
-//! key 以與教師 key 相同的方式加密存資料庫（`TEACHER_KEY_ENCRYPTION_KEYS`）；回應、錯誤與日誌都不含 key 或密文，
-//! 只回遮蔽識別。沒有設定時系統用途的 AI 無法使用（主機上的 `.apikeylist` 已淘汰）。
-//! 稽核只記操作者與供應商識別碼，不記 key、遮蔽識別或模型內容。語音（STT／TTS）不在這裡。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -110,7 +103,6 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
     } else {
         Vec::new()
     };
-    // 主模型或任何一個備援有該供應商的 key，就能用
     let in_use = state.config.classroom_ai_routing
         && state.config.teacher_key_cipher.is_some()
         && setting.as_ref().is_some_and(|s| {
@@ -301,7 +293,6 @@ pub(crate) async fn set_model(
         entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
     }
     let cipher = teacher_keys::cipher(&state)?;
-    // 每個供應商都要有系統 key，驗證時各用該供應商的第一把
     let mut checks = Vec::new();
     for e in &entries {
         let keys = store::keys_for(&state.pool, cipher, e.provider.id).await?;
@@ -327,7 +318,6 @@ pub(crate) async fn set_model(
             .verify_model(e.provider, &e.model, key.secret())
     }))
     .await;
-    // 依清單順序回報第一個失敗的，整組都不儲存
     for ((e, _), result) in checks.iter().zip(results) {
         result.map_err(|reason| check_error(reason, e.target))?;
     }
@@ -498,7 +488,6 @@ pub(crate) async fn test_key(
     let id = teacher_keys::parse_id(&raw_id)?;
     let cipher = teacher_keys::cipher(&state)?;
     let Some((provider_id, key)) = store::get_secret(&state.pool, cipher, id).await? else {
-        // 解不開（加密金鑰已輪替掉）的 key 算連線失敗，不當成不存在
         return if store::exists(&state.pool, id).await? {
             Ok(Json(KeyTestResult {
                 result: "connection_failed",

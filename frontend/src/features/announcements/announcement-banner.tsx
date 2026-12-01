@@ -8,7 +8,6 @@ import { useAnnouncements, type PublicAnnouncement } from './use-announcements'
 
 const DISMISSED_KEY = 'dismissed-announcements'
 
-/** 使用者關閉過的公告編號（只存在這個瀏覽器；公告換了編號就會再顯示）。 */
 function readDismissed(): string[] {
   try {
     const raw = localStorage.getItem(DISMISSED_KEY)
@@ -27,7 +26,6 @@ function rememberDismissed(ids: string[]) {
   }
 }
 
-/** 公告橫幅清單。`dismissible` 為 false 時（維護頁）沒有關閉鈕。 */
 export function AnnouncementBanners({ items, dismissible = true }: { items: PublicAnnouncement[]; dismissible?: boolean }) {
   const t = useT()
   const [dismissed, setDismissed] = useState(readDismissed)
@@ -35,7 +33,6 @@ export function AnnouncementBanners({ items, dismissible = true }: { items: Publ
   if (visible.length === 0) return null
 
   function dismiss(id: string) {
-    // 只保留仍存在的公告編號，避免清單無限成長
     const next = [...dismissed.filter((d) => items.some((a) => a.id === d)), id]
     setDismissed(next)
     rememberDismissed(next)
@@ -61,7 +58,6 @@ export function AnnouncementBanners({ items, dismissible = true }: { items: Publ
   )
 }
 
-/** 自己讀取公告的橫幅（登入後外框用）。 */
 export function AnnouncementBar() {
   const data = useAnnouncements()
   return data ? <AnnouncementBanners items={data.announcements} /> : null

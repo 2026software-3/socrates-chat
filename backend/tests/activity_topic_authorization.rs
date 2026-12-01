@@ -1,4 +1,3 @@
-//! F-29.7 (#392): 多題目活動的授權及資料不變性；只使用合成資料。
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -48,7 +47,6 @@ fn without_request_id(mut body: Value) -> Value {
     body
 }
 
-/// 每個不可用的來源都回同一個 400，內容（除 request_id）完全一致，且不會建立對話。
 async fn assert_uniform_invalid_source(
     app: &Router,
     pool: &PgPool,
@@ -114,7 +112,6 @@ async fn another_classroom_student_cannot_discover_activities_or_topics(pool: Pg
         ],
     )
     .await;
-    // Same published activity: each of the activity's topics works for enrolled students.
     for (i, topic) in topics.iter().enumerate() {
         let email = format!("enrolled-{i}@example.com");
         let cookie = add_student(&app, &a, &format!("enrolled-{i}"), &email).await;
@@ -150,7 +147,6 @@ async fn topic_ids_patch_requires_the_classroom_owner_and_preserves_data(pool: P
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let other = login_as(&app, "other-teacher", "other-teacher@example.com").await;
     let original = topic_rows(&pool, &activity).await;
-    // A teacher who does not own the classroom must see the same 404 as for a missing activity.
     let res = send(
         &app,
         json_req(
@@ -196,7 +192,6 @@ async fn topic_ids_patch_requires_the_classroom_owner_and_preserves_data(pool: P
             }
         }
     }
-    // Positive control: the owner may append; existing topics keep their positions.
     let res = send(
         &app,
         json_req(

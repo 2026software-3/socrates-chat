@@ -1,6 +1,5 @@
 import { lazyPage } from '@/app/lazy-page'
 
-// 教師與管理者頁面的延遲載入版本，供各功能的路由表使用；頁面本身在 features/staff-pages.ts。
 const load = () => import('@/features/staff-pages')
 
 export const AdminHome = lazyPage(load, 'AdminHome')

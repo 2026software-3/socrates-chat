@@ -1,8 +1,3 @@
-//! 教師查看自己 key 與教室的 AI 用量（F-40.8-BE，#603；S-03.1）。
-//!
-//! key 的用量只有持有的教師本人看得到，系統管理者不能查（規格）；教室用量教師看自己建立的教室，管理者可看任何教室（需求方已確認）。
-//! 只回次數與 token，不計金額。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -31,7 +26,6 @@ pub(crate) struct RangeQuery {
     pub(crate) range: Option<String>,
 }
 
-/// 沒帶 `range` 時預設最近 7 天（暫定，待需求方確認）。
 pub(crate) fn parse_range(q: &RangeQuery) -> Result<(Range, &'static str), ApiError> {
     match q.range.as_deref().unwrap_or("7d") {
         "today" => Ok((Range::Today, "today")),

@@ -1,23 +1,9 @@
 #!/usr/bin/env bash
-# Keeps the Project "Status" of open Task issues in sync:
-#   blocked-by (MODE=event|sweep)
-#     Backlog -> Ready        when no open blocked-by is left
-#     Ready   -> Backlog      when an open blocked-by appears again
-#   assignment (MODE=assigned)
-#     Backlog|Ready -> In progress
-#   pull requests (MODE=pr), for the issues the PR closes via "Closes #n"
-#     opened / reopened / ready for review (not draft): Backlog|Ready|In progress -> In review
-#     converted to draft / closed without merge:         In review -> In progress
-# Only Issue Type "Task" is touched. Done is set by the Project's built-in workflow, never here.
-#
 # Env: GH_TOKEN (needs org Projects read/write), REPO (owner/name), ORG, PROJECT_NUMBER,
 #      MODE (event|sweep|assigned|pr), DRY_RUN (true|false),
 #      ISSUE (event, assigned), PR / PR_ACTION / PR_DRAFT / PR_MERGED (pr),
 #      READ_TOKEN (pr: optional token that can read pull requests, defaults to GH_TOKEN),
 #      RETRY_DELAY (seconds, default 2; multiplied by the attempt number between retries)
-#
-# Every API call is retried (4 attempts) on a failed exit status, a non-JSON body or a GraphQL "errors" body.
-# A call that still fails is reported with ::error:: and the script exits 1 at the end, after trying the other issues.
 set -euo pipefail
 
 : "${GH_TOKEN:?PROJECT_TOKEN secret is not set; GITHUB_TOKEN cannot write org Projects (see CONTRIBUTING.md)}"
@@ -31,7 +17,6 @@ FAILED=()
 
 fail() { echo "::error::$*" >&2; FAILED+=("$*"); }
 
-# retry <json|text> <command...>: prints the command's stdout, trying up to 4 times.
 # "json" also requires an object body with data and without errors (gh exits 0 on some GraphQL errors).
 retry() {
   local kind="$1" attempt out err
@@ -68,7 +53,7 @@ BACKLOG_ID=$(option_id Backlog)
 INPROGRESS_ID=$(option_id "In progress")
 INREVIEW_ID=$(option_id "In review")
 
-set_status() { # item_id option_id
+set_status() {
   retry json gh api graphql -f project="$PROJECT_ID" -f item="$1" -f field="$FIELD_ID" -f opt="$2" -f query='
     mutation($project: ID!, $item: ID!, $field: ID!, $opt: String!) {
       updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field,
@@ -76,8 +61,7 @@ set_status() { # item_id option_id
     }' >/dev/null
 }
 
-# Sets STATE TYPE ITEM STATUS for an issue; returns 1 unless it is an open Task on the Project.
-load_issue() { # issue number
+load_issue() {
   local info
   info=$(retry json gh api graphql -f owner="$OWNER" -f name="$NAME" -F n="$1" -f query='
     query($owner: String!, $name: String!, $n: Int!) {
@@ -102,7 +86,7 @@ load_issue() { # issue number
   [[ "$STATE" == OPEN && "$TYPE" == Task && -n "$ITEM" ]]
 }
 
-move() { # issue number, to-status name, to-option id, then the statuses it may move from
+move() {
   local n="$1" to="$2" opt="$3" from
   shift 3
   for from in "$@"; do
@@ -114,7 +98,7 @@ move() { # issue number, to-status name, to-option id, then the statuses it may 
   done
 }
 
-reconcile() { # issue number
+reconcile() {
   local n="$1" open
   load_issue "$n" || return 0
   [[ "$STATUS" == Backlog || "$STATUS" == Ready ]] || return 0

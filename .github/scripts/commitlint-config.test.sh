@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
-# Tests commitlint.config.mjs against messages that really failed the "Conventional Commits" check:
-# long body/footer lines (Chinese text, URLs, dependabot) and bot-written messages must pass,
-# while a missing or unknown type must still fail. Needs network for npx (same packages as the PR title check).
+# Needs network for npx (same packages as the PR title check).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 failures=0
 LONG="$(printf 'x%.0s' $(seq 1 150))"
 
-lint() { # message -> exit status of commitlint
+lint() {
   printf '%s\n' "$1" | npx --yes -p @commitlint/cli -p @commitlint/config-conventional \
     commitlint --config "$ROOT/commitlint.config.mjs" >/dev/null 2>&1
 }
-expect() { # name, want ("pass"|"fail"), message
+expect() {
   lint "$3"
   local got=$?
   if { [[ "$2" == pass ]] && [[ $got -eq 0 ]]; } || { [[ "$2" == fail ]] && [[ $got -ne 0 ]]; }; then

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Small, sequential source evaluation; not a production book importer."""
 import argparse
 import json
 import os

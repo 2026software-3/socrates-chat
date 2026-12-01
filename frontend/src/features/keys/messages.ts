@@ -1,6 +1,5 @@
 import { defineMessages } from '@/i18n/define'
 
-/** 教師自備 API key、AI 用量、教室 AI 設定與管理者的 key 檢視（F-40，S-03.1）。 */
 export const keysMessages = defineMessages({
   'zh-TW': {
     'keys.nav': 'API key',

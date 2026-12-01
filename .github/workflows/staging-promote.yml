@@ -1,12 +1,9 @@
 name: Staging promote PR
 
-# staging 部署成功後，開（或更新）一個「staging → 正式」的發布 PR：auto/staging-into-intel → deploy/msi-cubi-intel。
 # 這個 workflow 只開 PR，**永不合併**：合併（push 到 deploy/msi-cubi-intel）是人的決定，之後還要在 prod-deploy environment 核准。
-# 只發布已部署成功的 staging commit，之後才推到 staging 的提交不會被帶進來。細節見 .github/scripts/staging-promote.sh 與 docs/prod-promote.md。
 #
 # 為什麼放在 main：workflow_run 與 schedule 一樣只認預設分支上的 workflow；腳本也取自 main，不取自 deploy 分支上的 commit。
-# 為什麼用 GitHub App token：GITHUB_TOKEN 開的 PR 不會觸發 CI。App、variables、secrets 與 staging-sync 共用（scripts/setup-staging-sync.sh）；
-# 沒設好之前這支 workflow 會自動略過。
+# 為什麼用 GitHub App token：GITHUB_TOKEN 開的 PR 不會觸發 CI。App、variables、secrets 與 staging-sync 共用（scripts/setup-staging-sync.sh）。
 on:
   workflow_run:
     workflows: ["Staging deploy (msi_cubi)"]

@@ -1,15 +1,11 @@
 name: Staging sync
 
-# 每晚把 main 合進 deploy/msi-cubi-staging：腳本重建 auto/main-into-staging 並開（或更新）一個 PR，
-# 合併該 PR 就會觸發 staging-deploy.yml（要在 staging-deploy environment 核准）。
-# 有衝突時不推任何東西，改開帶 deploy-conflict 標籤的 issue。細節見 .github/scripts/staging-sync.sh 與 docs/staging-sync.md。
-#
 # 為什麼用 GitHub App token 而不是 GITHUB_TOKEN：GITHUB_TOKEN 推送或開的 PR 不會觸發其他 workflow，CI 與 required checks 不會跑。
 # 為什麼放在 main：schedule 只會跑預設分支上的 workflow；腳本也取自 main，不取自 deploy 分支上的 commit。
-# 設定（GitHub App、variables、secrets）由 scripts/setup-staging-sync.sh 帶著做；沒設好之前這支 workflow 會自動略過，不會每晚失敗。
+# 設定（GitHub App、variables、secrets）由 scripts/setup-staging-sync.sh 帶著做。
 on:
   schedule:
-    # 01:23 Asia/Taipei。刻意不設整點：GitHub 在整點高負載時會延後甚至丟棄排程（2026-11-30 夜裡就沒觸發）。
+    # 01:23 Asia/Taipei。刻意不設整點：GitHub 在整點高負載時會延後甚至丟棄排程。
     - cron: "23 17 * * *"
   workflow_dispatch:
     inputs:

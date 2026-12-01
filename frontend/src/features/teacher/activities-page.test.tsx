@@ -9,7 +9,6 @@ import type { Activity, Topic } from '@/lib/types'
 import { apiError, mockMe, makeMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-// 契約規定的欄位：沒有翻譯中的標題，也沒有待補的問題
 const pendingless = { title_pending: false, pending_questions: [] }
 
 const topics: Topic[] = [
@@ -67,13 +66,11 @@ function setup() {
   return renderTeacherPage(<ActivitiesPanel />)
 }
 
-/** 列上的操作都要在確認對話框裡再按一次。 */
 async function confirmAs(name: string) {
   const dialog = await screen.findByRole('alertdialog')
   await userEvent.click(within(dialog).getByRole('button', { name }))
 }
 
-/** 在表單的「新增題目」下拉選一個題目並按「加入題目」；scope 預設為整頁，編輯時傳對話框。 */
 async function addTopic(id: string, scope?: HTMLElement) {
   const q = scope ? within(scope) : screen
   const select = await q.findByLabelText('新增題目')
@@ -82,7 +79,6 @@ async function addTopic(id: string, scope?: HTMLElement) {
   await userEvent.click(q.getByRole('button', { name: '加入題目' }))
 }
 
-/** 開啟「建立討論活動」對話框。 */
 async function openCreate() {
   await userEvent.click(screen.getByRole('button', { name: '+ 建立活動' }))
   await screen.findByRole('dialog', { name: '建立討論活動' })
@@ -293,7 +289,6 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '封存' }))
     await confirmAs('封存活動')
     expect(await screen.findByText('還沒有任何討論活動，請先建立一個。')).toBeInTheDocument()
-    // 已封存檢視向後端要已封存的活動，並可直接刪除
     list = [act({ is_archived: true })]
     await userEvent.click(screen.getByRole('button', { name: '已封存' }))
     await screen.findByText('第一週討論')
@@ -394,7 +389,6 @@ describe('ActivitiesPanel', () => {
     const [first, second] = within(dialog).getAllByRole('listitem')
     expect(first).toHaveTextContent('自由意志')
     expect(second).toHaveTextContent('電車難題')
-    // 已選的題目不會再出現在「新增題目」下拉
     const picker = within(dialog).getByLabelText('新增題目')
     expect(within(picker).queryByRole('option', { name: '電車難題' })).not.toBeInTheDocument()
     expect(within(picker).getByRole('option', { name: '正義是什麼' })).toBeInTheDocument()
@@ -427,7 +421,6 @@ describe('ActivitiesPanel', () => {
     await addTopic('t1')
     await addTopic('t2')
     await addTopic('t3')
-    // [t1, t2, t3] → 把 t3 上移兩次 → [t3, t1, t2]
     await userEvent.click(screen.getByRole('button', { name: '上移「正義是什麼」' }))
     await userEvent.click(screen.getByRole('button', { name: '上移「正義是什麼」' }))
     const order = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((li) => li.textContent)
@@ -436,7 +429,6 @@ describe('ActivitiesPanel', () => {
       expect.stringContaining('電車難題'),
       expect.stringContaining('自由意志'),
     ])
-    // 再把 t1 往下移 → [t3, t2, t1]
     await userEvent.click(screen.getByRole('button', { name: '下移「電車難題」' }))
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('活動已建立（草稿）。')).toBeInTheDocument()
@@ -485,7 +477,6 @@ describe('ActivitiesPanel', () => {
     expect(await screen.findByText('最多只能加入 5 個題目。')).toBeInTheDocument()
     expect(screen.getByLabelText('新增題目')).toBeDisabled()
     expect(screen.getByRole('button', { name: '加入題目' })).toBeDisabled()
-    // 移除一個後又可以加入
     await userEvent.click(screen.getByRole('button', { name: '移除「題目5」' }))
     expect(screen.getByLabelText('新增題目')).toBeEnabled()
   })
@@ -525,13 +516,11 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '編輯' }))
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(2))
-    // 教師移除第一題並確認後送出，後端回 409
     await userEvent.click(within(dialog).getByRole('button', { name: '移除「電車難題」' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '儲存' }))
     expect(await within(dialog).findAllByText(/此活動已有學生開始對話，既有題目不能移除、更換或調整順序/)).not.toHaveLength(0)
     expect(screen.queryByText('activity_topic_locked')).not.toBeInTheDocument()
-    // 清單還原為已儲存的題目，既有題目的移除與排序都停用
     const items = within(dialog).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual([expect.stringContaining('電車難題'), expect.stringContaining('自由意志')])
     for (const title of ['電車難題', '自由意志']) {
@@ -539,7 +528,6 @@ describe('ActivitiesPanel', () => {
       expect(within(dialog).getByRole('button', { name: `上移「${title}」` })).toBeDisabled()
       expect(within(dialog).getByRole('button', { name: `下移「${title}」` })).toBeDisabled()
     }
-    // 仍可新增，新增的題目可以自由移除
     await addTopic('t3', dialog)
     expect(within(dialog).getByRole('button', { name: '移除「正義是什麼」' })).toBeEnabled()
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
@@ -558,7 +546,6 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '編輯' }))
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(1))
-    // 先送出一次（後端回 409）讓清單鎖定，已儲存的題目固定在最前面
     await addTopic('t2', dialog)
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(within(dialog).getByRole('button', { name: '移除「電車難題」' })).toBeDisabled())

@@ -1,5 +1,3 @@
-//! PATCH 的三態語意：沒帶＝保留、`null`＝清除、有值＝設定（可為空的欄位；合成資料）。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -36,7 +34,6 @@ async fn activity_topic_cannot_be_cleared_and_absent_keeps_it(pool: PgPool) {
     let body = patch(&app, &a.teacher, &path, json!({"title": "A2"})).await;
     assert_eq!(body["topic_id"], topic.as_str());
 
-    // 活動必須有題目（S-04.7）：不能清除
     let res = send(
         &app,
         json_req(

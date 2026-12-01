@@ -1,8 +1,3 @@
-//! 以「一個主論點 → 延伸的子論點」重現原始 HTML v2 的閱讀樹。
-//!
-//! 與完整 Argument Mining graph 是不同的資料契約；不使用舊版 nodes+edges 產樹。
-//! 只供本機授權驗證，尚未註冊 HTTP route、DB 或權限機制。
-
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt,
@@ -20,7 +15,6 @@ pub const OUTPUT_SCHEMA: &str = include_str!("../eval/main_argument_tree/output_
 const MAX_NODES: usize = 150;
 const MAX_RAW_BYTES: usize = 1_000_000;
 
-/// 逐字稿：獨立於 Argument Mining，從最初的 socrates-chat.zip 即可使用。
 /// 保留未知輸入欄位，讓其他逐字稿 metadata 不會在遮蔽時消失。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transcript {
@@ -153,7 +147,6 @@ pub fn parse_transcript(raw: &str) -> Result<Transcript, TreeError> {
             }
         }
     }
-    // Only topic text and dialogue are needed; never forward names, account IDs or summaries.
     let result = Transcript {
         topic_id,
         motion,
@@ -164,8 +157,7 @@ pub fn parse_transcript(raw: &str) -> Result<Transcript, TreeError> {
     Ok(result)
 }
 
-/// 遮蔽解析後的文字值，讓 JSON escaping 完全由 serde_json 負責。
-/// 不改結構識別碼；驗證與模型使用同一份遮蔽後的文字。
+/// 遮蔽解析後的文字值，不改結構識別碼；驗證與模型使用同一份遮蔽後的文字。
 pub fn sanitized_transcript(input: &Transcript) -> Result<Transcript, TreeError> {
     input.validate()?;
     let mut result = input.clone();
@@ -452,8 +444,6 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
                 format!("{} parent 自指或缺少 relation", node.id),
             ));
         }
-        // 類別與關係對應，避免「解釋」被當支持、「遲疑」被當證據。
-        // 這是結構約束；是否真的構成支持/反駁，仍需人工審核語意。
         let expected = match node.kind {
             NodeKind::Claim | NodeKind::Premise => Relation::Support,
             NodeKind::Boundary => Relation::Qualify,
@@ -471,7 +461,6 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
                 ),
             ));
         }
-        // 同輪、同類型的判斷接成父子通常是重複敘述，而非獨立的推理階層。
         let parent_node = &outline.nodes[parent_idx];
         if node.kind == NodeKind::IndependentJudgment
             && parent_node.kind == NodeKind::IndependentJudgment
@@ -488,7 +477,6 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         children[parent_idx].push(i);
     }
 
-    // 即使恰好只有一根，也要檢查不存在脫離根的循環。
     for node in &outline.nodes {
         let mut seen = HashSet::new();
         let mut cursor = node.id.as_str();
@@ -853,7 +841,6 @@ mod tests {
     }
     type Mutation = Box<dyn FnOnce(&mut Outline)>;
 
-    /// 把合法的 outline 改壞一處，回傳驗證失敗的規則代碼。
     fn rule_after(mutate: impl FnOnce(&mut Outline)) -> &'static str {
         let mut data = outline();
         mutate(&mut data);
@@ -935,7 +922,6 @@ mod tests {
 
     #[test]
     fn main_argument_tree_rule_codes_never_contain_model_text() {
-        // 規則代碼是固定字串；錯誤訊息裡的節點 ID 與引文是模型產生的，不能出現在代碼中
         let mut data = outline();
         data.nodes[1].id = "TEST-SECRET-model-text".into();
         data.nodes[1].evidence = "secret-model-quote".into();
@@ -987,7 +973,6 @@ mod tests {
         input.motion = text.into();
         input.rounds[0].ai_question = text.into();
         input.rounds[0].user_answer = text.into();
-        // Identifiers are structural, even when they resemble a masking pattern.
         input.topic_id = "0912345678".into();
         for (i, round) in input.rounds.iter_mut().enumerate() {
             round.id = Some(format!("0912345678-R{:02}", i + 1));

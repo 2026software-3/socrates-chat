@@ -7,8 +7,6 @@ import type { Roles } from '@/lib/types'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** `/dashboard` 已併入 `/account`（S-18）：舊網址一律導向，保留查詢字串；全部使用合成資料。 */
-
 function Probe() {
   const { pathname, search } = useLocation()
   return <output data-testid="location">{pathname + search}</output>

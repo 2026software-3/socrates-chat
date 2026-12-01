@@ -50,7 +50,6 @@ function OpsCard({ icon: Icon, numeral, to, title, desc, action, count }: Props)
   )
 }
 
-/** 系統管理者首頁：只維運，不參與討論。包含服務健康度、系統概況與維運入口（S-09.3）。 */
 export function AdminHome() {
   const t = useT()
   const teachers = useFetch<EmailList>('/api/admin/teachers')

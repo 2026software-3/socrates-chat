@@ -108,7 +108,6 @@ describe('MetricsPage', () => {
     expect(screen.getByText('asr: 正常')).toBeInTheDocument()
     expect(screen.getByText('tts: 異常')).toBeInTheDocument()
 
-    // Route table on desktop
     const table = screen.getByRole('table', { name: '各路由請求統計' })
     const rows = within(table).getAllByRole('row')
     expect(rows).toHaveLength(3)
@@ -116,16 +115,13 @@ describe('MetricsPage', () => {
     expect(within(rows[2]).getByText('/api/catalog')).toBeInTheDocument()
     expect(within(rows[2]).getByText('50 毫秒')).toBeInTheDocument()
 
-    // Top error codes & per-route aborted badge/note
     expect(screen.getByText('ai_unavailable: 2')).toBeInTheDocument()
     expect(within(rows[1]).getByText(/中途取消 1/)).toBeInTheDocument()
 
-    // Localized AI function names (including argument_tree)
     expect(screen.getByText('對話回覆')).toBeInTheDocument()
     expect(screen.getByText('思考脈絡分析')).toBeInTheDocument()
     expect(screen.getByText('summary')).toBeInTheDocument()
 
-    // Privacy: no emails or raw chat content
     expect(container.textContent).not.toContain('@')
   })
 
@@ -223,7 +219,6 @@ describe('MetricsPage', () => {
 
     renderApp(<MetricsPage />, { route: '/admin/metrics' })
     const table = await screen.findByRole('table', { name: '各路由請求統計' })
-    // 1 header + 20 data rows
     expect(within(table).getAllByRole('row')).toHaveLength(21)
 
     await user.click(screen.getByRole('button', { name: '顯示全部 25 條路由' }))

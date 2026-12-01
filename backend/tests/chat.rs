@@ -1,5 +1,3 @@
-//! F-06 對話與訊息：建立、送出、存取權限與刪除（合成資料）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -8,7 +6,6 @@ use serde_json::{Value, json};
 use socrates_chat_backend::chat::MAX_MESSAGE_CHARS;
 use sqlx::PgPool;
 
-/// 教師建立題目，再以它建立並發布一個活動，回傳 id。
 pub async fn published_activity(app: &Router, teacher: &str, classroom: &str) -> String {
     let topic = json_body(
         send(
@@ -68,7 +65,6 @@ async fn start(app: &Router, cookie: &str, activity_id: &str) -> String {
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 送出訊息並讀完回應（成功時是 SSE，要等 AI 回覆結束才會釋放對話），回傳狀態碼。
 async fn say(app: &Router, cookie: &str, conv: &str, text: &str) -> StatusCode {
     let res = send(
         app,
@@ -138,7 +134,6 @@ async fn student_starts_conversation_from_active_topic(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::CREATED);
     assert_eq!(json_body(res).await["title"], "自由意志");
 
-    // 停用後不能再用
     let id = topic["id"].as_str().unwrap();
     send(
         &app,
@@ -243,7 +238,6 @@ async fn conversation_snapshots_the_account_language_when_it_starts(pool: PgPool
 async fn unavailable_sources_are_rejected(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // 草稿活動
     let topic = create_topic(&app, &a, "草稿題目").await;
     let draft = create_activity(&app, &a, "草稿", &topic).await;
     for body in [
@@ -298,7 +292,6 @@ async fn messages_are_saved_in_order_and_count_turns(pool: PgPool) {
 
     let list = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
-    // 列表不含訊息原文
     assert!(list["items"][0].get("messages").is_none());
 }
 
@@ -365,7 +358,6 @@ async fn ended_conversation_rejects_new_messages(pool: PgPool) {
     );
 }
 
-/// 授權：他人、教師、管理者、名單外與未登入都碰不到別人的對話內容。
 #[sqlx::test]
 async fn conversation_content_is_owner_only(pool: PgPool) {
     let app = test_app(pool.clone());
@@ -383,7 +375,6 @@ async fn conversation_content_is_owner_only(pool: PgPool) {
     say(&app, &a.student, &conv, "這是我的私人想法").await;
 
     for cookie in [&other] {
-        // 讀取、送訊息、刪除都是 404（不洩漏存在與否）
         let res = send(
             &app,
             get(&format!("/api/conversations/{conv}"), Some(cookie)),
@@ -405,13 +396,11 @@ async fn conversation_content_is_owner_only(pool: PgPool) {
         )
         .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
-        // 別人的列表是空的，且回應中沒有原文
         let list: Value =
             json_body(send(&app, get("/api/conversations", Some(cookie))).await).await;
         assert!(!list.to_string().contains("私人想法"));
     }
 
-    // 教師與管理者不參與討論：學生功能一律 403 forbidden（連別人的對話是否存在都不碰）
     for cookie in [&a.teacher, &a.admin] {
         let res = send(
             &app,
@@ -437,7 +426,6 @@ async fn conversation_content_is_owner_only(pool: PgPool) {
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 
-    // 名單外與未登入
     let res = send(
         &app,
         get(&format!("/api/conversations/{conv}"), Some(&a.outsider)),
@@ -463,7 +451,6 @@ async fn conversation_content_is_owner_only(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-    // 擁有者仍然讀得到
     let res = send(
         &app,
         get(&format!("/api/conversations/{conv}"), Some(&a.student)),
@@ -556,10 +543,8 @@ async fn one_conversation_per_activity_until_it_is_deleted(pool: PgPool) {
     let act = published_activity(&app, &a.teacher, &a.classroom).await;
     let conv = start(&app, &a.student, &act).await;
 
-    // 進行中的對話佔著這個活動
     assert_already_started(&app, &a.student, &act).await;
 
-    // 已結束的對話也算
     sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
         .bind(conv.parse::<uuid::Uuid>().unwrap())
         .execute(&pool)
@@ -567,11 +552,9 @@ async fn one_conversation_per_activity_until_it_is_deleted(pool: PgPool) {
         .unwrap();
     assert_already_started(&app, &a.student, &act).await;
 
-    // 限制是每位學生各一場：其他學生不受影響
     let other = add_student(&app, &a, "sub-student2", "student2@example.com").await;
     start(&app, &other, &act).await;
 
-    // 刪除該場對話後可以重新開始
     let res = send(
         &app,
         json_req(

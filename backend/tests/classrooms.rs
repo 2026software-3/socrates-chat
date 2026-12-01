@@ -1,5 +1,3 @@
-//! F-28.1 教室建立與管理（S-14）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -439,18 +437,15 @@ async fn empty_classroom_has_zero_student_statistics(pool: PgPool) {
     let app = test_app(pool);
     let (teacher, _) = teacher_and_admin(&app).await;
 
-    // 建立一間沒有學生的教室
     let classroom = create_classroom(&app, &teacher, "Empty classroom").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 查詢教室詳細資料
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
 
     let body: Value = json_body(response).await;
 
-    // 三項統計都應該是 0
     assert_eq!(body["student_count"], 0);
     assert_eq!(body["joined_count"], 0);
     assert_eq!(body["never_logged_in_count"], 0);
@@ -464,7 +459,6 @@ async fn imported_students_are_counted_as_never_logged_in(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 匯入 5 位尚未登入的學生
     let response = import_roster(
         &app,
         &teacher,
@@ -479,7 +473,6 @@ async fn imported_students_are_counted_as_never_logged_in(pool: PgPool) {
 
     assert!(response.status().is_success());
 
-    // 查詢教室詳細資料
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -499,7 +492,6 @@ async fn logged_in_students_are_counted_as_joined(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Login statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 匯入 5 位學生
     let response = import_roster(
         &app,
         &teacher,
@@ -514,11 +506,9 @@ async fn logged_in_students_are_counted_as_joined(pool: PgPool) {
 
     assert!(response.status().is_success());
 
-    // 讓其中 2 位學生登入
     login_as(&app, "student-login-1", "student1@example.com").await;
     login_as(&app, "student-login-2", "student2@example.com").await;
 
-    // 查詢教室詳細資料
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -538,7 +528,6 @@ async fn disabled_students_are_excluded_from_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Disabled student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 匯入 5 位學生
     let response = import_roster(
         &app,
         &teacher,
@@ -553,11 +542,9 @@ async fn disabled_students_are_excluded_from_statistics(pool: PgPool) {
 
     assert!(response.status().is_success());
 
-    // 讓其中 2 位學生登入
     login_as(&app, "student-login-1", "student1@example.com").await;
     login_as(&app, "student-login-2", "student2@example.com").await;
 
-    // 停用其中 1 位已登入學生
     let result = sqlx::query("UPDATE users SET disabled_at = now() WHERE email = $1")
         .bind("student1@example.com")
         .execute(&pool)
@@ -566,7 +553,6 @@ async fn disabled_students_are_excluded_from_statistics(pool: PgPool) {
 
     assert_eq!(result.rows_affected(), 1);
 
-    // 查詢教室詳細資料
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -586,7 +572,6 @@ async fn removed_students_are_excluded_from_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Removed student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 匯入 3 位學生
     let response = import_roster(
         &app,
         &teacher,
@@ -599,11 +584,9 @@ async fn removed_students_are_excluded_from_statistics(pool: PgPool) {
 
     assert!(response.status().is_success());
 
-    // 讓其中 2 位學生登入
     login_as(&app, "student-login-1", "student1@example.com").await;
     login_as(&app, "student-login-2", "student2@example.com").await;
 
-    // 確認移除前的統計
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -614,7 +597,6 @@ async fn removed_students_are_excluded_from_statistics(pool: PgPool) {
     assert_eq!(body["joined_count"], 2);
     assert_eq!(body["never_logged_in_count"], 1);
 
-    // 將其中 1 位已登入學生移出教室
     let response = send(
         &app,
         json_req(
@@ -628,7 +610,6 @@ async fn removed_students_are_excluded_from_statistics(pool: PgPool) {
 
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
-    // 確認移除後的統計
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -648,7 +629,6 @@ async fn archived_classroom_keeps_student_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Archived statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    // 匯入 3 位學生
     let response = import_roster(
         &app,
         &teacher,
@@ -661,10 +641,8 @@ async fn archived_classroom_keeps_student_statistics(pool: PgPool) {
 
     assert!(response.status().is_success());
 
-    // 讓其中 1 位學生登入
     login_as(&app, "student-login-1", "student1@example.com").await;
 
-    // 封存教室
     let response = send(
         &app,
         json_req(
@@ -678,7 +656,6 @@ async fn archived_classroom_keeps_student_statistics(pool: PgPool) {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 查詢封存後的教室詳細資料
     let response = send(&app, get(&format!("/api/classrooms/{id}"), Some(&teacher))).await;
 
     assert_eq!(response.status(), StatusCode::OK);
@@ -829,9 +806,7 @@ async fn the_list_flags_classrooms_that_have_no_ai_model_yet(pool: PgPool) {
     };
     let list =
         || async { json_body(send(&app, get("/api/classrooms", Some(&teacher))).await).await };
-    // 新教室還沒設模型：學生無法使用 AI
     assert!(flag(&list().await));
-    // 過渡中的教室沿用系統 key，不算缺模型
     sqlx::query("UPDATE classrooms SET ai_transitional = true")
         .execute(&pool)
         .await
@@ -841,7 +816,6 @@ async fn the_list_flags_classrooms_that_have_no_ai_model_yet(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    // 封存的教室唯讀，不提醒
     sqlx::query("UPDATE classrooms SET is_archived = true")
         .execute(&pool)
         .await
@@ -851,7 +825,6 @@ async fn the_list_flags_classrooms_that_have_no_ai_model_yet(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    // 設定了模型就不再提醒
     sqlx::query("INSERT INTO classroom_ai_models (classroom_id, provider, model) VALUES ($1::uuid, 'openai', 'gpt-x')")
         .bind(&id)
         .execute(&pool)

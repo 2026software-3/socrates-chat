@@ -1,6 +1,3 @@
-//! S-05.4 與 F-10.5-SEC：辨識成功或失敗後，原始音訊不得留在資料庫、磁碟、錯誤回應或日誌；
-//! 語音互動只保存逐字稿，且逐字稿依 S-02.2 視為敏感欄位（防止越權存取與日誌外洩）。
-
 mod common;
 
 use std::{
@@ -27,13 +24,11 @@ use tracing_subscriber::fmt::MakeWriter;
 const PROVIDER_ERROR_SENTINEL: &str = "SYNTHETIC_STT_INTERNAL_ERROR_9a8b";
 const TRANSCRIPT_SENTINEL: &str = "TRANSCRIPT_SECRET_SENTINEL_我認為不應該拉桿";
 
-/// 每次執行都不同的假音訊：不會出現在原始碼或編譯產物裡，因此磁碟掃描不會誤判。
 fn audio_sentinel() -> &'static [u8] {
     static AUDIO: OnceLock<Vec<u8>> = OnceLock::new();
     AUDIO.get_or_init(|| format!("RAW_AUDIO_SECRET_{}", uuid::Uuid::new_v4().simple()).into_bytes())
 }
 
-/// 原始音訊可能被寫成的樣子：原文、十六進位、`Vec<u8>` 的偵錯輸出（十進位陣列）與 base64。
 fn audio_forms() -> Vec<String> {
     let audio = audio_sentinel();
     vec![
@@ -150,7 +145,6 @@ fn audio_request(cookie: Option<&str>, audio: &[u8]) -> Request<Body> {
     b.body(Body::from(audio.to_vec())).unwrap()
 }
 
-/// 掃描 public schema 的每個資料表（整列轉成文字），確認原始音訊沒有出現在任何地方。
 async fn assert_audio_absent_from_every_table(pool: &PgPool) {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables
@@ -177,7 +171,6 @@ async fn assert_audio_absent_from_every_table(pool: &PgPool) {
     assert!(scanned_rows > 0, "expected seeded rows to scan");
 }
 
-/// 遞迴掃描目錄，確認沒有檔案含有原始音訊（略過符號連結、建置產物與過大的檔案）。
 fn assert_audio_absent_under(dir: &Path, depth: usize) {
     const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
     if depth > 6 {
@@ -209,7 +202,6 @@ fn assert_audio_absent_under(dir: &Path, depth: usize) {
     }
 }
 
-/// 確認工作目錄與系統暫存目錄下都沒有殘留包含原始音訊的檔案。
 fn assert_audio_absent_from_disk() {
     assert_audio_absent_under(Path::new("."), 0);
     assert_audio_absent_under(&std::env::temp_dir(), 0);
@@ -219,7 +211,6 @@ fn assert_audio_absent_from_logs() {
     assert!(!contains_audio(&log_output()), "raw audio found in logs");
 }
 
-/// 學生以語音來源送出逐字稿，回傳整條 SSE 事件。
 async fn post_transcript(
     app: &Router,
     actors: &Actors,
@@ -250,7 +241,6 @@ async fn successful_transcription_leaves_no_raw_audio_anywhere(pool: PgPool) {
     let res = send(&app, audio_request(Some(&actors.student), audio_sentinel())).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await, json!({"text": TRANSCRIPT_SENTINEL}));
-    // 音訊確實只轉送給辨識服務
     assert!(requests.lock().unwrap().iter().any(|req| {
         req.windows(audio_sentinel().len())
             .any(|w| w == audio_sentinel())
@@ -331,7 +321,6 @@ async fn speech_interaction_stores_only_the_transcript_and_completes_the_turn(po
         ]
     );
 
-    // 擁有者讀得回自己的逐字稿
     let res = send(
         &app,
         get(&format!("/api/conversations/{conv}"), Some(&actors.student)),
@@ -354,7 +343,6 @@ async fn transcript_is_not_readable_by_anyone_but_its_owner(pool: PgPool) {
     let conv = start_conversation(&app, &actors).await;
     post_transcript(&app, &actors, &conv, "speech-openai").await;
 
-    // 單一對話：其他學生、名單外、教師、管理者與未登入者都讀不到逐字稿
     for (cookie, expected) in [
         (None, StatusCode::UNAUTHORIZED),
         (Some(actors.outsider.as_str()), StatusCode::FORBIDDEN),
@@ -367,7 +355,6 @@ async fn transcript_is_not_readable_by_anyone_but_its_owner(pool: PgPool) {
         assert!(!text_body(res).await.contains(TRANSCRIPT_SENTINEL));
     }
 
-    // 教師與管理者實際會看到對話衍生資料的路徑（總結與列表）也不得帶出逐字稿
     for cookie in [&actors.teacher, &actors.admin] {
         for path in [
             "/api/summaries".to_string(),

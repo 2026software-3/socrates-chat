@@ -1,6 +1,3 @@
-//! 系統 AI 的 key 與設定的資料存取，與 HTTP 無關（管理者在介面管理，見 `system_ai`）。
-//!
-//! 結構與 `teacher_key_store` 相同，但沒有擁有者：只有管理者能管理，且全部是系統用途。
 //! 任何回傳型別的 `Debug` 都不含 key。
 
 use chrono::{DateTime, Utc};
@@ -25,7 +22,6 @@ pub struct SystemKey {
     pub updated_at: DateTime<Utc>,
 }
 
-/// 資料庫的狀態字串轉成 `KeyStatus`。
 #[derive(Debug, Clone, Copy)]
 pub struct StatusText(pub KeyStatus);
 
@@ -41,7 +37,6 @@ macro_rules! columns {
     };
 }
 
-/// 同一把 key 已被系統或任何教師綁定。
 async fn taken(pool: &PgPool, fp: &[u8]) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM teacher_api_keys WHERE fingerprint = $1)
@@ -106,7 +101,6 @@ pub async fn replace(
     key: &str,
 ) -> Result<Option<SystemKey>, AddError> {
     let fp = fingerprint(key);
-    // 換成自己原本那把不算重複
     let other: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM teacher_api_keys WHERE fingerprint = $1)
              OR EXISTS (SELECT 1 FROM system_api_keys WHERE fingerprint = $1 AND id <> $2)",
@@ -276,10 +270,8 @@ pub async fn set_setting(
     Ok(())
 }
 
-/// 備援模型最多幾個（與教室相同）。
 pub const MAX_FALLBACKS: usize = 3;
 
-/// 備援模型，依嘗試順序。
 pub async fn get_fallbacks(pool: &PgPool) -> Result<Vec<Setting>, sqlx::Error> {
     sqlx::query_as("SELECT provider, model FROM system_ai_fallbacks ORDER BY position")
         .fetch_all(pool)

@@ -1,13 +1,3 @@
-//! F-34 / S-15：公告與維護模式。
-//!
-//! 公告：只有管理者能新增、修改、刪除與啟停；管理者只寫 zh-TW，en／es 由系統翻譯
-//! （沿用既有 AI 介面）。翻譯失敗時公告照常以 zh-TW 生效，對應語言列入 `pending_languages`，
-//! 由背景工作自動重試（同一則公告同時只排一個重試，啟動時補排重啟前留下的），
-//! 管理者也可以按「重新翻譯」立即重試。免登入的 `GET /api/announcements` 只回傳目前有效的公告，並帶維護模式是否開啟。
-//!
-//! 維護模式：旗標存資料庫（重啟後仍有效），在記憶體快取數秒，避免每個請求多一次資料庫往返；
-//! 開啟後由 `lib.rs` 的 `maintenance_gate` 擋下非管理者的請求。
-//!
 //! 稽核日誌只記操作者、動作與公告編號，不記公告內文。
 
 use std::{
@@ -47,20 +37,16 @@ struct TextLimit {
     message: &'static str,
 }
 
-/// zh-TW 內文。
 const TEXT_LIMIT: TextLimit = TextLimit {
     max_chars: MAX_TEXT_CHARS,
     message: "公告內文不得為空、不可含控制字元 NUL，且最多 1000 字",
 };
-/// 管理者手動輸入的 en、es 譯文。
 const TRANSLATION_LIMIT: TextLimit = TextLimit {
     max_chars: MAX_TRANSLATION_CHARS,
     message: "公告譯文不得為空、不可含控制字元 NUL，且最多 2000 字",
 };
 const TRANSLATION_PROMPT_VERSION: &str = "announcement-translation-v1";
-/// 需要翻譯的語言：（代碼，給 AI 的語言名稱）。
 const TRANSLATED: [(&str, &str); 2] = [("en", "English"), ("es", "Spanish")];
-/// 翻譯失敗後自動重試的等待時間；全部用完仍失敗就留給管理者手動處理。
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(30),
     Duration::from_secs(5 * 60),
@@ -69,7 +55,6 @@ const RETRY_DELAYS: [Duration; 3] = [
 /// 維護旗標在記憶體的快取時間：切換後同一個程序立即生效，其他程序最多慢這麼久。
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 
-/// 維護模式中回給非管理者的錯誤（S-15.2）。
 pub const MAINTENANCE_ERROR: ApiError = ApiError::new(
     StatusCode::SERVICE_UNAVAILABLE,
     "maintenance",
@@ -93,8 +78,6 @@ pub fn routes() -> Router<AppState> {
             get(get_maintenance).put(set_maintenance),
         )
 }
-
-// ---------- 維護旗標 ----------
 
 /// 維護模式旗標的記憶體快取。資料庫是唯一的真相：快取過期就重讀，讀取失敗時沿用上一次的值。
 #[derive(Default)]
@@ -182,7 +165,6 @@ impl MaintenanceFlag {
     }
 }
 
-/// 維護中且這個使用者不是管理者時，不得登入（不核發 session）。
 pub(crate) async fn blocks_login(state: &AppState, user_id: Uuid) -> Result<bool, sqlx::Error> {
     if !state.maintenance.is_on(&state.pool).await {
         return Ok(false);
@@ -193,8 +175,6 @@ pub(crate) async fn blocks_login(state: &AppState, user_id: Uuid) -> Result<bool
         .await?;
     Ok(!is_admin)
 }
-
-// ---------- 型別 ----------
 
 #[derive(Serialize, FromRow, utoipa::ToSchema)]
 pub(crate) struct AnnouncementView {
@@ -252,7 +232,6 @@ pub(crate) struct AnnouncementPatch {
     enabled: Option<bool>,
 }
 
-/// 公開清單查到的一列：編號、類型、zh-TW／en／es 內文。
 type PublicRow = (Uuid, String, String, Option<String>, Option<String>);
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -325,9 +304,6 @@ async fn audit(pool: &PgPool, actor: Uuid, action: &str, target: &str) -> Result
     Ok(())
 }
 
-// ---------- 翻譯 ----------
-
-/// 把 zh-TW 內文翻成指定語言；失敗時回傳 `None`，由呼叫端保留 zh-TW 並標示待完成。
 async fn translate(state: &AppState, language: &str, text: &str) -> Option<String> {
     crate::telemetry::in_component_span("ai", "announcement_translation", async {
         let started = std::time::Instant::now();
@@ -381,7 +357,6 @@ async fn translate_pair(
     tokio::join!(one(want_en, english), one(want_es, spanish))
 }
 
-/// 重試這則公告尚未完成的翻譯；系統自動重試與測試都呼叫它。
 /// 只在 zh-TW 內文沒被改過、且該語言仍待完成時寫入：前者避免把舊內文的譯文蓋到新內文上，
 /// 後者避免蓋掉等待翻譯期間管理者手動存的譯文。
 pub async fn retry_pending_translation(state: &AppState, id: Uuid) {
@@ -559,8 +534,6 @@ pub async fn resume_pending_translations(state: &AppState) -> usize {
         .count()
 }
 
-// ---------- 免登入的讀取端點 ----------
-
 /// 目前有效的公告：已啟用，且現在在起訖時間之間；新的在前。
 #[utoipa::path(
     get,
@@ -601,8 +574,6 @@ pub(crate) async fn public_list(
         announcements,
     }))
 }
-
-// ---------- 管理者：公告 ----------
 
 #[utoipa::path(
     get,
@@ -744,7 +715,6 @@ pub(crate) async fn update(
     };
     let manual_en = manual(&b.text_en)?;
     let manual_es = manual(&b.text_es)?;
-    // 內文改了就重新翻譯沒有手動給譯文的語言（en、es 同時翻）
     let (auto_en, auto_es) = translate_pair(
         &state,
         &text,
@@ -754,16 +724,13 @@ pub(crate) async fn update(
     .await;
     let mut auto = [auto_en, auto_es];
 
-    // 只記下這次請求要改的譯文：`None`＝不動，`Some(None)`＝清掉（翻譯失敗）
     let mut en: Option<Option<String>> = None;
     let mut es: Option<Option<String>> = None;
-    // 這次寫過的語言先從待完成移除，翻譯失敗的再加回去
     let mut touched: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     for (i, (code, _)) in TRANSLATED.into_iter().enumerate() {
         let manual = if code == "en" { &manual_en } else { &manual_es };
         let value = if let Some(m) = manual {
-            // 手動給的譯文優先
             Some(m.clone())
         } else if zh_changed {
             // 內文改了：用新譯文覆蓋舊譯文；失敗時舊譯文已過期，清掉並標示待完成
@@ -926,8 +893,6 @@ pub(crate) async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------- 管理者：維護模式 ----------
-
 #[utoipa::path(
     get,
     path = "/api/admin/maintenance",
@@ -989,7 +954,6 @@ pub(crate) async fn set_maintenance(
 mod tests {
     use super::*;
 
-    /// 舊讀取（開始於 `set(true)` 之前）晚於 `set` 回來時，不得把旗標蓋回 false。
     #[tokio::test]
     async fn stale_read_does_not_overwrite_newer_set() {
         let flag = MaintenanceFlag::default();
@@ -999,19 +963,18 @@ mod tests {
         let read = flag.is_on_with(|| async {
             started_tx.send(()).unwrap();
             gate.await.unwrap();
-            Some(false) // 讀取當時資料庫還是 false
+            Some(false)
         });
         let interleave = async {
-            started_rx.await.unwrap(); // 讀取已開始
-            flag.set(true); // 管理者開啟維護模式
-            release.send(()).unwrap(); // 舊讀取才回來
+            started_rx.await.unwrap();
+            flag.set(true);
+            release.send(()).unwrap();
         };
         let (_, ()) = tokio::join!(read, interleave);
 
         assert!(flag.is_on_with(|| async { None }).await);
     }
 
-    /// 錯誤訊息裡寫的字數要與實際套用的上限一致。
     #[test]
     fn text_limit_messages_state_their_own_limit() {
         for limit in [TEXT_LIMIT, TRANSLATION_LIMIT] {
@@ -1025,28 +988,23 @@ mod tests {
         assert_ne!(TEXT_LIMIT.max_chars, TRANSLATION_LIMIT.max_chars);
     }
 
-    /// 重試正要結束時被拒絕的排程（同一則已有重試）不能遺失：結束前要接手再跑一輪（#528）。
     #[test]
     fn a_retry_refused_while_one_is_finishing_is_rerun() {
         let jobs = Arc::new(RetryJobs::default());
         let id = Uuid::new_v4();
         let mut guard = jobs.start(id).expect("第一次排程");
 
-        // 沒有人再要求時，結束即釋放，之後可以重新排
         assert!(!guard.release_or_rerun());
         let mut guard = jobs.start(id).expect("釋放後可以再排");
 
-        // 排程中又有修改標示待完成：不另排，但要求現有的重試再跑一輪
         assert!(jobs.start(id).is_none());
         assert!(jobs.start(id).is_none());
         assert!(guard.release_or_rerun(), "被拒絕的排程要讓現有重試再跑一輪");
-        // 那一輪跑完沒有新要求，才真正釋放
         assert!(!guard.release_or_rerun());
         drop(guard);
         assert!(jobs.start(id).is_some());
     }
 
-    /// 釋放後丟棄舊 guard，不得把之後新排的重試從登記移除。
     #[test]
     fn dropping_a_released_guard_keeps_a_newer_registration() {
         let jobs = Arc::new(RetryJobs::default());

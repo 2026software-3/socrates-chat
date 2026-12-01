@@ -1,4 +1,3 @@
-//! F-40.1-BE (#592): 教師管理自己的 AI 供應商 API key；所有 key 皆為合成字串。
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -127,10 +126,8 @@ async fn teacher_adds_and_lists_keys_with_mask_only(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], item["id"]);
-    // 完整 key 與密文絕不回傳
     let dump = format!("{item}{list}");
     assert!(!dump.contains(KEY_A) && !dump.contains("ciphertext") && !dump.contains("fingerprint"));
-    // 資料庫裡也沒有明文
     let stored: String = sqlx::query_scalar("SELECT t::text FROM teacher_api_keys t")
         .fetch_one(&pool)
         .await
@@ -190,11 +187,9 @@ async fn add_validates_provider_and_key(pool: PgPool) {
             "{key:?}"
         );
     }
-    // 前後空白會去掉
     let (s, item) = add(&app, &a.teacher, "openai", &format!("  {KEY_A}\n")).await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(item["mask"], "…aaaa");
-    // 缺欄位
     let (s, _) = call(
         &app,
         "POST",
@@ -243,7 +238,6 @@ async fn replace_keeps_id_and_provider_and_provider_cannot_change(pool: PgPool) 
         (&item["id"], &item["provider"], &json!("…bbbb"))
     );
     assert!(!r.to_string().contains(KEY_B));
-    // 要換供應商要新增另一把：帶 provider 的請求被拒絕
     let (s, _) = call(
         &app,
         "PUT",
@@ -258,7 +252,6 @@ async fn replace_keeps_id_and_provider_and_provider_cannot_change(pool: PgPool) 
         (&list[0]["provider"], &list[0]["mask"]),
         (&json!("openai"), &json!("…bbbb"))
     );
-    // 換成已存在的 key、無效的 key
     add(&app, &a.teacher, "openai", KEY_C).await;
     let (s, b) = call(
         &app,
@@ -352,10 +345,8 @@ async fn usable_test_clears_a_recorded_failure_but_connection_failure_keeps_it(p
         let (_, list) = call(&app, "GET", "/api/teacher/keys", Some(&a.teacher), None).await;
         list[0]["status"].as_str().unwrap().to_owned()
     };
-    // 連線失敗可能只是網路問題：不改寫狀態
     call(&app, "POST", &path, Some(&a.teacher), None).await;
     assert_eq!(status().await, "invalid");
-    // 教師補足額度後測試可用：狀態清為可用，路由不必等冷卻結束
     *v.result.lock().unwrap() = KeyCheck::Usable;
     let (_, r) = call(&app, "POST", &path, Some(&a.teacher), None).await;
     assert_eq!(r["result"], "usable");
@@ -368,7 +359,6 @@ async fn a_listed_key_that_can_no_longer_be_decrypted_tests_as_connection_failed
     let app = build(pool.clone(), true, v.clone(), None);
     let a = seed_actors(&app).await;
     let (_, item) = add(&app, &a.teacher, "openai", KEY_A).await;
-    // 以已輪替掉的加密金鑰保存的 key：清單看得到，但解不開
     sqlx::query("UPDATE teacher_api_keys SET encryption_key_id = 'retired'")
         .execute(&pool)
         .await
@@ -384,7 +374,6 @@ async fn a_listed_key_that_can_no_longer_be_decrypted_tests_as_connection_failed
 
 #[sqlx::test]
 async fn a_slow_provider_test_is_not_cut_off_by_the_general_request_timeout(pool: PgPool) {
-    // 登入（密碼雜湊）用一般逾時的 app 準備資料；session 存在資料庫，換 app 照樣有效
     let (seed, _) = setup(pool.clone());
     let a = seed_actors(&seed).await;
     let (_, item) = add(&seed, &a.teacher, "openai", KEY_A).await;
@@ -424,7 +413,6 @@ async fn test_endpoint_is_rate_limited_per_teacher(pool: PgPool) {
         (StatusCode::TOO_MANY_REQUESTS, "key_test_rate_limited")
     );
     assert_eq!(v.calls.lock().unwrap().len(), 2);
-    // 別的教師不受影響
     assert_eq!(
         call(&app, "POST", &theirs, Some(&t2), None).await.0,
         StatusCode::OK
@@ -452,7 +440,6 @@ async fn authorization_matrix(pool: PgPool) {
         ("POST", test.clone(), None),
         ("GET", "/api/teacher/ai-providers".into(), None),
     ];
-    // 未登入 401；學生、名單外帳號、管理者（不是教師）403
     for (m, p, b) in &calls {
         let (s, e) = call(&app, m, p, None, b.clone()).await;
         assert_eq!(
@@ -465,7 +452,6 @@ async fn authorization_matrix(pool: PgPool) {
             assert_eq!(s, StatusCode::FORBIDDEN, "{m} {p}");
         }
     }
-    // 其他教師存取別人的 key：與不存在相同的 404，且沒有任何副作用
     for (m, p, b) in calls.iter().filter(|(_, p, _)| p.contains(id)) {
         let (s, e) = call(&app, m, p, Some(&t2), b.clone()).await;
         assert_eq!(
@@ -480,7 +466,6 @@ async fn authorization_matrix(pool: PgPool) {
     assert_eq!(mine[0]["mask"], "…aaaa");
     let (_, theirs) = call(&app, "GET", "/api/teacher/keys", Some(&t2), None).await;
     assert!(theirs.as_array().unwrap().is_empty());
-    // 不存在與格式不正確的 id
     for p in [
         "/api/teacher/keys/00000000-0000-0000-0000-000000000000",
         "/api/teacher/keys/not-a-uuid",
@@ -517,7 +502,6 @@ async fn without_an_encryption_key_the_feature_is_unavailable(pool: PgPool) {
         (s, code(&b)),
         (StatusCode::SERVICE_UNAVAILABLE, "teacher_keys_unavailable")
     );
-    // 清單不需要解密，仍可看
     assert_eq!(
         call(&app, "GET", "/api/teacher/keys", Some(&a.teacher), None)
             .await
@@ -526,9 +510,6 @@ async fn without_an_encryption_key_the_feature_is_unavailable(pool: PgPool) {
     );
 }
 
-// ---- GET /api/teacher/keys/models（F-40 模型清單，只當輸入建議）----
-
-/// 依 key 回固定結果；沒登記的 key 一律取不到清單。
 #[derive(Default)]
 struct FakeLister {
     by_key: Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -610,7 +591,6 @@ async fn model_list_uses_the_teachers_own_key_for_the_chosen_provider(pool: PgPo
         *lister.calls.lock().unwrap(),
         vec![("openai".to_owned(), KEY_A.to_owned())]
     );
-    // key 不會出現在回應裡
     assert!(!body.to_string().contains(KEY_A));
 }
 
@@ -620,7 +600,6 @@ async fn model_list_without_a_key_for_that_provider_says_so_and_never_calls_out(
     let app = build_with_lister(pool, true, lister.clone(), None);
     let a = seed_actors(&app).await;
     let t2 = second_teacher(&app, &a.admin).await;
-    // 別位教師的 openai key 與自己的另一家供應商 key 都不能拿來用
     add(&app, &t2, "openai", KEY_A).await;
     add(&app, &a.teacher, "anthropic", KEY_B).await;
     let (s, body) = call(
@@ -641,7 +620,6 @@ async fn model_list_without_a_key_for_that_provider_says_so_and_never_calls_out(
 async fn model_list_that_cannot_be_fetched_is_a_status_not_an_error_and_keeps_key_state(
     pool: PgPool,
 ) {
-    // 沒登記清單的 key：取不到
     let lister = lister_with(&[]);
     let app = build_with_lister(pool, true, lister.clone(), None);
     let a = seed_actors(&app).await;
@@ -657,7 +635,6 @@ async fn model_list_that_cannot_be_fetched_is_a_status_not_an_error_and_keeps_ke
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body["status"], "unavailable");
     assert_eq!(body["models"], json!([]));
-    // 取清單不影響 key 的狀態
     let (_, list) = call(&app, "GET", "/api/teacher/keys", Some(&a.teacher), None).await;
     assert_eq!(list[0]["status"], "ok");
 }
@@ -681,10 +658,8 @@ async fn model_list_tries_the_next_key_when_the_first_fails_but_not_more_than_th
     assert_eq!(body["models"], json!(["from-b"]));
     assert_eq!(lister.calls.lock().unwrap().len(), 2);
 
-    // 四把都失敗：只試前三把
     let lister = lister_with(&[]);
     let app = build_with_lister(pool, true, lister.clone(), None);
-    // 同一把 key 不能重複綁定，所以這裡用另外四把
     for k in ["EEEE", "FFFF", "GGGG", "HHHH"] {
         add(
             &app,
@@ -752,7 +727,6 @@ async fn model_list_is_rate_limited_per_teacher(pool: PgPool) {
         (StatusCode::TOO_MANY_REQUESTS, "model_list_rate_limited")
     );
     assert_eq!(lister.calls.lock().unwrap().len(), 2);
-    // 別的教師不受影響
     assert_eq!(
         call(&app, "GET", &path, Some(&t2), None).await.0,
         StatusCode::OK

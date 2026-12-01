@@ -1,9 +1,3 @@
-//! `GET /api/ai-jobs/active`：目前使用者進行中與剛結束的 AI 工作（S-20 §3.3）。
-//!
-//! 前端的全域進度顯示用它在重新整理後還原進行中的工作。這裡只彙總各功能自己的狀態表
-//! （總結、雷達、論證樹、AI 回覆中、總結翻譯），不另存資料。
-//! 回應只帶識別碼與狀態，不帶題目、訊息或總結內容；只回傳發起者自己的工作。
-
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -16,7 +10,6 @@ use uuid::Uuid;
 
 use crate::{AppState, auth::AnyCurrentUser, error::ApiError};
 
-/// 「剛結束」的時間窗（秒）：結束後在這段時間內仍列出，讓使用者看到完成或失敗。暫定 10 分鐘（S-20 §6）。
 const RECENT_SECS: i64 = 600;
 /// AI 回覆「產生中」標記超過這段時間視為過期（服務重啟留下的殘值），不列出。
 const REPLY_STALE_SECS: i64 = 900;
@@ -202,7 +195,6 @@ struct BackgroundRow {
     error_code: Option<String>,
 }
 
-/// 背景工作（`ai_jobs`）轉成對外的工作與錯誤代碼；`running` 對外一律是 `pending`。
 fn background_job(r: BackgroundRow) -> (AiJob, Option<String>) {
     let status = if r.status == "running" {
         "pending".to_string()

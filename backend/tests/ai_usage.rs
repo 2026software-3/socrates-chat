@@ -1,5 +1,3 @@
-//! 每位使用者的 AI 用量上限（滑動時間窗）與 `GET /api/me/usage`。全部使用合成資料與假 AI。
-
 mod common;
 
 use std::{sync::Arc, time::Duration};
@@ -38,7 +36,6 @@ async fn usage(app: &Router, cookie: Option<&str>) -> (StatusCode, Value) {
     (res.status(), json_body(res).await)
 }
 
-/// 送出學生訊息並讀完 SSE，回傳訊息之後的事件（delta／done／error）。
 async fn say(app: &Router, a: &Actors, conv: &str, text: &str) -> Vec<(String, Value)> {
     let res = send(
         app,
@@ -118,7 +115,6 @@ async fn each_chat_reply_uses_one_call_and_the_limit_blocks_the_next(pool: PgPoo
     assert_eq!(last(&events).1["code"], "ai_usage_exceeded");
     assert_eq!(ai.request_count(), before, "超過上限時不能碰到 AI");
 
-    // 重試也一樣被擋，且不再增加用量
     let events = retry_stream(&app, &a, &conv).await;
     assert_eq!(last(&events).1["code"], "ai_usage_exceeded");
     assert_eq!(usage(&app, Some(&a.student)).await.1["used"], 2);
@@ -126,7 +122,6 @@ async fn each_chat_reply_uses_one_call_and_the_limit_blocks_the_next(pool: PgPoo
 
 #[sqlx::test]
 async fn a_failed_ai_call_does_not_use_up_the_budget(pool: PgPool) {
-    // 自動重試 1 次後仍失敗；之後手動重試成功
     let ai = FakeAi::with(vec![Fail, Fail, Reply(REPLY.to_vec())]);
     let app = test_app_with_config(pool, ai, limited(1));
     let a = seed_actors(&app).await;
