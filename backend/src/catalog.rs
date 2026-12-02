@@ -1,8 +1,4 @@
-//! 題目庫（F-03）、討論活動（F-02）與學生可選項目（F-04）。
-//!
-//! 題目庫由教師（含助教）與管理者維護，活動由教師建立與發布，所有教師權限相同（S-01.3）。
-//! 系統啟動時會補上內建題目「電車難題」（`seed_builtin_topics`）。
-
+use crate::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -65,8 +61,6 @@ fn valid_text(s: &str) -> bool {
     !s.trim().is_empty()
 }
 
-// ---- 題目庫 ----
-
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Topic {
     pub id: Uuid,
@@ -77,6 +71,13 @@ pub struct Topic {
     pub is_active: bool,
     #[serde(default)]
     pub guiding_questions: Vec<String>,
+    #[sqlx(json)]
+    #[serde(skip_serializing_if = "Translations::is_empty")]
+    pub translations: Translations,
+    #[sqlx(default)]
+    pub title_pending: bool,
+    #[sqlx(default)]
+    pub pending_questions: Vec<i32>,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -86,6 +87,8 @@ pub(crate) struct NewTopic {
     description: String,
     #[serde(default)]
     guiding_questions: Vec<String>,
+    #[serde(default)]
+    translations: Translations,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -94,6 +97,8 @@ pub(crate) struct TopicPatch {
     description: Option<String>,
     is_active: Option<bool>,
     guiding_questions: Option<Vec<String>>,
+    #[serde(default)]
+    translations: Translations,
 }
 
 /// 驗證引導問題並回傳去除前後空白後的內容；長度與空白判斷都以去空白後為準，
@@ -141,7 +146,7 @@ pub(crate) async fn list_topics_for_teacher(
 
 async fn list_topics(state: &AppState) -> Result<Json<Vec<Topic>>, ApiError> {
     let rows = sqlx::query_as(
-        "SELECT id, title, description, is_active, guiding_questions FROM topics ORDER BY created_at, id",
+        "SELECT id, title, description, is_active, guiding_questions, translations FROM topics ORDER BY created_at, id",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -154,7 +159,7 @@ async fn list_topics(state: &AppState) -> Result<Json<Vec<Topic>>, ApiError> {
     tag = "topics",
     summary = "新增題目",
     request_body = NewTopic,
-    responses((status = 201, description = "已建立", body = Topic))
+    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn create_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -174,13 +179,22 @@ async fn insert_topic(
         return Err(ApiError::invalid_title());
     }
     let guiding_questions = validate_guiding_questions(&b.guiding_questions)?;
+    let translations = prepare(
+        state,
+        None,
+        b.title.trim(),
+        &guiding_questions,
+        b.translations,
+    )
+    .await?;
     let t = sqlx::query_as(
-        "INSERT INTO topics (title, description, guiding_questions) VALUES ($1, $2, $3)
-         RETURNING id, title, description, is_active, guiding_questions",
+        "INSERT INTO topics (title, description, guiding_questions, translations, radar_scale) VALUES ($1, $2, $3, $4, 'stance')
+         RETURNING id, title, description, is_active, guiding_questions, translations",
     )
     .bind(b.title.trim())
     .bind(b.description)
     .bind(guiding_questions)
+    .bind(sqlx::types::Json(translations))
     .fetch_one(&state.pool)
     .await?;
     Ok((StatusCode::CREATED, Json(t)))
@@ -193,7 +207,7 @@ async fn insert_topic(
     summary = "修改題目（merge-patch）",
     params(("id" = Uuid, Path, description = "題目 ID")),
     request_body = TopicPatch,
-    responses((status = 200, description = "更新後的題目", body = Topic))
+    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn update_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -218,8 +232,39 @@ async fn patch_topic(state: &AppState, id: Uuid, p: TopicPatch) -> Result<Json<T
         Some(ref qs) => Some(validate_guiding_questions(qs)?),
         None => None,
     };
-    sqlx::query_as(
-        "UPDATE topics SET title = COALESCE($2, title), description = COALESCE($3, description),
+    let title = p.title.as_deref().map(str::trim).map(str::to_owned);
+    let first = fetch_topic(&state.pool, id, false).await?;
+    let mut translations = prepare(
+        state,
+        Some(&first),
+        title.as_deref().unwrap_or(&first.title),
+        guiding_questions
+            .as_deref()
+            .unwrap_or(&first.guiding_questions),
+        p.translations.clone(),
+    )
+    .await?;
+    // 翻譯可能很久，所以在鎖外進行；寫入前才鎖列重讀，若期間文字或翻譯被改過，
+    // 只補翻譯新增或變動的欄位。
+    let mut tx = state.pool.begin().await?;
+    let locked = fetch_topic(&mut *tx, id, true).await?;
+    if locked.title != first.title
+        || locked.guiding_questions != first.guiding_questions
+        || locked.translations != first.translations
+    {
+        translations = prepare(
+            state,
+            Some(&locked),
+            title.as_deref().unwrap_or(&locked.title),
+            guiding_questions
+                .as_deref()
+                .unwrap_or(&locked.guiding_questions),
+            p.translations,
+        )
+        .await?;
+    }
+    let updated = sqlx::query_as(
+        "UPDATE topics SET translations = $6, title = COALESCE($2, title), description = COALESCE($3, description),
                 is_active = COALESCE($4, is_active),
                 guiding_questions = COALESCE($5::text[], guiding_questions),
                 -- 還沒有對話時，題目文字一變就丟掉舊維度；已有對話則維持不變（評分準則已鎖定）。
@@ -237,16 +282,33 @@ async fn patch_topic(state: &AppState, id: Uuid, p: TopicPatch) -> Result<Json<T
                     THEN dimensions_pending_languages ELSE '{}' END,
                 updated_at = now()
          WHERE id = $1
-         RETURNING id, title, description, is_active, guiding_questions",
+         RETURNING id, title, description, is_active, guiding_questions, translations",
     )
     .bind(id)
-    .bind(p.title.map(|t| t.trim().to_string()))
+    .bind(title)
     .bind(p.description)
     .bind(p.is_active)
     .bind(guiding_questions)
-    .fetch_optional(&state.pool)
+    .bind(sqlx::types::Json(translations))
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
+async fn fetch_topic<'e>(
+    conn: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    lock: bool,
+) -> Result<Topic, ApiError> {
+    sqlx::query_as(if lock {
+        "SELECT id, title, description, is_active, guiding_questions, translations FROM topics WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT id, title, description, is_active, guiding_questions, translations FROM topics WHERE id = $1"
+    })
+    .bind(id)
+    .fetch_optional(conn)
     .await?
-    .map(Json)
     .ok_or_else(ApiError::not_found)
 }
 
@@ -254,10 +316,9 @@ async fn patch_topic(state: &AppState, id: Uuid, p: TopicPatch) -> Result<Json<T
 pub const TROLLEY_TOPIC_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
 
 /// 補上內建題目「電車難題」；已存在（含被教師修改或停用）時不動它。
-/// 直接寫入引導問題（S-04.8 修訂：不再寫 description），內容與遷移既有題目的轉換結果相同。
 pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO topics (id, title, guiding_questions) VALUES ($1, $2, $3)
+        "INSERT INTO topics (id, title, guiding_questions, radar_scale) VALUES ($1, $2, $3, 'stance')
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(TROLLEY_TOPIC_ID)
@@ -271,8 +332,6 @@ pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     Ok(())
 }
-
-// ---- 活動 ----
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewActivity {
@@ -340,7 +399,6 @@ fn validate_not_past(
 /// 活動最多可含的題目數（資料表 `activity_topics.position` 的 CHECK 為同一個數字）。
 const MAX_TOPICS_PER_ACTIVITY: usize = 5;
 
-/// 題目清單格式：至少一個、不超過上限、不重複。
 fn validate_topic_list(ids: &[Uuid]) -> Result<(), ApiError> {
     if ids.is_empty() {
         return Err(ApiError::bad_request("invalid_topic", "請選擇題目"));
@@ -408,14 +466,12 @@ pub(crate) struct ActivityPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上教室篩選。
 #[derive(Deserialize)]
 pub(crate) struct ActivityQuery {
     #[serde(flatten)]
     page: Pagination,
     #[serde(flatten)]
     classroom: ClassroomFilter,
-    /// true 只列已封存的活動；預設只列未封存的
     archived: Option<String>,
 }
 
@@ -624,6 +680,16 @@ pub(crate) async fn update_activity(
 
     sqlx::query(
         "UPDATE activities SET title = COALESCE($2, title), description = COALESCE($3, description),
+                translations = CASE
+                    WHEN ($2::text IS NOT NULL AND $2 <> title)
+                      OR ($3::text IS NOT NULL AND $3 <> description)
+                    THEN (
+                        SELECT COALESCE(jsonb_object_agg(lang, fields
+                            - CASE WHEN $2 IS NOT NULL AND $2 <> title THEN 'title' ELSE '' END
+                            - CASE WHEN $3 IS NOT NULL AND $3 <> description THEN 'description' ELSE '' END), '{}')
+                        FROM jsonb_each(translations) AS entries(lang, fields)
+                    )
+                    ELSE translations END,
                 opens_at = $4, closes_at = $5, updated_at = now()
          WHERE id = $1",
     )
@@ -657,7 +723,6 @@ async fn set_status(
         .await?
         .ok_or_else(ApiError::not_found)?;
     crate::classrooms::ensure_writable(&state.pool, activity.classroom_id).await?;
-    // 已封存的活動要先復原才能改變開放狀態
     Err(ApiError::conflict("activity_archived", "活動已封存"))
 }
 
@@ -705,7 +770,6 @@ async fn set_archived(
     archived: bool,
     reason: Option<String>,
 ) -> Result<Json<Activity>, ApiError> {
-    // 鎖住活動列，封存與稽核在同一個交易內；狀態沒有改變時不重複寫稽核
     let mut tx = state.pool.begin().await?;
     let current: Option<(bool, bool)> = sqlx::query_as(
         "SELECT a.is_archived, cl.is_archived FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
@@ -822,8 +886,6 @@ pub(crate) async fn delete_activity(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- 學生可選項目 ----
-
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Available {
     /// 教師指定的活動：已發布，且在學生所屬教室的名單內
@@ -832,24 +894,87 @@ pub(crate) struct Available {
     topics: Vec<Topic>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct CatalogLanguage {
+    pub(crate) language: Option<String>,
+}
+
+pub(crate) fn display_language<'a>(
+    requested: Option<&'a str>,
+    account: &'a str,
+) -> Result<&'a str, ApiError> {
+    match requested.unwrap_or(account) {
+        lang @ ("en" | "es" | "zh-TW") => Ok(lang),
+        _ => Err(ApiError::bad_request("invalid_language", "不支援的語言")),
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/catalog",
     tag = "catalog",
     summary = "學生可選的活動與題目（活動須已發布且在開放期間內；教室未封存）",
+    params(("language" = Option<String>, Query, description = "介面語言，預設採用帳號語言")),
     responses((status = 200, description = "可選項目", body = Available))
 )]
 pub(crate) async fn available(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
+    Query(query): Query<CatalogLanguage>,
 ) -> Result<Json<Available>, ApiError> {
-    let (activities, topics) = tokio::try_join!(
+    let language = display_language(query.language.as_deref(), &cu.user.language)?;
+    let (mut activities, mut topics) = tokio::try_join!(
         activity_store::list_published_with_progress(&state.pool, cu.user.id),
-        sqlx::query_as(
-            "SELECT id, title, description, is_active, guiding_questions FROM topics
+        sqlx::query_as::<_, Topic>(
+            "SELECT id, title, description, is_active, guiding_questions, translations FROM topics
              WHERE is_active ORDER BY created_at, id",
         )
         .fetch_all(&state.pool),
     )?;
+    for topic in &mut topics {
+        let all = std::mem::take(&mut topic.translations);
+        if language == "zh-TW" {
+            continue;
+        }
+        let values = all.get(language);
+        if let Some(title) = values.and_then(|v| v.get("title")) {
+            topic.title.clone_from(title);
+        } else {
+            topic.title_pending = true;
+        }
+        for (i, question) in topic.guiding_questions.iter_mut().enumerate() {
+            if let Some(text) = values.and_then(|v| v.get(&format!("q:{question}"))) {
+                question.clone_from(text);
+            } else {
+                topic.pending_questions.push(i as i32);
+            }
+        }
+    }
+    let by_id: std::collections::HashMap<_, _> = topics.iter().map(|t| (t.id, t)).collect();
+    for activity in &mut activities {
+        let all = std::mem::take(&mut activity.activity.translations);
+        if language != "zh-TW" {
+            let translations = all.get(language);
+            if let Some(title) = translations.and_then(|fields| fields.get("title")) {
+                activity.activity.title.clone_from(title);
+            } else {
+                activity.title_pending = true;
+            }
+            if !activity.activity.description.trim().is_empty() {
+                if let Some(description) = translations.and_then(|fields| fields.get("description"))
+                {
+                    activity.activity.description.clone_from(description);
+                } else {
+                    activity.description_pending = true;
+                }
+            }
+        }
+        for progress in &mut activity.topics {
+            if let Some(topic) = by_id.get(&progress.topic_id) {
+                progress.title.clone_from(&topic.title);
+                progress.title_pending = topic.title_pending;
+            }
+        }
+    }
     Ok(Json(Available { activities, topics }))
 }

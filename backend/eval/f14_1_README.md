@@ -23,7 +23,7 @@ cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 
 ## Brave 前置書目核對
 
-後端啟動前明確載入根目錄 `.env`。設定 `BOOK_RECOMMENDATION_WEB_VERIFICATION=true` 並提供 `BRAVE_SEARCH_API_KEY` 可開啟前置核對，預設關閉。Google Books 與教室 AI 設定仍須可用。
+後端啟動前明確載入根目錄 `.env`。設定 `BOOK_RECOMMENDATION_WEB_VERIFICATION=true` 並提供 `BRAVE_SEARCH_API_KEY` 可開啟前置核對，預設關閉。教室 AI 設定仍須可用；設定 Google API key 時以 Google Books 優先，未設定則依主線規則直接使用 Open Library。
 
 每本提議只向 Brave 發一次公開書名＋作者查詢，最多五筆搜尋摘錄。多本集中交給原教室設定的供應商、模型及金鑰核對，提示版本為 `book-verification-v1`。核對輸入只含公開書目和搜尋資料，上限 48,000 bytes。模型須回傳正式書名、作者、可選 ISBN 及來源逐字引用；同段引用須支持所有欄位，否則不繼續查書目 API。沒有頁面時略過核對 AI。
 

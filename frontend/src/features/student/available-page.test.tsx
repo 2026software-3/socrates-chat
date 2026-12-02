@@ -10,13 +10,15 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 function progress(id: string, overrides: Partial<TopicProgress> = {}): TopicProgress {
-  return { topic_id: id, title: `Act ${id}`, conversation_id: null, conversation_status: null, summary_ready: false, ...overrides }
+  return { topic_id: id, title: `Act ${id}`, conversation_id: null, conversation_status: null, summary_ready: false, title_pending: false, ...overrides }
 }
 
 function makeActivity(topics: TopicProgress[], overrides: Partial<StudentActivity> = {}): StudentActivity {
   return {
     id: 'act-1',
     title: 'Activity One',
+    title_pending: false,
+    description_pending: false,
     description: 'Activity desc',
     topic_ids: topics.map((t) => t.topic_id),
     opens_at: null,
@@ -40,6 +42,8 @@ const AVAILABLE: Available = {
       title: 'Topic One',
       description: 'Topic desc',
       is_active: true,
+      title_pending: false,
+      pending_questions: [],
     },
   ],
 }
@@ -96,7 +100,6 @@ describe('student available page', () => {
 
   it('orders classroom groups by name, not by the newest activity', async () => {
     mockAvailable({
-      // 後端依建立時間新到舊：B 班的活動最新，但分組仍依教室名稱排序
       activities: [
         makeActivity([progress('B')], { id: 'act-2', title: 'Activity Two', classroom_id: 'room-b', classroom_name: '合成 B 班' }),
         makeActivity([progress('A')]),
@@ -132,7 +135,7 @@ describe('student available page', () => {
     server.use(
       http.post('/api/conversations', async ({ request }) => {
         body = await request.json()
-        return HttpResponse.json({ id: 'c-1' }, { status: 201 })
+        return HttpResponse.json(makeConversation({ id: 'c-1' }), { status: 201 })
       }),
     )
     renderPage()
@@ -147,7 +150,7 @@ describe('student available page', () => {
     server.use(
       http.post('/api/conversations', async ({ request }) => {
         body = await request.json()
-        return HttpResponse.json({ id: 'c-2' }, { status: 201 })
+        return HttpResponse.json(makeConversation({ id: 'c-2' }), { status: 201 })
       }),
     )
     renderPage()
@@ -163,7 +166,7 @@ describe('student available page', () => {
       http.post('/api/conversations', async () => {
         calls += 1
         await new Promise((r) => setTimeout(r, 50))
-        return HttpResponse.json({ id: 'c-3' }, { status: 201 })
+        return HttpResponse.json(makeConversation({ id: 'c-3' }), { status: 201 })
       }),
     )
     renderPage()
@@ -199,7 +202,9 @@ describe('student available page', () => {
   it('names start buttons with a translated pattern', async () => {
     mockAvailable()
     renderPage()
-    expect(await screen.findByRole('button', { name: '開始討論：Topic One' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '開始討論：Act A' })).toBeInTheDocument()
+    // 可見文字要是無障礙名稱的一部分（WCAG 2.5.3，axe label-content-name-mismatch）
+    expect(screen.getByRole('button', { name: '開始練習：Topic One' })).toHaveTextContent('開始練習')
   })
 
   it('shows activity_already_started in words, not as a code', async () => {
@@ -323,7 +328,7 @@ describe('student available page', () => {
       server.use(
         http.post('/api/conversations', async ({ request }) => {
           body = await request.json()
-          return HttpResponse.json({ id: 'c-new' }, { status: 201 })
+          return HttpResponse.json(makeConversation({ id: 'c-new' }), { status: 201 })
         }),
       )
       renderPage()

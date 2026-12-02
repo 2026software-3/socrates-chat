@@ -13,7 +13,6 @@ import { api, isApiError, isInvalidCursor } from '@/lib/api'
 import type { Conversation, Page as PageResult } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/** 我的對話列表（不含訊息）；可刪除對話。 */
 export function ConversationListPage() {
   const [params, setParams] = useSearchParams()
   const archived = params.get('archived') === 'true'
@@ -24,7 +23,8 @@ export function ConversationListPage() {
 
 function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, onRestart }: { archived: boolean; onViewChange: (archived: boolean) => void; cursor: string | null; onNext: (cursor: string) => void; onPrevious?: () => void; onRestart: () => void }) {
   const t = useT()
-  const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${new URLSearchParams({ ...(archived ? { archived: 'true' } : {}), ...(cursor ? { cursor } : {}) }).toString()}`)
+  const { lang } = useI18n()
+  const { data, error, loading, reload } = useFetch<PageResult<Conversation>>(`/api/conversations?${new URLSearchParams({ language: lang, ...(archived ? { archived: 'true' } : {}), ...(cursor ? { cursor } : {}) }).toString()}`)
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [target, setTarget] = useState<Conversation>()
   const [pending, setPending] = useState(false)
@@ -53,7 +53,6 @@ function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, 
       toast.success(t('chat.list.deleted'))
     } catch (e) {
       if (isApiError(e) && e.code === 'not_found') {
-        // 已在別處刪除：視為成功
         setRemoved((s) => new Set(s).add(target.id))
         setTarget(undefined)
       } else {
@@ -129,10 +128,6 @@ function ConversationList({ archived, onViewChange, cursor, onNext, onPrevious, 
   )
 }
 
-/**
- * 來源欄：教室名稱（封存加註「已封存」，S-14）＋活動名稱，例如「A 班・倫理學第一週」；
- * 個人練習顯示「個人練習」；沒有教室名稱時退回「教室活動・活動名稱」或「教室活動」。
- */
 function sourceLabel(t: ReturnType<typeof useT>, c: Conversation): string {
   if (c.classroom_name) {
     const classroom = c.classroom_archived ? t('chat.list.source.archived', { name: c.classroom_name }) : c.classroom_name
@@ -148,7 +143,7 @@ function ConversationRow({ conversation: c, onArchive, onDelete }: { conversatio
   const ended = c.status === 'ended'
   return (
     <TableRow>
-      <TableCell className="max-w-72 font-medium break-words whitespace-normal">{c.title}</TableCell>
+      <TableCell className="max-w-72 font-medium break-words whitespace-normal">{c.title}{c.title_pending && <small> {t('admin.dimensions.translationPending')}</small>}</TableCell>
       <TableCell className="max-w-56 break-words whitespace-normal">{sourceLabel(t, c)}</TableCell>
       <TableCell className="tabular-nums">{c.turn_count}</TableCell>
       <TableCell>{formatDate(c.updated_at, lang)}</TableCell>

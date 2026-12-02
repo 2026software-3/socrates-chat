@@ -1,5 +1,3 @@
-//! 安全回應標頭：所有回應（含錯誤、API 文件）都要帶；HSTS 只在 HTTPS 部署送出。
-
 mod common;
 
 use axum::{

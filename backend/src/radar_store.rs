@@ -1,22 +1,21 @@
-//! F-24.1-DB (#524): single-conversation radar persistence, independent of AI and HTTP.
-//!
 //! Callers must authorize the conversation, check its classroom lifecycle and obtain
-//! completed topic dimensions before claiming work. No endpoint is exposed by this module.
+//! completed topic dimensions before claiming work.
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use sqlx::{FromRow, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-pub type Scores = BTreeMap<String, u8>;
+pub type Scores = BTreeMap<String, i16>;
 
-/// Which dimensions a result must score and the highest score. The database only guards the
-/// shape of `scores`; this is the one place that knows the scale, so a topic with other
-/// dimension ids (F-03.4) or another scale needs no schema change.
+/// Required dimension ids, signed range and completeness policy. Legacy scores remain
+/// complete and non-negative; stance may omit dimensions for which evidence is absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rubric {
     dimension_ids: Vec<String>,
-    max_score: u8,
+    max_score: i16,
+    min_score: i16,
+    partial: bool,
 }
 
 /// Why a score set was refused. Carries dimension ids only, never conversation content.
@@ -24,7 +23,7 @@ pub struct Rubric {
 pub enum InvalidScores {
     Missing(String),
     Unknown(String),
-    OutOfRange(String, u8),
+    OutOfRange(String, i16),
 }
 
 #[derive(Debug)]
@@ -43,26 +42,43 @@ impl Rubric {
     pub fn new(dimension_ids: Vec<String>, max_score: u8) -> Self {
         Self {
             dimension_ids,
-            max_score,
+            max_score: i16::from(max_score),
+            min_score: 0,
+            partial: false,
         }
     }
 
-    /// S-04.2 / S-04.6: six dimensions `d1`–`d6`, integer scores 0 to 5.
+    /// Six dimensions `d1`–`d6`, integer scores 0 to 5.
     pub fn standard() -> Self {
         Self::new((1..=6).map(|n| format!("d{n}")).collect(), 5)
     }
 
-    /// Every dimension must be present and within the scale; no extra keys.
+    pub fn stance(dimension_ids: Vec<String>) -> Self {
+        Self {
+            dimension_ids,
+            min_score: -2,
+            max_score: 2,
+            partial: true,
+        }
+    }
+
+    pub fn allows_partial(&self) -> bool {
+        self.partial
+    }
+
+    /// Legacy requires all dimensions; stance permits unknown dimensions to be absent. No extra keys.
     pub fn validate(&self, scores: &Scores) -> Result<(), InvalidScores> {
         let expected: BTreeSet<&str> = self.dimension_ids.iter().map(String::as_str).collect();
-        if let Some(missing) = expected.iter().find(|id| !scores.contains_key(**id)) {
+        if !self.partial
+            && let Some(missing) = expected.iter().find(|id| !scores.contains_key(**id))
+        {
             return Err(InvalidScores::Missing((*missing).to_owned()));
         }
         for (id, score) in scores {
             if !expected.contains(id.as_str()) {
                 return Err(InvalidScores::Unknown(id.clone()));
             }
-            if *score > self.max_score {
+            if *score < self.min_score || *score > self.max_score {
                 return Err(InvalidScores::OutOfRange(id.clone(), *score));
             }
         }
@@ -100,8 +116,7 @@ pub async fn claim<'e>(
 
 /// Like `claim`, but also restarts a `ready` result (for example after a scoring-rules change).
 /// The previous scores are discarded when the new attempt starts, so the conversation has no
-/// radar until it completes. Who may trigger this and when is not decided by the specs yet;
-/// callers own that authorization.
+/// radar until it completes. Callers own the authorization.
 pub async fn recompute(
     pool: &PgPool,
     id: Uuid,
@@ -181,9 +196,8 @@ pub async fn fail(pool: &PgPool, id: Uuid, attempt: i32) -> Result<bool, sqlx::E
     Ok(result.rows_affected() == 1)
 }
 
-/// Startup recovery hook for future BE wiring: marks only pending attempts older than
-/// `stale_secs` as failed, so fresh in-flight work (e.g. another instance during a rolling
-/// restart) is left alone. Use the same threshold as `claim`.
+/// Marks only pending attempts older than `stale_secs` as failed, so fresh in-flight work
+/// (e.g. another instance during a rolling restart) is left alone. Use the same threshold as `claim`.
 pub async fn recover_orphaned(pool: &PgPool, stale_secs: f64) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE conversation_radar_results SET status='failed', completed_at=now()

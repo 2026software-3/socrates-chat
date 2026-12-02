@@ -31,7 +31,6 @@ import { api, isApiError } from '@/lib/api'
 import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
-/** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
 function ImportPanel({ classroomId, onImported }: { classroomId: string; onImported: () => void }) {
   const t = useT()
   const [text, setText] = useState('')
@@ -189,7 +188,6 @@ function statusOf(s: StudentRow): 'disabled' | 'pending' | 'active' {
   return s.disabled ? 'disabled' : s.has_account ? 'active' : 'pending'
 }
 
-/** 重設密碼的對象：有信箱用信箱；沒有信箱的學生以學號（#413，對話框顯示姓名與教室供核對）；還沒有帳號則不能重設。 */
 function resetTargetOf(s: StudentRow, classroomName: string): ResetTarget | undefined {
   if (s.email) return { kind: 'email', email: s.email }
   if (s.has_account) return { kind: 'student', studentNumber: s.student_number, name: s.display_name, classroom: classroomName }
@@ -208,7 +206,6 @@ function StatusBadge({ status }: { status: 'disabled' | 'pending' | 'active' }) 
 const selectClass =
   'border-input bg-background h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none'
 
-/** 教師與管理者：學生帳號管理——先選教室，再看該教室的名單與帳號狀態、匯入、移出名單、刪除帳號；管理者另可重設密碼、停用與復原。 */
 export function RosterPage() {
   const t = useT()
   const auth = useAuth()
@@ -244,7 +241,6 @@ export function RosterPage() {
               ))}
             </select>
           </div>
-          {/* 以教室為 key：換教室時重設搜尋、對話框與匯入結果 */}
           <ClassroomRoster key={current.id} classroom={current} />
         </>
       ) : null}
@@ -252,11 +248,9 @@ export function RosterPage() {
   )
 }
 
-/** 單一教室的學生名單與操作。 */
 export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
   const t = useT()
   const base = useClassroomsBase()
-  // 搜尋與人數都由後端計算：送出搜尋後從第一頁重新載入，其餘頁按「載入更多」才取
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const roster = usePagedFetch<StudentRow, StudentPage>(
@@ -271,7 +265,6 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
   const busy = useRef(false)
-  // 手機用卡片、桌面用表格：只渲染其中一種，避免同一份資料在畫面上出現兩次
   const wide = useMediaQuery('(min-width: 768px)')
 
   const students = roster.items
@@ -284,7 +277,6 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
     setAction(a)
   }
 
-  /** 送出一個帳號操作；成功或 404（已不存在）都重新整理。 */
   async function run(call: () => Promise<unknown>, successKey: Parameters<typeof t>[0]) {
     if (busy.current) return
     busy.current = true
@@ -308,7 +300,6 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
     await run(() => api.put(`/api/admin/users/${encodeURIComponent(id)}/status`, { disabled: false }), 'teacher.roster.enabledToast')
   }
 
-  /** 管理者的重設密碼按鈕；對象由 `resetTargetOf` 決定，沒有可重設的對象就不顯示。 */
   const resetButton = (s: StudentRow) => {
     const target = isAdmin ? resetTargetOf(s, classroom.name) : undefined
     if (!target) return null
@@ -328,11 +319,10 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
     )
   }
 
-  /** 每位學生可做的操作：管理者另有重設密碼、停用與復原。 */
   const rowActions = (s: StudentRow) => (
     <>
       {resetButton(s)}
-      {isAdmin && s.id ? (
+      {isAdmin && s.has_account ? (
         s.disabled ? (
           <Button
             variant="outline"
@@ -358,7 +348,7 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
         variant="outline"
         size="sm"
         aria-label={t('teacher.roster.removeLabel', { email: s.email ?? s.student_number })}
-        onClick={() => open({ kind: 'remove', email: s.email ?? s.student_number, id: s.id ?? '' })}
+        onClick={() => open({ kind: 'remove', email: s.email ?? s.student_number, id: s.id })}
       >
         {t('teacher.roster.remove')}
       </Button>
@@ -366,16 +356,15 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
         variant="destructive"
         size="sm"
         aria-label={t('teacher.roster.deleteLabel', { email: s.email ?? s.student_number })}
-        onClick={() => open({ kind: 'delete', email: s.email ?? s.student_number, id: s.id ?? '', studentNumber: s.student_number })}
+        onClick={() => open({ kind: 'delete', email: s.email ?? s.student_number, id: s.id, studentNumber: s.student_number })}
       >
         {t('teacher.roster.deleteAccount')}
       </Button>
     </>
   )
 
-  /** 有帳號的學生可點進去看他的討論情形。 */
   const studentLink = (s: StudentRow) =>
-    s.id ? (
+    s.has_account ? (
       <Link to={`${base}/${classroom.id}/students/${s.id}`} className="underline-offset-4 hover:underline">
         {s.email ?? s.student_number}
       </Link>
@@ -425,12 +414,11 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
           ) : (
             <>
               {!wide ? (
-                /* 手機：每位學生一張卡片，操作按鈕不會被擠到畫面外 */
                 <ul className="space-y-3" aria-label={t('teacher.roster.title')}>
                   {students.map((s) => {
                     const status = statusOf(s)
                     return (
-                      <li key={s.email ?? s.id ?? s.student_number} className="space-y-3 rounded-lg border p-3">
+                      <li key={s.email ?? s.student_number} className="space-y-3 rounded-lg border p-3">
                         <div className="space-y-1">
                           <p className="font-medium break-all">{studentLink(s)}</p>
                           {s.display_name ? <p className="text-muted-foreground text-sm">{s.display_name}</p> : null}
@@ -459,7 +447,7 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
                     </TableHeader>
                     <TableBody>
                       {students.map((s) => (
-                        <TableRow key={s.email ?? s.id ?? s.student_number}>
+                        <TableRow key={s.email ?? s.student_number}>
                           <TableCell className="break-all">
                             {studentLink(s)}
                             {s.display_name ? <span className="text-muted-foreground block text-xs">{s.display_name}</span> : null}
@@ -550,7 +538,6 @@ export function ClassroomRoster({ classroom }: { classroom: Classroom }) {
   )
 }
 
-/** 帳號操作共用的確認對話框：標題、說明、（選填）輸入欄位、錯誤與確認按鈕。 */
 function AccountDialog({
   open,
   onOpenChange,

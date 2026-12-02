@@ -1,0 +1,19 @@
+# cascade-whisper 改跑 NVIDIA GPU（faster-whisper small、int8_float16）。疊在 docker-compose.yml 之上，預設不套用：
+#   docker compose -f docker-compose.yml -f docker-compose.whisper-gpu.yml --profile cascade up -d --build
+# 需要 NVIDIA Container Toolkit。
+services:
+  cascade-whisper:
+    build:
+      args:
+        WHISPER_GPU: "1"
+    image: socrates-cascade-whisper:gpu
+    environment:
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE: int8_float16
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

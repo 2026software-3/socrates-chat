@@ -56,7 +56,6 @@ async fn usable_google_book_does_not_call_fallback() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-/// Fake source endpoints accept no real credentials and expose independent request counters.
 async fn detailed_server(
     google_status: StatusCode,
     google_body: String,
@@ -206,7 +205,7 @@ async fn google_errors_and_malformed_payloads_do_not_trigger_fallback() {
 }
 
 #[tokio::test]
-async fn missing_key_makes_no_external_request_and_fallback_failure_is_not_empty_success() {
+async fn missing_key_uses_openlibrary_and_failure_is_not_empty_success() {
     let (url, g, o, _) = detailed_server(
         StatusCode::OK,
         json!({"totalItems":0}).to_string(),
@@ -222,7 +221,7 @@ async fn missing_key_makes_no_external_request_and_fallback_failure_is_not_empty
             .is_err()
     );
     assert_eq!(g.load(Ordering::SeqCst), 0);
-    assert_eq!(o.load(Ordering::SeqCst), 0);
+    assert_eq!(o.load(Ordering::SeqCst), 1);
     assert!(
         provider(&url, true)
             .search("Synthetic ethics")
@@ -230,7 +229,7 @@ async fn missing_key_makes_no_external_request_and_fallback_failure_is_not_empty
             .is_err()
     );
     assert_eq!(g.load(Ordering::SeqCst), 1);
-    assert_eq!(o.load(Ordering::SeqCst), 1);
+    assert_eq!(o.load(Ordering::SeqCst), 2);
     let (url, _, o, _) = detailed_server(
         StatusCode::OK,
         json!({"totalItems":0}).to_string(),
@@ -406,7 +405,6 @@ async fn openlibrary_budget_includes_search_edition_verification_and_courtesy_wa
 #[tokio::test]
 async fn google_and_openlibrary_each_receive_their_own_timeout_budget() {
     use std::time::Duration;
-    // Two 200 ms requests exceed one 350 ms budget, but each source finishes within its own.
     let (url, calls) = delayed_server(Duration::from_millis(200), Duration::from_millis(200)).await;
     let result = provider(&url, true)
         .with_provider_timeout(Duration::from_millis(350))
@@ -692,4 +690,27 @@ async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_i
     assert_eq!(books.len(), 1);
     assert_eq!(books[0].book.source_id, "matching");
     assert_eq!(books[0].book.isbn.as_deref(), Some("9780306406157"));
+}
+
+#[tokio::test]
+async fn absent_or_blank_google_key_uses_verified_openlibrary_editions() {
+    for key in [None, Some("   ".into())] {
+        let (url, g, o, e) = detailed_server(
+            StatusCode::OK,
+            json!({"totalItems":0}).to_string(),
+            StatusCode::OK,
+            ol_result(),
+            edition_result(),
+        )
+        .await;
+        let source =
+            HttpBookSource::with_urls(key, format!("{url}/volumes"), format!("{url}/search.json"));
+        let books = source.search("Synthetic ethics").await.unwrap();
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].source, "Open Library");
+        assert_eq!(books[0].source_id, "/books/OL42M");
+        assert_eq!(g.load(Ordering::SeqCst), 0);
+        assert_eq!(o.load(Ordering::SeqCst), 1);
+        assert_eq!(e.load(Ordering::SeqCst), 1);
+    }
 }

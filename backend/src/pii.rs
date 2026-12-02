@@ -1,7 +1,3 @@
-//! S-02.6：送往外部 AI 服務前的個資遮蔽。
-//!
-//! 規則式（正規表示式），只遮蔽出站內容：資料庫保存的訊息與學生畫面維持原文。
-//! 以 `MaskingAi` 包住 `AiProvider`，所有 AI 呼叫（對話追問、總結、主張分組）都經過同一個遮蔽點。
 //! 規則有變動時遞增 `ai::RULES_VERSION`。
 
 use std::sync::{Arc, LazyLock};
@@ -16,43 +12,39 @@ use crate::ai::{
 /// 台灣市話區碼（去掉開頭的 0）；較長的放前面，讓 `037` 不會先被當成 `03`。
 const AREA: &str = "(?:826|836|37|49|82|89|[2-8])";
 
-/// 市話號碼 6–8 碼，中間可有一個空白或 `-`（例如 `2345-6789`）。
 const LOCAL: &str = "(?:[0-9]{2,4}[ -][0-9]{4}|[0-9]{6,8})";
 
 const MOBILE: &str = "(?:\\+?886[ -]?|0)9(?:[ -]?[0-9]){8}";
 
-/// 依比對順序排列的規則：電子郵件、身分證字號、學號、電話（S-02.6）。
-/// 電子郵件最先，帳號常是學號、手機號碼或身分證字號，先遮蔽其他規則會讓信箱只被遮掉一部分。
-///
-/// 規則是常數，編譯失敗代表程式有 bug；`MaskingAi::new` 會在 `AppState::new`（啟動時）
-/// 就觸發編譯，讓問題在啟動時浮現，而不是等到第一次 AI 呼叫。
-static RULES: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
+static EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"));
+
+static IDS_AND_PHONES: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
     let landline = format!("(?:\\+?886[ -]?\\(?{AREA}\\)?|\\(?0{AREA}\\)?)[ -]?{LOCAL}");
-    let re = |pattern: &str| Regex::new(pattern).expect("pii masking rules must compile");
     [
-        (
-            re("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"),
-            "[EMAIL]",
-        ),
-        (re("[A-Za-z][12][0-9]{8}"), "[NATIONAL_ID]"),
-        (re("[0-9]{8}[A-Za-z]"), "[STUDENT_ID]"),
-        (re(&format!("{MOBILE}|{landline}")), "[PHONE]"),
+        (compile("[A-Za-z][12][0-9]{8}"), "[NATIONAL_ID]"),
+        (compile("[0-9]{8}[A-Za-z]"), "[STUDENT_ID]"),
+        (compile(&format!("{MOBILE}|{landline}")), "[PHONE]"),
     ]
 });
 
-/// 依序套用每條規則；佔位詞本身不符合任何規則，已遮蔽的片段不會被重複處理。
-/// 沒有任何比對時原字串直接傳回，不複製。
-pub(crate) fn mask(mut text: String) -> String {
-    for (re, placeholder) in RULES.iter() {
-        if let Some(masked) = replace_isolated(&text, re, placeholder) {
-            text = masked;
-        }
-    }
-    text
+fn compile(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("pii masking rules must compile")
 }
 
-/// 只取代前後都沒有緊鄰英數字的比對結果，避免把較長的數字串或英數混合字串切一段遮掉。
-/// 沒有任何取代時回傳 `None`。
+pub(crate) fn mask(text: String) -> String {
+    let emails_masked = mask_with(text, &EMAIL, "[EMAIL]");
+    IDS_AND_PHONES
+        .iter()
+        .fold(emails_masked, |text, (re, placeholder)| {
+            mask_with(text, re, placeholder)
+        })
+}
+
+fn mask_with(text: String, re: &Regex, placeholder: &str) -> String {
+    replace_isolated(&text, re, placeholder).unwrap_or(text)
+}
+
 fn replace_isolated(text: &str, re: &Regex, placeholder: &str) -> Option<String> {
     let isolated = |c: Option<char>| !c.is_some_and(|c| c.is_ascii_alphanumeric());
     let mut out = String::new();
@@ -62,14 +54,12 @@ fn replace_isolated(text: &str, re: &Regex, placeholder: &str) -> Option<String>
             && isolated(text[m.end()..].chars().next())
         {
             if copied == 0 {
-                // 第一次取代才配置，一次配置到約略的最終大小
                 out.reserve(text.len());
             }
             out.push_str(&text[copied..m.start()]);
             out.push_str(placeholder);
             (copied, from) = (m.end(), m.end());
         } else {
-            // 這個位置不成立：往後挪一個字元再找
             from = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
         }
     }
@@ -87,7 +77,8 @@ pub struct MaskingAi {
 
 impl MaskingAi {
     pub fn new(inner: Arc<dyn AiProvider>) -> Self {
-        LazyLock::force(&RULES);
+        LazyLock::force(&EMAIL);
+        LazyLock::force(&IDS_AND_PHONES);
         Self { inner }
     }
 }
@@ -133,7 +124,6 @@ mod tests {
 
     #[test]
     fn text_without_personal_data_is_not_copied() {
-        // 沒有比對，或比對到但前後緊鄰英數字（不成立）：原字串直接傳回，不重新配置
         for text in ["為什麼你認為拉桿是對的？", "代號 XA123456789Z"] {
             let original = text.to_string();
             let ptr = original.as_ptr();
@@ -304,7 +294,6 @@ mod tests {
         }
     }
 
-    /// 記錄收到的請求、一律回空串流的假 AI。
     #[derive(Default)]
     struct Recorder(Mutex<Vec<AiRequest>>);
 

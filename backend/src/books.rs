@@ -1,4 +1,3 @@
-//! F-14.3 教師共用書庫與題目／活動書單。個人推薦由 F-14.1 實作。
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -34,7 +33,19 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// 同一個欄位驗證供 HTTP 與開發團隊 CSV 匯入使用，不讓匯入繞過規格上限。
+pub(crate) fn canonical_book_language(raw: &str) -> String {
+    let value = raw.trim();
+    match value.to_lowercase().as_str() {
+        "中文" | "chinese" | "chi" | "zho" => "zh".into(),
+        "繁體中文" => "zh-Hant".into(),
+        "简体中文" | "簡體中文" => "zh-Hans".into(),
+        "英文" | "英語" | "english" | "eng" => "en".into(),
+        "西文" | "西班牙文" | "西班牙語" | "spanish" | "español" | "spa" => "es".into(),
+        "其他" => "other".into(),
+        _ => value.to_owned(),
+    }
+}
+
 pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
     data.title = data.title.trim().to_owned();
     if data.title.is_empty() || data.title.chars().count() > 255 {
@@ -69,14 +80,28 @@ pub fn normalize_book(mut data: BookData) -> Result<BookData, ApiError> {
             ));
         }
     }
-    data.language = data
-        .language
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    data.publication_year = data
+    data.language = data.language.map(|v| canonical_book_language(&v));
+    data.language = optional(data.language, 35, "invalid_book_language")?;
+    if data.language.as_ref().is_some_and(|v| {
+        !v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    }) {
+        return Err(ApiError::bad_request(
+            "invalid_book_language",
+            "語言代碼格式不符",
+        ));
+    }
+    data.publication_year = optional(data.publication_year, 4, "invalid_book_publication_year")?;
+    if data
         .publication_year
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
+        .as_ref()
+        .is_some_and(|v| v.len() != 4 || !v.bytes().all(|c| c.is_ascii_digit()) || v == "0000")
+    {
+        return Err(ApiError::bad_request(
+            "invalid_book_publication_year",
+            "出版年須為 0001 至 9999 的四位數年份",
+        ));
+    }
     data.isbn = data
         .isbn
         .map(|s| s.trim().to_owned())
@@ -310,18 +335,55 @@ pub(crate) async fn remove(
 
 #[utoipa::path(get, path="/api/books/search", tag="books", summary="搜尋外部書目（不寫入書庫）", params(("q"=String, Query, description="書名、作者或 ISBN；最多 1000 字元")), responses((status=200, description="待教師選定版本的候選；正常無結果為空陣列", body=Vec<crate::book_sources::BookCandidate>), (status=400, description="invalid_filter", body=ErrorBody), (status=503, description="book_source_unavailable；保留手填內容", body=ErrorBody), crate::error::CommonErrors))]
 pub(crate) async fn search(
-    _: RequireTeacher,
+    RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Vec<crate::book_sources::BookCandidate>>, ApiError> {
     let q = query_text(&query, true)?.ok_or_else(ApiError::invalid_filter)?;
-    state.book_source.search(q).await.map(Json).map_err(|_| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "book_source_unavailable",
-            "外部服務暫時無法使用",
-        )
-    })
+    let result = crate::telemetry::in_component_span(
+        "book_source",
+        "book_search",
+        state.book_source.search(q),
+    )
+    .await;
+    match result {
+        Ok(items) => {
+            let provider = items
+                .first()
+                .map(|b| normalize_book_provider(&b.source))
+                .unwrap_or("none");
+            state.metrics.record_book_source_lookup(provider, "ok");
+            Ok(Json(items))
+        }
+        Err(err) => {
+            state
+                .metrics
+                .record_book_source_lookup(err.provider.as_str(), err.class.code());
+            crate::diagnostics::book_source_failure(
+                &state,
+                "book_search",
+                cu.user.id,
+                err.class,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "book_source_unavailable",
+            );
+            Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "book_source_unavailable",
+                "外部服務暫時無法使用",
+            ))
+        }
+    }
+}
+
+fn normalize_book_provider(source: &str) -> &'static str {
+    if source.eq_ignore_ascii_case("google books") || source == "google_books" {
+        crate::book_sources::BookProvider::GoogleBooks.as_str()
+    } else if source.eq_ignore_ascii_case("open library") || source == "open_library" {
+        crate::book_sources::BookProvider::OpenLibrary.as_str()
+    } else {
+        "other"
+    }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -429,4 +491,27 @@ pub(crate) async fn replace_activity_list(
     let rows = book_store::activity_books(&mut *tx, id, topic).await?;
     tx.commit().await?;
     Ok(Json(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book_sources::BookProvider;
+
+    #[test]
+    fn normalize_book_provider_matches_error_provider_labels() {
+        assert_eq!(
+            normalize_book_provider("Google Books"),
+            BookProvider::GoogleBooks.as_str()
+        );
+        assert_eq!(
+            normalize_book_provider("Open Library"),
+            BookProvider::OpenLibrary.as_str()
+        );
+        assert_eq!(
+            normalize_book_provider("google_books"),
+            BookProvider::GoogleBooks.as_str()
+        );
+        assert_eq!(normalize_book_provider("Unknown"), "other");
+    }
 }

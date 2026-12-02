@@ -1,5 +1,3 @@
-//! F-28.3 活動與對話歸屬的資料存取層整合測試（只使用合成資料）。
-
 use socrates_chat_backend::{activity_store, classroom_store, roster_store};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -48,7 +46,6 @@ async fn teacher_queries_go_through_their_own_classrooms(pool: PgPool) {
         .await
         .unwrap();
 
-    // 兩個教室引用同一題目
     assert_eq!(in_a.topic_id, in_b.topic_id);
     let topics: i64 = sqlx::query_scalar("SELECT count(*) FROM topics")
         .fetch_one(&pool)
@@ -176,7 +173,6 @@ async fn deleting_an_activity_or_classroom_deletes_its_conversations(pool: PgPoo
             .unwrap()
     };
 
-    // 刪除活動：只帶走該活動的對話（S-14）
     sqlx::query("DELETE FROM activities WHERE id = $1")
         .bind(activities[0])
         .execute(&pool)
@@ -184,7 +180,6 @@ async fn deleting_an_activity_or_classroom_deletes_its_conversations(pool: PgPoo
         .unwrap();
     assert_eq!(remaining().await, 1);
 
-    // 刪除教室：其中的活動與對話一併刪除；個人練習不受影響
     sqlx::query("INSERT INTO conversations (user_id, title) VALUES ($1, '練習')")
         .bind(student)
         .execute(&pool)
@@ -237,4 +232,54 @@ async fn personal_practice_never_matches_a_classroom_scoped_query(pool: PgPool) 
             .unwrap()
             .is_some()
     );
+}
+
+#[sqlx::test]
+async fn every_activity_read_and_state_change_carries_translations(pool: PgPool) {
+    let teacher = user(&pool, "t@example.com").await;
+    let classroom = room(&pool, teacher, "A").await;
+    let topic = topic(&pool).await;
+    let created = activity_store::create_with_schedule(
+        &pool,
+        classroom,
+        teacher,
+        "甲",
+        "",
+        &[topic],
+        (None, None),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"UPDATE activities SET translations = '{"en":{"title":"Localized"}}' WHERE id = $1"#,
+    )
+    .bind(created.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let english_title = |a: &activity_store::Activity| {
+        serde_json::to_value(a).unwrap()["translations"]["en"]["title"].clone()
+    };
+    let visible = activity_store::get_visible(&pool, created.id, teacher, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(english_title(&visible), "Localized", "get_visible");
+    let found = activity_store::find_by_id(&pool, created.id).await.unwrap();
+    assert_eq!(english_title(&found), "Localized", "find_by_id");
+    let published =
+        activity_store::set_status_writable(&pool, created.id, teacher, false, "published")
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        english_title(&published),
+        "Localized",
+        "set_status_writable"
+    );
+    let archived = activity_store::set_archived(&pool, created.id, true)
+        .await
+        .unwrap();
+    assert_eq!(english_title(&archived), "Localized", "set_archived");
 }

@@ -1,5 +1,3 @@
-//! F-15 班上論點分布、F-24 個人儀表板、教師題庫與內建題目：行為與授權（假 AI、合成資料）。
-
 mod common;
 
 use std::time::Duration;
@@ -16,7 +14,6 @@ const GROUP_PULL: &str = "{\"group\":\"拉桿\"}";
 const GROUP_NOT_PULL: &str = "{\"group\":\"不拉桿\"}";
 const NO_CLASS: &str = "{\"stance\":\"還在想\",\"reasons\":\"不確定\",\"turning_points\":\"無\"}";
 
-/// 總結完成後，背景還會把主張歸群；等到歸群完成（沒有主張的、個人練習的不用等），讓 AI 腳本的順序固定。
 async fn settle_grouping(pool: &PgPool, conv: &str) {
     let id: uuid::Uuid = conv.parse().unwrap();
     for _ in 0..100 {
@@ -37,7 +34,6 @@ async fn settle_grouping(pool: &PgPool, conv: &str) {
     panic!("claim grouping did not finish");
 }
 
-/// 開始一場對話、講一句話、結束並等總結與歸群完成。
 async fn finished_conversation(app: &Router, cookie: &str, source: Value, pool: &PgPool) -> String {
     let res = send(
         app,
@@ -85,10 +81,7 @@ struct Seeded {
     act2: String,
 }
 
-/// 兩個活動：第一個活動兩位學生各完成一場（立場相反），第二個活動一位學生完成一場（沒有主張）；
-/// 另外還有一場從題目庫開始的個人練習（不屬於任何活動）。
 async fn seeded(pool: PgPool) -> Seeded {
-    // 每場對話：先是總結，有主張時接著一次歸群（個人練習不歸群）
     let ai = FakeAi::with(vec![
         Reply(vec![AGREE]),
         Reply(vec![GROUP_PULL]),
@@ -187,7 +180,6 @@ async fn builtin_trolley_problem_is_seeded_once_and_respects_edits(pool: PgPool)
     let topics = avail["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 1, "重複啟動不會重複建立");
     assert_eq!(topics[0]["title"], "電車難題");
-    // 內建題目的內容寫在引導問題（S-04.8 修訂：不再寫 description）
     assert!(
         topics[0]["guiding_questions"][0]
             .as_str()
@@ -195,7 +187,6 @@ async fn builtin_trolley_problem_is_seeded_once_and_respects_edits(pool: PgPool)
             .contains("拉桿")
     );
 
-    // 教師停用並改名後，再次啟動不會被覆寫或復活
     let id = topics[0]["id"].as_str().unwrap();
     send(
         &app,
@@ -229,7 +220,6 @@ async fn summary_has_a_claim_but_no_school_classification(pool: PgPool) {
     for r in list.as_array().unwrap() {
         assert!(r.get("framework").is_none() && r.get("framework_scores").is_none());
     }
-    // 學生本人的總結也沒有學派分類與 6 維分數（S-04.6）
     let conv = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
     let id = conv["items"][0]["id"].as_str().unwrap();
     let s = json_body(
@@ -260,7 +250,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
     assert_eq!(d["students_total"], 2);
     assert_eq!(d["students_participating"], 2);
     assert_eq!(d["completed"], 3, "個人練習不列入教師的彙整");
-    // 學派人數與雷達圖已取消（S-04.6）
     assert!(d.get("frameworks").is_none() && d.get("radar").is_none());
 
     let activities = d["activities"].as_array().unwrap();
@@ -269,7 +258,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
     assert_eq!(activities[0]["title"], "電車難題", "完成場數多的在前");
     assert_eq!(activities[0]["completed"], 2);
     assert!(activities[0].get("radar").is_none());
-    // 主張分布：兩個不同主張各一群；沒有主張的對話不列入
     let claims = activities[0]["topics"][0]["claims"].as_array().unwrap();
     let names: Vec<&str> = claims.iter().map(|g| g["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["不拉桿", "拉桿"]);
@@ -283,7 +271,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
             .is_empty()
     );
     assert_eq!(activities[1]["topics"][0]["ungrouped"], 0);
-    // 3 場活動對話各有一次總結，其中兩場有主張而歸群；個人練習只有總結、不歸群
     assert_eq!(ai.request_count(), 6);
 }
 
@@ -302,7 +289,6 @@ async fn class_distribution_is_teacher_only_and_hidden_from_admins(pool: PgPool)
             status
         );
     }
-    // 管理者看不到分析結果（S-02.2）
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.admin))).await).await;
     assert_eq!(d["masked"], true);
     assert_eq!(d["completed"], 0);
@@ -332,20 +318,32 @@ async fn teachers_and_admins_cannot_take_part_in_discussions(pool: PgPool) {
             assert_eq!(json_body(res).await["error"]["code"], "forbidden");
         }
     }
-    // 班上分布不受影響：教師照常可看
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.teacher))).await).await;
     assert_eq!(d["completed"], 0);
 }
 
 #[sqlx::test]
 async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
-    let Seeded { app, a, .. } = seeded(pool).await;
+    let Seeded { app, a, .. } = seeded(pool.clone()).await;
+    sqlx::query(
+        r#"UPDATE topics SET translations = '{"en":{"title":"Localized dashboard title"}}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let localized =
+        json_body(send(&app, get("/api/dashboard/me?language=en", Some(&a.student))).await).await;
+    assert!(
+        localized["recent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["title"] == "Localized dashboard title")
+    );
     let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
-    // 學生本人 3 場（含個人練習），另一位學生的不算
     assert_eq!(d["total_conversations"], 3);
     assert_eq!(d["total_turns"], 3);
     assert_eq!(d["completed"], 3);
-    // 個人雷達圖與學派人數已取消（S-04.6）
     assert!(d.get("radar").is_none() && d.get("frameworks").is_none());
     let recent = d["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 3);

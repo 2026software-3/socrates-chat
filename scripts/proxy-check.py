@@ -24,11 +24,10 @@ SSE_EVENTS = 4
 SSE_INTERVAL = 1.0
 
 
-# ---------------------------------------------------------------- 假後端
 class Backend(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *args):  # 安靜
+    def log_message(self, *args):
         pass
 
     def _json(self, status, body):
@@ -55,7 +54,6 @@ class Backend(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/maintenance":
-            # 後端自己的 503（維護模式，S-15）：代理必須原樣轉發
             self._json(503, {"error": {"code": "maintenance", "request_id": "r1"}})
         elif path == "/sse":
             self.send_response(200)
@@ -105,7 +103,6 @@ def run_backend():
     server.serve_forever()
 
 
-# ---------------------------------------------------------------- 驗證
 failures = []
 
 

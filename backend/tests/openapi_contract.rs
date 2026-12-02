@@ -1,8 +1,6 @@
-//! OpenAPI 契約測試：各功能的路徑、請求與回應格式（原本分散在四個測試檔，合併以減少編譯與連結單位）。
+mod common;
 
 mod classroom {
-    //! F-28.1 classroom API contract coverage.
-
     use serde_json::Value;
     use socrates_chat_backend::openapi;
 
@@ -57,8 +55,6 @@ mod classroom {
 }
 
 mod classroom_scope {
-    //! F-28.3 活動與對話歸屬教室的 API 契約：請求與回應格式（教室以明確的參數傳遞）。
-
     use serde_json::Value;
     use socrates_chat_backend::openapi;
 
@@ -86,7 +82,6 @@ mod classroom_scope {
             activity.get("classroom_id").is_some(),
             "Activity.classroom_id"
         );
-        // 教室建立後不可更改：PATCH 沒有這個欄位
         let patch = &doc["components"]["schemas"]["ActivityPatch"]["properties"];
         assert!(patch.get("classroom_id").is_none());
 
@@ -119,7 +114,6 @@ mod classroom_scope {
         let conversation = &doc["components"]["schemas"]["Conversation"]["properties"];
         let field = &conversation["classroom_id"];
         assert!(field.is_object(), "Conversation.classroom_id");
-        // 個人練習為 null
         let nullable = field["type"]
             .as_array()
             .is_some_and(|t| t.iter().any(|t| t == "null"))
@@ -185,7 +179,6 @@ mod classroom_scope {
         assert!(row.get("classroom_id").is_some(), "SummaryRow.classroom_id");
     }
 
-    /// F-29.3：總結列帶有活動完成狀態與題目、活動 ID。
     #[test]
     fn summary_rows_contract_supports_activity_completion() {
         let doc = document();
@@ -200,8 +193,6 @@ mod classroom_scope {
 }
 
 mod roster {
-    //! F-28.2 修課名單 API 契約：路徑、方法與回應格式（教室為路徑的一部分）。
-
     use socrates_chat_backend::openapi;
 
     #[test]
@@ -298,7 +289,6 @@ mod roster {
         }
     }
 
-    /// #446：學號叫 `student_number`，學生的使用者 UUID 叫 `student_user_id`，API 不再有 `student_id`。
     #[test]
     fn student_identifiers_are_named_apart() {
         let document = serde_json::to_value(openapi::document()).unwrap();
@@ -323,7 +313,6 @@ mod roster {
         assert!(!text.contains("confirm_student_id"));
     }
 
-    /// F-30.2：名單、教師總結列表與 `/api/me` 都帶學號。
     #[test]
     fn roster_summaries_and_me_carry_the_student_number() {
         let document = serde_json::to_value(openapi::document()).unwrap();
@@ -343,8 +332,6 @@ mod roster {
 }
 
 mod voice {
-    //! S-05.4 語音辨識 API 契約。
-
     use socrates_chat_backend::openapi;
 
     #[test]
@@ -482,4 +469,137 @@ fn radar_contract_exposes_status_retry_and_scores_without_the_rubric() {
     let dimension = &schemas["RadarDimension"]["properties"];
     assert!(dimension["name"].is_object() && dimension["description"].is_object());
     assert!(dimension.get("rubric").is_none());
+}
+
+/// utoipa 以型別名稱註冊 schema；兩個同名的 `ToSchema` 型別在 OpenAPI 裡會互相覆蓋，所以名稱不可重複。
+mod schema_names {
+    use std::{collections::BTreeMap, fs, path::Path};
+
+    const IDENTICAL: &[&str] = &["Localized"];
+
+    fn schema_names_in(text: &str) -> Vec<String> {
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let mut names = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let mut declaration = *line;
+            if let Some(rest) = declaration.strip_prefix("pub") {
+                declaration = rest.trim_start();
+                if declaration.starts_with('(') {
+                    declaration = declaration
+                        .split_once(')')
+                        .map_or("", |(_, rest)| rest)
+                        .trim_start();
+                }
+            }
+            let Some(rest) = declaration
+                .strip_prefix("struct ")
+                .or_else(|| declaration.strip_prefix("enum "))
+            else {
+                continue;
+            };
+            let ident: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let mut attributes = String::new();
+            for previous in lines[..i].iter().rev() {
+                if previous.ends_with('}') || previous.ends_with(';') || previous.ends_with('{') {
+                    break;
+                }
+                attributes.push_str(previous);
+                attributes.push('\n');
+            }
+            if !attributes.contains("ToSchema") {
+                continue;
+            }
+            let renamed = attributes.split("as = ").nth(1).and_then(|after| {
+                let path = after.split([')', ',', ' ', '\n']).next()?;
+                path.rsplit("::")
+                    .next()
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+            });
+            names.push(renamed.unwrap_or(ident));
+        }
+        names
+    }
+
+    #[test]
+    fn scanner_understands_multiline_derives_and_renames() {
+        let source = "\
+#[derive(
+    Serialize,
+    ToSchema,
+)]
+pub(super) struct A {}
+
+/// doc
+#[derive(ToSchema)]
+#[schema(as = other::B)]
+pub struct C;
+
+// comment
+#[derive(Debug)]
+struct NotSchema {}
+
+#[derive(utoipa::ToSchema)]
+pub(in crate::x) enum D { One }
+";
+        assert_eq!(schema_names_in(source), ["A", "B", "D"]);
+    }
+
+    #[test]
+    fn to_schema_type_names_are_unique() {
+        let files = super::common::rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for file in files {
+            let text = fs::read_to_string(&file).unwrap();
+            for name in schema_names_in(&text) {
+                seen.entry(name)
+                    .or_default()
+                    .push(file.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        // 同一個檔案裡不同 `mod` 的同名型別，utoipa 一樣只認名稱，所以同樣算重複
+        let duplicated: Vec<_> = seen
+            .iter()
+            .filter(|(name, files)| files.len() > 1 && !IDENTICAL.contains(&name.as_str()))
+            .collect();
+        assert!(
+            duplicated.is_empty(),
+            "同名的 ToSchema 型別會在 OpenAPI 互相覆蓋：{duplicated:?}"
+        );
+    }
+}
+
+mod snapshot {
+    use socrates_chat_backend::openapi;
+    use std::path::PathBuf;
+
+    #[test]
+    fn openapi_document_matches_committed_snapshot() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../docs/api/openapi.json");
+        let mut actual = serde_json::to_value(openapi::document()).unwrap();
+
+        if std::env::var_os("UPDATE_OPENAPI_SNAPSHOT").is_some() {
+            let mut text = serde_json::to_string_pretty(&actual).unwrap();
+            text.push('\n');
+            std::fs::write(&path, text).unwrap();
+            return;
+        }
+
+        let mut committed: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(&path).expect("缺少 docs/api/openapi.json 快照"),
+        )
+        .expect("快照不是合法 JSON");
+        // `info.version` 來自 Cargo.toml；改版本號不是 API 變動，不該讓這個測試失敗
+        for document in [&mut committed, &mut actual] {
+            document["info"]["version"] = serde_json::Value::Null;
+        }
+        assert!(
+            committed == actual,
+            "API 契約與 docs/api/openapi.json 不一致；確認變動符合預期後，\
+             以 UPDATE_OPENAPI_SNAPSHOT=1 cargo test --test openapi_contract snapshot 更新快照"
+        );
+    }
 }

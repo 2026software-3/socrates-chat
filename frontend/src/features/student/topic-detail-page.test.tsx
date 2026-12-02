@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
+import { LangSwitcher } from '@/components/lang-switcher'
 import { TopicDetailPage } from '@/features/student/topic-detail-page'
 import { AvailablePage } from '@/features/student/available-page'
 import { makeConversation } from '@/features/chat/test-data'
@@ -15,6 +16,8 @@ const topic = (over: Partial<Topic> = {}): Topic => ({
   title: 'Trolley problem',
   description: '',
   is_active: true,
+  title_pending: false,
+  pending_questions: [],
   guiding_questions: ['Who is responsible?', 'Does intent matter?'],
   ...over,
 })
@@ -44,6 +47,33 @@ describe('student topic detail page', () => {
     const items = within(section).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual(['Who is responsible?', 'Does intent matter?'])
     expect(screen.getByRole('button', { name: '開始討論' })).toBeEnabled()
+  })
+
+  it('loads the English title and ordered questions when the student switches language', async () => {
+    const me = makeMe({ student: true })
+    mockMe(me)
+    server.use(
+      http.patch('/api/me', () => HttpResponse.json({ ...me, language: 'en' })),
+      http.get('/api/catalog', ({ request }) => {
+        const english = new URL(request.url).searchParams.get('language') === 'en'
+        return HttpResponse.json({ activities: [], topics: [topic(english ? {
+          title: 'A choice', guiding_questions: ['Who decides?', 'Why?'],
+        } : { title: '選擇', guiding_questions: ['誰決定？', '為什麼？'] })] })
+      }),
+    )
+    renderApp(<><LangSwitcher /><Routes><Route path="/topics/:topicId" element={<TopicDetailPage />} /></Routes></>, { route: '/topics/top-1' })
+    await screen.findByRole('heading', { name: '選擇' })
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'en')
+    await screen.findByRole('heading', { name: 'A choice' })
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Who decides?', 'Why?'])
+  })
+
+  it('marks only the guiding question awaiting translation', async () => {
+    mockCatalog([{ ...topic({ guiding_questions: ['Who is responsible?', '意圖重要嗎？'] }), pending_questions: [1] }])
+    renderDetail()
+    const items = await screen.findAllByRole('listitem')
+    expect(within(items[0]).queryByRole('status')).toBeNull()
+    expect(within(items[1]).getByRole('status')).toHaveTextContent('翻譯尚待完成')
   })
 
   it('hides the guiding questions block when the topic has none', async () => {
@@ -120,10 +150,10 @@ describe('student topic detail page', () => {
   it('is reachable from an activity topic row, keeping the activity', async () => {
     mockCatalog([topic()], [
       {
-        id: 'act-1', title: 'Activity One', description: '', topic_ids: ['top-1'], opens_at: null, closes_at: null,
+        id: 'act-1', title: 'Activity One', title_pending: false, description: '', description_pending: false, topic_ids: ['top-1'], opens_at: null, closes_at: null,
         classroom_id: 'room-a', classroom_name: '合成 A 班', status: 'published', is_archived: false,
         created_at: '2026-01-01T00:00:00Z', completed: false,
-        topics: [{ topic_id: 'top-1', title: 'Trolley problem', conversation_id: null, conversation_status: null, summary_ready: false }],
+        topics: [{ topic_id: 'top-1', title: 'Trolley problem', conversation_id: null, conversation_status: null, summary_ready: false, title_pending: false }],
       },
     ])
     renderDetail('/')
@@ -134,10 +164,10 @@ describe('student topic detail page', () => {
   it('offers to continue instead of starting again when this activity topic already has a conversation', async () => {
     mockCatalog([topic()], [
       {
-        id: 'act-1', title: 'Activity One', description: '', topic_ids: ['top-1'], opens_at: null, closes_at: null,
+        id: 'act-1', title: 'Activity One', title_pending: false, description: '', description_pending: false, topic_ids: ['top-1'], opens_at: null, closes_at: null,
         classroom_id: 'room-a', classroom_name: '合成 A 班', status: 'published', is_archived: false,
         created_at: '2026-01-01T00:00:00Z', completed: false,
-        topics: [{ topic_id: 'top-1', title: 'Trolley problem', conversation_id: 'c9', conversation_status: 'active', summary_ready: false }],
+        topics: [{ topic_id: 'top-1', title: 'Trolley problem', conversation_id: 'c9', conversation_status: 'active', summary_ready: false, title_pending: false }],
       },
     ])
     renderDetail('/topics/top-1?activity=act-1')

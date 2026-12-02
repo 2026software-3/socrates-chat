@@ -1,7 +1,3 @@
-//! AI 服務介面（S-03.1、S-08.1）：所有 AI 呼叫都經過 `AiProvider`，測試時注入假實作。
-//!
-//! 本檔另含蘇格拉底式追問的提示（S-03.2）與每回合結構化結果的解析。
-
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
@@ -14,22 +10,8 @@ use crate::key_pool::{KeyPool, parse_retry_after};
 
 /// 提示與規則的版本；記錄在每則 AI 回覆上（S-03.2），修改提示時一併更新。
 /// 送出前的個資遮蔽規則（`pii`，S-02.6）也併入這個版本，遮蔽規則變動時同樣遞增。
-/// v1.12：對話、總結與主張分組依對話語言輸出，版本後綴記錄語言。
-/// v1.13：學生訊息可能來自語音辨識逐字稿或打字，一律依原意理解、不糾正錯字（F-10.1）。
-/// v1.14：回覆寫成適合朗讀的口語短句；學生話沒說完就被送出時請他說完（F-10.2）。
-/// v1.15：整合 F-08.2：第 3 階段收斂條件判定、禁止反例套娃，達引導收尾回合時由 AI 主動梳理總結（三語一致）。
-/// v1.16：以蘇格拉底第一人稱的人設與語氣說話（假裝無知、從內部指出矛盾、坦率承認），規則與輸出格式不變。
-/// v1.17：每次回覆先用半句話承接學生的話再問那一個問題，範例改為帶人設的回覆；仍維持兩三句內。
-/// v1.18：第 1、2 階段的通過條件各只有兩個且不得自創額外條件，條件達成即晉級；承接只回應當回合、句型要變化、問題用開放式。
-/// v1.19：第 3 階段要學生針對「具體」反例實質回應才算收斂（承認假設、重述立場、只答是否都不算）；承接限半句約 15 字、句型要變化；收尾回顧限三句且不重複。
-/// v1.20：學生對同一個具體情境第二次回應仍不夠具體時，改用不同角度的具體情境，不再第三次回到同一情境；禁止反例套娃僅適用於學生已實質回應之後。
-/// v1.21：學生開始往具體方向思考時先順著他提到的那一點追問，不換情境、不說他不夠具體；只有連續兩次含糊且沒有具體方向才換情境。
-/// v1.22：壓縮三語第 3 階段與收尾的重複規則（收尾回顧、順著學生、換情境各只寫一次），行為規則不變。
-/// v1.23：收尾改為 AI 直接說結束語並結束討論，不提問、不請學生確認；收尾回合的指令也接在最後一則學生訊息後（語音對話實測）。
-/// v1.24：第 3 階段要至少兩個角度不同的反例或對立觀點都得到實質回應才收斂（只回應一個時繼續提第二個）；回覆改為具體承接一兩句、整體約兩到四句，更像對話。
 pub const RULES_VERSION: &str = "v1.24/zh-TW";
 
-/// 對話語言對應的提示版本；未知值保守地退回繁體中文。
 pub fn rules_version(language: &str) -> &'static str {
     match language {
         "en" => "v1.24/en",
@@ -45,7 +27,6 @@ pub enum ChatRole {
 }
 
 impl ChatRole {
-    /// 資料庫 `messages.role`（`student`／`ai`）對應的角色。
     pub fn from_db_role(role: &str) -> Self {
         if role == "student" {
             Self::User
@@ -55,7 +36,6 @@ impl ChatRole {
     }
 }
 
-/// 取出模型輸出中第一個 `{` 到最後一個 `}` 之間的 JSON；找不到或格式不符回傳 `None`。
 fn extract_json<T: DeserializeOwned>(raw: &str) -> Option<T> {
     let (start, end) = (raw.find('{')?, raw.rfind('}')?);
     if end < start {
@@ -64,7 +44,63 @@ fn extract_json<T: DeserializeOwned>(raw: &str) -> Option<T> {
     serde_json::from_str(&raw[start..=end]).ok()
 }
 
-/// 去掉前後空白並截到 `max` 個字元；結果為空時回傳 `None`。
+/// META 欄位名稱；只有這些名稱會出現在解析失敗的日誌裡，其他鍵只計數。
+const META_KEYS: [&str; 6] = [
+    "advance",
+    "answered_dimensions",
+    "question_dimensions",
+    "question_type",
+    "reason",
+    "response_kind",
+];
+
+pub(crate) fn turn_meta_shape(delimited: bool, raw: &str) -> String {
+    if delimited {
+        meta_shape(raw)
+    } else {
+        "no_delimiter".into()
+    }
+}
+
+/// 描述 META 的形狀供日誌使用：已知欄位名稱與 JSON 型別，不含任何值（值可能轉述學生原文）。
+pub(crate) fn meta_shape(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        return "empty".into();
+    }
+    let Some(start) = raw.find('{') else {
+        return "no_json".into();
+    };
+    let end = raw
+        .rfind('}')
+        .filter(|&e| e > start)
+        .map_or(raw.len(), |e| e + 1);
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&raw[start..end]) else {
+        return "invalid_json".into();
+    };
+    let mut parts: Vec<String> = META_KEYS
+        .iter()
+        .filter_map(|key| {
+            let kind = match map.get(*key)? {
+                serde_json::Value::Null => "null",
+                serde_json::Value::Bool(_) => "bool",
+                serde_json::Value::Number(_) => "number",
+                serde_json::Value::String(_) => "string",
+                serde_json::Value::Array(_) => "array",
+                serde_json::Value::Object(_) => "object",
+            };
+            Some(format!("{key}={kind}"))
+        })
+        .collect();
+    let other = map
+        .keys()
+        .filter(|k| !META_KEYS.contains(&k.as_str()))
+        .count();
+    if other > 0 {
+        parts.push(format!("other_keys={other}"));
+    }
+    parts.join(",")
+}
+
 fn clip(s: &str, max: usize) -> Option<String> {
     let s: String = s.trim().chars().take(max).collect();
     (!s.is_empty()).then_some(s)
@@ -91,6 +127,11 @@ pub struct AiError {
     pub(crate) retry_after: Option<Duration>,
     /// 供應商回的 HTTP 狀態碼（只有狀態碼，不含本文）；供模型驗證區分「模型不存在」（F-40.3）。
     pub(crate) http_status: Option<u16>,
+    /// 供應商回應本文裡的固定錯誤代碼（如 `rate_limit_exceeded`）；只留像代碼的短字串，供日誌分辨限制種類。
+    pub(crate) provider_code: Option<String>,
+    /// `x-ratelimit-remaining-requests`／`-tokens`：供應商回報的剩餘額度（只有數字）。
+    pub(crate) ratelimit_remaining_requests: Option<u64>,
+    pub(crate) ratelimit_remaining_tokens: Option<u64>,
 }
 
 impl AiError {
@@ -99,7 +140,6 @@ impl AiError {
         Self::classified(crate::diagnostics::Failure::ServiceError)
     }
 
-    /// 供應商正常回應，但內容無法解析成預期格式。
     pub const fn invalid_output() -> Self {
         Self::classified(crate::diagnostics::Failure::InvalidOutput)
     }
@@ -111,6 +151,9 @@ impl AiError {
             provider_attempts: 0,
             retry_after: None,
             http_status: None,
+            provider_code: None,
+            ratelimit_remaining_requests: None,
+            ratelimit_remaining_tokens: None,
         }
     }
 
@@ -173,7 +216,6 @@ impl AiError {
         Self::classified(class)
     }
 
-    /// 供應商要求的等待時間（`Retry-After`），供 key 冷卻使用。
     pub fn retry_after(&self) -> Option<Duration> {
         self.retry_after
     }
@@ -182,7 +224,38 @@ impl AiError {
         self.http_status
     }
 
-    pub(crate) fn with_http_status(mut self, status: u16) -> Self {
+    pub fn provider_code(&self) -> Option<&str> {
+        self.provider_code.as_deref()
+    }
+
+    pub fn ratelimit_remaining_requests(&self) -> Option<u64> {
+        self.ratelimit_remaining_requests
+    }
+
+    pub fn ratelimit_remaining_tokens(&self) -> Option<u64> {
+        self.ratelimit_remaining_tokens
+    }
+
+    /// 記下供應商的固定錯誤代碼與剩餘額度；代碼不像固定代碼（含空白、過長等）就不記，避免帶出本文。
+    pub(crate) fn with_rate_limit_details(
+        mut self,
+        code: Option<&str>,
+        remaining_requests: Option<u64>,
+        remaining_tokens: Option<u64>,
+    ) -> Self {
+        self.provider_code = code
+            .filter(|c| {
+                (1..=64).contains(&c.len())
+                    && c.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            })
+            .map(str::to_owned);
+        self.ratelimit_remaining_requests = remaining_requests;
+        self.ratelimit_remaining_tokens = remaining_tokens;
+        self
+    }
+
+    pub fn with_http_status(mut self, status: u16) -> Self {
         self.http_status = Some(status);
         self
     }
@@ -203,8 +276,14 @@ impl AiError {
     }
 }
 
-/// 依序給出文字片段。空字串代表模型開始推理、還沒有正文：算作首個 token（S-03.5），但不帶文字。
-pub type AiStream = BoxStream<'static, Result<String, AiError>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiChunk {
+    /// 算作首個 token（S-03.5）
+    ReasoningStarted,
+    Text(String),
+}
+
+pub type AiStream = BoxStream<'static, Result<AiChunk, AiError>>;
 
 /// A structured Responses request; input remains typed JSON until masking is complete.
 #[derive(Debug, Clone)]
@@ -223,7 +302,6 @@ pub struct StructuredCompletion {
 
 #[async_trait]
 pub trait AiProvider: Send + Sync {
-    /// 開始串流回覆；回傳的串流依序給出文字片段（見 `AiStream`）。
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError>;
     /// Providers without structured-output support fail explicitly.
     async fn complete_json(
@@ -234,9 +312,6 @@ pub trait AiProvider: Send + Sync {
     }
 }
 
-// ---- 每回合的結構化結果 ----
-
-/// 文字回覆與結構化結果之間的分隔標記。
 pub const META_DELIM: &str = "<<<META>>>";
 
 /// 一次回覆分成「給學生看的文字」與「結構化結果」兩段；串流時文字立即送出，
@@ -249,7 +324,6 @@ pub struct MetaSplitter {
 }
 
 impl MetaSplitter {
-    /// 收進一段片段，回傳可以立即送給學生的文字。
     pub fn push(&mut self, chunk: &str) -> String {
         if self.in_meta {
             self.meta.push_str(chunk);
@@ -272,12 +346,15 @@ impl MetaSplitter {
                     && META_DELIM.starts_with(&self.held[self.held.len() - n..])
             })
             .unwrap_or(0);
-        // 送出前段、留下後段：沿用原本的配置，不另外複製
         let rest = self.held.split_off(self.held.len() - keep);
         std::mem::replace(&mut self.held, rest)
     }
 
-    /// 串流結束：回傳尚未送出的文字與結構化段落。
+    /// 是否已經看到分隔標記（後面即使是空的也算）；用來在日誌分辨模型漏寫還是串流斷在 META。
+    pub fn has_meta(&self) -> bool {
+        self.in_meta
+    }
+
     pub fn finish(self) -> (String, String) {
         if self.in_meta {
             (String::new(), self.meta)
@@ -293,9 +370,9 @@ pub struct TurnMeta {
     pub advance: bool,
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
     pub reason: Option<String>,
+    pub dimensions: crate::dimension_dialogue::Progress,
 }
 
-/// 判斷理由的長度上限（字元）。
 const MAX_REASON_CHARS: usize = 500;
 
 const QUESTION_TYPES: [&str; 6] = [
@@ -309,12 +386,19 @@ const QUESTION_TYPES: [&str; 6] = [
 
 /// 解析結構化段落；格式不符時保守地當作「不晉級、未知類型」。
 pub fn parse_meta(raw: &str) -> TurnMeta {
+    parse_turn_meta(true, raw, 0)
+}
+
+/// 同 [`parse_meta`]；`delimited` 與 `reply_chars`（給學生看的文字長度）只用在解析失敗的日誌。
+pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMeta {
     #[derive(Deserialize)]
     struct Raw {
         question_type: Option<String>,
         #[serde(default)]
         advance: bool,
         reason: Option<String>,
+        #[serde(flatten)]
+        dimensions: crate::dimension_dialogue::Progress,
     }
     match extract_json::<Raw>(raw) {
         Some(r) => TurnMeta {
@@ -323,20 +407,27 @@ pub fn parse_meta(raw: &str) -> TurnMeta {
                 .filter(|q| QUESTION_TYPES.contains(&q.as_str())),
             advance: r.advance,
             reason: r.reason.and_then(|s| clip(&s, MAX_REASON_CHARS)),
+            dimensions: r.dimensions,
         },
-        None => TurnMeta {
-            question_type: None,
-            advance: false,
-            reason: None,
-        },
+        None => {
+            // 只記形狀（有無 META、欄位型別），不記內容；用來分辨模型漏掉 META 還是欄位型別不符
+            tracing::warn!(
+                shape = %turn_meta_shape(delimited, raw),
+                reply_chars,
+                "turn META could not be parsed"
+            );
+            TurnMeta {
+                question_type: None,
+                advance: false,
+                reason: None,
+                dimensions: Default::default(),
+            }
+        }
     }
 }
 
-// ---- 提示（S-03.2、S-03.3）----
-
 pub struct PromptContext<'a> {
     pub title: &'a str,
-    /// 題目目前的引導問題（S-04.8），依教師填寫的順序；沒有時為空
     pub guiding_questions: &'a [String],
     pub stage: i16,
     pub turn: i32,
@@ -360,8 +451,6 @@ pub fn closing_instruction(language: &str) -> &'static str {
     }
 }
 
-/// 把題目的引導問題放進對話提示（S-04.8）：按順序編號，沒有引導問題時整段省略。
-/// 明講它們只是了解學生可能想釐清的方向、不是追問腳本，追問仍依學生的回答。
 fn guiding_questions_section(language: &str, questions: &[String]) -> String {
     if questions.is_empty() {
         return String::new();
@@ -385,7 +474,6 @@ fn guiding_questions_section(language: &str, questions: &[String]) -> String {
     }
 }
 
-/// 總結等提示裡接在題目標題後的一小段引導問題；沒有時為空字串。
 pub fn guiding_questions_inline(language: &str, questions: &[String]) -> String {
     if questions.is_empty() {
         return String::new();
@@ -897,7 +985,33 @@ fn build_system_prompt_es(c: &PromptContext) -> String {
     )
 }
 
-// ---- OpenAI 實作 ----
+pub struct SystemAiUnavailable {
+    model: String,
+}
+
+impl SystemAiUnavailable {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_owned(),
+        }
+    }
+
+    pub(crate) fn error(&self) -> AiError {
+        tracing::error!("system AI has no configured model or usable key");
+        AiError::classified(crate::diagnostics::Failure::InvalidKey).with_model(&self.model)
+    }
+}
+
+#[async_trait]
+impl AiProvider for SystemAiUnavailable {
+    async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
+        Err(self.error())
+    }
+
+    async fn complete_json(&self, _: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        Err(self.error())
+    }
+}
 
 #[derive(Clone)]
 pub struct OpenAiProvider {
@@ -905,7 +1019,6 @@ pub struct OpenAiProvider {
     base_url: String,
     /// 第一個是主模型，其後是備援模型（依序）；每個模型各有自己的 key 池冷卻狀態
     targets: Vec<ModelTarget>,
-    /// 送給每個模型的推理強度（例如 `high`）；`None` 表示不指定
     reasoning_effort: Option<String>,
 }
 
@@ -915,13 +1028,11 @@ struct ModelTarget {
     keys: Arc<KeyPool>,
 }
 
-/// 開始串流前遇到限流或伺服器錯誤時，最多換幾把 key 重試。
 const MAX_KEY_RETRIES: usize = 3;
 /// 所有 key 都在冷卻時，最多願意等多久讓最快恢復的那把回來；更久就直接失敗，
 /// 不要讓學生的請求卡在一個遠遠等不到的冷卻上（呼叫端另有首 token 逾時）。
 const MAX_KEY_WAIT: Duration = Duration::from_secs(30);
 
-/// 對單一模型送出請求失敗的原因，用來決定要不要換備援模型。
 enum SendFailure {
     /// 這個模型被限流：每次失敗都是 429，或它的 key 在先前的 429 之後還在冷卻中。可以換備援模型。
     RateLimited(AiError),
@@ -930,7 +1041,6 @@ enum SendFailure {
 }
 
 impl SendFailure {
-    /// 到目前為止的失敗全是 429 就算限流。
     fn from_only_rate_limited(only_rate_limited: bool, error: AiError) -> Self {
         if only_rate_limited {
             Self::RateLimited(error)
@@ -972,18 +1082,20 @@ impl OpenAiProvider {
         self
     }
 
-    /// 取一把可用的 key；全部冷卻時等最快恢復的那把（不超過 `MAX_KEY_WAIT`）。
-    /// `may_wait` 為 false（後面還有備援模型可換）時不等，直接放棄。
+    /// 取一把可用的 key；最後一個模型的 key 全部冷卻時等最快恢復的那把（不超過 `MAX_KEY_WAIT`），
+    /// 其他模型直接放棄、改換備援。
     async fn acquire_key(
         keys: &KeyPool,
-        may_wait: bool,
+        is_last_model: bool,
     ) -> Result<crate::key_pool::Lease, AiError> {
         for _ in 0..=MAX_KEY_RETRIES {
             if let Some(lease) = keys.acquire() {
                 return Ok(lease);
             }
             match keys.next_available_in() {
-                Some(wait) if may_wait && wait <= MAX_KEY_WAIT => tokio::time::sleep(wait).await,
+                Some(wait) if is_last_model && wait <= MAX_KEY_WAIT => {
+                    tokio::time::sleep(wait).await
+                }
                 _ => break,
             }
         }
@@ -998,7 +1110,7 @@ impl OpenAiProvider {
         keys: &KeyPool,
         endpoint: &str,
         body: &(impl Serialize + Sync),
-        may_wait: bool,
+        is_last_model: bool,
     ) -> Result<(reqwest::Response, i32), SendFailure> {
         let mut server_errored: Vec<usize> = Vec::new();
         let mut attempts = 0;
@@ -1011,9 +1123,9 @@ impl OpenAiProvider {
             crate::diagnostics::Failure::InvalidKey
         });
         for _ in 0..=MAX_KEY_RETRIES {
-            let Ok(lease) = Self::acquire_key(keys, may_wait).await else {
+            let Ok(lease) = Self::acquire_key(keys, is_last_model).await else {
                 // 後面還有備援模型時，這只是要換模型的訊號，不是錯誤
-                if may_wait {
+                if is_last_model {
                     tracing::error!("no usable AI key");
                 } else {
                     tracing::warn!("no usable AI key for this model");
@@ -1155,7 +1267,6 @@ impl SseDecoder {
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<SseItem>, AiError> {
         self.buf.extend_from_slice(bytes);
         let mut items = Vec::new();
-        // 逐行就地解碼，最後一次丟掉已處理的部分，不為每一行配置新的緩衝
         let mut start = 0;
         while let Some(i) = self.buf[start..].iter().position(|&b| b == b'\n') {
             let line = std::str::from_utf8(&self.buf[start..start + i])
@@ -1168,13 +1279,10 @@ impl SseDecoder {
     }
 }
 
-/// 送給供應商的請求本文。直接借用請求的文字序列化，不先複製成 `serde_json::Value`；
-/// 欄位依字母排列，與先前 `json!`（BTreeMap）輸出的位元組相同。
 #[derive(Serialize)]
 struct ChatBody<'a> {
     messages: &'a [ChatMsg<'a>],
     model: &'a str,
-    /// 推理強度（`OPENAI_REASONING_EFFORT`）；沒設定就不送這個欄位
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     stream: bool,
@@ -1187,7 +1295,6 @@ struct ChatMsg<'a> {
 }
 
 impl OpenAiProvider {
-    /// 對第 `index` 個模型送出請求（含該模型自己的 key 重試）。
     async fn send_to(
         &self,
         index: usize,
@@ -1213,14 +1320,9 @@ impl OpenAiProvider {
             reasoning_effort: self.reasoning_effort.as_deref(),
             stream: true,
         };
-        // 後面還有備援模型時不等 key 冷卻，直接換
-        self.send_with_failover(
-            &target.keys,
-            "chat/completions",
-            &body,
-            index + 1 == self.targets.len(),
-        )
-        .await
+        let is_last_model = index == self.targets.len() - 1;
+        self.send_with_failover(&target.keys, "chat/completions", &body, is_last_model)
+            .await
     }
 
     /// 從第 `start` 個模型起，找第一個能送出請求的；只在限流（429）時往下一個找，
@@ -1272,7 +1374,7 @@ impl OpenAiProvider {
         trace: Option<std::sync::Arc<crate::diagnostics::AiTrace>>,
     ) -> AiStream {
         let (tx, rx) = mpsc::channel(32);
-        tokio::spawn(async move {
+        tokio::spawn(crate::telemetry::inherit_trace(async move {
             let note = |attempts: i32, index: usize| {
                 if let Some(trace) = &trace {
                     trace.note(attempts, &self.targets[index].model);
@@ -1314,14 +1416,12 @@ impl OpenAiProvider {
                     }
                 }
             }
-        });
+        }));
         ReceiverStream::new(rx).boxed()
     }
 }
 
-/// 一個串流回應讀完的結果。
 enum Pump {
-    /// 看到結束標記，正常完成
     Finished,
     /// 失敗（連線中斷、格式錯誤、串流內的其他錯誤、已開始輸出後的任何錯誤）；呼叫端要送出錯誤
     Failed(AiError),
@@ -1329,7 +1429,7 @@ enum Pump {
     CapacityBeforeContent,
 }
 
-async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<String, AiError>>) -> Pump {
+async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>>) -> Pump {
     let mut bytes = res.bytes_stream();
     let mut decoder = SseDecoder::default();
     let mut started = false;
@@ -1345,15 +1445,14 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<String, AiError>>
             match item {
                 SseItem::Delta(t) => {
                     started = true;
-                    if tx.send(Ok(t)).await.is_err() {
+                    if tx.send(Ok(AiChunk::Text(t))).await.is_err() {
                         return Pump::Finished;
                     }
                 }
-                // 推理模型可能推理數十秒才輸出正文：推理一開始就送一個空片段，
-                // 讓呼叫端知道模型已在回應，不套用首字逾時
+                // 推理模型可能推理數十秒才輸出正文：推理一開始就通知呼叫端模型已在回應，不套用首字逾時
                 SseItem::Reasoning if !started => {
                     started = true;
-                    if tx.send(Ok(String::new())).await.is_err() {
+                    if tx.send(Ok(AiChunk::ReasoningStarted)).await.is_err() {
                         return Pump::Finished;
                     }
                 }
@@ -1369,7 +1468,6 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<String, AiError>>
                         None => AiError::unclassified(),
                     });
                 }
-                // 看到結束標記才算正常完成
                 SseItem::Done => return Pump::Finished,
                 SseItem::Reasoning | SseItem::Ignore => {}
             }
@@ -1399,8 +1497,9 @@ impl AiProvider for OpenAiProvider {
             if let Some(effort) = &self.reasoning_effort {
                 body["reasoning"] = serde_json::json!({"effort":effort});
             }
+            let is_last_model = index == last;
             let (response, current_attempts) = match self
-                .send_with_failover(&target.keys, "responses", &body, index == last)
+                .send_with_failover(&target.keys, "responses", &body, is_last_model)
                 .await
             {
                 Ok(sent) => sent,
@@ -1453,8 +1552,6 @@ impl AiProvider for OpenAiProvider {
     }
 }
 
-// ---- 非串流呼叫與總結 ----
-
 /// 把串流收成完整文字（總結等不需要逐字顯示的用途）；套用與對話相同的逾時規則（S-03.5）。
 pub async fn collect(
     ai: &dyn AiProvider,
@@ -1483,7 +1580,9 @@ pub async fn collect(
             Ok(None) => return Ok(text),
             Ok(Some(Ok(chunk))) => {
                 got_chunk = true;
-                text.push_str(&chunk);
+                if let AiChunk::Text(chunk) = chunk {
+                    text.push_str(&chunk);
+                }
             }
         }
     }
@@ -1500,7 +1599,6 @@ pub async fn collect_background(
     collect(ai, req, total, total).await
 }
 
-/// 中日韓文字與全形符號：每個字算一個單位。
 fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
 }
@@ -1526,7 +1624,6 @@ fn clip_units(s: &str, max: usize) -> Option<String> {
     clip(s, usize::MAX)
 }
 
-/// 單一總結欄位的長度上限（字元）。
 const MAX_SUMMARY_FIELD_CHARS: usize = 2000;
 /// 翻譯後單一欄位的長度上限（字元）：中文翻成拉丁字母常變長數倍，所以是原上限的 4 倍。
 /// 超過就視為失敗，而不是悄悄截斷。
@@ -1540,7 +1637,6 @@ const MAX_CLAIM_HARD_CHARS: usize = 10 * MAX_CLAIM_CHARS;
 /// 群組名稱的硬性字元上限；名稱有唯一索引，過長會讓寫入失敗。
 const MAX_GROUP_NAME_HARD_CHARS: usize = 10 * MAX_GROUP_NAME_CHARS;
 
-/// 先依單位（字／詞）截斷，再套硬性字元上限。
 fn clip_claim(s: &str) -> Option<String> {
     clip(&clip_units(s, MAX_CLAIM_CHARS)?, MAX_CLAIM_HARD_CHARS)
 }
@@ -1610,12 +1706,10 @@ pub fn build_summary_translation_prompt(language: &str) -> String {
     }
 }
 
-/// 把對話整理成給總結模型看的單一文字。
 pub fn format_transcript(turns: &[ChatTurn], language: &str) -> String {
     turns
         .iter()
         .map(|t| {
-            // 標籤與分隔符一起依語言決定；未知語言一律退回繁體中文
             let (who, separator) = match (language, t.role) {
                 ("en", ChatRole::User) => ("Student", ": "),
                 ("en", ChatRole::Assistant) => ("Facilitator", ": "),
@@ -1654,7 +1748,6 @@ pub(crate) fn validated_summary_translation(
     })
 }
 
-/// 解析總結；缺欄位、空白或格式錯誤都回傳 `None`（視為結果不完整，F-08.4）。
 pub fn parse_summary(raw: &str) -> Option<Summary> {
     #[derive(Deserialize)]
     struct Raw {
@@ -1670,9 +1763,6 @@ pub fn parse_summary(raw: &str) -> Option<Summary> {
     })
 }
 
-// ---- 主張分組（暫定）----
-
-/// 把一句新主張歸入同題目下既有的主張群組，或開新群。回傳 JSON `{"group":"群組名稱"}`。
 pub fn build_group_assign_prompt(topic: &str, existing: &[String], language: &str) -> String {
     let list = if existing.is_empty() {
         match language {
@@ -1729,8 +1819,6 @@ pub fn parse_group_name(raw: &str, existing: &[String]) -> Option<String> {
     )
 }
 
-/// 重新分組：把某題目下全部主張一次分成幾群並命名。回傳 JSON
-/// `{"groups":[{"name":"群組名稱","members":[1,2]}]}`，members 是主張的編號。
 pub fn build_regroup_prompt(topic: &str, claims: &[String], language: &str) -> String {
     let list = claims
         .iter()
@@ -1761,7 +1849,6 @@ pub fn build_regroup_prompt(topic: &str, claims: &[String], language: &str) -> S
     }
 }
 
-/// 重新分組時送給 AI 的使用者訊息（提示本身在系統訊息裡）。
 pub fn regroup_user_message(language: &str) -> &'static str {
     match language {
         "en" => "Please group the claims.",
@@ -1815,7 +1902,6 @@ mod tests {
         let ok = parse_summary("```json\n{\"stance\":\"拉桿\",\"reasons\":\"功利\"}\n```").unwrap();
         assert_eq!(ok.stance, "拉桿");
         assert_eq!(ok.reasons, "功利");
-        // 沒給主張不算結果不完整；舊格式多給的欄位（學派、分數）直接忽略
         assert_eq!(ok.claim, None);
         let extra = parse_summary(
             "{\"stance\":\"a\",\"reasons\":\"b\",\"claim\":\"該拉桿\",\"framework\":\"deontology\",\"scores\":{\"care\":1}}",
@@ -1836,7 +1922,6 @@ mod tests {
 
     #[test]
     fn claim_limit_counts_words_for_space_separated_text() {
-        // en/es 提示要求 30 字內：一句 40 個英文單字（約 200 字元）不能被切在單字中間
         let claim = ["wording"; 40].join(" ");
         let raw = format!("{{\"stance\":\"a\",\"reasons\":\"b\",\"claim\":\"{claim}\"}}");
         let got = parse_summary(&raw).unwrap().claim.unwrap();
@@ -1845,7 +1930,6 @@ mod tests {
             "cut mid-word: {got}"
         );
         assert_eq!(got.split(' ').count(), 40);
-        // 超過上限時以整個單字為單位截斷
         let long = ["wording"; 100].join(" ");
         let raw = format!("{{\"stance\":\"a\",\"reasons\":\"b\",\"claim\":\"{long}\"}}");
         let got = parse_summary(&raw).unwrap().claim.unwrap();
@@ -1858,16 +1942,13 @@ mod tests {
 
     #[test]
     fn unspaced_or_huge_words_cannot_get_past_the_character_caps() {
-        // 一個沒有空白的超長字串在詞數上只算 1 個單位，仍要受字元上限約束
         let blob = "x".repeat(5000);
         let claim = clip_claim(&blob).unwrap();
         assert_eq!(claim.chars().count(), MAX_CLAIM_HARD_CHARS);
         let name = clip_group_name(&blob).unwrap();
         assert_eq!(name.chars().count(), MAX_GROUP_NAME_HARD_CHARS);
-        // 24 個各 100 字元的詞：詞數剛好沒超過，字元數超過
         let words = vec!["y".repeat(100); 24].join(" ");
         assert!(clip_group_name(&words).unwrap().chars().count() <= MAX_GROUP_NAME_HARD_CHARS);
-        // 經過解析函式也一樣，而且截斷後不會留下結尾空白
         let raw = format!("{{\"group\":\"{words}\"}}");
         let parsed = parse_group_name(&raw, &[]).unwrap();
         assert!(parsed.chars().count() <= MAX_GROUP_NAME_HARD_CHARS);
@@ -1879,7 +1960,7 @@ mod tests {
 
     #[test]
     fn normal_length_text_is_not_touched_by_the_character_caps() {
-        let claim = ["wording"; 30].join(" "); // 30 個詞約 239 字元
+        let claim = ["wording"; 30].join(" ");
         assert_eq!(clip_claim(&claim).as_deref(), Some(claim.as_str()));
         let name = ["moral"; 12].join(" ");
         assert_eq!(clip_group_name(&name).as_deref(), Some(name.as_str()));
@@ -2027,7 +2108,6 @@ mod tests {
             format_transcript(&turns, "es"),
             "Estudiante: x\n\nFacilitador: y"
         );
-        // 未知語言和標籤一樣退回繁體中文，分隔符也要是全形冒號
         assert_eq!(
             format_transcript(&turns, "fr"),
             format_transcript(&turns, "zh-TW")
@@ -2090,9 +2170,42 @@ mod tests {
             TurnMeta {
                 question_type: None,
                 advance: false,
-                reason: None
+                reason: None,
+                dimensions: Default::default(),
             }
         );
+    }
+
+    #[test]
+    fn meta_shape_lists_known_field_types_without_values() {
+        let shape = meta_shape(
+            r#"{"question_type":"秘密內容","answered_dimensions":null,"advance":"yes","學生原文":"不該出現"}"#,
+        );
+        assert_eq!(
+            shape,
+            "advance=string,answered_dimensions=null,question_type=string,other_keys=1"
+        );
+        assert!(!shape.contains("秘密"));
+        assert!(!shape.contains("學生原文"));
+        assert_eq!(meta_shape(""), "empty");
+        assert_eq!(meta_shape("沒有 JSON 的文字"), "no_json");
+        assert_eq!(meta_shape("{\"question_type\":"), "invalid_json");
+        assert_eq!(meta_shape("[1,2]"), "no_json");
+    }
+
+    #[test]
+    fn splitter_reports_whether_the_delimiter_appeared() {
+        let mut plain = MetaSplitter::default();
+        plain.push("你怎麼看？");
+        assert!(!plain.has_meta());
+        let mut cut = MetaSplitter::default();
+        cut.push("你怎麼看？\n<<<ME");
+        cut.push("TA>>>");
+        assert!(cut.has_meta());
+        assert_eq!(cut.finish().1, "");
+        assert_eq!(turn_meta_shape(false, ""), "no_delimiter");
+        assert_eq!(turn_meta_shape(true, ""), "empty");
+        assert_eq!(turn_meta_shape(true, "[1]"), "no_json");
     }
 
     #[test]
@@ -2118,13 +2231,11 @@ mod tests {
             Ok(SseItem::Ignore)
         );
         assert_eq!(parse_sse_line(": keep-alive"), Ok(SseItem::Ignore));
-        // 壞掉的 JSON 不能被當作正常內容或正常結束
         assert_eq!(parse_sse_line("data: {oops"), Err(AiError::unclassified()));
     }
 
     #[test]
     fn reasoning_deltas_parse_as_reasoning_without_their_text() {
-        // OpenRouter 用 `reasoning`（正文是空字串），DeepSeek／vLLM 用 `reasoning_content`
         assert_eq!(
             parse_sse_line(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning\":\"想一下\"}}]}"
@@ -2144,7 +2255,6 @@ mod tests {
     #[test]
     fn diagnostic_class_never_changes_whether_an_error_is_a_capacity_error() {
         use crate::diagnostics::Failure;
-        // 額度用盡的 429 仍是容量錯誤（可換備援模型），分類只是額外資訊
         assert_eq!(
             parse_sse_line(
                 "data: {\"error\":{\"code\":429,\"type\":\"insufficient_quota\",\"message\":\"x\"}}"
@@ -2184,18 +2294,15 @@ mod tests {
             )),
             capacity
         );
-        // 寫法不同的 gRPC 狀態名稱
         assert_eq!(parse_sse_line(&err(503, "RESOURCE_EXHAUSTED")), capacity);
         assert_eq!(parse_sse_line(&err(500, "resource exhausted")), capacity);
         assert_eq!(parse_sse_line(&err(429, "slow down")), capacity);
         assert_eq!(parse_sse_line(&err(502, "Upstream error: Internal")), other);
         assert_eq!(parse_sse_line(&err(400, "bad request")), other);
-        // 有 error 但沒有 code 也是錯誤，只是不算容量錯誤
         assert_eq!(
             parse_sse_line("data: {\"choices\":[],\"error\":{\"message\":\"boom\"}}"),
             other
         );
-        // 帶有正文的區塊仍以正文為準，不因為多了 error 欄位而被丟掉
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{\"content\":\"嗨\"}}],\"error\":null}"),
             Ok(SseItem::Delta("嗨".to_string()))
@@ -2206,7 +2313,6 @@ mod tests {
     fn decoder_handles_multibyte_char_split_across_chunks() {
         let line = "data: {\"choices\":[{\"delta\":{\"content\":\"正義\"}}]}\n";
         let bytes = line.as_bytes();
-        // 切在「正」的中間
         let cut = line.find('正').unwrap() + 1;
         let mut d = SseDecoder::default();
         assert_eq!(d.push(&bytes[..cut]), Ok(vec![]));
@@ -2237,7 +2343,6 @@ mod tests {
 
         let p = build_system_prompt(&c);
 
-        // 1. 確認討論題目和階段正確。
         assert!(p.contains("討論題目：T"));
         assert!(
             !p.contains("題目說明"),
@@ -2246,7 +2351,6 @@ mod tests {
         assert!(p.contains("第 2 階段「論證」"));
         assert!(!p.contains("開始引導學生整理"));
 
-        // 2. 確認六種追問類型都有定義。
         for question_type in [
             "clarify",
             "reason",
@@ -2261,8 +2365,6 @@ mod tests {
             );
         }
 
-        // 3. 確認目前版本的分類規則存在；此測試不評估模型實際行為。
-        // 檢查規則內容，不綁定段落標題。
         for rule in [
             "再根據實際追問標記 question_type",
             "不得依目前階段、學生缺少什麼，或單一疑問詞分類",
@@ -2273,15 +2375,12 @@ mod tests {
             assert!(p.contains(rule), "缺少分類規則：{rule}");
         }
 
-        // 4. 確認 META 輸出格式要求存在。
         assert!(p.contains(META_DELIM));
         assert!(p.contains("JSON 必須包含 question_type、advance、reason"));
         assert!(p.contains("不得省略第二或第三部分"));
 
-        // 5. 確認 advance 根據學生已完成的思考判斷。
         assert!(p.contains("學生截至目前已完成的思考"));
 
-        // 6. 到達指定回合後，應開始引導收尾。
         let p = build_system_prompt(&PromptContext { turn: 15, ..c });
 
         assert!(p.contains("開始引導學生整理"));
@@ -2316,8 +2415,6 @@ mod tests {
 
     #[test]
     fn prompt_reads_typos_and_speech_transcripts_by_meaning_in_every_language() {
-        // F-10.1：語音辨識逐字稿與打字一律當作文字處理，不另加標記；規則對所有學生訊息生效，
-        // 三種語言一致（S-12.1）。只檢查規則存在；模型實際行為由 eval/f10_1_cases.json 評估。
         let context = PromptContext {
             title: "T",
             guiding_questions: &[],
@@ -2367,8 +2464,6 @@ mod tests {
 
     #[test]
     fn stage_3_needs_a_concrete_counterexample_and_replies_stay_short_in_every_language() {
-        // v1.19：收斂要有「具體」反例、且學生針對具體條件回應；v1.24 起承接改為具體的一兩句（不空泛稱讚）。
-        // 三種語言一致（S-12.1）；實際行為由重播與 eval 驗證。
         let prompt = |language, stage| {
             build_system_prompt(&PromptContext {
                 title: "T",
@@ -2494,7 +2589,6 @@ mod tests {
 
     #[test]
     fn prompt_speaks_as_socrates_in_the_first_person_in_every_language() {
-        // 人設只影響語氣：第一人稱蘇格拉底、假裝無知、不跳出角色；原有規則仍在（S-12.1 三語一致）。
         for (language, persona, feign, no_meta, one_question, pickup) in [
             (
                 "zh-TW",
@@ -2537,8 +2631,6 @@ mod tests {
 
     #[test]
     fn prompt_has_convergence_and_turn_limit_override_in_every_language() {
-        // F-08.2：第 3 階段實質回應反例即收斂、禁止反例套娃；達回合上限時由 AI 主動總結，
-        // 且不再要求學生自己總結。三種語言一致（S-12.1）；模型實際行為由 eval/f08_2_cases.json 評估。
         let at = |language, stage, turn| {
             build_system_prompt(&PromptContext {
                 title: "T",
@@ -2592,8 +2684,6 @@ mod tests {
 
     #[test]
     fn stage_three_needs_two_distinct_counterexamples_in_every_language() {
-        // S-03.3：一個反例不足以看出學生怎麼想；第 3 階段要至少兩個角度不同的反例或對立觀點
-        // 都得到實質回應才收斂，只回應一個時 advance 必須為 false 並提出第二個。三語一致（S-12.1）。
         let at = |language, stage, turn| {
             build_system_prompt(&PromptContext {
                 title: "T",
@@ -2650,7 +2740,6 @@ mod tests {
 
     #[test]
     fn replies_are_two_to_four_sentences_in_every_language() {
-        // 回覆要比「半句承接＋一個問題」多講一些，像對話而不是訊問：約兩到四句，仍只問一個問題。
         for (language, length, old_pickup) in [
             ("zh-TW", "整體約兩到四句", "承接最多半句"),
             ("en", "two to four sentences", "at most half a sentence"),
@@ -2671,8 +2760,6 @@ mod tests {
 
     #[test]
     fn prompt_makes_replies_listenable_and_handles_cut_off_speech_in_every_language() {
-        // F-10.2：回覆可能被朗讀，學生也可能話沒說完就被自動送出。規則對所有訊息生效（不區分語音
-        // 或打字），三種語言一致（S-12.1）。只檢查規則存在；模型實際行為由 eval/f10_2_cases.json 評估。
         let context = PromptContext {
             title: "T",
             guiding_questions: &[],
@@ -2772,7 +2859,6 @@ mod tests {
         }
     }
 
-    /// 等 `delay` 之後才給出一段文字的假 AI，模擬推理模型先想很久才開始輸出。
     struct SlowStart(std::time::Duration);
 
     #[async_trait]
@@ -2781,7 +2867,7 @@ mod tests {
             let delay = self.0;
             Ok(futures_util::stream::once(async move {
                 tokio::time::sleep(delay).await;
-                Ok("{}".to_string())
+                Ok(AiChunk::Text("{}".to_string()))
             })
             .boxed())
         }
@@ -2807,6 +2893,147 @@ mod tests {
         let text =
             collect_background(&ai, any_request(), std::time::Duration::from_millis(200)).await;
         assert!(text.is_err());
+    }
+
+    #[tokio::test]
+    async fn into_stream_inherits_trace_context_and_parent_spans_on_fallback() {
+        use std::{io, sync::Mutex};
+
+        use axum::{Json, Router, http::header, response::IntoResponse, routing::post};
+        use serde_json::Value;
+        use tracing::Instrument;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for Captured {
+            type Writer = Sink;
+            fn make_writer(&'a self) -> Sink {
+                Sink(self.0.clone())
+            }
+        }
+
+        let captured = Captured::default();
+        let subscriber = crate::logging::json_subscriber()
+            .with_env_filter(crate::logging::env_filter(Some("info")))
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|Json(body): Json<Value>| async move {
+                let sse = if body["model"] == "primary-model" {
+                    "data: {\"choices\":[],\"error\":{\"code\":429,\"message\":\"ResourceExhausted\"}}\n\n"
+                } else {
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\ndata: [DONE]\n\n"
+                };
+                ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let keys = Arc::new(KeyPool::new(vec!["synthetic-ai-key".into()]).unwrap());
+        let provider = OpenAiProvider {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            base_url,
+            targets: vec![
+                ModelTarget {
+                    model: "primary-model".into(),
+                    keys: keys.clone(),
+                },
+                ModelTarget {
+                    model: "fallback-model".into(),
+                    keys: Arc::new(keys.fork()),
+                },
+            ],
+            reasoning_effort: None,
+        };
+
+        let root_trace = crate::telemetry::TraceContext::new_root();
+        let expected_trace_id = root_trace.trace_id.clone();
+        let req_id = uuid::Uuid::new_v4().to_string();
+        let expected_req_id = req_id.clone();
+        let root_span = tracing::info_span!(
+            "http_request",
+            request_id = %req_id,
+            trace_id = %root_trace.trace_id,
+            span_id = %root_trace.span_id,
+            method = "POST",
+            route = "/api/conversations/{id}/messages"
+        );
+
+        let output = crate::error::REQUEST_ID
+            .scope(
+                req_id,
+                crate::telemetry::scope_trace(
+                    root_trace,
+                    async {
+                        crate::telemetry::in_component_span("ai", "reply_generation", async {
+                            let mut stream = provider
+                                .stream_chat(any_request())
+                                .await
+                                .expect("initial stream opens");
+                            let mut text = String::new();
+                            while let Some(chunk) = stream.next().await {
+                                if let AiChunk::Text(chunk) = chunk.expect("fallback succeeds") {
+                                    text.push_str(&chunk);
+                                }
+                            }
+                            text
+                        })
+                        .await
+                    }
+                    .instrument(root_span),
+                ),
+            )
+            .await;
+
+        server.abort();
+        assert_eq!(output, "ok");
+
+        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let entries: Vec<Value> = out
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let capacity_warn = entries
+            .iter()
+            .find(|e| {
+                e["fields"]["message"]
+                    == "AI model reported a capacity error before any content, trying the next model"
+            })
+            .expect("capacity fallback warning inside spawned pump");
+        let fallback_warn = entries
+            .iter()
+            .find(|e| e["fields"]["message"] == "AI request served by a fallback model")
+            .expect("fallback served warning inside spawned pump");
+
+        for entry in [capacity_warn, fallback_warn] {
+            assert_eq!(entry["level"], "WARN");
+            assert_eq!(entry["span"]["component"], "ai");
+            assert_eq!(entry["span"]["operation"], "reply_generation");
+            assert_eq!(entry["span"]["trace_id"], expected_trace_id);
+            assert_eq!(entry["span"]["request_id"], expected_req_id);
+            assert!(entry["span"]["span_id"].is_string());
+            let spans = entry["spans"].as_array().expect("inherited parent spans");
+            assert_eq!(spans.len(), 2);
+            assert_eq!(spans[0]["name"], "http_request");
+            assert_eq!(spans[1]["name"], "component");
+            assert_eq!(spans[1]["component"], "ai");
+        }
     }
 }
 

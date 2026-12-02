@@ -1,4 +1,3 @@
-//! Other-edition suggestions are read-only until a teacher confirms the import.
 use crate::{
     AppState,
     accounts::{confirmation, ensure_confirmed},
@@ -24,20 +23,40 @@ pub fn routes() -> Router<AppState> {
 
 #[utoipa::path(get,path="/api/books/{id}/editions",tag="books",summary="搜尋其他語言／出版版本候選；不寫入書庫",params(("id"=Uuid,Path)),responses((status=200,description="Open Library 作品關係候選，仍須教師確認；有界查詢不保證找齊",body=Vec<RelatedEdition>),(status=503,description="book_source_unavailable",body=ErrorBody),crate::error::CommonErrors))]
 pub(crate) async fn related(
-    _: RequireTeacher,
+    RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<RelatedEdition>>, ApiError> {
     let book = book_store::get(&state.pool, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let mut candidates = state.book_source.related(&book).await.map_err(|_| {
+    let mut candidates = crate::telemetry::in_component_span(
+        "book_source",
+        "book_editions",
+        state.book_source.related(&book),
+    )
+    .await
+    .map_err(|err| {
+        state
+            .metrics
+            .record_book_source_lookup(err.provider.as_str(), err.class.code());
+        crate::diagnostics::book_source_failure(
+            &state,
+            "book_editions",
+            cu.user.id,
+            err.class,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "book_source_unavailable",
+        );
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "book_source_unavailable",
             "外部服務暫時無法使用",
         )
     })?;
+    state
+        .metrics
+        .record_book_source_lookup("open_library", "ok");
     let known = book_store::list(&state.pool, None, None, i64::MAX).await?;
     candidates.retain(|r| {
         !known.iter().any(|b| {

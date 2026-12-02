@@ -34,7 +34,6 @@ type Announcement = {
 
 const MAX_TEXT = 1000
 
-/** 按鈕名稱裡帶的公告內容：太長的截短，讀螢幕時才不會整段念出來。 */
 const shorten = (text: string) => (text.length > 30 ? `${text.slice(0, 30)}…` : text)
 
 function statusOf(a: Announcement, now: number): 'active' | 'scheduled' | 'ended' | 'disabled' {
@@ -44,7 +43,6 @@ function statusOf(a: Announcement, now: number): 'active' | 'scheduled' | 'ended
   return 'active'
 }
 
-/** 維護模式開關：開啟前先確認（會讓所有一般使用者立刻被擋下），關閉直接生效。 */
 function MaintenanceSection() {
   const t = useT()
   const { data, error, loading, reload } = useFetch<{ enabled: boolean }>('/api/admin/maintenance')
@@ -119,7 +117,6 @@ function MaintenanceSection() {
   )
 }
 
-/** 公告與維護（S-15）：只有管理者進得來。 */
 export function AdminAnnouncementsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -136,6 +133,7 @@ export function AdminAnnouncementsPage() {
   const [saving, setSaving] = useState(false)
   const [toDelete, setToDelete] = useState<Announcement>()
   const [deleting, setDeleting] = useState(false)
+  const [retranslating, setRetranslating] = useState<string>()
 
   const when = (iso: string) => new Date(iso).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -171,6 +169,20 @@ export function AdminAnnouncementsPage() {
     } catch (err) {
       setActionError(err)
       return false
+    }
+  }
+
+  async function retranslate(id: string) {
+    if (retranslating) return
+    setRetranslating(id)
+    setActionError(undefined)
+    try {
+      await api.post(`/api/admin/announcements/${id}/retranslate`)
+      reload()
+    } catch (err) {
+      setActionError(err)
+    } finally {
+      setRetranslating(undefined)
     }
   }
 
@@ -295,7 +307,18 @@ export function AdminAnnouncementsPage() {
                           : t('admin.announcements.period', { from: when(a.starts_at) })}
                       </p>
                       {a.pending_languages.length > 0 ? (
-                        <p className="text-xs text-amber-700 dark:text-amber-400">{t('admin.announcements.pending', { languages: pending })}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-xs text-amber-700 dark:text-amber-400">{t('admin.announcements.pending', { languages: pending })}</p>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={t('admin.announcements.retranslate', { text: label })}
+                            disabled={retranslating !== undefined}
+                            onClick={() => void retranslate(a.id)}
+                          >
+                            {retranslating === a.id ? t('admin.announcements.retranslating') : t('admin.announcements.retranslateAction')}
+                          </Button>
+                        </div>
                       ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">

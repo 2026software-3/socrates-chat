@@ -1,15 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/features/chat/confirm-dialog'
 import { useI18n, useT } from '@/i18n'
+import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { api } from '@/lib/api'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
+import { usePollState } from '@/lib/ai-jobs'
 import type { TopicDistribution } from '@/lib/types'
 
-/**
- * 活動內一個題目的「主張分布」：每列是一種主張（AI 把意思相近的歸成一群並命名），
- * 顯示人數與比例；展開可看這群人的核心理由（AI 總結的文字，沒有姓名與原文）。
- * 分組由 AI 完成，可能不夠穩定，所以教師可以按「重新分組」。
- */
 export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topic: TopicDistribution; activityId: string; onChanged: () => void; canRegroup: boolean }) {
   const t = useT()
   const { lang } = useI18n()
@@ -19,12 +17,23 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
   const [error, setError] = useState<unknown>()
   const total = topic.claims.reduce((n, g) => n + g.count, 0)
 
+  const active = usePollState<{ jobs: ActiveJob[] }>('active-jobs')
+  const running = (active.data?.jobs ?? []).some(
+    (j: ActiveJob) => j.kind === 'regroup' && j.status === 'pending' && j.scope.activity_id === activityId && j.scope.topic_id === topic.topic_id,
+  )
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !running) onChanged()
+    wasRunning.current = running
+  }, [running, onChanged])
+
   async function regroup() {
     setPending(true)
     setError(undefined)
     try {
       await api.post('/api/dashboard/class/regroup', { activity_id: activityId, topic_id: topic.topic_id })
       setConfirming(false)
+      wakeAiJobs()
       onChanged()
     } catch (e) {
       setError(e)
@@ -84,8 +93,8 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
       {canRegroup && (topic.claims.length > 0 || topic.ungrouped > 0) ? (
         <div className="space-y-2">
           <p className="text-muted-foreground text-xs">{t('dashboard.claims.regroupHelp')}</p>
-          <Button variant="outline" size="sm" disabled={pending} onClick={() => { setError(undefined); setConfirming(true) }}>
-            {pending ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
+          <Button variant="outline" size="sm" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+            {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
           </Button>
           <ConfirmDialog
             open={confirming}

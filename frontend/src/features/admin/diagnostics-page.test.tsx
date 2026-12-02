@@ -43,7 +43,6 @@ const loginEvent: DiagnosticEvent = {
   model: null,
 }
 
-/** 記錄每次診斷請求的查詢字串；`respond` 決定回應。 */
 function mockDiagnostics(respond: (params: URLSearchParams) => Response = () => pageOf([aiEvent, loginEvent])) {
   const queries: URLSearchParams[] = []
   server.use(
@@ -170,6 +169,39 @@ describe('DiagnosticsPage', () => {
     await waitFor(() => expect(last(queries).get('failure_class')).toBe('classroom_ai_unavailable'))
   })
 
+  it('names external book lookup failures and lets the admin filter by book_source', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics(() =>
+      pageOf([
+        {
+          ...aiEvent,
+          kind: 'book_source',
+          failure_class: 'invalid_key',
+          function: 'book_search',
+          route: '/api/books/search',
+          status: 503,
+          error_code: 'book_source_unavailable',
+          classroom_id: null,
+          duration_ms: null,
+          retry_count: null,
+          model: null,
+        },
+      ]),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    const row = within(table).getAllByRole('row')[1]
+    for (const text of ['外部書目', '金鑰無效', '書目搜尋', '503']) {
+      expect(within(row).getByText(text)).toBeInTheDocument()
+    }
+    await user.selectOptions(screen.getByLabelText('類型'), 'book_source')
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    await waitFor(() => expect(last(queries).get('kind')).toBe('book_source'))
+  })
+
   it('limits failure classes to those of the selected type and drops one that no longer fits', async () => {
     mockMe(makeMe({ admin: true }))
     mockDiagnostics()
@@ -204,6 +236,8 @@ describe('DiagnosticsPage', () => {
     await user.type(screen.getByLabelText('迄（不含）'), '2026-11-01T08:00')
     await user.click(screen.getByRole('button', { name: '查詢' }))
     expect(await screen.findByText('起始時間必須早於結束時間。')).toBeInTheDocument()
+    expect(screen.getByLabelText('起（含）')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('迄（不含）')).toHaveAttribute('aria-invalid', 'true')
     expect(queries).toHaveLength(before)
   })
 
@@ -327,5 +361,46 @@ describe('DiagnosticsPage', () => {
     renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics?request_id=oops' })
 
     expect(await screen.findByText('篩選條件不正確。')).toBeInTheDocument()
+  })
+
+  it('names argument_tree failures instead of showing the raw function code', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics(() => pageOf([{ ...aiEvent, function: 'argument_tree' }]))
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    const row = within(table).getAllByRole('row')[1]
+    expect(within(row).getByText('思考脈絡分析')).toBeInTheDocument()
+    expect(within(row).queryByText('argument_tree')).not.toBeInTheDocument()
+  })
+
+  it('renders diagnostic events as cards without a table on mobile/tablet viewports (< 1024px)', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: !query.includes('min-width: 1024px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    try {
+      mockMe(makeMe({ admin: true }))
+      mockDiagnostics()
+      const user = userEvent.setup()
+
+      renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+      const list = await screen.findByRole('list', { name: '診斷事件' })
+      expect(screen.queryByRole('table', { name: '診斷事件' })).not.toBeInTheDocument()
+      expect(within(list).getByText('對話回覆')).toBeInTheDocument()
+      await user.click(within(list).getAllByRole('button', { name: '詳情' })[0])
+      expect(within(list).getByText('synthetic-model')).toBeInTheDocument()
+    } finally {
+      window.matchMedia = original
+    }
   })
 })

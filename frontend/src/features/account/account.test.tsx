@@ -6,11 +6,8 @@ import type { Me, Roles } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** `/account`（F-37、S-18）：教師與管理者更改密碼的地方，所有已開通的角色都進得去；全部使用合成資料。 */
-
 const emptyDashboard = { total_conversations: 0, completed: 0, total_turns: 0, recent: [] }
 
-/** 學生的帳號頁會讀個人儀表板；教師與管理者不會（見下面的測試）。 */
 function mockDashboard(data: object = emptyDashboard) {
   server.use(http.get('/api/dashboard/me', () => HttpResponse.json(data)))
 }
@@ -21,7 +18,6 @@ const open = async (roles: Partial<Roles>, overrides: Partial<Me> = {}) => {
   await screen.findByRole('heading', { level: 1, name: '帳號' })
 }
 
-/** 「更改密碼」是頁面上的一個按鈕，表單在按下後的彈出視窗裡（S-18）。 */
 const changeButton = () => screen.getByRole('button', { name: '更改密碼' })
 const noChangeButton = () => expect(screen.queryByRole('button', { name: '更改密碼' })).not.toBeInTheDocument()
 async function openDialog() {
@@ -31,7 +27,6 @@ async function openDialog() {
 
 const settingsCard = () => screen.getByRole('form', { name: '個人設定' })
 
-/** `/api/me` 的 GET 與 PATCH 共用一份可變的使用者，模擬後端保存名稱。 */
 function mockProfileApi(roles: Partial<Roles>, initial: string | null) {
   let name = initial
   const patches: unknown[] = []
@@ -55,18 +50,15 @@ describe('the account page', () => {
   ])('gives %s the same 個人設定 form as students, plus read-only account info', async (_label, roles, roleText) => {
     await open(roles)
     const card = within(settingsCard())
-    // 與學生同一個表單：同一個標題、可編輯的顯示名稱、「儲存」與「更改密碼」
     expect(card.getByRole('heading', { level: 2, name: '個人設定' })).toBeInTheDocument()
     expect(card.getByLabelText('顯示名稱')).toHaveValue('Test User')
     expect(card.getByRole('button', { name: '儲存' })).toBeInTheDocument()
     expect(card.getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
-    // 電子郵件與角色是唯讀的帳號資訊（教師與管理者才有這兩列）
     expect(card.getByText('電子郵件')).toBeInTheDocument()
     expect(card.getByText('user@example.com')).toBeInTheDocument()
     expect(card.getByText('角色')).toBeInTheDocument()
     expect(card.getByText(roleText)).toBeInTheDocument()
     expect(card.getAllByRole('textbox')).toHaveLength(1)
-    // 沒有學生才有的內容
     expect(screen.queryByRole('heading', { name: 'Google 帳號' })).not.toBeInTheDocument()
     expect(screen.queryByText('已完成對話')).not.toBeInTheDocument()
   })
@@ -83,8 +75,7 @@ describe('the account page', () => {
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已儲存')
     expect(patches).toEqual([{ display_name: '王老師' }])
-    expect(within(screen.getByRole('complementary')).getByText('王老師')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '王老師' })).toHaveAttribute('href', '/account')
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: '王老師' })).toBeInTheDocument()
   })
 
   it('clearing a teacher name sends null and the header falls back to the email', async () => {
@@ -94,7 +85,7 @@ describe('the account page', () => {
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
     expect(await screen.findByRole('status')).toHaveTextContent('已儲存')
     expect(patches).toEqual([{ display_name: null }])
-    expect(screen.getByRole('link', { name: 'user@example.com' })).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'user@example.com' })).toBeInTheDocument()
     expect(screen.getByLabelText('顯示名稱')).toHaveValue('')
   })
 
@@ -153,7 +144,6 @@ describe('the account page', () => {
     await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
     await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456')
     await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
-    // 成功後彈出視窗關閉，確認訊息留在頁面上
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(posts).toEqual([{ current_password: 'old-pass-123', new_password: 'new-pass-456' }])
@@ -175,7 +165,6 @@ describe('the account page', () => {
     ['an admin-only account', { admin: true }],
   ])('explains inside the card that %s without a built-in password cannot change it here', async (_label, roles) => {
     await open(roles, { can_change_password: false })
-    // 表單照常可編輯顯示名稱，按鈕本來的位置改為說明（與學生同一句）
     expect(within(settingsCard()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
     expect(within(settingsCard()).getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(within(settingsCard()).getByText('user@example.com')).toBeInTheDocument()
@@ -198,55 +187,51 @@ describe('the account page', () => {
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
   })
 
-  it('is not in the navigation list: it is reached from the avatar at the top right', async () => {
+  it('is not in the navigation list for teachers: it is reached from the account menu at the top right', async () => {
     await open({ teacher: true })
-    const nav = screen.getByRole('navigation', { name: 'main' })
+    const nav = screen.getByRole('navigation', { name: '主導覽' })
     expect(within(nav).queryByRole('link', { name: '帳號' })).not.toBeInTheDocument()
   })
 })
 
-describe('the avatar at the top right', () => {
+describe('the avatar account menu at the top right', () => {
   it.each<[string, Partial<Roles>]>([
     ['a teacher', { teacher: true }],
     ['an admin-only account', { admin: true }],
     ['a teacher who is also an admin', { teacher: true, admin: true }],
-  ])('links %s with a built-in password to /account', async (_label, roles) => {
+  ])('links %s with a built-in password to /account from the account menu', async (_label, roles) => {
     await open(roles)
-    const avatar = screen.getByRole('link', { name: 'Test User' })
-    expect(avatar).toHaveAttribute('href', '/account')
-    expect(avatar).toHaveTextContent('T')
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Test User' })).toBe(avatar)
+    const trigger = within(screen.getByRole('banner')).getByRole('button', { name: 'Test User' })
+    expect(trigger).toHaveTextContent('T')
+    await userEvent.click(trigger)
+    expect(screen.getByRole('link', { name: '個人設定' })).toHaveAttribute('href', '/account')
   })
 
   it.each<[string, Partial<Roles>]>([
     ['a teacher', { teacher: true }],
     ['an admin-only account', { admin: true }],
-  ])('does not link the avatar of %s when the account cannot change its password', async (_label, roles) => {
+  ])('does not link account settings for %s when the account cannot change its password', async (_label, roles) => {
     await open(roles, { can_change_password: false })
-    expect(within(screen.getByRole('complementary')).getByText('Test User')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Test User' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Test User' })).not.toBeInTheDocument()
-  })
-
-  it('keeps the name in the sidebar as plain text: the avatar is the only way in', async () => {
-    await open({ teacher: true })
-    expect(screen.getAllByRole('link', { name: 'Test User' })).toHaveLength(1)
-    expect(within(screen.getByRole('complementary')).getByText('Test User')).not.toHaveAttribute('href')
+    const trigger = within(screen.getByRole('banner')).getByRole('button', { name: 'Test User' })
+    await userEvent.click(trigger)
+    expect(screen.queryByRole('link', { name: '個人設定' })).not.toBeInTheDocument()
   })
 
   it.each<[string, Partial<Roles>]>([
     ['a student', { student: true }],
     ['a student who is also a teacher', { student: true, teacher: true }],
-  ])('shows %s an avatar at the top right that links to their account page', async (_label, roles) => {
+  ])('reaches /account via the student legend (VI 個人檔案) for %s', async (_label, roles) => {
     mockDashboard()
     await open(roles)
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Test User' })).toHaveAttribute('href', '/account')
+    const nav = screen.getByRole('navigation', { name: '主導覽' })
+    expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
   })
 
-  it('keeps the avatar of a student linked even without a built-in password (the page still has their settings)', async () => {
+  it('keeps /account reachable for a student even without a built-in password', async () => {
     mockDashboard()
     await open({ student: true }, { can_change_password: false })
-    expect(screen.getByRole('link', { name: 'Test User' })).toHaveAttribute('href', '/account')
+    const nav = screen.getByRole('navigation', { name: '主導覽' })
+    expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
   })
 })
 
@@ -255,6 +240,7 @@ describe('the account page for students (the former personal dashboard, S-18)', 
     {
       conversation_id: '11111111-1111-4111-8111-111111111111',
       title: '電車難題',
+      title_pending: false,
       claim: '不應該扳動',
       stance: '義務論',
       stage: 3,
@@ -266,13 +252,11 @@ describe('the account page for students (the former personal dashboard, S-18)', 
   it('shows the personal settings and the dashboard content on one page', async () => {
     mockDashboard({ total_conversations: 5, completed: 2, total_turns: 17, recent })
     await open({ student: true })
-    // 個人設定：顯示名稱、Google 帳號、更改密碼
     expect(screen.getByRole('heading', { name: '個人設定' })).toBeInTheDocument()
     expect(screen.getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Google 帳號' })).toBeInTheDocument()
     expect(within(screen.getByRole('form', { name: '個人設定' })).getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
-    // 原個人儀表板的內容
     expect(await screen.findByText('已完成對話')).toBeInTheDocument()
     expect(screen.getByText('17')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '電車難題' })).toHaveAttribute('href', '/conversations/11111111-1111-4111-8111-111111111111')
@@ -310,13 +294,13 @@ describe('the account page for students (the former personal dashboard, S-18)', 
     expect(changeButton()).toBeInTheDocument()
   })
 
-  it('has neither 「帳號」 nor 「我的儀表板」 in the sidebar: it is reached from the avatar', async () => {
+  it('reaches /account via VI 個人檔案 in the sidebar without old 帳號 or 我的儀表板 links', async () => {
     mockDashboard()
     await open({ student: true })
-    const nav = screen.getByRole('navigation', { name: 'main' })
+    const nav = screen.getByRole('navigation', { name: '主導覽' })
     expect(within(nav).queryByRole('link', { name: '帳號' })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: '我的儀表板' })).not.toBeInTheDocument()
-    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Test User' })).toHaveAttribute('href', '/account')
+    expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
   })
 
   it('does not ask for the dashboard data when a teacher or an admin opens the page', async () => {

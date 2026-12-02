@@ -1,5 +1,3 @@
-# 開發與 CI 用的 PostgreSQL（S-09.1）。僅供本機，不含真實資料。
-# 加上 --profile app 會一併建置並啟動前後端（docker compose --profile app up --build）。
 services:
   db:
     image: postgres:16
@@ -17,9 +15,6 @@ services:
       timeout: 3s
       retries: 15
 
-  # 後端 ＋ 前端建置產物，單一容器、單一網址（S-08.1）。設定沿用專案根目錄的 .env，
-  # 下列三項為容器內需要的覆寫。RUN_MIGRATIONS 為本機／試用的便利設定；
-  # 正式環境的 migration 流程見 S-09.3。
   app:
     profiles: ["app"]
     build: .
@@ -40,16 +35,13 @@ services:
     environment:
       DATABASE_URL: postgres://socrates:socrates@db:5432/socrates
       RUN_MIGRATIONS: "true"
+      MONITORED_SERVICES: '${MONITORED_SERVICES:-${CASCADE_REALTIME_URL:+[{"name":"tts","label":{"zh-TW":"語音合成","en":"Speech synthesis","es":"Síntesis de voz"},"url":"http://cascade-tts:8100/health","impact":{"zh-TW":"語音回覆","en":"Voice replies","es":"Respuestas de voz"}},{"name":"asr","label":{"zh-TW":"語音辨識","en":"Speech recognition","es":"Reconocimiento de voz"},"url":"http://cascade-whisper:8101/openapi.json","impact":{"zh-TW":"語音輸入","en":"Voice input","es":"Entrada de voz"}},{"name":"adapter","label":{"zh-TW":"語音轉接層","en":"Voice adapter","es":"Adaptador de voz"},"url":"http://cascade-adapter:8103/v1/models","impact":{"zh-TW":"語音辨識與語音回覆","en":"Speech recognition and voice replies","es":"Reconocimiento y respuestas de voz"}},{"name":"cascade","label":{"zh-TW":"即時語音對話","en":"Realtime voice","es":"Voz en tiempo real"},"url":"http://cascade:8110/health","impact":{"zh-TW":"即時語音對話","en":"Realtime voice conversations","es":"Conversaciones de voz en tiempo real"}}]}}'
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
 
-  # ---- 伺服器端語音對話（cascade，docs/specs/cascade-voice-spike.md）----
-  # 預設不啟動。啟用：COMPOSE_PROFILES=cascade（或 docker compose --profile app --profile cascade up -d --build），
-  # 並在 .env 設 CASCADE_REALTIME_URL=ws://cascade:8110/v1/realtime、CASCADE_LLM_TOKEN。
-  # 需要 NVIDIA GPU 與 NVIDIA Container Toolkit。服務之間走 compose 內部網路，不對主機開 port。
   cascade-tts:
     profiles: ["cascade"]
     build:
@@ -103,7 +95,6 @@ services:
       retries: 30
       start_period: 60s
 
-  # cascade 與 TTS／Whisper 之間的轉接層：繁轉簡，ASR 轉給 cascade-whisper
   cascade-adapter:
     profiles: ["cascade"]
     image: socrates-cascade:latest
@@ -130,6 +121,7 @@ services:
     logging: *cascade-logging
     environment:
       CASCADE_LLM_TOKEN: ${CASCADE_LLM_TOKEN:-}
+      CASCADE_LLM_BASE_URL: ${CASCADE_LLM_BASE_URL:-}
     volumes:
       - cascade_cache:/root/.cache
       - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
@@ -146,15 +138,10 @@ services:
         condition: service_started
         required: false
 
-  # ---- 反向代理（S-16，docker/proxy/）----
-  # 預設不啟動。啟用：docker compose --profile app --profile proxy up -d proxy。
-  # 把後端前面的入口（例如 Tailscale Funnel）改指向 127.0.0.1:${PROXY_PORT:-3080}，代理轉發到 app:3000；
-  # 後端連不上時回三語靜態停機頁（503）。刻意不 depends_on app：app 停掉時代理要還活著。
-  # 後端的 TRUSTED_PROXIES 要包含 compose 網段（例如 172.16.0.0/12），登入限流才看得到真實來源 IP。
-  # 切換與回退步驟見 docs/ntnu-ops.md；驗證見 scripts/verify-proxy.sh。
+  # 刻意不 depends_on app：app 停掉時代理要還活著。
   proxy:
     profiles: ["proxy"]
-    # Pingap（Rust、Cloudflare Pingora）；版本固定，升級前要重跑 scripts/verify-proxy.sh。
+    # 版本固定，升級前要重跑 scripts/verify-proxy.sh。
     image: vicanso/pingap:0.16.2
     command: ["pingap", "-c", "/opt/pingap/pingap.toml"]
     restart: unless-stopped
@@ -179,7 +166,6 @@ services:
       timeout: 3s
       retries: 3
 
-# 固定網段（S-16）：app 用 ipv4_address 固定在 172.29.250.10；其他容器只從 ip_range 配置，不會佔走它。
 # 網段必須在後端 TRUSTED_PROXIES（例如 172.16.0.0/12）之內，登入限流才看得到真實來源 IP。
 networks:
   default:

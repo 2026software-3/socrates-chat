@@ -34,14 +34,12 @@ const sentMessage = (auto_ended = false) => ({
 
 const messageFrame = (auto_ended = false) =>
   `event: message\ndata: ${JSON.stringify(sentMessage(auto_ended))}\n\n`
-/** `POST …/messages` 的成功回應：先是保存好的學生訊息，其後是 AI 回覆事件。 */
 const postSse = (...frames: string[]) => sse(messageFrame(), ...frames)
 
 function mockDetail(detail: ConversationDetail | ReturnType<typeof apiError>) {
   server.use(http.get('/api/conversations/c1', () => ('messages' in detail ? HttpResponse.json(detail) : detail)))
 }
 
-/** 依序回傳 summary；最後一個會一直重複。 */
 function mockSummaries(...list: SummaryView[]) {
   let i = 0
   const calls = { count: 0 }
@@ -115,7 +113,6 @@ describe('ConversationPage: loading', () => {
     mockDetail(makeDetail({ stage: 2 }))
     renderPage()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
-    // 舊的題目內容不再顯示（S-04.8 修訂：引導問題取代題目內容）
     expect(screen.queryByText('合成描述：該不該扳動拉桿？')).not.toBeInTheDocument()
     expect(screen.getByText('進行中')).toBeInTheDocument()
     const stage = screen.getByTestId('stage-indicator')
@@ -129,7 +126,6 @@ describe('ConversationPage: loading', () => {
   })
 
   it('counts a follow-up the server did not count as a turn only once, as the server does after a refresh', async () => {
-    // 被打斷、沒聽到回覆的接話是獨立一則學生訊息，但後端只算一回合
     mockDetail(
       makeDetail({ turn_count: 1 }, [
         makeMessage({ id: 'm1', role: 'student', content: '甲' }),
@@ -226,7 +222,6 @@ describe('ConversationPage: sending', () => {
         'step',
       ),
     )
-    // 只顯示 AI 回覆文字，不顯示 question_type
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
   })
@@ -371,7 +366,6 @@ describe('ConversationPage: sending', () => {
     expect(posts).toBe(1)
     expect(streams).toBe(1)
     expect(screen.queryByText('AI 暫時無法回覆。')).not.toBeInTheDocument()
-    // 學生訊息只出現一次
     expect(screen.getAllByText('新的想法')).toHaveLength(1)
   })
 
@@ -386,7 +380,6 @@ describe('ConversationPage: sending', () => {
   it('shows the network error text when the connection drops mid-stream', async () => {
     mockDetail(makeDetail())
     server.use(
-      // 學生訊息已保存（收到 message 事件）後連線中斷
       http.post(
         '/api/conversations/c1/messages',
         () =>
@@ -433,7 +426,6 @@ describe('ConversationPage: coming back mid-reply', () => {
     server.use(
       http.get('/api/conversations/c1/stream', () => {
         streams += 1
-        // 第一個 delta 是離開前已產生的全部文字
         return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame({ stage: 2 }))
       }),
     )
@@ -506,7 +498,6 @@ describe('ConversationPage: ending', () => {
   it('auto_ended: goes straight to the summary without opening a stream', async () => {
     mockDetail(makeDetail())
     server.use(http.post('/api/conversations/c1/messages', () => sse(messageFrame(true))))
-    // /stream 沒有 handler：若有請求會因未處理而讓測試失敗
     mockSummaries(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), makeSummary())
     renderPage()
     await send('最後一個想法')
@@ -522,7 +513,7 @@ describe('ConversationPage: ending', () => {
     server.use(
       http.post('/api/conversations/c1/end', () => {
         ends += 1
-        return HttpResponse.json({ status: 'pending' }, { status: 202 })
+        return HttpResponse.json(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), { status: 202 })
       }),
     )
     const pending = makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null })
@@ -541,7 +532,6 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByText('思考轉折')).not.toBeInTheDocument()
     expect(ends).toBe(1)
     expect(calls.count).toBe(3)
-    // 結束後唯讀，沒有編輯控制
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.getByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
@@ -579,7 +569,7 @@ describe('ConversationPage: ending', () => {
       http.post('/api/conversations/c1/end', async () => {
         ends += 1
         await gate
-        return HttpResponse.json({}, { status: 202 })
+        return HttpResponse.json(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), { status: 202 })
       }),
     )
     mockSummaries(makeSummary())
@@ -589,7 +579,7 @@ describe('ConversationPage: ending', () => {
     const confirm = within(dialog).getByRole('button', { name: '結束並產生總結' })
     await userEvent.click(confirm)
     await waitFor(() => expect(confirm).toBeDisabled())
-    // 結束中輸入框也停用（對話框開啟時背景是 aria-hidden）
+    // 對話框開啟時背景是 aria-hidden
     expect(screen.getByRole('textbox', { name: '訊息輸入', hidden: true })).toBeDisabled()
     await userEvent.click(confirm)
     release()
@@ -660,7 +650,7 @@ describe('ConversationPage: summary states', () => {
     server.use(
       http.post('/api/conversations/c1/summary/retry', () => {
         retries += 1
-        return HttpResponse.json({}, { status: 202 })
+        return HttpResponse.json(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), { status: 202 })
       }),
     )
     renderPage()
@@ -729,7 +719,7 @@ describe('ConversationPage: summary states', () => {
         gets += 1
         return gets === 1 ? HttpResponse.json(failed) : apiError(500, 'internal')
       }),
-      http.post('/api/conversations/c1/summary/retry', () => HttpResponse.json({}, { status: 202 })),
+      http.post('/api/conversations/c1/summary/retry', () => HttpResponse.json(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), { status: 202 })),
     )
     renderPage()
     await userEvent.click(await screen.findByRole('button', { name: '重新產生總結' }))

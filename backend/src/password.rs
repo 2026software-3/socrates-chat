@@ -1,13 +1,7 @@
-//! 內建登入的密碼處理（S-08.2 第 1 節）：Argon2id 雜湊、驗證與臨時密碼。
-//!
-//! 密碼、臨時密碼與雜湊不得寫進日誌、API 回應（除了建立當下回給管理者的臨時密碼）或稽核日誌。
-
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rand::Rng;
 
-/// 密碼長度下限（字元數）；不限制字元種類。
 pub const MIN_LENGTH: usize = 8;
-/// 密碼長度上限，避免用超長輸入消耗雜湊運算。
 pub const MAX_LENGTH: usize = 128;
 
 /// 臨時密碼字元集：32 個字元，去掉容易混淆的 `0/O`、`1/I/L`（256 可被 32 整除，取樣沒有偏差）。
@@ -38,7 +32,6 @@ pub fn generate_temporary() -> String {
         .collect()
 }
 
-/// 新密碼是否符合長度規則。
 pub fn is_acceptable(password: &str) -> bool {
     let n = password.chars().count();
     (MIN_LENGTH..=MAX_LENGTH).contains(&n)

@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { EmptyBlock, ErrorBlock, LoadingBlock, PageHeader } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,16 +14,14 @@ type Source = { activity_id: string; topic_id: string } | { topic_id: string }
 
 type Item =
   | { kind: 'activity'; key: string; activity: StudentActivity }
-  | { kind: 'topic'; key: string; title: string; description: string; source: Source }
+  | { kind: 'topic'; key: string; title: string; titlePending?: boolean; description: string; source: Source }
 
-/** 搜尋比對的文字：活動含每題標題。 */
 function searchTexts(i: Item): string[] {
   return i.kind === 'activity'
     ? [i.activity.title, i.activity.description, ...i.activity.topics.map((x) => x.title)]
     : [i.title, i.description]
 }
 
-/** 自己是否有封存的對話屬於這個活動；查不到（含請求失敗）就當作沒有。 */
 async function hasArchivedConversation(activityId: string): Promise<boolean> {
   try {
     const page = await api.get<Page<Conversation>>(
@@ -35,25 +33,36 @@ async function hasArchivedConversation(activityId: string): Promise<boolean> {
   }
 }
 
-/** 學生選擇討論來源：教師活動與題庫分成兩區（F-04.1）。 */
 export function AvailablePage() {
   const t = useT()
   const { lang } = useI18n()
   const navigate = useNavigate()
+  const { hash } = useLocation()
   const [query, setQuery] = useState('')
-  const { data, error, loading, reload } = useFetch<Available>('/api/catalog')
+  const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
   const [startingKey, setStartingKey] = useState<string>()
   const [startError, setStartError] = useState<unknown>()
   const busy = useRef(false)
   const errorRef = useRef<HTMLDivElement>(null)
 
-  // 錯誤出現時捲到可見處（卡片可能在畫面外）
   useEffect(() => {
     if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [startError])
 
+  const wasPracticeRef = useRef(false)
+  useEffect(() => {
+    if (!data) return
+    if (hash === '#practice') {
+      wasPracticeRef.current = true
+      document.getElementById('practice')?.scrollIntoView?.({ block: 'start' })
+    } else if (wasPracticeRef.current) {
+      wasPracticeRef.current = false
+      document.documentElement.scrollIntoView?.({ block: 'start' })
+    }
+  }, [hash, data])
+
   async function start(key: string, source: Source) {
-    if (busy.current) return // 防止連點建立兩場對話
+    if (busy.current) return
     busy.current = true
     setStartingKey(key)
     setStartError(undefined)
@@ -61,7 +70,6 @@ export function AvailablePage() {
       const created = await api.post<Conversation>('/api/conversations', source)
       navigate(`/conversations/${created.id}`)
     } catch (e) {
-      // 這個活動的對話被自己封存了：清單預設看不到它，直接帶去「已封存」檢視
       if (isApiError(e) && e.code === 'activity_already_started' && 'activity_id' in source) {
         if (await hasArchivedConversation(source.activity_id)) {
           navigate('/conversations?archived=true')
@@ -69,7 +77,7 @@ export function AvailablePage() {
         }
       }
       setStartError(e)
-      reload() // 來源可能剛被關閉，重新載入清單
+      reload()
     } finally {
       busy.current = false
       setStartingKey(undefined)
@@ -81,7 +89,6 @@ export function AvailablePage() {
   const activities = (data?.activities ?? [])
     .map((a): Item => ({ kind: 'activity', key: `a:${a.id}`, activity: a }))
     .filter(matches)
-  // 依教室分組，每組以教室名稱為標題（S-14）；組依教室名稱排序，發布新活動不會讓整組換位置
   const byClassroom = new Map<string, { id: string; name: string; items: Item[] }>()
   for (const item of activities) {
     if (item.kind !== 'activity') continue
@@ -97,6 +104,7 @@ export function AvailablePage() {
         kind: 'topic',
         key: `t:${x.id}`,
         title: x.title,
+        titlePending: x.title_pending,
         description: x.description,
         source: { topic_id: x.id },
       }),
@@ -124,24 +132,23 @@ export function AvailablePage() {
             ))
           )}
         </Block>
-        <Section
-          title={t('student.available.topics')}
-          emptyText={needle ? t('student.available.noMatch') : t('student.available.noTopics')}
-          items={topics}
-          startingKey={startingKey}
-          onStart={start}
-          layout="list"
-        />
+        <div id="practice" className="scroll-mt-16">
+          <Section
+            title={t('student.available.topics')}
+            emptyText={needle ? t('student.available.noMatch') : t('student.available.noTopics')}
+            items={topics}
+            startingKey={startingKey}
+            onStart={start}
+            layout="list"
+          />
+        </div>
       </div>
     )
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl leading-8 font-medium">{t('student.available.title')}</h1>
-        <p className="text-muted-foreground text-xs">{t('student.available.subtitle')}</p>
-        <p className="text-muted-foreground text-xs">{t('classroomAi.privacy')}</p>
-      </div>
+      <PageHeader title={t('student.available.title')} description={t('student.available.subtitle')} />
+      <p className="text-muted-foreground text-xs">{t('classroomAi.privacy')}</p>
       <div>
         <label htmlFor="available-search" className="sr-only">
           {t('student.available.searchLabel')}
@@ -174,12 +181,10 @@ const HEADING = {
 
 type BlockProps = {
   title: string
-  /** 標題層級：獨立區塊為 h2，教室分組巢狀在「教室活動」內為 h3 */
   level?: 2 | 3
   children: ReactNode
 }
 
-/** 有標題的區塊。 */
 function Block({ title, level = 2, children }: BlockProps) {
   const headingId = useId()
   const { tag: Heading, className } = HEADING[level]
@@ -203,7 +208,6 @@ type SectionProps = {
   layout: 'grid' | 'list'
 }
 
-/** 教室活動用兩欄卡片（標題、狀態、說明、主按鈕）；個人練習是單欄卡片（標題、題庫、次按鈕）。 */
 function Section({ title, level, emptyText, items, startingKey, onStart, layout }: SectionProps) {
   const t = useT()
   return (
@@ -220,6 +224,7 @@ function Section({ title, level, emptyText, items, startingKey, onStart, layout 
                 <article className="bg-background flex h-full flex-col justify-between gap-3 rounded-xl border p-5 break-words">
                   <div className="flex min-w-0 flex-col gap-1">
                     <span className="font-medium">{item.title}</span>
+                    {item.titlePending && <small>{t('admin.dimensions.translationPending')}</small>}
                     <span className="text-muted-foreground text-xs">
                       {t('student.available.bank')}
                     </span>
@@ -232,7 +237,7 @@ function Section({ title, level, emptyText, items, startingKey, onStart, layout 
                       variant="outline"
                       onClick={() => onStart(item.key, item.source)}
                       disabled={startingKey !== undefined}
-                      aria-label={t('student.available.startNamed', { title: item.title })}
+                      aria-label={t('student.available.startPracticeNamed', { title: item.title })}
                     >
                       {startingKey === item.key ? t('student.available.starting') : t('student.available.startPractice')}
                     </Button>
@@ -253,7 +258,6 @@ type ActivityCardProps = {
   onStart: (key: string, source: Source) => void
 }
 
-/** 教室活動卡片：標題、整體進度與完成狀態，下面每題一列，各自開始、繼續或查看總結（F-29.6、S-04.7）。 */
 function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
   const t = useT()
   const navigate = useNavigate()
@@ -263,9 +267,11 @@ function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-medium">{activity.title}</span>
+          {activity.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
           {activity.description ? (
             <span className="text-muted-foreground text-xs whitespace-pre-line">{activity.description}</span>
           ) : null}
+          {activity.description_pending && <small>{t('admin.dimensions.translationPending')}</small>}
         </div>
         <span className="text-muted-foreground shrink-0 text-xs">
           {t(activity.completed ? 'student.available.completed' : 'student.available.openNow')}
@@ -279,6 +285,7 @@ function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
             <li key={topic.topic_id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-sm">{topic.title}</span>
+                {topic.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
                 <span className="text-muted-foreground text-xs">{t(topicStatusKey(topic))}</span>
                 <Link
                   to={`/topics/${encodeURIComponent(topic.topic_id)}?activity=${encodeURIComponent(activity.id)}`}
@@ -310,7 +317,6 @@ function topicStatusKey(topic: TopicProgress) {
   return 'student.available.topicNotStarted'
 }
 
-/** 每題只有一場對話：沒開始才能開始；已有對話只能繼續（進行中）或查看總結（已結束），不能重開。 */
 function TopicAction({
   topic,
   starting,

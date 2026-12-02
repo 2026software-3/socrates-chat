@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use socrates_chat_backend::{
     book_import::import_csv,
-    book_sources::{BookCandidate, BookSource, BookSourceError},
+    book_sources::{BookCandidate, BookProvider, BookSource, BookSourceError},
+    diagnostics::Failure,
 };
 use sqlx::PgPool;
 struct NoResults;
@@ -86,7 +87,10 @@ struct SourceFailure;
 #[async_trait]
 impl BookSource for SourceFailure {
     async fn search(&self, _: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        Err(BookSourceError)
+        Err(BookSourceError::new(
+            BookProvider::GoogleBooks,
+            Failure::ServiceError,
+        ))
     }
 }
 fn candidate(title: &str) -> BookCandidate {
@@ -263,7 +267,7 @@ async fn a_conflicting_candidate_does_not_mix_another_authors_edition_into_the_o
 
 #[sqlx::test]
 async fn a_conflicting_language_does_not_supplement_a_different_translation(pool: PgPool) {
-    let result = candidate("Same title"); // The external edition is English.
+    let result = candidate("Same title");
     let report = import_csv(
         &pool,
         "title,language\nSame title,es\n",
@@ -282,7 +286,7 @@ async fn a_conflicting_language_does_not_supplement_a_different_translation(pool
 
 #[sqlx::test]
 async fn an_unconfirmed_candidate_does_not_supply_metadata_for_a_specific_isbn(pool: PgPool) {
-    let result = candidate("Specific edition"); // Missing ISBN cannot corroborate this edition.
+    let result = candidate("Specific edition");
     let report = import_csv(
         &pool,
         "title,isbn\nSpecific edition,9780306406157\n",
@@ -300,4 +304,22 @@ async fn an_unconfirmed_candidate_does_not_supply_metadata_for_a_specific_isbn(p
     assert_eq!(books[0].isbn.as_deref(), Some("9780306406157"));
     assert!(books[0].authors.is_none());
     assert!(books[0].publication_year.is_none());
+}
+
+#[sqlx::test]
+async fn equivalent_language_codes_do_not_block_csv_supplementation(pool: PgPool) {
+    let mut external = candidate("Synthetic aliases");
+    external.language = Some("eng".into());
+    let report = import_csv(
+        &pool,
+        "title,language\nSynthetic aliases,英文\n",
+        &Candidates(vec![external]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.added, 1);
+    assert_eq!(report.rows[0].reason, None);
+    let books = book_store::list(&pool, None, None, 10).await.unwrap();
+    assert_eq!(books[0].language.as_deref(), Some("en"));
+    assert!(books[0].authors.is_some());
 }

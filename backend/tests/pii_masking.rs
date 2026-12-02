@@ -1,5 +1,3 @@
-//! F-23.4：送往 AI 服務前的個資遮蔽（S-02.6）。假 AI 記錄實際送出的請求；合成資料。
-
 mod common;
 
 use std::time::Duration;
@@ -11,18 +9,15 @@ use serde_json::json;
 use socrates_chat_backend::ai::AiRequest;
 use sqlx::PgPool;
 
-/// 合成的個資：學號、電子郵件、手機、身分證字號。
 const RAW: &str = "我是 41347064S，信箱 s@example.com，手機 0912-345-678，身分證 A123456789。";
 const MASKED: &str = "我是 [STUDENT_ID]，信箱 [EMAIL]，手機 [PHONE]，身分證 [NATIONAL_ID]。";
 const ORIGINALS: [&str; 4] = ["41347064S", "s@example.com", "0912-345-678", "A123456789"];
 
-/// AI 回覆本身帶佔位詞：照原樣顯示、不還原。
 const REPLY: [&str; 2] = [
     "你提到 [PHONE]，但為什麼要拉桿？\n<<<META>>>\n",
     "{\"question_type\":\"reason\",\"advance\":false,\"reason\":\"尚未說明理由\"}",
 ];
 
-/// 含電子郵件的總結，讓後續的主張分組請求也帶個資。
 const SUMMARY: &str = r#"{
     "stance": "會拉桿", "reasons": "五個人比一個人多",
     "claim": "s@example.com 認為該拉桿",
@@ -49,7 +44,6 @@ fn assert_no_originals(reqs: &[AiRequest]) {
     }
 }
 
-/// 總結與主張分組都在背景任務完成；等分組結果寫進資料庫才算完成。
 async fn wait_for_claim_group(pool: &PgPool) {
     for _ in 0..400 {
         let grouped: bool = sqlx::query_scalar(
@@ -73,7 +67,6 @@ async fn typed_and_spoken_messages_are_masked_only_on_the_way_out(pool: PgPool) 
     let a = seed_actors(&app).await;
     let conv = start_conversation(&app, &a).await;
 
-    // 語音逐字稿（瀏覽器辨識或 OpenAI 備援）與一般訊息走同一條路徑
     for source in ["text", "speech-browser", "speech-openai"] {
         let res = send(
             &app,
@@ -87,7 +80,6 @@ async fn typed_and_spoken_messages_are_masked_only_on_the_way_out(pool: PgPool) 
         .await;
         assert_eq!(res.status(), StatusCode::OK);
         let events = parse_sse(&text_body(res).await);
-        // 回給學生的仍是原文
         assert_eq!(events[0].1["content"], RAW);
         assert_eq!(events.last().unwrap().0, "done");
     }
@@ -95,14 +87,11 @@ async fn typed_and_spoken_messages_are_masked_only_on_the_way_out(pool: PgPool) 
     let reqs = ai.requests.lock().unwrap().clone();
     assert_eq!(reqs.len(), 3);
     for req in &reqs {
-        // 到了收尾回合，後面會接上收尾指令
         assert!(req.messages.last().unwrap().content.starts_with(MASKED));
     }
     assert_no_originals(&reqs);
-    // 系統提示說明佔位詞
     assert!(reqs[0].system.contains("[NATIONAL_ID]"));
 
-    // 資料庫與學生畫面維持原文；AI 回覆中的佔位詞照原樣保存與顯示
     let stored: Vec<(String,)> =
         sqlx::query_as("SELECT content FROM messages WHERE role = 'student' ORDER BY created_at")
             .fetch_all(&pool)
@@ -152,7 +141,6 @@ async fn summary_and_claim_grouping_requests_are_masked(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
-    // 總結，再接著主張分組
     wait_for_claim_group(&pool).await;
 
     let res = send(
@@ -165,7 +153,12 @@ async fn summary_and_claim_grouping_requests_are_masked(pool: PgPool) {
         ),
     )
     .await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let job = json_body(res).await["job_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        wait_for_job(&app, &a.teacher, &job).await["status"],
+        "ready"
+    );
 
     let reqs = ai.requests.lock().unwrap().clone();
     assert_eq!(reqs.len(), 3);

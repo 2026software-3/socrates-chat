@@ -10,13 +10,14 @@ import { Label } from '@/components/ui/label'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { useWatchedJob } from '@/features/jobs/use-watched-job'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import type { AiProvider, Classroom, ClassroomAiSettings, ModelList, ModelRef, TeacherKey } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 const MAX_FALLBACKS = 3
 const EMPTY: ModelRef = { provider: '', model: '' }
 
-/** 教室的 AI 模型與備援設定（F-40.4，S-03.1）：只有教室建立者（教師）進得來。 */
 export function ClassroomAiSettingsPage() {
   const t = useT()
   const { classroomId = '' } = useParams()
@@ -67,7 +68,7 @@ export function ClassroomAiSettingsPage() {
   )
 }
 
-function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
+export function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
   if (target === 'primary') return t('aiSettings.primary')
   const m = /^fallback_(\d)$/.exec(target ?? '')
   return m ? t('aiSettings.fallbackN', { n: m[1] }) : undefined
@@ -92,9 +93,20 @@ function SettingsForm({
   const [primary, setPrimary] = useState<ModelRef>(settings.primary ?? EMPTY)
   const [fallbacks, setFallbacks] = useState<ModelRef[]>(settings.fallbacks)
   const [confirmed, setConfirmed] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<unknown>()
   const [saved, setSaved] = useState(false)
+  const { running: verifying, watch } = useWatchedJob(
+    'classroom_ai_verify',
+    (scope) => scope.classroom_id === classroomId,
+    (outcome) => {
+      if (!outcome.ok) return setError(outcome.error)
+      setSaved(true)
+      setConfirmed(false)
+      onSaved()
+    },
+  )
+  const saving = submitting || verifying
 
   const names = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers])
   const nameOf = (id: string) => names.get(id) ?? id
@@ -103,7 +115,6 @@ function SettingsForm({
   const chosen = [primary, ...fallbacks]
   const filled = chosen.every((m) => m.provider && m.model.trim())
   const missingKey = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !haveKey.has(p)))]
-  // 第一次為教室選定某家供應商（含備援）時要確認學生的對話內容會送往它
   const needConfirm = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !settings.confirmed_providers.includes(p)))]
   const canSave = !archived && !saving && filled && missingKey.length === 0 && (needConfirm.length === 0 || confirmed)
 
@@ -118,23 +129,28 @@ function SettingsForm({
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (!canSave) return
-    setSaving(true)
+    setSubmitting(true)
     setError(undefined)
     setSaved(false)
     try {
-      await api.put(`/api/classrooms/${encodeURIComponent(classroomId)}/ai-settings`, {
+      const result = await api.put<{ job_id?: string }>(`/api/classrooms/${encodeURIComponent(classroomId)}/ai-settings`, {
         provider: primary.provider,
         model: primary.model.trim(),
         fallbacks: fallbacks.map((m) => ({ provider: m.provider, model: m.model.trim() })),
         data_flow_confirmed: needConfirm.length === 0 || confirmed,
       })
-      setSaved(true)
-      setConfirmed(false)
-      onSaved()
+      if (result?.job_id) {
+        watch(result.job_id)
+        wakeAiJobs()
+      } else {
+        setSaved(true)
+        setConfirmed(false)
+        onSaved()
+      }
     } catch (err) {
       setError(err)
     } finally {
-      setSaving(false)
+      setSubmitting(false)
     }
   }
 
@@ -257,6 +273,9 @@ function SettingsForm({
           </p>
         ) : null}
       </div>
+      {verifying ? (
+        <p role="status" className="text-muted-foreground text-sm">{t('aiSettings.verifyHint')}</p>
+      ) : null}
       <Button type="submit" disabled={!canSave}>
         {saving ? t('aiSettings.saving') : t('aiSettings.save')}
       </Button>
@@ -264,7 +283,6 @@ function SettingsForm({
   )
 }
 
-/** 供應商＋模型欄位；模型欄位有供應商的清單時可挑選，取不到時退回純文字輸入。 */
 export function ModelFields({
   listPath = '/api/teacher/keys/models',
   legend,
@@ -274,7 +292,6 @@ export function ModelFields({
   disabled,
   onChange,
 }: {
-  /** 取得模型清單的端點（加上 `?provider=`）；教師用自己的 key，管理者的系統 AI 頁用系統 key */
   listPath?: string
   legend?: string
   idPrefix: string
@@ -284,7 +301,6 @@ export function ModelFields({
   onChange: (patch: Partial<ModelRef>) => void
 }) {
   const t = useT()
-  // 模型清單只是輸入建議：取不到（沒有 key、供應商不提供、逾時）就是純文字輸入，儲存時仍由後端驗證
   const list = useFetch<ModelList>(
     value.provider ? `${listPath}?provider=${encodeURIComponent(value.provider)}` : null,
   )

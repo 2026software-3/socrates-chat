@@ -1,5 +1,3 @@
-//! 登入、登出與 session 驗證（F-01.1，規格見 S-08.2）。
-
 use std::net::SocketAddr;
 
 use axum::{
@@ -31,7 +29,6 @@ use crate::diagnostics::{self, Failure};
 
 const COOKIE_NAME: &str = "sid";
 
-/// 帳號已被管理者停用（S-01.3）：登入後看到「帳號已停用」。
 const ACCOUNT_DISABLED: ApiError = ApiError::forbidden("account_disabled", "帳號已停用");
 
 pub fn routes(
@@ -59,14 +56,12 @@ pub fn routes(
         .route("/api/me/google-link", delete(unlink_google))
 }
 
-/// 256 位元隨機 token（base64url）。
 fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// 資料庫只存 token 的 SHA-256 雜湊。
 pub fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
@@ -140,7 +135,6 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// 教師或管理者。
     pub fn can_teach(&self) -> bool {
         self.admin || self.teacher
     }
@@ -158,7 +152,6 @@ impl Roles {
 pub struct CurrentUser {
     pub user: auth_store::User,
     pub roles: Roles,
-    /// 這個 session 是用臨時密碼登入、尚未更改密碼。
     pub must_change_password: bool,
 }
 
@@ -206,7 +199,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         }
 
         let token = token_from_headers(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        // 學生：在任一教室的修課名單內即可（S-14）；不在任何名單內則是「尚未開通」
         let SessionUser {
             user,
             session,
@@ -232,7 +224,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
     }
 }
 
-/// 只有管理者可通過，否則 403。
 pub struct RequireAdmin(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireAdmin {
@@ -250,7 +241,6 @@ impl FromRequestParts<AppState> for RequireAdmin {
     }
 }
 
-/// 教師或管理者可通過，否則 403。
 pub struct RequireTeacher(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireTeacher {
@@ -343,7 +333,7 @@ pub(crate) async fn callback(
     }
     match finish_login(&state, p, preferred_language(&headers)).await {
         Ok((token, user)) => {
-            diagnostics::login_success(&state.pool, "google_login", user);
+            diagnostics::login_success(&state, "google_login", user);
             (
                 [(
                     header::SET_COOKIE,
@@ -358,7 +348,7 @@ pub(crate) async fn callback(
             // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
-                    &state.pool,
+                    &state,
                     "google_login",
                     error.user,
                     Failure::AccountDisabled,
@@ -508,7 +498,6 @@ pub(crate) async fn unlink_google(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 成功時回傳新 session 的 token；失敗時回傳導回前端的錯誤代碼。
 struct LoginRejection {
     code: &'static str,
     user: Option<Uuid>,
@@ -679,10 +668,8 @@ pub(crate) async fn me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-/// 顯示名稱的長度上限（Unicode 字元數，去頭尾空白後計算；S-08.2 第 3 節）。
 const DISPLAY_NAME_MAX_CHARS: usize = 30;
 
-/// 去頭尾空白後的名稱是否可用：不超過上限，且不含控制字元（換行、tab、NUL 等）。
 /// U+2028／U+2029（行／段落分隔，類別 Zl／Zp）不屬於 `is_control`，但同樣會破壞清單排版，一併拒絕。
 fn valid_display_name(name: &str) -> bool {
     let breaks_layout = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
@@ -715,7 +702,6 @@ pub(crate) async fn update_me(
     State(state): State<AppState>,
     Json(p): Json<MePatch>,
 ) -> Result<Json<MeResponse>, ApiError> {
-    // 學生、教師與管理者都能改（S-08.2，2026-11-12 開放教師與管理者）；沒有任何角色（尚未開通）的帳號不行
     if p.display_name.is_some() && !(cu.roles.student || cu.roles.teacher || cu.roles.admin) {
         return Err(ApiError::forbidden(
             "forbidden",
@@ -741,7 +727,6 @@ pub(crate) async fn update_me(
         return Ok(Json(MeResponse::build(&state, cu).await?));
     }
     // 兩個欄位用同一條 UPDATE 寫入，一個 PATCH 不會只套用一半
-    // 清除名稱時存 NULL，回應的名稱由 display_name_sql! 解析（學生會回到匯入姓名）
     let (display_name, language): (Option<String>, String) = sqlx::query_as(concat!(
         "UPDATE users SET
              display_name = CASE WHEN $2 THEN $3 ELSE display_name END,
@@ -762,8 +747,6 @@ pub(crate) async fn update_me(
     cu.user.language = language;
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
-
-// ---- 內建帳號密碼登入（S-08.2 第 1 節）----
 
 /// 帳號不存在時也做一次雜湊比對，讓回應時間不洩漏帳號是否存在。
 fn dummy_hash() -> &'static str {
@@ -814,7 +797,7 @@ pub(crate) struct LoginResponse {
     summary = "內建帳號登入（學號或電子郵件加密碼）",
     request_body = LoginBody,
     security(()),
-    responses((status = 200, description = "成功並設定 sid cookie", body = LoginResponse), (status = 401, description = "invalid_credentials", body = crate::error::ErrorBody), (status = 403, description = "account_disabled", body = crate::error::ErrorBody), (status = 429, description = "too_many_attempts", body = crate::error::ErrorBody))
+    responses((status = 200, description = "成功並設定 sid cookie", body = LoginResponse), (status = 401, description = "invalid_credentials", body = crate::error::ErrorBody), (status = 403, description = "account_disabled", body = crate::error::ErrorBody), (status = 429, description = "too_many_attempts", body = crate::error::ErrorBody), (status = 503, description = "maintenance：維護模式中只有管理者能登入", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn password_login(
     State(state): State<AppState>,
@@ -843,7 +826,7 @@ pub(crate) async fn password_login(
         let locks =
             auth_store::record_login_failure(&state.pool, &login_account, &ip_key, now).await?;
         diagnostics::login_failure(
-            &state.pool,
+            &state,
             "password_login",
             user,
             Failure::InvalidCredentials,
@@ -853,7 +836,7 @@ pub(crate) async fn password_login(
         // 只有帳號層級的鎖定才記 account_lock；只觸發 IP 層級鎖定的不算針對帳號
         if locks.account {
             diagnostics::account_lock(
-                &state.pool,
+                &state,
                 user,
                 INVALID_CREDENTIALS.status,
                 INVALID_CREDENTIALS.code,
@@ -865,7 +848,7 @@ pub(crate) async fn password_login(
     // 密碼正確才揭露帳號已停用，不讓人用來探測帳號狀態
     if account.disabled {
         diagnostics::login_failure(
-            &state.pool,
+            &state,
             "password_login",
             Some(account.id),
             Failure::AccountDisabled,
@@ -889,7 +872,7 @@ pub(crate) async fn password_login(
         .clone()
         .unwrap_or_else(|| account.id.to_string());
     audit(&state.pool, account.id, "login", &target, None).await?;
-    diagnostics::login_success(&state.pool, "password_login", account.id);
+    diagnostics::login_success(&state, "password_login", account.id);
     Ok((
         [(
             header::SET_COOKIE,
@@ -960,7 +943,6 @@ pub(crate) async fn change_password(
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
     auth_store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
-    // 保留目前登入，其他裝置的 session 全部失效
     let keep = token_from_headers(&headers).map(hash_token);
     auth_store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..]))
         .await?;
@@ -985,14 +967,12 @@ pub(crate) struct ResetBody {
     student_number: Option<String>,
 }
 
-/// 驗證並正規化後的重設目標。
 enum ResetTarget {
     Email(String),
     StudentNumber(String),
 }
 
 impl ResetBody {
-    /// `email` 與 `student_number` 必須恰好一個；格式錯誤在這裡就擋下，不碰資料庫。
     fn into_target(self) -> Result<ResetTarget, ApiError> {
         match (self.email, self.student_number) {
             (Some(email), None) => crate::roster::normalize_email(&email)
@@ -1023,16 +1003,34 @@ pub(crate) struct ResetResponse {
     temporary_password: String,
 }
 
+fn ensure_can_reset_email(
+    primary_admin: Option<&str>,
+    actor_email: Option<&str>,
+    target_email: &str,
+) -> Result<(), ApiError> {
+    if primary_admin.is_some_and(|primary| primary.eq_ignore_ascii_case(target_email))
+        && !actor_email.is_some_and(|actor| actor.eq_ignore_ascii_case(target_email))
+    {
+        return Err(ApiError::forbidden(
+            "protected_admin",
+            "無法重設主要管理者的密碼，只能由本人重設",
+        ));
+    }
+    Ok(())
+}
+
 /// 管理者重設密碼（產生臨時密碼）。以 `email` 指定時信箱沒有帳號就建立；以 `student_number` 指定時只能是已有帳號的學生，找不到回 404。
+/// 環境變數 `ADMIN_EMAILS` 的第一個管理者帳號受保護，只有本人可重設自己的密碼，其他管理者呼叫回 403 `protected_admin`。
 #[utoipa::path(
     post,
     path = "/api/admin/users/reset-password",
     tag = "admin",
-    summary = "重設密碼（僅管理者；以信箱沒有帳號就建立，以學號只重設既有學生）",
+    summary = "重設密碼（僅管理者；以信箱沒有帳號就建立，以學號只重設既有學生；第一個管理者只能由本人重設）",
     request_body = ResetBody,
     responses(
         (status = 200, description = "臨時密碼只出現這一次", body = ResetResponse),
         (status = 400, description = "invalid_target（email 與 student_number 必須恰好一個）、invalid_email、invalid_student_number", body = crate::error::ErrorBody),
+        (status = 403, description = "角色不符、帳號停用、須先改密碼、CSRF 或試圖重設主要管理者密碼（`protected_admin`）", body = crate::error::ErrorBody),
         (status = 404, description = "學號不屬於任何已有帳號的學生", body = crate::error::ErrorBody)
     )
 )]
@@ -1042,6 +1040,10 @@ pub(crate) async fn reset_password(
     Json(body): Json<ResetBody>,
 ) -> Result<Json<ResetResponse>, ApiError> {
     let target = body.into_target()?;
+    let primary_admin = state.config.primary_admin_email();
+    if let ResetTarget::Email(ref email) = target {
+        ensure_can_reset_email(primary_admin, cu.user.email.as_deref(), email)?;
+    }
     let temporary_password = password::generate_temporary();
     let hash = hash_blocking(temporary_password.clone()).await?;
     let mut tx = state.pool.begin().await?;
@@ -1056,6 +1058,9 @@ pub(crate) async fn reset_password(
                 auth_store::reset_password_by_student_number(&mut tx, &student_number, &hash)
                     .await?
                     .ok_or(ApiError::not_found())?;
+            if let Some(ref resolved_email) = email {
+                ensure_can_reset_email(primary_admin, cu.user.email.as_deref(), resolved_email)?;
+            }
             let audit_target = email.clone().unwrap_or_else(|| user_id.to_string());
             (email, audit_target)
         }
@@ -1081,7 +1086,6 @@ mod tests {
 
     #[test]
     fn accept_language_picks_the_highest_q_supported_language() {
-        // 沒有 q 視為 1，同分取先出現的
         assert_eq!(pick("en, es"), "en");
         assert_eq!(pick("fr-FR, es-MX;q=0.9, en;q=0.8"), "es");
         assert_eq!(pick("en;q=0.1, es;q=0.9"), "es");
@@ -1091,10 +1095,8 @@ mod tests {
 
     #[test]
     fn accept_language_ignores_languages_the_browser_refuses() {
-        // q=0 代表「不接受」，即使排在前面也不能選
         assert_eq!(pick("es;q=0, en"), "en");
         assert_eq!(pick("en;q=0.000, es;q=0.1"), "es");
-        // 沒有可接受的支援語言時回到繁體中文
         assert_eq!(pick("es;q=0"), "zh-TW");
         assert_eq!(pick("fr, *;q=0.5"), "zh-TW");
     }
@@ -1130,5 +1132,32 @@ mod tests {
         let second = cached_maintenance_user(&parts).unwrap();
         assert!(first.0.roles.admin);
         assert!(second.0.roles.admin);
+    }
+
+    #[test]
+    fn ensure_can_reset_email_protects_only_first_env_admin_from_others() {
+        let primary = Some("first@example.com");
+
+        assert!(
+            ensure_can_reset_email(primary, Some("first@example.com"), "first@example.com").is_ok()
+        );
+        assert!(
+            ensure_can_reset_email(primary, Some("FIRST@example.com"), "first@example.com").is_ok()
+        );
+        let err = ensure_can_reset_email(primary, Some("second@example.com"), "first@example.com")
+            .unwrap_err();
+        assert_eq!(err.code, "protected_admin");
+        let err = ensure_can_reset_email(primary, Some("third@example.com"), "FIRST@example.com")
+            .unwrap_err();
+        assert_eq!(err.code, "protected_admin");
+        let err = ensure_can_reset_email(primary, None, "first@example.com").unwrap_err();
+        assert_eq!(err.code, "protected_admin");
+        assert!(
+            ensure_can_reset_email(primary, Some("third@example.com"), "second@example.com")
+                .is_ok()
+        );
+        assert!(
+            ensure_can_reset_email(None, Some("second@example.com"), "first@example.com").is_ok()
+        );
     }
 }

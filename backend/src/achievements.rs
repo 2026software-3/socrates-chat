@@ -1,4 +1,3 @@
-//! Achievement evaluation and idempotent unlocks (F-18.1, S-07.3).
 use std::num::NonZeroU32;
 
 use chrono::{DateTime, Utc};
@@ -89,7 +88,7 @@ pub async fn record_dimension_score_in_tx(
         tx,
         user_id,
         "dimension_score",
-        i64::from(*scores.iter().max().unwrap()),
+        i64::from(*scores.iter().max().expect("scores has six entries")),
         None,
     )
     .await
@@ -300,7 +299,6 @@ pub async fn backfill_in_tx(
     Ok(unlocked)
 }
 
-/// Pool variant of [`backfill_in_tx`].
 pub async fn backfill(pool: &PgPool, achievement_id: &str) -> Result<Vec<Unlock>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let unlocked = backfill_in_tx(&mut tx, achievement_id).await?;

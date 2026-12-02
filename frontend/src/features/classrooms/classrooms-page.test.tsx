@@ -14,7 +14,9 @@ const existing: Classroom = {
   created_at: '2026-10-01T00:00:00Z',
   is_archived: false,
   updated_at: '2026-10-01T00:00:00Z',
+  ai_model_missing: false,
 }
+const counts = { student_count: 0, joined_count: 0, never_logged_in_count: 0 }
 
 function renderTeacher() {
   mockMe(makeMe({ teacher: true }))
@@ -37,7 +39,7 @@ describe('classroom management', () => {
           year_label: body.year_label,
           description: body.description,
         })
-        return HttpResponse.json(rows[1], { status: 201 })
+        return HttpResponse.json({ ...rows[1], ...counts }, { status: 201 })
       }),
     )
     renderTeacher()
@@ -104,7 +106,7 @@ describe('classroom management', () => {
         const body = (await request.json()) as Partial<typeof existing>
         patchBodies.push(body)
         current = { ...current, ...body }
-        return HttpResponse.json(current)
+        return HttpResponse.json({ ...current, ...counts })
       }),
     )
     renderTeacher()
@@ -161,7 +163,7 @@ it('archives a classroom, moves it to the archived view and restores it', async 
     http.get('/api/classrooms', () => HttpResponse.json([row])),
     http.patch('/api/classrooms/:id', async ({ request }) => {
       row = { ...row, ...await request.json() as { is_archived: boolean } }
-      return HttpResponse.json(row)
+      return HttpResponse.json({ ...row, ...counts })
     }),
   )
   renderTeacher()
@@ -170,7 +172,6 @@ it('archives a classroom, moves it to the archived view and restores it', async 
   const confirm = await screen.findByRole('alertdialog')
   expect(confirm).toHaveTextContent(`確定要封存「${existing.name}」嗎？`)
   await userEvent.click(within(confirm).getByRole('button', { name: '封存' }))
-  // 封存後從預設清單隱藏，改在「已封存」檢視
   await waitFor(() => expect(screen.queryByText(existing.name)).not.toBeInTheDocument())
   await userEvent.click(screen.getByRole('button', { name: '已封存' }))
   expect(await screen.findByText('已封存（唯讀）')).toBeInTheDocument()

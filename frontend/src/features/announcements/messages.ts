@@ -2,7 +2,6 @@ import { defineMessages } from '@/i18n/define'
 
 export const announcementsMessages = defineMessages({
   'zh-TW': {
-    // 橫幅與維護頁
     'announcements.region': '公告',
     'announcements.dismiss': '關閉公告',
     'maintenance.title': '系統維護中',
@@ -12,7 +11,6 @@ export const announcementsMessages = defineMessages({
     'login.maintenanceNotice': '系統維護中，目前僅管理者可登入。',
     'login.error.maintenance': '系統維護中，目前僅管理者可登入。',
     'error.maintenance': '系統維護中，請稍後再試。',
-    // 管理者頁面
     'admin.nav.announcements': '公告與維護',
     'admin.announcements.title': '公告與維護',
     'admin.maintenance.title': '維護模式',
@@ -43,6 +41,9 @@ export const announcementsMessages = defineMessages({
     'admin.announcements.status.ended': '已結束',
     'admin.announcements.status.disabled': '已停用',
     'admin.announcements.pending': '{languages}翻譯尚未完成，系統會自動重試。',
+    'admin.announcements.retranslateAction': '重新翻譯',
+    'admin.announcements.retranslate': '重新翻譯「{text}」',
+    'admin.announcements.retranslating': '翻譯中…',
     'admin.announcements.lang.en': '英文',
     'admin.announcements.lang.es': '西班牙文',
     'admin.announcements.disableAction': '停用',
@@ -106,6 +107,9 @@ export const announcementsMessages = defineMessages({
     'admin.announcements.status.ended': 'Ended',
     'admin.announcements.status.disabled': 'Disabled',
     'admin.announcements.pending': 'The {languages} translation is not finished yet; the system will retry.',
+    'admin.announcements.retranslateAction': 'Translate again',
+    'admin.announcements.retranslate': 'Translate “{text}” again',
+    'admin.announcements.retranslating': 'Translating…',
     'admin.announcements.lang.en': 'English',
     'admin.announcements.lang.es': 'Spanish',
     'admin.announcements.disableAction': 'Disable',
@@ -169,6 +173,9 @@ export const announcementsMessages = defineMessages({
     'admin.announcements.status.ended': 'Terminado',
     'admin.announcements.status.disabled': 'Desactivado',
     'admin.announcements.pending': 'La traducción al {languages} aún no está lista; el sistema lo reintentará.',
+    'admin.announcements.retranslateAction': 'Traducir de nuevo',
+    'admin.announcements.retranslate': 'Traducir de nuevo «{text}»',
+    'admin.announcements.retranslating': 'Traduciendo…',
     'admin.announcements.lang.en': 'inglés',
     'admin.announcements.lang.es': 'español',
     'admin.announcements.disableAction': 'Desactivar',

@@ -17,13 +17,8 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { errorText, useT } from '@/i18n'
 import { ApiError } from '@/lib/api'
 
-/** 後端單則訊息長度上限（invalid_message）。 */
 const MAX_LENGTH = 4000
 
-/**
- * 對話串。只用 assistant-ui 的 primitives（狀態、串流與重試由 runtime 處理），外觀與文字自己渲染：
- * 不顯示附件、推理、工具、編輯、分支與其他與後端契約無關的功能，也只顯示 AI 回覆文字本身。
- */
 export function ChatThread({
   showComposer,
   composerDisabled,
@@ -33,11 +28,8 @@ export function ChatThread({
 }: {
   showComposer: boolean
   composerDisabled: boolean
-  /** 這場對話的語言；語音辨識與合成跟隨它（S-12.1） */
   language: string
-  /** 輸入框目前的文字是以哪種語音來源輸入的；送出時一起保存（S-05.4） */
   onVoiceSource: (source: RecognitionSource) => void
-  /** 伺服器端語音對話；這場對話不能用時不提供 */
   realtime?: RealtimeHost
 }) {
   const t = useT()
@@ -45,6 +37,7 @@ export function ChatThread({
     <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
       <ThreadPrimitive.Viewport
         role="log"
+        tabIndex={0}
         aria-live="polite"
         aria-relevant="additions text"
         aria-label={t('chat.thread.label')}
@@ -80,14 +73,13 @@ function StudentMessage() {
   return (
     <MessagePrimitive.Root data-role="student" className="flex flex-col items-end gap-1">
       <span className="sr-only">{t('chat.thread.you')}</span>
-      <div className="bg-surface max-w-[85%] rounded-2xl border px-5 py-3 text-sm md:max-w-[560px]">
+      <div className="bg-paper max-w-[85%] rounded-2xl border px-5 py-3 text-sm md:max-w-[560px]">
         <MessagePrimitive.Parts components={{ Text: PlainText }} />
       </div>
     </MessagePrimitive.Root>
   )
 }
 
-/** 失敗訊息的錯誤碼 → 翻譯文字（錯誤碼由 adapter 放在 status.error）。 */
 function useStatusErrorText(): string | undefined {
   const t = useT()
   const code = useAuiState((s) => {
@@ -103,7 +95,6 @@ function AiMessage() {
   const hasText = useAuiState((s) => s.message.content.some((p) => p.type === 'text' && p.text.length > 0))
   const failure = useStatusErrorText()
 
-  // 達回合上限而自動結束時沒有 AI 回覆：不顯示空泡泡
   if (!hasText && !running && failure === undefined) return null
 
   return (
@@ -136,7 +127,6 @@ function AiMessage() {
   )
 }
 
-/** 載入歷史時最後一則是學生訊息、AI 還沒回覆（例如上次串流失敗後重新整理）：只重開串流。 */
 function PendingReply() {
   const t = useT()
   const aui = useAui()
@@ -168,7 +158,6 @@ function ChatComposer({
   realtime?: RealtimeHost
 }) {
   const t = useT()
-  // 最後一則 AI 回覆失敗時鎖住輸入：先按重試，避免在未保存／未回覆的訊息後再疊新訊息
   const lastFailed = useAuiState((s) => {
     const last = s.thread.messages.at(-1)
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'

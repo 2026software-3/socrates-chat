@@ -13,10 +13,11 @@ const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
   description: '',
   guiding_questions: [],
   is_active: true,
+  title_pending: false,
+  pending_questions: [],
   ...over,
 })
 
-/** 有狀態的假後端：記錄 POST／PATCH 的 body。 */
 function mockTopics(initial: Topic[]) {
   const topics = [...initial]
   const calls: { method: string; url: string; body: unknown }[] = []
@@ -42,7 +43,6 @@ function mockTopics(initial: Topic[]) {
 
 const render = () => renderApp(<TopicsPage />)
 
-/** 開啟「新增題目」對話框並回傳它。 */
 async function openCreate() {
   await userEvent.click(screen.getByRole('button', { name: '+ 新增題目' }))
   return screen.findByRole('dialog', { name: '新增題目' })
@@ -61,6 +61,17 @@ describe('TopicsPage', () => {
     expect(within(rows[1]).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
     expect(screen.getByText('共 2 個題目')).toBeInTheDocument()
     expect(screen.getByText(/已經開始的對話不受影響/)).toBeInTheDocument()
+  })
+
+  it('saves a manual English title without changing the source or other translations', async () => {
+    const { calls } = mockTopics([topic('1', { translations: { en: { title: 'Before' }, es: { title: 'Antes' } } })])
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: '編輯「Topic 1」' }))
+    const field = screen.getByRole('textbox', { name: 'en — Topic 1' })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'After')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(calls[0]?.body).toEqual({ translations: { en: { title: 'After' } } }))
   })
 
   it('shows loading and empty states', async () => {
@@ -407,7 +418,6 @@ describe('TopicsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '停用「Topic 1」' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '停用題目' }))
     await screen.findByText('已停用')
-    // 別的管理者把它改回啟用、改了標題，然後這裡新增題目觸發重新載入
     server.use(http.get('/api/topics', () => HttpResponse.json([topic('1', { title: 'Server title' }), topic('2')])))
     const dialog = await openCreate()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'N')
@@ -438,6 +448,14 @@ describe('TopicsPage', () => {
     expect(within(dialog).queryByText('Close')).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('uses the same translated title in the list and actions and edits the original', async () => {
+    mockTopics([topic('1', { title: '中文原題', translations: { es: { title: 'Título traducido' } } })])
+    renderApp(<TopicsPage />, { lang: 'es' })
+    expect(await screen.findByRole('cell', { name: 'Título traducido' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Editar.*Título traducido/ }))
+    expect(within(await screen.findByRole('dialog')).getByDisplayValue('中文原題')).toBeInTheDocument()
   })
 
   it('renders in Spanish', async () => {

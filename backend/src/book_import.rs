@@ -1,4 +1,3 @@
-//! Developer-only CSV import; no upload endpoint and no implicit topic associations.
 #[derive(Debug, PartialEq)]
 pub struct CsvRow {
     pub line: usize,
@@ -232,7 +231,10 @@ pub async fn import_csv(
                         .language
                         .as_ref()
                         .zip(candidate.language.as_ref())
-                        .is_some_and(|(a, b)| normalized(a) != normalized(b))
+                        .is_some_and(|(a, b)| {
+                            !crate::books::canonical_book_language(a)
+                                .eq_ignore_ascii_case(&crate::books::canonical_book_language(b))
+                        })
                     || data
                         .publication_year
                         .as_ref()
@@ -243,7 +245,6 @@ pub async fn import_csv(
                 } else if data.isbn.is_some() && candidate.isbn.is_none() {
                     pending = Some("version_unconfirmed".into());
                 } else {
-                    // Preserve original values; each supplied field is independently validated.
                     let mut adopted = false;
                     macro_rules! fill {
                         ($field:ident) => {

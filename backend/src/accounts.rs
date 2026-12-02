@@ -1,10 +1,3 @@
-//! 學生帳號管理（F-01.4、F-22.1、F-22.5；規格見 S-01.3、S-01.4、S-02.5）。
-//!
-//! - 教師或管理者：查看修課學生的帳號狀態、刪除學生帳號（需再次確認）。
-//! - 管理者：停用與復原帳號；停用時立即清除該帳號所有 session，資料全部保留。
-//!
-//! 每次停用、復原與刪除都寫入稽核日誌（操作者、時間、選填原因）。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -32,12 +25,10 @@ pub(crate) struct StudentPage {
     total: i64,
 }
 
-/// 分頁參數加上搜尋。
 #[derive(Deserialize)]
 pub(crate) struct StudentQuery {
     #[serde(flatten)]
     page: Pagination,
-    /// 搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元）
     q: Option<String>,
 }
 
@@ -72,7 +63,6 @@ pub(crate) async fn list_students(
     let q = pagination::search_term(query.q.as_deref())?;
     let fingerprint = pagination::fingerprint(&q.map(str::to_lowercase));
     let cursor: Option<(Uuid, String)> = query.page.cursor("students")?;
-    // 游標只對產生它時的搜尋條件有效；換條件要從第一頁開始
     if cursor.as_ref().is_some_and(|c| c.1 != fingerprint) {
         return Err(ApiError::invalid_cursor());
     }
@@ -111,7 +101,6 @@ pub(crate) async fn audit(
     audit_counted(conn, actor, action, target, reason, None).await
 }
 
-/// 稽核紀錄另帶數量；刪除教室或活動時記錄一併刪除的對話數（S-14）。
 pub(crate) async fn audit_counted(
     conn: impl sqlx::PgExecutor<'_>,
     actor: Uuid,
@@ -130,10 +119,11 @@ pub(crate) async fn audit_counted(
     .bind(item_count.map(|n| n as i32))
     .execute(conn)
     .await?;
+    // 結構化稽核日誌：只記操作者 UUID、固定動作代碼與數量，絕不記 target（可能含電子郵件）或 reason（S-02.2）
+    tracing::info!(actor_id = %actor, action, item_count, "audit event recorded");
     Ok(())
 }
 
-/// 刪除請求的 JSON body 缺少、格式錯誤或不是 JSON 時，與名稱不符同樣回 400，維持專案的錯誤格式。
 pub(crate) fn confirmation<T>(
     body: Result<Json<T>, axum::extract::rejection::JsonRejection>,
 ) -> Result<T, ApiError> {
@@ -141,7 +131,6 @@ pub(crate) fn confirmation<T>(
         .map_err(|_| ApiError::bad_request("confirmation_mismatch", "請提供要刪除對象的名稱以確認"))
 }
 
-/// 輸入的名稱必須與對象名稱相同（比對時去除前後空白）。
 pub(crate) fn ensure_confirmed(given: &str, expected: &str) -> Result<(), ApiError> {
     if given.trim() == expected.trim() {
         Ok(())
@@ -153,7 +142,6 @@ pub(crate) fn ensure_confirmed(given: &str, expected: &str) -> Result<(), ApiErr
     }
 }
 
-/// 教室與活動刪除共用的 SQL 與稽核動作。
 pub(crate) struct DeleteSpec {
     /// 鎖住要刪的列；開始對話會對同一列取 `FOR SHARE`，所以鎖住後再計數不會漏掉新對話
     pub lock: &'static str,
@@ -162,7 +150,6 @@ pub(crate) struct DeleteSpec {
     pub action: &'static str,
 }
 
-/// 在同一個交易中鎖列、計算一併刪除的對話數、刪除並寫入稽核日誌（S-14）。
 pub(crate) async fn delete_with_audit(
     pool: &sqlx::PgPool,
     spec: &DeleteSpec,
@@ -197,7 +184,6 @@ pub(crate) async fn delete_with_audit(
     Ok(())
 }
 
-/// 原因為選填；去空白後為空視為沒有，並限制長度。
 pub(crate) fn clean_reason(reason: Option<String>) -> Option<String> {
     reason
         .map(|r| r.trim().chars().take(500).collect::<String>())
@@ -205,7 +191,7 @@ pub(crate) fn clean_reason(reason: Option<String>) -> Option<String> {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
-pub(crate) struct StatusBody {
+pub(crate) struct AccountStatusBody {
     disabled: bool,
     reason: Option<String>,
 }
@@ -216,14 +202,14 @@ pub(crate) struct StatusBody {
     tag = "admin",
     summary = "設定帳號停用狀態（冪等）",
     params(("id" = Uuid, Path, description = "使用者 ID")),
-    request_body = StatusBody,
+    request_body = AccountStatusBody,
     responses((status = 204, description = "狀態已設定；相同狀態不重複稽核"), (status = 409, description = "cannot_disable_self / last_admin", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn set_status(
     RequireAdmin(cu): RequireAdmin,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-    Json(body): Json<StatusBody>,
+    Json(body): Json<AccountStatusBody>,
 ) -> Result<StatusCode, ApiError> {
     if body.disabled && id == cu.user.id {
         return Err(ApiError::conflict(
@@ -335,8 +321,7 @@ pub(crate) async fn delete_student(
     {
         return Err(ApiError::conflict("not_a_student", "只能刪除學生帳號"));
     }
-    // 刪除會連同所有教室的資料一併刪除：教師只能刪除完全屬於自己教室的學生（範圍待確認，S-02.5）；
-    // 其他情況與不存在的帳號同樣回 404，不外露資源是否存在。
+    // 教師刪不到的學生與不存在的帳號同樣回 404，不外露資源是否存在。
     if !cu.roles.admin
         && !roster_store::user_belongs_only_to_owner(&mut tx, user_id, cu.user.id).await?
     {
@@ -354,7 +339,6 @@ pub(crate) async fn delete_student(
     }
     // 限流紀錄用學號與電子郵件的雜湊為鍵，要在帳號還在時清掉
     crate::auth_store::clear_login_failures_of_user(&mut tx, user_id).await?;
-    // 對話、訊息、總結與 session 由外鍵連動刪除
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(&mut *tx)

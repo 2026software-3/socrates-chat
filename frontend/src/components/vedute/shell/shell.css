@@ -1,0 +1,285 @@
+:root {
+  --vedute-ease: cubic-bezier(.2, .7, .2, 1);
+  --vedute-topbar-h: 52px;
+  --vedute-side-w: 216px;
+}
+
+.vedute-double-rule-t {
+  border-top: 1px solid var(--color-ink);
+}
+.vedute-double-rule-t::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 1px;
+  height: 1px;
+  background-color: var(--color-ink);
+  pointer-events: none;
+}
+
+.vedute-brand-latin {
+  font-family: var(--font-latin);
+  font-size: 14px;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.vedute-colophon-latin {
+  font-family: var(--font-latin);
+  font-size: 13px;
+  line-height: 22px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+/*
+ * 羅馬數字以墨跡置中，不以行框置中：IM FELL 的大寫字在行框裡偏上約 0.75px，
+ * 上方多 2px 內距讓內容區往下 1px（文字會對齊整數像素，0.75px 會被吃掉）。
+ */
+.vedute-pin {
+  font-family: var(--font-latin);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0;
+  width: 26px;
+  height: 26px;
+  padding-top: 2px;
+  border: 1.2px solid var(--color-chalk);
+  border-radius: 9999px;
+  background-color: var(--color-paper);
+  color: var(--color-chalk);
+}
+
+.vedute-pin-lg {
+  font-family: var(--font-latin);
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: 0;
+  width: 28px;
+  height: 28px;
+  padding-top: 2px;
+  border: 1.2px solid var(--color-chalk);
+  border-radius: 9999px;
+  background-color: var(--color-paper);
+  color: var(--color-chalk);
+}
+
+@keyframes vedute-chisel {
+  from {
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(-2px);
+    opacity: 0.2;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/*
+ * letter-spacing 會加在每個字後面，連最後一個字也有，銘文的框會比墨跡多出一段字距，
+ * 跟後面的中文區名（或 ⌄）間距變大、整組也不再置中。用等量的負右邊界抵掉（Figma Page/Topbar 2269:1573 兩側都是 12）。
+ */
+.vedute-inscription {
+  font-family: var(--font-latin);
+  white-space: nowrap;
+  letter-spacing: var(--vedute-insc-tracking);
+  margin-inline-end: calc(var(--vedute-insc-tracking) * -1);
+}
+
+/*
+ * 頂欄銘文：大寫字的墨跡中心對齊紅圈中心（手機沒有紅圈，對齊頂欄中心）。行框置中時大寫字偏上，
+ * 偏多少取決於 Chrome 把基線對到整數像素的結果，不是固定的 em 比例，所以三種字級各給一個位移，
+ * 由 tests/e2e/shell.spec.ts「topbar location optical alignment」量墨跡驗證。
+ */
+.vedute-inscription-topbar {
+  --vedute-insc-tracking: 0.26em;
+  font-size: 19px;
+  line-height: 1.2;
+  color: var(--color-ink);
+  translate: 0 2px;
+}
+
+.vedute-topbar-area-label {
+  translate: 0 0.5px;
+}
+
+.vedute-inscription-header {
+  --vedute-insc-tracking: 0.14em;
+  font-size: 14px;
+  line-height: 1.2;
+  color: var(--color-ink-soft);
+}
+
+.vedute-inscription-back {
+  --vedute-insc-tracking: 0.2em;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--color-chalk-deep);
+}
+
+@media (width < 64rem) {
+  .vedute-inscription-topbar {
+    --vedute-insc-tracking: 0.2em;
+    font-size: 17px;
+    translate: 0 2.5px;
+  }
+}
+
+@media (width < 48rem) {
+  .vedute-inscription-topbar {
+    --vedute-insc-tracking: 0.16em;
+    font-size: 15px;
+    translate: 0 0.5px;
+  }
+}
+
+.vedute-inscription [data-glyph] {
+  display: inline-block;
+  animation: vedute-chisel 0.5s var(--vedute-ease) both;
+  animation-delay: calc(var(--chisel-delay, 0ms) + var(--i, 0) * 40ms);
+}
+
+.vedute-inscription [data-dot] {
+  color: var(--color-chalk);
+  margin-inline: 0.08em;
+}
+
+.vedute-plan-bld {
+  cursor: pointer;
+}
+.vedute-plan-bld .vedute-plan-poche {
+  fill: var(--color-ink);
+  transition: fill 0.35s ease;
+}
+.vedute-plan-bld .vedute-plan-open {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+.vedute-plan-bld .vedute-plan-rim {
+  fill: none;
+  stroke: var(--color-chalk);
+  stroke-width: 1.4;
+  stroke-dasharray: 400;
+  stroke-dashoffset: 400;
+  transition: stroke-dashoffset 0.7s var(--vedute-ease);
+}
+.vedute-plan-bld.is-here .vedute-plan-poche {
+  fill: var(--color-surface);
+}
+.vedute-plan-bld.is-here .vedute-plan-open {
+  opacity: 1;
+}
+.vedute-plan-bld.is-here .vedute-plan-rim {
+  stroke-dashoffset: 0;
+}
+.vedute-plan-bld.is-hover:not(.is-here) .vedute-plan-poche {
+  fill: var(--color-chalk-deep);
+}
+.vedute-plan-bld.is-inert {
+  cursor: default;
+}
+
+.vedute-page-header-fade {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-surface) 96%, transparent) 0%,
+    color-mix(in srgb, var(--color-surface) 72%, transparent) 34%,
+    transparent 64%
+  );
+}
+
+@media (width < 48rem) {
+  .vedute-page-header-fade {
+    background-image: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--color-surface) 95%, transparent) 0%,
+      color-mix(in srgb, var(--color-surface) 80%, transparent) 60%,
+      color-mix(in srgb, var(--color-surface) 30%, transparent) 100%
+    );
+  }
+}
+
+.vedute-scrim {
+  background-color: color-mix(in srgb, var(--color-ink) 36%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.vedute-scrim.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vedute-drawer {
+  width: var(--vedute-side-w);
+  transform: translateX(-102%);
+  transition: transform 0.24s var(--vedute-ease);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.vedute-drawer.is-open {
+  transform: translateX(0);
+}
+
+.vedute-sheet {
+  transform: translateY(102%);
+  transition: transform 0.32s var(--vedute-ease);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.vedute-sheet.is-open {
+  transform: translateY(0);
+}
+
+.vedute-sheet.is-dragging {
+  transition: none;
+}
+
+.vedute-tabbar {
+  padding-top: 3px;
+  padding-left: max(4px, env(safe-area-inset-left, 0px));
+  padding-right: max(4px, env(safe-area-inset-right, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (width < 48rem) {
+  .vedute-colophon {
+    padding-bottom: calc(28px + var(--size-bottom-nav) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.vedute-sidebar-fixed {
+  width: var(--vedute-side-w);
+}
+
+.vedute-area-tab {
+  position: relative;
+}
+.vedute-area-tab[aria-current="page"]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background-color: var(--color-chalk);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vedute-inscription [data-glyph] {
+    animation: none;
+  }
+  .vedute-plan-bld .vedute-plan-poche,
+  .vedute-plan-bld .vedute-plan-open,
+  .vedute-plan-bld .vedute-plan-rim,
+  .vedute-scrim,
+  .vedute-drawer,
+  .vedute-sheet {
+    transition: none;
+  }
+}

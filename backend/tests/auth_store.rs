@@ -1,6 +1,3 @@
-//! F-01.1-DB 資料存取層整合測試。使用 `sqlx::test`（每個測試一個獨立資料庫）與合成資料。
-//! 需要 `DATABASE_URL` 指向可建立資料庫的 PostgreSQL（見 docker-compose.yml）。
-
 use chrono::{Duration, Utc};
 use socrates_chat_backend::auth_store::{
     SESSION_TOUCH_INTERVAL, create_session, delete_session, find_active_session, save_login_state,
@@ -12,7 +9,6 @@ use uuid::Uuid;
 const HASH_A: [u8; 32] = [1; 32];
 const HASH_B: [u8; 32] = [2; 32];
 
-/// 測試用的一次性值（避免把固定值當作 nonce 寫死）。
 fn random_value() -> String {
     format!("test-{}", Uuid::new_v4())
 }
@@ -51,12 +47,10 @@ async fn admin_is_granted_only_on_first_login(pool: PgPool) {
         .await
         .unwrap();
     assert!(admin.is_admin);
-    // 之後不再依環境變數判斷：已是管理者的不會被降級
     let again = upsert_user(&pool, "sub-a", "a@example.com", None, false)
         .await
         .unwrap();
     assert!(again.is_admin);
-    // 既有的非管理者不會因為之後出現在 ADMIN_EMAILS 而升級
     upsert_user(&pool, "sub-b", "b@example.com", None, false)
         .await
         .unwrap();
@@ -86,7 +80,6 @@ async fn session_lookup_returns_user_and_touches_last_seen(pool: PgPool) {
     assert!(again.session.last_seen_at >= now - Duration::seconds(1));
 }
 
-/// 每個已登入的請求都會查 session：距上次寫入未滿一分鐘時不再寫 `last_seen_at`（S-08.2）。
 #[sqlx::test]
 async fn last_seen_is_written_at_most_once_per_interval(pool: PgPool) {
     let u = upsert_user(&pool, "sub-1", "a@example.com", None, false)
@@ -104,7 +97,6 @@ async fn last_seen_is_written_at_most_once_per_interval(pool: PgPool) {
     };
     let created = stored().await;
 
-    // 未滿間隔：查得到 session，但不寫入，回傳的也是資料庫裡的值
     let soon = created + SESSION_TOUCH_INTERVAL - Duration::seconds(1);
     let found = find_active_session(&pool, &HASH_A, soon)
         .await
@@ -114,7 +106,6 @@ async fn last_seen_is_written_at_most_once_per_interval(pool: PgPool) {
     assert_eq!(found.session.last_seen_at, created);
     assert_eq!(stored().await, created);
 
-    // 已滿間隔：寫入
     let later = created + SESSION_TOUCH_INTERVAL;
     let found = find_active_session(&pool, &HASH_A, later)
         .await
@@ -123,7 +114,6 @@ async fn last_seen_is_written_at_most_once_per_interval(pool: PgPool) {
     assert_eq!(stored().await, found.session.last_seen_at);
     assert!(found.session.last_seen_at > created);
 
-    // 寫入後重新起算
     let found = find_active_session(&pool, &HASH_A, later + Duration::seconds(30))
         .await
         .unwrap()
@@ -163,7 +153,6 @@ async fn session_expires_at_absolute_30_days_even_if_active(pool: PgPool) {
         .await
         .unwrap();
     create_session(&pool, u.id, &HASH_A).await.unwrap();
-    // 每 5 天使用一次，維持未閒置
     let start = Utc::now();
     for d in [5, 10, 15, 20, 25] {
         let now = start + Duration::days(d);

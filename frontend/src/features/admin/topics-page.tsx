@@ -11,18 +11,29 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
+import { translateInBrowser } from '@/lib/browser-translator'
 import { api } from '@/lib/api'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { GuidingQuestionsField } from './guiding-questions-field'
 import { TopicDimensionsDialog } from './topic-dimensions'
 
-type TopicInput = { title: string; questions: string[] }
+type TopicInput = { title: string; questions: string[]; translations?: Topic['translations'] }
 
-/** 去頭尾空白並略過空白項目。 */
+async function translateTopicFields(language: 'en' | 'es', sources: string[]) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      translateInBrowser('zh-TW', language, sources),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 5000) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const cleanQuestions = (qs: string[]) => qs.map((q) => q.trim()).filter(Boolean)
 
-/** 新增與編輯共用的欄位表單；送出中停用按鈕，錯誤以翻譯後的訊息顯示在表單內。 */
 function TopicForm({
   idPrefix,
   initial,
@@ -43,13 +54,32 @@ function TopicForm({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
 
+  const fields = [
+    { key: 'title', source: v.title.trim(), changed: v.title.trim() !== initial.title },
+    ...cleanQuestions(v.questions).map((source) => ({ key: `q:${source}`, source, changed: !initial.questions.includes(source) })),
+  ].filter((field) => field.source)
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (pending || !v.title.trim()) return
     setPending(true)
     setError(undefined)
     try {
-      await onSubmit(v)
+      const translations: NonNullable<Topic['translations']> = {}
+      const changed = fields.filter((field) => field.changed)
+      await Promise.all((['en', 'es'] as const).map(async (language) => {
+        const values: Record<string, string> = {}
+        const generated = changed.length ? await translateTopicFields(language, changed.map((f) => f.source)) : null
+        changed.forEach((field, index) => {
+          if (generated?.[index]) values[field.key] = generated[index]
+        })
+        for (const field of fields.filter((f) => !f.changed)) {
+          const edited = v.translations?.[language]?.[field.key]?.trim()
+          if (edited && edited !== initial.translations?.[language]?.[field.key]) values[field.key] = edited
+        }
+        if (Object.keys(values).length) translations[language] = values
+      }))
+      await onSubmit({ ...v, translations: Object.keys(translations).length ? translations : undefined })
       setV(initial)
     } catch (err) {
       setError(err)
@@ -71,6 +101,23 @@ function TopicForm({
         />
       </div>
       <GuidingQuestionsField idPrefix={idPrefix} value={v.questions} onChange={(questions) => setV({ ...v, questions })} />
+      {initial.title && fields.some((field) => field.changed) && <p role="status">{t('admin.topics.overwriteTranslations')}</p>}
+      {initial.title && (['en', 'es'] as const).map((language) => (
+        <fieldset key={language} className="space-y-2">
+          <legend>{language === 'en' ? 'English' : 'Español'}</legend>
+          {fields.filter((field) => !field.changed).map((field, index) => (
+            <label key={index} className="block">
+              {field.source}
+              <Input aria-label={`${language} — ${field.source}`}
+                placeholder={t('admin.topics.pendingTranslation')}
+                value={v.translations?.[language]?.[field.key] ?? ''}
+                onChange={(e) => setV({ ...v, translations: { ...v.translations,
+                  [language]: { ...v.translations?.[language], [field.key]: e.target.value },
+                } })} />
+            </label>
+          ))}
+        </fieldset>
+      ))}
       <div aria-live="polite">
         {error ? (
           <Alert variant="destructive" role="alert">
@@ -92,16 +139,11 @@ function TopicForm({
   )
 }
 
-/**
- * 題目庫：新增、編輯、啟用／停用題目。GET、POST、PATCH 統一走 `/api/topics`
- * （教師也能放入題目，S-01.3），畫面相同。
- */
 export function TopicsPage() {
   const t = useT()
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<Topic[]>('/api/topics')
 
-  // 成功的修改先套在本機，不必等重新載入；資料重新載入（data 換了）就作廢，以伺服器為準
   const [patchState, setPatchState] = useState<{ base: Topic[] | undefined; map: Record<string, Partial<Topic>> }>({
     base: undefined,
     map: {},
@@ -118,9 +160,10 @@ export function TopicsPage() {
   const [query, setQuery] = useState('')
 
   const topics = useMemo(() => (data ?? []).map((x) => ({ ...x, ...patched[x.id] })), [data, patched])
+  const displayTitle = (topic: Topic) => topic.translations?.[lang]?.title ?? topic.title
   const q = query.trim().toLowerCase()
   const shown = topics.filter(
-    (x) => !q || [x.title, ...(x.guiding_questions ?? [])].some((s) => s.toLowerCase().includes(q)),
+    (x) => !q || [displayTitle(x), x.title, ...(x.guiding_questions ?? [])].some((s) => s.toLowerCase().includes(q)),
   )
   const num = useMemo(() => new Intl.NumberFormat(lang), [lang])
   const filtered = q !== ''
@@ -133,7 +176,7 @@ export function TopicsPage() {
   }
 
   async function create(v: TopicInput) {
-    const body: { title: string; guiding_questions?: string[] } = { title: v.title.trim() }
+    const body: Pick<Topic, 'title' | 'guiding_questions' | 'translations'> = { title: v.title.trim(), translations: v.translations }
     const questions = cleanQuestions(v.questions)
     if (questions.length > 0) body.guiding_questions = questions
     setNotice(undefined)
@@ -144,14 +187,15 @@ export function TopicsPage() {
   }
 
   async function edit(topic: Topic, v: TopicInput) {
-    const body: Partial<Pick<Topic, 'title' | 'guiding_questions'>> = {}
+    const body: Partial<Pick<Topic, 'title' | 'guiding_questions' | 'translations'>> = {}
     if (v.title.trim() !== topic.title) body.title = v.title.trim()
     const questions = cleanQuestions(v.questions)
     const before = topic.guiding_questions ?? []
     if (questions.length !== before.length || questions.some((q, i) => q !== before[i])) body.guiding_questions = questions
+    if (v.translations) body.translations = v.translations
     if (Object.keys(body).length > 0) {
-      await api.patch(`/api/topics/${encodeURIComponent(topic.id)}`, body)
-      patch(topic.id, body)
+      const updated = await api.patch<Topic>(`/api/topics/${encodeURIComponent(topic.id)}`, body)
+      patch(topic.id, updated ?? body)
     }
     setEditing(undefined)
   }
@@ -160,11 +204,11 @@ export function TopicsPage() {
     if (toggling.has(topic.id)) return
     setActionError(undefined)
     setToggling((s) => new Set(s).add(topic.id))
-    patch(topic.id, { is_active: next }) // 樂觀更新
+    patch(topic.id, { is_active: next })
     try {
       await api.patch(`/api/topics/${encodeURIComponent(topic.id)}`, { is_active: next })
     } catch (err) {
-      patch(topic.id, { is_active: !next }) // 失敗就還原
+      patch(topic.id, { is_active: !next })
       setActionError(err)
     } finally {
       setToggling((s) => {
@@ -231,7 +275,7 @@ export function TopicsPage() {
                 <TableBody>
                   {shown.map((x) => (
                     <TableRow key={x.id} className={x.is_active ? '' : 'text-muted-foreground'}>
-                      <TableCell className="max-w-96 font-medium whitespace-normal break-words">{x.title}</TableCell>
+                      <TableCell className="max-w-96 font-medium whitespace-normal break-words">{displayTitle(x)}</TableCell>
                       <TableCell>
                         <Badge variant={x.is_active ? 'default' : 'secondary'}>
                           {x.is_active ? t('admin.topics.active') : t('admin.topics.inactive')}
@@ -239,17 +283,17 @@ export function TopicsPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Button variant="ghost" size="icon" aria-label={t('admin.topics.edit', { title: x.title })} onClick={() => setEditing(x)}>
+                          <Button variant="ghost" size="icon" aria-label={t('admin.topics.edit', { title: displayTitle(x) })} onClick={() => setEditing(x)}>
                             <Pencil aria-hidden />
                           </Button>
-                          <Button variant="outline" aria-label={t('books.openList', { title: x.title })} onClick={() => setBookTopic(x)}>{t('books.topicList')}</Button>
-                          <Button variant="outline" onClick={() => setReviewing(x)}>
+                          <Button variant="outline" aria-label={t('books.openList', { title: displayTitle(x) })} onClick={() => setBookTopic(x)}>{t('books.topicList')}</Button>
+                          <Button variant="outline" onClick={() => setReviewing({ ...x, title: displayTitle(x) })}>
                             {t('admin.dimensions.open')}
                           </Button>
                           <Button
                             variant="outline"
                             disabled={toggling.has(x.id)}
-                            aria-label={t(x.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title: x.title })}
+                            aria-label={t(x.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title: displayTitle(x) })}
                             onClick={() => setConfirming({ topic: x, next: !x.is_active })}
                           >
                             {x.is_active ? t('admin.topics.deactivate') : t('admin.topics.activate')}
@@ -293,7 +337,7 @@ export function TopicsPage() {
           pending={toggling.has(confirming.topic.id)}
           onConfirm={() => void toggle(confirming.topic, confirming.next)}
         >
-          <ConfirmFact label={t('admin.topics.fact.topic')}>{confirming.topic.title}</ConfirmFact>
+          <ConfirmFact label={t('admin.topics.fact.topic')}>{displayTitle(confirming.topic)}</ConfirmFact>
         </ConfirmDialog>
       ) : null}
 
@@ -311,7 +355,7 @@ export function TopicsPage() {
             <TopicForm
               key={editing.id}
               idPrefix="edit"
-              initial={{ title: editing.title, questions: editing.guiding_questions ?? [] }}
+              initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
               submitLabel={t('common.save')}
               pendingLabel={t('admin.topics.saving')}
               onSubmit={(v) => edit(editing, v)}

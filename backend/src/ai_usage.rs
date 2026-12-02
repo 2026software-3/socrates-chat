@@ -1,11 +1,3 @@
-//! 每位使用者的 AI 用量上限，以及 `GET /api/me/usage`（前端顯示用量）。
-//!
-//! 沒有上限的話，任何登入者（包含公開的示範帳號）都能讓 AI 費用無上限。只計入使用者按下去才發生的呼叫：
-//! 對話回覆（含重試）、語音辨識與合成、教師翻譯總結與重新分組、按需摘要論證樹；對話結束後自動產生的總結與分組不計，
-//! 因為它們受回合上限約束。呼叫失敗（沒有得到結果）會退回額度。
-//! 計數放在記憶體：重啟後歸零，多個實例各自計算（部署方式尚未決定，S-09）。
-//! 預設值與時間窗是暫定值，待需求方確認。
-
 use std::time::{Duration, Instant};
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -14,13 +6,9 @@ use uuid::Uuid;
 
 use crate::{AppState, auth::AnyCurrentUser, error::ApiError};
 
-/// 每位使用者在一個時間窗內最多可觸發幾次 AI 呼叫。一場對話最多 `MAX_TURNS`（預設 20）回合，
-/// 這個額度夠一個人一天進行多場對話與語音互動。暫定值，待需求方確認。
 pub const DEFAULT_MAX: usize = 200;
-/// 計算額度的滑動時間窗：24 小時。暫定值，待需求方確認。
 pub const DEFAULT_WINDOW: Duration = Duration::from_secs(86_400);
 
-/// 錯誤碼：HTTP 回應與 SSE 的 `error` 事件共用。
 pub const EXCEEDED_CODE: &str = "ai_usage_exceeded";
 
 pub(crate) const EXCEEDED: ApiError = ApiError::new(
@@ -36,7 +24,6 @@ impl AppState {
         self.ai_usage.try_acquire(user).ok_or(EXCEEDED)
     }
 
-    /// 退回 `charge_ai` 的那一筆額度。
     pub(crate) fn refund_ai(&self, user: Uuid, slot: Instant) {
         self.ai_usage.refund(user, slot);
     }
@@ -76,7 +63,6 @@ pub(crate) async fn usage(
         used: s.used,
         limit: s.max,
         window_secs: s.window.as_secs(),
-        // 無條件進位到整秒，避免剩不到 1 秒時顯示 0 而讓人以為已經重置
         resets_in_secs: s
             .resets_in
             .map(|d| d.as_secs() + u64::from(d.subsec_nanos() > 0)),

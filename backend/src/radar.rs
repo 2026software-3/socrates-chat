@@ -1,9 +1,3 @@
-//! 單場雷達圖的計算流程與學生 API（F-24.1-BE，#567；規格見 S-04.2、S-04.3、S-04.6）。
-//!
-//! 總結成功時在同一個交易內登記計算、隨後在背景執行；學生輪詢 `GET .../radar` 看狀態，失敗、尚未計算（例如題目維度
-//! 後來才完成）或計算卡住時可用 `POST .../radar/retry` 重新計算。計算失敗不影響總結。
-//! 資料存取在 `radar_store`，評分提示與結果驗證在 `radar_scoring`。
-
 use std::collections::BTreeMap;
 
 use axum::{
@@ -15,7 +9,6 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{Acquire, FromRow, PgExecutor, Postgres, Transaction, types::Json as SqlJson};
-use tracing::Instrument;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -63,11 +56,12 @@ pub(crate) struct RadarDimension {
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct RadarView {
+    scale: String,
     status: RadarStatus,
     /// 現在是否可以呼叫 `radar/retry`（失敗、尚未開始，或計算已超過逾時上限）
     retryable: bool,
-    /// 以維度識別碼為 key 的 0 到 5 整數分；只有 `ready` 時有值，且六個維度齊全
-    scores: Option<BTreeMap<String, u8>>,
+    /// Only ready: legacy has all six scores 0..5; stance has -2..2 and omits unknown keys.
+    scores: Option<BTreeMap<String, i16>>,
     /// 題目的六個維度；題目維度尚未完成或題目已不存在時為 null
     dimensions: Option<Vec<RadarDimension>>,
     /// 評分提示版本；只有 `ready` 時有值
@@ -78,6 +72,7 @@ pub(crate) struct RadarView {
 
 #[derive(FromRow)]
 struct Row {
+    radar_scale: String,
     owner: Uuid,
     classroom: Option<Uuid>,
     title: String,
@@ -91,11 +86,9 @@ struct Row {
     rules_version: Option<String>,
     completed_at: Option<DateTime<Utc>>,
     stale: bool,
-    /// 所屬教室已封存：唯讀，不能開始計算（S-14）
     archived: bool,
 }
 
-/// 給學生看的維度：名稱與白話說明，不含評分準則。
 fn public_dimensions(dimensions: [Dimension; 6]) -> Vec<RadarDimension> {
     dimensions
         .into_iter()
@@ -107,8 +100,8 @@ fn public_dimensions(dimensions: [Dimension; 6]) -> Vec<RadarDimension> {
         .collect()
 }
 
-/// 一次計算需要的輸入：只有這場對話自己的題目文字與題目維度。
 struct Job {
+    stance: bool,
     owner: Uuid,
     classroom: Option<Uuid>,
     title: String,
@@ -138,8 +131,8 @@ impl Row {
         let status = self.status();
         let ready = status == RadarStatus::Ready;
         RadarView {
+            scale: self.radar_scale,
             status,
-            // 封存教室的重試一定回 409 classroom_archived，所以不讓畫面顯示重試
             retryable: !self.archived
                 && (matches!(status, RadarStatus::NotStarted | RadarStatus::Failed)
                     || (status == RadarStatus::Pending && self.stale)),
@@ -152,10 +145,9 @@ impl Row {
         }
     }
 
-    /// 剛取得新一代計算時的回應：計算中、不能重試、沒有分數。
-    /// 直接從已讀到的資料組出來，不必在提交後再查一次資料庫。
     fn pending_view(&self) -> RadarView {
         RadarView {
+            scale: self.radar_scale.clone(),
             status: RadarStatus::Pending,
             retryable: false,
             scores: None,
@@ -168,7 +160,6 @@ impl Row {
         }
     }
 
-    /// 評分用的維度以評分準則的語言呈現（準則只有一種語言，F-03.4）。題目沒有維度時為 `None`。
     fn job(self) -> Option<Job> {
         let language = self.dimensions_language.unwrap_or_default();
         let dimensions = self
@@ -183,6 +174,7 @@ impl Row {
             })
             .collect();
         Some(Job {
+            stance: self.radar_scale == "stance",
             owner: self.owner,
             classroom: self.classroom,
             title: self.title,
@@ -201,7 +193,7 @@ async fn fetch<'e>(
         "SELECT c.user_id AS owner, c.classroom_id AS classroom, c.title, COALESCE(t.guiding_questions, '{}') AS guiding_questions,
                 t.id IS NOT NULL AS has_topic,
                 COALESCE(s.status = 'ready', false) AS summary_ready,
-                t.dimensions, t.dimensions_language,
+                t.dimensions, t.dimensions_language, COALESCE(t.radar_scale, 'legacy') AS radar_scale,
                 r.status AS radar_status, r.scores, r.rules_version, r.completed_at,
                 COALESCE(r.status = 'pending'
                          AND r.started_at < now() - make_interval(secs => $2), false) AS stale,
@@ -226,17 +218,13 @@ async fn view(state: &AppState, id: Uuid) -> Result<RadarView, ApiError> {
         .view())
 }
 
-/// 已登記、尚未執行的一次計算。
 pub(crate) struct Claimed {
     attempt: i32,
     job: Job,
 }
 
-/// 在總結變成 ready 的同一個交易內登記第一次計算：題目有維度才登記，沒有就不做
-/// （維度完成後學生可手動觸發）。
-///
 /// 用 savepoint 包起來且不回傳錯誤：雷達圖的任何問題都不能讓總結交易失敗。
-pub(crate) async fn claim_after_summary(
+pub(crate) async fn claim_after_summary_best_effort(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     stale_secs: f64,
@@ -262,31 +250,51 @@ pub(crate) async fn claim_after_summary(
     }
 }
 
-/// 在背景執行已登記的計算。
 pub(crate) fn spawn_claimed(state: AppState, id: Uuid, claimed: Claimed) {
-    tokio::spawn(diagnostics::inherit_request(
-        async move { run_claimed(&state, id, claimed.attempt, claimed.job).await }
-            .in_current_span(),
-    ));
+    tokio::spawn(diagnostics::inherit_request(async move {
+        run_claimed(&state, id, claimed.attempt, claimed.job).await;
+    }));
 }
 
-/// 執行已取得的那一代計算；記帳失敗時盡力標記為失敗，避免停在 pending。
 async fn run_claimed(state: &AppState, id: Uuid, attempt: i32, job: Job) {
-    if let Err(e) = run(state, id, attempt, &job).await {
-        // 不記錄資料庫錯誤訊息：約束錯誤可能帶出資料列內容
-        tracing::error!(class = %db_error_class(&e), "radar scoring bookkeeping failed");
-        let _ = radar_store::fail(&state.pool, id, attempt).await;
-    }
+    crate::telemetry::in_component_span("background_job", "radar_scoring", async {
+        let job_metric = state.metrics.track_background_job("radar_scoring");
+        match run(state, id, attempt, &job).await {
+            Ok(true) => job_metric.finish("ok"),
+            Ok(false) => job_metric.finish("failed"),
+            Err(e) => {
+                tracing::error!(class = %db_error_class(&e), "radar scoring bookkeeping failed");
+                let _ = radar_store::fail(&state.pool, id, attempt).await;
+                job_metric.finish("failed");
+            }
+        }
+    })
+    .await;
 }
 
-async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<(), sqlx::Error> {
+async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<bool, sqlx::Error> {
     let turns = crate::summary::load_messages_for(state, id).await?;
-    let rubric = radar_scoring::rubric_for(&job.dimensions);
-    let request =
-        radar_scoring::build_request(&job.title, &job.guiding_questions, &job.dimensions, &turns);
-    // 逾時、失敗或結果無效時自動重試 1 次（S-03.5）；仍失敗就標記 failed
+    let rubric = if job.stance {
+        crate::radar_store::Rubric::stance(job.dimensions.iter().map(|d| d.id.clone()).collect())
+    } else {
+        radar_scoring::rubric_for(&job.dimensions)
+    };
+    let request = if job.stance {
+        radar_scoring::build_stance_request(
+            &job.title,
+            &job.guiding_questions,
+            &job.dimensions,
+            &turns,
+        )
+    } else {
+        radar_scoring::build_request(&job.title, &job.guiding_questions, &job.dimensions, &turns)
+    };
+    let version = if job.stance {
+        radar_scoring::STANCE_VERSION
+    } else {
+        PROMPT_VERSION
+    };
     let mut scores = None;
-    // 教室內的對話只用教室建立者的 key（F-40.5）
     let route = state.ai_for_conversation(job.classroom, Some(id)).await;
     if let Err(error) = &route {
         AiActivity::new("radar_scoring", Some(job.owner), job.classroom)
@@ -316,25 +324,27 @@ async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<(), 
     }
     let Some(scores) = scores else {
         radar_store::fail(&state.pool, id, attempt).await?;
-        return Ok(());
+        return Ok(false);
     };
-    // 分數與成就判定在同一個交易內（S-07.3：雷達圖分數寫入後判定）
     let mut tx = state.pool.begin().await?;
-    match radar_store::complete(&mut *tx, id, attempt, &scores, &rubric, PROMPT_VERSION).await {
+    match radar_store::complete(&mut *tx, id, attempt, &scores, &rubric, version).await {
         Ok(true) => {
             let values: Vec<i32> = scores.values().map(|score| i32::from(*score)).collect();
-            crate::achievements::record_dimension_score_in_tx(&mut tx, job.owner, &values).await?;
+            if !job.stance {
+                crate::achievements::record_dimension_score_in_tx(&mut tx, job.owner, &values)
+                    .await?;
+            }
             tx.commit().await?;
+            Ok(true)
         }
-        // 這一代已被新的嘗試取代，或總結已不是 ready：不寫入
-        Ok(false) => {}
-        Err(CompleteError::Db(e)) => return Err(e),
+        Ok(false) => Ok(true),
+        Err(CompleteError::Db(e)) => Err(e),
         Err(CompleteError::Invalid(_)) => {
             drop(tx);
             radar_store::fail(&state.pool, id, attempt).await?;
+            Ok(false)
         }
     }
-    Ok(())
 }
 
 #[utoipa::path(
@@ -369,7 +379,6 @@ pub(crate) async fn retry(
 ) -> Result<(StatusCode, Json<RadarView>), ApiError> {
     let stale = state.config.generation_stale_secs();
     let not_retryable = || ApiError::conflict("radar_not_retryable", "目前無法計算雷達圖");
-    // 封存檢查與開始計算在同一個交易內
     let mut tx = state.pool.begin().await?;
     crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
     let row = fetch(&mut *tx, id, stale)
@@ -383,8 +392,6 @@ pub(crate) async fn retry(
     }
     let pending = row.pending_view();
     let job = row.job().ok_or_else(not_retryable)?;
-    // 只有失敗、尚未開始，或產生中卻已超過逾時上限才會取得新的一代；
-    // 舊的背景任務之後寫入會因代數不符而被忽略
     let attempt = radar_store::claim(&mut *tx, id, stale)
         .await?
         .ok_or_else(not_retryable)?;
@@ -392,20 +399,17 @@ pub(crate) async fn retry(
     // 這一代仍會提交並執行，不會停在 pending 卻沒有工作在跑。
     // 回應用提交前讀到的資料組出，所以很快的 AI 也不會讓 202 的內容變成 ready。
     let (committed, outcome) = tokio::sync::oneshot::channel();
-    tokio::spawn(diagnostics::inherit_request(
-        async move {
-            match tx.commit().await {
-                Ok(()) => {
-                    let _ = committed.send(Ok(()));
-                    run_claimed(&state, id, attempt, job).await;
-                }
-                Err(e) => {
-                    let _ = committed.send(Err(e));
-                }
+    tokio::spawn(diagnostics::inherit_request(async move {
+        match tx.commit().await {
+            Ok(()) => {
+                let _ = committed.send(Ok(()));
+                run_claimed(&state, id, attempt, job).await;
+            }
+            Err(e) => {
+                let _ = committed.send(Err(e));
             }
         }
-        .in_current_span(),
-    ));
+    }));
     outcome.await.map_err(|_| ApiError::internal())??;
     Ok((StatusCode::ACCEPTED, Json(pending)))
 }

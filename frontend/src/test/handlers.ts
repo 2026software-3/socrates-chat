@@ -1,0 +1,32 @@
+import { http, HttpResponse } from 'msw'
+
+export const defaultHandlers = [
+  http.get('/api/books/:id/editions', () => HttpResponse.json([])),
+  http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
+  http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
+  http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
+  http.get('/api/announcements', () => HttpResponse.json({ maintenance: false, announcements: [] })),
+  http.get('/api/notifications', () => HttpResponse.json([])),
+  http.get('/api/classrooms/:id/ai-provider', () => HttpResponse.json({ provider: null })),
+  http.get('/api/conversations/:id/radar', () =>
+    HttpResponse.json({ scale: 'legacy', status: 'summary_not_ready', retryable: false, scores: null, dimensions: null, rules_version: null, completed_at: null }),
+  ),
+  http.get('/api/teacher/keys/models', ({ request }) =>
+    HttpResponse.json({ provider: new URL(request.url).searchParams.get('provider'), status: 'no_key', models: [] }),
+  ),
+  http.get('/api/admin/health', () =>
+    HttpResponse.json({
+      status: 'healthy',
+      period_days: 1,
+      database: { status: 'healthy', response_time_ms: 2 },
+      services: { total: 0, healthy: 0, unhealthy: 0, unknown: 0 },
+      pool: { size: 1, idle: 1, max: 10 },
+      process: { started_at: '2026-11-22T00:00:00Z', uptime_seconds: 3600, version: 'test' },
+      maintenance: false,
+      cleanup: { last_success_at: null },
+      stats_available: true,
+      requests: { total: 10, error_5xx_ratio: 0, p95_ms: 100 },
+    }),
+  ),
+  http.get('/api/demo/accounts', () => HttpResponse.json({ error: { code: 'not_found', request_id: 'test' } }, { status: 404 })),
+]

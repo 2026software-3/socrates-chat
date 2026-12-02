@@ -1,5 +1,3 @@
-//! F-28.2 修課名單資料存取層整合測試（只使用合成資料）。
-
 use socrates_chat_backend::{classroom_store, roster_store};
 use sqlx::PgPool;
 use uuid::Uuid;

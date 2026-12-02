@@ -120,9 +120,9 @@ struct ScriptedAi {
 #[async_trait]
 impl AiProvider for ScriptedAi {
     async fn stream_chat(&self, _req: AiRequest) -> Result<AiStream, AiError> {
-        Ok(stream::iter([Ok(
-            r#"{"stance":"無明確立場","reasons":"追問什麼是公平"}"#.into()
-        )])
+        Ok(stream::iter([Ok(socrates_chat_backend::ai::AiChunk::Text(
+            r#"{"stance":"無明確立場","reasons":"追問什麼是公平"}"#.into(),
+        ))])
         .boxed())
     }
 
@@ -149,6 +149,7 @@ impl AiProvider for ScriptedAi {
 
 #[derive(Default)]
 struct Sources {
+    skip_google: bool,
     google: Option<Vec<BookCandidate>>,
     ol: Option<Vec<BookCandidate>>,
     calls: Mutex<Vec<(&'static str, String)>>,
@@ -156,6 +157,9 @@ struct Sources {
 
 #[async_trait]
 impl BookSource for Sources {
+    fn google_available(&self) -> bool {
+        !self.skip_google
+    }
     async fn search(&self, _query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
         panic!("recommendations must use independent provider lookups")
     }
@@ -170,7 +174,12 @@ impl BookSource for Sources {
             RecommendationSource::OpenLibrary => ("Open Library", &self.ol),
         };
         self.calls.lock().unwrap().push((label, concept.into()));
-        let books = books.as_ref().ok_or(BookSourceError)?;
+        let books = books.as_ref().ok_or_else(|| {
+            BookSourceError::new(
+                provider,
+                socrates_chat_backend::diagnostics::Failure::ServiceError,
+            )
+        })?;
         Ok(books
             .iter()
             .cloned()
@@ -702,7 +711,7 @@ async fn removing_the_activities_enrollment_interrupts_an_eligible_students_job(
     });
     let (app, actors, conv) = fixture(&pool, ai, Arc::new(Sources::default())).await;
     let elsewhere = create_classroom(&app, &actors.teacher, "另一個教室").await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         &app,
         &actors.admin,
         &elsewhere,
@@ -728,7 +737,7 @@ async fn removing_the_activities_enrollment_interrupts_an_eligible_students_job(
             .0,
         StatusCode::CONFLICT
     );
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         &app,
         &actors.admin,
         &actors.classroom,
@@ -1884,4 +1893,25 @@ async fn web_verification_batches_multiple_proposals_and_keeps_confirmed_subset(
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[1]["cases"].as_array().unwrap().len(), 2);
     assert_eq!(requests[2]["candidates"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn unconfigured_google_uses_openlibrary_directly_for_recommendations(pool: PgPool) {
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([NEEDS_SOURCE, COVERED].into()),
+        ..Default::default()
+    });
+    let sources = Arc::new(Sources {
+        skip_google: true,
+        ol: Some(vec![external("Open Library", "正義與社會", "zh")]),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(result["status"], "ready");
+    assert_eq!(result["recommendations"][0]["source"], "open_library");
+    let calls = sources.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "Open Library");
 }

@@ -1,5 +1,3 @@
-//! F-29.2：學生在同一活動中依題目開始對話。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -25,8 +23,6 @@ async fn existing_database_upgrades_without_losing_conversations(pool: PgPool) {
 
     let app = test_app(pool.clone());
     let actors = seed_actors(&app).await;
-    // 升級前資料庫（< 20261107000100）尚未包含後續新增的欄位（如 guiding_questions），
-    // 依 migration 測試慣例（如 conversation_title_migration），升級前的題目以 raw SQL 插入。
     let first: uuid::Uuid =
         sqlx::query_scalar("INSERT INTO topics (title) VALUES ('第一題') RETURNING id")
             .fetch_one(&pool)
@@ -55,19 +51,11 @@ async fn existing_database_upgrades_without_losing_conversations(pool: PgPool) {
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let activity = json_body(response).await["id"].as_str().unwrap().to_owned();
-    let response = send(
-        &app,
-        json_req(
-            "POST",
-            &format!("/api/activities/{activity}/publish"),
-            Some(&actors.teacher),
-            None,
-        ),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    // 升級前的資料庫（< 20261107000100）還沒有 topics.guiding_questions，建立對話的 API 會讀它，
-    // 依 migration 測試慣例，升級前的對話以 raw SQL 插入。
+    sqlx::query("UPDATE activities SET status = 'published' WHERE id = $1")
+        .bind(activity.parse::<uuid::Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
     let original: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO conversations (user_id, activity_id, topic_id, classroom_id, title, description, language)
          SELECT u.id, $1, $2, $3, '第一題', '', 'zh-TW' FROM users u WHERE u.email = 'student@example.com'
@@ -207,8 +195,6 @@ async fn student_can_start_the_selected_topic_in_a_multiple_topic_activity(pool:
     assert_eq!(conversation["title"], "第二題");
 }
 
-/// 只傳 `activity_id` 的舊客戶端：對話保存的標題是第一題的題目名稱，不是活動名稱；
-/// 教師的 `topic` 篩選與主張分組都以這個標題區分題目。
 #[sqlx::test]
 async fn starting_with_only_the_activity_titles_the_conversation_with_the_first_topic(
     pool: PgPool,
@@ -364,7 +350,6 @@ async fn topic_must_belong_to_activity_without_disclosing_why(pool: PgPool) {
         .unwrap()
         .remove("request_id");
     assert_eq!(nonexistent_body, body);
-    // 個人練習不需要活動題目關聯。
     let response = send(
         &app,
         json_req(
@@ -415,7 +400,8 @@ async fn selecting_an_activity_topic_still_enforces_authorization_and_availabili
     );
     let other_classroom = create_classroom(&app, &actors.teacher, "另一個教室").await;
     let response =
-        import_roster(&app, &actors.teacher, &other_classroom, "other@example.com").await;
+        import_roster_linking_emails(&app, &actors.teacher, &other_classroom, "other@example.com")
+            .await;
     assert!(response.status().is_success());
     let other = login_as(&app, "other-student", "other@example.com").await;
     let response = start_topic(&app, Some(&other), &activity, &second).await;

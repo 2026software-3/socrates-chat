@@ -576,6 +576,11 @@ pub(super) async fn generate(
             RecommendationCategory::OpenLibrary,
         ),
     ] {
+        if matches!(provider, RecommendationSource::GoogleBooks)
+            && !state.book_source.google_available()
+        {
+            continue;
+        }
         let mut owners = Vec::new();
         let mut candidates = Vec::new();
         for (index, proposal) in proposals.iter().enumerate() {

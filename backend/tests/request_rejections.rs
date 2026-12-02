@@ -1,5 +1,3 @@
-//! 請求被 extractor 或路由層拒絕時的回應格式，以及已移除的 request log 介面。
-
 mod common;
 
 use axum::{
@@ -10,7 +8,6 @@ use common::*;
 use socrates_chat_backend::openapi;
 use sqlx::PgPool;
 
-/// 程序記憶體的 request log 已由持久化診斷取代（#465、S-09.3）：路由不存在，也不在 API 契約裡。
 #[sqlx::test]
 async fn the_in_memory_request_log_endpoint_is_gone(pool: PgPool) {
     let app = test_app(pool);
@@ -26,7 +23,6 @@ async fn the_in_memory_request_log_endpoint_is_gone(pool: PgPool) {
     assert!(document["paths"]["/api/admin/logs"].is_null());
 }
 
-/// 帶任意本文與 content-type 的 POST（繞過 `json_req`，才能送出壞掉的請求）。
 fn raw_post(path: &str, cookie: &str, content_type: Option<&str>, body: &str) -> Request<Body> {
     let mut b = Request::post(path)
         .header(header::ORIGIN, APP_URL)

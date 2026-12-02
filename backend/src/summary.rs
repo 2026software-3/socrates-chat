@@ -1,10 +1,3 @@
-//! 結束對話與 AI 總結（F-08、F-26；規格見 S-03.3、S-02.1、S-02.2）。
-//!
-//! 對話結束後在背景產生總結；學生輪詢 `GET .../summary` 看狀態。AI 失敗或結果不完整時
-//! 狀態為 `failed`，可用重試端點再試一次（F-08.4）。總結不可由學生修改。
-//! 教師看得到自己教室的總結，也能唯讀打開已結束的活動對話原文（S-02.1，2026-11 需求方決定）；
-//! 管理者介面一律遮蔽（以 `message` 取代）。
-
 use std::num::NonZeroU32;
 
 use axum::{
@@ -18,7 +11,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, Postgres, Transaction};
-use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::{
@@ -27,6 +19,7 @@ use crate::{
         AiError, AiRequest, ChatRole, ChatTurn, build_summary_prompt, collect_background,
         format_transcript, parse_summary, rules_version,
     },
+    ai_job_store,
     auth::{RequireStudent, RequireTeacher},
     auth_store::display_name_sql,
     chat::{Message, load_messages, owned_conversation},
@@ -38,7 +31,6 @@ use crate::{
     summary_translation::{via_ai, via_google},
 };
 
-/// 管理者介面看到的固定替代字串（S-02.2）。
 pub const MASKED: &str = "message";
 
 pub fn routes() -> Router<AppState> {
@@ -92,32 +84,30 @@ pub async fn recover_orphaned(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
 /// 在背景產生第 `attempt` 代的總結（呼叫端已把總結列設為 pending）。
 pub fn spawn_generation(state: AppState, id: Uuid, attempt: i32) {
     tokio::spawn(diagnostics::inherit_request(
-        async move {
-            if let Err(e) = generate(&state, id, attempt).await {
-                // 不記錄資料庫錯誤訊息：約束錯誤可能帶出整列總結內容
-                tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
-                // 盡力把這一代標記為失敗，避免永遠停在 pending
-                let _ = sqlx::query(
-                    "UPDATE summaries SET status = 'failed', completed_at = now()
-                     WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'",
-                )
-                .bind(id)
-                .bind(attempt)
-                .execute(&state.pool)
-                .await;
+        crate::telemetry::in_component_span("background_job", "summary", async move {
+            let job_metric = state.metrics.track_background_job("summary");
+            match generate(&state, id, attempt).await {
+                Ok(true) => job_metric.finish("ok"),
+                Ok(false) => job_metric.finish("failed"),
+                Err(e) => {
+                    tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
+                    let _ = sqlx::query(
+                        "UPDATE summaries SET status = 'failed', completed_at = now()
+                         WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'",
+                    )
+                    .bind(id)
+                    .bind(attempt)
+                    .execute(&state.pool)
+                    .await;
+                    job_metric.finish("failed");
+                }
             }
-        }
-        .in_current_span(),
+        }),
     ));
 }
 
-/// 完成對話入帳的點數（S-07.2 2.2，不設每日上限）。
-const COMPLETION_POINTS: NonZeroU32 = NonZeroU32::new(10).unwrap();
+const COMPLETION_POINTS: NonZeroU32 = NonZeroU32::new(10).expect("10 is non-zero");
 
-/// 對話完成（總結剛從 pending 變成 ready）的副作用，與總結狀態變更在同一個交易內執行（S-07.2 2.2）。
-///
-/// 發點給對話擁有者：同一場對話只入帳一次（帳本以對話 ID 防重複），刪除對話不收回（S-07.2）；
-/// 接著記錄完成事件並判定成就（S-07.3）。
 async fn on_conversation_completed(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -146,7 +136,7 @@ struct SummarySource {
     classroom: Option<Uuid>,
 }
 
-async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::Error> {
+async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx::Error> {
     let (SummarySource { owner, title, guiding_questions, activity_id, language, classroom }, turns) = tokio::try_join!(
         sqlx::query_as::<_, SummarySource>(
             "SELECT user_id AS owner, title, COALESCE((SELECT t.guiding_questions FROM topics t WHERE t.id = conversations.topic_id), '{}') AS guiding_questions, activity_id, language, classroom_id AS classroom
@@ -163,10 +153,8 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::
             content: format_transcript(&turns, &language),
         }],
     };
-    // 逾時或結果不完整時自動重試 1 次（S-03.5）；仍失敗就標記 failed
     let mut summary = None;
     let activity = AiActivity::new("summary", Some(owner), classroom).statuses(202, 202);
-    // 教室內的對話只用教室建立者的 key（F-40.5）；沒有可用 key 時這次不產生，總結標記失敗、可重試
     let route = state.ai_for_conversation(classroom, Some(id)).await;
     if let Err(error) = &route {
         activity.record_unreached(state, error);
@@ -191,7 +179,6 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::
     }
     match summary {
         Some(s) => {
-            // 總結、對話點數與成就判定在同一個交易內。
             let mut tx = state.pool.begin().await?;
             let updated = sqlx::query(
                 "UPDATE summaries SET status = 'ready', stance = $2, reasons = $3,
@@ -207,15 +194,13 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::
             .execute(&mut *tx)
             .await?
             .rows_affected();
-            // 總結成功時在同一個交易內登記單場雷達圖的第一次計算（S-04.3）：
-            // 學生看到總結 ready 時，雷達圖已經是計算中，不會短暫顯示成「尚未計算」
             let mut radar = None;
             let mut recommend = false;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
                 recommend =
                     crate::book_recommendations::claim_after_summary(&mut tx, id, &language).await;
-                radar = crate::radar::claim_after_summary(
+                radar = crate::radar::claim_after_summary_best_effort(
                     &mut tx,
                     id,
                     state.config.generation_stale_secs(),
@@ -233,10 +218,10 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::
             if let Some(claimed) = radar {
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
-            // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結
             if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
                 crate::claims::assign_group(state, id, activity, &title, claim).await;
             }
+            Ok(true)
         }
         None => {
             sqlx::query(
@@ -247,9 +232,9 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<(), sqlx::
             .bind(attempt)
             .execute(&state.pool)
             .await?;
+            Ok(false)
         }
     }
-    Ok(())
 }
 
 pub(crate) async fn load_messages_for(
@@ -320,11 +305,9 @@ pub(crate) async fn end(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<SummaryView>), ApiError> {
-    // 封存檢查與結束寫入在同一個交易內
     let mut tx = state.pool.begin().await?;
     let conv = crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
     if conv.status == "ended" {
-        // 重複結束不會再產生一次總結
         return Ok((
             StatusCode::OK,
             Json(view(&state, id, &cu.user.language).await?),
@@ -346,8 +329,6 @@ pub(crate) async fn end(
             Json(view(&state, id, &cu.user.language).await?),
         ));
     }
-    // Capture the accepted response before the background task can finish; a fast AI provider
-    // must not turn the initial 202 body into `ready` nondeterministically.
     let pending = view(&state, id, &cu.user.language).await?;
     spawn_generation(state.clone(), id, 1);
     Ok((StatusCode::ACCEPTED, Json(pending)))
@@ -383,11 +364,8 @@ pub(crate) async fn retry(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<(StatusCode, Json<SummaryView>), ApiError> {
-    // 封存檢查與重試寫入在同一個交易內
     let mut tx = state.pool.begin().await?;
     crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
-    // 只有失敗，或產生中卻已超過逾時上限（例如服務重啟）才能重試
-    // 重試開新的一代（attempt + 1）；舊的背景任務之後寫入會因代數不符而被忽略
     let next: Option<(i32,)> = sqlx::query_as(
         "UPDATE summaries SET status = 'pending', attempt = attempt + 1, started_at = now(),
                 completed_at = NULL
@@ -402,7 +380,6 @@ pub(crate) async fn retry(
     .await?;
     tx.commit().await?;
     let Some((attempt,)) = next else {
-        // 沒有總結列代表對話還沒結束
         view(&state, id, &cu.user.language).await?;
         return Err(ApiError::conflict(
             "summary_not_retryable",
@@ -415,8 +392,6 @@ pub(crate) async fn retry(
         Json(view(&state, id, &cu.user.language).await?),
     ))
 }
-
-// ---- 教師與管理者檢視（F-26、#285）----
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub(crate) struct SummaryRow {
@@ -459,16 +434,20 @@ pub struct SummaryTranslation {
 
 /// 教師明確要求時，僅把自己教室內既有總結的兩個欄位翻成教師目前的介面語言。
 /// 不讀取也不送出對話原文、學生姓名或電子郵件；管理者介面維持敏感欄位遮蔽，不提供翻譯。
+///
+/// 翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，
+/// 切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。
+/// 已有進行中的同一翻譯時回 202 與那一筆工作（此端點的 200 是譯文，所以不用 200）。
 #[utoipa::path(
     post,
     path = "/api/summaries/{id}/translation",
     tag = "summaries",
-    summary = "按需翻譯一筆學生總結（不含對話原文）",
+    summary = "按需翻譯一筆學生總結（不含對話原文，背景工作）",
     params(("id" = Uuid, Path, description = "對話 ID")),
     responses(
-        (status = 200, description = "翻譯結果", body = SummaryTranslation),
+        (status = 200, description = "翻譯結果（同語言或已保存）", body = SummaryTranslation),
+        (status = 202, description = "已開始背景翻譯；用 `GET /api/ai-jobs/{id}` 查詢", body = crate::ai_jobs::JobAccepted),
         (status = 429, description = "翻譯太頻繁（too_many_translations）", body = crate::error::ErrorBody),
-        (status = 502, description = "AI 無法翻譯，或譯文過長（ai_unavailable）", body = crate::error::ErrorBody),
         crate::error::CommonErrors
     )
 )]
@@ -476,7 +455,8 @@ pub(crate) async fn translate(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<SummaryTranslation>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
     if cu.roles.admin {
         return Err(ApiError::no_permission());
     }
@@ -500,9 +480,12 @@ pub(crate) async fn translate(
             language,
             stance,
             reasons,
-        }));
+        })
+        .into_response());
     }
-    // 只有教師明確觸發的翻譯才扣使用者額度。
+    if let Some(stored) = stored_translation(&state.pool, id, &language).await? {
+        return Ok(Json(stored).into_response());
+    }
     let Some(slot) = state.translation_limit.try_acquire(cu.user.id) else {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -510,61 +493,144 @@ pub(crate) async fn translate(
             "翻譯太頻繁，請稍後再試",
         ));
     };
-    let [stance, reasons] = [stance, reasons].map(crate::pii::mask);
-    let fields = [&*stance, &*reasons];
-    let translated = if let Some(translation) =
-        via_google(&state, &source_language, &language, fields).await
-    {
-        translation
-    } else {
-        let usage_slot = state.charge_ai(cu.user.id).inspect_err(|_| {
-            state.translation_limit.refund(cu.user.id, slot);
-        })?;
-        let translation = AiActivity::new("summary_translation", Some(cu.user.id), Some(classroom))
-            .run(&state, Some(&state.config.openai_model), 0, async {
-                via_ai(&state, &language, fields).await
-            })
-            .await;
-        let Ok(translation) = translation else {
-            state.translation_limit.refund(cu.user.id, slot);
-            state.refund_ai(cu.user.id, usage_slot);
-            return Err(ApiError::new(
-                StatusCode::BAD_GATEWAY,
-                "ai_unavailable",
-                "暫時無法完成翻譯",
-            ));
-        };
-        translation
-    };
-    let stored: Option<SummaryTranslation> = sqlx::query_as(
-        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
-         SELECT conversation_id, $2, $3, $4 FROM summaries
-         WHERE conversation_id = $1 AND status = 'ready'
-         ON CONFLICT (conversation_id, language) DO UPDATE
-         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
-         WHERE summary_translations.stance IS NULL
-         RETURNING language, stance, reasons",
+    let scope_key = format!("summary_translation_view:{}:{id}:{language}", cu.user.id);
+    let scope = serde_json::json!({ "conversation_id": id, "classroom_id": classroom });
+    let registered = ai_job_store::register(
+        &state.pool,
+        cu.user.id,
+        "summary_translation_view",
+        &scope_key,
+        &scope,
+        state.config.generation_stale_secs(),
     )
-    .bind(id)
-    .bind(&language)
-    .bind(translated.stance)
-    .bind(translated.reasons)
-    .fetch_optional(&state.pool)
-    .await?;
-    if let Some(stored) = stored {
-        return Ok(Json(stored));
-    }
-    // A concurrent job may already have saved this version, or the summary was deleted.
-    let existing = sqlx::query_as(
+    .await;
+    let job = match registered {
+        Ok(ai_job_store::Registered::New(job)) => job,
+        Ok(ai_job_store::Registered::Existing(job)) => {
+            state.translation_limit.refund(cu.user.id, slot);
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(crate::ai_jobs::JobAccepted::pending(job)),
+            )
+                .into_response());
+        }
+        Err(e) => {
+            state.translation_limit.refund(cu.user.id, slot);
+            return Err(e.into());
+        }
+    };
+    let task = TranslateTask {
+        job,
+        user: cu.user.id,
+        classroom,
+        conversation: id,
+        source_language,
+        language,
+        stance,
+        reasons,
+        slot,
+    };
+    tokio::spawn(diagnostics::inherit_request(run_translation(state, task)));
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(crate::ai_jobs::JobAccepted::pending(job)),
+    )
+        .into_response())
+}
+
+async fn stored_translation(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    language: &str,
+) -> Result<Option<SummaryTranslation>, sqlx::Error> {
+    sqlx::query_as(
         "SELECT language, stance, reasons FROM summary_translations
          WHERE conversation_id = $1 AND language = $2 AND stance IS NOT NULL",
     )
     .bind(id)
     .bind(language)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(ApiError::not_found)?;
-    Ok(Json(existing))
+    .fetch_optional(pool)
+    .await
+}
+
+struct TranslateTask {
+    job: Uuid,
+    user: Uuid,
+    classroom: Uuid,
+    conversation: Uuid,
+    source_language: String,
+    language: String,
+    stance: String,
+    reasons: String,
+    slot: std::time::Instant,
+}
+
+async fn run_translation(state: AppState, task: TranslateTask) {
+    crate::telemetry::in_component_span("background_job", "summary_translation", async {
+        let job_metric = state.metrics.track_background_job("summary_translation");
+        let _ = ai_job_store::mark_running(&state.pool, task.job).await;
+        let outcome = translate_and_store(&state, &task).await;
+        let status = if outcome.is_ok() { "ok" } else { "failed" };
+        let finished = match outcome {
+            Ok(()) => {
+                ai_job_store::finish_ready(&state.pool, task.job, &serde_json::json!({})).await
+            }
+            Err(code) => {
+                state.translation_limit.refund(task.user, task.slot);
+                ai_job_store::finish_failed(&state.pool, task.job, code).await
+            }
+        };
+        if let Err(e) = finished {
+            tracing::error!(class = %db_error_class(&e), "translation job bookkeeping failed");
+        }
+        job_metric.finish(status);
+    })
+    .await;
+}
+
+async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(), &'static str> {
+    let [stance, reasons] = [task.stance.clone(), task.reasons.clone()].map(crate::pii::mask);
+    let fields = [&*stance, &*reasons];
+    let language = task.language.as_str();
+    let translated = if let Some(translation) =
+        via_google(state, &task.source_language, language, fields).await
+    {
+        translation
+    } else {
+        let usage_slot = state
+            .charge_ai(task.user)
+            .map_err(|_| "ai_usage_exceeded")?;
+        let translation =
+            AiActivity::new("summary_translation", Some(task.user), Some(task.classroom))
+                .run(state, Some(&state.config.openai_model), 0, async {
+                    via_ai(state, language, fields).await
+                })
+                .await;
+        let Ok(translation) = translation else {
+            state.refund_ai(task.user, usage_slot);
+            return Err("ai_unavailable");
+        };
+        translation
+    };
+    sqlx::query(
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
+         SELECT conversation_id, $2, $3, $4 FROM summaries
+         WHERE conversation_id = $1 AND status = 'ready'
+         ON CONFLICT (conversation_id, language) DO UPDATE
+         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
+         WHERE summary_translations.stance IS NULL",
+    )
+    .bind(task.conversation)
+    .bind(language)
+    .bind(translated.stance)
+    .bind(translated.reasons)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!(class = %db_error_class(&e), "translation write failed");
+        "internal"
+    })?;
+    Ok(())
 }
 
 /// 教師唯讀檢視的對話原文：對話本身的識別資訊加上全部訊息。
@@ -599,28 +665,34 @@ struct TranscriptHead {
     path = "/api/summaries/{id}/messages",
     tag = "summaries",
     summary = "教室內學生已結束對話的完整訊息（唯讀；不含個人練習）",
-    params(("id" = Uuid, Path, description = "對話 ID")),
+    params(("id" = Uuid, Path, description = "對話 ID"), ("language" = Option<String>, Query, description = "題名顯示語言")),
     responses((status = 200, description = "對話與全部訊息；管理者的 content 一律是 message", body = ConversationTranscript), crate::error::CommonErrors)
 )]
 pub(crate) async fn transcript(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<ConversationTranscript>, ApiError> {
+    let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
     // 內連接教室：classroom_id 為空的個人練習無法被比對到
     let head: TranscriptHead = sqlx::query_as(concat!(
-        "SELECT c.classroom_id, c.title, c.language, c.ended_at,
+        "SELECT c.classroom_id,
+                COALESCE(topic.translations -> ($4::text) ->> 'title', c.title) AS title,
+                c.language, c.ended_at,
                 u.id AS student_user_id, ",
         display_name_sql!("u"),
         " AS student_name
          FROM conversations c
          JOIN classrooms cl ON cl.id = c.classroom_id AND ($2 OR cl.created_by = $3)
          JOIN users u ON u.id = c.user_id
+         LEFT JOIN topics topic ON topic.id = c.topic_id
          WHERE c.id = $1 AND c.ended_at IS NOT NULL"
     ))
     .bind(id)
     .bind(cu.roles.admin)
     .bind(cu.user.id)
+    .bind(language)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::not_found)?;
@@ -651,53 +723,29 @@ pub(crate) struct SummaryPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上選用篩選與搜尋。
 #[derive(Deserialize)]
 pub(crate) struct SummaryQuery {
+    language: Option<String>,
     #[serde(flatten)]
     page: Pagination,
     #[serde(flatten)]
     classroom: ClassroomFilter,
-    /// 學生的使用者 UUID（即列表項目的 `student_user_id`）；用 ID 而非電子郵件，網址與日誌不帶個資
     student: Option<String>,
-    /// 討論活動的 ID；只看這個活動的對話
     activity: Option<String>,
-    /// 對話複製來的題目標題，完全相符但不分大小寫（以標題分題目，與論點分布、主張分組一致）
     topic: Option<String>,
-    /// 搜尋學生姓名、電子郵件或題目標題（不分大小寫的子字串），涵蓋所有頁
     q: Option<String>,
 }
 
-/// 游標種類；排序鍵改為 completed_at 後換名，依 ended_at 產生的舊游標回 `invalid_cursor`。
 const CURSOR_KIND: &str = "summaries_by_completion";
-
-/// 搜尋字串長度上限（字元數）。
-const MAX_SEARCH_CHARS: usize = 100;
-
-/// 把搜尋字串轉成 `ILIKE ... ESCAPE '\'` 的樣式：跳脫萬用字元，前後加 `%`。
-fn like_pattern(q: &str) -> String {
-    let mut out = String::with_capacity(q.len() + 2);
-    out.push('%');
-    for c in q.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
-}
 
 struct Filters<'a> {
     student: Option<Uuid>,
     activity: Option<Uuid>,
     topic: Option<&'a str>,
     search: Option<String>,
-    /// 篩選條件的指紋；放進游標，換條件後沿用舊游標會被拒絕。
     fingerprint: String,
 }
 
-/// 篩選條件（正規化後，含教室）的雜湊，不可逆，所以游標裡不會帶出姓名或電子郵件。
 fn fingerprint(
     classroom: Option<Uuid>,
     student: Option<Uuid>,
@@ -734,18 +782,12 @@ impl SummaryQuery {
             Some(t) if t.trim().is_empty() => return Err(invalid()),
             Some(t) => Some(t),
         };
-        let q = match self.q.as_deref().map(str::trim) {
-            None => None,
-            Some(q) if q.is_empty() || q.chars().count() > MAX_SEARCH_CHARS => {
-                return Err(invalid());
-            }
-            Some(q) => Some(q),
-        };
+        let q = crate::pagination::search_term(self.q.as_deref())?;
         Ok(Filters {
             student,
             activity,
             topic,
-            search: q.map(like_pattern),
+            search: q.map(crate::pagination::like_pattern),
             fingerprint: fingerprint(classroom, student, activity, topic, q),
         })
     }
@@ -765,7 +807,8 @@ impl SummaryQuery {
         ("student" = Option<Uuid>, Query, description = "只看這位學生（使用者 UUID，即列表項目的 student_user_id；不是學號）"),
         ("activity" = Option<Uuid>, Query, description = "只看這個討論活動的對話（活動 ID）"),
         ("topic" = Option<String>, Query, description = "只看這個題目標題（完全相符，不分大小寫）"),
-        ("q" = Option<String>, Query, description = "搜尋學生姓名、電子郵件或題目標題（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
+        ("q" = Option<String>, Query, description = "搜尋學生姓名、電子郵件或題目標題與譯名（不分大小寫的子字串，最多 100 字元），涵蓋所有頁"),
+        ("language" = Option<String>, Query, description = "題名顯示語言，省略時使用保存的題名"),
     ),
     responses((status = 200, description = "總結分頁，依總結完成時間新到舊（completed_at DESC, conversation_id ASC）", body = SummaryPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_filter", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
@@ -774,6 +817,7 @@ pub(crate) async fn list(
     State(state): State<AppState>,
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<Page<SummaryRow>>, ApiError> {
+    let language = crate::catalog::display_language(query.language.as_deref(), "zh-TW")?;
     let limit = query.page.limit()?;
     let classroom = filtered_classroom(&state, &cu, &query.classroom).await?;
     let Filters {
@@ -784,12 +828,10 @@ pub(crate) async fn list(
         fingerprint,
     } = query.filters(classroom)?;
     let cursor: Option<(DateTime<Utc>, Uuid, String)> = query.page.cursor(CURSOR_KIND)?;
-    // 游標只對產生它時的篩選條件有效；換條件要從第一頁開始
     if cursor.as_ref().is_some_and(|c| c.2 != fingerprint) {
         return Err(ApiError::invalid_cursor());
     }
     let (after_time, after_id) = cursor.map(|c| (c.0, c.1)).unzip();
-    // 依總結完成時間排序：翻頁期間才完成的總結一定排在第一頁最上面，不會插進已翻過的位置。
     // 內連接教室：classroom_id 為空的個人練習無法被比對到
     let mut rows: Vec<SummaryRow> = sqlx::query_as(concat!(
         "SELECT s.conversation_id, c.classroom_id, c.activity_id, c.topic_id,
@@ -814,7 +856,7 @@ pub(crate) async fn list(
                           )
                     )
                 ) AS activity_completed,
-                c.title, c.ended_at, s.completed_at,
+                COALESCE(topic.translations -> ($12::text) ->> 'title', c.title) AS title, c.ended_at, s.completed_at,
                 u.id AS student_user_id, u.student_id AS student_number, ",
         display_name_sql!("u"),
         " AS student_name, u.email AS student_email,
@@ -828,6 +870,7 @@ pub(crate) async fn list(
          JOIN conversations c ON c.id = s.conversation_id
          JOIN classrooms cl ON cl.id = c.classroom_id AND ($1 OR cl.created_by = $2)
          JOIN users u ON u.id = c.user_id
+         LEFT JOIN topics topic ON topic.id = c.topic_id
          LEFT JOIN summary_translations t ON NOT $1 AND t.conversation_id = s.conversation_id
                                          AND t.language = $11
          WHERE s.status = 'ready' AND c.ended_at IS NOT NULL
@@ -839,7 +882,11 @@ pub(crate) async fn list(
         display_name_sql!("u"),
         " ILIKE $6 ESCAPE '\\'
                 OR u.email ILIKE $6 ESCAPE '\\'
-                OR c.title ILIKE $6 ESCAPE '\\')
+                OR c.title ILIKE $6 ESCAPE '\\'
+                OR EXISTS (
+                    SELECT 1 FROM jsonb_each(topic.translations) AS translation(lang, fields)
+                    WHERE fields ->> 'title' ILIKE $6 ESCAPE '\\'
+                ))
            AND ($7::timestamptz IS NULL
                 OR s.completed_at < $7 OR (s.completed_at = $7 AND s.conversation_id > $8))
            AND ($9::uuid IS NULL OR c.activity_id = $9)
@@ -857,10 +904,11 @@ pub(crate) async fn list(
     .bind(activity)
     .bind((limit + 1) as i64)
     .bind(&cu.user.language)
+    .bind(language)
     .fetch_all(&state.pool)
     .await?;
     // 管理者身分優先：總結屬敏感欄位，管理者一律看到遮蔽內容（S-02.2），
-    // 即使同一帳號也是教師。每一頁都在輸出前遮蔽。
+    // 即使同一帳號也是教師。
     if cu.roles.admin {
         for r in &mut rows {
             r.stance = Some(MASKED.into());

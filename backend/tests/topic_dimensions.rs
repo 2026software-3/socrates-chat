@@ -10,16 +10,9 @@ const GENERATED: &str = r#"[{"name":"Conservation","description":"How a decision
 const EN: &str = r#"["Conservation","Conserve water","Fairness","Share fairly","Urgency","Act now","Consultation","Ask affected people","Planning","Plan ahead","Transparency","Explain decisions"]"#;
 const ES: &str = r#"["Conservación","Conservar agua","Equidad","Distribuir con equidad","Urgencia","Actuar ya","Consulta","Escuchar a los afectados","Planificación","Planificar a largo plazo","Transparencia","Explicar las decisiones"]"#;
 
-/// Creation generates in the background: wait until the scripted AI calls were
-/// consumed, then give the task time to finish writing its result.
 async fn settle(ai: &FakeAi, requests: usize) {
-    for _ in 0..300 {
-        if ai.requests.lock().unwrap().len() >= requests {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_until_ai_called(ai, requests).await;
+    wait_until_background_idle().await;
 }
 
 async fn create(app: &axum::Router, cookie: &str) -> String {
@@ -74,9 +67,12 @@ async fn retry_persists_a_complete_translated_set_and_cannot_replace_it(pool: Pg
     settle(&ai, 2).await;
     let path = format!("/api/topics/{id}/dimensions");
     let retry = format!("{path}/retry");
-    let result = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
-    assert_eq!(result.status(), StatusCode::OK);
-    let view = json_body(result).await;
+    let accepted = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    let job = json_body(accepted).await;
+    let done = wait_for_job(&app, &actors.teacher, job["job_id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "ready");
+    let view = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
     let dimensions = view["dimensions"].as_array().unwrap();
     assert_eq!(
         dimensions
@@ -91,7 +87,7 @@ async fn retry_persists_a_complete_translated_set_and_cannot_replace_it(pool: Pg
     assert_eq!(view["pending_languages"], json!([]));
     assert_eq!(
         view["prompt_version"],
-        socrates_chat_backend::topic_dimensions::PROMPT_VERSION
+        socrates_chat_backend::topic_dimensions::STANCE_VERSION
     );
     let persisted: Value = sqlx::query_scalar("SELECT dimensions FROM topics WHERE id = $1")
         .bind(Uuid::parse_str(&id).unwrap())
@@ -99,8 +95,10 @@ async fn retry_persists_a_complete_translated_set_and_cannot_replace_it(pool: Pg
         .await
         .unwrap();
     assert_eq!(persisted, view["dimensions"]);
-    let repeated =
-        json_body(send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await).await;
+    let again = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
+    let again = json_body(again).await;
+    wait_for_job(&app, &actors.teacher, again["job_id"].as_str().unwrap()).await;
+    let repeated = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
     assert_eq!(repeated, view);
     assert_eq!(ai.requests.lock().unwrap().len(), 5);
     sqlx::migrate!().run(&pool).await.unwrap();
@@ -149,14 +147,12 @@ async fn edits_are_localized_and_a_conversation_permanently_locks_the_rubric(poo
     );
     assert_eq!(updated["pending_languages"], json!(["es"]));
 
-    // The rubric exists in the source language only: another language cannot rewrite it.
     let mut foreign = edits.clone();
     foreign[0]["rubric"][0] = json!("Mentions reducing waste");
     assert_eq!(
         send(&app, patch(&foreign)).await.status(),
         StatusCode::BAD_REQUEST
     );
-    // Saving a language without changing its text does not mark it as reviewed.
     let unchanged = updated["dimensions"].as_array().unwrap().iter().map(|item| json!({
         "id": item["id"], "name": item["name"]["es"], "description": item["description"]["es"],
     })).collect::<Vec<_>>();
@@ -344,8 +340,6 @@ async fn generation_reads_the_guiding_questions_not_the_old_description(pool: Pg
 
 #[sqlx::test]
 async fn changing_guiding_questions_discards_unlocked_dimensions_and_regenerates(pool: PgPool) {
-    // 第一次產生成功（其後的翻譯請求用完腳本而失敗，與上一個測試相同），改題目後的重新產生一律失敗，
-    // 這樣只需看「舊維度被丟掉」與「重新產生的請求帶新的引導問題」。
     let ai = FakeAi::with(vec![
         Script::Reply(vec![GENERATED]),
         Script::Fail,
@@ -384,4 +378,43 @@ async fn changing_guiding_questions_discards_unlocked_dimensions_and_regenerates
             .any(|r| r.messages[0].content.contains("新的引導問題")),
         "改了引導問題就重新產生維度，請求要帶新的引導問題"
     );
+}
+
+#[sqlx::test]
+async fn a_failed_generation_marks_the_job_failed_and_a_running_one_is_joined(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Script::Fail,
+        Script::Fail,
+        Script::Fail,
+        Script::Fail,
+        Script::Hang,
+    ]);
+    let app = test_app_with_ai(pool, ai.clone());
+    let actors = seed_actors(&app).await;
+    let id = create(&app, &actors.teacher).await;
+    settle(&ai, 2).await;
+    let retry = format!("/api/topics/{id}/dimensions/retry");
+
+    let accepted = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    let job = json_body(accepted).await;
+    let failed = wait_for_job(&app, &actors.teacher, job["job_id"].as_str().unwrap()).await;
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["error_code"], "ai_unavailable");
+
+    let first = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
+    assert_eq!(first.status(), StatusCode::ACCEPTED);
+    let first = json_body(first).await;
+    wait_until_ai_called(&ai, 5).await;
+    let second = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(json_body(second).await["job_id"], first["job_id"]);
+
+    let active =
+        json_body(send(&app, get("/api/ai-jobs/active", Some(&actors.teacher))).await).await;
+    assert!(active["jobs"].as_array().unwrap().iter().any(|j| {
+        j["kind"] == "topic_dimensions"
+            && j["status"] == "pending"
+            && j["scope"]["topic_id"] == id.as_str()
+    }));
 }

@@ -1,4 +1,3 @@
-//! F-14.3 forward migration preserves existing topic/activity data and remains repeatable.
 use socrates_chat_backend::{activity_store, book_store, classroom_store};
 use sqlx::{PgPool, migrate::Migrator};
 use uuid::Uuid;
@@ -117,7 +116,6 @@ async fn work_migration_preserves_each_legacy_edition_and_both_list_selections(p
     )
     .await
     .unwrap();
-    // A customized activity selection is independent of its topic default.
     sqlx::query("DELETE FROM activity_topic_books WHERE activity_id=$1")
         .bind(activity.id)
         .execute(&pool)
@@ -133,7 +131,7 @@ async fn work_migration_preserves_each_legacy_edition_and_both_list_selections(p
     all.run(&pool).await.unwrap();
     all.run(&pool).await.unwrap();
     let works = book_store::topic_books(&pool, topic).await.unwrap();
-    assert_eq!(works.len(), 2); // Similar titles are never automatically grouped.
+    assert_eq!(works.len(), 2);
     for id in [first, second] {
         let work = book_store::get_work(&pool, id).await.unwrap().unwrap();
         assert_eq!(work.editions.len(), 1);

@@ -1,4 +1,3 @@
-//! F-40.4-BE (#597): 教室的 AI 對話模型與備援設定；所有資料皆為合成。
 mod common;
 
 use std::{
@@ -129,7 +128,22 @@ fn put_body(provider: &str, model: &str, fallbacks: Value, confirmed: bool) -> V
 }
 
 async fn put(w: &World, body: Value) -> (StatusCode, Value) {
-    call(&w.app, "PUT", &path(w), Some(&w.a.teacher), Some(body)).await
+    put_via(&w.app, &path(w), &w.a.teacher, body).await
+}
+
+async fn put_via(app: &Router, path: &str, cookie: &str, body: Value) -> (StatusCode, Value) {
+    let (s, v) = call(app, "PUT", path, Some(cookie), Some(body)).await;
+    if s != StatusCode::ACCEPTED {
+        return (s, v);
+    }
+    let job = wait_for_job(app, cookie, v["job_id"].as_str().unwrap()).await;
+    match job["status"].as_str().unwrap() {
+        "ready" => call(app, "GET", path, Some(cookie), None).await,
+        _ => (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {"code": job["error_code"], "target": job["error_target"]}}),
+        ),
+    }
 }
 
 fn code(v: &Value) -> &str {
@@ -138,12 +152,12 @@ fn code(v: &Value) -> &str {
 
 #[sqlx::test]
 async fn slow_model_checks_are_not_cut_off_by_the_general_request_timeout(pool: PgPool) {
-    // 登入（密碼雜湊）與綁定 key 用一般逾時的 app；session 存在資料庫，換 app 照樣有效
     let seeded = world(pool.clone()).await;
+    let poll_app = seeded.app;
     let mut config = test_config();
-    config.request_timeout = std::time::Duration::from_millis(100);
+    config.request_timeout = std::time::Duration::from_secs(1);
     let (app, models) = build_with(pool, true, None, config);
-    *models.delay.lock().unwrap() = std::time::Duration::from_millis(300);
+    *models.delay.lock().unwrap() = std::time::Duration::from_millis(1100);
     let w = World {
         app,
         a: seeded.a,
@@ -151,7 +165,18 @@ async fn slow_model_checks_are_not_cut_off_by_the_general_request_timeout(pool: 
     };
     let fb =
         json!([{"provider":"anthropic","model":"claude-x"},{"provider":"openai","model":"gpt-b"}]);
-    let (s, v) = put(&w, put_body("openai", "gpt-a", fb, true)).await;
+    let (s, v) = call(
+        &w.app,
+        "PUT",
+        &path(&w),
+        Some(&w.a.teacher),
+        Some(put_body("openai", "gpt-a", fb, true)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let job = wait_for_job(&poll_app, &w.a.teacher, v["job_id"].as_str().unwrap()).await;
+    assert_eq!(job["status"], "ready", "{job}");
+    let (s, v) = call(&poll_app, "GET", &path(&w), Some(&w.a.teacher), None).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(w.models.calls.lock().unwrap().len(), 3);
 }
@@ -163,7 +188,7 @@ async fn get_before_any_setting_is_empty(pool: PgPool) {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         v,
-        json!({"transitional": false, "primary": null, "fallbacks": [], "confirmed_providers": []})
+        json!({"transitional": false, "primary": null, "fallbacks": [], "confirmed_providers": [], "pending_job": null})
     );
 }
 
@@ -191,9 +216,7 @@ async fn saves_primary_and_ordered_fallbacks_after_verifying_each_with_the_teach
     let (_, got) = call(&w.app, "GET", &path(&w), Some(&w.a.teacher), None).await;
     assert_eq!(got["primary"], v["primary"]);
     assert_eq!(got["fallbacks"], fb);
-    // 回應不含任何 key
     assert!(!format!("{v}{got}").contains("sk-synthetic"));
-    // 重新設定：備援整組取代
     let (s, v) = put(&w, put_body("openai", "gpt-c", json!([]), false)).await;
     assert_eq!(s, StatusCode::OK, "已確認過的供應商不必再帶旗標: {v}");
     assert_eq!(v["fallbacks"], json!([]));
@@ -211,7 +234,6 @@ async fn first_time_for_a_provider_requires_the_data_flow_confirmation(pool: PgP
         w.models.calls.lock().unwrap().is_empty(),
         "拒絕前不送出任何驗證請求"
     );
-    // 缺欄位視同未確認
     let (s, v) = put(
         &w,
         json!({"provider":"openai","model":"gpt-a","fallbacks":[]}),
@@ -223,7 +245,6 @@ async fn first_time_for_a_provider_requires_the_data_flow_confirmation(pool: PgP
     );
     let (_, got) = call(&w.app, "GET", &path(&w), Some(&w.a.teacher), None).await;
     assert!(got["primary"].is_null() && got["confirmed_providers"] == json!([]));
-    // 新增的備援供應商也算「第一次」
     assert_eq!(
         put(&w, put_body("openai", "gpt-a", json!([]), true))
             .await
@@ -312,7 +333,6 @@ async fn failed_verification_reports_reason_and_target_and_saves_nothing(pool: P
             (s, code(&v), v["error"]["target"].as_str()),
             (StatusCode::BAD_REQUEST, expected, Some("primary"))
         );
-        // 備援失敗指出是第幾個
         let (s, v) = put(&w, put_body("openai", "ok", json!([{"provider":"anthropic","model":"fine"},{"provider":"openai","model":"bad"}]), true)).await;
         assert_eq!(
             (s, code(&v), v["error"]["target"].as_str()),
@@ -374,7 +394,6 @@ async fn validates_provider_model_and_fallback_count(pool: PgPool) {
         (StatusCode::BAD_REQUEST, "too_many_fallbacks")
     );
     assert!(w.models.calls.lock().unwrap().is_empty());
-    // 模型前後空白會去掉
     let (s, v) = put(&w, put_body("openai", "  m  ", json!([]), true)).await;
     assert_eq!(
         (s, v["primary"]["model"].as_str()),
@@ -451,7 +470,6 @@ async fn authorization_matrix(pool: PgPool) {
         w.models.calls.lock().unwrap().is_empty(),
         "被拒絕的請求不得觸發供應商呼叫"
     );
-    // 其他教師的 key 不能拿來驗證：t2 沒有 key，且根本進不來
     let (_, got) = call(&w.app, "GET", &path(&w), Some(&w.a.teacher), None).await;
     assert!(got["primary"].is_null());
 }
@@ -507,12 +525,11 @@ async fn verification_is_rate_limited_per_teacher(pool: PgPool) {
     let p = format!("/api/classrooms/{}/ai-settings", a.classroom);
     for _ in 0..2 {
         assert_eq!(
-            call(
+            put_via(
                 &app,
-                "PUT",
                 &p,
-                Some(&a.teacher),
-                Some(put_body("openai", "m", json!([]), true))
+                &a.teacher,
+                put_body("openai", "m", json!([]), true)
             )
             .await
             .0,
@@ -557,14 +574,12 @@ async fn students_see_only_the_provider_name(pool: PgPool) {
     for hidden in ["secret-model-id", "fb-model", "sk-synthetic", "anthropic"] {
         assert!(!text.contains(hidden), "{hidden}");
     }
-    // 過渡中沿用系統 key：不顯示供應商
     sqlx::query("UPDATE classrooms SET ai_transitional = true")
         .execute(&pool)
         .await
         .unwrap();
     let (_, v) = call(&w.app, "GET", &student_path, Some(&w.a.student), None).await;
     assert_eq!(v, json!({"provider": null}));
-    // 未登入、名單外、教師與管理者
     assert_eq!(
         call(&w.app, "GET", &student_path, None, None).await.0,
         StatusCode::UNAUTHORIZED
@@ -577,7 +592,6 @@ async fn students_see_only_the_provider_name(pool: PgPool) {
             StatusCode::FORBIDDEN
         );
     }
-    // 學生只在另一間教室的名單內：看這間教室與不存在相同 404
     let other: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO classrooms (name, created_by) SELECT 'other', created_by FROM classrooms LIMIT 1 RETURNING id",
     )
@@ -594,5 +608,47 @@ async fn students_see_only_the_provider_name(pool: PgPool) {
             .await
             .0,
         StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test]
+async fn verification_runs_in_the_background_and_settings_apply_only_after_it_passes(pool: PgPool) {
+    let w = world(pool).await;
+    *w.models.delay.lock().unwrap() = std::time::Duration::from_millis(400);
+    let (s, v) = call(
+        &w.app,
+        "PUT",
+        &path(&w),
+        Some(&w.a.teacher),
+        Some(put_body("openai", "gpt-a", json!([]), true)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let job = v["job_id"].as_str().unwrap().to_owned();
+
+    let (_, now) = call(&w.app, "GET", &path(&w), Some(&w.a.teacher), None).await;
+    assert!(now["primary"].is_null());
+    assert_eq!(now["pending_job"], job.as_str());
+    let (s, again) = call(
+        &w.app,
+        "PUT",
+        &path(&w),
+        Some(&w.a.teacher),
+        Some(put_body("openai", "gpt-a", json!([]), true)),
+    )
+    .await;
+    assert_eq!((s, &again["job_id"]), (StatusCode::OK, &json!(job)));
+
+    assert_eq!(
+        wait_for_job(&w.app, &w.a.teacher, &job).await["status"],
+        "ready"
+    );
+    let (_, done) = call(&w.app, "GET", &path(&w), Some(&w.a.teacher), None).await;
+    assert_eq!(done["primary"]["model"], "gpt-a");
+    assert!(done["pending_job"].is_null());
+    assert_eq!(
+        w.models.calls.lock().unwrap().len(),
+        1,
+        "加入進行中的工作不再驗證"
     );
 }

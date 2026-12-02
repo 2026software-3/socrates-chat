@@ -1,5 +1,3 @@
-//! OpenAiProvider 對本機假伺服器的測試：請求格式、串流解析、錯誤狀態（不呼叫真的 OpenAI）。
-
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -15,7 +13,7 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::Value;
 use socrates_chat_backend::{
-    ai::{AiProvider, AiRequest, ChatRole, ChatTurn, OpenAiProvider},
+    ai::{AiChunk, AiProvider, AiRequest, ChatRole, ChatTurn, OpenAiProvider},
     key_pool::KeyPool,
 };
 
@@ -50,7 +48,6 @@ fn pool_of(keys: &[&str]) -> Arc<KeyPool> {
 
 const OK_BODY: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
 
-/// 依 `Authorization: Bearer <key>` 回不同結果的假伺服器；同時記錄每次收到的 key。
 type Seen = Arc<Mutex<Vec<String>>>;
 
 async fn spawn_keyed_server(
@@ -104,6 +101,11 @@ async fn text_of(p: &OpenAiProvider) -> Result<String, ()> {
     let chunks: Vec<_> = stream.collect().await;
     chunks
         .into_iter()
+        .map(|c| match c {
+            Ok(AiChunk::Text(t)) => Ok(t),
+            Ok(AiChunk::ReasoningStarted) => Ok(String::new()),
+            Err(_) => Err(()),
+        })
         .collect::<Result<Vec<_>, _>>()
         .map(|c| c.concat())
         .map_err(|_| ())
@@ -133,14 +135,21 @@ async fn streams_text_chunks_and_sends_expected_request() {
                 data: [DONE]\n\n";
     let (base, captured) = spawn_server(StatusCode::OK, body).await;
     let p = OpenAiProvider::new(&base, single("k"), "some-model");
-    let chunks: Vec<String> = p
+    let chunks: Vec<AiChunk> = p
         .stream_chat(request())
         .await
         .unwrap()
         .map(|c| c.unwrap())
         .collect()
         .await;
-    assert_eq!(chunks.concat(), "你好");
+    let text: String = chunks
+        .into_iter()
+        .map(|c| match c {
+            AiChunk::Text(t) => t,
+            AiChunk::ReasoningStarted => String::new(),
+        })
+        .collect();
+    assert_eq!(text, "你好");
 
     let sent = captured.lock().unwrap()[0].clone();
     assert_eq!(sent["model"], "some-model");
@@ -155,8 +164,8 @@ async fn streams_text_chunks_and_sends_expected_request() {
 }
 
 #[tokio::test]
-async fn reasoning_becomes_one_empty_chunk_before_the_text() {
-    // 推理模型先串流推理內容才輸出正文；推理只發出一個空片段（算作首字），推理文字不外流
+async fn reasoning_becomes_one_reasoning_started_chunk_before_the_text() {
+    // 推理模型先串流推理內容才輸出正文；推理只發出一個 ReasoningStarted（算作首字），推理文字不外流
     let body = "data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning\":\"先想\"}}]}\n\n\
                 data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning\":\"再想\"}}]}\n\n\
                 data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"還在想\"}}]}\n\n\
@@ -164,14 +173,17 @@ async fn reasoning_becomes_one_empty_chunk_before_the_text() {
                 data: [DONE]\n\n";
     let (base, _) = spawn_server(StatusCode::OK, body).await;
     let p = OpenAiProvider::new(&base, single("k"), "m");
-    let chunks: Vec<String> = p
+    let chunks: Vec<AiChunk> = p
         .stream_chat(request())
         .await
         .unwrap()
         .map(|c| c.unwrap())
         .collect()
         .await;
-    assert_eq!(chunks, ["", "答案"]);
+    assert_eq!(
+        chunks,
+        [AiChunk::ReasoningStarted, AiChunk::Text("答案".into())]
+    );
 }
 
 #[tokio::test]
@@ -211,7 +223,6 @@ async fn rate_limited_key_is_replaced_and_cooled_down() {
     let p = OpenAiProvider::new(&base, pool_of(&["a", "b"]), "m");
     assert_eq!(text_of(&p).await.unwrap(), "ok");
     assert_eq!(*seen.lock().unwrap(), ["a", "b"]);
-    // a 還在冷卻，之後的請求不再碰它
     assert_eq!(text_of(&p).await.unwrap(), "ok");
     assert_eq!(text_of(&p).await.unwrap(), "ok");
     assert_eq!(*seen.lock().unwrap(), ["a", "b", "b", "b"]);
@@ -296,7 +307,6 @@ async fn non_key_client_errors_are_not_retried() {
 
 #[tokio::test]
 async fn failure_after_streaming_started_is_not_retried() {
-    // 沒有結束標記就斷線：已經開始串流，不能換 key 重送
     let (base, captured) = spawn_server(
         StatusCode::OK,
         "data: {\"choices\":[{\"delta\":{\"content\":\"半\"}}]}\n\n",
@@ -315,10 +325,11 @@ async fn waits_for_the_soonest_key_when_all_are_cooling() {
     let p = OpenAiProvider::new(&base, pool, "m");
     let start = std::time::Instant::now();
     assert_eq!(text_of(&p).await.unwrap(), "ok");
+    // flaky-ok: 只檢查下限（冷卻 250 毫秒要真的等過），機器變慢只會更久，不會讓它失敗
+    let waited = start.elapsed();
     assert!(
-        start.elapsed() >= std::time::Duration::from_millis(200),
-        "{:?}",
-        start.elapsed()
+        waited >= std::time::Duration::from_millis(200),
+        "{waited:?}"
     );
     assert_eq!(*seen.lock().unwrap(), ["a"]);
 }
@@ -331,7 +342,9 @@ async fn does_not_wait_when_recovery_is_too_far_away() {
     let p = OpenAiProvider::new(&base, pool, "m");
     let start = std::time::Instant::now();
     assert!(text_of(&p).await.is_err());
-    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    // flaky-ok: 冷卻 3600 秒，若誤去等會卡一小時；2 秒上限只是擋住「去等了」，餘裕以數量級計
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     assert!(seen.lock().unwrap().is_empty());
 }
 
@@ -355,9 +368,6 @@ async fn server_error_tries_each_key_at_most_once() {
     assert_eq!(*seen.lock().unwrap(), ["a", "b"]);
 }
 
-// ---- 整個模型被限流時換備援模型 ----
-
-/// 依請求 body 的 `model` 回不同狀態的假伺服器；記錄每次收到的 (model, key)。
 type ModelSeen = Arc<Mutex<Vec<(String, String)>>>;
 
 async fn spawn_model_server(behaviour: Vec<(&'static str, StatusCode)>) -> (String, ModelSeen) {
@@ -370,7 +380,6 @@ async fn spawn_model_server(behaviour: Vec<(&'static str, StatusCode)>) -> (Stri
     .await
 }
 
-/// 綁在隨機埠上跑起來，回傳 base URL。
 async fn serve(app: Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -396,7 +405,6 @@ async fn falls_back_to_the_next_model_when_every_key_is_rate_limited() {
     let p = OpenAiProvider::new(&base, pool_of(&["a", "b"]), "primary")
         .with_fallbacks(vec!["backup".into()]);
     assert_eq!(text_of(&p).await.unwrap(), "ok");
-    // 主模型每把 key 都試過才換；備援用的 key 不會因主模型的 429 而被冷卻
     assert_eq!(
         seen_of(&seen),
         [
@@ -409,7 +417,6 @@ async fn falls_back_to_the_next_model_when_every_key_is_rate_limited() {
 
 #[tokio::test]
 async fn falls_back_when_the_retry_budget_runs_out_on_rate_limits() {
-    // key 比重試次數多：用完重試額度時仍沒有用盡 key，結果還是要算限流而換模型
     let (base, seen) = spawn_model_server(vec![
         ("primary", StatusCode::TOO_MANY_REQUESTS),
         ("backup", StatusCode::OK),
@@ -431,7 +438,6 @@ async fn later_requests_skip_a_cooling_model_without_waiting() {
         ("backup", StatusCode::OK),
     ])
     .await;
-    // 冷卻 5 秒：若還去等主模型的 key 恢復，這個測試會超過時間
     let keys = Arc::new(
         KeyPool::new(vec!["a".into(), "b".into()])
             .unwrap()
@@ -441,8 +447,9 @@ async fn later_requests_skip_a_cooling_model_without_waiting() {
     assert_eq!(text_of(&p).await.unwrap(), "ok");
     let started = std::time::Instant::now();
     assert_eq!(text_of(&p).await.unwrap(), "ok");
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    // 第二次請求沒有再打主模型
+    // flaky-ok: 冷卻 5 秒，若誤去等主模型會超過；上限 2 秒與 5 秒之間留有 3 秒餘裕
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     let primary_calls = seen_of(&seen)
         .iter()
         .filter(|(m, _)| m == "primary")
@@ -522,8 +529,6 @@ async fn without_fallbacks_a_rate_limited_model_still_fails() {
     assert_eq!(seen_of(&seen), [pair("primary", "k")]);
 }
 
-// ---- 串流內的容量錯誤（HTTP 200，內容是一個 error 區塊）----
-
 const CAPACITY_ERROR: &str = "data: {\"choices\":[],\"error\":{\"code\":502,\"message\":\"Upstream error from Nvidia: ResourceExhausted: Worker local total request limit reached (16/16)\",\"metadata\":{\"error_type\":\"provider_unavailable\"}}}\n\n";
 const CODE_429_ERROR: &str =
     "data: {\"choices\":[],\"error\":{\"code\":429,\"message\":\"slow down\"}}\n\n";
@@ -534,7 +539,6 @@ const CONTENT_THEN_CAPACITY_ERROR: &str = "data: {\"choices\":[{\"delta\":{\"con
 const REASONING_THEN_CAPACITY_ERROR: &str = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"想\"}}]}\n\n\
     data: {\"choices\":[],\"error\":{\"code\":502,\"message\":\"ResourceExhausted\"}}\n\n";
 
-/// 依 `model` 回 HTTP 200 加指定串流本文的假伺服器（或指定的錯誤狀態）；記錄 (model, key)。
 async fn spawn_stream_server(
     behaviour: Vec<(&'static str, StatusCode, &'static str)>,
 ) -> (String, ModelSeen) {
@@ -668,7 +672,6 @@ async fn other_in_stream_errors_do_not_fall_back() {
 
 #[tokio::test]
 async fn capacity_error_after_content_or_reasoning_started_does_not_fall_back() {
-    // 已經有內容（或推理，呼叫端已據此解除首字逾時）給了學生，不能再換成另一個模型的回覆
     for body in [CONTENT_THEN_CAPACITY_ERROR, REASONING_THEN_CAPACITY_ERROR] {
         let (base, seen) = spawn_stream_server(vec![
             ("primary", StatusCode::OK, body),
@@ -715,9 +718,7 @@ async fn a_key_pool_cooling_from_rejection_does_not_trigger_a_fallback() {
     .await;
     let p =
         OpenAiProvider::new(&base, single("k"), "primary").with_fallbacks(vec!["backup".into()]);
-    // 第一次：被拒絕，不換模型
     assert!(text_of(&p).await.is_err());
-    // 第二次：key 還在拒絕後的冷卻中，同樣不是限流，不該換模型
     assert!(text_of(&p).await.is_err());
     assert_eq!(models_seen(&seen), ["primary"]);
 }
@@ -732,14 +733,12 @@ async fn a_pool_cooling_from_rate_limits_still_falls_back_on_later_requests() {
     let p =
         OpenAiProvider::new(&base, single("k"), "primary").with_fallbacks(vec!["backup".into()]);
     assert_eq!(text_of(&p).await.unwrap(), "ok");
-    // 主模型的 key 還在 429 的冷卻中：不再打主模型，直接用備援
     assert_eq!(text_of(&p).await.unwrap(), "ok");
     assert_eq!(models_seen(&seen), ["primary", "backup", "backup"]);
 }
 
 #[tokio::test]
 async fn stops_trying_fallbacks_once_the_caller_has_dropped_the_stream() {
-    // 主模型先送出 200 標頭，稍後才送容量錯誤；這段時間內呼叫端已經放棄
     let seen: ModelSeen = Arc::default();
     let s = seen.clone();
     let app = Router::new().route(
@@ -752,6 +751,7 @@ async fn stops_trying_fallbacks_once_the_caller_has_dropped_the_stream() {
                 s.lock().unwrap().push((model.clone(), key));
                 if model == "primary" {
                     let body = futures_util::stream::once(async {
+                        // flaky-ok: 假伺服器故意晚送容量錯誤，讓呼叫端先放棄；不是測試在等時間
                         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                         Ok::<_, std::convert::Infallible>(CAPACITY_ERROR)
                     });
@@ -767,6 +767,7 @@ async fn stops_trying_fallbacks_once_the_caller_has_dropped_the_stream() {
         OpenAiProvider::new(&base, single("k"), "primary").with_fallbacks(vec!["backup".into()]);
     let stream = p.stream_chat(request()).await.unwrap();
     drop(stream);
+    // flaky-ok: 負向檢查（不該再打備援）；等 800ms 比假伺服器的 300ms 多 2.6 倍，機器變慢只會讓檢查變弱、不會誤報失敗
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     assert_eq!(models_seen(&seen), ["primary"]);
 }
