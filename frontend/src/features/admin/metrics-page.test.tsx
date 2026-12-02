@@ -114,6 +114,14 @@ describe('MetricsPage', () => {
     expect(within(rows[1]).getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
     expect(within(rows[2]).getByText('/api/catalog')).toBeInTheDocument()
     expect(within(rows[2]).getByText('50 毫秒')).toBeInTheDocument()
+    expect(within(rows[1]).getByRole('link', { name: /^最慢請求/ })).toHaveAttribute(
+      'href',
+      '/admin/traces?route=%2Fapi%2Fconversations%2F%7Bid%7D%2Fmessages',
+    )
+    expect(within(rows[2]).getByRole('link', { name: /^最慢請求/ })).toHaveAttribute(
+      'href',
+      '/admin/traces?route=%2Fapi%2Fcatalog',
+    )
 
     expect(screen.getByText('ai_unavailable: 2')).toBeInTheDocument()
     expect(within(rows[1]).getByText(/中途取消 1/)).toBeInTheDocument()
@@ -136,6 +144,7 @@ describe('MetricsPage', () => {
     expect(screen.queryByRole('table', { name: '各路由請求統計' })).not.toBeInTheDocument()
     expect(within(list).getByText('/api/catalog')).toBeInTheDocument()
     expect(within(list).getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
+    expect(within(list).getAllByRole('link', { name: /^最慢請求/ })).toHaveLength(2)
   })
 
   it('toggles raw Prometheus exposition text and refreshes on demand', async () => {
