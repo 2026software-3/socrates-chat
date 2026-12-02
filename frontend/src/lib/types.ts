@@ -99,6 +99,36 @@ export type SentMessage = Message & { auto_ended: boolean }
 
 export type SummaryStatus = 'pending' | 'ready' | 'failed'
 
+export type RecommendationSource = 'teacher_list' | 'google_books' | 'open_library'
+export type RecommendationEdition = {
+  book_id: string | null
+  title: string
+  authors: string | null
+  language: string | null
+  publication_year: string | null
+  isbn: string | null
+  source_url: string | null
+  external_sources: { source: string; source_id: string }[]
+}
+export type RecommendationReference = {
+  work_id: string | null
+  source: RecommendationSource
+  editions: RecommendationEdition[]
+}
+export type BookRecommendation = RecommendationReference & {
+  teacher_recommended: boolean
+  reason: string
+  question: string
+}
+export type RecommendationView = {
+  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  recommendations: BookRecommendation[]
+  teacher_reference_list: RecommendationReference[]
+  error_code: string | null
+  retry_at: string | null
+  can_retry: boolean
+}
+
 export type SummaryView = {
   status: SummaryStatus
   stance: string | null

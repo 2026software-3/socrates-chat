@@ -87,6 +87,7 @@ pub(super) struct Candidate {
     pub(super) editions: Vec<Edition>,
     proposal: Option<Proposal>,
     verification: Option<Value>,
+    source_editions: Vec<RecommendationEdition>,
 }
 
 impl Candidate {
@@ -105,6 +106,7 @@ impl Candidate {
         let mut candidate = Self {
             proposal: None,
             verification: None,
+            source_editions: Vec::new(),
             work_id: Some(work.id),
             category: RecommendationCategory::TeacherList,
             teacher_recommended,
@@ -187,8 +189,9 @@ fn external_candidates(
     language: &str,
 ) -> Vec<Candidate> {
     let mut groups: Vec<(Option<String>, Candidate)> = Vec::new();
-    for RecommendationEdition { work_id, book } in books {
-        let Some(edition) = Edition::from_external(book, category) else {
+    for source_edition in books {
+        let work_id = source_edition.work_id.clone();
+        let Some(edition) = Edition::from_external(source_edition.book.clone(), category) else {
             continue;
         };
         if !edition.matches(language)
@@ -212,6 +215,7 @@ fn external_candidates(
             .find(|(key, _)| key.is_some() && *key == work_id)
         {
             group.editions.push(edition);
+            group.source_editions.push(source_edition);
         } else {
             groups.push((
                 work_id,
@@ -222,6 +226,7 @@ fn external_candidates(
                     category,
                     teacher_recommended: false,
                     editions: vec![edition],
+                    source_editions: vec![source_edition],
                 },
             ));
         }
@@ -561,7 +566,62 @@ pub(super) async fn generate(
         .into_iter()
         .filter(|proposal| searched.insert(proposal.query().expect("validated proposal")))
         .collect();
-    let resolved = super::verification::resolve(state, source, &proposals).await?;
+    let mut cached = Vec::new();
+    for proposal in &proposals {
+        let found = if state.config.book_verification_cache_ttl.is_some() {
+            crate::book_verifications::find(&state.pool, &verification_key(state, source, proposal))
+                .await.unwrap_or_else(|error| {
+                    tracing::warn!(class = %crate::error::db_error_class(&error), "shared book verification read failed");
+                    None
+                })
+        } else {
+            None
+        };
+        cached.push(found);
+    }
+    let missing: Vec<_> = proposals
+        .iter()
+        .zip(&cached)
+        .filter(|(_, hit)| hit.is_none())
+        .map(|(p, _)| p.clone())
+        .collect();
+    let mut fresh = match super::verification::resolve(state, source, &missing).await {
+        Ok(outcomes) => outcomes.into_iter(),
+        Err(code) => {
+            let status = if code == SOURCE_FAILED {
+                crate::book_verifications::Status::SourceFailed
+            } else {
+                crate::book_verifications::Status::Unconfirmed
+            };
+            for proposal in &missing {
+                save_verification(state, source, proposal, status, None, &[]).await;
+            }
+            return Err(code);
+        }
+    };
+    let mut resolved = Vec::new();
+    for (index, hit) in cached.iter().enumerate() {
+        let resolution = match hit {
+            Some(identity) => {
+                trace::record("shared_verification_hit", json!({"proposal_index":index}));
+                Some(super::verification::Resolution::from_shared(&identity.name))
+            }
+            None => {
+                let outcome = fresh.next().expect("one resolution per proposal");
+                save_verification(
+                    state,
+                    source,
+                    &proposals[index],
+                    outcome.status,
+                    outcome.resolution.as_ref(),
+                    &[],
+                )
+                .await;
+                outcome.resolution
+            }
+        };
+        resolved.push(resolution);
+    }
     let mut accepted = HashSet::new();
     let mut external_results: Vec<(usize, Recommendation)> = Vec::new();
     // Preserve per-proposal Google-first semantics, but assess each source's candidates
@@ -576,11 +636,6 @@ pub(super) async fn generate(
             RecommendationCategory::OpenLibrary,
         ),
     ] {
-        if matches!(provider, RecommendationSource::GoogleBooks)
-            && !state.book_source.google_available()
-        {
-            continue;
-        }
         let mut owners = Vec::new();
         let mut candidates = Vec::new();
         for (index, proposal) in proposals.iter().enumerate() {
@@ -596,23 +651,59 @@ pub(super) async fn generate(
                 RecommendationSource::GoogleBooks => "Google Books",
                 RecommendationSource::OpenLibrary => "Open Library",
             };
-            trace::record(
-                "source_query",
-                json!({"provider":provider_name,"proposal_index":index,"query":query}),
-            );
-            let books = timeout(
-                std::time::Duration::from_secs(10),
-                state
-                    .book_source
-                    .search_recommendations(provider, &query),
-            )
-            .await
-            .map_err(|_| {trace::record("source_error",json!({"provider":provider_name,"class":"timeout","duration_ms":started.elapsed().as_millis()}));SOURCE_FAILED})?
-            .map_err(|_| {trace::record("source_error",json!({"provider":provider_name,"class":"provider_failure","duration_ms":started.elapsed().as_millis()}));SOURCE_FAILED})?;
+            let books = if let Some(identity) = &cached[index] {
+                if identity
+                    .editions
+                    .first()
+                    .is_none_or(|e| e.book.source != provider_name)
+                {
+                    continue;
+                }
+                identity.editions.clone()
+            } else {
+                if matches!(provider, RecommendationSource::GoogleBooks)
+                    && !state.book_source.google_available()
+                {
+                    continue;
+                }
+                trace::record(
+                    "source_query",
+                    json!({"provider":provider_name,"proposal_index":index,"query":query}),
+                );
+                let lookup = timeout(
+                    std::time::Duration::from_secs(10),
+                    state.book_source.search_recommendations(provider, &query),
+                )
+                .await;
+                match lookup {
+                    Ok(Ok(books)) => books,
+                    failed => {
+                        let class = if failed.is_err() {
+                            "timeout"
+                        } else {
+                            "provider_failure"
+                        };
+                        trace::record(
+                            "source_error",
+                            json!({"provider":provider_name,"class":class,"duration_ms":started.elapsed().as_millis()}),
+                        );
+                        save_verification(
+                            state,
+                            source,
+                            proposal,
+                            crate::book_verifications::Status::SourceFailed,
+                            Some(resolution),
+                            &[],
+                        )
+                        .await;
+                        return Err(SOURCE_FAILED);
+                    }
+                }
+            };
             if trace::enabled() {
                 trace::record(
                     "source_result",
-                    json!({"provider":provider_name,"proposal_index":index,"duration_ms":started.elapsed().as_millis(),"candidates":books.iter().map(|e|json!({"title":e.book.title,"authors":e.book.authors,"language":e.book.language,"source_id":e.book.source_id,"identity_match":resolution.matches(&e.book),"language_allowed":e.book.language.as_deref().is_some_and(|l|language_matches(l,&source.language))})).collect::<Vec<_>>()}),
+                    json!({"provider":provider_name,"proposal_index":index,"cached":cached[index].is_some(),"duration_ms":started.elapsed().as_millis(),"candidates":books.iter().map(|e|json!({"title":e.book.title,"authors":e.book.authors,"language":e.book.language,"source_id":e.book.source_id,"identity_match":resolution.matches(&e.book),"language_allowed":e.book.language.as_deref().is_some_and(|l|language_matches(l,&source.language))})).collect::<Vec<_>>()}),
                 );
             }
             let books = books
@@ -644,7 +735,7 @@ pub(super) async fn generate(
             return Err(INVALID_OUTPUT);
         }
         for book in additional {
-            let owner = candidates
+            let selected = candidates
                 .iter()
                 .position(|candidate| {
                     candidate.editions.iter().any(|edition| {
@@ -653,8 +744,19 @@ pub(super) async fn generate(
                             .any(|other| same_edition(edition, other))
                     })
                 })
-                .map(|i| owners[i])
                 .ok_or(INVALID_OUTPUT)?;
+            let owner = owners[selected];
+            if cached[owner].is_none() {
+                save_verification(
+                    state,
+                    source,
+                    &proposals[owner],
+                    crate::book_verifications::Status::Confirmed,
+                    resolved[owner].as_ref(),
+                    &candidates[selected].source_editions,
+                )
+                .await;
+            }
             accepted.insert(owner);
             if !external_results.iter().any(|(_, other)| {
                 book.editions.iter().any(|edition| {
@@ -675,6 +777,46 @@ pub(super) async fn generate(
         external_results.into_iter().map(|(_, book)| book),
     );
     Ok(finalize(results, &source.language))
+}
+
+fn verification_key<'a>(
+    state: &AppState,
+    source: &'a Source,
+    proposal: &'a Proposal,
+) -> crate::book_verifications::Key<'a> {
+    crate::book_verifications::Key {
+        title: &proposal.title,
+        author: &proposal.author,
+        language: &source.language,
+        rules_version: super::RULES_VERSION,
+        web_verified: state.book_web_search.is_some(),
+    }
+}
+
+async fn save_verification(
+    state: &AppState,
+    source: &Source,
+    proposal: &Proposal,
+    status: crate::book_verifications::Status,
+    resolution: Option<&super::verification::Resolution>,
+    editions: &[RecommendationEdition],
+) {
+    let Some(ttl) = state.config.book_verification_cache_ttl else {
+        return;
+    };
+    let name = resolution.map(super::verification::Resolution::shared_name);
+    if let Err(error) = crate::book_verifications::record(
+        &state.pool,
+        &verification_key(state, source, proposal),
+        status,
+        name.as_ref(),
+        editions,
+        ttl,
+    )
+    .await
+    {
+        tracing::warn!(class = %crate::error::db_error_class(&error), "shared book verification write failed");
+    }
 }
 
 #[cfg(test)]

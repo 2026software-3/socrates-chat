@@ -62,6 +62,7 @@ pub mod book_import;
 pub mod book_recommendations;
 pub mod book_sources;
 pub mod book_store;
+pub mod book_verifications;
 pub mod book_web_search;
 pub mod book_works;
 pub mod books;
@@ -261,6 +262,7 @@ impl AppState {
 
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
+        book_verifications::spawn_cleanup(self.pool.clone());
         diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),
@@ -433,6 +435,7 @@ mod timeout_observability_tests {
             google_books_api_key: None,
             brave_book_search_key: None,
             book_recommendation_diagnostics_dir: None,
+            book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
             cookie_secure: true,

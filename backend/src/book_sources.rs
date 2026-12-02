@@ -68,6 +68,7 @@ pub struct RelatedEdition {
     pub book: BookCandidate,
 }
 /// A recommendation search may have an independently verified provider work identifier.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecommendationEdition {
     pub work_id: Option<String>,
     pub book: BookCandidate,

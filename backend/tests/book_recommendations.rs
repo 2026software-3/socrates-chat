@@ -1468,6 +1468,7 @@ async fn local_diagnostics_unwritable_destination_does_not_fail_recommendation(p
 const VERIFIED_SYNTHETIC_BOOK: &str = r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"合成作者","isbn":"9780306406157","source_index":0,"quote":"正义与社会 合成作者 ISBN 9780306406157 简体中文"}]}"#;
 
 struct VerificationScenario {
+    shared_verification: bool,
     verification: &'static str,
     search_isbn: &'static str,
     detail_isbn: &'static str,
@@ -1479,6 +1480,7 @@ struct VerificationScenario {
 impl Default for VerificationScenario {
     fn default() -> Self {
         Self {
+            shared_verification: false,
             verification: VERIFIED_SYNTHETIC_BOOK,
             search_isbn: "9780306406157",
             detail_isbn: "9780306406157",
@@ -1552,23 +1554,22 @@ async fn verification_fixture(
         choices: Mutex::new(choices),
         ..ScriptedAi::default()
     });
-    let state = AppState::new(
-        pool.clone(),
-        test_config(),
-        Arc::new(FakeIdentity),
-        ai.clone(),
-    )
-    .with_book_source(Arc::new(
-        socrates_chat_backend::book_sources::HttpBookSource::with_urls(
-            Some("synthetic-key".into()),
-            format!("{url}/volumes"),
-            format!("{url}/ol"),
-        ),
-    ))
-    .with_book_web_search(Arc::new(BraveBookSearch::with_url(
-        "synthetic-key".into(),
-        format!("{url}/brave"),
-    )));
+    let mut config = test_config();
+    config.book_verification_cache_ttl = scenario
+        .shared_verification
+        .then_some(Duration::from_secs(86400));
+    let state = AppState::new(pool.clone(), config, Arc::new(FakeIdentity), ai.clone())
+        .with_book_source(Arc::new(
+            socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+                Some("synthetic-key".into()),
+                format!("{url}/volumes"),
+                format!("{url}/ol"),
+            ),
+        ))
+        .with_book_web_search(Arc::new(BraveBookSearch::with_url(
+            "synthetic-key".into(),
+            format!("{url}/brave"),
+        )));
     let app = app(state);
     let actors = seed_actors(&app).await;
     let conv = start_conversation(&app, &actors).await;
@@ -1585,6 +1586,222 @@ async fn verification_fixture(
 }
 
 #[sqlx::test]
+async fn shared_verification_unavailable_does_not_fail_personal_recommendations(pool: PgPool) {
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            shared_verification: true,
+            ..VerificationScenario::default()
+        },
+    )
+    .await;
+    sqlx::query("ALTER TABLE book_verifications RENAME TO unavailable_book_verifications")
+        .execute(&pool)
+        .await
+        .unwrap();
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    let result = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["isbn"],
+        "9780306406157"
+    );
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+    assert_eq!(f.source_calls.lock().unwrap().len(), 2);
+    assert!(
+        !result
+            .to_string()
+            .contains("unavailable_book_verifications")
+    );
+}
+
+#[sqlx::test]
+async fn shared_verification_records_source_failure_and_rechecks_later(pool: PgPool) {
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            shared_verification: true,
+            fail_first_web: true,
+            ..VerificationScenario::default()
+        },
+    )
+    .await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    let first = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(first["status"], "failed");
+    assert_eq!(first["error_code"], "book_source_unavailable");
+    let status: String = sqlx::query_scalar("SELECT status FROM book_verifications")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "source_failed");
+    let next = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &next, "另一場合成討論。").await;
+    finish_dialogue(&f.app, &f.actors, &next).await;
+    assert_eq!(settled(&f.app, &f.actors, &next).await["status"], "ready");
+    assert_eq!(f.web_calls.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn shared_verification_records_unfinished_stages_and_allows_rechecking(pool: PgPool) {
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            shared_verification: true,
+            ..VerificationScenario::default()
+        },
+    )
+    .await;
+    for (verification, expected) in [
+        (
+            r#"{"books":[{"id":0,"status":"author_conflict","title":null,"author":null,"isbn":null,"source_index":null,"quote":""}]}"#,
+            "conflict",
+        ),
+        (
+            r#"{"books":[{"id":0,"status":"uncertain","title":null,"author":null,"isbn":null,"source_index":null,"quote":""}]}"#,
+            "unconfirmed",
+        ),
+        (VERIFIED_SYNTHETIC_BOOK, "name_confirmed"),
+    ] {
+        sqlx::query("DELETE FROM book_verifications")
+            .execute(&pool)
+            .await
+            .unwrap();
+        *f.ai.choices.lock().unwrap() = [NEEDS_SOURCE, verification, REJECT_ALL].into();
+        let first = start_conversation(&f.app, &f.actors).await;
+        seed_student_message(&pool, &first, "合成的第一場討論。").await;
+        finish_dialogue(&f.app, &f.actors, &first).await;
+        assert_eq!(
+            settled(&f.app, &f.actors, &first).await["status"],
+            "no_results"
+        );
+        let status: String = sqlx::query_scalar("SELECT status FROM book_verifications")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, expected);
+        let before = f.web_calls.lock().unwrap().len();
+        *f.ai.choices.lock().unwrap() = [NEEDS_SOURCE, VERIFIED_SYNTHETIC_BOOK, COVERED].into();
+        let second = start_conversation(&f.app, &f.actors).await;
+        seed_student_message(&pool, &second, "合成的第二場討論。").await;
+        finish_dialogue(&f.app, &f.actors, &second).await;
+        assert_eq!(settled(&f.app, &f.actors, &second).await["status"], "ready");
+        assert_eq!(
+            f.web_calls.lock().unwrap().len(),
+            before + 1,
+            "unfinished identity must be rechecked"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn shared_verification_reuses_three_stages_but_reassesses_each_conversation(pool: PgPool) {
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            shared_verification: true,
+            ..VerificationScenario::default()
+        },
+    )
+    .await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
+    f.ai.choices.lock().unwrap().extend([NEEDS_SOURCE, r#"{"picks":[{"id":"0","reason":"這一場的新理由。","question":"這一場的新問題？"}],"proposals":[]}"#]);
+    let second = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &second, "新的合成討論。second-private@example.test").await;
+    finish_dialogue(&f.app, &f.actors, &second).await;
+    let result = settled(&f.app, &f.actors, &second).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(result["recommendations"][0]["reason"], "這一場的新理由。");
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["isbn"],
+        "9780306406157"
+    );
+    assert_eq!(
+        f.web_calls.lock().unwrap().len(),
+        1,
+        "shared identity must skip another Brave query"
+    );
+    assert_eq!(
+        f.source_calls.lock().unwrap().len(),
+        2,
+        "shared identity must skip Google search and detail"
+    );
+    assert_eq!(f.ai.requests.lock().unwrap().len(), 5);
+    let saved: Value = sqlx::query_scalar("SELECT to_jsonb(v) FROM book_verifications v")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved["proposal_title"], "正義與社會");
+    assert_eq!(saved["name"]["title"], "正义与社会");
+    assert_eq!(saved["editions"][0]["book"]["source_id"], "synthetic-isbn");
+    assert_eq!(saved["status"], "confirmed");
+    let text = saved.to_string();
+    for private in [
+        "private@example.test",
+        "second-private@example.test",
+        "這一場的新理由",
+        "這一場的新問題",
+        &f.conv,
+        &second,
+        "synthetic-key",
+    ] {
+        assert!(
+            !text.contains(private),
+            "shared record must contain public book data only"
+        );
+    }
+    let teacher_books: i64 = sqlx::query_scalar("SELECT count(*) FROM books")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        teacher_books, 0,
+        "verified books must remain separate from the teacher catalog"
+    );
+    let deletion = send(
+        &f.app,
+        json_req(
+            "DELETE",
+            &format!("/api/conversations/{}", f.conv),
+            Some(&f.actors.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(deletion.status(), StatusCode::NO_CONTENT);
+    assert_eq!(settled(&f.app, &f.actors, &second).await["status"], "ready");
+    let shared: i64 = sqlx::query_scalar("SELECT count(*) FROM book_verifications")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        shared, 1,
+        "deleting a personal result must not remove public identities"
+    );
+    f.ai.choices
+        .lock()
+        .unwrap()
+        .extend([NEEDS_SOURCE, REJECT_ALL]);
+    let unrelated = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &unrelated, "另一個不適合這本書的合成討論。").await;
+    finish_dialogue(&f.app, &f.actors, &unrelated).await;
+    assert_eq!(
+        settled(&f.app, &f.actors, &unrelated).await["status"],
+        "no_results"
+    );
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+    let status: String = sqlx::query_scalar("SELECT status FROM book_verifications")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        status, "confirmed",
+        "unrelated discussion must not invalidate a public book's identity"
+    );
+}
+
+#[sqlx::test]
 async fn web_verification_verified_isbn_reaches_saved_recommendation_despite_name_and_language_disagreement(
     pool: PgPool,
 ) {
@@ -1592,6 +1809,11 @@ async fn web_verification_verified_isbn_reaches_saved_recommendation_despite_nam
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
     let result = settled(&f.app, &f.actors, &f.conv).await;
     assert_eq!(result["status"], "ready", "{result}");
+    let shared: i64 = sqlx::query_scalar("SELECT count(*) FROM book_verifications")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(shared, 0, "shared storage is disabled by default");
     let edition = &result["recommendations"][0]["editions"][0];
     assert_eq!(edition["title"], "正义与社会");
     assert_eq!(edition["authors"], "作者省略名");

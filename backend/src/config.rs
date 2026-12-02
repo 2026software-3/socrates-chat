@@ -22,6 +22,8 @@ pub struct Config {
     pub brave_book_search_key: Option<String>,
     /// Opt-in local recommendation diagnostics; never served through the API.
     pub book_recommendation_diagnostics_dir: Option<PathBuf>,
+    /// Shared public-book identity records; opt in only after source storage rights are confirmed.
+    pub book_verification_cache_ttl: Option<Duration>,
     /// 首次登入即成為管理者的信箱（小寫）。
     pub admin_emails: Vec<String>,
     /// 首位管理者內建登入的初始密碼；沒設定就不建立內建管理者帳號，只能用 Google 登入。
@@ -357,6 +359,20 @@ impl Config {
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
+            book_verification_cache_ttl: if parse_or::<bool>(
+                "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
+                false,
+            )? {
+                let seconds = parse_or::<u64>("BOOK_VERIFICATION_CACHE_TTL_SECS", 86400)?;
+                if !(1..=2_592_000).contains(&seconds) {
+                    return Err(ConfigError(
+                        "BOOK_VERIFICATION_CACHE_TTL_SECS must be between 1 and 2592000".into(),
+                    ));
+                }
+                Some(Duration::from_secs(seconds))
+            } else {
+                None
+            },
             book_recommendation_diagnostics_dir: parse_or::<bool>(
                 "BOOK_RECOMMENDATION_DIAGNOSTICS",
                 false,

@@ -1213,6 +1213,7 @@ mod tests {
             google_books_api_key: None,
             brave_book_search_key: None,
             book_recommendation_diagnostics_dir: None,
+            book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
             cookie_secure: true,

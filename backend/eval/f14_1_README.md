@@ -1,6 +1,6 @@
 # F-14.1 推薦品質評估
 
-對應 #81 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v6/<對話語言>`，評估程式版本為 `f14.1-eval-v3`。
+對應 #81 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v7/<對話語言>`，評估程式版本為 `f14.1-eval-v3`。
 
 繁體中文、英文和西班牙文各有九個情境，涵蓋公平與責任、立場歸屬、短對話、外部查詢門檻、空書庫提出具體書籍、導讀／原書辨識、僅憑書名、明確改變觀點，以及只能讀取總結。每個情境用正式流程的提示與 JSON 契約。評分檢查相關性、忠於學生表達與可得書目資料、思考題是否開放、語言是否一致，以及該情境特有的要求。五項都通過才算該情境通過，評分不依賴固定措辭。
 
@@ -20,6 +20,21 @@ cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 整份書單只要有合適的同語言作品，就排除英文備援，不補滿五本；完全沒有才接受英文。一般中文 `zh`、`chi`、`zho` 可用，Google 詳情明確標簡體則排除。同 ISBN 書店網頁標簡體而 Google 詳情標 `zh` 時，依需求方決定採用 Google 的 `zh`。
 
 推薦輸入以 48,000 UTF-8 bytes 為上限，超限改用題目及既有總結。每本書每個書目來源的搜尋與詳情共用十秒預算。來源錯誤與逾時視為失敗，可手動重試；正常無結果及成功結果保存快照，再次開啟直接讀取。
+
+## 系統共用書目查核紀錄
+
+確認所有來源的保存條件後，可設定 `BOOK_RECOMMENDATION_SHARED_VERIFICATION=true`；預設關閉，不需變更既有 AI 模型或金鑰。`BOOK_VERIFICATION_CACHE_TTL_SECS` 預設 86400，接受 1～2592000 秒，過期後重新查核。有效期限是技術參數，不能替代來源授權。
+
+資料保存在 PostgreSQL 的 `book_verifications`，三階段分別為 `proposal_title`／`proposal_author`、`name`、`editions`。另存 `status`、`checked_at`、`expires_at`、`rules_version`、`language`、`web_verified`；不與帳號或對話建立關聯，不加入教師書庫。不保存完整搜尋結果、原始 AI 回應、對話、總結、推薦理由或思考題。
+
+只有 `confirmed`、仍有效且規則相符的資料能略過外部查詢；每場仍由 AI 判斷相關性。`unconfirmed`、`name_confirmed`、`conflict`、`source_failed` 均可再次查核。既有本機 `tmp/` 診斷及個人推薦快照維持各自用途，不會自動搬入共用紀錄。
+
+查詢公開書目狀態可使用：
+
+```sql
+SELECT proposal_title, proposal_author, status, checked_at, expires_at, rules_version
+FROM book_verifications ORDER BY checked_at DESC LIMIT 20;
+```
 
 ## Brave 前置書目核對
 
@@ -41,6 +56,7 @@ cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 
 - `ai_request`／`ai_selection`：交給 AI 的候選書目、選中 ID 與新提議的書名作者；不含完整提示或回應。
 - `source_query`／`source_result`：實際查詢字串、來源候選、身分及語言預篩結果。
+- `shared_verification_hit`：命中共用的可靠對應；對應 `source_result` 的 `cached: true` 表示重用公開書目，沒有再次查詢外部服務。
 - `ai_usage`：供應商回報的模型與 token 數量；`null` 表示未提供，不能視為零。供應商重試可能產生多筆。
 - `ai_error`／`source_http_error`／`source_error`：錯誤分類、HTTP 狀態與耗時；不保存回應本文。
 - `selection_final`：語言優先與數量限制後的書目；`result` 才是該次資料庫實際保存的結果。
@@ -58,9 +74,13 @@ cargo test --manifest-path backend/Cargo.toml --test book_recommendations -- --t
 CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
 cargo test --manifest-path backend/Cargo.toml --test book_sources -- --test-threads=1
 CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+cargo test --manifest-path backend/Cargo.toml --test book_verifications -- --test-threads=1
+CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
 cargo test --manifest-path backend/Cargo.toml --lib book_ -- --test-threads=1
 ```
 
 Brave 整合情境可加 `web_verification_` 篩選。涵蓋成功保存、ISBN 不符、引用與欄位無證據、作者與語言差異、部分無法確認、不相關、來源失敗及重試、教師書單免查、快照重開不重算。來源介面另測三語搜尋、回傳上限與來源錯誤。診斷測試涵蓋隱私、停用、並行隔離、權限、中斷、重試另存及模擬供應商 token 用量。
 
 真實模型評估需要另行設定評分模型與額度；離線契約及整合測試不等同推薦品質已通過。
+
+共用紀錄情境可用 `--test book_recommendations shared_verification_` 篩選；涵蓋三階段跨場重用、逐場重判相關性、未完成狀態、來源失敗、共用資料庫不可用及個人刪除不影響共用書目。`book_verifications` 另驗證查核鍵隔離、過期清理、同 ISBN 對應及並行衝突，不需真實搜尋或模型額度。

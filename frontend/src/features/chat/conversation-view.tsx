@@ -18,6 +18,7 @@ import { StageIndicator } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
+import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
 import { useT } from '@/i18n'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
@@ -175,6 +176,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           <div className="space-y-4 px-4 pb-6 md:px-8">
             <p className="text-muted-foreground text-sm">{t('chat.ended.readonly')}</p>
             <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
+            {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} />
           </div>

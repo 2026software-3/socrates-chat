@@ -189,6 +189,7 @@ fn cases() -> Vec<Case> {
 
 fn fixture_book(title: &str, description: Option<&str>, language: &str) -> Candidate {
     Candidate {
+        source_editions: Vec::new(),
         proposal: None,
         verification: None,
         work_id: None,
