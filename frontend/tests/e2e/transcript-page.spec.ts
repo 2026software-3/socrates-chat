@@ -9,8 +9,10 @@ const classroom = `/teacher/classrooms/${ROSTER_ROOM}`
 const student = `${classroom}/students/${ROSTER_STUDENT}`
 const transcript = `${classroom}/conversations/${TRANSCRIPT_ID}`
 const apiPath = `/api/summaries/${TRANSCRIPT_ID}/messages`
-const studentReturn = (page: Page) => page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: LONG_NAME })
-const messages = (page: Page) => page.getByRole('list', { name: '對話內容' })
+// Figma E23：標題「學生｜活動」的學生名稱連回學生頁
+const studentReturn = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 }).getByRole('link', { name: LONG_NAME })
+const messages = (page: Page) => page.getByRole('list', { name: '對話原文' })
+const bodies = (list: Locator) => list.getByRole('listitem').locator(':scope > div > p:last-child')
 
 async function open(page: Page, path = transcript, scenario = 'transcript') {
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: TRANSCRIPT_SCENARIO, value: scenario })
@@ -41,7 +43,8 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   await loginAs('teacher')
   await open(page)
   const content = page.getByRole('main')
-  await expect(content.getByRole('heading', { name: TRANSCRIPT_TITLE, level: 1 })).toBeVisible()
+  await expect(content.getByRole('heading', { level: 1 })).toContainText(TRANSCRIPT_TITLE)
+  await expect(page.getByRole('banner')).toContainText('對話原文')
   const displayedDate = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeZone: 'Asia/Taipei' })
     .format(new Date(TRANSCRIPT_END))
   await expect(content.getByText(`結束於 ${displayedDate}`)).toBeVisible()
@@ -49,13 +52,14 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   const list = messages(page)
   const entries = list.getByRole('listitem')
   await expect(entries).toHaveCount(TRANSCRIPT_MESSAGES.length)
-  const texts = entries.locator('p')
+  const texts = bodies(list)
   expect(await texts.allTextContents()).toEqual([...TRANSCRIPT_MESSAGES])
   for (let index = 0; index < TRANSCRIPT_MESSAGES.length; index += 1) {
-    await expect(entries.nth(index).getByText(index % 2 ? LONG_NAME : 'AI', { exact: true })).toBeVisible()
+    await expect(entries.nth(index).getByText(index % 2 ? LONG_NAME : '蘇格拉底', { exact: true })).toBeVisible()
+    await expect(entries.nth(index).getByText(new RegExp(`^${index + 1} ／`))).toBeVisible()
   }
-  await expect(entries.last().getByText('語音輸入')).toBeVisible()
-  await expect(entries.first().getByText('語音輸入')).toHaveCount(0)
+  await expect(entries.last().getByText(/語音轉文字/)).toBeVisible()
+  await expect(entries.first().getByText(/語音轉文字/)).toHaveCount(0)
   const ai = await entries.first().locator(':scope > div').boundingBox()
   const studentMessage = await entries.nth(1).locator(':scope > div').boundingBox()
   const row = await entries.first().boundingBox()
@@ -64,7 +68,7 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   expect(studentMessage!.x + studentMessage!.width).toBeCloseTo(row!.x + row!.width, 0)
   await expect(texts.nth(1)).toHaveCSS('white-space', 'pre-wrap')
   await expectWrap(texts.nth(1))
-  if (info.project.name === 'mobile') await expectWrap(entries.nth(1).getByText(LONG_NAME))
+  if (info.project.name === 'mobile') await expectWrap(entries.nth(1).getByText(LONG_NAME, { exact: true }))
   expect(await page.locator('html').evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
   expect(await list.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
 
@@ -75,7 +79,7 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   const back = page.getByRole('banner').getByRole('link', { name: '返回教室' })
   const crumb = studentReturn(page)
   await expect(back).toHaveAttribute('href', classroom)
-  for (const target of [back, crumb, content.getByRole('link', { name: '教室管理' })]) await expect44(target)
+  for (const target of [back, crumb]) await expect44(target)
   await crumb.press('Shift+Tab')
   await page.keyboard.press('Tab')
   await expect(crumb).toBeFocused()
@@ -125,7 +129,7 @@ test.describe('transcript flows independent of viewport', () => {
     await loginAs('admin')
     await open(page, transcript.replace('/teacher/', '/admin/'))
     await expect(messages(page).getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length)
-    expect(await messages(page).locator('p').allTextContents()).toEqual(TRANSCRIPT_MESSAGES.map(() => 'message'))
+    expect(await bodies(messages(page)).allTextContents()).toEqual(TRANSCRIPT_MESSAGES.map(() => 'message'))
     await expect(studentReturn(page)).toHaveAttribute('href', student.replace('/teacher/', '/admin/'))
   })
 

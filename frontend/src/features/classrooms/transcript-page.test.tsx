@@ -37,22 +37,22 @@ function setup(data: Transcript | Response | HttpResponseResolver = transcript()
 describe('TranscriptPage', () => {
   it('shows the whole conversation in order, labelled by who spoke', async () => {
     setup()
-    expect(await screen.findByRole('heading', { name: '電車難題' })).toBeInTheDocument()
-    const items = within(screen.getByRole('list', { name: '對話內容' })).getAllByRole('listitem')
+    expect(await screen.findByRole('heading', { name: /電車難題/ })).toBeInTheDocument()
+    const items = within(screen.getByRole('list', { name: '對話原文' })).getAllByRole('listitem')
     expect(items).toHaveLength(3)
     expect(within(items[0]).getByText('王小明')).toBeInTheDocument()
     expect(within(items[0]).getByText('我會拉桿。')).toBeInTheDocument()
-    expect(within(items[1]).getByText('AI')).toBeInTheDocument()
+    expect(within(items[1]).getByText('蘇格拉底')).toBeInTheDocument()
     expect(within(items[1]).getByText('為什麼五個人比一個人重要？')).toBeInTheDocument()
     expect(within(items[2]).getByText('王小明')).toBeInTheDocument()
     expect(within(items[2]).getByText('因為傷害較少。')).toBeInTheDocument()
-    expect(within(items[2]).getByText('語音輸入')).toBeInTheDocument()
+    expect(within(items[2]).getByText(/語音轉文字/)).toBeInTheDocument()
     expect(screen.getByText(`結束於 ${formatDate(transcript().ended_at, 'zh-TW')}`)).toBeVisible()
   })
 
   it('is read-only: no message box or mutation controls', async () => {
     setup()
-    await screen.findByRole('heading', { name: '電車難題' })
+    await screen.findByRole('heading', { name: /電車難題/ })
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /送出|傳送|編輯|刪除/u })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /送出|傳送|編輯|刪除/u })).not.toBeInTheDocument()
@@ -60,7 +60,7 @@ describe('TranscriptPage', () => {
 
   it('links back to the student page in the same classroom', async () => {
     setup()
-    await screen.findByRole('heading', { name: '電車難題' })
+    await screen.findByRole('heading', { name: /電車難題/ })
     expect(screen.getByRole('link', { name: '王小明' })).toHaveAttribute('href', '/teacher/classrooms/room-1/students/s1')
   })
 
@@ -69,7 +69,7 @@ describe('TranscriptPage', () => {
       messages: transcript().messages.map((m) => ({ ...m, content: 'message' })),
     })
     setup(masked, { admin: true }, '/admin')
-    await screen.findByRole('heading', { name: '電車難題' })
+    await screen.findByRole('heading', { name: /電車難題/ })
     expect(screen.getAllByText('message')).toHaveLength(3)
     expect(screen.queryByText('我會拉桿。')).not.toBeInTheDocument()
   })
@@ -77,7 +77,7 @@ describe('TranscriptPage', () => {
   it('shows the not-found error when the conversation is not available to this teacher', async () => {
     setup(apiError(404, 'not_found'))
     expect(await screen.findByRole('alert')).toHaveTextContent('找不到資料。')
-    expect(screen.queryByRole('list', { name: '對話內容' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: '對話原文' })).not.toBeInTheDocument()
   })
 })
 
@@ -99,7 +99,7 @@ describe('Vedute transcript states', () => {
     } finally {
       release()
     }
-    expect(await screen.findByRole('heading', { name: '電車難題' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: /電車難題/ })).toBeVisible()
     expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
     expect(skeleton).not.toBeNull()
   })
@@ -115,10 +115,10 @@ describe('Vedute transcript states', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('系統發生錯誤，請稍後再試。')
-    expect(screen.queryByRole('list', { name: '對話內容' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: '對話原文' })).not.toBeInTheDocument()
     retry = true
     await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
-    expect(await screen.findByRole('list', { name: '對話內容' })).toBeVisible()
+    expect(await screen.findByRole('list', { name: '對話原文' })).toBeVisible()
     expect(requests.length).toBeGreaterThanOrEqual(2)
     expect(new Set(requests)).toEqual(new Set(['/api/summaries/c1/messages?language=zh-TW']))
     expect(alert).toHaveClass('vedute-alert')
@@ -126,7 +126,7 @@ describe('Vedute transcript states', () => {
 
   it('explains a successful empty response without losing the read-only context', async () => {
     setup(transcript({ messages: [] }))
-    await screen.findByRole('heading', { name: '電車難題' })
+    await screen.findByRole('heading', { name: /電車難題/ })
     const page = within(screen.getByRole('main'))
     expect(page.getByText(/唯讀/u)).toBeVisible()
     expect(page.queryAllByRole('listitem')).toHaveLength(0)
@@ -141,7 +141,7 @@ describe('Vedute transcript states', () => {
       return HttpResponse.json(transcript())
     }, { student: true }, prefix)
     expect(await screen.findByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
-    expect(screen.queryByRole('list', { name: '對話內容' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: '對話原文' })).not.toBeInTheDocument()
     expect(requests).toBe(0)
   })
 })

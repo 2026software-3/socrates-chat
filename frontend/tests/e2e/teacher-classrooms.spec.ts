@@ -10,6 +10,15 @@ function card(page: Page, name: string) {
   return page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) })
 }
 
+function more(page: Page, name: string) {
+  return card(page, name).getByRole('button', { name: `${name}的更多操作` })
+}
+
+async function choose(page: Page, name: string, item: string) {
+  await more(page, name).click()
+  await page.getByRole('menuitem', { name: item }).click()
+}
+
 async function expectTargetSize(target: Locator) {
   const { width, height } = await target.evaluate((element) => {
     const style = getComputedStyle(element)
@@ -62,9 +71,7 @@ test('matches the responsive list and supports keyboard switching', async ({ pag
 
   for (const target of [
     active, archived, create, enter,
-    card(page, '合成 A 班').getByRole('button', { name: '編輯 合成 A 班' }),
-    card(page, '合成 A 班').getByRole('button', { name: '封存教室' }),
-    card(page, '合成 A 班').getByRole('button', { name: '刪除教室' }),
+    more(page, '合成 A 班'),
   ]) await expectTargetSize(target)
   await expectNoHorizontalOverflow(page)
   await expectNoA11yViolations(page)
@@ -115,13 +122,13 @@ test('creates, edits, archives, restores and deletes a classroom', async ({ page
   await createButton.click()
   await expect(card(page, '合成新教室')).toBeVisible()
 
-  await card(page, '合成新教室').getByRole('button', { name: '編輯 合成新教室' }).click()
+  await choose(page, '合成新教室', '編輯教室')
   const edit = page.getByRole('dialog')
   await edit.getByLabel('教室名稱').fill('合成編輯教室')
   await edit.getByRole('button', { name: '儲存變更' }).click()
 
   const edited = card(page, '合成編輯教室')
-  await edited.getByRole('button', { name: '封存教室' }).click()
+  await choose(page, '合成編輯教室', '封存教室')
   const archive = page.getByRole('alertdialog')
   await expect(archive).toContainText('確定要封存「合成編輯教室」嗎？')
   await expectNoHorizontalOverflow(page)
@@ -130,18 +137,19 @@ test('creates, edits, archives, restores and deletes a classroom', async ({ page
   await expectScreenshot(page, 'classrooms-archive.png', { fullPage: false })
   await archive.getByRole('button', { name: '取消' }).click()
   await expect(edited).toBeVisible()
-  await edited.getByRole('button', { name: '封存教室' }).click()
+  await choose(page, '合成編輯教室', '封存教室')
   await archive.getByRole('button', { name: '封存', exact: true }).click()
   await expect(edited).toHaveCount(0)
 
   const archived = page.getByRole('tab', { name: /已封存/ })
   const active = page.getByRole('tab', { name: /使用中/ })
   await archived.click()
-  await expect(edited.getByRole('button', { name: '編輯 合成編輯教室' })).toBeDisabled()
-  await edited.getByRole('button', { name: '復原教室' }).click()
+  await more(page, '合成編輯教室').click()
+  await expect(page.getByRole('menuitem', { name: '編輯教室' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: '復原教室' }).click()
   await expect(edited).toHaveCount(0)
   await active.click()
-  await edited.getByRole('button', { name: '刪除教室' }).click()
+  await choose(page, '合成編輯教室', '刪除教室')
   const deletion = page.getByRole('dialog')
   const remove = deletion.getByRole('button', { name: '永久刪除' })
   await expect(remove).toBeDisabled()
@@ -168,9 +176,7 @@ test('mobile navigation leaves classroom actions reachable while scrolling', asy
   }).toBe(true)
   for (const target of [
     enter,
-    lastCard.getByRole('button', { name: '編輯 合成 C 班' }),
-    lastCard.getByRole('button', { name: '封存教室' }),
-    lastCard.getByRole('button', { name: '刪除教室' }),
+    more(page, '合成 C 班'),
   ]) {
     await target.click({ trial: true })
   }

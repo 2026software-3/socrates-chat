@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { assert, describe, expect, it } from 'vitest'
 import type { Classroom } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, chooseMenuItem, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const existing: Classroom = {
@@ -181,7 +181,7 @@ describe('classroom management', () => {
     const title = await screen.findByRole('heading', { name: existing.name })
     const card = title.closest<HTMLElement>('[data-vedute-plate-card]')
     assert(card, 'The edit action should be inside the matching classroom card')
-    await userEvent.click(within(card).getByRole('button', { name: '編輯 2026 春季班' }))
+    await chooseMenuItem(within(card).getByRole('button', { name: '2026 春季班的更多操作' }), '編輯教室')
     const dialog = await screen.findByRole('dialog')
     await userEvent.clear(within(dialog).getByLabelText('教室名稱'))
     await userEvent.type(within(dialog).getByLabelText('教室名稱'), '2026 春季哲學班')
@@ -238,7 +238,7 @@ it('archives a classroom, moves it to the archived view and restores it', async 
   )
   renderTeacher()
   await screen.findByText(existing.name)
-  await userEvent.click(screen.getByRole('button', { name: '封存教室' }))
+  await chooseMenuItem(screen.getByRole('button', { name: `${existing.name}的更多操作` }), '封存教室')
   const confirm = await screen.findByRole('alertdialog')
   expect(confirm).toHaveTextContent(`確定要封存「${existing.name}」嗎？`)
   await userEvent.click(within(confirm).getByRole('button', { name: '封存' }))
@@ -246,8 +246,10 @@ it('archives a classroom, moves it to the archived view and restores it', async 
   await waitFor(() => expect(screen.queryByText(existing.name)).not.toBeInTheDocument())
   await userEvent.click(screen.getByRole('tab', { name: /已封存/ }))
   expect(await screen.findByText('已封存（唯讀）')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: `編輯 ${existing.name}` })).toBeDisabled()
-  await userEvent.click(screen.getByRole('button', { name: '復原教室' }))
+  await userEvent.click(screen.getByRole('button', { name: `${existing.name}的更多操作` }))
+  // 已封存的教室唯讀：選單裡沒有編輯
+  expect(screen.queryByRole('menuitem', { name: '編輯教室' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitem', { name: '復原教室' }))
   await waitFor(() => expect(screen.queryByText('已封存（唯讀）')).not.toBeInTheDocument())
   expect(row.is_archived).toBe(false)
 })
@@ -266,7 +268,7 @@ it('deletes a classroom only after its name is typed, even when archived', async
   renderTeacher()
   await screen.findByText('你還沒有教室，先建立一間吧。')
   await userEvent.click(screen.getByRole('tab', { name: /已封存/ }))
-  await userEvent.click(await screen.findByRole('button', { name: '刪除教室' }))
+  await chooseMenuItem(await screen.findByRole('button', { name: `${existing.name}的更多操作` }), '刪除教室')
   const confirm = screen.getByRole('button', { name: '永久刪除' })
   expect(confirm).toBeDisabled()
   await userEvent.type(screen.getByLabelText(`請輸入「${existing.name}」以確認`), existing.name)

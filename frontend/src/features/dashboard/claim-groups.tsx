@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Users } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
+import { toRoman } from '@/components/vedute/scales'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { api } from '@/lib/api'
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { usePollState } from '@/lib/ai-jobs'
 import type { TopicDistribution } from '@/lib/types'
+
+/** 主張欄頭的 2px 底線與理由卡的 3px 左線，與 StackBar 預設配色同序（DESIGN.md：龐貝藍 → 赭金 → 銅綠 → 淡墨），讓圖例與欄位對得起來。 */
+const CLAIM_RULE = ['border-caeruleum', 'border-ochra-graphic', 'border-aerugo'] as const
 
 /**
  * 活動內一個題目的「主張分布」：每列是一種主張（AI 把意思相近的歸成一群並命名），
@@ -68,38 +73,20 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
             ariaLabel={t('dashboard.claims')}
             segments={groups.map(({ label, count }) => ({ label, value: count }))}
           />
-          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {groups.map(({ label, other, name, count, percentage, reasons }) => {
-              const header = (
-                <>
-                  <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
-                  <span className="type-note whitespace-nowrap text-ink-soft">
-                    {count}<span className="ml-1">({percentage})</span>
-                  </span>
-                </>
-              )
-              const layout = 'type-body-strong flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 p-2'
-              return (
-                <li key={other ? '__other__' : name} data-testid="claim-group" className="min-w-0 border border-ink-faint">
-                  {reasons.length === 0 ? (
-                    <div className={layout}>{header}</div>
-                  ) : (
-                    <details className="group">
-                      <summary className={`${layout} cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-solid -outline-offset-2 focus-visible:outline-chalk`}>
-                        {header}
-                        <ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
-                      </summary>
-                      <div className="space-y-1 border-t border-ink-faint p-3">
-                        <p className="type-note text-ink-soft">{t('dashboard.claims.reasons')}</p>
-                        <ul className="type-note list-disc space-y-1 pl-5 text-ink">
-                          {reasons.map((reason) => <li key={reason} className="wrap-anywhere">{reason}</li>)}
-                        </ul>
-                      </div>
-                    </details>
-                  )}
-                </li>
-              )
-            })}
+          {/* DESIGN.md E12：各主張一欄（桌機三欄、平板兩欄），欄頭是主張名＋人數＋2px 主張色底線，下面是理由卡；
+              手機改成可收合段落，預設展開第一段。 */}
+          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
+            {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
+              <ClaimColumn
+                key={other ? '__other__' : name}
+                label={label}
+                count={count}
+                percentage={percentage}
+                reasons={reasons}
+                rule={CLAIM_RULE[index] ?? 'border-ink-faint'}
+                defaultOpen={index === 0}
+              />
+            ))}
           </ul>
         </>
       )}
@@ -131,5 +118,60 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
         </div>
       ) : null}
     </div>
+  )
+}
+
+function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
+  label: string
+  count: number
+  percentage: string
+  reasons: readonly string[]
+  rule: string
+  defaultOpen: boolean
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(defaultOpen)
+  const id = useId()
+  const header = (
+    <>
+      <span className="type-h3 min-w-0 flex-1 wrap-anywhere text-ink">{label}</span>
+      <span className="type-note whitespace-nowrap text-ink-soft">
+        {count}<span className="ml-1">({percentage})</span>
+      </span>
+    </>
+  )
+  const headerLayout = `flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 border-b-2 py-2 ${rule}`
+  // 桌機與平板各欄一律展開；手機才是可收合段落
+  const wide = useMediaQuery('(min-width: 768px)')
+  const collapsible = !wide && reasons.length > 0
+  const expanded = !collapsible || open
+  return (
+    <li data-testid="claim-group" className="min-w-0 space-y-3">
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((v) => !v)}
+          className={`${headerLayout} cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-solid -outline-offset-2 focus-visible:outline-chalk`}
+        >
+          {header}
+          <ChevronDown className={`size-4 shrink-0 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+      ) : <div className={headerLayout}>{header}</div>}
+      {reasons.length > 0 && expanded ? (
+        <div id={id}>
+          <p className="sr-only">{t('dashboard.claims.reasons')}</p>
+          <ol className="space-y-3">
+            {reasons.map((reason, rank) => (
+              <li key={reason} className={`flex gap-2 border-l-3 bg-surface py-2 pr-2 pl-3 ${rule}`}>
+                <span aria-hidden="true" className="type-latin-small shrink-0 text-ink-soft">{toRoman(rank + 1)}.</span>
+                <span className="type-body-strong min-w-0 wrap-anywhere text-ink">{reason}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </li>
   )
 }

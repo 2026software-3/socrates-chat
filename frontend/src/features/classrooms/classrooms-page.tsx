@@ -1,4 +1,4 @@
-import { ArrowRight, Pencil, Plus } from 'lucide-react'
+import { Archive, ArrowRight, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { MoreMenu } from '@/components/vedute/more-menu'
 import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -267,36 +268,40 @@ export function ClassroomsPage() {
                             {[classroom.year_label, classroom.description].filter(Boolean).join(' · ')}
                           </p>
                         ) : null}
-                        {archived ? <p className="type-note text-ink-soft">{t('classrooms.archived')}</p> : null}
+                        {archived ? (
+                          <p className="type-note inline-flex items-center gap-1.5 text-ink-soft">
+                            <Archive aria-hidden="true" className="size-4 shrink-0" />
+                            {t('classrooms.archived')}
+                          </p>
+                        ) : null}
                         {canCreate && classroom.ai_model_missing ? (
                           <Button asChild variant="link">
                             <Link to={`${base}/${classroom.id}/ai`}>{t('classrooms.noModel.row')}</Link>
                           </Button>
                         ) : null}
-                        <div className="flex flex-wrap gap-1">
-                          <Button
-                            variant="icon"
-                            disabled={archived || !!archiving}
-                            aria-label={t('classrooms.edit', { name: classroom.name })}
-                            onClick={() => {
+                      </div>
+                    }
+                    headerAction={
+                      <MoreMenu
+                        label={t('common.moreActions', { name: classroom.name })}
+                        disabled={!!archiving}
+                        items={[
+                          !archived && {
+                            label: t('classrooms.editAction'),
+                            icon: Pencil,
+                            onSelect: () => {
                               setNotice('')
                               setEditing(classroom)
-                            }}
-                          >
-                            <Pencil aria-hidden />
-                          </Button>
-                          <Button
-                            variant="quiet"
-                            disabled={!!archiving}
-                            onClick={() => (archived ? void toggleArchive(classroom) : setConfirmArchive(classroom))}
-                          >
-                            {t(archived ? 'classrooms.restore' : 'classrooms.archive')}
-                          </Button>
-                          <Button variant="quiet" disabled={!!archiving} onClick={() => setDeleting(classroom)}>
-                            {t('classrooms.delete')}
-                          </Button>
-                        </div>
-                      </div>
+                            },
+                          },
+                          {
+                            label: t(archived ? 'classrooms.restore' : 'classrooms.archive'),
+                            icon: archived ? RotateCcw : Archive,
+                            onSelect: () => (archived ? void toggleArchive(classroom) : setConfirmArchive(classroom)),
+                          },
+                          { label: t('classrooms.delete'), icon: Trash2, destructive: true, onSelect: () => setDeleting(classroom) },
+                        ]}
+                      />
                     }
                     action={
                       <Button asChild variant={archived ? 'quiet' : 'primary'}>

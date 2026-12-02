@@ -51,8 +51,9 @@ test('opens the roster with the keyboard and fits long student data at every wid
   await expect(roster).toBeFocused()
   await expect(page).toHaveURL(new RegExp(`${detail}/students$`))
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
-  const name = panel.getByText(LONG_NAME)
-  const link = panel.getByRole('link', { name: LONG_EMAIL })
+  // Figma E03：姓名連到學生頁，電子郵件是一項 Data/Meta
+  const link = panel.getByRole('link', { name: LONG_NAME })
+  const name = panel.getByText(LONG_EMAIL)
   const importButton = panel.getByRole('button', { name: '匯入', exact: true })
   await expect(name).toBeVisible()
   await expect(link).toHaveAttribute('href', `${detail}/students/${ROSTER_STUDENT}`)
@@ -61,7 +62,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
 
   for (const target of [
     activity, distribution, roster, panel.getByRole('searchbox'), panel.getByRole('button', { name: '搜尋' }),
-    link, panel.getByRole('button', { name: `移除 ${LONG_EMAIL}` }),
+    link, panel.getByRole('button', { name: `${LONG_NAME}的更多操作` }),
     panel.getByRole('button', { name: '載入更多' }), importButton,
     panel.getByLabel('名單（姓名,學號）'), panel.getByLabel('從 .csv 或 .txt 檔載入'),
   ]) await expect44(target)
@@ -106,8 +107,8 @@ test('opens the existing roster URL, searches and paginates in the same classroo
   await expect(roster).toBeVisible()
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
   const search = panel.getByRole('searchbox', { name: '搜尋電子郵件或姓名' })
-  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toBeVisible()
-  await expect(panel.getByRole('link', { name: 'later@example.com' })).toHaveCount(0)
+  await expect(panel.getByRole('link', { name: LONG_NAME })).toBeVisible()
+  await expect(panel.getByRole('link', { name: '合成第二頁學生' })).toHaveCount(0)
   await search.fill('合成')
   const searched = page.waitForRequest((request) => {
     const url = new URL(request.url())
@@ -122,8 +123,8 @@ test('opens the existing roster URL, searches and paginates in the same classroo
   })
   await panel.getByRole('button', { name: '載入更多' }).click()
   await next
-  await expect(panel.getByRole('link', { name: 'later@example.com' })).toBeVisible()
-  await panel.getByRole('link', { name: LONG_EMAIL }).click()
+  await expect(panel.getByRole('link', { name: '合成第二頁學生' })).toBeVisible()
+  await panel.getByRole('link', { name: LONG_NAME }).click()
   await expect(page).toHaveURL(new RegExp(`${detail}/students/${ROSTER_STUDENT}$`))
   await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: '學生名單' }).click()
   await expect(roster).toBeVisible()
@@ -161,10 +162,10 @@ test('keeps the archived roster readable and its membership controls disabled', 
   await expect(page.getByRole('link', { name: 'AI 模型設定' })).toHaveAttribute('href', `/teacher/classrooms/${ARCHIVED_ROSTER_ROOM}/ai`)
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
   await expect(panel.getByRole('searchbox')).toBeEnabled()
-  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toHaveAttribute('href', new RegExp(`${ARCHIVED_ROSTER_ROOM}/students/${ROSTER_STUDENT}$`))
-  const removeButton = panel.getByRole('button', { name: `移除 ${LONG_EMAIL}` })
-  await expect(removeButton).toBeDisabled()
-  await expect(removeButton.locator('svg.lucide-lock-keyhole')).toBeVisible()
+  await expect(panel.getByRole('link', { name: LONG_NAME })).toHaveAttribute('href', new RegExp(`${ARCHIVED_ROSTER_ROOM}/students/${ROSTER_STUDENT}$`))
+  await panel.getByRole('button', { name: `${LONG_NAME}的更多操作` }).click()
+  await expect(page.getByRole('menuitem', { name: '移除' })).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
   const importButton = panel.getByRole('button', { name: '匯入', exact: true })
   await expect(importButton).toBeDisabled()
   await expect(importButton.locator('svg.lucide-lock-keyhole')).toBeVisible()
@@ -182,8 +183,10 @@ test('an administrator uses the same roster with the admin return links', async 
   const adminDetail = `/admin/classrooms/${ROSTER_ROOM}`
   await open(page, `${adminDetail}/students`)
   const panel = page.getByRole('tabpanel', { name: '學生名單' })
-  await expect(panel.getByRole('link', { name: LONG_EMAIL })).toHaveAttribute('href', `${adminDetail}/students/${ROSTER_STUDENT}`)
-  await expect(panel.getByRole('button', { name: /重設.*密碼/ }).first()).toBeVisible()
+  await expect(panel.getByRole('link', { name: LONG_NAME })).toHaveAttribute('href', `${adminDetail}/students/${ROSTER_STUDENT}`, { timeout: 15_000 })
+  await panel.getByRole('button', { name: `${LONG_NAME}的更多操作` }).click()
+  await expect(page.getByRole('menuitem', { name: /重設.*密碼/ })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('link', { name: '查看診斷紀錄' })).toHaveAttribute('href', `/admin/diagnostics?classroom_id=${ROSTER_ROOM}`)
   await expectNoOverflow(page)
   await expectNoA11yViolations(page)

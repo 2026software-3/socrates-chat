@@ -1,4 +1,4 @@
-import { LockKeyhole, Search, UserRound } from 'lucide-react'
+import { Ban, CircleCheck, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, Search, Trash2, UserMinus, UserRound } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -17,6 +17,8 @@ import {
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { Meta } from '@/components/vedute/meta'
+import { MoreMenu } from '@/components/vedute/more-menu'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Badge } from '@/components/ui/badge'
@@ -91,7 +93,7 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
   }
 
   return (
-    <Card>
+    <Card id="roster-import" tabIndex={-1} className="scroll-mt-4">
       <CardContent className="space-y-3">
         <h2 className="text-lg font-medium">{t('teacher.roster.importHeading')}</h2>
         <p className="text-muted-foreground text-sm">{t('teacher.roster.importHelp')}</p>
@@ -426,13 +428,42 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     </>
   )
 
+  /** 教室詳細頁的名冊列：操作收進右側「更多」（Figma E03）。 */
+  const rowMenu = (s: StudentRow) => {
+    const who = s.email ?? s.student_number
+    const reset = isAdmin ? resetTargetOf(s, classroom.name) : undefined
+    return (
+      <MoreMenu
+        label={t('common.moreActions', { name: s.display_name ?? who })}
+        items={[
+          reset && { label: t('admin.reset.resetConfirm'), icon: KeyRound, onSelect: () => setToReset(reset) },
+          isAdmin && s.has_account && (s.disabled
+            ? { label: t('teacher.roster.enable'), icon: CircleCheck, disabled: pending, onSelect: () => void enable(s.id!) }
+            : { label: t('teacher.roster.disable'), icon: Ban, onSelect: () => open({ kind: 'disable', email: who, id: s.id! }) }),
+          {
+            label: t('teacher.roster.remove'),
+            icon: UserMinus,
+            disabled: classroom.is_archived,
+            onSelect: () => open({ kind: 'remove', email: who, id: s.id }),
+          },
+          {
+            label: t('teacher.roster.deleteAccount'),
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => open({ kind: 'delete', email: who, id: s.id, studentNumber: s.student_number }),
+          },
+        ]}
+      />
+    )
+  }
+
   /** 有帳號的學生可點進去看他的討論情形。 */
-  function studentLink(s: StudentRow) {
-    const label = s.email ?? s.student_number
+  function studentLink(s: StudentRow, text?: string) {
+    const label = text ?? s.email ?? s.student_number
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
     return classroomDetail ? (
-      <VeduteButton asChild variant="link" className="max-w-full whitespace-normal">
+      <VeduteButton asChild variant="link" className="max-w-full whitespace-normal px-0 text-left">
         <Link to={to}><span className="min-w-0 wrap-anywhere">{label}</span></Link>
       </VeduteButton>
     ) : <Link to={to} className="underline-offset-4 hover:underline">{label}</Link>
@@ -445,9 +476,10 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
 
   return (
     <div className="space-y-4">
-      <h2 className={classroomDetail ? 'type-h2' : 'text-xl font-medium'}>
-        {classroomDetail ? t('classrooms.students') : t('teacher.roster.heading', { name: classroom.name })}
-      </h2>
+      {/* 教室詳細頁：頁籤已寫明「學生名單」，Figma E03 不再放標題 */}
+      {classroomDetail ? null : (
+        <h2 className="text-xl font-medium">{t('teacher.roster.heading', { name: classroom.name })}</h2>
+      )}
       {roster.loading && !students ? (
         classroomDetail ? (
           <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
@@ -469,11 +501,8 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       ) : null}
       {students && (total > 0 || query) ? (
         <div className="space-y-3">
-          <p className={classroomDetail ? 'type-body-strong' : 'text-sm font-medium'} aria-live="polite">
-            {t('teacher.roster.count', { count: total })}
-          </p>
           <form
-            className={classroomDetail ? 'flex items-end gap-2' : 'flex max-w-sm items-end gap-2'}
+            className={classroomDetail ? 'flex flex-wrap items-end gap-2' : 'flex max-w-sm items-end gap-2'}
             role="search"
             onSubmit={(e) => {
               e.preventDefault()
@@ -482,7 +511,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
           >
             {classroomDetail ? (
               <>
-                <div className="min-w-0 flex-1">
+                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                   <Field {...searchField} label={(
                     <span className="inline-flex items-center gap-2">
                       <Search aria-hidden="true" className="size-4 shrink-0" />
@@ -491,6 +520,11 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
                   )} />
                 </div>
                 <VeduteButton type="submit" variant="quiet">{t('teacher.roster.searchButton')}</VeduteButton>
+                {classroom.is_archived ? null : (
+                  <VeduteButton asChild>
+                    <a href="#roster-import"><Plus aria-hidden="true" />{t('teacher.roster.importAction')}</a>
+                  </VeduteButton>
+                )}
               </>
             ) : (
               <>
@@ -502,6 +536,9 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
               </>
             )}
           </form>
+          <p className={classroomDetail ? 'type-note text-ink-soft' : 'text-sm font-medium'} aria-live="polite">
+            {t('teacher.roster.count', { count: total })}
+          </p>
           {students.length === 0 ? (
             <Empty>{t('teacher.roster.noMatch')}</Empty>
           ) : (
@@ -512,27 +549,27 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
                     const status = statusOf(s)
                     const initial = Array.from(s.display_name?.trim() ?? '')[0]
                     return (
-                      <li key={s.id} className="flex min-w-0 flex-col gap-2 p-4 md:flex-row md:items-center md:gap-4">
+                      <li key={s.id} className="flex min-w-0 items-start gap-2 py-3 pr-2 pl-4 md:items-center md:gap-4">
                         <div className="flex min-w-0 flex-1 items-start gap-3">
                           <span aria-hidden="true" className="type-note grid size-10 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper text-ink">
                             {initial ?? <UserRound className="size-4" />}
                           </span>
                           <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
-                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-                              {s.display_name ? <p className="type-h3 min-w-0">{s.display_name}</p> : null}
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                              <p className="type-h3 min-w-0">{s.display_name ? studentLink(s, s.display_name) : studentLink(s)}</p>
                               <StatusChip tone={status === 'active' ? 'active' : status === 'pending' ? 'draft' : 'inactive'}>
                                 {t(`teacher.roster.status.${status}`)}
                               </StatusChip>
                             </div>
-                            <p className="type-body">{studentLink(s)}</p>
-                            {s.email ? <p className="type-note text-ink-soft">{s.student_number}</p> : null}
-                            <p className="type-note text-ink-soft">
-                              {t('teacher.roster.completedColumn')}：{s.completed_conversations}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                              {s.student_number ? <Meta variant="bibliographic" icon={IdCard} value={s.student_number} /> : null}
+                              {s.email && s.display_name ? <Meta variant="bibliographic" icon={Mail} value={s.email} /> : null}
+                              <Meta variant="bibliographic" icon={ListChecks} value={t('teacher.roster.completedMeta', { count: s.completed_conversations })} />
+                            </div>
                           </div>
                         </div>
-                        <div className="flex min-w-0 flex-wrap items-center gap-2 md:max-w-xs md:shrink-0 md:justify-end">
-                          {rowActions(s)}
+                        <div className="flex shrink-0 items-center justify-end">
+                          {rowMenu(s)}
                         </div>
                       </li>
                     )

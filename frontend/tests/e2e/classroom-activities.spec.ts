@@ -12,6 +12,14 @@ const panel = (page: Page) => page.getByRole('tabpanel', { name: '討論活動' 
 const row = (page: Page, title: string) => panel(page).locator('[data-vedute-directory-row]')
   .filter({ has: page.getByRole('link', { name: title, exact: true }) })
 const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true })
+const viewTab = (page: Page, name: string) => panel(page).getByRole('tab', { name, exact: true })
+const moreOf = (item: Locator) => item.getByRole('button', { name: /的更多操作$/ })
+
+/** Figma E31：次要操作收在列右側的「更多」。 */
+async function choose(page: Page, item: Locator, name: string) {
+  await moreOf(item).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
 
 async function open(page: Page, url = detail, scenario = 'management') {
   await page.evaluate((value) => sessionStorage.setItem('e2e-activities-scenario', value), scenario)
@@ -56,22 +64,26 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
   await expect(draft.getByText('草稿', { exact: true })).toBeVisible()
   await expect(published.getByText('已發布', { exact: true })).toBeVisible()
   await expect(closed.getByText('已停止', { exact: true })).toBeVisible()
-  for (const [item, action] of [[draft, '發布'], [published, '停止開放'], [closed, '重新開放']] as const) {
-    await expect44(button(item, action))
-    await expect(item.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(1)
+  for (const [item, action] of [[draft, '發布'], [published, null], [closed, '重新開放']] as const) {
+    // 進行中的列只放「查看」與「更多」，停止開放在選單裡
+    if (action) await expect44(button(item, action))
+    await expect(item.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(action ? 1 : 0)
+    await expect44(moreOf(item))
     expect(await item.locator('[data-vedute-stamp]').evaluate((stamp) => stamp.getBoundingClientRect().width))
       .toBe(info.project.name === 'mobile' ? 48 : 64)
   }
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)
-  const active = button(panel(page), '使用中')
+  // DESIGN.md：狀態切換用頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
+  const active = viewTab(page, '使用中')
   const create = button(panel(page), '+ 建立活動')
   await active.focus()
-  await page.keyboard.press('Tab')
-  const archived = button(panel(page), '已封存')
+  await page.keyboard.press('ArrowRight')
+  const archived = viewTab(page, '已封存')
   await expect(archived).toBeFocused()
-  await expect(archived).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('ArrowLeft')
+  await expect(active).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(create).toBeFocused()
   await expect(create).toHaveCSS('outline-style', 'solid')
@@ -81,8 +93,7 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     const createPosition = await create.boundingBox()
     expect(createPosition!.y).toBeGreaterThanOrEqual(archivePosition!.y + archivePosition!.height)
   }
-  await expect(draft.getByText('開始時間', { exact: true })).toBeVisible()
-  await expect(draft.getByText('結束時間', { exact: true })).toBeVisible()
+  await expect(draft.getByText('尚未發布', { exact: true })).toBeVisible()
   const more = button(panel(page), '載入更多')
   for (const target of [button(panel(page), '+ 建立活動'), more, ...await draft.getByRole('button').all()]) await expect44(target)
   await expectNoOverflow(page.locator('html'))
@@ -104,7 +115,7 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
 
   if (info.project.name === 'mobile') {
     const dock = page.getByRole('navigation', { name: '主要區域' })
-    for (const control of [button(long, '刪除'), button(long, '編輯')]) {
+    for (const control of [moreOf(long)]) {
       await control.evaluate((element) => element.scrollIntoView({ block: 'center' }))
       await expect.poll(async () => {
         const [target, navigation] = await Promise.all([control.boundingBox(), dock.boundingBox()])
@@ -147,7 +158,7 @@ test('E32 creates an ordered draft and validates changes to its schedule', async
   const item = row(page, createdTitle)
   await expect(item.getByText('草稿', { exact: true })).toBeVisible()
   await expect(page.getByText('活動已建立（草稿）。', { exact: true })).toBeHidden({ timeout: 8000 })
-  await button(item, '編輯').click()
+  await choose(page, item, '編輯')
   const edit = page.getByRole('dialog', { name: '編輯活動' })
   await expect(edit.getByLabel('活動標題')).toHaveValue(createdTitle)
   await screenshot(page, 'activities-edit', edit)
@@ -209,15 +220,20 @@ for (const [screen, title, action, confirmation, file, status] of [
     await loginAs('teacher')
     await open(page)
     const item = row(page, title)
-    const trigger = button(item, action)
-    await trigger.press('Enter')
+    const inMenu = action === '停止開放'
+    const trigger = inMenu ? moreOf(item) : button(item, action)
+    const start = async () => {
+      await trigger.press('Enter')
+      if (inMenu) await page.getByRole('menuitem', { name: action }).press('Enter')
+    }
+    await start()
     const dialog = page.getByRole('alertdialog')
     const cancel = button(dialog, '取消')
     await expect(cancel).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     await expect(trigger).toBeEnabled()
-    await trigger.click()
+    await start()
     await expectNoA11yViolations(page)
     await screenshot(page, file, dialog)
     for (const control of [cancel, button(dialog, confirmation)]) {
@@ -235,22 +251,27 @@ test('archives, restores and deletes according to the existing classroom rules',
   await loginAs('teacher')
   await open(page)
   const draft = row(page, ACTIVITY_TITLES.draft)
-  await button(draft, '封存').click()
+  await choose(page, draft, '封存')
   await button(page.getByRole('alertdialog'), '封存活動').click()
   await expect(draft).toHaveCount(0)
-  await button(panel(page), '已封存').click()
+  await viewTab(page, '已封存').click()
   await expect(draft.getByText('已封存', { exact: true })).toBeVisible()
   await expect(draft.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(0)
   await expect(row(page, ACTIVITY_TITLES.archived)).toBeVisible()
-  await button(draft, '復原').click()
+  await choose(page, draft, '復原')
   await expect(draft).toHaveCount(0)
-  await button(panel(page), '使用中').click()
+  await viewTab(page, '使用中').click()
   await expect(button(draft, '發布')).toBeEnabled()
 
   await open(page, `/teacher/classrooms/${ARCHIVED_ACTIVITY_ROOM}`)
-  for (const label of ['編輯', '封存', '發布']) await expect(button(draft, label)).toBeDisabled()
+  await expect(button(draft, '發布')).toBeDisabled()
+  await moreOf(draft).click()
+  for (const label of ['編輯', '封存']) {
+    await expect(page.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true')
+  }
+  await page.keyboard.press('Escape')
   await expect(draft.getByRole('link', { name: ACTIVITY_TITLES.draft })).toBeVisible()
-  await button(draft, '刪除').click()
+  await choose(page, draft, '刪除')
   const confirmation = page.getByRole('dialog', { name: '永久刪除活動？' })
   await expect(button(confirmation, '永久刪除')).toBeDisabled()
   await confirmation.getByRole('textbox').fill(ACTIVITY_TITLES.draft)
@@ -298,7 +319,7 @@ test('administrator retains tabs, keyboard navigation, detail and return URLs', 
   await loginAs('admin')
   const adminDetail = `/admin/classrooms/${ACTIVITY_ROOM}`
   await open(page, adminDetail)
-  const tabs = page.getByRole('tablist')
+  const tabs = page.getByRole('tablist').first()
   await expect(tabs.getByRole('tab')).toHaveCount(3)
   await tab(page).press('ArrowRight')
   await expect(tabs.getByRole('tab', { name: /論點分[布佈]/ })).toBeFocused()
@@ -313,7 +334,8 @@ test('administrator retains tabs, keyboard navigation, detail and return URLs', 
   await expect(page).toHaveURL(`${adminDetail}/activities/${draftId}`)
   await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: '合成討論活動班' }).click()
   await expect(page).toHaveURL(adminDetail)
-  await expect(button(row(page, ACTIVITY_TITLES.draft), '編輯')).toBeEnabled()
+  await moreOf(row(page, ACTIVITY_TITLES.draft)).click()
+  await expect(page.getByRole('menuitem', { name: '編輯', exact: true })).not.toHaveAttribute('aria-disabled', 'true')
 })
 
 test('student cannot open the teacher activity route or fetch its list', async ({ page, loginAs }) => {

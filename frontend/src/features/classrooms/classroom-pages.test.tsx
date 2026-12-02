@@ -219,7 +219,8 @@ describe('classroom → activity → student navigation', () => {
       ),
     )
     renderAt(`/teacher/classrooms/${ROOM_A}/students`)
-    const link = await screen.findByRole('link', { name: 'ming@example.com' })
+    // Figma E03：名冊列以姓名連到學生頁
+    const link = await screen.findByRole('link', { name: '王小明' })
     expect(link).toHaveAttribute('href', `/teacher/classrooms/${ROOM_A}/students/${STUDENT}`)
     expect(screen.queryByRole('link', { name: 'new@example.com' })).not.toBeInTheDocument()
   })
@@ -269,7 +270,7 @@ describe('Vedute classroom detail and student roster', () => {
     renderAt(detail)
     await screen.findByRole('heading', { level: 1, name: '2026 春季班' })
 
-    const tabs = within(screen.getByRole('tablist'))
+    const tabs = within(screen.getAllByRole('tablist')[0]!)
     expect(tabs.getAllByRole('tab')).toHaveLength(3)
     expect(tabs.getByRole('tab', { name: '討論活動' })).toBeInTheDocument()
     const distributionTab = tabs.getByRole('tab', { name: /論點分[布佈]/ })
@@ -287,7 +288,7 @@ describe('Vedute classroom detail and student roster', () => {
     renderAt(detail)
     await screen.findByRole('heading', { level: 1, name: '2026 春季班' })
 
-    const tabs = within(screen.getByRole('tablist'))
+    const tabs = within(screen.getAllByRole('tablist')[0]!)
     const roster = tabs.getByRole('tab', { name: '學生名單' })
     act(() => tabs.getByRole('tab', { name: /論點分[布佈]/ }).focus())
     await user.keyboard('{ArrowRight}')
@@ -343,11 +344,11 @@ describe('Vedute classroom detail and student roster', () => {
     await screen.findByRole('link', { name: enrolledEmail })
     const search = screen.getByRole('searchbox', { name: /搜尋/ })
     await user.type(search, '合成搜尋學生{Enter}')
-    await screen.findByRole('link', { name: 'match@example.com' })
+    await screen.findByRole('link', { name: '合成搜尋學生' })
     expect(screen.queryByRole('link', { name: enrolledEmail })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '載入更多' }))
-    expect(await screen.findByRole('link', { name: 'next@example.com' })).toHaveAttribute('href', `${detail}/students/${next.id}`)
-    expect(screen.getByRole('link', { name: 'match@example.com' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: '合成搜尋學生二' })).toHaveAttribute('href', `${detail}/students/${next.id}`)
+    expect(screen.getByRole('link', { name: '合成搜尋學生' })).toBeInTheDocument()
     expect(requests).toEqual([
       [ROOM_A, null, null],
       [ROOM_A, '合成搜尋學生', null],
@@ -460,11 +461,11 @@ describe('classroom activity management tab', () => {
     const panel = screen.getByRole('tabpanel', { name: '討論活動' })
     const activityLink = await within(panel).findByRole('link', { name: '第一週討論' })
     expect(activityLink).toHaveAttribute('href', `${base}/activities/${ACT}`)
-    const edit = within(panel).getByRole('button', { name: '編輯' })
-    expect(edit).toBeDisabled()
-    expect(within(panel).getByRole('button', { name: '停止開放' })).toBeDisabled()
-    expect(within(panel).getByRole('button', { name: '封存' })).toBeDisabled()
-    expect(edit).toHaveAttribute('data-vedute-variant')
+    // 操作收在「更多」：封存教室裡全部停用
+    await userEvent.click(within(panel).getByRole('button', { name: /的更多操作$/ }))
+    for (const name of ['編輯', '停止開放', '封存']) {
+      expect(await screen.findByRole('menuitem', { name })).toHaveAttribute('aria-disabled', 'true')
+    }
   })
 
   it('denies a student direct access to the teacher activity list without fetching activities', async () => {
@@ -715,11 +716,31 @@ describe('Vedute argument distribution', () => {
     await userEvent.click(link)
     expect(await screen.findByRole('heading', { name: activity.title, level: 1 })).toBeVisible()
     const first = (await screen.findAllByTestId('claim-group'))[0]!
-    const toggle = within(first).getByText('拉桿', { exact: true })
-    await userEvent.click(toggle)
+    // 平板以上各主張一欄、理由直接展開（DESIGN.md E12）
     expect(within(first).getByText('救五人比救一人重要')).toBeVisible()
-    await userEvent.click(toggle)
-    expect(within(first).queryByText('救五人比救一人重要')).not.toBeVisible()
+    expect(within(first).queryByRole('button', { name: /拉桿/ })).not.toBeInTheDocument()
+  })
+
+  it('collapses claim columns on phones with only the first one open', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: false, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    try {
+      mockApi()
+      renderAt(activityPath)
+      const [first, second] = await screen.findAllByTestId('claim-group')
+      const toggle = within(first!).getByRole('button', { name: /拉桿/ })
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      expect(within(first!).getByText('救五人比救一人重要')).toBeVisible()
+      expect(within(second!).getByRole('button', { name: /不拉桿/ })).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      expect(within(first!).queryByText('救五人比救一人重要')).not.toBeInTheDocument()
+    } finally {
+      window.matchMedia = original
+    }
   })
 
   it('keeps claims readable in an archived classroom without exposing regroup', async () => {

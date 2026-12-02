@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { ArrowRight } from 'lucide-react'
+import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
@@ -8,13 +8,15 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
+import { Meta } from '@/components/vedute/meta'
+import { MoreMenu } from '@/components/vedute/more-menu'
 import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
 import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
-import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Activity, ActivityStatus, Classroom, Topic } from '@/lib/types'
@@ -247,12 +249,21 @@ function ActivityRow({
   const dateTime = (iso: string) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
   const isArchived = archived || activity.is_archived
   const tone = isArchived ? 'inactive' : isOpen ? 'active' : activity.status === 'closed' ? 'ended' : activity.status === 'draft' ? 'draft' : 'inactive'
+  // Figma E31：一行 Data/Meta 寫截止日（草稿寫尚未發布、排程中寫開放日、已結束寫結束日）
+  const schedule = activity.status === 'draft'
+    ? t('teacher.activities.notPublished')
+    : activity.status === 'closed'
+      ? activity.closes_at ? t('teacher.activities.endedOn', { date: dateTime(activity.closes_at) }) : null
+      : activity.opens_at && !isOpen && now < new Date(activity.opens_at).getTime()
+        ? t('teacher.activities.opensOn', { date: dateTime(activity.opens_at) })
+        : activity.closes_at ? t('teacher.activities.deadline', { date: dateTime(activity.closes_at) }) : t('teacher.activities.noDeadline')
+  const canLifecycle = !activity.is_archived
   return (
     <DirectoryRow
       tone={tone}
       stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
-        <Link to={href} className="inline-flex min-h-11 min-w-11 max-w-full items-center px-1 underline underline-offset-2 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
+        <Link to={href} className="inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
           <span className="min-w-0 wrap-anywhere">{title}</span>
         </Link>
       ) : <span className="wrap-anywhere">{title}</span>}
@@ -263,50 +274,59 @@ function ActivityRow({
         </div>
       )}
       meta={(
-        <div className="type-note min-w-0 space-y-2 text-ink-soft">
-          <p>{t(isOpen ? 'teacher.activities.openNow' : 'teacher.activities.notOpen')}</p>
-          <dl className="flex flex-col gap-x-4 gap-y-1 sm:flex-row sm:flex-wrap">
-            <div className="flex flex-wrap items-baseline gap-x-1">
-              <dt className="whitespace-nowrap">{t('teacher.activities.startTime')}</dt>
-              <dd>{activity.opens_at ? dateTime(activity.opens_at) : t('teacher.activities.noLimit')}</dd>
-            </div>
-            <div className="flex flex-wrap items-baseline gap-x-1">
-              <dt className="whitespace-nowrap">{t('teacher.activities.endTime')}</dt>
-              <dd>{activity.closes_at ? dateTime(activity.closes_at) : t('teacher.activities.noLimit')}</dd>
-            </div>
-          </dl>
-          {description ? <p className="wrap-anywhere whitespace-pre-line">{description}</p> : null}
+        <>
+          {schedule ? <Meta variant="bibliographic" icon={CalendarClock} value={schedule} /> : null}
+          {/* Figma 的列只有截止與參與；題目與說明是既有功能（F-29.1），收成一行 Data/Meta 與一行小字保留 */}
           {activity.topic_ids.length > 0 ? (
-            <ol className="list-decimal space-y-0.5 pl-5 wrap-anywhere">
-              {activity.topic_ids.map((id) => (
-                <li key={id}>{topicById.get(id)?.title ?? t('teacher.activities.topicUnavailable')}</li>
-              ))}
-            </ol>
-          ) : <p>—</p>}
-          <p>{t('teacher.activities.col.created')}: {formatDate(activity.created_at, lang)}</p>
-          <div className="flex flex-wrap gap-1">
-            {href ? (
-              <Button asChild variant="quiet">
-                <Link to={href}>{t('teacher.activities.viewResults')}<ArrowRight aria-hidden="true" /></Link>
-              </Button>
-            ) : null}
-            <Button variant="ghost" onClick={onEdit} disabled={busy}>
-              {t('teacher.activities.edit')}
+            <Meta
+              variant="bibliographic"
+              icon={ListChecks}
+              value={(
+                <ol aria-label={t('teacher.activities.topicsOf', { title })} className="inline-flex flex-wrap gap-x-3 gap-y-0.5">
+                  {activity.topic_ids.map((id, i) => (
+                    <li key={id}><span aria-hidden="true">{i + 1}. </span>{topicById.get(id)?.title ?? t('teacher.activities.topicUnavailable')}</li>
+                  ))}
+                </ol>
+              )}
+            />
+          ) : null}
+          {description ? <p className="type-note basis-full line-clamp-2 wrap-anywhere text-ink-soft">{description}</p> : null}
+          {error ? <div className="basis-full"><Alert kind="error">{error}</Alert></div> : null}
+        </>
+      )}
+      actions={(
+        <>
+          {canLifecycle && activity.status === 'draft' ? (
+            <Button onClick={onToggle} disabled={busy}>
+              {t('teacher.activities.publish')}
+              <Send aria-hidden="true" />
             </Button>
-            {activity.is_archived ? null : (
-              <Button variant="ghost" onClick={onToggle} disabled={busy}>
-                {t(`teacher.activities.${LIFECYCLE_ACTION[activity.status]}`)}
-              </Button>
-            )}
-            <Button variant="ghost" onClick={onArchive} disabled={busy}>
-              {t(activity.is_archived ? 'teacher.activities.restore' : 'teacher.activities.archive')}
+          ) : null}
+          {href && activity.status !== 'draft' ? (
+            <Button asChild variant="icon" aria-label={t('teacher.activities.viewResultsOf', { title })}>
+              <Link to={href}><Eye aria-hidden="true" /></Link>
             </Button>
-            <Button variant="ghost" onClick={onDelete}>
-              {t('teacher.activities.delete')}
+          ) : null}
+          {canLifecycle && activity.status === 'closed' ? (
+            <Button variant="icon" aria-label={t('teacher.activities.reopen')} onClick={onToggle} disabled={busy}>
+              <RotateCcw aria-hidden="true" />
             </Button>
-          </div>
-          {error ? <Alert kind="error">{error}</Alert> : null}
-        </div>
+          ) : null}
+          <MoreMenu
+            label={t('common.moreActions', { name: title })}
+            items={[
+              { label: t('teacher.activities.edit'), icon: Pencil, onSelect: onEdit, disabled: busy },
+              canLifecycle && activity.status === 'published' && { label: t('teacher.activities.close'), icon: Square, onSelect: onToggle, disabled: busy },
+              {
+                label: t(activity.is_archived ? 'teacher.activities.restore' : 'teacher.activities.archive'),
+                icon: activity.is_archived ? RotateCcw : Archive,
+                onSelect: onArchive,
+                disabled: busy,
+              },
+              { label: t('teacher.activities.delete'), icon: Trash2, onSelect: onDelete, destructive: true },
+            ]}
+          />
+        </>
       )}
     />
   )
@@ -443,59 +463,59 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
-        <h2 className="type-h2 text-ink">{t('teacher.activities.listHeading')}</h2>
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <div role="group" aria-label={t('archiveView.label')} className="flex flex-wrap gap-2">
-            <Button className="focus-visible:outline-solid" variant={showArchived ? 'quiet' : 'primary'} aria-pressed={!showArchived} onClick={() => setShowArchived(false)}>
-              {t('archiveView.active')}
-            </Button>
-            <Button className="focus-visible:outline-solid" variant={showArchived ? 'primary' : 'quiet'} aria-pressed={showArchived} onClick={() => setShowArchived(true)}>
-              {t('archiveView.archived')}
-            </Button>
-          </div>
+      {/* DESIGN.md：狀態切換一律用頁籤（Nav/Tab Item，間距 28），桌機左側頁籤、右側建立活動 */}
+      <Tabs value={showArchived ? 'archived' : 'active'} onValueChange={(v) => setShowArchived(v === 'archived')} activationMode="manual" className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <TabsList aria-label={t('archiveView.label')}>
+            <TabsTrigger value="active">{t('archiveView.active')}</TabsTrigger>
+            <TabsTrigger value="archived">{t('archiveView.archived')}</TabsTrigger>
+          </TabsList>
           <Button className="focus-visible:outline-solid" onClick={() => setCreating(true)}>{t('teacher.activities.new')}</Button>
         </div>
-      </div>
-      {list.loading && !list.items ? (
-        <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
-          <DirectoryRowSkeleton />
-          <DirectoryRowSkeleton />
-        </SkeletonRegion>
-      ) : null}
-      {list.error ? <ActivityError error={list.error} onRetry={list.reload} /> : null}
-      {list.items?.length === 0 ? (
-        <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
-          {t(showArchived ? 'teacher.activities.emptyArchived' : 'teacher.activities.empty')}
-        </p>
-      ) : null}
-      {list.items && list.items.length > 0 ? (
-        <ul aria-label={t('teacher.activities.listHeading')} className="space-y-3">
-          {list.items.map((a, index) => (
-            <li key={a.id}>
-              <ActivityRow
-                activity={a}
-                numeral={index + 1}
-                href={detailBase ? `${detailBase}/${a.id}` : undefined}
-                topicById={topicById}
-                archived={!writableRoomIds.has(a.classroom_id)}
-                busy={busyIds.has(a.id) || !writableRoomIds.has(a.classroom_id)}
-                error={rowError?.id === a.id ? rowError.message : undefined}
-                onEdit={() => setEditing(a)}
-                onToggle={() => setConfirming({ activity: a, kind: LIFECYCLE_ACTION[a.status] })}
-                onArchive={() => (a.is_archived ? void archive(a) : setConfirming({ activity: a, kind: 'archive' }))}
-                onDelete={() => setDeleting(a)}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {list.moreError ? <ActivityError error={list.moreError} onRetry={list.loadMore} /> : null}
-      {list.hasMore && !list.moreError ? (
-        <Button variant="quiet" disabled={list.loadingMore} onClick={list.loadMore}>
-          {t(list.loadingMore ? 'common.loadingMore' : 'common.loadMore')}
-        </Button>
-      ) : null}
+        {(['active', 'archived'] as const).map((view) => (
+          <TabsContent key={view} value={view} className="space-y-3">
+            {list.loading && !list.items ? (
+              <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
+                <DirectoryRowSkeleton />
+                <DirectoryRowSkeleton />
+              </SkeletonRegion>
+            ) : null}
+            {list.error ? <ActivityError error={list.error} onRetry={list.reload} /> : null}
+            {list.items?.length === 0 ? (
+              <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
+                {t(showArchived ? 'teacher.activities.emptyArchived' : 'teacher.activities.empty')}
+              </p>
+            ) : null}
+            {list.items && list.items.length > 0 ? (
+              <ul aria-label={t('teacher.activities.listHeading')} className="space-y-3">
+                {list.items.map((a, index) => (
+                  <li key={a.id}>
+                    <ActivityRow
+                      activity={a}
+                      numeral={index + 1}
+                      href={detailBase ? `${detailBase}/${a.id}` : undefined}
+                      topicById={topicById}
+                      archived={!writableRoomIds.has(a.classroom_id)}
+                      busy={busyIds.has(a.id) || !writableRoomIds.has(a.classroom_id)}
+                      error={rowError?.id === a.id ? rowError.message : undefined}
+                      onEdit={() => setEditing(a)}
+                      onToggle={() => setConfirming({ activity: a, kind: LIFECYCLE_ACTION[a.status] })}
+                      onArchive={() => (a.is_archived ? void archive(a) : setConfirming({ activity: a, kind: 'archive' }))}
+                      onDelete={() => setDeleting(a)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {list.moreError ? <ActivityError error={list.moreError} onRetry={list.loadMore} /> : null}
+            {list.hasMore && !list.moreError ? (
+              <Button variant="quiet" disabled={list.loadingMore} onClick={list.loadMore}>
+                {t(list.loadingMore ? 'common.loadingMore' : 'common.loadMore')}
+              </Button>
+            ) : null}
+          </TabsContent>
+        ))}
+      </Tabs>
 
       {confirming ? (
         <ConfirmDialog
