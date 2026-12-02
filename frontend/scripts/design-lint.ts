@@ -1,14 +1,6 @@
 /**
- * 設計規則 lint（F-41.6）：把 DESIGN.md 的規則變成確定性檢查。
- * 每則錯誤訊息都寫明根因與正確寫法，讓人與 agent 照著改就好。
- *
- * 檢查範圍：src/features/、src/components/vedute/ 的 .ts、.tsx、.css（測試檔除外）。
- * 只看字串與 class，不看註解與 JSX 內文，所以「#413」這類 Issue 編號不會誤判。
- *
  * 既有違規記在 design-lint-allowlist.json（檔案 → 規則 → 數量），只能縮小：
  * 數量超過清單就失敗；修掉之後數量低於清單也失敗，提醒把清單降下來。
- *
- * 用法：npm run lint:design（npm run lint 會一起跑）
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -37,8 +29,6 @@ const FRONTEND = path.resolve(import.meta.dirname, '..')
 const SCANNED_DIRS = ['src/features', 'src/components/vedute']
 const ALLOWLIST_FILE = 'design-lint-allowlist.json'
 
-// ---- token 對照：讓訊息直接說「這個色碼就是 chalk」 ----
-
 function normalizeHex(hex: string) {
   const digits = hex.slice(1).toLowerCase()
   return digits.length === 3 || digits.length === 4 ? [...digits].map((d) => d + d).join('') : digits
@@ -55,7 +45,6 @@ function loadColorTokens() {
 
 const COLOR_TOKENS = loadColorTokens()
 
-/** DESIGN.md Typography 的字級 → tokens.css 的文字樣式 */
 const TYPE_BY_PX: Record<number, string> = {
   28: 'type-h1',
   22: 'type-h2',
@@ -67,8 +56,6 @@ const TYPE_BY_PX: Record<number, string> = {
   19: 'type-latin-inscription',
   20: 'type-latin-numeral',
 }
-
-// ---- 訊息 ----
 
 function rawColorMessage(found: string) {
   const token = found.startsWith('#') ? COLOR_TOKENS.get(normalizeHex(found)) : undefined
@@ -95,8 +82,6 @@ function spinnerMessage(found: string) {
   return `旋轉載入圈（\`${found}\`）：DESIGN.md「載入中（Skeleton）」規定載入一律用 skeleton，載入完成時版面才不會跳動。改用 components/vedute 的 \`Skeleton\` 或對應版面的組合（例如 \`DirectoryRowSkeleton\`），並在載入區域設 \`aria-busy="true"\`；按鈕送出中只停用並改文字（例如「儲存中…」），等待 AI 回覆用「思考中」文字。`
 }
 
-// ---- 字串內容的規則 ----
-
 interface Hit {
   rule: Rule
   index: number
@@ -110,7 +95,6 @@ const DISABLED_OPACITY = /(?<!\S)\S*disabled\S*:opacity-(\d+|\[[^\s\]]+\]|\([^\s
 const ANY_OPACITY = /(?<![\w-])opacity-(\d+|\[[^\s\]]+\]|\([^\s)]+\))/g
 const ANIMATE_SPIN = /(?<![\w-])animate-spin(?![\w-])/g
 
-/** 判斷 CSS opacity 值（0..1 或百分比）是否為完全不透明（≥ 1）。 */
 function isFullCssOpacity(raw: string): boolean {
   const value = raw.replace(/!important/gi, '').trim()
   if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) return parseFloat(value) >= 1
@@ -118,10 +102,19 @@ function isFullCssOpacity(raw: string): boolean {
   return false
 }
 
-/** 判斷 Tailwind `opacity-<suffix>` 是否為完全不透明（`100` 或 `[1]`／`[100%]`）。 */
 function isFullTailwindOpacity(suffix: string): boolean {
   if (suffix.startsWith('[') && suffix.endsWith(']')) return isFullCssOpacity(suffix.slice(1, -1))
   return /^\d+$/.test(suffix) && parseFloat(suffix) >= 100
+}
+
+function hasDisabledVariant(text: string, classIndex: number | undefined): boolean {
+  return /\S*disabled\S*:$/.test(text.slice(0, classIndex))
+}
+
+function partialOpacitiesWithoutDisabledVariant(text: string): RegExpMatchArray[] {
+  return [...text.matchAll(ANY_OPACITY)].filter(
+    (m) => !hasDisabledVariant(text, m.index) && !isFullTailwindOpacity(m[1] ?? ''),
+  )
 }
 
 function scanText(text: string, { skipHex = false } = {}): Hit[] {
@@ -141,57 +134,56 @@ function scanText(text: string, { skipHex = false } = {}): Hit[] {
   return hits.sort((a, b) => a.index - b.index)
 }
 
-// ---- TS／TSX ----
-
 const SPINNER_NAME = /^(?:Loader|Loader2|LoaderCircle|LoaderPinwheel|Loader2Icon|LoaderCircleIcon)$|Spinner/
 
 function mentionsDisabled(node: ts.Node, sf: ts.SourceFile) {
   return /disabled/i.test(node.getText(sf))
 }
 
-/**
- * 條件成立時是不是「停用」：`disabled`、`status === 'disabled'` 是 true；
- * `!disabled`、`status !== 'disabled'` 是 false；和停用無關回傳 undefined。
- */
-function disabledWhenTrue(cond: ts.Expression, sf: ts.SourceFile): boolean | undefined {
-  if (ts.isParenthesizedExpression(cond)) return disabledWhenTrue(cond.expression, sf)
+type DisabledPolarity = 'disabled-when-true' | 'disabled-when-false' | 'unrelated'
+
+function negate(polarity: DisabledPolarity): DisabledPolarity {
+  if (polarity === 'disabled-when-true') return 'disabled-when-false'
+  if (polarity === 'disabled-when-false') return 'disabled-when-true'
+  return 'unrelated'
+}
+
+function disabledPolarity(cond: ts.Expression, sf: ts.SourceFile): DisabledPolarity {
+  if (ts.isParenthesizedExpression(cond)) return disabledPolarity(cond.expression, sf)
   if (ts.isPrefixUnaryExpression(cond) && cond.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = disabledWhenTrue(cond.operand, sf)
-    return inner === undefined ? undefined : !inner
+    return negate(disabledPolarity(cond.operand, sf))
   }
   if (ts.isBinaryExpression(cond)) {
     const op = cond.operatorToken.kind
     if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken)
-      return mentionsDisabled(cond, sf) ? false : undefined
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken)
-      return disabledWhenTrue(cond.left, sf) ?? disabledWhenTrue(cond.right, sf)
+      return mentionsDisabled(cond, sf) ? 'disabled-when-false' : 'unrelated'
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+      const left = disabledPolarity(cond.left, sf)
+      return left === 'unrelated' ? disabledPolarity(cond.right, sf) : left
+    }
   }
-  return mentionsDisabled(cond, sf) ? true : undefined
+  return mentionsDisabled(cond, sf) ? 'disabled-when-true' : 'unrelated'
 }
 
-/**
- * 這個字串是否只在「停用」時才加上：`disabled ? 'opacity-50' : ''`、`isDisabled && 'opacity-40'`、
- * `{ disabled: 'opacity-50' }`、CVA 的 `variants: { disabled: { true: 'opacity-50' } }`。
- * 只看停用那一側，`disabled ? '' : 'opacity-100'` 這類啟用時的透明度不算。
- */
 function underDisabledCondition(node: ts.Node, sf: ts.SourceFile) {
   let child = node
-  let innerKey: string | undefined // 最靠近字串的屬性名稱，用來分辨 CVA 的 true／false
+  let nearestPropertyName: string | undefined
   for (let parent = node.parent; parent; child = parent, parent = parent.parent) {
     if (ts.isConditionalExpression(parent)) {
       if (child === parent.condition) return false
-      const polarity = disabledWhenTrue(parent.condition, sf)
-      if (polarity === undefined) return false
-      return child === parent.whenTrue ? polarity : !polarity
+      const polarity = disabledPolarity(parent.condition, sf)
+      if (polarity === 'unrelated') return false
+      const disabledBranch = polarity === 'disabled-when-true' ? parent.whenTrue : parent.whenFalse
+      return child === disabledBranch
     }
     if (ts.isBinaryExpression(parent)) {
       if (parent.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken || child !== parent.right) return false
-      return disabledWhenTrue(parent.left, sf) === true
+      return disabledPolarity(parent.left, sf) === 'disabled-when-true'
     }
     if (ts.isPropertyAssignment(parent)) {
       if (child !== parent.initializer) return false
-      if (mentionsDisabled(parent.name, sf)) return innerKey !== 'false'
-      innerKey ??= parent.name.getText(sf)
+      if (mentionsDisabled(parent.name, sf)) return nearestPropertyName !== 'false'
+      nearestPropertyName ??= parent.name.getText(sf)
       continue
     }
     if (ts.isParenthesizedExpression(parent) || ts.isObjectLiteralExpression(parent)) continue
@@ -222,11 +214,8 @@ function lintTs(file: string, source: string): Violation[] {
         const start = node.getStart(sf) + 1
         for (const hit of scanText(node.text)) report(start + hit.index, hit.rule, hit.message)
         if (underDisabledCondition(node, sf)) {
-          for (const m of node.text.matchAll(ANY_OPACITY)) {
-            // disabled:opacity-* 已由 scanText 回報
-            if (!/\S*disabled\S*:$/.test(node.text.slice(0, m.index)) && !isFullTailwindOpacity(m[1] ?? '')) {
-              report(start + (m.index ?? 0), 'opacity-disabled', opacityMessage(`${m[0]}（停用時才加上）`))
-            }
+          for (const m of partialOpacitiesWithoutDisabledVariant(node.text)) {
+            report(start + (m.index ?? 0), 'opacity-disabled', opacityMessage(`${m[0]}（停用時才加上）`))
           }
         }
       }
@@ -239,8 +228,6 @@ function lintTs(file: string, source: string): Violation[] {
   visit(sf)
   return out
 }
-
-// ---- CSS ----
 
 function stripNotPseudo(selector: string): string {
   let out = ''
@@ -287,10 +274,8 @@ function scanDisabledCssStatements(code: string): Hit[] {
     if (offset === -1) return
     const trimmed = stmt.slice(offset).trimEnd()
     if (/^@apply\b/.test(trimmed)) {
-      for (const m of stmt.matchAll(ANY_OPACITY)) {
-        if (!/\S*disabled\S*:$/.test(stmt.slice(0, m.index)) && !isFullTailwindOpacity(m[1] ?? '')) {
-          hits.push({ rule: 'opacity-disabled', index: start + (m.index ?? 0), message: opacityMessage(m[0]) })
-        }
+      for (const m of partialOpacitiesWithoutDisabledVariant(stmt)) {
+        hits.push({ rule: 'opacity-disabled', index: start + (m.index ?? 0), message: opacityMessage(m[0]) })
       }
       return
     }
@@ -327,9 +312,12 @@ function scanDisabledCssStatements(code: string): Hit[] {
   return hits
 }
 
+function blankOutCssComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+}
+
 function lintCss(file: string, source: string): Violation[] {
-  // 註解換成等長空白，位置不變
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+  const code = blankOutCssComments(source)
   const hits = [...scanText(code), ...scanDisabledCssStatements(code)].sort((a, b) => a.index - b.index)
   return hits.map((hit) => {
     const before = code.slice(0, hit.index)
@@ -342,8 +330,6 @@ function lintCss(file: string, source: string): Violation[] {
 export function lintSource(file: string, source: string): Violation[] {
   return file.endsWith('.css') ? lintCss(file, source) : lintTs(file, source)
 }
-
-// ---- 允許清單 ----
 
 export function checkAllowlist(violations: Violation[], allowlist: Allowlist) {
   const groups = new Map<string, Violation[]>()
@@ -366,14 +352,12 @@ export function checkAllowlist(violations: Violation[], allowlist: Allowlist) {
   return { errors, shrinkable }
 }
 
-// ---- CLI ----
-
 function listFiles(dir: string): string[] {
   let entries
   try {
     entries = readdirSync(path.join(FRONTEND, dir), { withFileTypes: true })
   } catch {
-    return [] // 目錄還不存在（例如 components/vedute 尚未建立）
+    return []
   }
   return entries.flatMap((entry) => {
     const rel = `${dir}/${entry.name}`

@@ -1,0 +1,58 @@
+import { http, HttpResponse } from 'msw'
+import type { SetupWorker } from 'msw/browser'
+import type { TeacherSummary, Transcript } from '@/lib/types'
+import { LONG_EMAIL, LONG_NAME, ROSTER_ROOM, ROSTER_STUDENT } from './e2e-classroom-roster-data'
+import { mockClassroomRoster } from './e2e-classroom-roster'
+import { TRANSCRIPT_END, TRANSCRIPT_ID, TRANSCRIPT_MESSAGES, TRANSCRIPT_TITLE } from './e2e-transcript-data'
+
+const summary: TeacherSummary = {
+  conversation_id: TRANSCRIPT_ID,
+  classroom_id: ROSTER_ROOM,
+  activity_id: '00000000-0000-4000-8000-000000000221',
+  topic_id: '00000000-0000-4000-8000-000000000231',
+  activity_completed: true,
+  title: TRANSCRIPT_TITLE,
+  ended_at: TRANSCRIPT_END,
+  student_user_id: ROSTER_STUDENT,
+  student_name: LONG_NAME,
+  student_email: LONG_EMAIL,
+  language: 'zh-TW',
+  stance: '合成主張：先了解不同情境。',
+  reasons: '合成理由：規則可能被不同方式理解。',
+  translation_pending: false,
+}
+
+export function mockTranscript(worker: SetupWorker, scenario: string, admin: boolean) {
+  mockClassroomRoster(worker, 'roster')
+  const { conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name } = summary
+  const transcript: Transcript = {
+    conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name,
+    messages: scenario === 'empty' ? [] : TRANSCRIPT_MESSAGES.map((content, index) => ({
+      id: `00000000-0000-4000-8000-00000000025${index}`,
+      role: index % 2 ? 'student' : 'ai',
+      content: admin ? 'message' : content,
+      source: index === 3 ? 'speech-browser' : 'text',
+      question_type: null,
+      created_at: `2026-11-01T08:0${index}:00Z`,
+    })),
+  }
+  worker.use(
+    http.get('/api/summaries', ({ request }) => {
+      const { searchParams } = new URL(request.url)
+      const inScope = searchParams.get('classroom_id') === ROSTER_ROOM && searchParams.get('student') === ROSTER_STUDENT
+      const row = admin ? { ...summary, stance: 'message', reasons: 'message' } : summary
+      return HttpResponse.json({ items: inScope ? [row] : [], next_cursor: null })
+    }),
+    http.get(`/api/summaries/${TRANSCRIPT_ID}/messages`, async () => {
+      if (scenario === 'retry') {
+        if (!sessionStorage.getItem('e2e-transcript-read')) {
+          await new Promise<void>((resolve) => window.addEventListener('e2e-transcript-release', () => resolve(), { once: true }))
+        }
+        if (sessionStorage.getItem('e2e-transcript-read') !== 'retry') {
+          return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-transcript' } }, { status: 500 })
+        }
+      }
+      return HttpResponse.json(transcript)
+    }),
+  )
+}

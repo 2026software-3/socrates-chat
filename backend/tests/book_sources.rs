@@ -56,7 +56,6 @@ async fn usable_google_book_does_not_call_fallback() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
-/// Fake source endpoints accept no real credentials and expose independent request counters.
 async fn detailed_server(
     google_status: StatusCode,
     google_body: String,
@@ -390,7 +389,6 @@ async fn openlibrary_budget_includes_search_edition_verification_and_courtesy_wa
 #[tokio::test]
 async fn google_and_openlibrary_each_receive_their_own_timeout_budget() {
     use std::time::Duration;
-    // Two 200 ms requests exceed one 350 ms budget, but each source finishes within its own.
     let (url, calls) = delayed_server(Duration::from_millis(200), Duration::from_millis(200)).await;
     let result = provider(&url, true)
         .with_provider_timeout(Duration::from_millis(350))

@@ -1,5 +1,3 @@
-//! PostgreSQL-backed administration diagnostics (F-33.1 / S-09.3).
-
 use std::{
     future::Future,
     sync::{
@@ -30,8 +28,6 @@ use crate::{
     pagination::{self, Page, Pagination},
 };
 
-/// 診斷寫入在背景進行，請求不等待。同時進行的寫入有上限，資料庫吃緊時直接丟棄新事件，
-/// 避免背景工作無限堆積。
 const MAX_PENDING_WRITES: usize = 64;
 /// 沒有對應帳號的失敗事件任何人都能大量觸發，獨立計算名額：灌爆它們不能擠掉其他事件
 /// （已知帳號的登入失敗、帳號鎖定、AI 呼叫）的寫入。
@@ -43,7 +39,7 @@ const ANONYMOUS_EVENTS_PER_HOUR: i64 = 100;
 static PENDING_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_WRITES);
 static PENDING_ANONYMOUS_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_ANONYMOUS_WRITES);
 
-/// 等待進行中的診斷寫入全部結束（測試與需要讀回剛寫入事件的情境使用）。
+/// 等待進行中的診斷寫入全部結束。
 pub async fn flush() {
     let _ = PENDING_WRITES.acquire_many(MAX_PENDING_WRITES as u32).await;
     let _ = PENDING_ANONYMOUS_WRITES
@@ -184,8 +180,6 @@ struct AiDetails {
     model: Option<String>,
 }
 
-/// 供應商呼叫的嘗試次數與實際使用的模型。成功的串流回傳值不帶這些資訊，
-/// 由供應商寫進目前呼叫的追蹤，呼叫端在結束後讀取。
 #[derive(Default)]
 pub(crate) struct AiTrace {
     attempts: AtomicI32,
@@ -213,7 +207,6 @@ pub(crate) fn current_trace() -> Option<Arc<AiTrace>> {
     TRACE.try_with(Arc::clone).ok()
 }
 
-/// 執行 `future`，並回傳期間供應商回報的嘗試次數與模型。
 pub(crate) async fn traced<F: Future>(future: F) -> (F::Output, AiSnapshot) {
     let trace = Arc::new(AiTrace::default());
     let output = TRACE.scope(trace.clone(), future).await;
@@ -234,8 +227,10 @@ fn safe_model(model: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
 }
 
-/// 在背景寫入事件；請求不等待，也不受寫入結果影響。
 fn insert(state: &AppState, event: Event) {
+    if let Some(failure) = event.failure {
+        crate::trace_spans::note_failure(failure.code());
+    }
     let context = CONTEXT
         .try_with(Clone::clone)
         .unwrap_or_else(|_| RequestContext {
@@ -255,6 +250,7 @@ fn insert(state: &AppState, event: Event) {
         return;
     };
     let pool = state.pool.clone();
+    let trace_id = crate::telemetry::current_trace().map(|trace| trace.trace_id);
     tokio::spawn(crate::telemetry::inherit_trace(async move {
         let _permit = permit;
         let model = event
@@ -266,9 +262,9 @@ fn insert(state: &AppState, event: Event) {
         let write = sqlx::query(
             "INSERT INTO diagnostic_events
                 (request_id, kind, failure_class, function, route, status, error_code,
-                 user_id, classroom_id, duration_ms, retry_count, model)
+                 user_id, classroom_id, duration_ms, retry_count, model, trace_id)
              SELECT $1::uuid, $2::text, $3::text, $4::text, $5::text, $6::smallint, $7::text,
-                    $8::uuid, $9::uuid, $10::bigint, $11::integer, $12::text
+                    $8::uuid, $9::uuid, $10::bigint, $11::integer, $12::text, $14::text
              WHERE $13::bigint IS NULL OR (
                 SELECT count(*) FROM diagnostic_events
                 WHERE kind = $2 AND user_id IS NULL AND failure_class IS NOT NULL
@@ -287,6 +283,7 @@ fn insert(state: &AppState, event: Event) {
         .bind(event.ai.as_ref().map(|ai| ai.retries))
         .bind(model)
         .bind(anonymous_limit)
+        .bind(trace_id)
         .execute(&pool);
         match tokio::time::timeout(WRITE_TIMEOUT, write).await {
             Ok(Ok(_)) => {}
@@ -339,7 +336,6 @@ pub(crate) fn login_failure(
     );
 }
 
-/// 帳號層級的鎖定：只在剛達到鎖定門檻的那一次記錄。
 pub(crate) fn account_lock(
     state: &AppState,
     user: Option<Uuid>,
@@ -364,7 +360,6 @@ pub(crate) fn account_lock(
     );
 }
 
-/// 外部書目查詢失敗（Google Books／Open Library）：記錄失敗分類與請求 ID，不含金鑰與查詢內容。
 pub(crate) fn book_source_failure(
     state: &AppState,
     function: &'static str,
@@ -421,7 +416,6 @@ impl AiActivity {
         self
     }
 
-    /// 還沒呼叫供應商就失敗（例如教室的 AI 路由不可用）：記一筆沒有耗時與模型的失敗。
     pub(crate) fn record_unreached(self, state: &AppState, error: &crate::ai::AiError) {
         self.record(
             state,
@@ -433,18 +427,24 @@ impl AiActivity {
         );
     }
 
-    /// 執行一次 AI 嘗試並記錄結果。`retry` 是這次之前已重試的次數。
     pub(crate) async fn run<T>(
         self,
         state: &AppState,
         model: Option<&str>,
-        retry: i32,
+        caller_retries: i32,
         future: impl Future<Output = Result<T, crate::ai::AiError>>,
     ) -> Result<T, crate::ai::AiError> {
         crate::telemetry::in_component_span("ai", self.function, async {
             let started = Instant::now();
             let (result, trace) = traced(future).await;
-            self.record(state, model, retry, started, result.as_ref().err(), &trace);
+            self.record(
+                state,
+                model,
+                caller_retries,
+                started,
+                result.as_ref().err(),
+                &trace,
+            );
             result
         })
         .await
@@ -454,18 +454,17 @@ impl AiActivity {
         self,
         state: &AppState,
         model: Option<&str>,
-        retry: i32,
+        caller_retries: i32,
         started: Instant,
         error: Option<&crate::ai::AiError>,
         trace: &AiSnapshot,
     ) {
         let elapsed = started.elapsed();
-        // 失敗帶有自己的嘗試次數與模型；成功時取供應商回報的追蹤，沒有就用呼叫端給的模型
         let attempts = error
             .map(|error| error.provider_attempts)
             .filter(|attempts| *attempts > 0)
             .unwrap_or(trace.attempts);
-        let retries = retry + (attempts - 1).max(0);
+        let retries = caller_retries + (attempts - 1).max(0);
         let resolved_model = error
             .and_then(|error| error.model.clone())
             .or_else(|| trace.model.clone())
@@ -511,7 +510,6 @@ impl AiActivity {
                 } else {
                     self.success_status
                 },
-                // 教室 AI 不可用時學生拿到的是 classroom_ai_unavailable，診斷也記同一個代碼
                 error_code: error.map(|error| match error.class {
                     Failure::ClassroomUnavailable => Failure::ClassroomUnavailable.code(),
                     _ => self.failure_code,
@@ -525,7 +523,7 @@ impl AiActivity {
 }
 
 #[derive(Default, Clone, Copy, Deserialize, Serialize, ToSchema)]
-enum Period {
+pub(crate) enum Period {
     #[default]
     #[serde(rename = "24h")]
     Hours24,
@@ -536,7 +534,7 @@ enum Period {
 }
 
 impl Period {
-    fn hours(self) -> i32 {
+    pub(crate) fn hours(self) -> i32 {
         match self {
             Self::Hours24 => 24,
             Self::Days7 => 168,
@@ -608,10 +606,33 @@ pub(crate) struct DiagnosticEvent {
     duration_ms: Option<i64>,
     retry_count: Option<i32>,
     model: Option<String>,
+    /// W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`
+    trace_id: Option<String>,
+}
+
+/// 查詢用的 trace ID：32 位小寫十六進位，且不能全為 0（與 `traceparent` 的規則一致）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String")]
+pub(crate) struct TraceIdFilter(pub(crate) String);
+
+impl TryFrom<String> for TraceIdFilter {
+    type Error = &'static str;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        let valid = raw.len() == 32
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && raw.bytes().any(|b| b != b'0');
+        valid.then_some(Self(raw)).ok_or("invalid trace_id")
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
 struct Filters {
+    // 沒指定時不寫進 fingerprint，升級前發出的分頁游標仍然有效。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace_id: Option<TraceIdFilter>,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
     kind: Option<Kind>,
@@ -715,6 +736,7 @@ pub(crate) async fn status(
     params(("from" = Option<DateTime<Utc>>, Query), ("to" = Option<DateTime<Utc>>, Query),
         ("kind" = Option<Kind>, Query), ("failure_class" = Option<Failure>, Query),
         ("request_id" = Option<Uuid>, Query), ("user_id" = Option<Uuid>, Query), ("classroom_id" = Option<Uuid>, Query),
+        ("trace_id" = Option<String>, Query, description = "W3C trace ID：32 位小寫十六進位，不可全為 0"),
         ("limit" = Option<usize>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前一頁的 next_cursor")),
     responses((status = 200, body = Page<DiagnosticEvent>), (status = 400, body = ErrorBody),
@@ -774,7 +796,7 @@ async fn find(
 ) -> Result<Vec<DiagnosticEvent>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, occurred_at, request_id, kind, failure_class, function, route, status, error_code,
-                user_id, classroom_id, duration_ms, retry_count, model
+                user_id, classroom_id, duration_ms, retry_count, model, trace_id
          FROM diagnostic_events
          WHERE failure_class IS NOT NULL AND occurred_at >= now() - interval '720 hours' AND occurred_at <= now()
             AND ($1::timestamptz IS NULL OR occurred_at >= $1)
@@ -783,13 +805,16 @@ async fn find(
             AND ($5::uuid IS NULL OR request_id = $5) AND ($6::uuid IS NULL OR user_id = $6)
             AND ($7::uuid IS NULL OR classroom_id = $7)
             AND ($8::timestamptz IS NULL OR (occurred_at, id) < ($8, $9::bigint))
+            AND ($11::text IS NULL OR trace_id = $11)
          ORDER BY occurred_at DESC, id DESC LIMIT $10",
     )
     .bind(filters.from).bind(filters.to).bind(filters.kind.map(Kind::code))
     .bind(filters.failure_class.map(Failure::code)).bind(filters.request_id)
     .bind(filters.user_id).bind(filters.classroom_id)
     .bind(cursor.map(|cursor| cursor.time)).bind(cursor.map(|cursor| cursor.id))
-    .bind(limit).fetch_all(pool).await
+    .bind(limit)
+    .bind(filters.trace_id.as_ref().map(|id| id.0.as_str()))
+    .fetch_all(pool).await
 }
 
 fn invalid_filter() -> ApiError {
@@ -805,7 +830,7 @@ fn diagnostics_unavailable() -> ApiError {
 }
 
 pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let (diagnostics, services, requests) = tokio::join!(
+    let (diagnostics, services, requests, spans, fingerprints) = tokio::join!(
         sqlx::query(
             "DELETE FROM diagnostic_events WHERE occurred_at < now() - interval '720 hours'"
         )
@@ -816,8 +841,14 @@ pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
         .execute(pool),
         sqlx::query("DELETE FROM request_stats_hourly WHERE hour < now() - interval '720 hours'")
             .execute(pool),
+        crate::trace_spans::purge_expired(pool),
+        crate::error_fingerprints::purge_expired(pool),
     );
-    Ok(diagnostics?.rows_affected() + services?.rows_affected() + requests?.rows_affected())
+    Ok(diagnostics?.rows_affected()
+        + services?.rows_affected()
+        + requests?.rows_affected()
+        + spans?
+        + fingerprints?)
 }
 
 pub fn spawn_retention(pool: PgPool, last_success: std::sync::Arc<std::sync::atomic::AtomicI64>) {

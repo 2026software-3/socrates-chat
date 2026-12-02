@@ -6,8 +6,8 @@
 補丁只多一個條件：`is_user_speaking` 時 respond_to_waiting 不開口；說完（speech_stopped）後原本就會再呼叫
 一次，等待中的發言這時才開口。沒有重疊的回合行為不變。
 
-只認得 0.2.0 的原始碼：找不到預期的程式碼就報錯，不會默默跳過（升版時要重新檢視）。
 用法：python3 patch_dialog.py        （就地修改已安裝的 dialog.py，可重複執行）"""
+
 import importlib.util
 import pathlib
 
@@ -33,7 +33,9 @@ def patch_source(source: str) -> str:
     if PATCHED in source:
         return source
     if source.count(ANCHOR) != 1:
-        raise RuntimeError("dialog.py 的 respond_to_waiting 和預期不同（只支援 sglang-omni 0.2.0），不套用補丁")
+        raise RuntimeError(
+            "dialog.py 的 respond_to_waiting 和預期不同（只支援 sglang-omni 0.2.0），不套用補丁"
+        )
     return source.replace(ANCHOR, PATCHED)
 
 

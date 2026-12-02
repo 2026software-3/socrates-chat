@@ -10,9 +10,7 @@ import { api } from '@/lib/api'
 type Result = { kind: 'mismatch' } | { kind: 'error'; error: unknown } | null
 
 /**
- * 「更改密碼」的彈出視窗（S-18）：表單不攤開在頁面上，按下按鈕才出現。
- * 內容只在開啟時才掛載：關閉（含 Esc）就丟掉輸入與錯誤，再次開啟從空白開始，密碼不留在元件裡。
- * 注意：視窗要放在任何 `<form>` 的外面。React 的事件會穿過 portal 往上冒泡，
+ * 視窗要放在任何 `<form>` 的外面。React 的事件會穿過 portal 往上冒泡，
  * 放在個人設定表單裡面，視窗內送出密碼會連帶觸發外層表單的送出。
  */
 export function ChangePasswordDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved: () => void }) {
@@ -34,7 +32,6 @@ export function ChangePasswordDialog({ open, onOpenChange, onSaved }: { open: bo
   )
 }
 
-/** 同一個 `POST /api/auth/change-password`，沿用強制改密碼頁的欄位與規則；失敗時保留輸入。 */
 function PasswordForm({ onSaved }: { onSaved: () => void }) {
   const t = useT()
   const [current, setCurrent] = useState('')

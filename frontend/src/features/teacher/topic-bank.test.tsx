@@ -73,7 +73,6 @@ describe('teacher topic bank', () => {
     let generated = false
     server.use(
       http.get('/api/topics', () => HttpResponse.json([trolley])),
-      // 重新產生是背景工作（S-20）：202 後等工作結束，再讀一次維度
       http.get('/api/topics/t1/dimensions', () => HttpResponse.json(generated ? ready : empty)),
       http.post('/api/topics/t1/dimensions/retry', () => {
         generated = true

@@ -1,6 +1,5 @@
 import type { Conversation, ConversationDetail, Message, RadarView, SummaryView } from '@/lib/types'
 
-/** 測試用的合成資料（不含任何真實學生資料）。 */
 export function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
   return {
     id: 'c1',
@@ -59,7 +58,6 @@ export function makeSummary(overrides: Partial<SummaryView> = {}): SummaryView {
   }
 }
 
-/** 已完成的單場雷達圖；其他狀態用 `makeRadarState`。 */
 export function makeRadar(overrides: Partial<RadarView> = {}): RadarView {
   return {
     scale: 'legacy',
@@ -77,7 +75,6 @@ export function makeRadar(overrides: Partial<RadarView> = {}): RadarView {
   }
 }
 
-/** 還沒有分數的雷達圖狀態。 */
 export function makeRadarState(status: RadarView['status'], retryable = false): RadarView {
   return makeRadar({
     status,

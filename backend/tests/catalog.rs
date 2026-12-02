@@ -1,5 +1,3 @@
-//! F-02 活動、F-03 題目庫、F-04 學生可選項目：行為與授權測試（合成資料）。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -125,7 +123,6 @@ async fn deactivated_topic_disappears_for_students(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     let avail = json_body(send(&app, get("/api/catalog", Some(&a.student))).await).await;
     assert!(ids(&avail, "topics").is_empty());
-    // 管理者仍看得到停用的題目
     let all = json_body(send(&app, get("/api/topics", Some(&a.admin))).await).await;
     assert_eq!(all.as_array().unwrap().len(), 1);
 
@@ -201,7 +198,6 @@ async fn activity_visibility_follows_publish_and_close(pool: PgPool) {
     assert_eq!(json_body(res).await["status"], "closed");
     assert!(visible(a.student.clone()).await.is_empty());
 
-    // 可重新開放
     send(
         &app,
         json_req(
@@ -219,7 +215,6 @@ async fn activity_visibility_follows_publish_and_close(pool: PgPool) {
 async fn a_second_teacher_cannot_edit_the_activity_but_an_admin_can(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // 第二位教師（助教，權限相同）只能管理自己的教室（S-14）：改不了別人教室的活動
     send(
         &app,
         json_req(
@@ -264,7 +259,6 @@ async fn a_second_teacher_cannot_edit_the_activity_but_an_admin_can(pool: PgPool
     };
     assert_eq!(read().await["title"], "A");
 
-    // 管理者可管理所有教室
     assert_eq!(edit(a.admin.clone()).await, StatusCode::OK);
     let got = read().await;
     assert_eq!(got["title"], "A2");
@@ -300,7 +294,6 @@ async fn activity_validation_and_topic_link(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_body(res).await["error"]["code"], "invalid_topic");
-    // 活動必須有題目（S-04.7）：沒帶、帶 null 都不行
     for body in [
         json!({"title": "X"}),
         json!({"title": "X", "topic_id": null}),
@@ -404,14 +397,12 @@ async fn available_list_requires_enrollment(pool: PgPool) {
         send(&app, get("/api/catalog", None)).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    // 教師與管理者不參與討論：即使不在名單內也不能用學生功能
     for cookie in [&a.teacher, &a.admin] {
         let res = send(&app, get("/api/catalog", Some(cookie))).await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
         assert_eq!(json_body(res).await["error"]["code"], "forbidden");
     }
 
-    // 被移出名單後立即失去存取
     send(
         &app,
         json_req(
@@ -441,7 +432,6 @@ async fn activity_topic_is_locked_once_students_have_conversations(pool: PgPool)
         async move { send(&app, json_req("PATCH", &path, Some(&cookie), Some(body))).await }
     };
 
-    // 還沒有人開始對話：可以換題目
     let res = patch(json!({"topic_id": t2})).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["topic_id"], t2.as_str());
@@ -449,7 +439,6 @@ async fn activity_topic_is_locked_once_students_have_conversations(pool: PgPool)
 
     let conv = start_from_activity(&app, &a.student, &act).await;
 
-    // 已有對話：不能換成不同題目，題目不變
     let res = patch(json!({"topic_id": t2})).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(
@@ -459,12 +448,10 @@ async fn activity_topic_is_locked_once_students_have_conversations(pool: PgPool)
     let got = json_body(send(&app, get(&path, Some(&a.teacher))).await).await;
     assert_eq!(got["topic_id"], t1.as_str());
 
-    // 其他欄位與帶同一個題目仍可修改
     let res = patch(json!({"title": "改名", "topic_id": t1})).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["title"], "改名");
 
-    // 該場對話被刪除後，題目又可以更換
     let res = send(
         &app,
         json_req(

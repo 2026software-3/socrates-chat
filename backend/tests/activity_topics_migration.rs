@@ -1,14 +1,9 @@
-//! F-29.1 的資料搬移：已上線的資料庫（NTNU）在活動仍用 `activities.topic_id` 時就套用了
-//! `20261002010000`，之後不能再改那個檔案，只能由後面的 migration 把資料搬到 `activity_topics`。
-//! 需要 `DATABASE_URL` 指向可建立資料庫的 PostgreSQL（見 docker-compose.yml）。
-
 use sqlx::{
     PgPool, Row,
     migrate::{Migration, Migrator},
 };
 use uuid::Uuid;
 
-/// 把活動改成多題目的 migration 版本；在它之前的就是已上線資料庫的狀態。
 const ACTIVITY_TOPICS_VERSION: i64 = 20261107000000;
 
 fn migrator(keep: impl Fn(&Migration) -> bool) -> Migrator {
@@ -26,7 +21,6 @@ async fn insert_id(pool: &PgPool, sql: &'static str, bind: &[&str]) -> Uuid {
 
 #[sqlx::test(migrations = false)]
 async fn existing_activities_keep_their_topic_as_the_first_one(pool: PgPool) {
-    // 已上線的狀態：只套用到多題目 migration 之前，活動只有一個 topic_id
     migrator(|m| m.version < ACTIVITY_TOPICS_VERSION)
         .run(&pool)
         .await

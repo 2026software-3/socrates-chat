@@ -32,7 +32,6 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 })
 
-/** 依 `?status=` 篩選的假後端，回傳目前所有資料。 */
 function mockList(rows: Row[], seen: string[] = []) {
   server.use(
     http.get('/api/admin/complaints', ({ request }) => {

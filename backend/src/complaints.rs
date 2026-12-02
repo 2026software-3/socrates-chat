@@ -1,6 +1,3 @@
-//! F-36 / S-17：客訴。已登入的學生與教師送出，系統管理者在管理介面查看與標記處理狀態；
-//! 通知信在背景寄出（`mail`）。
-//!
 //! 描述是使用者自己輸入、要給管理者閱讀的文字（S-02.2 的例外）：管理介面顯示原文，
 //! 但日誌、稽核日誌與送往 AI 的請求都不得包含；信件不含學號、電子郵件與對話原文。
 
@@ -34,7 +31,6 @@ pub fn routes() -> Router<AppState> {
 const CATEGORIES: [&str; 4] = ["connection", "voice", "content", "other"];
 const STATUSES: [&str; 2] = ["open", "resolved"];
 const MAX_DESCRIPTION_CHARS: usize = 2000;
-/// 每人每小時、每日最多送出幾則（S-17.1）。
 const MAX_PER_HOUR: i64 = 3;
 const MAX_PER_DAY: i64 = 10;
 /// 管理者清單一次最多回幾則（新的在前）；客訴量很小，不做分頁。

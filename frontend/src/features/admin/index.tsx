@@ -9,7 +9,10 @@ import {
   AdminPartsPage,
   AdminTasksPage,
   DiagnosticsPage,
+  ErrorFingerprintsPage,
   MetricsPage,
+  TraceDetailPage,
+  TracesPage,
   RosterPage,
   ServicesPage,
   SystemAiPage,
@@ -30,12 +33,14 @@ export const adminFeature: Feature = {
     { path: '/admin/topics', element: <TopicsPage />, access: 'admin' },
     { path: '/admin/services', element: <ServicesPage />, access: 'admin' },
     { path: '/admin/diagnostics', element: <DiagnosticsPage />, access: 'admin' },
+    { path: '/admin/diagnostics/fingerprints', element: <ErrorFingerprintsPage />, access: 'admin' },
+    { path: '/admin/traces', element: <TracesPage />, access: 'admin' },
+    { path: '/admin/traces/:traceId', element: <TraceDetailPage />, access: 'admin' },
     { path: '/admin/metrics', element: <MetricsPage />, access: 'admin' },
     { path: '/admin/tasks', element: <AdminTasksPage />, access: 'admin' },
     { path: '/admin/parts', element: <AdminPartsPage />, access: 'admin' },
     { path: '/admin/announcements', element: <AdminAnnouncementsPage />, access: 'admin' },
   ],
-  // 同時具備教師／學生角色的管理者沿用一般導覽，另有管理者專屬頁面。
   nav: [
     { to: '/admin/teachers', labelKey: 'admin.nav.teachers', access: 'admin' },
     { to: '/admin/admins', labelKey: 'admin.nav.admins', access: 'admin' },
@@ -49,7 +54,6 @@ export const adminFeature: Feature = {
   ],
 }
 
-/** 純管理者（沒有教師／學生角色）的維運導覽：只有維運頁面。 */
 export const opsNav: NavItem[] = [
   { to: '/admin', labelKey: 'admin.nav.home', access: 'admin' },
   { to: '/admin/classrooms', labelKey: 'classrooms.nav', access: 'admin' },

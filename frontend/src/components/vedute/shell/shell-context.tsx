@@ -12,11 +12,6 @@ export type ShellHeaderContextValue = {
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
 
-/**
- * Connects `<Page>` / `<PageHeader>` to the active Vedute shell:
- * - In Work shell: reserves the full-bleed `PageHeader` portal slot so the shell hides its fallback banner.
- * - In Focus shell: updates the `BackHeader` title string without touching array/JSX dependencies.
- */
 export function useShellHeaderBridge(title: string) {
   const ctx = useContext(ShellHeaderContext)
   const mode = ctx?.mode
@@ -37,7 +32,6 @@ export function useShellHeaderBridge(title: string) {
   return ctx
 }
 
-/** Syncs a focus page's title and right-side detail (e.g. live conversation round) into `BackHeader`. */
 export function useFocusHeader(title: string | null, detail?: string | null) {
   const ctx = useContext(ShellHeaderContext)
   const mode = ctx?.mode

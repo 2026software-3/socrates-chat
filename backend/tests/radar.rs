@@ -1,5 +1,3 @@
-//! F-24.1-BE（#567）單場雷達圖：自動計算、狀態查詢、手動重試與授權（假 AI、合成資料）。
-
 mod common;
 
 use std::{sync::Arc, time::Duration};
@@ -16,7 +14,6 @@ const SCORES: &str = r#"{"d1":5,"d2":0,"d3":3,"d4":1,"d5":0,"d6":2}"#;
 const OTHER_SCORES: &str = r#"{"d1":0,"d2":4,"d3":1,"d4":0,"d5":0,"d6":0}"#;
 const MESSAGE: &str = "我會拉桿，因為五個人比一個人多。";
 
-/// 直接寫入題目的六個維度，不呼叫 AI。
 async fn seed_dimensions(pool: &PgPool, topic: &str) {
     let dimensions: Vec<Value> = (1..=6)
         .map(|n| {
@@ -48,7 +45,6 @@ struct Fixture {
     conversation: String,
 }
 
-/// 學生在一個活動裡有一場進行中、已有一則訊息的對話。
 async fn fixture(pool: &PgPool, scripts: Vec<Script>, with_dimensions: bool) -> Fixture {
     let ai = FakeAi::with(scripts);
     let app = test_app_with_ai(pool.clone(), ai.clone());
@@ -95,7 +91,6 @@ async fn radar(app: &Router, cookie: &str, conversation: &str) -> Value {
     json_body(res).await
 }
 
-/// 等到雷達圖進入 `status`；逾時就讓測試失敗。
 async fn radar_until(app: &Router, cookie: &str, conversation: &str, status: &str) -> Value {
     let mut last = Value::Null;
     for _ in 0..400 {
@@ -124,7 +119,6 @@ async fn retry(app: &Router, cookie: Option<&str>, conversation: &str) -> axum::
     .await
 }
 
-/// 讓「總結之後不該再有 AI 呼叫」的背景任務有時間跑完。
 async fn let_background_settle() {
     wait_until_background_idle().await;
 }
@@ -134,7 +128,6 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
     let f = fixture(&pool, vec![Reply(vec![GOOD]), Reply(vec![SCORES])], true).await;
     end(&f.app, &f.actors.student, &f.conversation).await;
 
-    // 總結一 ready，計算就已登記：不會出現「尚未計算」的空窗
     let registered = radar(&f.app, &f.actors.student, &f.conversation).await;
     assert!(
         registered["status"] == "pending" || registered["status"] == "ready",
@@ -159,7 +152,6 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
         "the scoring rubric is not shown to students"
     );
 
-    // 第二次 AI 呼叫是評分：只帶這場對話與題目自己的維度與準則
     assert_eq!(f.ai.request_count(), 2);
     {
         let requests = f.ai.requests.lock().unwrap();
@@ -169,7 +161,6 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
         assert!(input.contains("傾向1的第1級"));
     }
 
-    // 分數寫入後判定「任一維度達分數」成就（S-07.3）：d1 為 5
     let unlocks: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM achievement_unlocks u JOIN users ON users.id = u.user_id
          WHERE email = 'student@example.com' AND achievement_id = 'sharp_reasoner'",
@@ -182,7 +173,6 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
 
 #[sqlx::test]
 async fn a_failed_scoring_keeps_the_summary_and_can_be_retried_once(pool: PgPool) {
-    // 評分第一次失敗、自動重試回傳缺漏的分數：兩次都不採用
     let f = fixture(
         &pool,
         vec![
@@ -214,7 +204,6 @@ async fn a_failed_scoring_keeps_the_summary_and_can_be_retried_once(pool: PgPool
     assert_eq!(ready["scores"]["d1"], 5);
     assert_eq!(f.ai.request_count(), 4);
 
-    // 已成功就不能再觸發，也不再呼叫 AI
     let res = retry(&f.app, Some(&f.actors.student), &f.conversation).await;
     assert_json_error(res, StatusCode::CONFLICT, "radar_not_retryable").await;
     assert_eq!(f.ai.request_count(), 4);
@@ -248,7 +237,6 @@ async fn scoring_waits_for_topic_dimensions_and_can_be_triggered_once_they_exist
 
 #[sqlx::test]
 async fn nothing_is_scored_before_the_summary_is_ready(pool: PgPool) {
-    // 總結的兩次嘗試都失敗
     let f = fixture(&pool, vec![Fail, Fail, Reply(vec![SCORES])], true).await;
     let active = radar(&f.app, &f.actors.student, &f.conversation).await;
     assert_eq!(active["status"], "summary_not_ready");
@@ -272,7 +260,6 @@ async fn a_running_calculation_cannot_be_restarted_until_it_is_stale(pool: PgPoo
     let_background_settle().await;
     seed_dimensions(&pool, &f.topic).await;
     let id: Uuid = f.conversation.parse().unwrap();
-    // 模擬另一個工作正在計算
     sqlx::query("INSERT INTO conversation_radar_results (conversation_id) VALUES ($1)")
         .bind(id)
         .execute(&pool)
@@ -286,7 +273,6 @@ async fn a_running_calculation_cannot_be_restarted_until_it_is_stale(pool: PgPoo
     assert_json_error(res, StatusCode::CONFLICT, "radar_not_retryable").await;
     assert_eq!(f.ai.request_count(), 1);
 
-    // 超過逾時上限（例如服務重啟）後可以接手
     sqlx::query(
         "UPDATE conversation_radar_results SET started_at = now() - interval '1 hour'
          WHERE conversation_id = $1",
@@ -370,7 +356,6 @@ async fn only_the_enrolled_owner_can_read_or_trigger_a_radar(pool: PgPool) {
         let res = retry(&f.app, cookie, &f.conversation).await;
         assert_json_error(res, status, code).await;
     }
-    // 被拒絕的請求沒有觸發任何計算
     let still = radar(&f.app, &f.actors.student, &f.conversation).await;
     assert_eq!(still["status"], "failed");
     assert_eq!(f.ai.request_count(), 3);
@@ -396,7 +381,6 @@ async fn an_archived_classroom_is_read_only_for_radar_calculation(pool: PgPool) 
 
     let res = retry(&f.app, Some(&f.actors.student), &f.conversation).await;
     assert_json_error(res, StatusCode::CONFLICT, "classroom_archived").await;
-    // 仍可查看狀態，但不再標示可重試（畫面依這個欄位決定是否顯示重試），且沒有呼叫 AI
     let still = radar(&f.app, &f.actors.student, &f.conversation).await;
     assert_eq!(still["status"], "failed");
     assert_eq!(still["retryable"], false);
@@ -433,7 +417,6 @@ async fn an_archived_classroom_does_not_offer_to_start_a_missing_radar(pool: PgP
 
 #[sqlx::test]
 async fn a_retry_cancelled_once_its_attempt_is_committed_still_runs(pool: PgPool) {
-    // 評分兩次都失敗；之後重試的那一代會成功
     let f = fixture(
         &pool,
         vec![Reply(vec![GOOD]), Fail, Fail, Reply(vec![SCORES])],
@@ -443,8 +426,6 @@ async fn a_retry_cancelled_once_its_attempt_is_committed_still_runs(pool: PgPool
     end(&f.app, &f.actors.student, &f.conversation).await;
     radar_until(&f.app, &f.actors.student, &f.conversation, "failed").await;
 
-    // 測試用的閘門：新一代的提交要等到測試放開 advisory lock 才能完成。
-    // 這樣可以確定請求被丟掉時，正卡在提交這一步
     const GATE: i64 = 424_242;
     sqlx::raw_sql(
         "CREATE FUNCTION wait_radar_gate() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -499,7 +480,6 @@ async fn a_retry_cancelled_once_its_attempt_is_committed_still_runs(pool: PgPool
         .unwrap();
     drop(gate);
 
-    // 這一代仍要執行完，而不是停在 pending 且不能重試
     let ready = radar_until(&f.app, &f.actors.student, &f.conversation, "ready").await;
     assert_eq!(ready["scores"]["d1"], 5);
     assert_eq!(f.ai.request_count(), 4);

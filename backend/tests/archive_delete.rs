@@ -1,5 +1,3 @@
-//! S-14：教室、活動、對話的封存（可復原）與永久刪除（二次確認）。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -54,7 +52,6 @@ async fn deleting_a_classroom_needs_the_name_and_removes_everything_inside(pool:
     let conv = start_from_activity(&app, &a.student, &activity).await;
     let path = format!("/api/classrooms/{}", a.classroom);
 
-    // 未登入、學生、名單外帳號都不能刪除
     assert_eq!(
         status_of(
             &app,
@@ -79,7 +76,6 @@ async fn deleting_a_classroom_needs_the_name_and_removes_everything_inside(pool:
             StatusCode::FORBIDDEN
         );
     }
-    // 名稱不符
     assert_eq!(
         status_of(
             &app,
@@ -107,7 +103,6 @@ async fn deleting_a_classroom_needs_the_name_and_removes_everything_inside(pool:
     for table in ["classrooms", "enrollments", "activities", "conversations"] {
         assert_eq!(count(&pool, table).await, 0, "{table}");
     }
-    // 名單一併刪除，學生不在任何教室名單內，回「尚未開通」
     assert_eq!(
         send(
             &app,
@@ -122,7 +117,6 @@ async fn deleting_a_classroom_needs_the_name_and_removes_everything_inside(pool:
         [("classroom_deleted".to_string(), "測試教室".to_string())]
     );
     assert_eq!(deleted_count(&pool, "classroom_deleted").await, Some(1));
-    // 名稱釋出
     create_classroom(&app, &a.teacher, "測試教室").await;
 }
 
@@ -162,7 +156,6 @@ async fn an_archived_classroom_can_be_deleted_and_archiving_is_audited(pool: PgP
     .await
     .unwrap();
     assert_eq!(reason.as_deref(), Some("學期結束"));
-    // 空教室刪除時對話數量為 0
     assert_eq!(deleted_count(&pool, "classroom_deleted").await, Some(0));
     let actions: Vec<String> = audit_actions(&pool)
         .await
@@ -196,14 +189,12 @@ async fn archiving_an_activity_hides_it_from_students_and_can_be_undone(pool: Pg
         status_of(&app, "POST", &archive, Some(&a.teacher), json!({})).await,
         StatusCode::OK
     );
-    // 教師預設清單隱藏、已封存檢視看得到
     let list = json_body(send(&app, get("/api/activities", Some(&a.teacher))).await).await;
     assert!(list["items"].as_array().unwrap().is_empty());
     let list =
         json_body(send(&app, get("/api/activities?archived=true", Some(&a.teacher))).await).await;
     assert_eq!(list["items"][0]["id"], id.as_str());
     assert_eq!(list["items"][0]["is_archived"], true);
-    // 學生看不到、不能開新對話
     let catalog = json_body(send(&app, get("/api/catalog", Some(&a.student))).await).await;
     assert!(catalog["activities"].as_array().unwrap().is_empty());
     assert_eq!(
@@ -251,7 +242,6 @@ async fn deleting_an_activity_removes_its_conversations_even_when_archived(pool:
         StatusCode::BAD_REQUEST
     );
     assert_eq!(count(&pool, "conversations").await, 1);
-    // 封存的教室也能刪除其中的活動
     send(
         &app,
         json_req(
@@ -313,7 +303,6 @@ async fn a_student_archives_only_their_own_view_of_a_conversation(pool: PgPool) 
     let archive = format!("/api/conversations/{conv}/archive");
     let unarchive = format!("/api/conversations/{conv}/unarchive");
 
-    // 他人的對話與未登入
     assert_eq!(
         status_of(&app, "POST", &archive, None, json!({})).await,
         StatusCode::UNAUTHORIZED
@@ -340,7 +329,6 @@ async fn a_student_archives_only_their_own_view_of_a_conversation(pool: PgPool) 
     .await;
     assert_eq!(list["items"][0]["id"], conv.as_str());
     assert_eq!(list["items"][0]["is_archived"], true);
-    // 仍算該活動已有一場
     assert_eq!(
         status_of(
             &app,
@@ -353,7 +341,6 @@ async fn a_student_archives_only_their_own_view_of_a_conversation(pool: PgPool) 
         StatusCode::CONFLICT
     );
 
-    // 教室封存後仍可復原與刪除自己的對話
     send(
         &app,
         json_req(
@@ -391,11 +378,9 @@ async fn the_deleted_conversation_count_ignores_personal_practice(pool: PgPool) 
     let topic = create_topic(&app, &a, "題").await;
     let first = publish_activity(&app, &a, "活動一", &topic).await;
     let second = publish_activity(&app, &a, "活動二", &topic).await;
-    // 教室內三場對話：兩位學生在活動一、其中一位另在活動二
     start_from_activity(&app, &a.student, &first).await;
     start_from_activity(&app, &a.student, &second).await;
     start_from_activity(&app, &other, &first).await;
-    // 兩場個人練習（沒有教室）
     for cookie in [&a.student, &other] {
         assert_eq!(
             status_of(
@@ -423,7 +408,6 @@ async fn the_deleted_conversation_count_ignores_personal_practice(pool: PgPool) 
         StatusCode::NO_CONTENT
     );
     assert_eq!(deleted_count(&pool, "classroom_deleted").await, Some(3));
-    // 個人練習不受影響
     assert_eq!(count(&pool, "conversations").await, 2);
 }
 
@@ -443,7 +427,6 @@ async fn delete_without_a_valid_body_is_a_400_after_the_404_check(pool: PgPool) 
             format!("/api/classrooms/{missing}"),
         ),
     ] {
-        // 沒有 body、body 不是 JSON、缺少確認欄位：一律是專案格式的 400
         for req in [
             axum::http::Request::builder()
                 .method("DELETE")
@@ -469,7 +452,6 @@ async fn delete_without_a_valid_body_is_a_400_after_the_404_check(pool: PgPool) 
                 "confirmation_mismatch"
             );
         }
-        // 不存在的對象仍然是 404，不受 body 影響
         let res = send(
             &app,
             axum::http::Request::builder()
@@ -599,7 +581,6 @@ async fn a_conversation_started_while_deleting_is_still_counted(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    // 開始對話會先對活動列取 FOR SHARE；在它提交前發出刪除，刪除必須等它
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM activities WHERE id = $1 FOR SHARE")
         .bind(id)
@@ -620,7 +601,6 @@ async fn a_conversation_started_while_deleting_is_still_counted(pool: PgPool) {
             .await
         }
     });
-    // 確認刪除真的卡在 FOR SHARE 的鎖上，再讓對話寫入並提交
     wait_until_blocked_on_lock(&pool).await;
     sqlx::query(
         "INSERT INTO conversations (user_id, activity_id, classroom_id, title)
@@ -671,7 +651,6 @@ async fn the_conversation_list_can_be_narrowed_to_one_activity(pool: PgPool) {
     .await;
     assert_eq!(list["items"].as_array().unwrap().len(), 1);
     assert_eq!(list["items"][0]["id"], conv.as_str());
-    // 另一個活動的對話沒有封存，不會出現在已封存檢視
     let list = json_body(
         send(
             &app,
@@ -727,7 +706,6 @@ async fn an_archived_classroom_must_be_restored_before_it_can_be_edited(pool: Pg
             .unwrap();
     assert_eq!((name.as_str(), archived), ("測試教室", true));
 
-    // 先還原，再編輯
     assert_eq!(
         status_of(
             &app,
@@ -780,7 +758,6 @@ async fn deleting_a_student_account_ignores_classroom_archiving(pool: PgPool) {
     );
     assert_eq!(count(&pool, "conversations").await, 0);
     assert_eq!(count(&pool, "enrollments").await, 0);
-    // 教室本身仍是封存狀態
     let archived: bool = sqlx::query_scalar("SELECT is_archived FROM classrooms")
         .fetch_one(&pool)
         .await

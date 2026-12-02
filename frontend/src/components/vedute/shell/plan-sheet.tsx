@@ -22,10 +22,6 @@ export type PlanSheetProps = {
 const DRAG_DISMISS_PX = 90
 const SHEET_TRANSITION_MS = 340
 
-/**
- * Mobile (<768) bottom sheet with enlarged Nolli Forum Plan and 2-column legend
- * (Figma Nav/Plan Sheet 2885:4075, 0.32s cubic-bezier(.2,.7,.2,1)).
- */
 export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: PlanSheetProps) {
   const t = useT()
   const navigate = useNavigate()

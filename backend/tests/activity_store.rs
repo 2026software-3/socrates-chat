@@ -1,5 +1,3 @@
-//! F-28.3 活動與對話歸屬的資料存取層整合測試（只使用合成資料）。
-
 use socrates_chat_backend::{activity_store, classroom_store, roster_store};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -48,7 +46,6 @@ async fn teacher_queries_go_through_their_own_classrooms(pool: PgPool) {
         .await
         .unwrap();
 
-    // 兩個教室引用同一題目
     assert_eq!(in_a.topic_id, in_b.topic_id);
     let topics: i64 = sqlx::query_scalar("SELECT count(*) FROM topics")
         .fetch_one(&pool)
@@ -176,7 +173,6 @@ async fn deleting_an_activity_or_classroom_deletes_its_conversations(pool: PgPoo
             .unwrap()
     };
 
-    // 刪除活動：只帶走該活動的對話（S-14）
     sqlx::query("DELETE FROM activities WHERE id = $1")
         .bind(activities[0])
         .execute(&pool)
@@ -184,7 +180,6 @@ async fn deleting_an_activity_or_classroom_deletes_its_conversations(pool: PgPoo
         .unwrap();
     assert_eq!(remaining().await, 1);
 
-    // 刪除教室：其中的活動與對話一併刪除；個人練習不受影響
     sqlx::query("INSERT INTO conversations (user_id, title) VALUES ($1, '練習')")
         .bind(student)
         .execute(&pool)

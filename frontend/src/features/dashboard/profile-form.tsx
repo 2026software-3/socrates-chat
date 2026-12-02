@@ -11,21 +11,14 @@ import { api } from '@/lib/api'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
 import type { Me } from '@/lib/types'
 
-/** 顯示名稱的長度上限；後端才是準則（S-08.2），這裡只是方便使用者。 */
 const DISPLAY_NAME_MAX = 30
 
 /** 與後端一樣以 Unicode 字元計（emoji 算 1，不像 maxLength 以 UTF-16 計），去頭尾空白後再算。 */
 const nameLength = (value: string) => Array.from(value.trim()).length
 
-/**
- * 個人設定（S-18）：顯示名稱（留空會清除，學生回到匯入的姓名，教師與管理者回到顯示電子郵件）、
- * 以及「儲存」旁的「更改密碼」按鈕；不能改密碼的帳號在同一位置顯示說明。彈出視窗放在表單外面，見 `ChangePasswordDialog`。
- * 學生另有 Google 帳號區塊；教師與管理者改為多兩列唯讀的帳號資訊（電子郵件、角色）。
- */
 export function ProfileForm() {
   const auth = useAuth()
   const password = usePasswordChange()
-  // 登入者載入完成前不顯示（外框保證實際使用時一定已登入）
   if (auth.status !== 'authed') return null
   const canChangePassword = auth.me.can_change_password
   return (
@@ -41,7 +34,6 @@ export function ProfileForm() {
   )
 }
 
-/** 後端連結流程結束後導回 `/account?link=ok` 或 `?link_error=<code>`。 */
 function linkResultKey(params: URLSearchParams): MessageKey | null {
   if (params.get('link') === 'ok') return 'profile.google.linked'
   const code = params.get('link_error')
@@ -50,10 +42,6 @@ function linkResultKey(params: URLSearchParams): MessageKey | null {
   return dictionaries['zh-TW'][key] ? key : 'profile.google.error.link_failed'
 }
 
-/**
- * 學生連結 Google 帳號：信箱由 Google 證明是本人的才會寫入（後端檢查），之後用 Google 登入會回到這個帳號。
- * 連結與改連結都是整頁導向，由後端與 Google 完成授權；取消連結要再按一次確認。
- */
 function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
   const t = useT()
   const [params] = useSearchParams()
@@ -103,7 +91,6 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
           )}
           <p className="text-muted-foreground text-xs">{t('profile.google.hint')}</p>
           <div className="flex flex-wrap items-center gap-2">
-            {/* 整頁導向：授權由後端與 Google 完成，前端不處理任何 token */}
             <a href="/api/auth/google/link" className={linkClass}>
               {t(me.email ? 'profile.google.change' : 'profile.google.link')}
             </a>
@@ -130,7 +117,6 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
   )
 }
 
-/** 教師與管理者的帳號資訊：電子郵件與角色（唯讀）。 */
 function AccountInfo({ me }: { me: Me }) {
   const t = useT()
   const roles = (['admin', 'teacher'] as const)
@@ -223,7 +209,6 @@ function Form({ me, update, password }: { me: Me; update: (me: Me) => void; pass
                 {t('profile.password.title')}
               </Button>
             ) : (
-              // 不能改密碼的帳號（只用 Google 登入，或示範帳號）：在按鈕本來的位置說明，免得以為功能壞了；只是提示，不是錯誤
               <p className="text-muted-foreground text-sm">{t('account.unavailable')}</p>
             )}
             {saved ? (

@@ -1,12 +1,9 @@
-// Figma 畫面 ↔ 路由 ↔ 功能目錄 ↔ 測試 ↔ F-41 Issue 的對照設定。
-// build.mjs 讀 frames/*.txt（Figma 匯出）與這份設定，產生 docs/design/figma-map.md。
-//
 // 每個畫面（screen）：
 // - match：比對「正規化後的 frame 名稱」（見 build.mjs 的 normalize），第一個符合的畫面認領該 frame。
 // - route：路由（frontend/src/app/routes.tsx 與各 features/*/index.tsx）；沒有就寫 null（文件顯示「尚無路由」）。
 // - feature、tests：相對 frontend/src 的路徑；build.mjs --check 會確認檔案存在。
 // - issue：負責的 F-41 頁面 Issue；unclear 寫給 review 看的原因（會列進「待確認」）。
-// - old：符合的狀態在 Figma 尚未重畫（舊稿，PR #653「明確不包含」）；proposal：只是提案，不是規範。
+// - old：符合的狀態在 Figma 尚未重畫（舊稿）；proposal：只是提案，不是規範。
 
 /** 正規化後名稱的別名：桌機與平板／手機命名不同的同一狀態，統一成左邊的名稱。 */
 export const aliases = {
@@ -583,6 +580,9 @@ export const routesWithoutFigma = [
   ['/admin/services', 'features/admin/services-page.tsx', '服務健康度（S-09.3）'],
   ['/admin/diagnostics', 'features/admin/diagnostics-page.tsx', '診斷'],
   ['/admin/metrics', 'features/admin/metrics-page.tsx', '系統指標（#581）'],
+  ['/admin/diagnostics/fingerprints', 'features/admin/error-fingerprints-page.tsx', '錯誤指紋（F-42.4，尚無 Figma 畫面，待設計確認）'],
+  ['/admin/traces', 'features/admin/traces-page.tsx', '慢請求清單（F-42.4，尚無 Figma 畫面，待設計確認）'],
+  ['/admin/traces/:traceId', 'features/admin/trace-detail-page.tsx', 'Span 瀑布圖（F-42.4，尚無 Figma 畫面，待設計確認）'],
   ['/admin/announcements', 'features/announcements/admin-announcements-page.tsx', '公告與維護模式（S-15）'],
   ['/admin/system-ai', 'features/keys/system-ai-page.tsx', '系統 AI 設定'],
   ['/admin/teachers/keys', 'features/keys/admin-keys-page.tsx', '教師金鑰'],

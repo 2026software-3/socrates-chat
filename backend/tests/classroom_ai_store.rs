@@ -1,4 +1,3 @@
-//! F-40.4-DB (#596): 教室的對話模型、備援模型、供應商確認與「過渡中」旗標；資料皆為合成。
 mod common;
 
 use common::*;
@@ -43,7 +42,6 @@ async fn set_saves_primary_and_ordered_fallbacks_and_replaces_them(pool: PgPool)
     assert_eq!(s.primary, m("openai", "gpt-a"));
     assert_eq!(s.fallbacks, fb);
 
-    // 重新設定：主模型更新、備援整組取代（順序以傳入為準）
     store::set(&pool, c, m("openai", "gpt-b"), vec![m("gemini", "gem-y")])
         .await
         .unwrap();
@@ -87,7 +85,6 @@ async fn at_most_three_fallbacks_and_invalid_values_are_rejected(pool: PgPool) {
         store::set(&pool, c, m("openai", "x"), vec![m("openai", "")]).await,
         Err(SetError::Invalid)
     ));
-    // 失敗不留下半套設定
     assert!(store::get(&pool, c).await.unwrap().is_none());
 }
 
@@ -118,12 +115,10 @@ async fn provider_confirmation_is_recorded_once_per_classroom_and_provider(pool:
     assert!(!store::is_confirmed(&pool, c, "openai").await.unwrap());
     assert!(store::confirm(&pool, c, "openai", t).await.unwrap());
     assert!(store::is_confirmed(&pool, c, "openai").await.unwrap());
-    // 第二次不覆蓋第一次的確認人與時間
     assert!(!store::confirm(&pool, c, "openai", other).await.unwrap());
     let who: Uuid = sqlx::query_scalar("SELECT confirmed_by FROM classroom_ai_provider_confirmations WHERE classroom_id=$1 AND provider='openai'")
         .bind(c).fetch_one(&pool).await.unwrap();
     assert_eq!(who, t);
-    // 換供應商要再確認一次
     assert!(!store::is_confirmed(&pool, c, "anthropic").await.unwrap());
     assert!(store::confirm(&pool, c, "anthropic", t).await.unwrap());
 }
@@ -187,14 +182,12 @@ async fn classrooms_existing_before_the_migration_become_transitional_and_it_is_
     all.run(&pool).await.unwrap();
     all.run(&pool).await.unwrap();
     assert!(store::is_transitional(&pool, old).await.unwrap());
-    // 既有資料不變
     let name: String = sqlx::query_scalar("SELECT name FROM classrooms WHERE id=$1")
         .bind(old)
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(name, "old");
-    // migration 後新建立的不是過渡中
     let new = classroom(&pool, t, "new").await;
     assert!(!store::is_transitional(&pool, new).await.unwrap());
 }

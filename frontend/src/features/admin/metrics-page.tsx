@@ -20,6 +20,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
+import { Link } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
@@ -41,7 +42,6 @@ import { useTextFetch } from '@/lib/use-fetch'
 
 const DEFAULT_ROUTE_LIMIT = 20
 
-/** 後台「系統指標」分頁：讀取 `GET /api/admin/metrics`（Prometheus 0.0.4），視覺化呈現即時執行狀態與聚合指標（S-09.3）。 */
 export function MetricsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -377,8 +377,11 @@ function HttpSection({
                     <th scope="col" className="type-body-strong px-4 py-3 text-right text-ink">
                       {t('admin.metrics.avgLatency')}
                     </th>
-                    <th scope="col" className="type-body-strong px-5 py-3 text-right text-ink">
+                    <th scope="col" className="type-body-strong px-4 py-3 text-right text-ink">
                       {t('admin.metrics.p95Latency')}
+                    </th>
+                    <th scope="col" className="px-5 py-3">
+                      <span className="sr-only">{t('admin.metrics.slowest')}</span>
                     </th>
                   </tr>
                 </thead>
@@ -405,7 +408,15 @@ function HttpSection({
                         )}
                       </td>
                       <td className="type-body px-4 py-3 text-right text-ink-soft tabular-nums">{ms(r.avgMs)}</td>
-                      <td className="type-body px-5 py-3 text-right text-ink tabular-nums">{ms(r.p95Ms)}</td>
+                      <td className="type-body px-4 py-3 text-right text-ink tabular-nums">{ms(r.p95Ms)}</td>
+                      <td className="px-5 py-3 text-right">
+                        <Button asChild variant="quiet">
+                          <Link to={`/admin/traces?route=${encodeURIComponent(r.route)}`}>
+                            {t('admin.metrics.slowest')}
+                            <span className="sr-only"> {r.method} {r.route}</span>
+                          </Link>
+                        </Button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -439,6 +450,12 @@ function HttpSection({
                       <Meta icon={Gauge} label={t('admin.metrics.avgLatency')} value={ms(r.avgMs)} />
                       <Meta icon={Clock} label={t('admin.metrics.p95Latency')} value={ms(r.p95Ms)} />
                     </div>
+                    <Button asChild variant="quiet" className="w-full">
+                      <Link to={`/admin/traces?route=${encodeURIComponent(r.route)}`}>
+                        {t('admin.metrics.slowest')}
+                        <span className="sr-only"> {r.method} {r.route}</span>
+                      </Link>
+                    </Button>
                   </AdminCard>
                 </li>
               ))}

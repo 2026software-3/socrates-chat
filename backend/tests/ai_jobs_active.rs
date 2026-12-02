@@ -1,5 +1,3 @@
-//! `GET /api/ai-jobs/active`（S-20 §3.3）：只彙總自己的工作、不帶內容。全部使用合成資料。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -75,7 +73,6 @@ async fn lists_own_pending_work_with_ids_only(pool: PgPool) {
     assert_eq!(job["scope"]["conversation_id"], conv.to_string());
     assert_eq!(job["retryable"], false);
     assert!(job["finished_at"].is_null());
-    // 只有識別碼與狀態：不帶題目、訊息或總結內容
     let mut keys: Vec<_> = job.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(
@@ -162,7 +159,6 @@ async fn long_running_pending_work_stays_listed_but_a_stale_reply_marker_does_no
 #[sqlx::test]
 async fn includes_radar_argument_tree_and_pending_translation(pool: PgPool) {
     let (app, a, conv) = fixture(&pool).await;
-    // 對話語言 zh-TW、帳號語言 en：總結完成但還沒有英文翻譯
     sqlx::query("UPDATE users SET language = 'en' WHERE email = 'student@example.com'")
         .execute(&pool)
         .await

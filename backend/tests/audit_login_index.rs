@@ -1,7 +1,3 @@
-//! 教室頁的「已加入」人數（S-14）以 `audit_logs` 裡的 `login` 紀錄判斷學生是否登入過，
-//! 每次登入都會新增一列，所以依操作者查登入紀錄必須走索引，不能隨紀錄量全表掃描。
-//! 需要 `DATABASE_URL` 指向可建立資料庫的 PostgreSQL（見 docker-compose.yml）。
-
 use sqlx::PgPool;
 
 #[sqlx::test]

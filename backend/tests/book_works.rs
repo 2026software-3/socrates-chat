@@ -1,4 +1,3 @@
-//! Confirmed work/edition identity and lifecycle, using only synthetic records.
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -79,7 +78,6 @@ async fn merge_redirects_and_deduplicates_lists_and_preserves_editions(pool: PgP
             .len(),
         2
     );
-    // A separate topic and activity list remain independent of the merged list.
     let other_topic = topic(&pool).await;
     select(&pool, other_topic, &[b.work_id]).await;
     let mut tx = pool.begin().await.unwrap();

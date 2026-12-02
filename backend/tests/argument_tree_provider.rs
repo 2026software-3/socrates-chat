@@ -1,4 +1,3 @@
-// Verify the same typed Responses path used by the saved tree API.
 use axum::{Json, Router, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use socrates_chat_backend::{
