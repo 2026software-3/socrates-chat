@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   Activity,
   AlertCircle,
@@ -41,6 +41,7 @@ import {
   type DiagnosticEvent,
   type Filters,
 } from '@/features/admin/diagnostics-model'
+import { isTraceId } from '@/features/admin/trace-model'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n, useT } from '@/i18n'
 import type { Page as PageResult } from '@/lib/types'
@@ -65,7 +66,7 @@ export function DiagnosticsPage() {
   const [params, setParams] = useSearchParams()
   const applied = useMemo(() => filtersFromParams(params), [params])
   const [draft, setDraft] = useState<Filters>(() => toDraft(applied))
-  const [formError, setFormError] = useState<'requestId' | 'range'>()
+  const [formError, setFormError] = useState<'requestId' | 'traceId' | 'range'>()
   const [expanded, setExpanded] = useState<string>()
   const date = useMemo(
     () => new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' }),
@@ -90,11 +91,13 @@ export function DiagnosticsPage() {
     e.preventDefault()
     const requestId = draft.request_id.trim()
     if (requestId && !isUuid(requestId)) return setFormError('requestId')
+    const traceId = draft.trace_id.trim().toLowerCase()
+    if (traceId && !isTraceId(traceId)) return setFormError('traceId')
     const from = localToIso(draft.from)
     const to = localToIso(draft.to)
     if (from && to && new Date(from) >= new Date(to)) return setFormError('range')
     setFormError(undefined)
-    apply({ ...draft, request_id: requestId, from: from ?? '', to: to ?? '' })
+    apply({ ...draft, request_id: requestId, trace_id: traceId, from: from ?? '', to: to ?? '' })
   }
 
   const classOptions = draft.kind ? CLASSES_BY_KIND[draft.kind] : ALL_CLASSES
@@ -105,6 +108,15 @@ export function DiagnosticsPage() {
       <PageHeader title={t('admin.diag.title')} description={t('admin.diag.intro')} />
 
       <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.diag.lookup')}</p>
+
+      <nav aria-label={t('admin.diag.related')} className="flex flex-wrap gap-2">
+        <Button asChild variant="quiet">
+          <Link to="/admin/diagnostics/fingerprints">{t('admin.fp.link')}</Link>
+        </Button>
+        <Button asChild variant="quiet">
+          <Link to="/admin/traces">{t('admin.trace.link')}</Link>
+        </Button>
+      </nav>
 
       <AdminCard className="p-5">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" noValidate>
@@ -190,6 +202,18 @@ export function DiagnosticsPage() {
               onChange={(e) => setDraft({ ...draft, request_id: e.target.value })}
             />
           </div>
+          <div className="sm:col-span-2 lg:col-span-1">
+            <Field
+              id="diag-trace"
+              label={t('admin.diag.traceId')}
+              value={draft.trace_id}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="4bf92f3577b34da6a3ce929d0e0e4736"
+              aria-invalid={formError === 'traceId' || undefined}
+              onChange={(e) => setDraft({ ...draft, trace_id: e.target.value })}
+            />
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <Button type="submit" variant="primary">
               <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -213,7 +237,11 @@ export function DiagnosticsPage() {
 
       {formError ? (
         <Alert kind="error">
-          {formError === 'requestId' ? t('admin.diag.invalidRequestId') : t('admin.diag.invalidRange')}
+          {formError === 'requestId'
+            ? t('admin.diag.invalidRequestId')
+            : formError === 'traceId'
+              ? t('admin.diag.invalidTraceId')
+              : t('admin.diag.invalidRange')}
         </Alert>
       ) : null}
 
@@ -474,6 +502,7 @@ function EventDetails({
   const none = '—'
   const rows: [string, string][] = [
     [t('admin.diag.route'), event.route],
+    [t('admin.diag.traceId'), event.trace_id ?? none],
     [t('admin.diag.errorCode'), event.error_code],
     [t('admin.diag.duration'), event.duration_ms === null ? none : `${event.duration_ms} ms`],
     [t('admin.diag.retries'), event.retry_count === null ? none : String(event.retry_count)],
@@ -509,6 +538,16 @@ function EventDetails({
         <Button type="button" variant="quiet" onClick={() => onFilter({ request_id: event.request_id })}>
           {t('admin.diag.sameRequest')}
         </Button>
+        {event.trace_id ? (
+          <>
+            <Button type="button" variant="quiet" onClick={() => onFilter({ trace_id: event.trace_id ?? '' })}>
+              {t('admin.diag.sameTrace')}
+            </Button>
+            <Button asChild variant="quiet">
+              <Link to={`/admin/traces/${event.trace_id}`}>{t('admin.diag.viewTrace')}</Link>
+            </Button>
+          </>
+        ) : null}
       </div>
     </div>
   )

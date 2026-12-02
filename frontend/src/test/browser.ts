@@ -35,6 +35,7 @@ const apiError = (status: number, code: string) => HttpResponse.json({ error: { 
 
 const E2E_FAIL_ONCE_KEY = 'socrates:e2e-fail-once'
 const E2E_TRACEPARENT = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
+const E2E_TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 function consumeFailOnce(pathname: string) {
   if (localStorage.getItem(E2E_FAIL_ONCE_KEY) !== pathname) return null
@@ -199,6 +200,120 @@ const e2eHandlers = [
         (!requestId || item.request_id === requestId),
     )
     return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.get('/api/admin/traces', ({ request }) => {
+    const params = new URL(request.url).searchParams
+    const route = params.get('route')
+    const status = params.get('status')
+    const min = Number(params.get('min_duration_ms') ?? 0)
+    const all = [
+      {
+        trace_id: E2E_TRACE_ID,
+        started_at: '2026-12-03T03:00:00Z',
+        route: '/api/conversations/{id}/messages',
+        http_status: 500,
+        duration_ms: 3200,
+        status: 'error',
+        span_count: 4,
+        truncated: false,
+      },
+      {
+        trace_id: '0af7651916cd43dd8448eb211c80319c',
+        started_at: '2026-12-03T02:00:00Z',
+        route: '/api/catalog',
+        http_status: 200,
+        duration_ms: 2100,
+        status: 'ok',
+        span_count: 2,
+        truncated: false,
+      },
+    ]
+    const items = all.filter(
+      (t) => (!route || t.route === route) && (!status || t.status === status) && t.duration_ms >= min,
+    )
+    return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.get('/api/admin/traces/:traceId', ({ params }) => {
+    if (params.traceId !== E2E_TRACE_ID) {
+      return HttpResponse.json({ error: { code: 'not_found', request_id: 'e2e-req' } }, { status: 404 })
+    }
+    const at = (ms: number) => new Date(Date.parse('2026-12-03T03:00:00Z') + ms).toISOString()
+    const span = (id: string, parent: string | null, start: number, duration: number, extra: object = {}) => ({
+      span_id: id,
+      parent_span_id: parent,
+      kind: parent === null ? 'request' : 'component',
+      name: id,
+      component: null,
+      operation: null,
+      target: null,
+      route: null,
+      http_status: null,
+      status: 'ok',
+      failure_class: null,
+      started_at: at(start),
+      duration_ms: duration,
+      truncated: false,
+      ...extra,
+    })
+    return HttpResponse.json({
+      trace_id: E2E_TRACE_ID,
+      spans: [
+        span('a000000000000001', null, 0, 3200, {
+          name: 'POST /api/conversations/{id}/messages',
+          route: '/api/conversations/{id}/messages',
+          http_status: 500,
+          status: 'error',
+        }),
+        span('a000000000000002', 'a000000000000001', 100, 1500, { name: 'ai.chat', component: 'ai', operation: 'chat' }),
+        span('a000000000000003', 'a000000000000001', 400, 1200, {
+          name: 'ai.moderation',
+          component: 'ai',
+          operation: 'moderate',
+          status: 'error',
+          failure_class: 'timeout',
+        }),
+        span('a000000000000004', 'a000000000000001', 2900, 200, { name: 'db.save', component: 'database' }),
+      ],
+    })
+  }),
+  http.get('/api/admin/error-fingerprints', ({ request }) => {
+    const period = new URL(request.url).searchParams.get('period') ?? '24h'
+    return HttpResponse.json({
+      period,
+      bucket: period === '30d' ? 'day' : 'hour',
+      items: [
+        {
+          fingerprint: '0123456789abcdef',
+          level: 'ERROR',
+          target: 'socrates_chat_backend::ai',
+          location: 'src/ai.rs:412',
+          class: 'timeout',
+          error_code: 'ai_unavailable',
+          first_seen: '2026-12-01T00:00:00Z',
+          last_seen: '2026-12-03T02:00:00Z',
+          total: 12,
+          last_trace_id: E2E_TRACE_ID,
+          trend: [
+            { bucket: '2026-12-03T00:00:00Z', count: 5 },
+            { bucket: '2026-12-03T01:00:00Z', count: 0 },
+            { bucket: '2026-12-03T02:00:00Z', count: 7 },
+          ],
+        },
+        {
+          fingerprint: 'fedcba9876543210',
+          level: 'WARN',
+          target: 'socrates_chat_backend::mail',
+          location: 'src/mail.rs:88',
+          class: null,
+          error_code: null,
+          first_seen: '2026-12-02T00:00:00Z',
+          last_seen: '2026-12-02T05:00:00Z',
+          total: 3,
+          last_trace_id: null,
+          trend: [{ bucket: '2026-12-02T05:00:00Z', count: 3 }],
+        },
+      ],
+    })
   }),
   http.get('/api/admin/services', ({ request }) => {
     const days = Number(new URL(request.url).searchParams.get('period_days') ?? '1')
