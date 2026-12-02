@@ -30,7 +30,8 @@ export default defineConfig(({ mode }) => ({
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
   server: {
-    proxy: { '/api': { target: 'http://127.0.0.1:3000', ws: true } },
+    // 真後端 E2E（playwright.fullstack.config.ts）用 API_PROXY_TARGET 指向它自己的後端
+    proxy: { '/api': { target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000', ws: true } },
   },
   test: {
     environment: 'jsdom',
