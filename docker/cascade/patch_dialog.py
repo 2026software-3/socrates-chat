@@ -7,6 +7,7 @@
 一次，等待中的發言這時才開口。沒有重疊的回合行為不變。
 
 用法：python3 patch_dialog.py        （就地修改已安裝的 dialog.py，可重複執行）"""
+
 import importlib.util
 import pathlib
 
@@ -32,7 +33,9 @@ def patch_source(source: str) -> str:
     if PATCHED in source:
         return source
     if source.count(ANCHOR) != 1:
-        raise RuntimeError("dialog.py 的 respond_to_waiting 和預期不同（只支援 sglang-omni 0.2.0），不套用補丁")
+        raise RuntimeError(
+            "dialog.py 的 respond_to_waiting 和預期不同（只支援 sglang-omni 0.2.0），不套用補丁"
+        )
     return source.replace(ANCHOR, PATCHED)
 
 
