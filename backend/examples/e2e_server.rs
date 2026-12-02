@@ -3,9 +3,9 @@
 //!
 //! 不進正式映像、不改 `main.rs`；Playwright 的 webServer 啟動它（frontend/playwright.fullstack.config.ts）。
 //! 從 backend/ 執行：
-//!   DATABASE_URL=postgres://... APP_BASE_URL=http://127.0.0.1:5175 cargo run --example e2e_server
-//! 必要環境變數與 `Config::from_env` 相同（GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、OPENAI_MODEL 給假值即可）。
-//! 資料庫必須是空的或可丟棄的：啟動時會跑 migration 並寫入固定帳號，密碼公開在原始碼裡，不可連到任何真實資料庫。
+//!   E2E_PASSWORD=... DATABASE_URL=postgres://... APP_BASE_URL=http://127.0.0.1:5175 cargo run --example e2e_server
+//! 必要環境變數與 `Config::from_env` 相同（GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、OPENAI_MODEL 給假值即可），另加 E2E_PASSWORD。
+//! 資料庫必須是空的或可丟棄的：啟動時會跑 migration 並寫入固定帳號與測試密碼，不可連到任何真實資料庫。
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -29,8 +29,6 @@ use socrates_chat_backend::{
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
-/// 三個合成帳號共用的密碼（frontend/tests/fullstack/accounts.ts 要一致）。
-const PASSWORD: &str = "e2e-fullstack-pw";
 const ADMIN_EMAIL: &str = "admin@e2e.test";
 const TEACHER_EMAIL: &str = "teacher@e2e.test";
 const STUDENT_ID: &str = "10000000A";
@@ -291,7 +289,9 @@ async fn main() {
     .await;
 
     // 瀏覽器走密碼登入（學生用學號）：直接把三個帳號設成公開的測試密碼、不要求改密碼
-    let hash = password::hash(PASSWORD).expect("hash e2e password");
+    // 三個帳號共用的密碼由 Playwright 設定每次執行隨機產生，再經環境變數傳進來；原始碼裡沒有固定密碼
+    let e2e_password = std::env::var("E2E_PASSWORD").expect("E2E_PASSWORD is required");
+    let hash = password::hash(&e2e_password).expect("hash e2e password");
     for email in [ADMIN_EMAIL, TEACHER_EMAIL] {
         let done = sqlx::query(
             "UPDATE users SET password_hash = $1, must_change_password = false WHERE email = $2",

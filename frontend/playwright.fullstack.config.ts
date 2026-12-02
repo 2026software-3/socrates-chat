@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { defineConfig, devices } from '@playwright/test'
 
 /**
@@ -13,6 +14,10 @@ const API_PORT = 3100
 const WEB = `http://127.0.0.1:${WEB_PORT}`
 const API = `http://127.0.0.1:${API_PORT}`
 const CI = !!process.env.CI
+
+// 測試帳號的密碼每次執行隨機產生，不寫進原始碼。設在 process.env：webServer 與 worker 都繼承得到，
+// 且 worker 重新載入這份設定時不會再覆蓋（??=）。
+const e2ePassword = (process.env.E2E_PASSWORD ??= randomUUID())
 
 const databaseUrl = process.env.E2E_DATABASE_URL
 if (!databaseUrl) {
@@ -51,6 +56,7 @@ export default defineConfig({
         LISTEN_ADDR: `127.0.0.1:${API_PORT}`,
         // 要與瀏覽器的 Origin 一致，後端用它檢查 CSRF
         APP_BASE_URL: WEB,
+        E2E_PASSWORD: e2ePassword,
         COOKIE_SECURE: 'false',
         GOOGLE_CLIENT_ID: 'e2e-client',
         GOOGLE_CLIENT_SECRET: 'e2e-secret',
