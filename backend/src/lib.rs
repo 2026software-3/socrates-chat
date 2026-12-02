@@ -82,6 +82,7 @@ pub mod genai_provider;
 mod google_translation;
 pub mod identity;
 pub mod key_pool;
+pub mod lang_check;
 pub mod logging;
 pub mod login_rate_limit;
 pub mod mail;
@@ -443,6 +444,7 @@ mod timeout_observability_tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            language_guard: crate::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_millis(50),
             ai_total_timeout: Duration::from_millis(50),
             argument_tree_timeout: Duration::from_millis(50),

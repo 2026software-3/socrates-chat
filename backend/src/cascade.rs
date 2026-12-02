@@ -816,7 +816,7 @@ async fn spoken_turn(
         };
         let result = match rejoined {
             Ok(Some(submitted)) => Ok(submitted),
-            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, true).await,
+            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, None, true).await,
             Err(e) => Err(e),
         };
         match result {

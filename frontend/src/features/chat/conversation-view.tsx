@@ -18,7 +18,7 @@ import { StageIndicator } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
-import { useT } from '@/i18n'
+import { useI18n, useT } from '@/i18n'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
@@ -37,6 +37,8 @@ function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
 
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
+  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
+  const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [stage, setStage] = useState(detail.stage)
   const [suggestEnd, setSuggestEnd] = useState(detail.converge_ready)
@@ -47,16 +49,19 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   )
 
   const messageSource = useMessageSource()
+  const { lang } = useI18n()
+  const language = useLatestLanguage(lang)
 
   const voiceTurns = useMemo(() => createVoiceTurns(), [])
 
   const adapter = useMemo(
     () =>
       createChatAdapter({
-        conversationId: detail.id,
+        conversationId: loaded.id,
         takeSource: messageSource.take,
+        takeLanguage: language.take,
         takeVoiceTurn: voiceTurns.take,
-        persistedIds: detail.messages.filter((m) => m.role === 'student').map((m) => m.id),
+        persistedIds: loaded.messages.filter((m) => m.role === 'student').map((m) => m.id),
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
@@ -67,24 +72,24 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           if (done.ended) setStatus('ended')
         },
       }),
-    [detail, messageSource, voiceTurns],
+    [loaded, messageSource, language, voiceTurns],
   )
-  const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
+  const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
 
   const resumed = useRef(false)
   useEffect(() => {
-    const last = detail.messages.at(-1)
-    if (resumed.current || !detail.generating || last?.role !== 'student') return
+    const last = loaded.messages.at(-1)
+    if (resumed.current || !loaded.generating || last?.role !== 'student') return
     resumed.current = true
     runtime.thread.startRun({ parentId: last.id })
-  }, [detail, runtime])
+  }, [loaded, runtime])
 
   // 伺服器端語音的辨識與聲音目前只有中文（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
-    if (!detail.voice_realtime || detail.language !== 'zh-TW') return undefined
+    if (!loaded.voice_realtime || loaded.language !== 'zh-TW') return undefined
     return {
-      conversationId: detail.id,
+      conversationId: loaded.id,
       turns: voiceTurns,
       appendStudent(text, { followUp }) {
         if (followUp) setUncounted((n) => n + 1)
@@ -93,7 +98,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       onSettled() {
         markAiUsageStale()
         api
-          .get<ConversationDetail>(`/api/conversations/${detail.id}`)
+          .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
             setStage(d.stage)
             setSuggestEnd(d.converge_ready)
@@ -104,7 +109,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [detail, runtime, voiceTurns])
+  }, [loaded, runtime, voiceTurns])
 
   const ended = status === 'ended'
   const guidingQuestion = useMemo(
@@ -167,7 +172,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         <ChatThread
           showComposer={!ended}
           composerDisabled={ending}
-          language={detail.language}
+          language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
         />
@@ -251,4 +256,13 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
       />
     </>
   )
+}
+
+/** 切換介面語言時不必重建 adapter。 */
+function useLatestLanguage(lang: string) {
+  const ref = useRef(lang)
+  useEffect(() => {
+    ref.current = lang
+  }, [lang])
+  return useMemo(() => ({ take: () => ref.current }), [])
 }

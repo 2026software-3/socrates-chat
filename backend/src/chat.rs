@@ -426,6 +426,10 @@ pub(crate) struct NewMessage {
     content: String,
     #[serde(default)]
     source: Option<String>,
+    /// 這一回合的對話語言（`zh-TW`／`en`／`es`），通常是學生目前的介面語言；AI 從這一回合起改用它回覆，
+    /// 前面的訊息不翻譯。省略時沿用對話目前的語言。
+    #[serde(default)]
+    language: Option<String>,
 }
 
 #[utoipa::path(
@@ -435,7 +439,7 @@ pub(crate) struct NewMessage {
     summary = "送出學生訊息並以 SSE 串流 AI 回覆",
     params(("id" = Uuid, Path, description = "對話 ID")),
     request_body = NewMessage,
-    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
+    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn send_message(
     RequireStudent(cu): RequireStudent,
@@ -453,7 +457,12 @@ pub(crate) async fn send_message(
         Some("speech-openai") => "speech-openai",
         Some(_) => return Err(ApiError::bad_request("invalid_source", "訊息來源不正確")),
     };
-    match submit_message(&state, cu.user.id, id, content, source, false).await? {
+    let language = match b.language.as_deref() {
+        None => None,
+        Some(l @ ("zh-TW" | "en" | "es")) => Some(l),
+        Some(_) => return Err(ApiError::invalid_language()),
+    };
+    match submit_message(&state, cu.user.id, id, content, source, language, false).await? {
         Submitted::Ended(first) => Ok(reply::single_event(first)),
         Submitted::Reply {
             conversation,
@@ -472,14 +481,15 @@ pub(crate) enum Submitted {
     },
 }
 
-/// 保存學生訊息並更新回合數；文字與語音對話共用。`answered_only` 時，上一則學生訊息
-/// 還沒有回覆就拒絕：語音對話沒有重試的畫面，不能把新的發言疊上去。
+/// 保存學生訊息並更新回合數；文字與語音對話共用。`language` 為 `None` 時沿用對話目前的語言。
+/// `answered_only` 時，上一則學生訊息還沒有回覆就拒絕：語音對話沒有重試的畫面，不能把新的發言疊上去。
 pub(crate) async fn submit_message(
     state: &AppState,
     user: Uuid,
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
     answered_only: bool,
 ) -> Result<Submitted, ApiError> {
     // 封存檢查與寫入在同一個交易內，教室列的共享鎖持續到提交
@@ -489,13 +499,14 @@ pub(crate) async fn submit_message(
         return Err(ApiError::conversation_ended());
     }
     let claimed = if answered_only {
-        claim_answered_turn(&mut tx, state, id, content, source).await?
+        claim_answered_turn(&mut tx, state, id, content, source, language).await?
     } else {
-        claim_turn(&mut tx, state, id, content, source).await?
+        claim_turn(&mut tx, state, id, content, source, language).await?
     };
     let Some(Claimed {
         turn_count: turn,
         stage,
+        language,
         message: m,
         auto_ended,
     }) = claimed
@@ -516,9 +527,10 @@ pub(crate) async fn submit_message(
         summary::spawn_generation(state.clone(), id, 1);
         return Ok(Submitted::Ended(first));
     }
-    // 回合數與階段取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
+    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
     conversation.turn_count = turn;
     conversation.stage = stage;
+    conversation.language = language;
     Ok(Submitted::Reply {
         conversation: Box::new(conversation),
         first,
@@ -529,6 +541,7 @@ pub(crate) async fn submit_message(
 struct Claimed {
     turn_count: i32,
     stage: i16,
+    language: String,
     #[sqlx(flatten)]
     message: Message,
     /// 到達回合上限，對話已在同一個交易內結束並建立總結列
@@ -546,16 +559,18 @@ async fn claim_turn(
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
 ) -> Result<Option<Claimed>, sqlx::Error> {
     sqlx::query_as(concat!(
         "WITH c AS (
              UPDATE conversations SET turn_count = turn_count + 1,
+                    language = COALESCE($6, language),
                     generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
                     status = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
                     ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules
+        "    RETURNING turn_count, stage, dimension_rules, language
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
@@ -563,7 +578,7 @@ async fn claim_turn(
              SELECT $1, 'student', $4, $5 FROM c
              RETURNING id, role, content, source, question_type, created_at
          )
-         SELECT c.turn_count, c.stage, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
+         SELECT c.turn_count, c.stage, c.language, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
                 m.id, m.role, m.content, m.source, m.question_type, m.created_at
          FROM c, m",
     ))
@@ -572,6 +587,7 @@ async fn claim_turn(
     .bind(state.config.max_turns as i32)
     .bind(content)
     .bind(source)
+    .bind(language)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -584,21 +600,24 @@ async fn claim_answered_turn(
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
 ) -> Result<Option<Claimed>, ApiError> {
     // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
-    let turn: Option<(i32, i16, bool)> = sqlx::query_as(concat!(
+    let turn: Option<(i32, i16, bool, String)> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
+                language = COALESCE($4, language),
                 generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, dimension_rules",
+        " RETURNING turn_count, stage, dimension_rules, language",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
     .bind(state.config.max_turns as i32)
+    .bind(language)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((turn, stage, dimension_rules)) = turn else {
+    let Some((turn, stage, dimension_rules, language)) = turn else {
         return Ok(None);
     };
     // 上面的 UPDATE 鎖住對話列，檢查與寫入之間不會有別的訊息。沒被聽到的回覆也算回覆過
@@ -630,6 +649,7 @@ async fn claim_answered_turn(
     Ok(Some(Claimed {
         turn_count: turn,
         stage,
+        language,
         message,
         auto_ended,
     }))

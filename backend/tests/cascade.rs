@@ -400,11 +400,11 @@ async fn a_failed_reply_tells_the_browser_and_refuses_the_next_turn(pool: PgPool
 
 #[sqlx::test]
 async fn a_reply_failing_midway_is_not_a_finished_turn(pool: PgPool) {
-    let mut v = voice(pool, vec![FailAfter(vec!["你為什麼"])]).await;
+    let mut v = voice(pool, vec![FailAfter(vec!["你為什麼這樣想呢？"])]).await;
     let mut notices = v.session.take_notices().unwrap();
 
     let res = v.say(&[("user", "合成的第一句")]).await;
-    assert_eq!(deltas(&text_of(res).await), "你為什麼");
+    assert_eq!(deltas(&text_of(res).await), "你為什麼這樣想呢？");
     assert!(
         notices
             .recv()

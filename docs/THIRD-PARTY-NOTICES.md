@@ -4,6 +4,10 @@
 
 以下是必須保留的聲明：被複製進本 repo 的程式碼，與會被打包進建置產物的字型。
 
+## 由第三方資料產生的內容
+
+`backend/src/lang_check.rs` 的 `SHARED_HANZI`（約 170 個「繁體中文也使用」的漢字）由 [OpenCC](https://github.com/BYVoid/OpenCC) 的簡轉繁字表 `STCharacters.txt` 產生（取以自己為繁體候選之一的字），該字表經 `hanconv` crate 散布。OpenCC 以 Apache License 2.0 授權，版權屬 OpenCC 作者與貢獻者；授權全文見 OpenCC 原始碼庫。
+
 ## 複製進原始碼的程式碼
 
 shadcn/ui 的元件原始碼被複製進本 repo（並依需求修改），MIT 要求保留原作者的版權與授權聲明。

@@ -10481,7 +10481,7 @@
             }
           },
           "400": {
-            "description": "invalid_message / invalid_source",
+            "description": "invalid_message / invalid_source / invalid_language",
             "content": {
               "application/json": {
                 "schema": {
@@ -17642,6 +17642,13 @@
         "properties": {
           "content": {
             "type": "string"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "這一回合的對話語言（`zh-TW`／`en`／`es`），通常是學生目前的介面語言；AI 從這一回合起改用它回覆，\n前面的訊息不翻譯。省略時沿用對話目前的語言。"
           },
           "source": {
             "type": [

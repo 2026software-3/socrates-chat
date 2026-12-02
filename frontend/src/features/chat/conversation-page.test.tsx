@@ -215,7 +215,7 @@ describe('ConversationPage: sending', () => {
     await send('新的想法')
     expect(await screen.findByText('那你為什麼這樣想？')).toBeInTheDocument()
     expect(screen.getByText('新的想法')).toBeInTheDocument()
-    expect(posts).toEqual([{ content: '新的想法', source: 'text' }])
+    expect(posts).toEqual([{ content: '新的想法', source: 'text', language: 'zh-TW' }])
     await waitFor(() =>
       expect(within(screen.getByTestId('stage-indicator')).getByText('論證').closest('li')).toHaveAttribute(
         'aria-current',

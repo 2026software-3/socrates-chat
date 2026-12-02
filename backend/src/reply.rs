@@ -28,7 +28,8 @@ use crate::{
     AppState,
     ai::{
         AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
-        TurnMeta, build_system_prompt, closing_instruction, rules_version,
+        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
+        language_instruction, language_retry_instruction, rules_version,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, heard_only, load_messages},
@@ -445,6 +446,21 @@ async fn generate(
             ),
         )
     });
+    // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
+    let settings = state.config.language_guard;
+    let foreign = |m: &Message| {
+        crate::lang_check::foreign_share(&conv.language, &m.content)
+            .exceeds(settings.max_foreign_share)
+    };
+    let risky = messages
+        .last()
+        .filter(|m| m.role == "student")
+        .is_some_and(foreign)
+        || messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "ai")
+            .is_some_and(foreign);
     let mut req = AiRequest {
         system: if let Some((dimensions, covered, asked)) = &dimension_context {
             crate::dimension_dialogue::prompt_with_note(
@@ -487,6 +503,14 @@ async fn generate(
         last.content
             .push_str(&crate::dimension_dialogue::wrap_note(tag, reminder));
     }
+    if risky && let Some(last) = req.messages.last_mut() {
+        last.content.push_str("\n\n");
+        last.content.push_str(language_instruction(&conv.language));
+    }
+    let guard = Guard {
+        language: &conv.language,
+        settings,
+    };
 
     let mut outcome = None;
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
@@ -507,7 +531,7 @@ async fn generate(
         let (result, trace) = crate::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(route.ai.as_ref(), state, reply, &req)),
+            diagnostics::traced(attempt(route.ai.as_ref(), state, reply, &req, guard)),
         )
         .await;
         activity.record(
@@ -566,60 +590,143 @@ async fn generate(
     }
 }
 
+#[derive(Clone, Copy)]
+struct Guard<'a> {
+    language: &'a str,
+    settings: crate::lang_check::GuardSettings,
+}
+
+fn continuation_request(req: &AiRequest, sent: &str, language: &str) -> AiRequest {
+    let mut next = req.clone();
+    if sent.trim().is_empty() {
+        if let Some(last) = next.messages.last_mut() {
+            last.content.push_str("\n\n");
+            last.content.push_str(language_retry_instruction(language));
+        }
+    } else {
+        next.messages.push(ChatTurn {
+            role: ChatRole::Assistant,
+            content: sent.to_string(),
+        });
+        next.messages.push(ChatTurn {
+            role: ChatRole::User,
+            content: continuation_instruction(language).to_string(),
+        });
+    }
+    next
+}
+
+fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
+    if !piece.is_empty() {
+        *emitted = true;
+        sent.push_str(piece);
+        reply.delta(piece);
+    }
+}
+
+/// 一次 AI 呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
+/// 語言檢驗攔下時從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
 async fn attempt(
     ai: &dyn AiProvider,
     state: &AppState,
     reply: &LiveReply,
     req: &AiRequest,
+    guard: Guard<'_>,
 ) -> Result<(String, TurnMeta), (AiError, bool)> {
     let start = Instant::now();
-    let first_token_deadline = start + state.config.ai_first_token_timeout;
     let total_deadline = start + state.config.ai_total_timeout;
-
-    let mut stream = match timeout_at(first_token_deadline, ai.stream_chat(req.clone())).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(error)) => return Err((error, false)),
-        Err(_) => return Err((AiError::classified(Failure::Timeout), false)),
-    };
-    let mut got_chunk = false;
+    let mut monitor = crate::lang_check::Monitor::new(guard.language, guard.settings);
+    let mut request = req.clone();
+    let mut sent = String::new();
     let mut emitted = false;
-    let mut splitter = MetaSplitter::default();
-    let mut text = String::new();
+    let mut continuations = 0u32;
     loop {
-        let limit = if got_chunk {
-            total_deadline
-        } else {
-            first_token_deadline.min(total_deadline)
-        };
-        match timeout_at(limit, stream.next()).await {
-            Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-            Ok(Some(Err(error))) => return Err((error, emitted)),
-            Ok(None) => break,
-            Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
-            Ok(Some(Ok(AiChunk::Text(chunk)))) => {
-                got_chunk = true;
-                let out = splitter.push(&chunk);
-                if !out.is_empty() {
-                    emitted = true;
-                    text.push_str(&out);
-                    reply.delta(&out);
+        let first_token_deadline =
+            (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
+        let mut stream =
+            match timeout_at(first_token_deadline, ai.stream_chat(request.clone())).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(error)) => return Err((error, emitted)),
+                Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
+            };
+        let mut got_chunk = false;
+        let mut splitter = MetaSplitter::default();
+        let mut rejected = None;
+        loop {
+            let limit = if got_chunk {
+                total_deadline
+            } else {
+                first_token_deadline
+            };
+            match timeout_at(limit, stream.next()).await {
+                Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
+                Ok(Some(Err(error))) => return Err((error, emitted)),
+                Ok(None) => break,
+                Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+                Ok(Some(Ok(AiChunk::Text(chunk)))) => {
+                    got_chunk = true;
+                    let out = splitter.push(&chunk);
+                    if out.is_empty() {
+                        continue;
+                    }
+                    let pushed = monitor.push(&out);
+                    emit(reply, &mut sent, &mut emitted, &pushed.passed);
+                    if pushed.rejected.is_some() {
+                        rejected = pushed.rejected;
+                        break;
+                    }
                 }
             }
         }
+        if rejected.is_none() {
+            let delimited = splitter.has_meta();
+            let (rest, meta_raw) = splitter.finish();
+            let pushed = monitor.push(&rest);
+            emit(reply, &mut sent, &mut emitted, &pushed.passed);
+            let tail = match pushed.rejected {
+                Some(r) => Err(r),
+                None => {
+                    let last = monitor.finish();
+                    last.rejected.map_or(Ok(last.passed), Err)
+                }
+            };
+            match tail {
+                Ok(tail) => {
+                    emit(reply, &mut sent, &mut emitted, &tail);
+                    if monitor.gave_up() {
+                        tracing::warn!(
+                            language = guard.language,
+                            continuations,
+                            "AI reply kept switching language; passed through after the retry limit"
+                        );
+                    }
+                    if sent.trim().is_empty() {
+                        return Err((AiError::invalid_output(), emitted));
+                    }
+                    let text = sent.trim().to_string();
+                    let meta =
+                        crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+                    return Ok((text, meta));
+                }
+                Err(r) => rejected = Some(r),
+            }
+        }
+        // 丟掉串流就會關閉上游連線，不再等它或花 token
+        drop(stream);
+        let Some(r) = rejected else {
+            unreachable!("only the language monitor rejects a reply");
+        };
+        continuations += 1;
+        tracing::warn!(
+            language = guard.language,
+            foreign_share = r.share.ratio(),
+            continuation = continuations,
+            sent_chars = sent.chars().count(),
+            "AI reply switched language; continuing from what was sent"
+        );
+        request = continuation_request(req, &sent, guard.language);
+        monitor.begin_continuation(&sent);
     }
-    let delimited = splitter.has_meta();
-    let (rest, meta_raw) = splitter.finish();
-    if !rest.is_empty() {
-        emitted = true;
-        text.push_str(&rest);
-        reply.delta(&rest);
-    }
-    if text.trim().is_empty() {
-        return Err((AiError::invalid_output(), emitted));
-    }
-    let text = text.trim().to_string();
-    let meta = crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
-    Ok((text, meta))
 }
 
 struct Saved {
