@@ -7,11 +7,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import patch_dialog  # noqa: E402
-
-from sglang_omni.models.streaming_cascade.base import control_chunk  # noqa: E402
-from sglang_omni.proto.session import TimedChunk  # noqa: E402
-from sglang_omni.proto.streams import (  # noqa: E402
+import patch_dialog
+from sglang_omni.models.streaming_cascade.base import control_chunk
+from sglang_omni.proto.session import TimedChunk
+from sglang_omni.proto.streams import (
     SPEECH_STARTED,
     SPEECH_STOPPED,
     TRANSCRIPT_FORMAT,
@@ -30,8 +29,12 @@ def load(source: str, name: str):
 
 def transcript(text: str) -> TimedChunk:
     return TimedChunk(
-        modality="text", t_start_ms=0.0, duration_ms=0.0, seq=0,
-        payload={"text": text, "is_final": True}, format=TRANSCRIPT_FORMAT,
+        modality="text",
+        t_start_ms=0.0,
+        duration_ms=0.0,
+        seq=0,
+        payload={"text": text, "is_final": True},
+        format=TRANSCRIPT_FORMAT,
     )
 
 
@@ -62,8 +65,10 @@ class PatchDialog(unittest.TestCase):
         base, _ = self.dialogs()
         kinds = feed(
             base,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
         )
         self.assertIn("interrupt", kinds[-1])
 
@@ -71,8 +76,10 @@ class PatchDialog(unittest.TestCase):
         _, patched = self.dialogs()
         kinds = feed(
             patched,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
         )
         self.assertNotIn("messages", kinds[-1])
         self.assertNotIn("interrupt", kinds[-1])
@@ -81,8 +88,11 @@ class PatchDialog(unittest.TestCase):
         _, patched = self.dialogs()
         kinds = feed(
             patched,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"), control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
+            control_chunk(SPEECH_STOPPED),
         )
         self.assertIn("messages", kinds[-1])
         self.assertNotIn("interrupt", kinds[-1])
@@ -118,7 +128,10 @@ class Entrypoint(unittest.TestCase):
 
     def test_applies_the_patch_before_the_cascade_server_starts(self):
         cascade = self.script[self.script.index("  cascade)") :]
-        self.assertLess(cascade.index("python3 /app/patch_dialog.py"), cascade.index("exec sgl-omni serve --config"))
+        self.assertLess(
+            cascade.index("python3 /app/patch_dialog.py"),
+            cascade.index("exec sgl-omni serve --config"),
+        )
 
 
 if __name__ == "__main__":
