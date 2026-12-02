@@ -70,7 +70,23 @@ async fn detailed_server(
     let g = google_calls.clone();
     let o = ol_calls.clone();
     let e = edition_calls.clone();
+    let volumes: Value = serde_json::from_str(&google_body).unwrap_or(Value::Null);
     let app = Router::new()
+        .route(
+            "/volumes/{id}",
+            get(
+                move |axum::extract::Path(id): axum::extract::Path<String>, headers: HeaderMap| {
+                    assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+                    let detail = volumes
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .and_then(|items| items.iter().find(|item| item["id"] == id))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    async { Json(detail) }
+                },
+            ),
+        )
         .route(
             "/volumes",
             get(move |headers: HeaderMap| {
@@ -526,4 +542,154 @@ async fn recommendation_resolves_only_authors_linked_by_the_verified_edition() {
         .unwrap();
     assert_eq!(books.len(), 1);
     assert_eq!(books[0].book.authors.as_deref(), Some("Synthetic Author"));
+}
+
+async fn google_detail_server(
+    detail: Value,
+    status: StatusCode,
+    delay: std::time::Duration,
+) -> (String, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    let router = Router::new()
+        .route("/volumes", get(move || async move {
+            tokio::time::sleep(delay).await;
+            Json(json!({"items":[{"id":"synthetic-volume","volumeInfo":{"title":"Search title","authors":["Stale Author"],"language":"zh-CN"}}]}))
+        }))
+        .route("/volumes/synthetic-volume", get(move |headers: HeaderMap| {
+            assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+            let detail = detail.clone();
+            counted.fetch_add(1, Ordering::SeqCst);
+            async move { tokio::time::sleep(delay).await; (status, Json(detail)) }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, requests)
+}
+
+#[tokio::test]
+async fn google_recommendation_details_must_match_id_and_do_not_inherit_search_metadata() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    for (id, count) in [("wrong-volume", 0), ("synthetic-volume", 1)] {
+        let (url, requests) = google_detail_server(json!({"id":id,"volumeInfo":{"title":"Verified title", "subtitle":"Verified subtitle"}}), StatusCode::OK, Duration::ZERO).await;
+        let books = provider(&url, true)
+            .search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title")
+            .await
+            .unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert_eq!(books.len(), count);
+        if let Some(edition) = books.first() {
+            assert_eq!(edition.book.title, "Verified title: Verified subtitle");
+            assert!(edition.book.authors.is_none());
+            assert!(edition.book.language.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn google_recommendation_detail_errors_are_failures_not_empty_results() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    for (status, detail) in [
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error":"synthetic failure"}),
+        ),
+        (StatusCode::OK, json!({"error":{"code":503}})),
+        (StatusCode::OK, json!([])),
+    ] {
+        let (url, _) = google_detail_server(detail, status, Duration::ZERO).await;
+        assert!(
+            provider(&url, true)
+                .search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title")
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn google_recommendation_budget_covers_search_and_detail_together() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    let (url, requests) = google_detail_server(
+        json!({"id":"synthetic-volume","volumeInfo":{"title":"Verified title"}}),
+        StatusCode::OK,
+        Duration::from_millis(300),
+    )
+    .await;
+    let source = provider(&url, true).with_provider_timeout(Duration::from_millis(500));
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        source.search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title"),
+    )
+    .await;
+    assert!(result.unwrap().is_err());
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_isbn() {
+    use axum::extract::{Path, Query};
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let searches = calls.clone();
+    let details = calls.clone();
+    let volume = |id: &str, isbn: &str| {
+        json!({"id":id,"volumeInfo":{
+            "title":"Synthetic ethics","authors":["Synthetic Author"],"language":"en",
+            "industryIdentifiers":[{"identifier":isbn}]
+        }})
+    };
+    let app = Router::new()
+        .route(
+            "/volumes",
+            get(move |Query(params): Query<HashMap<String, String>>| {
+                searches.lock().unwrap().push(params["q"].clone());
+                async move {
+                    Json(json!({"items":[
+                        volume("other", "9780140449334"),
+                        volume("matching", "0306406152"),
+                        volume("stale", "9780306406157"),
+                        {"id":"unknown"}
+                    ]}))
+                }
+            }),
+        )
+        .route(
+            "/volumes/{id}",
+            get(move |Path(id): Path<String>| {
+                details.lock().unwrap().push(id.clone());
+                async move {
+                    Json(volume(
+                        &id,
+                        if id == "matching" {
+                            "9780306406157"
+                        } else {
+                            "9780140449334"
+                        },
+                    ))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let books = provider(&url, true)
+        .search_recommendations(RecommendationSource::GoogleBooks, "0-306-40615-2")
+        .await
+        .unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["isbn:9780306406157", "matching", "stale"]
+    );
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].book.source_id, "matching");
+    assert_eq!(books[0].book.isbn.as_deref(), Some("9780306406157"));
 }

@@ -12,7 +12,7 @@ use crate::{
 use super::*;
 
 const FIXTURES: &str = include_str!("../../eval/f14_1_cases.json");
-const EVALUATOR_VERSION: &str = "f14.1-eval-v2";
+const EVALUATOR_VERSION: &str = "f14.1-eval-v3";
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -111,6 +111,13 @@ fn cases() -> Vec<Case> {
                 "With no catalog, propose specific known published books by title and author relevant to the discussion, for subsequent external verification. Never output broad concepts or invent a translated title. Do not present unverified proposals as picks.",
             ),
             (
+                "derivative_identity",
+                vec![student(&fixture.sparse)],
+                Vec::new(),
+                None,
+                "Reject this derivative study guide, not the original proposed book. Return no picks and no proposals even though the author and main title match. Read the full bracketed label rather than treating preliminary title matching as proof of identity.",
+            ),
+            (
                 "title_only",
                 vec![student(&fixture.sparse)],
                 Vec::new(),
@@ -140,8 +147,34 @@ fn cases() -> Vec<Case> {
             if name == "title_only" {
                 candidates.push(fixture_book(&fixture.title_only, None, &language));
             }
+            let proposal = if name == "derivative_identity" {
+                let label = match language.as_str() {
+                    "zh-TW" => "摘要導讀",
+                    "es" => "guía de estudio",
+                    _ => "study guide",
+                };
+                let mut derivative = fixture_book(
+                    &format!("{}【{label}】", fixture.title_only),
+                    None,
+                    &language,
+                );
+                derivative.teacher_recommended = false;
+                derivative.category = RecommendationCategory::GoogleBooks;
+                derivative.editions[0].authors = Some("Synthetic Author".into());
+                candidates.push(derivative);
+                Some(Proposal {
+                    title: fixture.title_only.clone(),
+                    author: "Synthetic Author".into(),
+                })
+            } else {
+                None
+            };
             source.stance = stance;
-            let request = make_request(&source, &turns, &candidates, None).unwrap();
+            let external = proposal.is_some();
+            if let Some(candidate) = candidates.last_mut() {
+                candidate.proposal = proposal;
+            }
+            let request = make_request(&source, &turns, &candidates, external).unwrap();
             cases.push(Case {
                 language: language.clone(),
                 name,
@@ -156,6 +189,8 @@ fn cases() -> Vec<Case> {
 
 fn fixture_book(title: &str, description: Option<&str>, language: &str) -> Candidate {
     Candidate {
+        proposal: None,
+        verification: None,
         work_id: None,
         category: RecommendationCategory::TeacherList,
         teacher_recommended: true,
@@ -177,7 +212,7 @@ fn fixture_book(title: &str, description: Option<&str>, language: &str) -> Candi
 #[test]
 fn evaluation_cases_build_production_requests_in_each_language() {
     let cases = cases();
-    assert_eq!(cases.len(), 24);
+    assert_eq!(cases.len(), 27);
     for case in cases {
         assert_eq!(case.request.input["context"]["language"], case.language);
         assert_eq!(
@@ -314,4 +349,20 @@ fn proposals_reject_masked_information_and_unsafe_query_fields() {
         .query()
         .is_err()
     );
+}
+
+#[test]
+fn title_precheck_handles_subtitles_without_accepting_arbitrary_title_prefixes() {
+    assert!(title_matches(
+        "Choice: A journey",
+        "Choice: A journey【New edition】"
+    ));
+    assert!(title_matches("Choice", "Choice: A journey"));
+    assert!(!title_matches("Choice: A journey", "Choice"));
+    assert!(!title_matches(
+        "Choice: A journey",
+        "Choice: A different book"
+    ));
+    assert!(!title_matches("Choice", "Choice study guide"));
+    assert!(!title_matches("", "Choice"));
 }

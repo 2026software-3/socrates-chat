@@ -1418,6 +1418,10 @@ impl AiProvider for OpenAiProvider {
                     .with_model(&target.model)
                     .add_attempts(attempts)
             })?;
+            crate::book_recommendations::trace::record(
+                "ai_usage",
+                serde_json::json!({"model":target.model,"input_tokens":answer["usage"]["input_tokens"].as_u64(),"output_tokens":answer["usage"]["output_tokens"].as_u64(),"cached_input_tokens":answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"reasoning_tokens":answer["usage"]["output_tokens_details"]["reasoning_tokens"].as_u64()}),
+            );
             let result = crate::main_argument_tree::parse_response(&answer, &target.model, None)
                 .map_err(|_| {
                     AiError::invalid_output()

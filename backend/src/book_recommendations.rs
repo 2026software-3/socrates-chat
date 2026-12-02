@@ -1,6 +1,8 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
 mod selection;
 mod store;
+pub(crate) mod trace;
+mod verification;
 
 use axum::{
     Json, Router,
@@ -25,7 +27,7 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v2";
+const RULES_VERSION: &str = "book-recommendations-v6";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
@@ -313,7 +315,9 @@ pub(crate) fn spawn(state: AppState, id: Uuid, attempt: i64) {
     use tracing::Instrument;
     tokio::spawn(diagnostics::inherit_request(
         async move {
+            trace::scope(state.config.book_recommendation_diagnostics_dir.as_deref(), id, attempt, async {
             if let Err(error) = run(&state, id, attempt).await {
+                trace::record("job_error", serde_json::json!({"class":db_error_class(&error)}));
                 tracing::error!(class = %db_error_class(&error), "recommendation job failed");
                 if let Ok(mut conn) = state.pool.acquire().await {
                     let _ = store::finish(
@@ -327,6 +331,8 @@ pub(crate) fn spawn(state: AppState, id: Uuid, attempt: i64) {
                     .await;
                 }
             }
+            trace::persisted(&state.pool, id, attempt).await;
+            }).await;
         }
         .in_current_span(),
     ));
@@ -366,17 +372,15 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
         .iter()
         .cloned()
         .filter_map(|work| Candidate::from_work(work, true, &source.language))
-        .take(selection::MAX_WORKS)
         .collect();
-    if candidates.len() < selection::MAX_WORKS {
-        candidates.extend(
-            store::shared(&state.pool, &ids, &source.language)
-                .await?
-                .into_iter()
-                .filter_map(|work| Candidate::from_work(work, false, &source.language))
-                .take(selection::MAX_WORKS - candidates.len()),
-        );
-    }
+    candidates.extend(
+        store::shared(&state.pool, &ids, &source.language)
+            .await?
+            .into_iter()
+            .filter_map(|work| Candidate::from_work(work, false, &source.language)),
+    );
+    candidates.sort_by_key(|candidate| candidate.priority(&source.language));
+    candidates.truncate(selection::MAX_WORKS);
     let turns = crate::summary::load_messages_for(state, id).await?;
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut generation = std::pin::pin!(selection::generate(state, &source, &turns, &candidates));

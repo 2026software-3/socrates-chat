@@ -14,6 +14,7 @@ use crate::{
 };
 
 use super::store::Source;
+use super::trace;
 use super::{Edition, Recommendation, RecommendationCategory};
 
 pub(super) const MAX_WORKS: usize = 40;
@@ -69,6 +70,11 @@ pub(super) fn language_codes(language: &str) -> (&'static [&'static str], Option
 }
 
 fn language_matches(value: &str, language: &str) -> bool {
+    native_language_matches(value, language)
+        || (matches!(language, "zh-TW" | "es") && native_language_matches(value, "en"))
+}
+
+fn native_language_matches(value: &str, language: &str) -> bool {
     let code = value.trim().to_lowercase().replace('_', "-");
     let (aliases, prefix) = language_codes(language);
     aliases.contains(&code.as_str()) || prefix.is_some_and(|prefix| code.starts_with(prefix))
@@ -79,15 +85,26 @@ pub(super) struct Candidate {
     pub(super) category: RecommendationCategory,
     pub(super) teacher_recommended: bool,
     pub(super) editions: Vec<Edition>,
+    proposal: Option<Proposal>,
+    verification: Option<Value>,
 }
 
 impl Candidate {
+    pub(super) fn priority(&self, language: &str) -> (bool, bool) {
+        (
+            !has_native_edition(&self.editions, language),
+            !self.teacher_recommended,
+        )
+    }
+
     pub(super) fn from_work(
         work: BookWork,
         teacher_recommended: bool,
         language: &str,
     ) -> Option<Self> {
         let mut candidate = Self {
+            proposal: None,
+            verification: None,
             work_id: Some(work.id),
             category: RecommendationCategory::TeacherList,
             teacher_recommended,
@@ -104,8 +121,51 @@ impl Candidate {
         candidate
             .editions
             .retain(|edition| edition.matches(language));
+        prefer_native_editions(&mut candidate.editions, language);
         (!candidate.editions.is_empty()).then_some(candidate)
     }
+}
+
+fn has_native_edition(editions: &[Edition], language: &str) -> bool {
+    editions.iter().any(|edition| {
+        edition
+            .language
+            .as_deref()
+            .is_some_and(|value| native_language_matches(value, language))
+    })
+}
+
+fn prefer_native_editions(editions: &mut Vec<Edition>, language: &str) {
+    if has_native_edition(editions, language) {
+        editions.retain(|edition| {
+            edition
+                .language
+                .as_deref()
+                .is_some_and(|value| native_language_matches(value, language))
+        });
+    }
+}
+
+fn finalize(mut books: Vec<Recommendation>, language: &str) -> Vec<Recommendation> {
+    // Apply language preference to the complete relevant selection, before the five-work
+    // limit: neither teacher priority nor English external books may displace native books.
+    if books
+        .iter()
+        .any(|book| has_native_edition(&book.editions, language))
+    {
+        books.retain(|book| has_native_edition(&book.editions, language));
+        for book in &mut books {
+            prefer_native_editions(&mut book.editions, language);
+        }
+    }
+    books.truncate(MAX_RECOMMENDATIONS);
+    if trace::enabled() {
+        trace::record(
+            "selection_final",
+            json!({"language":language,"books":trace::books(&books)}),
+        );
+    }
+    books
 }
 
 fn same_edition(first: &Edition, second: &Edition) -> bool {
@@ -156,6 +216,8 @@ fn external_candidates(
             groups.push((
                 work_id,
                 Candidate {
+                    proposal: None,
+                    verification: None,
                     work_id: None,
                     category,
                     teacher_recommended: false,
@@ -164,7 +226,13 @@ fn external_candidates(
             ));
         }
     }
-    groups.into_iter().map(|(_, group)| group).collect()
+    groups
+        .into_iter()
+        .map(|(_, mut group)| {
+            prefer_native_editions(&mut group.editions, language);
+            group
+        })
+        .collect()
 }
 
 const PROMPT: &str = include_str!("selection_prompt.txt");
@@ -186,13 +254,39 @@ struct Choices {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Proposal {
-    title: String,
-    author: String,
+pub(super) struct Proposal {
+    pub(super) title: String,
+    pub(super) author: String,
+}
+
+// Only matching uses the shortened form. The full source title is always preserved
+// in the AI input and snapshot, including annotations that may identify a derivative.
+fn title_matches(proposed: &str, actual: &str) -> bool {
+    fn normalized(value: &str) -> String {
+        value
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+    fn without_annotation(value: &str) -> &str {
+        let value = value.trim();
+        value
+            .strip_suffix('】')
+            .and_then(|value| value.rsplit_once('【'))
+            .map_or(value, |(title, _)| title.trim())
+    }
+    let proposed = normalized(proposed);
+    !proposed.is_empty()
+        && (proposed == normalized(actual)
+            || proposed == normalized(without_annotation(actual))
+            || actual
+                .split_once([':', '：'])
+                .is_some_and(|(main, _)| proposed == normalized(main)))
 }
 
 impl Proposal {
-    fn query(&self) -> Result<String, &'static str> {
+    pub(super) fn query(&self) -> Result<String, &'static str> {
         for (value, limit) in [(&self.title, 240), (&self.author, 120)] {
             if value.trim().is_empty()
                 || value.chars().count() > limit
@@ -212,7 +306,7 @@ impl Proposal {
         ))
     }
 
-    fn matches(&self, book: &crate::book_sources::BookCandidate) -> bool {
+    pub(super) fn matches(&self, book: &crate::book_sources::BookCandidate) -> bool {
         fn normalized(text: &str) -> String {
             text.chars()
                 .filter(|c| c.is_alphanumeric())
@@ -223,7 +317,7 @@ impl Proposal {
         let author = normalized(&self.author);
         !title.is_empty()
             && !author.is_empty()
-            && normalized(&book.title) == title
+            && title_matches(&self.title, &book.title)
             && book.authors.as_deref().is_some_and(|names| {
                 normalized(names) == author
                     || names
@@ -257,7 +351,15 @@ fn candidate_input(candidates: &[Candidate]) -> Vec<Value> {
             json!({
                 "id": i.to_string(),
                 "teacher_recommended": candidate.teacher_recommended,
-                "title": excerpt(&edition.title, 240),
+                "proposal": candidate.proposal,
+                "verification": candidate.verification,
+                "isbn": edition.isbn,
+                "language": edition.language,
+                "title": match candidate.category {
+                    RecommendationCategory::TeacherList => excerpt(&edition.title, 240),
+                    // Never hide a suffix that identifies a summary or derivative.
+                    _ => edition.title.as_str(),
+                },
                 "authors": edition.authors.as_deref().map(|s| excerpt(s, 100)),
                 "description": edition.description.as_deref().map(|s| excerpt(s, 350)),
                 "teacher_note": edition.teacher_note.as_deref().map(|s| excerpt(s, 120)),
@@ -270,7 +372,7 @@ fn make_request(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &[Candidate],
-    proposal: Option<&Proposal>,
+    external: bool,
 ) -> Result<StructuredRequest, &'static str> {
     let dialogue = turns.iter().map(|turn| json!({
         "role": match turn.role { ChatRole::User => "student", ChatRole::Assistant => "assistant" },
@@ -287,8 +389,7 @@ fn make_request(
     let mut input = json!({
         "context": context,
         "candidates": candidate_input(candidates),
-        "proposal": proposal,
-        "phase": if proposal.is_some() { "external" } else { "catalog" }
+        "phase": if external { "external" } else { "catalog" }
     });
     if !budget(&input) {
         context.dialogue = None;
@@ -360,7 +461,6 @@ fn materialize(
     }
     // Preserve the model's relevance order within a source priority.
     results.sort_by_key(|book| !book.teacher_recommended);
-    results.truncate(MAX_RECOMMENDATIONS);
     if choices.proposals.len() > MAX_RECOMMENDATIONS {
         return Err(INVALID_OUTPUT);
     }
@@ -375,9 +475,17 @@ async fn choose(
     source: &Source,
     turns: &[ChatTurn],
     candidates: &[Candidate],
-    proposal: Option<&Proposal>,
+    external: bool,
 ) -> Result<(Vec<Recommendation>, Vec<Proposal>), &'static str> {
-    let req = make_request(source, turns, candidates, proposal)?;
+    let req = make_request(source, turns, candidates, external)
+        .inspect_err(|code| trace::record("ai_error", json!({"class":code})))?;
+    let started = std::time::Instant::now();
+    if trace::enabled() {
+        trace::record(
+            "ai_request",
+            json!({"phase":if external {"external"} else {"catalog"},"language":source.language,"dialogue_included":!req.input["context"]["dialogue"].is_null(),"candidates":candidates.iter().enumerate().map(|(id,c)|json!({"id":id,"teacher_recommended":c.teacher_recommended,"proposal":c.proposal,"editions":c.editions.iter().map(trace::edition).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
+        );
+    }
     let activity = AiActivity::new(
         "book_recommendations",
         Some(source.user_id),
@@ -389,24 +497,46 @@ async fn choose(
         .await
         .map_err(|error| {
             activity.record_unreached(state, &error);
+            trace::record("ai_error", json!({"class":error.class}));
             AI_FAILED
         })?;
-    let choices = activity
+    trace::record("ai_route", json!({"configured_model":route.model}));
+    let choices: Choices = activity
         .run(state, Some(&route.model), 0, async {
             let completion = timeout(state.config.ai_total_timeout, route.ai.complete_json(req))
                 .await
                 .map_err(|_| AiError::classified(crate::diagnostics::Failure::Timeout))??;
+            trace::record("ai_response",json!({"model":completion.model,"duration_ms":started.elapsed().as_millis()}));
             serde_json::from_str(&completion.content).map_err(|_| AiError::invalid_output())
         })
         .await
         .map_err(|error| {
+            trace::record("ai_error",json!({"class":error.class,"model":error.model,"provider_attempts":error.provider_attempts,"duration_ms":started.elapsed().as_millis()}));
             if error.class == crate::diagnostics::Failure::InvalidOutput {
                 INVALID_OUTPUT
             } else {
                 AI_FAILED
             }
         })?;
-    materialize(choices, candidates)
+    let picked_ids: Vec<_> = choices
+        .picks
+        .iter()
+        .filter_map(|p| {
+            p.id.parse::<usize>()
+                .ok()
+                .filter(|i| *i < candidates.len() && p.id == i.to_string())
+        })
+        .collect();
+    let raw_pick_count = choices.picks.len();
+    let result = materialize(choices, candidates)
+        .inspect_err(|code| trace::record("ai_error", json!({"class":code})))?;
+    if trace::enabled() {
+        trace::record(
+            "ai_selection",
+            json!({"picked_ids":picked_ids,"raw_pick_count":raw_pick_count,"accepted_count":result.0.len(),"proposals":result.1,"books":trace::books(&result.0)}),
+        );
+    }
+    Ok(result)
 }
 
 pub(super) async fn generate(
@@ -415,79 +545,131 @@ pub(super) async fn generate(
     turns: &[ChatTurn],
     local: &[Candidate],
 ) -> Result<Vec<Recommendation>, &'static str> {
-    let (mut results, proposals) = choose(state, source, turns, local, None).await?;
+    let (mut results, proposals) = choose(state, source, turns, local, false).await?;
     if results
         .iter()
-        .filter(|book| book.teacher_recommended)
+        .filter(|book| {
+            book.teacher_recommended && has_native_edition(&book.editions, &source.language)
+        })
         .count()
-        == MAX_RECOMMENDATIONS
+        >= MAX_RECOMMENDATIONS
     {
-        return Ok(results);
+        return Ok(finalize(results, &source.language));
     }
     let mut searched = HashSet::new();
-    let mut verified = Vec::new();
-    let mut external_results = Vec::new();
-    for proposal in proposals {
-        let query = proposal.query()?;
-        if !searched.insert(query.clone()) {
-            continue;
-        }
-        for (provider, category) in [
-            (
-                RecommendationSource::GoogleBooks,
-                RecommendationCategory::GoogleBooks,
-            ),
-            (
-                RecommendationSource::OpenLibrary,
-                RecommendationCategory::OpenLibrary,
-            ),
-        ] {
-            let books = timeout(
-                std::time::Duration::from_secs(10),
-                state.book_source.search_recommendations(provider, &query),
-            )
-            .await
-            .map_err(|_| SOURCE_FAILED)?
-            .map_err(|_| SOURCE_FAILED)?;
-            let books = books
-                .into_iter()
-                .filter(|edition| proposal.matches(&edition.book))
-                .collect();
-            let candidates = external_candidates(books, category, local, &source.language);
-            let candidates: Vec<_> = candidates
-                .into_iter()
-                .filter(|candidate| {
-                    !verified.iter().any(|other: &Edition| {
-                        candidate
-                            .editions
-                            .iter()
-                            .any(|edition| same_edition(edition, other))
-                    })
-                })
-                .collect();
-            if candidates.is_empty() {
+    let proposals: Vec<_> = proposals
+        .into_iter()
+        .filter(|proposal| searched.insert(proposal.query().expect("validated proposal")))
+        .collect();
+    let resolved = super::verification::resolve(state, source, &proposals).await?;
+    let mut accepted = HashSet::new();
+    let mut external_results: Vec<(usize, Recommendation)> = Vec::new();
+    // Preserve per-proposal Google-first semantics, but assess each source's candidates
+    // together. Only books with no accepted Google candidate reach Open Library.
+    for (provider, category) in [
+        (
+            RecommendationSource::GoogleBooks,
+            RecommendationCategory::GoogleBooks,
+        ),
+        (
+            RecommendationSource::OpenLibrary,
+            RecommendationCategory::OpenLibrary,
+        ),
+    ] {
+        let mut owners = Vec::new();
+        let mut candidates = Vec::new();
+        for (index, proposal) in proposals.iter().enumerate() {
+            if accepted.contains(&index) {
                 continue;
             }
-            let (additional, unexpected) =
-                choose(state, source, turns, &candidates, Some(&proposal)).await?;
-            if !unexpected.is_empty() {
-                return Err(INVALID_OUTPUT);
-            }
-            if !additional.is_empty() {
-                verified.extend(
-                    additional
-                        .iter()
-                        .flat_map(|book| book.editions.iter().cloned()),
+            let Some(resolution) = &resolved[index] else {
+                continue;
+            };
+            let query = resolution.query()?;
+            let started = std::time::Instant::now();
+            let provider_name = match provider {
+                RecommendationSource::GoogleBooks => "Google Books",
+                RecommendationSource::OpenLibrary => "Open Library",
+            };
+            trace::record(
+                "source_query",
+                json!({"provider":provider_name,"proposal_index":index,"query":query}),
+            );
+            let books = timeout(
+                std::time::Duration::from_secs(10),
+                state
+                    .book_source
+                    .search_recommendations(provider, &query),
+            )
+            .await
+            .map_err(|_| {trace::record("source_error",json!({"provider":provider_name,"class":"timeout","duration_ms":started.elapsed().as_millis()}));SOURCE_FAILED})?
+            .map_err(|_| {trace::record("source_error",json!({"provider":provider_name,"class":"provider_failure","duration_ms":started.elapsed().as_millis()}));SOURCE_FAILED})?;
+            if trace::enabled() {
+                trace::record(
+                    "source_result",
+                    json!({"provider":provider_name,"proposal_index":index,"duration_ms":started.elapsed().as_millis(),"candidates":books.iter().map(|e|json!({"title":e.book.title,"authors":e.book.authors,"language":e.book.language,"source_id":e.book.source_id,"identity_match":resolution.matches(&e.book),"language_allowed":e.book.language.as_deref().is_some_and(|l|language_matches(l,&source.language))})).collect::<Vec<_>>()}),
                 );
-                external_results.extend(additional);
-                break;
+            }
+            let books = books
+                .into_iter()
+                .filter(|edition| resolution.matches(&edition.book))
+                .collect();
+            for mut candidate in external_candidates(books, category, local, &source.language) {
+                if external_results.iter().any(|(_, book)| {
+                    candidate.editions.iter().any(|edition| {
+                        book.editions
+                            .iter()
+                            .any(|other| same_edition(edition, other))
+                    })
+                }) {
+                    accepted.insert(index);
+                    continue;
+                }
+                candidate.proposal = Some(proposal.clone());
+                candidate.verification = resolution.evidence.clone();
+                owners.push(index);
+                candidates.push(candidate);
+            }
+        }
+        if candidates.is_empty() {
+            continue;
+        }
+        let (additional, unexpected) = choose(state, source, turns, &candidates, true).await?;
+        if !unexpected.is_empty() {
+            return Err(INVALID_OUTPUT);
+        }
+        for book in additional {
+            let owner = candidates
+                .iter()
+                .position(|candidate| {
+                    candidate.editions.iter().any(|edition| {
+                        book.editions
+                            .iter()
+                            .any(|other| same_edition(edition, other))
+                    })
+                })
+                .map(|i| owners[i])
+                .ok_or(INVALID_OUTPUT)?;
+            accepted.insert(owner);
+            if !external_results.iter().any(|(_, other)| {
+                book.editions.iter().any(|edition| {
+                    other
+                        .editions
+                        .iter()
+                        .any(|other| same_edition(edition, other))
+                })
+            }) {
+                external_results.push((owner, book));
             }
         }
     }
+    external_results.sort_by_key(|(index, _)| *index);
     let first_shared = results.partition_point(|book| book.teacher_recommended);
-    results.splice(first_shared..first_shared, external_results);
-    results.truncate(MAX_RECOMMENDATIONS);
-    Ok(results)
+    results.splice(
+        first_shared..first_shared,
+        external_results.into_iter().map(|(_, book)| book),
+    );
+    Ok(finalize(results, &source.language))
 }
 
 #[cfg(test)]

@@ -200,6 +200,10 @@ impl AiProvider for GenaiProvider {
 
         *self.usage.lock().unwrap() = TokenUsage::from(&response.usage);
         let used_model = response.provider_model_iden.model_name.to_string();
+        crate::book_recommendations::trace::record(
+            "ai_usage",
+            serde_json::json!({"model":used_model,"input_tokens":response.usage.prompt_tokens,"output_tokens":response.usage.completion_tokens,"cached_input_tokens":response.usage.prompt_tokens_details.as_ref().and_then(|d|d.cached_tokens),"cache_write_tokens":response.usage.prompt_tokens_details.as_ref().and_then(|d|d.cache_creation_tokens),"reasoning_tokens":response.usage.completion_tokens_details.as_ref().and_then(|d|d.reasoning_tokens)}),
+        );
         let content = response
             .into_first_text()
             .filter(|text| !text.trim().is_empty())

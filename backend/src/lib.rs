@@ -56,6 +56,7 @@ pub mod book_import;
 pub mod book_recommendations;
 pub mod book_sources;
 pub mod book_store;
+pub mod book_web_search;
 pub mod book_works;
 pub mod books;
 pub mod cascade;
@@ -158,6 +159,7 @@ pub struct AppState {
     pub ai: Arc<dyn AiProvider>,
     /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
     pub book_source: Arc<dyn book_sources::BookSource>,
+    pub book_web_search: Option<Arc<dyn book_web_search::BookWebSearch>>,
     pub(crate) google_translation: Option<google_translation::GoogleTranslation>,
     /// 正在產生維度的題目，避免同一題目重複呼叫 AI（F-03.4）。
     pub(crate) dimension_jobs: Arc<topic_dimensions::Jobs>,
@@ -204,6 +206,10 @@ impl AppState {
         let book_source = Arc::new(book_sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
+        let book_web_search = config.brave_book_search_key.clone().map(|key| {
+            Arc::new(book_web_search::BraveBookSearch::new(key))
+                as Arc<dyn book_web_search::BookWebSearch>
+        });
         let google_translation = config
             .google_translation_api_key
             .as_deref()
@@ -223,6 +229,7 @@ impl AppState {
             dimension_jobs: Arc::default(),
             voice,
             book_source,
+            book_web_search,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             live: Arc::default(),
@@ -248,6 +255,11 @@ impl AppState {
 
     pub fn with_book_source(mut self, source: Arc<dyn book_sources::BookSource>) -> Self {
         self.book_source = source;
+        self
+    }
+
+    pub fn with_book_web_search(mut self, search: Arc<dyn book_web_search::BookWebSearch>) -> Self {
+        self.book_web_search = Some(search);
         self
     }
 
