@@ -13,7 +13,7 @@ import type { Message, Transcript } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { cn } from '@/lib/utils'
 
-/** Figma E23：每則訊息上方一行「序號／發話者・來源」，AI 滿寬龐貝藍薄染＋左線，學生靠右、右側墨線。 */
+/** Figma E23：每則訊息上方一行「序號／來源」（發話者已寫在訊息框內，不重複），AI 滿寬龐貝藍薄染＋左線，學生靠右、右側墨線。 */
 function Entry({ message, index, studentName }: { message: Message; index: number; studentName: string }) {
   const t = useT()
   const fromStudent = message.role === 'student'
@@ -21,7 +21,7 @@ function Entry({ message, index, studentName }: { message: Message; index: numbe
   return (
     <li className={cn('flex min-w-0 flex-col gap-1', fromStudent ? 'items-end' : 'items-stretch')}>
       <p className="type-note text-ink-soft">
-        {index} ／ {fromStudent ? studentName : t('teacher.transcript.aiTurn')}・{source}
+        {index} ／ {source}
       </p>
       <div className={cn(
         'min-w-0 space-y-1 px-4 py-3 wrap-anywhere',
@@ -96,12 +96,7 @@ export function TranscriptPage() {
           <p>{t('teacher.transcript.readOnly')}</p>
         </div>
         <section aria-labelledby="transcript-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
-          <div className="space-y-1">
-            <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>
-            {data.messages.length > 0 ? (
-              <p className="type-body text-ink-soft">{t('teacher.transcript.intro', { count: data.messages.length })}</p>
-            ) : null}
-          </div>
+          <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>
           {data.messages.length > 0 ? (
             <ol aria-label={t('teacher.transcript.list')} className="space-y-4">
               {data.messages.map((message, index) => (

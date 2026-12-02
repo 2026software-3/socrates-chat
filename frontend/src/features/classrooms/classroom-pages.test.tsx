@@ -301,6 +301,31 @@ describe('Vedute classroom detail and student roster', () => {
     )
   })
 
+  it('searches from a placeholder-labelled field and imports the roster from an E04 dialog', async () => {
+    mockApi()
+    const bodies: unknown[] = []
+    server.use(
+      http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ added: 1, existing: 0, errors: 0, invalid: [], credentials: [] })
+      }),
+    )
+    renderAt(`${detail}/students`)
+    const search = await screen.findByRole('searchbox', { name: '搜尋電子郵件或姓名' })
+    expect(search).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+    expect(screen.queryByRole('button', { name: '搜尋' })).not.toBeInTheDocument()
+    // 匯入表單不在頁面上，按「匯入學生名單」才開彈出視窗
+    expect(screen.queryByLabelText('名單（姓名,學號）')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '匯入學生名單' }))
+    const dialog = await screen.findByRole('dialog', { name: '匯入學生名單' })
+    expect(within(dialog).getByText(/將學生名單匯入「2026 春季班」/)).toBeVisible()
+    await userEvent.type(within(dialog).getByLabelText('名單（姓名,學號）'), '合成學生,12345678A')
+    await userEvent.click(within(dialog).getByRole('button', { name: '匯入' }))
+    expect(await within(dialog).findByText('匯入結果')).toBeVisible()
+    expect(bodies).toEqual([{ text: '合成學生,12345678A' }])
+  })
+
   it.each([
     { prefix: '/teacher', roles: { teacher: true } },
     { prefix: '/admin', roles: { admin: true } },
@@ -719,6 +744,22 @@ describe('Vedute argument distribution', () => {
     // 平板以上各主張一欄、理由直接展開（DESIGN.md E12）
     expect(within(first).getByText('救五人比救一人重要')).toBeVisible()
     expect(within(first).queryByRole('button', { name: /拉桿/ })).not.toBeInTheDocument()
+  })
+
+  it('shows one E11 card per topic with the claim split, ungrouped share and a link to that topic', async () => {
+    mockApi({ ...dashboard, activities: [distribution({ ungrouped: 3 })] })
+    renderAt(`${roomPath}?tab=distribution`)
+    const title = await screen.findByRole('heading', { name: '電車難題', level: 4 })
+    const card = within(title.closest('article')!)
+    expect(card.getByText('20 場已完成')).toBeVisible()
+    const legend = card.getByRole('group', { name: '論點分布' })
+    for (const [label, count] of [['拉桿', '12'], ['不拉桿', '6'], ['其他', '2'], ['尚未分組', '3']] as const) {
+      const item = within(legend).getByText(label, { exact: true }).closest('li')!
+      expect(item).toHaveTextContent(count)
+    }
+    expect(screen.getByText('只顯示人數與比例，不顯示個別學生。')).toBeVisible()
+    expect(card.getByRole('link', { name: '查看主張與理由：電車難題' }))
+      .toHaveAttribute('href', `${activityPath}#topic-t1`)
   })
 
   it('collapses claim columns on phones with only the first one open', async () => {

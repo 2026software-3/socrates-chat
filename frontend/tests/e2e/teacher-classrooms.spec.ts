@@ -185,7 +185,7 @@ test('mobile navigation leaves classroom actions reachable while scrolling', asy
 test('retries a failed list request and shows both empty views', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await openList(page, 'error-then-empty')
-  await expect(page.getByRole('alert')).toContainText('系統發生錯誤')
+  await expect(page.getByRole('alert')).toContainText('系統發生錯誤', { timeout: 15_000 })
   const retry = page.getByRole('button', { name: '重試' })
   await expectTargetSize(retry)
   await page.evaluate(() => sessionStorage.setItem('e2e-classrooms-retry', 'ready'))

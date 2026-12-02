@@ -106,8 +106,8 @@ describe('Vedute classroom activity management', () => {
   it('renders a directory row and status chip for each activity with only its applicable lifecycle action', async () => {
     const states = [
       { title: '合成草稿', status: 'draft', label: '草稿', action: '發布' },
-      { title: '合成已發布', status: 'published', label: '已發布', action: '停止開放' },
-      { title: '合成已停止', status: 'closed', label: '已停止', action: '重新開放' },
+      { title: '合成已發布', status: 'published', label: '進行中', action: '停止開放' },
+      { title: '合成已停止', status: 'closed', label: '已結束', action: '重新開放' },
     ] as const
     mockList(states.map(({ title, status }, index) => act({ id: `activity-${index}`, title, status })))
     setupInClassroom()
@@ -212,12 +212,43 @@ describe('Vedute classroom activity management', () => {
 })
 
 describe('ActivitiesPanel', () => {
+  it('filters the loaded activities by the E31 status tabs', async () => {
+    mockList([
+      act({ id: 'd', title: '合成草稿活動' }),
+      act({ id: 'p', title: '合成進行中活動', status: 'published' }),
+      act({ id: 'c', title: '合成已結束活動', status: 'closed' }),
+    ])
+    setup()
+    await screen.findByText('合成草稿活動')
+    const tabs = within(screen.getAllByRole('tablist')[0]!)
+    expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['全部', '進行中', '草稿', '已結束', '已封存'])
+    for (const [tab, expected] of [['進行中', '合成進行中活動'], ['草稿', '合成草稿活動'], ['已結束', '合成已結束活動']] as const) {
+      await userEvent.click(tabs.getByRole('tab', { name: tab }))
+      const list = await screen.findByRole('list', { name: '所有活動' })
+      await waitFor(() => expect(list.children).toHaveLength(1))
+      expect(list).toHaveTextContent(expected)
+    }
+    await userEvent.click(tabs.getByRole('tab', { name: '全部' }))
+    await waitFor(() => expect(screen.getByRole('list', { name: '所有活動' }).children).toHaveLength(3))
+  })
+
+  it('says a status tab is empty without claiming the classroom has no activities', async () => {
+    mockList([act({ id: 'd', title: '合成草稿活動' })])
+    setup()
+    await screen.findByText('合成草稿活動')
+    await userEvent.click(within(screen.getAllByRole('tablist')[0]!).getByRole('tab', { name: '已結束' }))
+    expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
+    expect(screen.queryByText('還沒有任何討論活動，請先建立一個。')).not.toBeInTheDocument()
+  })
+
   it('lists activities with status badge and topic title', async () => {
     mockList([act(), act({ id: 'a2', title: '第二週', status: 'published', topic_ids: ['t2'] })])
     setup()
     expect(await screen.findByText('第一週討論')).toBeInTheDocument()
-    expect(screen.getByText('草稿')).toBeInTheDocument()
-    expect(screen.getByText('已發布')).toBeInTheDocument()
+    // 狀態頁籤也叫「草稿」「進行中」，晶片要在清單裡找
+    const rows = within(screen.getByRole('list', { name: '所有活動' }))
+    expect(rows.getByText('草稿')).toBeInTheDocument()
+    expect(rows.getByText('進行中')).toBeInTheDocument()
     expect(within(screen.getByRole('list', { name: '所有活動' })).getByText('電車難題')).toBeInTheDocument()
     expect(within(screen.getByRole('list', { name: '所有活動' })).getByText('自由意志')).toBeInTheDocument()
   })
@@ -354,7 +385,7 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('活動已建立（草稿）。')).toBeInTheDocument()
     expect(body).toEqual({ title: '新活動', topic_ids: ['t2'], classroom_id: ROOM_A })
-    expect(await screen.findByText('草稿')).toBeInTheDocument()
+    expect(await within(await screen.findByRole('list', { name: '所有活動' })).findByText('草稿')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -815,7 +846,7 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
     await confirmAs('確認重新開放')
     await waitFor(() => expect(calls).toEqual(['publish', 'close', 'publish']))
-    expect(await screen.findByText('已發布')).toBeInTheDocument()
+    expect(await within(screen.getByRole('list', { name: '所有活動' })).findByText('進行中')).toBeInTheDocument()
   })
 
   it('disables the row button while a status change is pending and shows errors', async () => {

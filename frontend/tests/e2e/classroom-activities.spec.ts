@@ -62,8 +62,8 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
   const published = row(page, ACTIVITY_TITLES.published)
   const closed = row(page, ACTIVITY_TITLES.closed)
   await expect(draft.getByText('草稿', { exact: true })).toBeVisible()
-  await expect(published.getByText('已發布', { exact: true })).toBeVisible()
-  await expect(closed.getByText('已停止', { exact: true })).toBeVisible()
+  await expect(published.getByText('進行中', { exact: true })).toBeVisible()
+  await expect(closed.getByText('已結束', { exact: true })).toBeVisible()
   for (const [item, action] of [[draft, '發布'], [published, null], [closed, '重新開放']] as const) {
     // 進行中的列只放「查看」與「更多」，停止開放在選單裡
     if (action) await expect44(button(item, action))
@@ -75,13 +75,13 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)
-  // DESIGN.md：狀態切換用頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
-  const active = viewTab(page, '使用中')
+  // Figma E31：全部／進行中／草稿／已結束（＋已封存）頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
+  const active = viewTab(page, '全部')
   const create = button(panel(page), '+ 建立活動')
   await active.focus()
   await page.keyboard.press('ArrowRight')
+  await expect(viewTab(page, '進行中')).toBeFocused()
   const archived = viewTab(page, '已封存')
-  await expect(archived).toBeFocused()
   await page.keyboard.press('ArrowLeft')
   await expect(active).toBeFocused()
   await page.keyboard.press('Tab')
@@ -212,9 +212,9 @@ test('E32 keeps five topics and validation controls reachable on a short mobile 
 })
 
 for (const [screen, title, action, confirmation, file, status] of [
-  ['E33', ACTIVITY_TITLES.draft, '發布', '確認發布', 'activities-publish', '已發布'],
-  ['E34', ACTIVITY_TITLES.published, '停止開放', '確認停止開放', 'activities-close', '已停止'],
-  ['E35', ACTIVITY_TITLES.closed, '重新開放', '確認重新開放', 'activities-reopen', '已發布'],
+  ['E33', ACTIVITY_TITLES.draft, '發布', '確認發布', 'activities-publish', '進行中'],
+  ['E34', ACTIVITY_TITLES.published, '停止開放', '確認停止開放', 'activities-close', '已結束'],
+  ['E35', ACTIVITY_TITLES.closed, '重新開放', '確認重新開放', 'activities-reopen', '進行中'],
 ]) {
   test(`${screen} cancels and confirms the transition ${action}`, async ({ page, loginAs }) => {
     await loginAs('teacher')
@@ -260,7 +260,7 @@ test('archives, restores and deletes according to the existing classroom rules',
   await expect(row(page, ACTIVITY_TITLES.archived)).toBeVisible()
   await choose(page, draft, '復原')
   await expect(draft).toHaveCount(0)
-  await viewTab(page, '使用中').click()
+  await viewTab(page, '全部').click()
   await expect(button(draft, '發布')).toBeEnabled()
 
   await open(page, `/teacher/classrooms/${ARCHIVED_ACTIVITY_ROOM}`)
@@ -292,7 +292,7 @@ test('keeps a failed initial publication as a draft that can be published again'
   await expect(draft.getByText('草稿', { exact: true })).toBeVisible()
   await button(draft, '發布').click()
   await button(page.getByRole('alertdialog'), '確認發布').click()
-  await expect(draft.getByText('已發布', { exact: true })).toBeVisible()
+  await expect(draft.getByText('進行中', { exact: true })).toBeVisible()
 })
 
 test('shows loading, error, retry and an empty list in order', async ({ page, loginAs }) => {

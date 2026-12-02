@@ -64,7 +64,8 @@ test('E11 opens scoped activities from the classroom distribution tab', async ({
   await page.keyboard.press('Tab')
   await expect(link).toBeFocused()
   await expect(link).toHaveCSS('outline-style', 'solid')
-  const columns = await panel.getByRole('list').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+  // Figma E11：每個活動一組題目卡，桌機兩欄
+  const columns = await panel.getByRole('list').first().evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   expect(columns).toBe(info.project.name === 'desktop' ? 2 : 1)
   await expectNoOverflow(page.locator('html'))
   await expectNoA11yViolations(page)
@@ -106,8 +107,10 @@ test('E12 fits long legends and expands the reason list by keyboard', async ({ p
     })
   })
   expect(onFirstLine).toBe(true)
-  const widths = await chart.locator('[data-vedute-segment]').evaluateAll((segments) => segments.map((s) => (s as HTMLElement).style.width))
-  expect(widths.map(Number.parseFloat)).toEqual([60, 30, 10])
+  // 各段依比例 flex-grow，段間留 2px 空隙（Figma E12）
+  const grow = await chart.locator('[data-vedute-segment]').evaluateAll((segments) => segments.map((s) => (s as HTMLElement).style.flexGrow))
+  expect(grow.map(Number.parseFloat)).toEqual([60, 30, 10])
+  await expect(chart.locator('[data-vedute-segment]').first().locator('..')).toHaveCSS('column-gap', '2px')
   await expect(first.getByText('2 場的主張還沒有歸群。')).toBeVisible()
   await expect(topic(page, '自由意志與責任').getByText('這道題目還沒有主張資料。')).toBeVisible()
   const groups = first.getByTestId('claim-group')

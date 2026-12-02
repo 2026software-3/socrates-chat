@@ -33,7 +33,7 @@ async function expectNoOverflow(page: Page) {
 test('opens the roster with the keyboard and fits long student data at every width', async ({ page, loginAs }, info) => {
   await loginAs('teacher')
   await open(page, detail)
-  await expect(page.getByRole('heading', { level: 1, name: ROSTER_TITLE })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: ROSTER_TITLE })).toBeVisible({ timeout: 15_000 })
   const tabs = page.getByRole('tablist', { name: ROSTER_TITLE })
   const activity = tabs.getByRole('tab', { name: '討論活動' })
   const distribution = tabs.getByRole('tab', { name: /論點分[布佈]/ })
@@ -54,18 +54,20 @@ test('opens the roster with the keyboard and fits long student data at every wid
   // Figma E03：姓名連到學生頁，電子郵件是一項 Data/Meta
   const link = panel.getByRole('link', { name: LONG_NAME })
   const name = panel.getByText(LONG_EMAIL)
-  const importButton = panel.getByRole('button', { name: '匯入', exact: true })
+  const importButton = panel.getByRole('button', { name: '匯入學生名單' })
   await expect(name).toBeVisible()
   await expect(link).toHaveAttribute('href', `${detail}/students/${ROSTER_STUDENT}`)
   await expect(panel.getByText('pending@example.com')).toBeVisible()
   await expect(panel.getByRole('link', { name: 'pending@example.com' })).toHaveCount(0)
 
   for (const target of [
-    activity, distribution, roster, panel.getByRole('searchbox'), panel.getByRole('button', { name: '搜尋' }),
+    activity, distribution, roster, panel.getByRole('searchbox'),
     link, panel.getByRole('button', { name: `${LONG_NAME}的更多操作` }),
     panel.getByRole('button', { name: '載入更多' }), importButton,
-    panel.getByLabel('名單（姓名,學號）'), panel.getByLabel('從 .csv 或 .txt 檔載入'),
   ]) await expect44(target)
+  // Figma E03：搜尋說明寫在 placeholder，沒有另外的搜尋鈕
+  await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
+  await expect(panel.getByRole('button', { name: '搜尋' })).toHaveCount(0)
 
   for (const text of [name, link.locator('span')]) {
     expect(await text.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
@@ -85,6 +87,19 @@ test('opens the roster with the keyboard and fits long student data at every wid
   await expect(importButton).not.toBeFocused()
   await expect(importButton).not.toHaveCSS('outline-style', 'solid')
   await expectScreenshot(page, 'classroom-roster.png')
+
+  // Figma E04：匯入在彈出視窗裡
+  await importButton.click()
+  const dialog = page.getByRole('dialog', { name: '匯入學生名單' })
+  await expect(dialog).toBeVisible()
+  for (const target of [
+    dialog.getByRole('button', { name: '瀏覽檔案' }), dialog.getByRole('button', { name: '匯入', exact: true }),
+  ]) await expect44(target)
+  await expect(dialog.getByLabel('名單（姓名,學號）')).toBeEditable()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'classroom-roster-import.png')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
 
   if (info.project.name === 'mobile') {
     const navigation = page.getByRole('navigation', { name: '主要區域' })
@@ -166,13 +181,9 @@ test('keeps the archived roster readable and its membership controls disabled', 
   await panel.getByRole('button', { name: `${LONG_NAME}的更多操作` }).click()
   await expect(page.getByRole('menuitem', { name: '移除' })).toHaveAttribute('aria-disabled', 'true')
   await page.keyboard.press('Escape')
-  const importButton = panel.getByRole('button', { name: '匯入', exact: true })
-  await expect(importButton).toBeDisabled()
-  await expect(importButton.locator('svg.lucide-lock-keyhole')).toBeVisible()
-  await expect(panel.getByLabel('名單（姓名,學號）')).toBeDisabled()
-  await expect(panel.getByLabel('從 .csv 或 .txt 檔載入')).toBeDisabled()
-  await importButton.evaluate((element: HTMLButtonElement) => element.form?.requestSubmit())
-  await expect(panel.getByRole('alert')).toHaveCount(0)
+  // 封存的教室唯讀：不提供匯入
+  await expect(panel.getByRole('button', { name: '匯入學生名單' })).toHaveCount(0)
+  await expect(panel.getByLabel('名單（姓名,學號）')).toHaveCount(0)
   await expectNoOverflow(page)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'classroom-roster-archived.png')

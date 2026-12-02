@@ -1,7 +1,7 @@
 import { ArrowRight, CircleCheck, LockKeyhole, MessageCircle, Users } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ActivityBooksButton } from '@/features/books/book-list'
-import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useLocation, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useAccountLanguage } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { LoadMore } from '@/components/load-more'
@@ -11,6 +11,7 @@ import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { StackBar, type StackBarSegment } from '@/components/vedute/stack-bar'
 import { Stamp } from '@/components/vedute/stamp'
 import { Meta } from '@/components/vedute/meta'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -21,7 +22,7 @@ import { ClassroomRoster } from '@/features/teacher/roster-page'
 import { SummaryCard } from '@/features/teacher/summaries-page'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
-import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic } from '@/lib/types'
+import type { Activity, Classroom, ClassDashboard, Page as PageResult, TeacherSummary, Topic, TopicDistribution } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 function DistributionFeedback({ loading, error, onRetry }: { loading: boolean; error: unknown; onRetry: () => void }) {
@@ -135,30 +136,8 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
           <TabsContent value="activities">
             <ActivitiesPanel classroomId={classroom.id} detailBase={`${detail}/activities`} />
           </TabsContent>
-          <TabsContent value="distribution" className="space-y-3">
-            <DistributionFeedback loading={stats.loading && !stats.data} error={stats.error} onRetry={stats.reload} />
-            {stats.data?.masked ? <VeduteAlert>{t('dashboard.class.masked')}</VeduteAlert> : null}
-            {stats.data?.activities.length === 0 ? <EmptyBlock>{t('dashboard.class.empty')}</EmptyBlock> : null}
-            {stats.data && stats.data.activities.length > 0 ? (
-              <ul className="grid gap-3 xl:grid-cols-2">
-                {stats.data.activities.map((activity, index) => (
-                  <li key={activity.activity_id}>
-                    <DirectoryRow
-                      variant="topic"
-                      stamp={<Stamp prefix="ACTVM" numeral={index + 1} tone="caeruleum" />}
-                      title={
-                        <VeduteButton asChild variant="link" className="justify-start text-left whitespace-normal -outline-offset-2 focus-visible:outline-solid">
-                          <Link to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}>
-                            <span className="min-w-0 wrap-anywhere">{activity.title}</span>
-                            <ArrowRight aria-hidden="true" />
-                          </Link>
-                        </VeduteButton>
-                      }
-                    />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+          <TabsContent value="distribution">
+            <DistributionPanel stats={stats} detail={detail} />
           </TabsContent>
           <TabsContent value="students">
             <ClassroomRoster classroom={classroom} classroomDetail />
@@ -166,6 +145,89 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
         </Tabs>
       </div>
     </Page>
+  )
+}
+
+/**
+ * Figma E11：論點分布頁籤。每個活動底下逐題一張卡：題號版號、完成場數、主張比例長條與圖例，
+ * 「查看主張與理由」連到該活動頁的那一題（E12）。只顯示人數與比例，不列個別學生。
+ */
+function DistributionPanel({ stats, detail }: { stats: ReturnType<typeof useFetch<ClassDashboard>>; detail: string }) {
+  const t = useT()
+  const { lang } = useI18n()
+  const topics = useFetch<Topic[]>('/api/topics')
+  // 題名翻譯只是顯示用；載入中或失敗時退回儀表板給的原文標題
+  const topicTitles = useMemo(
+    () => new Map((topics.data ?? []).map((item) => [item.id, item.translations?.[lang]?.title])),
+    [topics.data, lang],
+  )
+  const data = stats.data
+  return (
+    <div className="space-y-4">
+      <DistributionFeedback loading={stats.loading && !data} error={stats.error} onRetry={stats.reload} />
+      {data?.masked ? <VeduteAlert>{t('dashboard.class.masked')}</VeduteAlert> : null}
+      {data && !data.masked && data.activities.length === 0 ? <EmptyBlock>{t('dashboard.class.empty')}</EmptyBlock> : null}
+      {data && !data.masked && data.activities.length > 0 ? (
+        <>
+          <p className="type-note text-ink-soft">{t('classrooms.distributionNote')}</p>
+          {data.activities.map((activity) => (
+            <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
+              <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
+                <Link
+                  to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
+                  className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk"
+                >
+                  {activity.title}
+                </Link>
+              </h3>
+              <ul className="grid gap-4 lg:grid-cols-2">
+                {activity.topics.map((topic, index) => (
+                  <li key={topic.topic_id} className="min-w-0">
+                    <TopicDistributionCard
+                      topic={topic}
+                      numeral={index + 1}
+                      title={topicTitles.get(topic.topic_id) ?? topic.title}
+                      href={`${detail}/activities/${encodeURIComponent(activity.activity_id)}#topic-${topic.topic_id}`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+function TopicDistributionCard({ topic, numeral, title, href }: { topic: TopicDistribution; numeral: number; title: string; href: string }) {
+  const t = useT()
+  const segments: StackBarSegment[] = topic.claims.map((group) => ({
+    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
+    value: group.count,
+  }))
+  if (topic.ungrouped > 0) segments.push({ label: t('classrooms.ungroupedSegment'), value: topic.ungrouped, tone: 'neutral' })
+  return (
+    <article className="flex h-full flex-col gap-3 border border-ink bg-surface px-4 pt-3.5 pb-4">
+      <div className="flex items-center gap-3">
+        <Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" size="sm" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <h4 className="type-h3 wrap-anywhere text-ink">{title}</h4>
+          <Meta variant="bibliographic" icon={Users} value={t('classrooms.topicCompleted', { count: topic.completed })} />
+        </div>
+      </div>
+      {segments.length > 0 ? (
+        <StackBar ariaLabel={t('dashboard.claims')} segments={segments} className="min-w-0" />
+      ) : (
+        <p className="type-note text-ink-soft">{t('dashboard.claims.empty')}</p>
+      )}
+      <VeduteButton asChild variant="quiet" className="mt-auto w-full sm:w-auto sm:self-start focus-visible:outline-solid">
+        <Link to={href} aria-label={t('classrooms.viewClaimsOf', { title })}>
+          <ArrowRight aria-hidden="true" />
+          {t('classrooms.viewClaims')}
+        </Link>
+      </VeduteButton>
+    </article>
   )
 }
 
@@ -197,6 +259,11 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
   )
   const activity = [...(active.data?.items ?? []), ...(archived.data?.items ?? [])].find((a) => a.id === activityId)
   const distribution = dashboard.data?.activities.find((a) => a.activity_id === activityId)
+  // 從論點分布頁籤的「查看主張與理由」進來時帶 #topic-<id>：資料到了再捲到那一題
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash && distribution) document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView?.()
+  }, [hash, distribution])
   const loadingMeta = (active.loading || archived.loading) && !activity
   const title = activity?.translations?.[lang]?.title ?? activity?.title ?? t('classrooms.activity')
   const description = activity?.translations?.[lang]?.description ?? activity?.description
@@ -225,7 +292,7 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
           distribution ? (
             <div className="space-y-6">
               {distribution.topics.map((topic, index) => (
-                <section key={topic.topic_id} className="space-y-3">
+                <section key={topic.topic_id} id={`topic-${topic.topic_id}`} className="scroll-mt-24 space-y-3">
                   <DirectoryRow
                     variant="topic"
                     stamp={<Stamp prefix="QVAEST." numeral={index + 1} tone="caeruleum" />}

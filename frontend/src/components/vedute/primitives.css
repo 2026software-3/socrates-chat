@@ -217,6 +217,11 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   background-size: 100% var(--vedute-field-focus), 100% var(--vedute-field-rule);
 }
 
+/* Figma E03 搜尋列：紙底＋淡墨框，左側留給 search 圖示；聚焦時仍由底部紅粉筆線展開 */
+.vedute-input.vedute-search {
+  @apply border border-ink-faint bg-paper pr-3 pl-10;
+}
+
 .vedute-input[aria-invalid]:not([aria-invalid="false"]) {
   --vedute-field-line: var(--color-error);
   --vedute-field-base: var(--color-error);

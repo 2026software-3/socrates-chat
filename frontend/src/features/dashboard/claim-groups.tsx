@@ -69,13 +69,14 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
       ) : (
         <>
           <StackBar
-            className="min-w-0 wrap-anywhere [&_li]:min-w-0 [&_li]:items-baseline [&_li>span:last-child]:shrink-0"
+            className="min-w-0"
             ariaLabel={t('dashboard.claims')}
             segments={groups.map(({ label, count }) => ({ label, value: count }))}
           />
           {/* DESIGN.md E12：各主張一欄（桌機三欄、平板兩欄），欄頭是主張名＋人數＋2px 主張色底線，下面是理由卡；
               手機改成可收合段落，預設展開第一段。 */}
-          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
+          {/* 平板以上每欄用 subgrid 共用「欄頭／理由」兩列：主張名換行較長時，同一排其他欄的底線與第一張理由卡仍對齊 */}
+          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 md:items-stretch md:gap-y-3 xl:grid-cols-3">
             {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
               <ClaimColumn
                 key={other ? '__other__' : name}
@@ -140,13 +141,13 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
       </span>
     </>
   )
-  const headerLayout = `flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 border-b-2 py-2 ${rule}`
+  const headerLayout = `flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 border-b-2 py-2 md:items-end ${rule}`
   // 桌機與平板各欄一律展開；手機才是可收合段落
   const wide = useMediaQuery('(min-width: 768px)')
   const collapsible = !wide && reasons.length > 0
   const expanded = !collapsible || open
   return (
-    <li data-testid="claim-group" className="min-w-0 space-y-3">
+    <li data-testid="claim-group" className="min-w-0 space-y-3 md:row-span-2 md:grid md:grid-rows-subgrid md:space-y-0">
       {collapsible ? (
         <button
           type="button"

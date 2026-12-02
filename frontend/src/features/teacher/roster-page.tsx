@@ -1,4 +1,4 @@
-import { Ban, CircleCheck, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, Search, Trash2, UserMinus, UserRound } from 'lucide-react'
+import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, Search, Trash2, UserMinus, UserRound } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -17,6 +17,7 @@ import {
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { Textarea as VeduteTextarea } from '@/components/vedute/textarea'
 import { Meta } from '@/components/vedute/meta'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
@@ -24,6 +25,7 @@ import { StatusChip } from '@/components/vedute/status-chip'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -40,11 +42,13 @@ import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/l
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
-function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
+function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDialog = false }: {
   classroomId: string
   readOnly: boolean
   classroomDetail: boolean
   onImported: () => void
+  /** Figma E04：教室詳細頁的匯入放在彈出視窗，標題與說明由視窗提供 */
+  inDialog?: boolean
 }) {
   const t = useT()
   const [text, setText] = useState('')
@@ -92,12 +96,46 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
     }
   }
 
-  return (
-    <Card id="roster-import" tabIndex={-1} className="scroll-mt-4">
-      <CardContent className="space-y-3">
-        <h2 className="text-lg font-medium">{t('teacher.roster.importHeading')}</h2>
-        <p className="text-muted-foreground text-sm">{t('teacher.roster.importHelp')}</p>
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [fileName, setFileName] = useState<string>()
+  // Figma E04：彈出視窗內用 Vedute 欄位，「瀏覽檔案」按鈕代替原生檔案欄，「匯入」靠右
+  const dialogFields = (
+    <>
+      <VeduteTextarea
+        id="roster-text"
+        label={t('teacher.roster.textLabel')}
+        disabled={readOnly}
+        rows={6}
+        placeholder={t('teacher.roster.textPlaceholder')}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        spellCheck={false}
+      />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <input
+          ref={fileInput}
+          id="roster-file"
+          type="file"
+          tabIndex={-1}
+          className="sr-only"
+          aria-label={t('teacher.roster.fileLabel')}
+          disabled={readOnly}
+          accept=".csv,.txt,text/csv,text/plain"
+          onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
+        />
+        <VeduteButton variant="quiet" disabled={readOnly} onClick={() => fileInput.current?.click()}>
+          <CloudUpload aria-hidden="true" />
+          {t('teacher.roster.browseFile')}
+        </VeduteButton>
+        <span className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.fileLabel')}</span>
+      </div>
+    </>
+  )
+  const body = (
+    <>
         <form onSubmit={submit} noValidate className="space-y-3">
+          {inDialog ? dialogFields : (
+          <>
           <div className="space-y-1.5">
             <Label htmlFor="roster-text">{t('teacher.roster.textLabel')}</Label>
             <Textarea
@@ -115,15 +153,22 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
             <Label htmlFor="roster-file">{t('teacher.roster.fileLabel')}</Label>
             <Input id="roster-file" disabled={readOnly} type="file" accept=".csv,.txt,text/csv,text/plain" className={classroomDetail ? 'min-h-11' : undefined} onChange={(e) => void onFile(e)} />
           </div>
+          </>
+          )}
           {error ? (
-            <Alert variant="destructive" role="alert">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
+            inDialog ? <VeduteAlert kind="error">{error}</VeduteAlert> : (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )
           ) : null}
-          <SubmitButton type="submit" disabled={pending || readOnly}>
-            {classroomDetail && readOnly ? <LockKeyhole aria-hidden="true" /> : null}
-            {pending ? t('teacher.working') : t('teacher.roster.importButton')}
-          </SubmitButton>
+          <div className={inDialog ? 'flex justify-end' : undefined}>
+            <SubmitButton type="submit" disabled={pending || readOnly}>
+              {classroomDetail && readOnly ? <LockKeyhole aria-hidden="true" /> : null}
+              {pending ? t('teacher.working') : t('teacher.roster.importButton')}
+              {inDialog ? <CloudUpload aria-hidden="true" /> : null}
+            </SubmitButton>
+          </div>
         </form>
         {/* 常駐的 live region，內容出現時才會被朗讀 */}
         <div aria-live="polite">
@@ -194,6 +239,15 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported }: {
             </section>
           ) : null}
         </div>
+    </>
+  )
+  if (inDialog) return <div className="space-y-3">{body}</div>
+  return (
+    <Card>
+      <CardContent className="space-y-3">
+        <h2 className="text-lg font-medium">{t('teacher.roster.importHeading')}</h2>
+        <p className="text-muted-foreground text-sm">{t('teacher.roster.importHelp')}</p>
+        {body}
       </CardContent>
     </Card>
   )
@@ -463,11 +517,24 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
     return classroomDetail ? (
-      <VeduteButton asChild variant="link" className="max-w-full whitespace-normal px-0 text-left">
-        <Link to={to}><span className="min-w-0 wrap-anywhere">{label}</span></Link>
-      </VeduteButton>
+      // 點擊範圍 44 高，但用負邊距收回，姓名行的視覺高度和沒有連結的姓名一樣
+      <Link to={to} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+      </Link>
     ) : <Link to={to} className="underline-offset-4 hover:underline">{label}</Link>
   }
+
+  const [importing, setImporting] = useState(false)
+  const onImported = () => {
+    setActionError(undefined)
+    roster.reload()
+  }
+  // 封存的教室唯讀：不提供匯入
+  const importButton = classroomDetail && !classroom.is_archived ? (
+    <VeduteButton className="shrink-0" onClick={() => setImporting(true)}>
+      <Plus aria-hidden="true" />{t('teacher.roster.importAction')}
+    </VeduteButton>
+  ) : null
 
   const target = action?.email ?? ''
   const closeDialog = (o: boolean) => {
@@ -497,12 +564,15 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
         )
       ) : null}
       {students && total === 0 && !query ? (
-        <Empty>{t(classroom.is_archived ? 'teacher.roster.emptyArchived' : 'teacher.roster.empty')}</Empty>
+        <>
+          <Empty>{t(classroom.is_archived ? 'teacher.roster.emptyArchived' : 'teacher.roster.empty')}</Empty>
+          {importButton}
+        </>
       ) : null}
       {students && (total > 0 || query) ? (
         <div className="space-y-3">
           <form
-            className={classroomDetail ? 'flex flex-wrap items-end gap-2' : 'flex max-w-sm items-end gap-2'}
+            className={classroomDetail ? 'flex flex-col gap-2 sm:flex-row sm:items-center' : 'flex max-w-sm items-end gap-2'}
             role="search"
             onSubmit={(e) => {
               e.preventDefault()
@@ -511,20 +581,17 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
           >
             {classroomDetail ? (
               <>
-                <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-                  <Field {...searchField} label={(
-                    <span className="inline-flex items-center gap-2">
-                      <Search aria-hidden="true" className="size-4 shrink-0" />
-                      {t('teacher.roster.searchLabel')}
-                    </span>
-                  )} />
+                {/* Figma E03：搜尋列滿寬、說明寫在 placeholder，按 Enter 送出；標籤只給螢幕閱讀器 */}
+                <div className="relative w-full min-w-0 sm:flex-1">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-ink-soft" />
+                  <Field
+                    {...searchField}
+                    className="vedute-search"
+                    placeholder={t('teacher.roster.searchPlaceholder')}
+                    label={<span className="sr-only">{t('teacher.roster.searchLabel')}</span>}
+                  />
                 </div>
-                <VeduteButton type="submit" variant="quiet">{t('teacher.roster.searchButton')}</VeduteButton>
-                {classroom.is_archived ? null : (
-                  <VeduteButton asChild>
-                    <a href="#roster-import"><Plus aria-hidden="true" />{t('teacher.roster.importAction')}</a>
-                  </VeduteButton>
-                )}
+                {importButton}
               </>
             ) : (
               <>
@@ -536,7 +603,8 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
               </>
             )}
           </form>
-          <p className={classroomDetail ? 'type-note text-ink-soft' : 'text-sm font-medium'} aria-live="polite">
+          {/* 教室詳細頁：人數已在頁首，只有搜尋時才寫出結果數 */}
+          <p className={classroomDetail ? (query ? 'type-note text-ink-soft' : 'sr-only') : 'text-sm font-medium'} aria-live="polite">
             {t('teacher.roster.count', { count: total })}
           </p>
           {students.length === 0 ? (
@@ -550,7 +618,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
                     const initial = Array.from(s.display_name?.trim() ?? '')[0]
                     return (
                       <li key={s.id} className="flex min-w-0 items-start gap-2 py-3 pr-2 pl-4 md:items-center md:gap-4">
-                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
                           <span aria-hidden="true" className="type-note grid size-10 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper text-ink">
                             {initial ?? <UserRound className="size-4" />}
                           </span>
@@ -641,15 +709,19 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
         </div>
       ) : null}
 
-      <ImportPanel
-        classroomId={classroom.id}
-        classroomDetail={classroomDetail}
-        readOnly={classroom.is_archived}
-        onImported={() => {
-          setActionError(undefined)
-          roster.reload()
-        }}
-      />
+      {classroomDetail ? (
+        <Dialog open={importing} onOpenChange={setImporting}>
+          <DialogContent className="max-h-dvh overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
+              <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
+            </DialogHeader>
+            <ImportPanel classroomId={classroom.id} classroomDetail readOnly={classroom.is_archived} onImported={onImported} inDialog />
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <ImportPanel classroomId={classroom.id} classroomDetail={false} readOnly={classroom.is_archived} onImported={onImported} />
+      )}
 
       <ResetPasswordDialog target={toReset} onClose={() => setToReset(undefined)} />
 

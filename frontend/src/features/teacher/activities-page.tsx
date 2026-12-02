@@ -205,6 +205,9 @@ function ActivityForm({
   )
 }
 
+const ACTIVITY_VIEWS = ['all', 'published', 'draft', 'closed', 'archived'] as const
+type ActivityView = (typeof ACTIVITY_VIEWS)[number]
+
 function ActivityRow({
   activity,
   numeral,
@@ -263,13 +266,13 @@ function ActivityRow({
       tone={tone}
       stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
-        <Link to={href} className="inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
+        <Link to={href} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
           <span className="min-w-0 wrap-anywhere">{title}</span>
         </Link>
       ) : <span className="wrap-anywhere">{title}</span>}
       status={(
         <div className="flex flex-wrap gap-1">
-          <StatusChip tone={isArchived ? 'inactive' : STATUS_TONE[activity.status]}>{t(`teacher.activities.status.${activity.status}`)}</StatusChip>
+          <StatusChip tone={isArchived ? 'inactive' : STATUS_TONE[activity.status]}>{t(isOpen ? 'teacher.activities.status.open' : `teacher.activities.status.${activity.status}`)}</StatusChip>
           {activity.is_archived ? <StatusChip tone="inactive">{t('archiveView.archived')}</StatusChip> : null}
         </div>
       )}
@@ -351,7 +354,9 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     : writableRooms.some((r) => r.id === roomId)
       ? roomId
       : writableRooms[0]?.id
-  const [showArchived, setShowArchived] = useState(false)
+  // Figma E31：全部／進行中／草稿／已結束 四個頁籤（API 沒有狀態篩選，就地篩已載入的活動），已封存另取一份清單
+  const [view, setView] = useState<ActivityView>('all')
+  const showArchived = view === 'archived'
   const [deleting, setDeleting] = useState<Activity>()
   const [creating, setCreating] = useState(false)
   const [confirming, setConfirming] = useState<{ activity: Activity; kind: 'publish' | 'close' | 'reopen' | 'archive' }>()
@@ -359,6 +364,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   if (classroomId) listParams.set('classroom_id', classroomId)
   if (showArchived) listParams.set('archived', 'true')
   const list = usePagedFetch<Activity>(`/api/activities${listParams.size ? `?${listParams}` : ''}`)
+  const shown = view === 'all' || view === 'archived' ? list.items : list.items?.filter((a) => a.status === view)
   // /api/topics 列出全部題目；只提供啟用中的題目，與學生端目錄一致
   const available = useFetch<Topic[]>('/api/topics')
   const topics = useMemo(() => (available.data ?? []).filter((tp) => tp.is_active), [available.data])
@@ -464,16 +470,17 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   return (
     <div className="space-y-6">
       {/* DESIGN.md：狀態切換一律用頁籤（Nav/Tab Item，間距 28），桌機左側頁籤、右側建立活動 */}
-      <Tabs value={showArchived ? 'archived' : 'active'} onValueChange={(v) => setShowArchived(v === 'archived')} activationMode="manual" className="space-y-4">
+      <Tabs value={view} onValueChange={(v) => setView(v as ActivityView)} activationMode="manual" className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <TabsList aria-label={t('archiveView.label')}>
-            <TabsTrigger value="active">{t('archiveView.active')}</TabsTrigger>
-            <TabsTrigger value="archived">{t('archiveView.archived')}</TabsTrigger>
+          <TabsList aria-label={t('archiveView.label')} className="max-w-full overflow-x-auto">
+            {ACTIVITY_VIEWS.map((v) => (
+              <TabsTrigger key={v} value={v}>{t(v === 'archived' ? 'archiveView.archived' : `teacher.activities.filter.${v}`)}</TabsTrigger>
+            ))}
           </TabsList>
           <Button className="focus-visible:outline-solid" onClick={() => setCreating(true)}>{t('teacher.activities.new')}</Button>
         </div>
-        {(['active', 'archived'] as const).map((view) => (
-          <TabsContent key={view} value={view} className="space-y-3">
+        {ACTIVITY_VIEWS.map((v) => (
+          <TabsContent key={v} value={v} className="space-y-3">
             {list.loading && !list.items ? (
               <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
                 <DirectoryRowSkeleton />
@@ -481,14 +488,14 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
               </SkeletonRegion>
             ) : null}
             {list.error ? <ActivityError error={list.error} onRetry={list.reload} /> : null}
-            {list.items?.length === 0 ? (
+            {shown?.length === 0 ? (
               <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
-                {t(showArchived ? 'teacher.activities.emptyArchived' : 'teacher.activities.empty')}
+                {t(showArchived ? 'teacher.activities.emptyArchived' : list.items?.length ? 'teacher.activities.emptyFilter' : 'teacher.activities.empty')}
               </p>
             ) : null}
-            {list.items && list.items.length > 0 ? (
+            {shown && shown.length > 0 ? (
               <ul aria-label={t('teacher.activities.listHeading')} className="space-y-3">
-                {list.items.map((a, index) => (
+                {shown.map((a, index) => (
                   <li key={a.id}>
                     <ActivityRow
                       activity={a}
