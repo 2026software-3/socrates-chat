@@ -247,6 +247,7 @@ fn insert(state: &AppState, event: Event) {
         return;
     };
     let pool = state.pool.clone();
+    let trace_id = crate::telemetry::current_trace().map(|trace| trace.trace_id);
     tokio::spawn(crate::telemetry::inherit_trace(async move {
         let _permit = permit;
         let model = event
@@ -258,9 +259,9 @@ fn insert(state: &AppState, event: Event) {
         let write = sqlx::query(
             "INSERT INTO diagnostic_events
                 (request_id, kind, failure_class, function, route, status, error_code,
-                 user_id, classroom_id, duration_ms, retry_count, model)
+                 user_id, classroom_id, duration_ms, retry_count, model, trace_id)
              SELECT $1::uuid, $2::text, $3::text, $4::text, $5::text, $6::smallint, $7::text,
-                    $8::uuid, $9::uuid, $10::bigint, $11::integer, $12::text
+                    $8::uuid, $9::uuid, $10::bigint, $11::integer, $12::text, $14::text
              WHERE $13::bigint IS NULL OR (
                 SELECT count(*) FROM diagnostic_events
                 WHERE kind = $2 AND user_id IS NULL AND failure_class IS NOT NULL
@@ -279,6 +280,7 @@ fn insert(state: &AppState, event: Event) {
         .bind(event.ai.as_ref().map(|ai| ai.retries))
         .bind(model)
         .bind(anonymous_limit)
+        .bind(trace_id)
         .execute(&pool);
         match tokio::time::timeout(WRITE_TIMEOUT, write).await {
             Ok(Ok(_)) => {}
@@ -601,10 +603,33 @@ pub(crate) struct DiagnosticEvent {
     duration_ms: Option<i64>,
     retry_count: Option<i32>,
     model: Option<String>,
+    /// W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`
+    trace_id: Option<String>,
+}
+
+/// 查詢用的 trace ID：32 位小寫十六進位，且不能全為 0（與 `traceparent` 的規則一致）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String")]
+struct TraceIdFilter(String);
+
+impl TryFrom<String> for TraceIdFilter {
+    type Error = &'static str;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        let valid = raw.len() == 32
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && raw.bytes().any(|b| b != b'0');
+        valid.then_some(Self(raw)).ok_or("invalid trace_id")
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
 struct Filters {
+    // 沒指定時不寫進 fingerprint，升級前發出的分頁游標仍然有效。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trace_id: Option<TraceIdFilter>,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
     kind: Option<Kind>,
@@ -708,6 +733,7 @@ pub(crate) async fn status(
     params(("from" = Option<DateTime<Utc>>, Query), ("to" = Option<DateTime<Utc>>, Query),
         ("kind" = Option<Kind>, Query), ("failure_class" = Option<Failure>, Query),
         ("request_id" = Option<Uuid>, Query), ("user_id" = Option<Uuid>, Query), ("classroom_id" = Option<Uuid>, Query),
+        ("trace_id" = Option<String>, Query, description = "W3C trace ID：32 位小寫十六進位，不可全為 0"),
         ("limit" = Option<usize>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前一頁的 next_cursor")),
     responses((status = 200, body = Page<DiagnosticEvent>), (status = 400, body = ErrorBody),
@@ -767,7 +793,7 @@ async fn find(
 ) -> Result<Vec<DiagnosticEvent>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, occurred_at, request_id, kind, failure_class, function, route, status, error_code,
-                user_id, classroom_id, duration_ms, retry_count, model
+                user_id, classroom_id, duration_ms, retry_count, model, trace_id
          FROM diagnostic_events
          WHERE failure_class IS NOT NULL AND occurred_at >= now() - interval '720 hours' AND occurred_at <= now()
             AND ($1::timestamptz IS NULL OR occurred_at >= $1)
@@ -776,13 +802,16 @@ async fn find(
             AND ($5::uuid IS NULL OR request_id = $5) AND ($6::uuid IS NULL OR user_id = $6)
             AND ($7::uuid IS NULL OR classroom_id = $7)
             AND ($8::timestamptz IS NULL OR (occurred_at, id) < ($8, $9::bigint))
+            AND ($11::text IS NULL OR trace_id = $11)
          ORDER BY occurred_at DESC, id DESC LIMIT $10",
     )
     .bind(filters.from).bind(filters.to).bind(filters.kind.map(Kind::code))
     .bind(filters.failure_class.map(Failure::code)).bind(filters.request_id)
     .bind(filters.user_id).bind(filters.classroom_id)
     .bind(cursor.map(|cursor| cursor.time)).bind(cursor.map(|cursor| cursor.id))
-    .bind(limit).fetch_all(pool).await
+    .bind(limit)
+    .bind(filters.trace_id.as_ref().map(|id| id.0.as_str()))
+    .fetch_all(pool).await
 }
 
 fn invalid_filter() -> ApiError {

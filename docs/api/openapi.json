@@ -2529,6 +2529,15 @@
             }
           },
           {
+            "name": "trace_id",
+            "in": "query",
+            "description": "W3C trace ID：32 位小寫十六進位，不可全為 0",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "description": "1–200，預設 50",
@@ -16438,6 +16447,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`"
+          },
           "user_id": {
             "type": [
               "string",
@@ -17878,6 +17894,13 @@
                 "status": {
                   "type": "integer",
                   "format": "int32"
+                },
+                "trace_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`"
                 },
                 "user_id": {
                   "type": [
