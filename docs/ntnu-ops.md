@@ -316,7 +316,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 
 ### 內部端點只在 tailnet（`INTERNAL_LISTEN_ADDR`）
 
-`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 回 404，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
+`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 不再有這些路由，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
 
 | 環境 | 後端內部埠（容器內） | msi_cubi 對 tailnet 開的位址 | msi_cubi 自己的 cascade 回呼 |
 | --- | --- | --- | --- |
@@ -326,7 +326,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 - `INTERNAL_LISTEN_ADDR` 與 msi_cubi cascade 的 `CASCADE_LLM_BASE_URL` 寫在同一個疊加檔，一起改、一起部署；只改一邊，正式的語音會整個壞掉。
 - 內部埠不綁 `0.0.0.0`，宿舍網路與公網都連不到；tailnet 內仍要節點密鑰（Bearer）。
 - 改 cascade 的環境變數會讓自動部署直接重建 cascade（不像換映像會先等場次結束），核准這種部署前先確認沒有語音場次：`docker logs --since 10m socrates-ntnu-cascade-1`。
-- 確認：`curl -i https://se3socrateschat.ntnu.cc/internal/cascade/v1/models` 回 404；從 tailnet 內 `curl -i http://100.71.164.60:3001/internal/cascade/v1/models` 回 401（沒帶密鑰）；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。
+- 確認：公開網址 `curl -i https://se3socrateschat.ntnu.cc/internal/cascade/v1/models` 拿到前端頁面（200、`text/html`，SPA 的後備頁，不是 API），`curl -i -X POST https://se3socrateschat.ntnu.cc/internal/cascade/v1/chat/completions` 回 405；從 tailnet 內 `curl -i http://100.71.164.60:3001/internal/cascade/v1/models` 回 401（沒帶密鑰）；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。
 
 ### 遠端節點：同一台機器同時服務正式與 staging
 
@@ -338,6 +338,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 | `cascade-b` | 正式 | `http://100.71.164.60:3001/internal/cascade/v1` | `ws://<節點 tailnet IP>:8111/v1/realtime` |
 
 - 兩邊各自用管理 API 登錄節點，各拿一把密鑰。新增的節點一律是 `active`，所以新增後先 `PATCH` 成 `draining`，等節點的 cascade 用新密鑰起來、`/health` 正常後再改回 `active`，免得學生被分到還沒啟動的節點（雖然連不上時會自動改用下一個節點）。
+- 目前（2026-12-02）：筆電 `raynb`（`100.126.176.102`，RTX 4050）的 `cascade` 接 staging、`cascade-b` 接正式，兩邊的節點都叫 `raynb-rtx4050`；compose 與密鑰在筆電的 `~/socrates-node/`（不進版控），`cascade-b` 的埠只綁筆電的 tailnet 位址。
 - `max_sessions` 兩邊都設 1：後端不知道另一個環境的場次，同一台機器最多同時 2 場。
 - 節點的 realtime 埠沒有驗證，只能讓 msi_cubi 經 tailnet 連到；不要開到公網。
 
