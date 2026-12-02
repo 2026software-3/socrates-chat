@@ -523,7 +523,7 @@ impl AiActivity {
 }
 
 #[derive(Default, Clone, Copy, Deserialize, Serialize, ToSchema)]
-enum Period {
+pub(crate) enum Period {
     #[default]
     #[serde(rename = "24h")]
     Hours24,
@@ -534,7 +534,7 @@ enum Period {
 }
 
 impl Period {
-    fn hours(self) -> i32 {
+    pub(crate) fn hours(self) -> i32 {
         match self {
             Self::Hours24 => 24,
             Self::Days7 => 168,
@@ -830,7 +830,7 @@ fn diagnostics_unavailable() -> ApiError {
 }
 
 pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let (diagnostics, services, requests, spans) = tokio::join!(
+    let (diagnostics, services, requests, spans, fingerprints) = tokio::join!(
         sqlx::query(
             "DELETE FROM diagnostic_events WHERE occurred_at < now() - interval '720 hours'"
         )
@@ -842,11 +842,13 @@ pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
         sqlx::query("DELETE FROM request_stats_hourly WHERE hour < now() - interval '720 hours'")
             .execute(pool),
         crate::trace_spans::purge_expired(pool),
+        crate::error_fingerprints::purge_expired(pool),
     );
     Ok(diagnostics?.rows_affected()
         + services?.rows_affected()
         + requests?.rows_affected()
-        + spans?)
+        + spans?
+        + fingerprints?)
 }
 
 pub fn spawn_retention(pool: PgPool, last_success: std::sync::Arc<std::sync::atomic::AtomicI64>) {

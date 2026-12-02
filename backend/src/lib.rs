@@ -78,6 +78,7 @@ pub mod dashboard;
 pub mod demo;
 pub mod diagnostics;
 pub mod error;
+pub mod error_fingerprints;
 pub mod genai_provider;
 mod google_translation;
 pub mod identity;
@@ -254,6 +255,7 @@ impl AppState {
             self.metrics.clone(),
         );
         request_stats::spawn(self);
+        error_fingerprints::spawn(self);
     }
 
     pub async fn flush_request_stats(&self) {
@@ -886,6 +888,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(reply::routes())
         .merge(diagnostics::routes())
         .merge(trace_spans::routes())
+        .merge(error_fingerprints::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
         .merge(metrics::routes())
