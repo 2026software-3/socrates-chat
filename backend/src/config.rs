@@ -86,6 +86,8 @@ pub struct Config {
     /// Prometheus 指標端點（`GET /api/admin/metrics`）的選填 Bearer 密鑰（`METRICS_TOKEN`）；
     /// 未設定時只能以系統管理者 session 存取。
     pub metrics_token: Option<String>,
+    /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
+    pub trace_capture: crate::trace_spans::CaptureConfig,
 }
 
 #[derive(Debug)]
@@ -440,6 +442,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
+            trace_capture: crate::trace_spans::CaptureConfig::from_env()?,
             app_base_url,
         })
     }

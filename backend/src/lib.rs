@@ -115,6 +115,7 @@ pub mod teacher_keys;
 pub mod telemetry;
 pub mod topic_dimensions;
 pub mod topic_translations;
+pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
@@ -455,6 +456,7 @@ mod timeout_observability_tests {
             service_probe_interval: Duration::from_secs(30),
             database_max_connections: 1,
             metrics_token: None,
+            trace_capture: trace_spans::CaptureConfig::default(),
         };
         AppState::new(pool, config, Arc::new(DummyId), Arc::new(DummyAi))
     }
@@ -883,6 +885,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(chat::routes())
         .merge(reply::routes())
         .merge(diagnostics::routes())
+        .merge(trace_spans::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
         .merge(metrics::routes())
@@ -1089,15 +1092,20 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         state.metrics.clone(),
         in_flight,
     );
+    let spans = Arc::new(trace_spans::Collector::default());
+    let root_trace = trace.clone();
     let mut res = error::REQUEST_ID
         .scope(
             id,
             telemetry::scope_trace(
                 trace,
-                diagnostics::scope_request(
-                    request_uuid,
-                    &route,
-                    next.run(req).instrument(span.clone()),
+                trace_spans::scope(
+                    spans.clone(),
+                    diagnostics::scope_request(
+                        request_uuid,
+                        &route,
+                        next.run(req).instrument(span.clone()),
+                    ),
                 ),
             ),
         )
@@ -1113,6 +1121,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
     state.request_stats.record(status, duration_ms);
+    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()

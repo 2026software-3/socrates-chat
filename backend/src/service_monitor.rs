@@ -1249,6 +1249,7 @@ mod tests {
             service_probe_interval: Duration::from_secs(30),
             database_max_connections: 1,
             metrics_token: None,
+            trace_capture: crate::trace_spans::CaptureConfig::default(),
         };
         let state = AppState::new(closed_pool, config, Arc::new(DummyId), Arc::new(DummyAi));
 
