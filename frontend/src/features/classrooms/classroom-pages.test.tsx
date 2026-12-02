@@ -107,12 +107,10 @@ describe('classroom → activity → student navigation', () => {
     await userEvent.click(await screen.findByRole('link', { name: '2026 春季班' }))
     expect(await screen.findByRole('heading', { level: 1, name: '2026 春季班' })).toBeInTheDocument()
     expect(await screen.findByText('30')).toBeInTheDocument()
-    // 該教室的活動只查這間教室
     expect(seen.some((u) => u.pathname === '/api/activities' && u.searchParams.get('classroom_id') === ROOM_A)).toBe(true)
 
     await userEvent.click(await screen.findByRole('link', { name: '第一週討論' }))
     expect(await screen.findAllByTestId('claim-group')).toHaveLength(3)
-    // 論點分布與學生總結都只看這個活動
     await screen.findByText('王小明')
     const call = seen.find((u) => u.pathname === '/api/summaries')!
     expect(call.searchParams.get('activity')).toBe(ACT)
@@ -332,7 +330,6 @@ describe('activity claim distribution', () => {
         registered = true
         return HttpResponse.json({ job_id: 'j1', status: 'pending' }, { status: 202 })
       }),
-      // 登記之前沒有工作；登記之後的前兩次查詢是進行中，之後結束
       http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: !registered ? [] : polls++ < 2 ? [job('pending')] : [job('ready')] })),
     )
     renderAt(path)
@@ -342,7 +339,6 @@ describe('activity claim distribution', () => {
     expect(await screen.findByRole('button', { name: '分組中…' })).toBeDisabled()
     expect(await screen.findByRole('button', { name: /AI 工作中/ })).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('2 場的主張還沒有歸群。')).not.toBeInTheDocument(), { timeout: 8000 })
-    // 結束後全域指示消失（這個題目已全部歸群，所以重新分組按鈕也不再出現）
     await waitFor(() => expect(screen.queryByRole('button', { name: /AI 工作中/ })).toBeNull())
   }, 15_000)
 

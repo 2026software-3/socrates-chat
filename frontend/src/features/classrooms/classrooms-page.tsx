@@ -45,7 +45,6 @@ function ClassroomForm({
   pendingLabel: string
   onSubmit: (values: ClassroomValues) => Promise<void>
   onCancel?: () => void
-  /** 建立教室只需名稱（設計稿）；年度與說明可於編輯時補上。 */
   nameOnly?: boolean
   placeholder?: string
 }) {

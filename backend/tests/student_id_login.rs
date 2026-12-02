@@ -1,5 +1,3 @@
-//! S-08.2：學生以學號加密碼登入；帳號欄也接受電子郵件，限流以正規化後的登入帳號輸入為單位。
-
 mod common;
 use axum::{Router, body::Body, http::Response, http::StatusCode};
 use common::*;
@@ -20,7 +18,6 @@ async fn login(app: &Router, account: &str, pw: &str) -> Response<Body> {
     .await
 }
 
-/// 教師匯入一位沒有電子郵件的學生，回傳一次性的臨時密碼。
 async fn import_student(app: &Router, a: &Actors, line: &str) -> String {
     let res = send(
         app,
@@ -98,7 +95,6 @@ async fn email_still_works_in_the_account_field_and_under_the_old_field_name(poo
 async fn a_student_with_an_email_can_use_either_account(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // seed 的學生有學號 10000000A 與信箱 student@example.com
     let temp = reset(&app, &a.admin, "student@example.com").await;
     assert_eq!(
         login(&app, "10000000a", &temp).await.status(),
@@ -167,7 +163,6 @@ async fn lockout_counts_the_normalized_student_id_and_blocks_the_right_password(
     let a = seed_actors(&app).await;
     let temp = import_student(&app, &a, "王小明,11234567A").await;
     let other = import_student(&app, &a, "李小華,22345678B").await;
-    // 大小寫與空白不同的輸入算同一個登入帳號輸入
     for input in [
         "11234567A",
         "11234567a",
@@ -188,7 +183,6 @@ async fn lockout_counts_the_normalized_student_id_and_blocks_the_right_password(
         "too_many_attempts",
     )
     .await;
-    // 別人的學號不受影響
     assert_eq!(
         login(&app, "22345678B", &other).await.status(),
         StatusCode::OK

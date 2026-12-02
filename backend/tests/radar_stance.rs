@@ -1,4 +1,3 @@
-//! #635: synthetic discussions; legacy topics retain their original rules.
 mod common;
 
 use axum::http::StatusCode;
@@ -65,7 +64,6 @@ async fn new_rules_neither_force_closure_at_old_limit_nor_trust_unasked_dimensio
     let request = ai.requests.lock().unwrap()[0].clone();
     assert!(request.system.contains("d6"));
     assert!(!request.system.contains("第 15 回合"));
-    // 舊規則的收尾指令不附；維度規則每回合只附格式提醒（v4）
     let last = &request.messages.last().unwrap().content;
     assert!(last.starts_with("我認為如此，因為這是我的理由。"), "{last}");
     assert!(!last.contains("wrap_up"), "{last}");
@@ -363,7 +361,6 @@ async fn forward_migration_retains_existing_results_and_rule_versions(pool: PgPo
 
 const STUDENT_TEXT: &str = "我認為如此，因為這是我的理由。";
 
-/// 方案 1 的共用流程：設定收斂與覆蓋狀態、學生說一句，回傳（系統提示, 送給模型的最後一則訊息）。
 async fn last_message_sent(pool: &PgPool, converged: bool, covered: &[&str]) -> (String, String) {
     let wrap = r#"謝謝你的思考。<<<META>>>{"question_type":"wrap_up","advance":true,"reason":"r","answered_dimensions":[],"question_dimensions":[],"response_kind":"answered"}"#;
     let ai = FakeAi::with(vec![Reply(vec![wrap])]);
@@ -381,7 +378,6 @@ async fn last_message_sent(pool: &PgPool, converged: bool, covered: &[&str]) -> 
     .await
     .unwrap();
     say(&app, &actors, &conversation).await;
-    // 提醒只在請求裡：學生訊息的紀錄不變
     let saved: String = sqlx::query_scalar(
         "SELECT content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1",
     )
@@ -390,7 +386,6 @@ async fn last_message_sent(pool: &PgPool, converged: bool, covered: &[&str]) -> 
     .await
     .unwrap();
     assert_eq!(saved, STUDENT_TEXT);
-    // 第一個請求是對話回覆；收尾後的總結請求排在後面
     let requests = ai.requests.lock().unwrap().clone();
     let request = requests.first().expect("the reply request");
     let last = request.messages.last().unwrap();
@@ -407,7 +402,6 @@ async fn converged_but_uncovered_turn_reminds_the_model_which_dimensions_are_mis
         "{last}"
     );
     assert!(!last.contains("d2「"), "{last}");
-    // 提醒包在這次請求的隨機標籤裡，系統提示只信任同一個標籤
     let start = last.find("[system-note-").expect(&last);
     let tag = &last[start + 1..start + 1 + last[start + 1..].find(']').unwrap()];
     assert!(last.trim_end().ends_with(&format!("[/{tag}]")), "{last}");
@@ -427,7 +421,6 @@ async fn not_yet_converged_turn_gets_no_coverage_reminder(pool: PgPool) {
     assert_format_only(&system, &last);
 }
 
-/// 每回合都有格式提醒（包在這次請求的標籤裡），但沒有覆蓋提醒。
 fn assert_format_only(system: &str, last: &str) {
     assert!(!last.contains("不要收尾"), "{last}");
     assert!(last.contains("<<<META>>>"), "{last}");

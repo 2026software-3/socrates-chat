@@ -1,5 +1,3 @@
-//! 結構化 JSON 日誌的訂閱者設定；正式程序與日誌機敏資料測試共用，確保測試的是實際輸出的格式。
-
 use tracing_subscriber::{
     EnvFilter,
     fmt::{
@@ -10,7 +8,6 @@ use tracing_subscriber::{
 
 use crate::config::ConfigError;
 
-/// 輸出格式（`LOG_FORMAT`）：正式環境維持 `json`（S-09.3）；本機除錯可選 `compact` 或 `pretty`。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LogFormat {
     Json,
@@ -51,7 +48,6 @@ pub fn parse_span_events(raw: Option<&str>) -> Result<FmtSpan, ConfigError> {
     }
 }
 
-/// JSON 格式的 `fmt` 訂閱者；呼叫端再接上 filter／writer 並 `init()`。
 pub fn json_subscriber() -> SubscriberBuilder<JsonFields, Format<Json>> {
     #[cfg(test)]
     ensure_test_interest_subscriber();
@@ -105,8 +101,6 @@ fn ensure_test_interest_subscriber() {
     });
 }
 
-/// 依環境變數（`RUST_LOG`、`LOG_FORMAT`、`LOG_SPAN_EVENTS`）初始化全域日誌訂閱者。
-/// 不論選擇哪種格式，`genai` 目標一律由 `env_filter` 關閉（S-02.2）。
 pub fn init_from_env() -> Result<(), ConfigError> {
     let format = LogFormat::parse(std::env::var("LOG_FORMAT").ok().as_deref())?;
     let span_events = parse_span_events(std::env::var("LOG_SPAN_EVENTS").ok().as_deref())?;
@@ -130,9 +124,8 @@ pub fn init_from_env() -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// 安裝 panic hook：在程序或背景工作發生 panic 時寫出一筆結構化 `tracing::error!`。
-/// 只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**，避免意外把敏感字串寫入日誌（S-02.2）。
-/// 以 `Once` 保護，重複呼叫不會疊加多層 hook。
+/// 安裝 panic hook：只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**，
+/// 避免意外把敏感字串寫入日誌。重複呼叫不會疊加多層 hook。
 pub fn install_panic_hook() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
@@ -163,7 +156,7 @@ fn log_panic_info(info: &std::panic::PanicHookInfo<'_>) {
 /// 由 `RUST_LOG` 風格的設定建立 filter；沒有設定或格式錯誤時用 `info`。
 ///
 /// genai 在自己的錯誤路徑會把錯誤（可能帶請求內容與回應本文，也就是學生對話原文）寫進日誌，
-/// 所以不論設定怎麼寫，`genai` 開頭的目標一律關閉（S-02.2、F-40.2）。
+/// 所以不論設定怎麼寫，`genai` 開頭的目標一律關閉。
 pub fn env_filter(spec: Option<&str>) -> EnvFilter {
     let mut directives: Vec<&str> = spec
         .unwrap_or("info")
@@ -215,11 +208,8 @@ mod tests {
         }
     }
 
-    /// genai 在自己的錯誤路徑會 `tracing::error!("{err}")`，而那個錯誤可能帶請求內容與回應本文
-    /// （學生對話原文）。就算 `RUST_LOG` 明確要求 genai 的日誌，也不能輸出。
     #[test]
     fn genai_events_are_dropped_even_when_rust_log_asks_for_them() {
-        // （設定，app 事件是否應該出現）：只開 genai 的設定本來就不會有 app 事件
         for (spec, app_visible) in [
             (None, true),
             (Some("trace"), true),

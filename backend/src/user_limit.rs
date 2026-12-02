@@ -1,9 +1,3 @@
-//! 每人的滑動時間窗額度：教師「翻譯總結」的頻率限制，以及每位使用者的 AI 用量上限（`ai_usage`）共用。
-//!
-//! 每次按下都會呼叫一次 AI；沒有限制的話，重複點擊或腳本會讓 AI 費用無上限。
-//! 只計入真的呼叫 AI 且得到結果的請求（失敗的會退回額度）。
-//! 計數放在記憶體：重啟後歸零，多個實例各自計算（部署方式尚未決定，S-09），所以實際上限是每個實例各自的額度。
-
 use std::{
     collections::{HashMap, VecDeque},
     sync::Mutex,
@@ -14,14 +8,11 @@ use uuid::Uuid;
 
 use crate::mutex::lock;
 
-/// 每個教師在一個時間窗內最多可呼叫幾次 AI 翻譯。暫定值，待需求方確認。
+/// 每個教師在一個時間窗內最多可呼叫幾次 AI 翻譯。
 pub const TRANSLATION_MAX: usize = 30;
-/// 計算翻譯額度的時間窗。暫定值，待需求方確認。
 pub const TRANSLATION_WINDOW: Duration = Duration::from_secs(600);
-/// 記錄的使用者數超過這個數字時，順手清掉已經沒有有效記錄的人，避免記憶體無限成長。
 const SWEEP_ABOVE: usize = 1024;
 
-/// 某位使用者目前的用量。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub used: usize,
@@ -120,11 +111,9 @@ mod tests {
         assert!(limiter.try_acquire_at(user, t0));
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(1)));
         assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(2)));
-        // 兩次記錄都滑出時間窗（滿 60 秒就算過期）後，額度完全回復
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(61)));
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(62)));
         assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(63)));
-        // 只有最早那一次過期時，只回復一個額度
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(121)));
         assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(121)));
     }
@@ -141,7 +130,6 @@ mod tests {
         let s = limiter.snapshot_at(a, t0 + Duration::from_secs(30));
         assert_eq!((s.used, s.max), (2, 3));
         assert_eq!(s.resets_in, Some(Duration::from_secs(30)));
-        // 最早那筆過期後只剩一筆
         let s = limiter.snapshot_at(a, t0 + Duration::from_secs(70));
         assert_eq!(s.used, 1);
         assert_eq!(s.resets_in, Some(Duration::from_secs(10)));
@@ -158,7 +146,7 @@ mod tests {
         limiter.refund(a, now);
         assert!(limiter.try_acquire_at(a, now));
         assert!(!limiter.try_acquire_at(b, now), "b was not refunded");
-        limiter.refund(Uuid::new_v4(), now); // 沒有記錄的人：什麼都不發生
+        limiter.refund(Uuid::new_v4(), now);
     }
 
     #[test]
@@ -166,10 +154,8 @@ mod tests {
         let limiter = UserLimiter::new(2, Duration::from_secs(60));
         let user = Uuid::new_v4();
         let t0 = Instant::now();
-        // 請求 A 在 t0 取得額度，請求 B 在 t0+30 取得；A 還沒結束時 B 已經開始
         assert!(limiter.try_acquire_at(user, t0));
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(30)));
-        // A 失敗，退回的必須是 A 自己的額度；B 的額度仍要算到 t0+90 才過期
         limiter.refund(user, t0);
         assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(61)));
         assert!(

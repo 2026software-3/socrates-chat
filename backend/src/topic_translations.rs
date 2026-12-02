@@ -123,7 +123,6 @@ async fn complete_fields(
             }
         }
     }
-    // Leave time for the database write if every provider stalls.
     use futures_util::{StreamExt, stream};
     let mut pending = stream::iter(jobs).buffer_unordered(4);
     let deadline = tokio::time::Instant::now() + state.config.request_timeout.mul_f32(0.75);
@@ -140,7 +139,6 @@ async fn complete_fields(
     result
 }
 
-/// Languages without any value carry no information; keep them out of stored JSON.
 fn compact(mut translations: Translations) -> Translations {
     translations.retain(|_, values| !values.is_empty());
     translations
@@ -149,8 +147,6 @@ fn compact(mut translations: Translations) -> Translations {
 const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(600);
 const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
-/// Rows whose translation is still incomplete back off exponentially, so a provider outage
-/// does not trigger a full retry of every row on each pass.
 #[derive(Default)]
 pub struct TranslationRetries {
     rows: std::collections::HashMap<(String, uuid::Uuid), (u32, tokio::time::Instant)>,
@@ -177,7 +173,6 @@ impl TranslationRetries {
     }
 }
 
-// Background processing also covers topics and activities created before translations were stored.
 pub fn spawn_worker(state: &AppState) {
     let state = state.clone();
     tokio::spawn(async move {
@@ -205,7 +200,6 @@ pub async fn fill_missing_with(
     type Pending = (String, Uuid, String, Vec<String>, Json<Translations>);
     let mut after: Option<(String, Uuid)> = None;
     loop {
-        // Only select rows still missing a title or at least one nonblank content field.
         let rows: Vec<Pending> = sqlx::query_as(
             "WITH content AS (
                  SELECT 'topic' AS kind, id, title, guiding_questions AS items, translations FROM topics
@@ -266,7 +260,6 @@ pub async fn fill_missing_with(
             if translations == compact(old.0.clone()) || translations.is_empty() {
                 continue;
             }
-            // A newer edit or manual translation wins over this background result.
             let update = if kind == "topic" {
                 "UPDATE topics SET translations = $5 WHERE id = $1 AND title = $2 AND guiding_questions = $3 AND translations = $4"
             } else {

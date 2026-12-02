@@ -1,5 +1,3 @@
-//! 教師清單與教室的修課名單（F-01.2、F-25、F-28.2；規格見 S-01.3、S-01.4、S-14）。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -44,8 +42,6 @@ pub fn normalize_email(raw: &str) -> Option<String> {
         && !e.chars().any(char::is_whitespace);
     ok.then_some(e)
 }
-
-// ---- 教師（管理者操作）----
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct EmailBody {
@@ -100,7 +96,6 @@ pub(crate) async fn add_teacher(
         .bind(&email)
         .execute(&mut *tx)
         .await?;
-    // 重複新增沒有改變任何事，不重複記錄
     if r.rows_affected() > 0 {
         audit(&mut *tx, cu.user.id, "teacher_added", &email, None).await?;
     }
@@ -256,8 +251,6 @@ pub(crate) async fn add_admin(
     }))
 }
 
-// ---- 教室的修課名單（教室的建立者或管理者操作；他人的教室與不存在的教室一律 404）----
-
 /// 名單分頁；只給 OpenAPI 描述（泛型的 `Page<T>` 會把項目欄位展開，無法 `$ref`）。
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
@@ -316,7 +309,6 @@ pub struct ParsedStudentRoster {
     pub invalid: Vec<StudentImportError>,
 }
 
-/// 解析單行 CSV，支援引號內逗號與雙引號跳脫；不接受跨行欄位。
 fn csv_fields(line: &str) -> Option<Vec<String>> {
     let mut fields = Vec::new();
     let mut value = String::new();
@@ -423,7 +415,6 @@ pub(crate) struct Credential {
     temporary_password: String,
 }
 
-/// 信箱是否屬於教師或管理者（教師清單、`ADMIN_EMAILS` 或已是管理者的使用者）。
 pub(crate) async fn is_staff_email(
     state: &AppState,
     conn: &mut sqlx::PgConnection,
@@ -442,7 +433,6 @@ pub(crate) async fn is_staff_email(
     Ok(staff)
 }
 
-/// 匯入交易共用的 advisory lock 鍵。
 const IMPORT_LOCK_KEY: i64 = 393;
 
 #[utoipa::path(
@@ -470,7 +460,6 @@ pub(crate) async fn import_roster(
     // 封存檢查與寫入同一個交易：教室列的共享鎖持續到提交，封存不會插在中間
     crate::classrooms::ensure_writable(&mut *tx, classroom.id).await?;
     // 整批名單、帳號與稽核一起提交，避免失敗時遺失一次性的臨時密碼。
-    // 匯入只新增，不移除名單上原有的人
     // 匯入交易序列化，避免兩個教室同時替相同學號或信箱建立帳號。
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(IMPORT_LOCK_KEY)

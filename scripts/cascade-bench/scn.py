@@ -72,7 +72,6 @@ async def one_round(main_audio, main_speech_end_s, int_audio):
                 except TimeoutError:
                     raw = None
                 now = time.time()
-                # 結束條件：拿到要的數字就停，不等整段回覆講完
                 fa = times['first_audio'][0] if times['first_audio'] else None
                 if SCEN == 'turn' and fa: break
                 if SCEN == 'pause' and fa and now >= fa + 4.0: break

@@ -103,7 +103,6 @@ describe('server voice conversation', () => {
     })
     expect(await screen.findByText('甲')).toBeInTheDocument()
 
-    // 第二句辨識完成時 session 先打斷還開著的回覆（收尾），第二句馬上出現，回覆接在它下面
     act(() => {
       cb.onReplyEnd()
       cb.onTranscript('乙')
@@ -115,7 +114,6 @@ describe('server voice conversation', () => {
     const second = screen.getByText('乙')
     expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(second.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // 被打斷、沒有任何文字的那一輪不留空的 AI 泡泡
     expect(screen.getAllByText('蘇格拉底')).toHaveLength(aiBubbles + 1)
     act(() => cb.onReplyEnd())
   })
@@ -129,7 +127,6 @@ describe('server voice conversation', () => {
     })
     expect(await screen.findByText('回合：2')).toBeInTheDocument()
 
-    // 甲的回覆一個字都還沒有就被乙打斷：後端把乙存成獨立訊息但不加回合
     act(() => {
       cb.onReplyEnd()
       cb.onTranscript('乙')
@@ -148,7 +145,6 @@ describe('server voice conversation', () => {
       cb.onPhase('listening')
       cb.onTranscript('甲')
     })
-    // 甲的回覆已有文字，但學生還沒聽到就被乙打斷：畫面無從得知，後端不為乙加回合
     act(() => cb.onReplyDelta('回'))
     act(() => {
       cb.onReplyEnd()

@@ -43,7 +43,6 @@ const loginEvent: DiagnosticEvent = {
   model: null,
 }
 
-/** 記錄每次診斷請求的查詢字串；`respond` 決定回應。 */
 function mockDiagnostics(respond: (params: URLSearchParams) => Response = () => pageOf([aiEvent, loginEvent])) {
   const queries: URLSearchParams[] = []
   server.use(

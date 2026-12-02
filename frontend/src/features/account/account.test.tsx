@@ -45,7 +45,6 @@ async function openDialog() {
 
 const settingsCard = () => screen.getByRole('form', { name: '個人設定' })
 
-/** `/api/me` 的 GET 與 PATCH 共用一份可變的使用者，模擬後端保存名稱。 */
 function mockProfileApi(roles: Partial<Roles>, initial: string | null) {
   let name = initial
   const patches: unknown[] = []

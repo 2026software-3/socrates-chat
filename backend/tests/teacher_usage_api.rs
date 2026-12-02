@@ -1,4 +1,3 @@
-//! F-40.8-BE (#603): 教師查看自己 key 與教室的 AI 用量；所有資料皆為合成。
 mod common;
 
 use std::sync::Arc;
@@ -134,7 +133,6 @@ async fn key_usage_is_broken_down_by_provider_and_model_with_unreported_flag(poo
             {"provider":"openai","model":"m2","requests":1,"input_tokens":1,"output_tokens":2,"unreported_requests":0},
         ])
     );
-    // 沒有金額欄位
     assert!(!v.to_string().contains("cost"));
 }
 
@@ -201,7 +199,6 @@ async fn ranges_filter_and_default_and_invalid_values_are_handled(pool: PgPool) 
     assert_eq!(total("7d").await, 11);
     assert_eq!(total("30d").await, 111);
     assert_eq!(total("all").await, 1111);
-    // 沒帶 range：預設最近 7 天
     let (_, v) = call(
         &w.app,
         "GET",
@@ -236,7 +233,6 @@ async fn deleting_a_key_removes_its_usage_and_replacing_keeps_it(pool: PgPool) {
         .await
         .unwrap();
     let class_path = format!("/api/classrooms/{}/ai-usage?range=all", w.classroom);
-    // 更換 key：用量延續
     let (s, _) = call(
         &w.app,
         "PUT",
@@ -257,7 +253,6 @@ async fn deleting_a_key_removes_its_usage_and_replacing_keeps_it(pool: PgPool) {
     assert_eq!(v["totals"]["requests"], 1);
     let (_, v) = call(&w.app, "GET", &class_path, Some(&w.a.teacher), None).await;
     assert_eq!(v["totals"]["requests"], 2);
-    // 刪除 key：該 key 用量消失，教室總計扣除
     let (s, _) = call(
         &w.app,
         "DELETE",
@@ -329,11 +324,9 @@ async fn authorization_matrix(pool: PgPool) {
             let (s, _) = call(&w.app, "GET", p, Some(cookie), None).await;
             assert_eq!(s, StatusCode::FORBIDDEN, "{p}");
         }
-        // 其他教師：與不存在相同的 404
         let (s, e) = call(&w.app, "GET", p, Some(&t2), None).await;
         assert_eq!((s, code(&e)), (StatusCode::NOT_FOUND, "not_found"), "{p}");
     }
-    // 管理者可以查任何教室的用量（含各 key 加總），不存在的教室仍是 404
     let (s, v) = call(
         &w.app,
         "GET",
@@ -353,7 +346,6 @@ async fn authorization_matrix(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-    // 不存在或格式不正確的 id
     for p in [
         "/api/teacher/keys/00000000-0000-0000-0000-000000000000/usage",
         "/api/teacher/keys/not-a-uuid/usage",

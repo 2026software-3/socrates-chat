@@ -100,7 +100,6 @@ describe('student available page', () => {
 
   it('orders classroom groups by name, not by the newest activity', async () => {
     mockAvailable({
-      // 後端依建立時間新到舊：B 班的活動最新，但分組仍依教室名稱排序
       activities: [
         makeActivity([progress('B')], { id: 'act-2', title: 'Activity Two', classroom_id: 'room-b', classroom_name: '合成 B 班' }),
         makeActivity([progress('A')]),

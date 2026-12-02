@@ -1,5 +1,3 @@
-//! PostgreSQL-backed administration diagnostics (F-33.1 / S-09.3).
-
 use std::{
     future::Future,
     sync::{
@@ -30,8 +28,6 @@ use crate::{
     pagination::{self, Page, Pagination},
 };
 
-/// 診斷寫入在背景進行，請求不等待。同時進行的寫入有上限，資料庫吃緊時直接丟棄新事件，
-/// 避免背景工作無限堆積。
 const MAX_PENDING_WRITES: usize = 64;
 /// 沒有對應帳號的失敗事件任何人都能大量觸發，獨立計算名額：灌爆它們不能擠掉其他事件
 /// （已知帳號的登入失敗、帳號鎖定、AI 呼叫）的寫入。
@@ -43,7 +39,7 @@ const ANONYMOUS_EVENTS_PER_HOUR: i64 = 100;
 static PENDING_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_WRITES);
 static PENDING_ANONYMOUS_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_ANONYMOUS_WRITES);
 
-/// 等待進行中的診斷寫入全部結束（測試與需要讀回剛寫入事件的情境使用）。
+/// 等待進行中的診斷寫入全部結束。
 pub async fn flush() {
     let _ = PENDING_WRITES.acquire_many(MAX_PENDING_WRITES as u32).await;
     let _ = PENDING_ANONYMOUS_WRITES
@@ -184,8 +180,6 @@ struct AiDetails {
     model: Option<String>,
 }
 
-/// 供應商呼叫的嘗試次數與實際使用的模型。成功的串流回傳值不帶這些資訊，
-/// 由供應商寫進目前呼叫的追蹤，呼叫端在結束後讀取。
 #[derive(Default)]
 pub(crate) struct AiTrace {
     attempts: AtomicI32,
@@ -213,7 +207,6 @@ pub(crate) fn current_trace() -> Option<Arc<AiTrace>> {
     TRACE.try_with(Arc::clone).ok()
 }
 
-/// 執行 `future`，並回傳期間供應商回報的嘗試次數與模型。
 pub(crate) async fn traced<F: Future>(future: F) -> (F::Output, AiSnapshot) {
     let trace = Arc::new(AiTrace::default());
     let output = TRACE.scope(trace.clone(), future).await;
@@ -234,7 +227,6 @@ fn safe_model(model: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
 }
 
-/// 在背景寫入事件；請求不等待，也不受寫入結果影響。
 fn insert(state: &AppState, event: Event) {
     let context = CONTEXT
         .try_with(Clone::clone)
@@ -339,7 +331,6 @@ pub(crate) fn login_failure(
     );
 }
 
-/// 帳號層級的鎖定：只在剛達到鎖定門檻的那一次記錄。
 pub(crate) fn account_lock(
     state: &AppState,
     user: Option<Uuid>,
@@ -364,7 +355,6 @@ pub(crate) fn account_lock(
     );
 }
 
-/// 外部書目查詢失敗（Google Books／Open Library）：記錄失敗分類與請求 ID，不含金鑰與查詢內容。
 pub(crate) fn book_source_failure(
     state: &AppState,
     function: &'static str,
@@ -421,7 +411,6 @@ impl AiActivity {
         self
     }
 
-    /// 還沒呼叫供應商就失敗（例如教室的 AI 路由不可用）：記一筆沒有耗時與模型的失敗。
     pub(crate) fn record_unreached(self, state: &AppState, error: &crate::ai::AiError) {
         self.record(
             state,
@@ -433,7 +422,6 @@ impl AiActivity {
         );
     }
 
-    /// 執行一次 AI 嘗試並記錄結果。`retry` 是這次之前已重試的次數。
     pub(crate) async fn run<T>(
         self,
         state: &AppState,
@@ -460,7 +448,6 @@ impl AiActivity {
         trace: &AiSnapshot,
     ) {
         let elapsed = started.elapsed();
-        // 失敗帶有自己的嘗試次數與模型；成功時取供應商回報的追蹤，沒有就用呼叫端給的模型
         let attempts = error
             .map(|error| error.provider_attempts)
             .filter(|attempts| *attempts > 0)
@@ -511,7 +498,6 @@ impl AiActivity {
                 } else {
                     self.success_status
                 },
-                // 教室 AI 不可用時學生拿到的是 classroom_ai_unavailable，診斷也記同一個代碼
                 error_code: error.map(|error| match error.class {
                     Failure::ClassroomUnavailable => Failure::ClassroomUnavailable.code(),
                     _ => self.failure_code,

@@ -1,6 +1,3 @@
-//! S-20：背景 AI 工作（`ai_jobs`）。以教師重新分組為例：回 202、背景完成、可查詢、不重複、失敗退回額度、
-//! 授權與中斷恢復。全部使用合成資料與假 AI。
-
 mod common;
 
 use std::sync::Arc;
@@ -21,7 +18,6 @@ struct Scene {
     topic: String,
 }
 
-/// 一個活動、一場已結束且有主張的對話；AI 腳本只給重新分組用。
 async fn scene(pool: &PgPool, ai: Arc<FakeAi>) -> Scene {
     let app = test_app_with_ai(pool.clone(), ai);
     let a = seed_actors(&app).await;
@@ -69,6 +65,13 @@ async fn used(app: &Router, cookie: &str) -> i64 {
 }
 
 #[sqlx::test]
+#[should_panic(expected = "輪詢背景工作")]
+async fn waiting_for_a_job_fails_loudly_when_the_poll_itself_errors(pool: PgPool) {
+    let s = scene(&pool, FakeAi::with(vec![])).await;
+    wait_for_job(&s.app, &s.a.teacher, &Uuid::new_v4().to_string()).await;
+}
+
+#[sqlx::test]
 async fn regroup_returns_202_and_finishes_in_the_background(pool: PgPool) {
     let s = scene(&pool, FakeAi::with(vec![Reply(vec![GROUPS])])).await;
     let (status, body) = regroup(&s, Some(&s.a.teacher)).await;
@@ -88,7 +91,6 @@ async fn regroup_returns_202_and_finishes_in_the_background(pool: PgPool) {
     assert!(done["finished_at"].is_string());
     let d = json_body(send(&s.app, get("/api/dashboard/class", Some(&s.a.teacher))).await).await;
     assert_eq!(d["activities"][0]["topics"][0]["claims"][0]["name"], "新群");
-    // 成功的呼叫計入額度
     assert_eq!(used(&s.app, &s.a.teacher).await, 1);
 }
 
@@ -176,7 +178,6 @@ async fn the_active_list_includes_the_running_job_with_ids_only(pool: PgPool) {
     assert_eq!(jobs[0]["kind"], "regroup");
     assert_eq!(jobs[0]["status"], "pending");
     assert_eq!(jobs[0]["scope"]["activity_id"], s.activity);
-    // 別人看不到
     let res = send(&s.app, get("/api/ai-jobs/active", Some(&s.a.student))).await;
     let theirs = json_body(res).await;
     assert!(

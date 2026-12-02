@@ -16,7 +16,6 @@ const existing: Classroom = {
   updated_at: '2026-10-01T00:00:00Z',
   ai_model_missing: false,
 }
-// 新增與更新教室的回應（ClassroomDetail）多帶人數統計
 const counts = { student_count: 0, joined_count: 0, never_logged_in_count: 0 }
 
 function renderTeacher() {
@@ -173,7 +172,6 @@ it('archives a classroom, moves it to the archived view and restores it', async 
   const confirm = await screen.findByRole('alertdialog')
   expect(confirm).toHaveTextContent(`確定要封存「${existing.name}」嗎？`)
   await userEvent.click(within(confirm).getByRole('button', { name: '封存' }))
-  // 封存後從預設清單隱藏，改在「已封存」檢視
   await waitFor(() => expect(screen.queryByText(existing.name)).not.toBeInTheDocument())
   await userEvent.click(screen.getByRole('button', { name: '已封存' }))
   expect(await screen.findByText('已封存（唯讀）')).toBeInTheDocument()

@@ -1,4 +1,3 @@
-//! F-14.3 database behavior: synthetic books, independent per-topic lists and cascades.
 use sqlx::PgPool;
 
 #[sqlx::test]

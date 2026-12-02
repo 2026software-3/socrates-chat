@@ -8,7 +8,7 @@
 | --- | --- |
 | Workflow | `.github/workflows/staging-sync.yml`（放在 main，因為排程只跑預設分支） |
 | 腳本 | `.github/scripts/staging-sync.sh`，測試 `.github/scripts/staging-sync.test.sh`（CI 的 `scripts` job 會跑） |
-| 排程 | 每晚 02:00（Asia/Taipei），也可手動 `gh workflow run staging-sync.yml -f dry_run=false` |
+| 排程 | 每晚 01:23（Asia/Taipei，UTC `23 17 * * *`），也可手動 `gh workflow run staging-sync.yml -f dry_run=false`。刻意不設整點：GitHub 整點高負載時會延後甚至丟棄排程；這個 repo 的排程本來就常晚數小時，所以隔天早上看不到同步 PR 時，先查 `gh run list --workflow staging-sync.yml` 有沒有 `schedule` 紀錄，沒有就手動補跑 |
 | 同步分支 | `auto/main-into-staging`，每次從 staging 現況重建（機器人專用，用 `--force-with-lease` 更新；內容沒變就不重推） |
 | PR | 從 `auto/main-into-staging` 到 `deploy/msi-cubi-staging`，標題 `chore(merge): 合併 origin/main（到 #N）到 deploy/msi-cubi-staging`，內文列出帶進來的提交與 migration |
 

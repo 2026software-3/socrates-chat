@@ -1,6 +1,5 @@
 name: Approval
 
-# PRs need an approval from a maintainer, or from a member of the org team that matches one of the PR's labels.
 # CODEOWNERS cannot express label-based owners, so this check is a required status check in the "Protect main" ruleset.
 on:
   pull_request:
@@ -24,7 +23,6 @@ jobs:
           ORG: ${{ github.repository_owner }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          # Keep in sync with .github/CODEOWNERS and CONTRIBUTING.md.
           MAINTAINERS: Ray05202006 whyhugo freEZeT29276632
         run: |
           set -euo pipefail

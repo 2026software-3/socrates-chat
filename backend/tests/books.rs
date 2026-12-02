@@ -1,4 +1,3 @@
-//! F-14.3 書庫 HTTP 契約與授權；全部使用合成資料。
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -287,7 +286,6 @@ async fn activity_books_copy_defaults_and_remain_independent_with_authorization(
     let original =
         json_body(send(&app, json_req("GET", &topic_path, Some(&a.teacher), None)).await).await;
     assert_eq!(original[0]["id"], one["work_id"]);
-    // Editing the same topic_ids must not reset customized activity books.
     assert_eq!(
         send(
             &app,

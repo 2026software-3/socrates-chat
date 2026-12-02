@@ -1,5 +1,3 @@
-//! 後台首頁的服務健康度（F-39.2 / S-09.3）：`GET /api/admin/health`。
-
 use std::{sync::atomic::Ordering, time::Instant};
 
 use axum::{
@@ -182,7 +180,6 @@ async fn health(
         0 => None,
         seconds => DateTime::from_timestamp(seconds, 0),
     };
-    // 剛啟動還沒跑過清理時，以程序啟動時間起算
     let cleanup_stale = now - last_cleanup.unwrap_or(started_at) > CLEANUP_STALE_AFTER;
 
     let status = overall(&Inputs {

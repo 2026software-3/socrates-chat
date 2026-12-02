@@ -1,4 +1,3 @@
-//! Historical conversation rewards seed achievement completion events and unlocks.
 use sqlx::PgPool;
 use uuid::Uuid;
 

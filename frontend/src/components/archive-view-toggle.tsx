@@ -1,7 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { useT } from '@/i18n'
 
-/** 清單的「使用中／已封存」檢視切換。 */
 export function ArchiveViewToggle({ archived, onChange }: { archived: boolean; onChange: (archived: boolean) => void }) {
   const t = useT()
   return (

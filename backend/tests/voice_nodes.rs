@@ -1,6 +1,3 @@
-//! S-19 語音節點登錄：選節點、健康探測、連線重試、管理 API、節點密鑰與內部端點隔離。
-//! 全部使用合成資料與假 AI，不連真的 cascade。
-
 mod common;
 
 use std::{
@@ -72,18 +69,14 @@ fn db(name: &str, max: Option<usize>) -> Node {
     node(name, NodeId::Db(Uuid::new_v4()), max)
 }
 
-// ---------- 選節點 ----------
-
 #[test]
 fn the_least_loaded_node_wins_and_ties_go_to_env_then_name() {
     let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
     let nodes = vec![db("b", None), db("a", None), node("env", NodeId::Env, None)];
-    // 全部 0 場：環境節點優先
     let first = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
         .unwrap();
     assert_eq!(first.node(), NodeId::Env);
-    // env 有 1 場：其餘 0 場的依名稱，a 先
     let second = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
         .unwrap();
@@ -92,7 +85,6 @@ fn the_least_loaded_node_wins_and_ties_go_to_env_then_name() {
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
         .unwrap();
     assert_eq!(third.node(), nodes[0].id);
-    // 三個都 1 場，又回到環境節點
     let fourth = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
         .unwrap();
@@ -194,7 +186,6 @@ fn rebinding_moves_the_count_and_failing_to_rebind_leaks_nothing() {
     assert_eq!(sessions.node_of(session.token()), Some(b.id));
     assert_eq!(sessions.counts().get(&a.id), None);
     assert_eq!(sessions.counts()[&b.id], 1);
-    // 沒有候選：維持原綁定，釋放時才扣回
     assert!(!sessions.rebind(&mut session, &[]));
     assert_eq!(session.node(), b.id);
     drop(session);
@@ -214,8 +205,6 @@ fn the_health_url_is_derived_from_the_realtime_url() {
     );
     assert_eq!(url("http://node.example/v1/realtime"), None);
 }
-
-// ---------- 管理 API ----------
 
 async fn add_node(r: &Rig, admin: &str, name: &str, url: &str, max: i64) -> Value {
     let res = send(
@@ -284,7 +273,6 @@ async fn the_token_appears_once_and_never_again(pool: PgPool) {
     assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
     let id = created["node"]["id"].as_str().unwrap();
 
-    // 資料庫只存雜湊
     let stored: Vec<u8> =
         sqlx::query_scalar("SELECT token_hash FROM voice_nodes WHERE id = $1::uuid")
             .bind(id)
@@ -370,7 +358,6 @@ async fn node_urls_must_point_at_internal_hosts(pool: PgPool) {
         )
         .await;
     }
-    // 更新網址走同一道檢查
     let added = add_node(&r, &a.admin, "patched", "ws://10.0.0.5/v1/realtime", 1).await;
     let id = added["node"]["id"].as_str().unwrap();
     let res = send(
@@ -488,7 +475,6 @@ async fn every_node_change_is_audited_without_url_or_token(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // audit_logs 的 id 不是遞增序，只比對有哪些動作
     let mut actions: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
     actions.sort_unstable();
     assert_eq!(
@@ -507,8 +493,6 @@ async fn every_node_change_is_audited_without_url_or_token(pool: PgPool) {
         assert!(!target.contains(rotated["token"].as_str().unwrap()));
     }
 }
-
-// ---------- 候選節點與環境節點 ----------
 
 #[sqlx::test]
 async fn only_the_env_vars_behave_as_before(pool: PgPool) {
@@ -586,7 +570,6 @@ async fn draining_disabled_and_unhealthy_nodes_take_no_new_sessions(pool: PgPool
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name, "d");
 
-    // 全不可用：沒有候選，voice_realtime 為假
     assert_eq!(
         patch(&r, &a.admin, &ids[3], json!({"status": "draining"})).await,
         StatusCode::OK
@@ -636,9 +619,6 @@ async fn voice_realtime_ignores_whether_the_node_is_full(pool: PgPool) {
     assert_eq!(detail["voice_realtime"], true);
 }
 
-// ---------- 健康探測 ----------
-
-/// 假的健康端點：依 `status` 回應；`None` 表示收下連線卻不回應。
 async fn health_server(status: Arc<Mutex<Option<u16>>>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -712,13 +692,10 @@ async fn a_health_probe_that_hangs_counts_as_a_failure(pool: PgPool) {
     // flaky-ok: 探測逾時是 3 秒、假節點卡 30 秒；上限 10 秒只擋「沒有逾時」，餘裕 7 秒
     let took = started.elapsed();
     assert!(took < Duration::from_secs(10), "{took:?}");
-    // 一次逾時只算一次失敗
     assert!(r.state.voice_nodes.is_healthy(id));
     r.state.voice_nodes.mark_unhealthy(id);
     assert!(!r.state.voice_nodes.is_healthy(id));
 }
-
-// ---------- 內部端點：節點密鑰 ----------
 
 fn internal(path: &str, token: Option<&str>, body: Option<Value>) -> Request<Body> {
     let mut b = Request::builder()
@@ -764,11 +741,9 @@ async fn a_node_token_works_until_it_is_rotated_disabled_or_deleted(pool: PgPool
     );
     assert_eq!(status(ENV_SECRET.into()).await, StatusCode::OK);
 
-    // draining：密鑰仍有效
     patch(&r, &a.admin, &id, json!({"status": "draining"})).await;
     assert_eq!(status(token.clone()).await, StatusCode::OK);
 
-    // 輪換：舊的立刻失效，新的可用，不等快取
     let rotated = json_body(
         send(
             &r.app,
@@ -786,13 +761,11 @@ async fn a_node_token_works_until_it_is_rotated_disabled_or_deleted(pool: PgPool
     assert_eq!(status(token).await, StatusCode::UNAUTHORIZED);
     assert_eq!(status(fresh.clone()).await, StatusCode::OK);
 
-    // disabled：立刻失效；改回 active 即恢復
     patch(&r, &a.admin, &id, json!({"status": "disabled"})).await;
     assert_eq!(status(fresh.clone()).await, StatusCode::UNAUTHORIZED);
     patch(&r, &a.admin, &id, json!({"status": "active"})).await;
     assert_eq!(status(fresh.clone()).await, StatusCode::OK);
 
-    // 刪除
     send(
         &r.app,
         json_req("DELETE", &format!("{NODES}/{id}"), Some(&a.admin), None),
@@ -850,16 +823,13 @@ async fn the_internal_port_can_be_split_from_the_public_one(pool: PgPool) {
         ..env_config()
     };
     let r = rig(pool, config, vec![]);
-    // 公開 router 沒有內部端點
     let public = send(&r.app, internal(MODELS, Some(ENV_SECRET), None)).await;
     assert_eq!(public.status(), StatusCode::NOT_FOUND);
-    // 獨立的 router 有
     let private = internal_app(r.state.clone());
     let ok = send(&private, internal(MODELS, Some(ENV_SECRET), None)).await;
     assert_eq!(ok.status(), StatusCode::OK);
     let denied = send(&private, internal(MODELS, Some("wrong"), None)).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-    // 獨立的 router 不提供公開 API
     let api = send(&private, get("/api/openapi.json", None)).await;
     assert_eq!(api.status(), StatusCode::NOT_FOUND);
 }
@@ -871,9 +841,6 @@ async fn without_the_split_the_internal_routes_stay_on_the_public_router(pool: P
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-// ---------- 連線：重試、逾時、撤銷 ----------
-
-/// 假的 cascade：記下收到的文字訊息。
 async fn fake_cascade() -> (String, Arc<Mutex<Vec<String>>>) {
     let received = Arc::new(Mutex::new(Vec::<String>::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -897,7 +864,6 @@ async fn fake_cascade() -> (String, Arc<Mutex<Vec<String>>>) {
     (format!("ws://{addr}/v1/realtime"), received)
 }
 
-/// 收下 TCP 連線卻不做 WebSocket 握手：連線嘗試只會等到逾時。
 async fn silent_node() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -910,7 +876,6 @@ async fn silent_node() -> String {
     format!("ws://{addr}/v1/realtime")
 }
 
-/// 一個關閉的埠：連線立刻被拒絕。
 async fn dead_node() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -966,7 +931,6 @@ impl Live {
     }
 }
 
-/// 等條件成立，最多 `secs` 秒。
 async fn eventually(secs: u64, mut ok: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
@@ -1031,7 +995,6 @@ async fn unreachable_nodes_fail_within_the_browsers_ten_second_window(pool: PgPo
     let started = Instant::now();
     let mut client = l.connect().await;
     assert!(closed(&mut client, 9).await);
-    // 兩次各 3 秒，預期約 6 秒；上限是規格的「瀏覽器 10 秒視窗」，不能再放寬
     // flaky-ok: 規格要求總時間小於 10 秒，這個上限本身就是被測的行為；下限不受負載影響
     let took = started.elapsed();
     assert!(took >= Duration::from_secs(5), "{took:?}");
@@ -1097,10 +1060,6 @@ async fn deleting_a_node_ends_its_running_sessions(pool: PgPool) {
     assert!(closed(&mut client, 4).await);
 }
 
-// ---------- 後台「服務」頁 ----------
-
-/// 部署預設的 MONITORED_SERVICES 已有一項 `cascade` 檢查 cascade 的 /health；
-/// 環境節點探測同一個網址，服務頁不該列兩次。
 #[sqlx::test]
 async fn a_monitored_service_probing_the_same_url_as_a_voice_node_is_listed_once(pool: PgPool) {
     let mut config = env_config();
@@ -1167,7 +1126,6 @@ async fn the_services_page_lists_every_node_with_health_and_sessions(pool: PgPoo
     assert_eq!(ok["node_status"], "draining");
     assert_eq!(ok["max_sessions"], 2);
     assert_eq!(down["healthy"], false);
-    // 與周邊服務同樣的監控欄位
     for node in nodes {
         for field in [
             "impact",
@@ -1226,7 +1184,6 @@ async fn check_now_probes_a_voice_node_and_records_its_status(pool: PgPool) {
     assert_eq!(node["recent_events"][0]["status"], "healthy");
     assert_eq!(node["availability"], 1.0);
 
-    // 節點刪除後，監控項目跟著消失
     let id = node["name"]
         .as_str()
         .unwrap()

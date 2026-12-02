@@ -1,4 +1,3 @@
-//! F-19.4：角色部件扣點與管理者定價。正式商品與素材待 S-07.1 決定。
 use axum::{
     Json, Router,
     extract::{Path, State},

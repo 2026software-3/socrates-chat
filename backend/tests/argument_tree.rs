@@ -1,4 +1,3 @@
-// On-demand saved argument trees: synthetic data, no real model calls.
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -188,7 +187,6 @@ async fn malformed_model_output_is_not_saved_and_failure_can_be_retried(pool: Pg
     assert_eq!(usage["used"], 1);
 }
 
-// Hold the failure UPDATE at a database gate so refund ordering is deterministic.
 #[sqlx::test]
 async fn failed_generation_refunds_before_publishing_failure(pool: PgPool) {
     let ai = FakeAi::with(vec![Reply(vec![r#"{"private":"invalid tree"}"#])]);
@@ -301,7 +299,6 @@ async fn stale_generation_can_be_retried_and_deleting_conversation_cascades(pool
     assert_eq!(count, 0);
 }
 
-/// 產生一次摘要論證樹並等它結束；回傳（對話 ID、讀回的結果、診斷事件）。
 async fn generate_with(
     pool: &PgPool,
     ai: Arc<FakeAi>,
@@ -384,7 +381,6 @@ async fn output_that_fails_validation_records_a_validation_event_with_the_model(
         rows[0].2.as_deref(),
         Some("argument_tree_validation_failed")
     );
-    // 失敗事件仍記得是哪個模型產生了無法使用的輸出
     assert_eq!(rows[0].5.as_deref(), Some("test-model"));
     assert!(!format!("{rows:?}").contains("never expose"));
 }
@@ -400,8 +396,6 @@ async fn a_successful_generation_records_a_success_event(pool: PgPool) {
     assert_eq!(rows[0].5.as_deref(), Some("test-model"));
 }
 
-/// 一次 high 推理的呼叫可超過一般 AI 逾時（正式環境曾在 120 秒被截斷），
-/// 所以摘要論證樹用自己的上限，不受 `ai_total_timeout` 限制。
 #[sqlx::test]
 async fn generation_may_outlast_the_general_ai_timeout(pool: PgPool) {
     let mut config = test_config();
@@ -414,7 +408,6 @@ async fn generation_may_outlast_the_general_ai_timeout(pool: PgPool) {
     assert_eq!(rows[0].1, None);
 }
 
-/// 還在自己期限內的產生中工作，不能被當成殘留而提前標成失敗；超過期限才會。
 #[sqlx::test]
 async fn a_slow_job_is_not_expired_before_its_own_deadline(pool: PgPool) {
     let mut config = test_config();
@@ -433,7 +426,6 @@ async fn a_slow_job_is_not_expired_before_its_own_deadline(pool: PgPool) {
     let id = conv.parse::<uuid::Uuid>().unwrap();
     sqlx::query("INSERT INTO conversation_argument_trees (conversation_id, status, attempt, prompt_version, updated_at) VALUES ($1, 'pending', 1, 'v', now() - interval '60 seconds')")
         .bind(id).execute(&pool).await.unwrap();
-    // 60 秒 < 100 + 30 秒：仍在產生中（舊的一般逾時 1 + 30 秒會把它判成殘留）
     assert_eq!(
         request(&app, "GET", Some(&a.student), &conv).await.1["status"],
         "pending"
@@ -490,7 +482,6 @@ async fn a_superseded_job_cannot_overwrite_the_new_attempt(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    // 等被取代的那一輪跑完並被丟棄（等背景工作真的結束，不賭睡眠時間）
     wait_until_background_idle().await;
     let current = request(&app, "GET", Some(&a.student), &conv).await.1;
     assert_eq!(current["status"], "pending");

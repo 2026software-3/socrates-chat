@@ -4,7 +4,6 @@ import { useT } from '@/i18n'
 
 const STAGES = [1, 2, 3] as const
 
-/** 追問階段（1 釐清 / 2 論證 / 3 挑戰）的小型進度指示：目前階段實心，其餘外框。 */
 export function StageIndicator({ stage }: { stage: 1 | 2 | 3 }) {
   const t = useT()
   return (

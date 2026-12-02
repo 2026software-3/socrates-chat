@@ -12,10 +12,6 @@ export type CarvedInscriptionProps = {
   className?: string
 }
 
-/**
- * Roman inscription carved letter by letter on arrival (prototypes/c-interior/index.html `carve`).
- * Always decorative (`aria-hidden="true"`) since the localized area label provides the accessible name.
- */
 export function CarvedInscription({
   text,
   delayMs = 0,

@@ -39,7 +39,6 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
   const [actionError, setActionError] = useState<unknown>()
   const view = latest ?? data
 
-  // 重新產生是背景工作（S-20）：可以關掉對話框，進度由全域追蹤器顯示；回來時接回同一個工作
   const { running: generating, watch } = useWatchedJob(
     'topic_dimensions',
     (scope) => scope.topic_id === topic.id,

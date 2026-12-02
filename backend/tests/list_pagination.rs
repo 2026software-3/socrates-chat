@@ -1,4 +1,3 @@
-//! 教室名單、學生與活動列表的 keyset 分頁、`q` 搜尋與 `total`（#286–#288、#333）。資料皆為合成資料。
 mod common;
 use axum::{Router, http::StatusCode};
 use common::*;
@@ -6,7 +5,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// 依 next_cursor 走完所有頁，回傳每頁內容。
 async fn all_pages(app: &Router, base: &str, cookie: &str) -> Vec<Value> {
     let sep = if base.contains('?') { '&' } else { '?' };
     let mut path = base.to_string();
@@ -34,7 +32,6 @@ fn field(pages: &[Value], name: &str) -> Vec<String> {
         .collect()
 }
 
-/// 把 `n` 位合成學生加進教室名單（`s01@example.com` …），回傳他們的電子郵件（已排序）。
 async fn enroll(app: &Router, a: &Actors, n: usize) -> Vec<String> {
     let emails: Vec<String> = (1..=n).map(|i| format!("s{i:02}@example.com")).collect();
     let res = import_roster(app, &a.admin, &a.classroom, &emails.join("\n")).await;
@@ -51,8 +48,6 @@ async fn error_code(app: &Router, path: &str, cookie: &str) -> (StatusCode, Stri
         .to_string();
     (status, code)
 }
-
-// ---- GET /api/classrooms/{id}/students ----
 
 #[sqlx::test]
 async fn students_paginate_by_id_with_total_on_every_page(pool: PgPool) {
@@ -130,22 +125,17 @@ async fn students_q_matches_email_or_display_name_across_all_pages(pool: PgPool)
     let base = format!("/api/classrooms/{}/students", a.classroom);
 
     for (q, want) in [
-        // 電子郵件的子字串，不分大小寫
         (
             "S1",
             vec!["s10@example.com", "s11@example.com", "s12@example.com"],
         ),
-        // 顯示名稱的子字串，不分大小寫
         ("alice", vec!["s03@example.com", "s11@example.com"]),
         ("%20SYNTH", vec!["s03@example.com", "s11@example.com"]),
-        // 兩者並用只算一次
         ("11", vec!["s11@example.com"]),
         ("no-such-text", vec![]),
-        // LIKE 萬用字元當一般字元
         ("%25", vec![]),
         ("_", vec![]),
         ("s_1", vec![]),
-        // 前後空白不影響
         ("%20alice%20", vec!["s03@example.com", "s11@example.com"]),
     ] {
         let pages = all_pages(&app, &format!("{base}?limit=1&q={q}"), &a.teacher).await;
@@ -156,7 +146,6 @@ async fn students_q_matches_email_or_display_name_across_all_pages(pool: PgPool)
             assert_eq!(p["total"], want.len(), "{q}");
         }
     }
-    // 沒有 q 時 total 是整個名單
     let page = json_body(send(&app, get(&format!("{base}?limit=1"), Some(&a.teacher))).await).await;
     assert_eq!(page["total"], 13);
 }
@@ -165,7 +154,6 @@ async fn students_q_matches_email_or_display_name_across_all_pages(pool: PgPool)
 async fn students_q_never_matches_other_fields(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 對話內容、學生自己的反思等都不是 q 的搜尋範圍
     let user: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = 'student@example.com'")
         .fetch_one(&pool)
         .await
@@ -221,7 +209,6 @@ async fn students_cursor_is_bound_to_q(pool: PgPool) {
     let first =
         json_body(send(&app, get(&format!("{base}?limit=1&q=s0"), Some(&a.teacher))).await).await;
     let cursor = first["next_cursor"].as_str().unwrap();
-    // 條件相同（大小寫、前後空白不影響）：照常使用
     for q in ["s0", "S0", "%20s0%20"] {
         let res = send(
             &app,
@@ -233,7 +220,6 @@ async fn students_cursor_is_bound_to_q(pool: PgPool) {
         .await;
         assert_eq!(res.status(), StatusCode::OK, "{q}");
     }
-    // 換了 q、拿掉 q：拒絕
     for query in ["q=s1", "x=1"] {
         let (status, code) = error_code(
             &app,
@@ -244,7 +230,6 @@ async fn students_cursor_is_bound_to_q(pool: PgPool) {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(code, "invalid_cursor", "{query}");
     }
-    // 沒有 q 的游標不能套到有 q 的請求
     let plain =
         json_body(send(&app, get(&format!("{base}?limit=1"), Some(&a.teacher))).await).await;
     let plain_cursor = plain["next_cursor"].as_str().unwrap();
@@ -258,7 +243,6 @@ async fn students_cursor_is_bound_to_q(pool: PgPool) {
         (status, code.as_str()),
         (StatusCode::BAD_REQUEST, "invalid_cursor")
     );
-    // 游標不帶出搜尋字串
     let decoded = String::from_utf8(
         base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, cursor).unwrap(),
     )
@@ -292,7 +276,6 @@ async fn students_validate_input(pool: PgPool) {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(got, code, "{query}");
     }
-    // 上限 200 的頁面大小可用
     let res = send(&app, get(&format!("{base}?limit=200"), Some(&a.teacher))).await;
     assert_eq!(res.status(), StatusCode::OK);
 }
@@ -320,7 +303,6 @@ async fn students_authorization_is_preserved(pool: PgPool) {
         (None, StatusCode::UNAUTHORIZED),
         (Some(a.student.as_str()), StatusCode::FORBIDDEN),
         (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),
-        // 別人的教室與不存在的教室回應相同
         (Some(other_teacher.as_str()), StatusCode::NOT_FOUND),
         (Some(a.teacher.as_str()), StatusCode::OK),
         (Some(a.admin.as_str()), StatusCode::OK),
@@ -328,8 +310,6 @@ async fn students_authorization_is_preserved(pool: PgPool) {
         assert_eq!(send(&app, get(&path, cookie)).await.status(), status);
     }
 }
-
-// ---- GET /api/classrooms/{id}/roster ----
 
 #[sqlx::test]
 async fn roster_paginates_by_id_as_objects(pool: PgPool) {
@@ -367,7 +347,6 @@ async fn roster_validates_input_and_rejects_foreign_cursors(pool: PgPool) {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(got, code, "{query}");
     }
-    // 學生列表的游標不能用在名單
     let students = json_body(
         send(
             &app,
@@ -410,8 +389,6 @@ async fn roster_empty_page_and_authorization(pool: PgPool) {
         assert_eq!(send(&app, get(&path, cookie)).await.status(), status);
     }
 }
-
-// ---- GET /api/activities ----
 
 async fn seed_activities(pool: &PgPool, classroom: &str, topic: &str, specs: &[(u128, &str)]) {
     for (n, created) in specs {
@@ -515,7 +492,6 @@ async fn activities_pagination_keeps_classroom_scope(pool: PgPool) {
     assert_eq!(field(&theirs, "id"), ids(&[4]));
     let admin = all_pages(&app, "/api/activities?limit=2", &a.admin).await;
     assert_eq!(field(&admin, "id"), ids(&[4, 1, 2, 3]));
-    // 別人的教室：404
     let res = send(
         &app,
         get(

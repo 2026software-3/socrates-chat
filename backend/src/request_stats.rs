@@ -1,6 +1,3 @@
-//! 全站請求統計（F-39.2 / S-09.3）：請求完成時在記憶體累加合計，每分鐘合併寫入每小時一列。
-//! 只有請求數、狀態碼類別數與耗時分桶；不含路由、使用者、IP 或 URL。
-
 use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
@@ -8,7 +5,6 @@ use sqlx::PgPool;
 
 use crate::mutex::lock;
 
-/// 耗時分桶的上限（毫秒）；最後一個分桶是超過 10 秒。
 pub(crate) const BUCKET_UPPER_MS: [u64; 9] = [50, 100, 250, 500, 1000, 2000, 3000, 5000, 10000];
 const BUCKETS: usize = BUCKET_UPPER_MS.len() + 1;
 const BUCKET_COLUMNS: [&str; BUCKETS] = [
@@ -79,7 +75,6 @@ impl RequestStats {
             .add(&counts);
     }
 
-    /// 把累加的合計寫入資料庫。失敗時放回去，下一輪再寫；只以 tracing 記錄。回傳這輪是否全數寫入成功。
     pub(crate) async fn flush(&self, pool: &PgPool) -> bool {
         let taken = std::mem::take(&mut *lock(&self.pending));
         let mut failed = BTreeMap::new();
@@ -102,7 +97,6 @@ impl RequestStats {
             for (hour, counts) in failed {
                 pending.entry(hour).or_default().add(&counts);
             }
-            // 資料庫長時間不通時只保留最近的小時，避免記憶體無限成長
             while pending.len() > 48 {
                 pending.pop_first();
             }
@@ -111,7 +105,6 @@ impl RequestStats {
     }
 }
 
-// SQL 只由本檔的常數欄位名稱組成，沒有任何外部輸入。
 async fn write_hour(
     pool: &PgPool,
     hour: DateTime<Utc>,
@@ -149,7 +142,6 @@ async fn write_hour(
     query.execute(pool).await.map(|_| ())
 }
 
-/// 期間內的全站合計。
 pub(crate) struct Summary {
     pub total: i64,
     pub server_errors: i64,
