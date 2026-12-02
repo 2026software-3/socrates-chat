@@ -4623,6 +4623,222 @@
         }
       }
     },
+    "/api/admin/traces": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AdminTraceStatus"
+            }
+          },
+          {
+            "name": "route",
+            "in": "query",
+            "description": "路由模板，例如 /api/chat/{id}",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_duration_ms",
+            "in": "query",
+            "description": "只列耗時不少於這個毫秒數的請求",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–200，預設 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前一頁的 next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依耗時由長到短",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminTraceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/traces/{trace_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "description": "W3C trace ID：32 位小寫十六進位",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTraceDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/users/reset-password": {
       "post": {
         "tags": [
@@ -15018,6 +15234,152 @@
           }
         }
       },
+      "AdminTraceDetail": {
+        "type": "object",
+        "required": [
+          "trace_id",
+          "spans"
+        ],
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminTraceSpan"
+            }
+          },
+          "trace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminTraceSpan": {
+        "type": "object",
+        "required": [
+          "span_id",
+          "kind",
+          "name",
+          "status",
+          "started_at",
+          "duration_ms",
+          "truncated"
+        ],
+        "properties": {
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failure_class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "http_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`request`（整個請求）或 `component`（請求內的元件，例如 AI、資料庫探測）"
+          },
+          "name": {
+            "type": "string"
+          },
+          "operation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_span_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "請求根 span 的上層是上游服務的 span，不一定存在於這張表"
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "span_id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminTraceSummary": {
+        "type": "object",
+        "required": [
+          "trace_id",
+          "started_at",
+          "route",
+          "http_status",
+          "duration_ms",
+          "status",
+          "span_count",
+          "truncated"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "http_status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "route": {
+            "type": "string"
+          },
+          "span_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "這個請求保存了幾個 span（含請求本身）"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok` 或 `error`（回應 5xx，或請求內發生過失敗的診斷事件，為 `error`）"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "因超過每條 trace 的 span 上限而截斷"
+          }
+        }
+      },
       "AiJob": {
         "type": "object",
         "required": [
@@ -17817,6 +18179,69 @@
           "source": {
             "type": "string",
             "description": "`database`：系統用途用這裡設定的模型與 key；`host_file`：尚未設定（主機 key 已淘汰，系統用途的 AI 無法使用）"
+          }
+        }
+      },
+      "Page_AdminTraceSummary": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "trace_id",
+                "started_at",
+                "route",
+                "http_status",
+                "duration_ms",
+                "status",
+                "span_count",
+                "truncated"
+              ],
+              "properties": {
+                "duration_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "http_status": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "route": {
+                  "type": "string"
+                },
+                "span_count": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "這個請求保存了幾個 span（含請求本身）"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`ok` 或 `error`（回應 5xx，或請求內發生過失敗的診斷事件，為 `error`）"
+                },
+                "trace_id": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean",
+                  "description": "因超過每條 trace 的 span 上限而截斷"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

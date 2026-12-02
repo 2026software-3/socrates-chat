@@ -139,6 +139,8 @@ impl Modify for SessionCookie {
         reply::stream,
         crate::diagnostics::status,
         crate::diagnostics::list,
+        crate::trace_spans::list,
+        crate::trace_spans::detail,
         crate::service_monitor::list,
         crate::service_monitor::check,
         crate::admin_health::health,

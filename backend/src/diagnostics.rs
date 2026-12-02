@@ -228,6 +228,9 @@ fn safe_model(model: &str) -> bool {
 }
 
 fn insert(state: &AppState, event: Event) {
+    if let Some(failure) = event.failure {
+        crate::trace_spans::note_failure(failure.code());
+    }
     let context = CONTEXT
         .try_with(Clone::clone)
         .unwrap_or_else(|_| RequestContext {
@@ -610,7 +613,7 @@ pub(crate) struct DiagnosticEvent {
 /// 查詢用的 trace ID：32 位小寫十六進位，且不能全為 0（與 `traceparent` 的規則一致）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String")]
-struct TraceIdFilter(String);
+pub(crate) struct TraceIdFilter(pub(crate) String);
 
 impl TryFrom<String> for TraceIdFilter {
     type Error = &'static str;
@@ -827,7 +830,7 @@ fn diagnostics_unavailable() -> ApiError {
 }
 
 pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let (diagnostics, services, requests) = tokio::join!(
+    let (diagnostics, services, requests, spans) = tokio::join!(
         sqlx::query(
             "DELETE FROM diagnostic_events WHERE occurred_at < now() - interval '720 hours'"
         )
@@ -838,8 +841,12 @@ pub async fn purge_expired(pool: &PgPool) -> Result<u64, sqlx::Error> {
         .execute(pool),
         sqlx::query("DELETE FROM request_stats_hourly WHERE hour < now() - interval '720 hours'")
             .execute(pool),
+        crate::trace_spans::purge_expired(pool),
     );
-    Ok(diagnostics?.rows_affected() + services?.rows_affected() + requests?.rows_affected())
+    Ok(diagnostics?.rows_affected()
+        + services?.rows_affected()
+        + requests?.rows_affected()
+        + spans?)
 }
 
 pub fn spawn_retention(pool: PgPool, last_success: std::sync::Arc<std::sync::atomic::AtomicI64>) {
