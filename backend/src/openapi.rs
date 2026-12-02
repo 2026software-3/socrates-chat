@@ -1,6 +1,3 @@
-//! OpenAPI 文件（機器可讀的 API 契約），由各 handler 的 `#[utoipa::path]` 與型別的 `ToSchema` 產生。
-//! 公開在 `GET /api/openapi.json`；新增或修改端點時，註解要跟著改（測試會檢查每條路由都有收錄）。
-
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, SecurityScheme},
@@ -15,9 +12,6 @@ use crate::{
 
 struct SessionCookie;
 
-/// 幾乎所有端點共有的錯誤回應，統一補上並以 `$ref` 指向 `ErrorBody`，避免每個端點重複展開：
-/// 401／403 只加在需要登入或會改變狀態的端點；404 只加在有路徑參數的端點；500 一律加。
-/// 端點自己宣告的同狀態碼（例如登入的 401 `invalid_credentials`）不會被覆蓋。
 struct CommonErrorResponses;
 
 impl Modify for CommonErrorResponses {
@@ -145,6 +139,9 @@ impl Modify for SessionCookie {
         reply::stream,
         crate::diagnostics::status,
         crate::diagnostics::list,
+        crate::trace_spans::list,
+        crate::trace_spans::detail,
+        crate::error_fingerprints::list,
         crate::service_monitor::list,
         crate::service_monitor::check,
         crate::admin_health::health,
@@ -176,7 +173,6 @@ impl Modify for SessionCookie {
 )]
 pub struct ApiDoc;
 
-/// 目前所有 handler 註解組成的文件。
 pub fn document() -> utoipa::openapi::OpenApi {
     ApiDoc::openapi()
 }

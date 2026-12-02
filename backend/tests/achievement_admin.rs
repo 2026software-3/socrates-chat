@@ -1,5 +1,3 @@
-//! F-18.1 / S-07.3 第 5 節：管理者維護成就、稽核日誌與追溯。全部使用合成資料。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -41,7 +39,6 @@ async fn student(pool: &PgPool, n: usize) -> Uuid {
     seed_user(pool, &format!("achievement-{n}@example.com")).await
 }
 
-/// 讓學生在連續的 Asia/Taipei 日子各完成一場，共 `count` 場（同一天）。
 async fn complete_n(pool: &PgPool, user_id: Uuid, count: usize) {
     let at = Utc.with_ymd_and_hms(2026, 10, 24, 4, 0, 0).unwrap();
     for _ in 0..count {
@@ -267,7 +264,6 @@ async fn creating_an_achievement_is_audited_and_unlocks_for_students_who_already
         "audit must not carry student data"
     );
 
-    // 追溯重跑冪等：不重複解鎖、不重複入帳
     let before = all_ledger_rows(&pool).await;
     assert!(
         achievements::backfill(&pool, "three_done")
@@ -749,7 +745,6 @@ async fn a_streak_achievement_added_later_counts_past_taipei_days(pool: PgPool) 
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let user_id = student(&pool, 1).await;
-    // Taipei 23:59 Oct 20, 00:01 Oct 21, 12:00 Oct 22: three adjacent calendar days
     let first = Utc.with_ymd_and_hms(2026, 10, 20, 15, 59, 0).unwrap();
     for (i, at) in [
         first,
@@ -842,7 +837,6 @@ async fn admin_cannot_create_levels_with_non_increasing_thresholds(pool: PgPool)
     assert_eq!(count, 0);
 }
 
-/// 建立成就後，其他語言由背景補譯（S-20）：等工作結束，回傳工作狀態與重新讀取的成就。
 async fn finish_translation(
     app: &axum::Router,
     admin: &str,
@@ -884,7 +878,6 @@ async fn creating_in_one_language_translates_and_records_completion_status(pool:
         "source_language":"zh-TW", "name":"新見解", "description":"完成一場對話"});
     let (status, result) = call(&app, "POST", LIST, &a.admin, body).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
-    // 建立時先存原文，其他語言標為待補譯（S-20）
     assert_eq!(
         result["achievement"]["pending_languages"],
         json!(["en", "es"])
@@ -919,7 +912,6 @@ async fn browser_translations_take_precedence_and_missing_languages_use_fallback
     });
     let (status, result) = call(&app, "POST", LIST, &actors.admin, body).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
-    // 瀏覽器譯文立即套用，只剩西班牙文待補譯
     assert_eq!(result["achievement"]["name"]["en"], "New insight");
     assert_eq!(result["achievement"]["pending_languages"], json!(["es"]));
     let (_, view) = finish_translation(&app, &actors.admin, &result, "browser_translated").await;
@@ -948,7 +940,6 @@ async fn failed_translation_uses_original_and_can_be_corrected_by_admin(pool: Pg
     let (status, result) = call(&app, "POST", LIST, &a.admin, body).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
     let (job, view) = finish_translation(&app, &a.admin, &result, "pending_translation").await;
-    // 英文翻譯失敗：保留原文、仍待完成；西班牙文補上
     assert_eq!(job["status"], "failed");
     assert_eq!(job["error_code"], "ai_unavailable");
     assert_eq!(view["name"]["en"], "新見解");
@@ -982,30 +973,47 @@ async fn failed_translation_uses_original_and_can_be_corrected_by_admin(pool: Pg
 
 #[sqlx::test]
 async fn slow_translations_are_not_cut_off_by_the_standard_request_timeout(pool: PgPool) {
+    let (open, gate) = tokio::sync::watch::channel(false);
     let ai = FakeAi::with(vec![
-        Script::Paced(
+        Script::Gated(
             vec![r#"{"name":"New","description":"Description"}"#],
-            std::time::Duration::from_millis(150),
+            gate.clone(),
         ),
-        Script::Paced(
+        Script::Gated(
             vec![r#"{"name":"Nuevo","description":"Descripción"}"#],
-            std::time::Duration::from_millis(150),
+            gate,
         ),
     ]);
+    let request_timeout = std::time::Duration::from_secs(1);
     let config = socrates_chat_backend::config::Config {
-        request_timeout: std::time::Duration::from_millis(100),
-        ai_total_timeout: std::time::Duration::from_secs(1),
+        request_timeout,
+        ai_total_timeout: std::time::Duration::from_secs(30),
         ..test_config()
     };
-    let setup_app = test_app(pool.clone());
-    let a = seed_actors(&setup_app).await;
+    let poll_app = test_app(pool.clone());
+    let a = seed_actors(&poll_app).await;
     let app = test_app_with_config(pool, ai, config);
     let body = json!({"id":"slow_translation", "condition_type":"completed_conversations", "threshold":1,
         "source_language":"zh-TW", "name":"新成就", "description":"說明"});
     let (status, result) = call(&app, "POST", LIST, &a.admin, body).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
-    // 翻譯在背景完成，不受一般請求逾時影響
-    let (job, view) = finish_translation(&app, &a.admin, &result, "slow_translation").await;
+    let job_id = result["job_id"]
+        .as_str()
+        .expect("有待補譯的語言就有 job_id");
+    // flaky-ok: 只檢查下限——睡得比逾時更久，機器再慢也只會睡得更久，不會讓斷言誤報
+    tokio::time::sleep(request_timeout + std::time::Duration::from_millis(100)).await;
+    let (status, running) = call(
+        &poll_app,
+        "GET",
+        &format!("/api/ai-jobs/{job_id}"),
+        &a.admin,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{running}");
+    assert_eq!(running["status"], "pending", "{running}");
+    open.send(true).expect("閘門的接收端還在");
+    let (job, view) = finish_translation(&poll_app, &a.admin, &result, "slow_translation").await;
     assert_eq!(job["status"], "ready");
     assert_eq!(view["pending_languages"], json!([]));
 }

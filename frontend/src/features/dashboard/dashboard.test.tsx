@@ -28,7 +28,6 @@ describe('personal dashboard content (shown on the student account page)', () =>
     expect(within(card).getByText('該拉桿')).toBeInTheDocument()
     expect(within(card).getByText('傾向拉桿')).toBeInTheDocument()
     expect(within(card).getByText('6 回合')).toBeInTheDocument()
-    // 沒有主張的討論仍列出，改顯示立場
     expect(screen.getByRole('link', { name: '說謊可以嗎' })).toBeInTheDocument()
     expect(screen.getByText('不可以')).toBeInTheDocument()
   })

@@ -1,12 +1,9 @@
-# cascade 設定（docker 版）。欄位說明見 docs/specs/cascade-voice-spike.md 的「cascade 設定」。
-# 密碼不寫在檔案裡，LLM 節點以 api_key_env 讀 CASCADE_LLM_TOKEN。
 config_cls: StreamingCascadePipelineConfig
 model_path: /app
 
 stages:
   # vad 與 turn_detection 併進 cascade 程序：預設各佔一個程序，每個都載入一份 torch／transformers／sglang
-  # （各約 0.6 GB），而真正的模型只有幾十 MB。實測閒置記憶體約減半，斷句與打斷行為不變
-  # （docs/specs/cascade-slimming.md）。
+  # （各約 0.6 GB），而真正的模型只有幾十 MB。
   vad:
     process: cascade
     factory:

@@ -1,6 +1,3 @@
-"""patch_dialog 的測試。用法（需安裝 sglang-omni==0.2.0 的 python）：python3 docker/cascade/test_patch_dialog.py
-
-不修改已安裝的套件：把安裝的 dialog.py 讀進來、套補丁後載入成另一個模組來跑。"""
 import importlib.metadata
 import importlib.util
 import pathlib
@@ -10,11 +7,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import patch_dialog  # noqa: E402
-
-from sglang_omni.models.streaming_cascade.base import control_chunk  # noqa: E402
-from sglang_omni.proto.session import TimedChunk  # noqa: E402
-from sglang_omni.proto.streams import (  # noqa: E402
+import patch_dialog
+from sglang_omni.models.streaming_cascade.base import control_chunk
+from sglang_omni.proto.session import TimedChunk
+from sglang_omni.proto.streams import (
     SPEECH_STARTED,
     SPEECH_STOPPED,
     TRANSCRIPT_FORMAT,
@@ -33,13 +29,16 @@ def load(source: str, name: str):
 
 def transcript(text: str) -> TimedChunk:
     return TimedChunk(
-        modality="text", t_start_ms=0.0, duration_ms=0.0, seq=0,
-        payload={"text": text, "is_final": True}, format=TRANSCRIPT_FORMAT,
+        modality="text",
+        t_start_ms=0.0,
+        duration_ms=0.0,
+        seq=0,
+        payload={"text": text, "is_final": True},
+        format=TRANSCRIPT_FORMAT,
     )
 
 
 def feed(dialog, *steps):
-    """每一步送進一個 chunk，回傳每一步新增的輸出種類。"""
     out, kinds = [], []
     dialog.emit = out.append
     for chunk in steps:
@@ -63,12 +62,13 @@ class PatchDialog(unittest.TestCase):
         return base.Dialog(base.DialogConfig()), patched.Dialog(patched.DialogConfig())
 
     def test_baseline_cuts_the_reply_as_it_opens_when_speech_continues(self):
-        # 保留這個對照：證明下面的差異來自補丁，而不是情境本身
         base, _ = self.dialogs()
         kinds = feed(
             base,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
         )
         self.assertIn("interrupt", kinds[-1])
 
@@ -76,8 +76,10 @@ class PatchDialog(unittest.TestCase):
         _, patched = self.dialogs()
         kinds = feed(
             patched,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
         )
         self.assertNotIn("messages", kinds[-1])
         self.assertNotIn("interrupt", kinds[-1])
@@ -86,8 +88,11 @@ class PatchDialog(unittest.TestCase):
         _, patched = self.dialogs()
         kinds = feed(
             patched,
-            control_chunk(SPEECH_STARTED), control_chunk(SPEECH_STOPPED),
-            control_chunk(SPEECH_STARTED), transcript("甲"), control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            control_chunk(SPEECH_STOPPED),
+            control_chunk(SPEECH_STARTED),
+            transcript("甲"),
+            control_chunk(SPEECH_STOPPED),
         )
         self.assertIn("messages", kinds[-1])
         self.assertNotIn("interrupt", kinds[-1])
@@ -106,7 +111,6 @@ class PatchDialog(unittest.TestCase):
             patch_dialog.patch_source("class Dialog:\n    pass\n")
 
     def test_startup_script_fails_when_the_installed_source_is_not_the_expected_one(self):
-        # 升版後對不上原始碼：patch_dialog.py 以例外結束（非 0），entrypoint 的 set -e 擋住 exec，cascade 不會帶著沒補丁的 Dialog 啟動
         with tempfile.TemporaryDirectory() as tmp:
             other = pathlib.Path(tmp, "dialog.py")
             other.write_text("class Dialog:\n    pass\n", encoding="utf-8")
@@ -124,7 +128,10 @@ class Entrypoint(unittest.TestCase):
 
     def test_applies_the_patch_before_the_cascade_server_starts(self):
         cascade = self.script[self.script.index("  cascade)") :]
-        self.assertLess(cascade.index("python3 /app/patch_dialog.py"), cascade.index("exec sgl-omni serve --config"))
+        self.assertLess(
+            cascade.index("python3 /app/patch_dialog.py"),
+            cascade.index("exec sgl-omni serve --config"),
+        )
 
 
 if __name__ == "__main__":

@@ -11,10 +11,6 @@ interface DemoAccount {
   language: string;
 }
 
-/**
- * 示範模式的帳號面板（發表用）：後端開了 `DEMO_MODE` 才有清單，沒開就是 404，面板不出現。
- * 只把帳號與公開的示範密碼填進表單，不會自己登入；登入仍走一般的密碼登入。
- */
 export function DemoAccounts({
   onPick,
 }: {

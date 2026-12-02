@@ -20,16 +20,10 @@ export type PageHeaderProps = {
   crumbs?: HeaderCrumb[]
   actions?: ReactNode
   area?: ShellArea
-  /** Renders heading as `<h1>` by default; pass `'p'` only if the page body renders its own `<h1>`. */
   asHeading?: boolean
   className?: string
 }
 
-/**
- * Work-shell full-bleed Veduta header (Figma Page/Header 2271:2199):
- * responsive AVIF/WebP plate + area pigment wash (MULTIPLY 35%) + white fade gradient +
- * title, carved Latin inscription (380ms delayed), subtitle, and top-right numeral pin.
- */
 export function PageHeader({
   title,
   subtitle,
@@ -134,7 +128,6 @@ export type PageTitleProps = {
   className?: string
 }
 
-/** Sub-page inline title header (Figma Page/Title 2092:6788). */
 export function PageTitle({ title, eyebrow, latin, note, actions, className }: PageTitleProps) {
   return (
     <div className={cn('flex flex-wrap items-center justify-between gap-4', className)}>
@@ -161,7 +154,6 @@ export type AreaSubTabsProps = {
   className?: string
 }
 
-/** Nav/Tab Item horizontal bar under PageHeader for grouped sub-pages (DESIGN.md Navigation). */
 export function AreaSubTabs({ tabs, pathname, className }: AreaSubTabsProps) {
   const t = useT()
   return (

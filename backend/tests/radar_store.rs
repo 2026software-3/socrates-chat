@@ -1,4 +1,3 @@
-//! F-24.1-DB: 單場六維分數保存；所有資料皆為合成。
 mod common;
 
 use common::*;
@@ -8,7 +7,6 @@ use sqlx::{PgPool, migrate::Migrator};
 use std::borrow::Cow;
 use uuid::Uuid;
 
-/// 一小時內的 pending 都算進行中；測試用 `age_pending` 把 started_at 往前推來模擬殘留。
 const STALE: f64 = 3600.0;
 
 async fn age_pending(pool: &PgPool, id: Uuid, secs: f64) {
@@ -23,9 +21,6 @@ async fn age_pending(pool: &PgPool, id: Uuid, secs: f64) {
 async fn ready_conversation(pool: &PgPool) -> Uuid {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 這個夾具也會在舊版資料庫結構（還沒有 topics.guiding_questions）上用到，
-    // 建立對話的 API 會讀該欄位，所以對話以 raw SQL 插入；
-    // 發布 API 會讀 activities.translations（同樣是舊結構沒有的欄位），所以發布也以 raw SQL 進行。
     let topic = seed_topic("電車難題").await;
     let activity = create_activity(&app, &a, "電車難題", &topic)
         .await
@@ -81,7 +76,6 @@ async fn database_guards_only_the_shape_of_scores_without_touching_summary(pool:
             "{scores}"
         );
     }
-    // 維度個數、識別碼與分數上限不寫死在 schema：其他非負整數的物件資料庫都收（由 Rubric 把關）。
     sqlx::query("INSERT INTO conversation_radar_results(conversation_id,status,scores,rules_version,completed_at) VALUES($1,'ready',$2,'test/v1',now())")
         .bind(id)
         .bind(json!({"a": 0, "b": 10, "c": 100}))
@@ -127,7 +121,6 @@ fn rubric_requires_every_dimension_within_the_scale_and_no_extras() {
         rubric.validate(&high),
         Err(InvalidScores::OutOfRange("d3".into(), 6))
     );
-    // 其他題目的維度識別碼與量表：同一套驗證，不用改 schema
     let custom = Rubric::new(vec!["calm".into(), "bold".into()], 10);
     let ok: Scores = [("calm".to_string(), 10), ("bold".to_string(), 0)].into();
     assert_eq!(custom.validate(&ok), Ok(()));
@@ -201,7 +194,6 @@ async fn invalid_completion_leaves_no_partial_scores_and_can_be_marked_failed(po
             .unwrap_err();
         assert!(matches!(error, CompleteError::Invalid(_)), "{error:?}");
     }
-    // 空白的規則版本由資料庫的 CHECK 擋下
     let error = radar_store::complete(&pool, id, attempt, &scores(), &rubric(), " \t")
         .await
         .unwrap_err();
@@ -223,7 +215,6 @@ async fn invalid_completion_leaves_no_partial_scores_and_can_be_marked_failed(po
 async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
     let id = ready_conversation(&pool).await;
     let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
-    // claim 之後總結被重設或對話不再是 ended：不得寫入 ready 分數
     for (conversation_status, summary_status) in [
         ("ended", "pending"),
         ("ended", "failed"),
@@ -250,7 +241,6 @@ async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
         assert_eq!(result.status, "pending");
         assert!(result.scores.is_none());
     }
-    // 條件恢復後同一代仍可完成；fail 不看總結，隨時可標失敗
     sqlx::query("UPDATE conversations SET status='ended' WHERE id=$1")
         .bind(id)
         .execute(&pool)
@@ -289,7 +279,6 @@ async fn fail_does_not_depend_on_the_summary(pool: PgPool) {
 #[sqlx::test]
 async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    // 還沒有結果：recompute 與 claim 一樣開第一代
     let first = radar_store::recompute(&pool, id, STALE)
         .await
         .unwrap()
@@ -300,7 +289,6 @@ async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: 
             .await
             .unwrap()
     );
-    // 一般 claim 不動 ready；recompute 才會重開並清掉舊分數
     assert!(
         radar_store::claim(&pool, id, STALE)
             .await
@@ -316,7 +304,6 @@ async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: 
     assert_eq!(pending.status, "pending");
     assert!(pending.scores.is_none());
     assert!(pending.rules_version.is_none());
-    // 重算進行中不能再重算（連按不會開出兩個 AI 呼叫），舊一代的寫入被忽略
     assert!(
         radar_store::recompute(&pool, id, STALE)
             .await
@@ -337,7 +324,6 @@ async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: 
     let ready = radar_store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(ready.scores.unwrap().0, newer);
     assert_eq!(ready.rules_version.as_deref(), Some("rules/v2"));
-    // recompute 同樣要求對話已結束且總結 ready
     sqlx::query("UPDATE summaries SET status='failed' WHERE conversation_id=$1")
         .bind(id)
         .execute(&pool)
@@ -380,7 +366,6 @@ async fn concurrent_claims_only_start_one_attempt_and_startup_recovery_allows_re
 async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPool) {
     let id = ready_conversation(&pool).await;
     let first = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
-    // 還沒過期：不能重領
     age_pending(&pool, id, STALE - 60.0).await;
     assert!(
         radar_store::claim(&pool, id, STALE)
@@ -388,7 +373,6 @@ async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPo
             .unwrap()
             .is_none()
     );
-    // 已過期：重領開新的一代，舊 worker 之後寫入或標失敗都被忽略
     age_pending(&pool, id, STALE + 60.0).await;
     let second = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(second, first + 1);
@@ -398,7 +382,6 @@ async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPo
             .unwrap()
     );
     assert!(!radar_store::fail(&pool, id, first).await.unwrap());
-    // 重領後 started_at 重置，立刻再領不會成功
     assert!(
         radar_store::claim(&pool, id, STALE)
             .await
@@ -416,7 +399,6 @@ async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPo
 async fn recovery_leaves_fresh_pending_and_finished_results_alone(pool: PgPool) {
     let id = ready_conversation(&pool).await;
     let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
-    // 進行中且未過期（例如滾動重啟時另一個實例的工作）：不得被標成失敗
     assert_eq!(
         radar_store::recover_orphaned(&pool, STALE).await.unwrap(),
         0
@@ -430,7 +412,6 @@ async fn recovery_leaves_fresh_pending_and_finished_results_alone(pool: PgPool) 
             .await
             .unwrap()
     );
-    // 已完成的結果即使 started_at 很舊也不受影響
     age_pending(&pool, id, STALE + 60.0).await;
     assert_eq!(
         radar_store::recover_orphaned(&pool, STALE).await.unwrap(),

@@ -1,6 +1,3 @@
-//! 個人設定更改密碼（F-37、S-18）：所有有內建密碼的帳號都能主動更改；示範帳號不能改、
-//! 目前密碼錯誤要限流、成功要稽核。全部使用合成資料。
-
 mod common;
 
 use axum::{Router, body::Body, http::Response, http::StatusCode};
@@ -9,7 +6,6 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{auth_store, config::Config, demo, password};
 use sqlx::PgPool;
 
-/// 每次執行都產生新的密碼，不在原始碼寫死密碼值。
 static OLD: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| format!("Old-{}", uuid::Uuid::new_v4()));
 static NEW: std::sync::LazyLock<String> =
@@ -47,7 +43,6 @@ async fn login(app: &Router, account: &str, pw: &str) -> Response<Body> {
 
 async fn login_cookie(app: &Router, account: &str, pw: &str) -> String {
     let res = login(app, account, pw).await;
-    // 失敗訊息不帶帳號：示範帳號與公開的密碼來自同一份清單，不把它們印進任何輸出
     assert_eq!(res.status(), StatusCode::OK, "登入應該成功");
     session_cookie(&res).unwrap()
 }
@@ -71,7 +66,6 @@ async fn me(app: &Router, cookie: &str) -> Value {
     json_body(res).await
 }
 
-/// 直接建立一個已有自己密碼（非臨時）的帳號，回傳使用者 id。
 async fn user_with_password(pool: &PgPool, email: &str, pw: &str) -> uuid::Uuid {
     let id = seed_user(pool, email).await;
     auth_store::set_password(pool, id, &password::hash(pw).unwrap(), false)
@@ -80,7 +74,6 @@ async fn user_with_password(pool: &PgPool, email: &str, pw: &str) -> uuid::Uuid 
     id
 }
 
-/// 管理者替某信箱產生臨時密碼（強制改密碼流程用）。
 async fn reset(app: &Router, admin: &str, email: &str) -> String {
     let res = send(
         app,
@@ -99,7 +92,6 @@ async fn reset(app: &Router, admin: &str, email: &str) -> String {
         .to_string()
 }
 
-/// 稽核紀錄裡所有 `change_password` 的（操作者, 對象, 其餘欄位串接）。
 async fn change_audits(pool: &PgPool) -> Vec<(uuid::Uuid, String, String)> {
     sqlx::query_as(
         "SELECT actor_id, target_email,
@@ -110,8 +102,6 @@ async fn change_audits(pool: &PgPool) -> Vec<(uuid::Uuid, String, String)> {
     .await
     .unwrap()
 }
-
-// ---- 誰能改、`/api/me` 的 can_change_password ----
 
 #[sqlx::test]
 async fn students_teachers_and_administrators_can_each_change_their_own_password(pool: PgPool) {
@@ -128,7 +118,6 @@ async fn students_teachers_and_administrators_can_each_change_their_own_password
         .execute(&pool)
         .await
         .unwrap();
-    // 第二位管理者：由第一位管理者建立帳號，再改成自己的密碼
     let temp = reset(&app, &admin, "admin2@example.com").await;
     let c = login_cookie(&app, "admin2@example.com", &temp).await;
     assert_eq!(
@@ -163,7 +152,6 @@ async fn students_teachers_and_administrators_can_each_change_their_own_password
 #[sqlx::test]
 async fn an_account_without_a_built_in_password_cannot_change_one(pool: PgPool) {
     let app = test_app(pool);
-    // 只用 Google 登入：沒有內建密碼
     let cookie = login_as(&app, "sub-teacher", "teacher@example.com").await;
     assert_eq!(me(&app, &cookie).await["can_change_password"], false);
     assert_json_error(
@@ -189,7 +177,6 @@ async fn changing_requires_a_login(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    // 密碼沒變
     assert_eq!(
         login(&app, "student@example.com", &OLD).await.status(),
         StatusCode::OK
@@ -245,8 +232,6 @@ async fn a_successful_change_keeps_this_session_and_signs_out_the_others(pool: P
     );
 }
 
-// ---- 示範帳號（S-18：公開的固定密碼不能被改掉）----
-
 #[sqlx::test]
 async fn demo_accounts_cannot_change_their_public_password_in_demo_mode(pool: PgPool) {
     demo::seed_accounts(&pool).await.unwrap();
@@ -272,7 +257,6 @@ async fn demo_accounts_cannot_change_their_public_password_in_demo_mode(pool: Pg
             "demo_account",
         )
         .await;
-        // 公開密碼照舊可用，新密碼不能登入
         assert_eq!(
             login(&app, account, pw).await.status(),
             StatusCode::OK,
@@ -308,7 +292,6 @@ async fn demo_account_names_are_ordinary_accounts_when_demo_mode_is_off(pool: Pg
         first["account"].as_str().unwrap(),
         first["password"].as_str().unwrap(),
     );
-    // 同一批帳號，換成沒開示範模式的 app：不受示範限制
     let plain = test_app(pool);
     let cookie = login_cookie(&plain, account, pw).await;
     assert_eq!(me(&plain, &cookie).await["can_change_password"], true);
@@ -317,8 +300,6 @@ async fn demo_account_names_are_ordinary_accounts_when_demo_mode_is_off(pool: Pg
         StatusCode::NO_CONTENT
     );
 }
-
-// ---- 目前密碼錯誤限流（S-18）----
 
 #[sqlx::test]
 async fn five_wrong_current_passwords_lock_changes_for_this_user(pool: PgPool) {
@@ -333,7 +314,6 @@ async fn five_wrong_current_passwords_lock_changes_for_this_user(pool: PgPool) {
         )
         .await;
     }
-    // 鎖定期間，即使目前密碼正確也拒絕，密碼不變
     assert_json_error(
         change(&app, &cookie, &OLD, &NEW).await,
         StatusCode::TOO_MANY_REQUESTS,
@@ -344,7 +324,6 @@ async fn five_wrong_current_passwords_lock_changes_for_this_user(pool: PgPool) {
         login(&app, "student@example.com", &NEW).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    // 只鎖更改密碼，不影響用目前密碼登入
     assert_eq!(
         login(&app, "student@example.com", &OLD).await.status(),
         StatusCode::OK
@@ -365,14 +344,12 @@ async fn the_lock_is_per_user_and_expires_after_fifteen_minutes(pool: PgPool) {
         change(&app, &cookie, &OLD, &NEW).await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
-    // 別人不受影響
     assert_json_error(
         change(&app, &other, "wrong-password", &NEW).await,
         StatusCode::BAD_REQUEST,
         "invalid_current_password",
     )
     .await;
-    // 鎖定到期後恢復
     sqlx::query("UPDATE login_failures SET locked_until = now() - interval '1 minute'")
         .execute(&pool)
         .await
@@ -395,7 +372,6 @@ async fn a_successful_change_clears_the_failure_count(pool: PgPool) {
         change(&app, &cookie, &OLD, &NEW).await.status(),
         StatusCode::NO_CONTENT
     );
-    // 計數已歸零：再錯 4 次仍未鎖定，之後輸入正確的目前密碼（現在是 NEW）可以改
     for _ in 0..4 {
         assert_eq!(
             change(&app, &cookie, "wrong-password", &OLD).await.status(),
@@ -431,7 +407,6 @@ async fn an_admin_reset_clears_the_change_lock(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_blocked_change_does_not_count_validation_errors_as_failures(pool: PgPool) {
-    // 新密碼不合規在驗證目前密碼之前就被擋下，不應累計到鎖定
     let app = test_app(pool.clone());
     user_with_password(&pool, "student@example.com", &OLD).await;
     let cookie = login_cookie(&app, "student@example.com", &OLD).await;
@@ -447,14 +422,11 @@ async fn a_blocked_change_does_not_count_validation_errors_as_failures(pool: PgP
     );
 }
 
-// ---- 稽核（S-18：change_password，不記密碼）----
-
 #[sqlx::test]
 async fn a_successful_change_is_audited_with_the_account_id_and_no_password(pool: PgPool) {
     let app = test_app(pool.clone());
     let id = user_with_password(&pool, "student@example.com", &OLD).await;
     let cookie = login_cookie(&app, "student@example.com", &OLD).await;
-    // 失敗的嘗試不留稽核
     change(&app, &cookie, "wrong-password", &NEW).await;
     change(&app, &cookie, &OLD, "short7!").await;
     assert!(change_audits(&pool).await.is_empty());
@@ -496,12 +468,8 @@ async fn the_forced_change_after_a_temporary_password_is_audited_too(pool: PgPoo
     );
 }
 
-// ---- 限流的安全性（commit 安全審查）----
-
 #[sqlx::test]
 async fn login_inputs_can_never_touch_the_change_password_counter(pool: PgPool) {
-    // 登入的帳號輸入由未驗證的人控制：就算有人知道某位使用者的 ID，送出看起來像更改密碼鍵的
-    // 「帳號」也不能把對方的更改密碼鎖住
     let app = test_app(pool.clone());
     let id = user_with_password(&pool, "student@example.com", &OLD).await;
     let cookie = login_cookie(&app, "student@example.com", &OLD).await;
@@ -525,7 +493,6 @@ async fn login_inputs_can_never_touch_the_change_password_counter(pool: PgPool) 
 
 #[sqlx::test]
 async fn parallel_guesses_cannot_get_past_the_attempt_limit(pool: PgPool) {
-    // 先檢查鎖定、驗證完才記失敗的話，並行送出的請求會在鎖定生效前一起通過檢查
     let app = test_app(pool.clone());
     user_with_password(&pool, "student@example.com", &OLD).await;
     let cookie = login_cookie(&app, "student@example.com", &OLD).await;

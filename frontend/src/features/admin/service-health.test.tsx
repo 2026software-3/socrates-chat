@@ -107,7 +107,6 @@ describe('service health block on the admin home page', () => {
     renderApp(<AdminHome />)
     expect(await within(block()).findByText('統計資料暫時無法讀取。')).toBeInTheDocument()
     expect(within(block()).getAllByText('異常').length).toBeGreaterThan(0)
-    // 其餘首頁內容不受影響
     expect(screen.getByRole('heading', { name: '系統概況' })).toBeInTheDocument()
   })
 

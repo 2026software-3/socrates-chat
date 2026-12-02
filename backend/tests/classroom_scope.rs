@@ -1,5 +1,3 @@
-//! F-28.3／F-28.4 教室資料歸屬與範圍切換（S-14、S-02.1）。只使用合成資料。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -68,7 +66,6 @@ async fn start(app: &Router, cookie: &str, body: Value) -> (StatusCode, Value) {
     (res.status(), json_body(res).await)
 }
 
-/// 直接寫入一份已完成的總結（不經過 AI），並讓對話結束。
 async fn finish(pool: &PgPool, conversation: &str, claim: &str) {
     let id: Uuid = conversation.parse().unwrap();
     sqlx::query(
@@ -90,7 +87,6 @@ async fn finish(pool: &PgPool, conversation: &str, claim: &str) {
 async fn list(app: &Router, path: &str, cookie: &str) -> Value {
     let res = send(app, get(path, Some(cookie))).await;
     assert_eq!(res.status(), StatusCode::OK, "{path}");
-    // 分頁列表讀完所有頁再回傳全部項目；其餘端點直接回傳
     let body = json_body(res).await;
     if body.get("items").is_some() {
         return items_of(&pages_after(app, path, cookie, body).await);
@@ -109,8 +105,6 @@ fn titles(rows: &Value) -> Vec<String> {
     out
 }
 
-// ---- 活動屬於教室 ----
-
 #[sqlx::test]
 async fn an_activity_belongs_to_one_classroom_and_other_teachers_cannot_reach_it(pool: PgPool) {
     let app = test_app(pool);
@@ -123,7 +117,6 @@ async fn an_activity_belongs_to_one_classroom_and_other_teachers_cannot_reach_it
     assert_eq!(activity["classroom_id"], a.classroom);
     let id = activity["id"].as_str().unwrap();
 
-    // 其他教師看不到、也改不了；與不存在的活動回應相同
     let mine = list(&app, "/api/activities", &a.teacher).await;
     assert_eq!(titles(&mine), ["活動甲"]);
     assert!(
@@ -169,7 +162,6 @@ async fn an_activity_belongs_to_one_classroom_and_other_teachers_cannot_reach_it
     assert_eq!(after["title"], "活動甲");
     assert_eq!(after["status"], "draft");
 
-    // 管理者可管理所有教室的活動
     assert_eq!(publish(&app, &a.admin, id).await, StatusCode::OK);
 }
 
@@ -193,13 +185,11 @@ async fn creating_an_activity_requires_a_classroom_the_teacher_manages(pool: PgP
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_body(res).await["error"]["code"], "invalid_classroom");
 
-    // 他人的教室與不存在的教室回應相同
     let (s1, b1) = new_activity(&app, &t2, &a.classroom, &topic, "闖入").await;
     let (s2, b2) = new_activity(&app, &t2, NOPE, &topic, "闖入").await;
     assert_eq!((s1, s2), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
     assert_eq!(b1["error"]["code"], b2["error"]["code"]);
 
-    // 學生、名單外與未登入不行
     for (cookie, expected) in [
         (&a.student, StatusCode::FORBIDDEN),
         (&a.outsider, StatusCode::FORBIDDEN),
@@ -233,7 +223,6 @@ async fn two_classrooms_share_one_topic_but_keep_separate_activities(pool: PgPoo
         .unwrap();
     assert_eq!(topics, 1, "題目只有一份");
 
-    // 各教室的活動設定互不影響
     assert_eq!(publish(&app, &a.teacher, id_a).await, StatusCode::OK);
     let b = json_body(
         send(
@@ -265,7 +254,6 @@ async fn two_classrooms_share_one_topic_but_keep_separate_activities(pool: PgPoo
     .await;
     assert_eq!(b["title"], "B 的活動");
 
-    // 可依教室篩選；篩選到他人的教室與不存在的教室回應相同
     let only_b = list(
         &app,
         &format!("/api/activities?classroom_id={room_b}"),
@@ -284,8 +272,6 @@ async fn two_classrooms_share_one_topic_but_keep_separate_activities(pool: PgPoo
     }
 }
 
-// ---- 對話的教室歸屬 ----
-
 #[sqlx::test]
 async fn an_activity_conversation_keeps_the_activitys_classroom_until_the_activity_is_deleted(
     pool: PgPool,
@@ -302,7 +288,6 @@ async fn an_activity_conversation_keeps_the_activitys_classroom_until_the_activi
     assert_eq!(conv["classroom_id"], a.classroom);
     let conv_id = conv["id"].as_str().unwrap();
 
-    // 停用活動後歸屬不變；刪除活動則連同其對話一併刪除（S-14）
     send(
         &app,
         json_req(
@@ -358,7 +343,6 @@ async fn a_student_outside_the_activitys_classroom_is_rejected_like_a_missing_ac
     let act = activity["id"].as_str().unwrap();
     publish(&app, &t2, act).await;
 
-    // 學生只在 A 班：看不到、也不能從別班的活動開始對話，且回應和不存在的活動相同
     let catalog = list(&app, "/api/catalog", &a.student).await;
     assert!(catalog["activities"].as_array().unwrap().is_empty());
     let (s1, b1) = start(&app, &a.student, json!({"activity_id": act})).await;
@@ -372,8 +356,7 @@ async fn a_student_outside_the_activitys_classroom_is_rejected_like_a_missing_ac
     assert_eq!(b1["error"]["code"], "invalid_conversation_source");
     assert_eq!(b1["error"]["code"], b2["error"]["code"]);
 
-    // 加進 B 班名單後就可以；A 班仍在，所以兩邊的活動都看得到
-    import_roster(&app, &t2, &room_b, "student@example.com").await;
+    import_roster_linking_emails(&app, &t2, &room_b, "student@example.com").await;
     let (_, mine) = new_activity(&app, &a.teacher, &a.classroom, &topic, "本班活動").await;
     publish(&app, &a.teacher, mine["id"].as_str().unwrap()).await;
     let catalog = list(&app, "/api/catalog", &a.student).await;
@@ -382,7 +365,6 @@ async fn a_student_outside_the_activitys_classroom_is_rejected_like_a_missing_ac
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(conv["classroom_id"], room_b);
 
-    // 移出 B 班名單後，不能再從 B 班活動開始新的對話
     send(
         &app,
         json_req(
@@ -424,8 +406,6 @@ async fn students_see_their_activity_and_practice_conversations(pool: PgPool) {
     assert_eq!(ids, expected);
 }
 
-// ---- 教師端查詢經過教室 ----
-
 struct Scene {
     a: Actors,
     other_teacher: String,
@@ -433,8 +413,6 @@ struct Scene {
     room_other: String,
 }
 
-/// A 班（教師 1）：學生做了活動對話與個人練習；B 班（教師 1）有另一位學生的活動對話；
-/// 教師 2 的教室有第三位學生的活動對話。每場對話都已有完成的總結。
 async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let a = seed_actors(app).await;
     let other_teacher = add_teacher(app, &a.admin, "sub-t2", "teacher2@example.com").await;
@@ -443,11 +421,11 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let room_other = create_classroom(app, &other_teacher, "別人的教室").await;
 
     let b_student = {
-        import_roster(app, &a.teacher, &room_b, "bee@example.com").await;
+        import_roster_linking_emails(app, &a.teacher, &room_b, "bee@example.com").await;
         login_as(app, "sub-bee", "bee@example.com").await
     };
     let o_student = {
-        import_roster(app, &other_teacher, &room_other, "oh@example.com").await;
+        import_roster_linking_emails(app, &other_teacher, &room_other, "oh@example.com").await;
         login_as(app, "sub-oh", "oh@example.com").await
     };
 
@@ -585,7 +563,6 @@ async fn foreign_and_missing_classrooms_have_the_same_error_contract(pool: PgPoo
             let mut body = json_body(response).await;
             assert_eq!(body["error"]["code"], "not_found", "{path}");
             let error = body["error"].as_object_mut().unwrap();
-            // 請求識別碼每次不同，其餘錯誤欄位須相同。
             assert!(error.remove("request_id").is_some_and(|id| id.is_string()));
             errors.push(body);
         }
@@ -611,7 +588,6 @@ async fn teacher_summaries_only_cover_own_classrooms_and_never_personal_practice
     let rows = list(&app, "/api/summaries", &s.other_teacher).await;
     assert_eq!(claims(&rows), ["他班主張"]);
 
-    // 依教室篩選；他人的教室與不存在的教室回應相同
     let rows = list(
         &app,
         &format!("/api/summaries?classroom_id={}", s.room_b),
@@ -631,13 +607,11 @@ async fn teacher_summaries_only_cover_own_classrooms_and_never_personal_practice
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // 管理者看得到所有教室的活動對話（內容遮蔽），同樣看不到個人練習
     let rows = list(&app, "/api/summaries", &s.a.admin).await;
     assert_eq!(rows.as_array().unwrap().len(), 3);
     assert!(!rows.to_string().contains("主張"));
 }
 
-/// 每場對話放一則學生訊息與一則 AI 回覆，內容帶對話 id，方便判斷讀到的是哪一場。
 async fn seed_transcripts(pool: &PgPool) {
     let ids: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM conversations")
         .fetch_all(pool)
@@ -687,7 +661,6 @@ async fn teacher_reads_full_transcripts_of_own_ended_activity_conversations_only
             .await
             .unwrap();
 
-    // 自己兩間教室的已結束活動對話：完整訊息、依序、含學生與 AI
     for conv in &mine {
         let (status, body) = messages_of(&app, conv, Some(&s.a.teacher)).await;
         assert_eq!(status, StatusCode::OK);
@@ -701,16 +674,13 @@ async fn teacher_reads_full_transcripts_of_own_ended_activity_conversations_only
         assert_eq!(messages[1]["content"], format!("AI 追問:{conv}"));
     }
 
-    // 他人教室、個人練習、不存在的對話：回應相同，不外露是否存在
     for conv in [theirs[0].as_str(), &practice.to_string(), NOPE] {
         let (status, _) = messages_of(&app, conv, Some(&s.a.teacher)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{conv}");
     }
-    // 其他教師看不到我的教室
     let (status, _) = messages_of(&app, &mine[0], Some(&s.other_teacher)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // 進行中的對話原文不開放
     sqlx::query("UPDATE conversations SET status = 'active', ended_at = NULL WHERE id = $1")
         .bind(mine[0].parse::<Uuid>().unwrap())
         .execute(&pool)
@@ -739,7 +709,6 @@ async fn transcripts_are_closed_to_students_outsiders_and_anonymous_and_masked_f
         assert!(!body.to_string().contains("學生說"));
     }
 
-    // 管理者仍只看到固定字串
     let (status, body) = messages_of(&app, &conv, Some(&s.a.admin)).await;
     assert_eq!(status, StatusCode::OK);
     let messages = body["messages"].as_array().unwrap();
@@ -791,7 +760,6 @@ async fn class_dashboard_is_scoped_to_own_classrooms_and_excludes_personal_pract
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // 管理者只有人數，沒有分析結果
     let admin = list(
         &app,
         &format!("/api/dashboard/class?classroom_id={}", s.room_b),
@@ -839,8 +807,7 @@ async fn teachers_cannot_regroup_another_teachers_activity(pool: PgPool) {
 async fn student_list_counts_only_that_classrooms_completed_conversations(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
-    // 同一位學生也在 B 班
-    import_roster(&app, &s.a.teacher, &s.room_b, "student@example.com").await;
+    import_roster_linking_emails(&app, &s.a.teacher, &s.room_b, "student@example.com").await;
 
     let rows = list(
         &app,

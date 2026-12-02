@@ -1,5 +1,3 @@
-//! KeyPool：輪詢分配、冷卻、停用，以及金鑰清單的解析。
-
 use std::time::Duration;
 
 use socrates_chat_backend::key_pool::{KeyPool, merge_keys, parse_key_lines};
@@ -8,8 +6,6 @@ fn pool(n: usize) -> KeyPool {
     KeyPool::new((1..=n).map(|i| format!("k{i}")).collect()).unwrap()
 }
 
-/// 冷卻是真實時間，所以「冷卻中」的斷言一律用很長的冷卻（不靠 sleep），
-/// 「冷卻後恢復」改成輪詢到條件成立，有上限、逾時就失敗：機器再慢也只是等久一點。
 #[expect(
     clippy::disallowed_methods,
     reason = "KeyPool 是同步 API，這裡沒有 tokio runtime"
@@ -23,9 +19,7 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
-/// 長到不可能在測試期間結束的冷卻。
 const LONG: Duration = Duration::from_secs(30);
-/// 短到輪詢很快就看到恢復的冷卻。
 const SHORT: Duration = Duration::from_millis(20);
 
 #[test]
@@ -146,7 +140,6 @@ fn rate_limit_never_shortens_a_longer_cooldown() {
     let p = pool(1);
     p.mark_rejected(0);
     p.mark_rate_limited(0, Some(Duration::from_millis(1)));
-    // 被拒的冷卻是 600 秒；若被縮短成 1 毫秒，剩餘時間會遠小於這個值（不必等時間過去）
     let wait = p.next_available_in().unwrap();
     assert!(wait > Duration::from_secs(300), "{wait:?}");
     assert!(p.acquire().is_none());
@@ -233,12 +226,10 @@ fn fork_has_the_same_keys_and_settings_but_independent_cooldowns() {
     assert_eq!(forked.len(), 2);
     assert_eq!(forked.default_cooldown(), Duration::from_secs(7));
     assert_eq!(forked.auth_cooldown(), Duration::from_secs(70));
-    // 在原本的池子冷卻一把，不影響分出去的池子
     let lease = original.acquire().unwrap();
     original.mark_rate_limited(lease.index, None);
     assert_eq!(original.usable_count(), 1);
     assert_eq!(forked.usable_count(), 2);
-    // 反過來也一樣，而且分出去時原本池子的冷卻狀態不會被帶過去
     let lease = forked.acquire().unwrap();
     forked.mark_rejected(lease.index);
     assert_eq!(original.usable_count(), 1);

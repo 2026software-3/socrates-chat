@@ -1,4 +1,3 @@
-//! Student-owned, on-demand summary trees. The persisted format is distinct from S-04.4.
 use std::time::Instant;
 
 use axum::{
@@ -141,7 +140,6 @@ pub(crate) async fn create(
     .map_err(|_| ApiError::conflict("argument_tree_input_invalid", "對話格式無法分析"))?;
     let input = sanitized_transcript(&input).map_err(|_| ApiError::internal())?;
     let mut tx = state.pool.begin().await?;
-    // Keep the archive check and the generation claim in one short transaction.
     crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
     let attempt: Option<i32> = sqlx::query_scalar(
         "INSERT INTO conversation_argument_trees (conversation_id, status, attempt, prompt_version)
@@ -233,11 +231,8 @@ impl Drop for AiCharge {
 /// 失敗發生在哪一步；寫進診斷事件的 `error_code`，不含任何對話內容。
 #[derive(Clone, Copy)]
 enum Stage {
-    /// 組不出送給模型的請求
     Input,
-    /// 呼叫模型：逾時、供應商錯誤、供應商回傳的格式無法解析
     Provider,
-    /// 模型輸出可解析，但沒通過樹的驗證（例如引文不是逐字出自對應輪次）
     Validation,
 }
 
@@ -258,7 +253,6 @@ struct GenerationFailure {
     rule: Option<&'static str>,
 }
 
-/// 呼叫模型並驗證結果；回傳（模型、可保存的樹）。
 async fn produce(
     state: &AppState,
     conversation: Uuid,
@@ -285,7 +279,6 @@ async fn produce(
         schema,
         name: "main_argument_tree".into(),
     };
-    // 教室內的對話只用教室建立者的 key（F-40.5）
     let route = state
         .ai_for_conversation(classroom, Some(conversation))
         .await
@@ -312,7 +305,6 @@ async fn produce(
     Ok((completion.model, tree))
 }
 
-/// 失敗日誌。`http_status` 只有供應商有回 HTTP 回應時才有；`rule` 只有驗證沒過時才有。
 fn log_failure(failure: &GenerationFailure) {
     tracing::warn!(
         class = failure.error.class.code(),
@@ -355,7 +347,6 @@ async fn generate(
         Err(failure) => {
             // A visible failure must already have its quota returned for immediate retries.
             charge.refund();
-            // 只記分類、階段、供應商的 HTTP 狀態碼與驗證規則名稱，不記任何對話或模型輸出的內容
             log_failure(&failure);
             activity.failure_code(failure.stage.error_code()).record(
                 state,

@@ -16,14 +16,12 @@ type Item =
   | { kind: 'activity'; key: string; activity: StudentActivity }
   | { kind: 'topic'; key: string; title: string; titlePending?: boolean; description: string; source: Source }
 
-/** 搜尋比對的文字：活動含每題標題。 */
 function searchTexts(i: Item): string[] {
   return i.kind === 'activity'
     ? [i.activity.title, i.activity.description, ...i.activity.topics.map((x) => x.title)]
     : [i.title, i.description]
 }
 
-/** 自己是否有封存的對話屬於這個活動；查不到（含請求失敗）就當作沒有。 */
 async function hasArchivedConversation(activityId: string): Promise<boolean> {
   try {
     const page = await api.get<Page<Conversation>>(
@@ -35,7 +33,6 @@ async function hasArchivedConversation(activityId: string): Promise<boolean> {
   }
 }
 
-/** 學生選擇討論來源：教師活動與題庫分成兩區（F-04.1）。 */
 export function AvailablePage() {
   const t = useT()
   const { lang } = useI18n()
@@ -48,12 +45,10 @@ export function AvailablePage() {
   const busy = useRef(false)
   const errorRef = useRef<HTMLDivElement>(null)
 
-  // 錯誤出現時捲到可見處（卡片可能在畫面外）
   useEffect(() => {
     if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [startError])
 
-  // 側欄「II 個人練習」連到 `/#practice` 時捲到個人練習區；清掉 hash 回到「I 我的教室」時捲回頂端
   const wasPracticeRef = useRef(false)
   useEffect(() => {
     if (!data) return
@@ -67,7 +62,7 @@ export function AvailablePage() {
   }, [hash, data])
 
   async function start(key: string, source: Source) {
-    if (busy.current) return // 防止連點建立兩場對話
+    if (busy.current) return
     busy.current = true
     setStartingKey(key)
     setStartError(undefined)
@@ -75,7 +70,6 @@ export function AvailablePage() {
       const created = await api.post<Conversation>('/api/conversations', source)
       navigate(`/conversations/${created.id}`)
     } catch (e) {
-      // 這個活動的對話被自己封存了：清單預設看不到它，直接帶去「已封存」檢視
       if (isApiError(e) && e.code === 'activity_already_started' && 'activity_id' in source) {
         if (await hasArchivedConversation(source.activity_id)) {
           navigate('/conversations?archived=true')
@@ -83,7 +77,7 @@ export function AvailablePage() {
         }
       }
       setStartError(e)
-      reload() // 來源可能剛被關閉，重新載入清單
+      reload()
     } finally {
       busy.current = false
       setStartingKey(undefined)
@@ -95,7 +89,6 @@ export function AvailablePage() {
   const activities = (data?.activities ?? [])
     .map((a): Item => ({ kind: 'activity', key: `a:${a.id}`, activity: a }))
     .filter(matches)
-  // 依教室分組，每組以教室名稱為標題（S-14）；組依教室名稱排序，發布新活動不會讓整組換位置
   const byClassroom = new Map<string, { id: string; name: string; items: Item[] }>()
   for (const item of activities) {
     if (item.kind !== 'activity') continue
@@ -188,12 +181,10 @@ const HEADING = {
 
 type BlockProps = {
   title: string
-  /** 標題層級：獨立區塊為 h2，教室分組巢狀在「教室活動」內為 h3 */
   level?: 2 | 3
   children: ReactNode
 }
 
-/** 有標題的區塊。 */
 function Block({ title, level = 2, children }: BlockProps) {
   const headingId = useId()
   const { tag: Heading, className } = HEADING[level]
@@ -217,7 +208,6 @@ type SectionProps = {
   layout: 'grid' | 'list'
 }
 
-/** 教室活動用兩欄卡片（標題、狀態、說明、主按鈕）；個人練習是單欄卡片（標題、題庫、次按鈕）。 */
 function Section({ title, level, emptyText, items, startingKey, onStart, layout }: SectionProps) {
   const t = useT()
   return (
@@ -268,7 +258,6 @@ type ActivityCardProps = {
   onStart: (key: string, source: Source) => void
 }
 
-/** 教室活動卡片：標題、整體進度與完成狀態，下面每題一列，各自開始、繼續或查看總結（F-29.6、S-04.7）。 */
 function ActivityCard({ activity, startingKey, onStart }: ActivityCardProps) {
   const t = useT()
   const navigate = useNavigate()
@@ -328,7 +317,6 @@ function topicStatusKey(topic: TopicProgress) {
   return 'student.available.topicNotStarted'
 }
 
-/** 每題只有一場對話：沒開始才能開始；已有對話只能繼續（進行中）或查看總結（已結束），不能重開。 */
 function TopicAction({
   topic,
   starting,

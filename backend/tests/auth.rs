@@ -1,5 +1,3 @@
-//! F-01.1 Google 登入與 session（S-08.2）：登入流程、session 與 CSRF 的行為測試。
-
 mod common;
 
 use axum::{
@@ -43,7 +41,6 @@ async fn callback_creates_session_with_secure_cookie(pool: PgPool) {
         assert!(set_cookie.contains(attr), "missing {attr}: {set_cookie}");
     }
 
-    // 資料庫只存雜湊，不存 token 原值
     let token = set_cookie
         .strip_prefix("sid=")
         .unwrap()
@@ -288,7 +285,6 @@ async fn cross_site_post_is_rejected(pool: PgPool) {
         .unwrap();
     assert_eq!(send(&app, no_origin).await.status(), StatusCode::FORBIDDEN);
 
-    // 被拒絕的請求不會登出
     let res = send(&app, get("/api/me", Some(&cookie))).await;
     assert_eq!(res.status(), StatusCode::OK);
 }

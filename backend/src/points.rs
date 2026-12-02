@@ -1,7 +1,5 @@
-//! F-19.1：點數帳本與防重複入帳（S-07.2）。
-//!
 //! 帳本只新增；同一事件（使用者、來源類型、來源 ID）只入帳一次，由資料庫的 UNIQUE 約束保證。
-//! 入帳函式接受連線而非連線池，讓呼叫端把入帳與觸發它的事件放在同一個交易內（S-07.2 2.2）。
+//! 入帳函式接受連線而非連線池，讓呼叫端把入帳與觸發它的事件放在同一個交易內。
 
 use std::num::{NonZeroI32, NonZeroU32};
 
@@ -16,7 +14,6 @@ pub fn routes() -> Router<AppState> {
     Router::new().route("/api/points", get(mine))
 }
 
-/// 帳本紀錄的來源類型（S-07.2 2.1）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     /// 完成對話發點；來源 ID 為對話 ID
@@ -43,14 +40,9 @@ impl Source {
     }
 }
 
-/// 一筆要寫入的帳本紀錄。
-///
-/// 欄位私有，只能透過下面的建構函式產生，讓 `delta`、`source` 與 `unit_price` 的組合必定符合
-/// 資料庫的 CHECK 約束（S-07.2 2.1）。組合錯誤不會等到寫入時才以 `sqlx::Error` 回來。
 #[derive(Clone, Debug)]
 pub struct Entry<'a> {
     user_id: Uuid,
-    /// 正為入帳、負為扣除
     delta: i32,
     reason: &'a str,
     source: Source,
@@ -104,7 +96,7 @@ impl<'a> Entry<'a> {
         }
     }
 
-    /// 管理者手動調整。delta 可正可負（S-07.2 2.4），不記錄價格。
+    /// 管理者手動調整。delta 可正可負，不記錄價格。
     pub fn adjustment(
         user_id: Uuid,
         delta: NonZeroI32,
@@ -129,7 +121,8 @@ fn to_delta(points: u32) -> i32 {
 /// 寫入一筆帳本紀錄；回傳是否真的寫入。
 ///
 /// 同一事件已入帳時不寫入、也不回錯誤（冪等），並行送出時同樣只有一筆成功。
-/// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責（S-07.2 2.3）。
+/// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責。
+/// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責。
 pub async fn record(conn: &mut PgConnection, entry: &Entry<'_>) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
@@ -147,7 +140,6 @@ pub async fn record(conn: &mut PgConnection, entry: &Entry<'_>) -> Result<bool, 
     Ok(r.rows_affected() == 1)
 }
 
-/// 目前餘額：帳本 delta 的加總。
 pub async fn balance(conn: &mut PgConnection, user_id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COALESCE(sum(delta), 0)::bigint FROM point_ledger WHERE user_id = $1",

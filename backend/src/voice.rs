@@ -1,14 +1,4 @@
-//! 語音備援（F-10；規格見 S-05.3、S-05.4、S-08.1）。
-//!
-//! 瀏覽器預設用 Web Speech API；瀏覽器不支援時才經這裡呼叫 OpenAI 的語音辨識與語音合成，
-//! 前端不接觸 OpenAI。**不保存原始音訊**：上傳的音訊只在記憶體中轉送給 OpenAI，
-//! 辨識完成或失敗後即丟棄，不寫入資料庫、磁碟或日誌（S-05.4）。
-//!
-//! 具體的語音模型尚未決定（S-03.4 之後），所以沒有預設值：`OPENAI_STT_MODEL`、`OPENAI_TTS_MODEL`
-//! 沒設定時兩個端點都回 `503 voice_unavailable`，前端改提示用文字輸入。
-//!
-//! 設了 `OPENAI_TTS_BASE_URL` 時語音合成改走自架服務：不送 OpenAI 金鑰、不扣 AI 用量，
-//! 改以每位使用者同時一個請求保護 GPU，並用 `X-Speech-Pacing` 告訴前端逐句送（S-05.5）。
+//! 辨識完成或失敗後即丟棄，不寫入資料庫、磁碟或日誌。
 
 use std::{
     collections::HashSet,
@@ -31,9 +21,7 @@ use uuid::Uuid;
 
 use crate::{AppState, auth::RequireStudent, config::Config, error::ApiError, key_pool::KeyPool};
 
-/// 一次辨識可上傳的音訊上限；單次發言上限 60 秒（S-05.2），這個大小綽綽有餘。
 pub const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
-/// 單次合成的文字上限，與訊息長度上限一致。
 pub const MAX_SPEECH_CHARS: usize = 4000;
 /// 自架語音時的回應標頭，值為 `sentence`：不合併句子，也沒有每則回覆的請求上限。
 pub const SPEECH_PACING_HEADER: &str = "x-speech-pacing";
@@ -51,12 +39,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/speech", post(speech))
 }
 
-/// 外部語音服務錯誤；不帶內部細節。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceError {
     /// 沒有設定語音模型
     Unavailable,
-    /// 外部服務失敗或逾時
     Failed,
     /// Safe category for diagnostics. Provider text is discarded.
     Classified(crate::diagnostics::Failure),
@@ -105,7 +91,6 @@ impl SpeechSlots {
     }
 }
 
-/// 合成結束、失敗或客戶端中斷（future 被丟棄）時都會釋放。
 struct SpeechSlot {
     slots: Arc<SpeechSlots>,
     user: Uuid,
@@ -122,7 +107,6 @@ pub struct OpenAiVoice {
     http: reqwest::Client,
     base_url: String,
     stt_base_url: String,
-    /// 辨識走自架服務時不取也不送 OpenAI 金鑰（與合成同一個原則）
     stt_self_hosted: bool,
     tts_base_url: Option<String>,
     keys: Arc<KeyPool>,
@@ -179,7 +163,6 @@ impl VoiceProvider for OpenAiVoice {
         language: &str,
     ) -> Result<String, VoiceError> {
         let model = self.stt_model.as_deref().ok_or(VoiceError::Unavailable)?;
-        // 語音端點的錯誤（例如模型沒開放給這把 key）不回報給 pool，免得連累對話用的 key
         let lease = if self.stt_self_hosted {
             None
         } else {
@@ -223,7 +206,6 @@ impl VoiceProvider for OpenAiVoice {
     async fn speak(&self, text: &str, _language: &str) -> Result<Vec<u8>, VoiceError> {
         // 語言由輸入文字本身決定，OpenAI 的語音合成沒有語言參數
         let model = self.tts_model.as_deref().ok_or(VoiceError::Unavailable)?;
-        // OpenAI 金鑰不能送到自架服務，所以那條路不取 key
         let (base_url, lease) = match &self.tts_base_url {
             Some(url) => (url, None),
             None => (
@@ -313,7 +295,6 @@ async fn observe_voice<T>(
     .await
 }
 
-/// 對話語言（S-12.1）對應的 ISO 639-1 代碼。
 fn iso_language(lang: &str) -> Option<&'static str> {
     match lang {
         "zh-TW" => Some("zh"),
@@ -398,14 +379,12 @@ pub(crate) async fn transcribe(
     if body.0.is_empty() {
         return Err(ApiError::bad_request("invalid_audio", "需要音訊內容"));
     }
-    // 驗證通過才扣 AI 用量；沒有得到結果就退回
     let slot = state.charge_ai(cu.user.id)?;
     let text = observe_voice(
         &state,
         cu.user.id,
         "voice_transcription",
         state.config.openai_stt_model.as_deref(),
-        // 請求本體獨占時直接取得緩衝，不複製（最多 10 MB）
         state.voice.transcribe(Vec::from(body.0), mime, language),
     )
     .await

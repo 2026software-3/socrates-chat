@@ -6,7 +6,6 @@ import type { Lang } from '@/i18n/define'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** `/api/me` 的 GET 與 PATCH 共用一份可變的使用者，模擬後端保存名稱。 */
 function mockProfileApi(initial: string | null, language: Lang = 'zh-TW') {
   let name = initial
   const patches: unknown[] = []
@@ -129,7 +128,6 @@ describe('profile form on the personal dashboard', () => {
     renderApp(null, { route: '/' })
     const trigger = await within(await screen.findByRole('banner')).findByRole('button', { name: 'Test User' })
     await userEvent.click(trigger)
-    // 教師只有帳號頁（更改密碼，S-18），沒有個人設定；沒有內建密碼的教師則完全不連結（見 features/account）
     expect(screen.getByRole('link', { name: '個人設定' })).toHaveAttribute('href', '/account')
   })
 })

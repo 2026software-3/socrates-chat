@@ -4,8 +4,6 @@ import type { RadarView } from '@/lib/types'
 const labels = { 'zh-TW': 'zh_tw', en: 'en', es: 'es' } as const
 const levelKeys = ['chat.stance.negative2', 'chat.stance.negative1', 'chat.stance.zero', 'chat.stance.positive1', 'chat.stance.positive2'] as const
 
-/** Signed positions use an offset radius: -2 at the centre, 0 halfway, +2 outside.
- * Unknown vertices have no point or connecting edge, never a fabricated zero. */
 export function StanceRadar({ radar }: { radar: RadarView }) {
   const t = useT()
   const { lang } = useI18n()

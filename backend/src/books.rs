@@ -1,4 +1,3 @@
-//! F-14.3 教師共用書庫與題目／活動書單。個人推薦由 F-14.1 實作。
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -34,7 +33,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-/// 同一個欄位驗證供 HTTP 與開發團隊 CSV 匯入使用，不讓匯入繞過規格上限。
 pub(crate) fn canonical_book_language(raw: &str) -> String {
     let value = raw.trim();
     match value.to_lowercase().as_str() {

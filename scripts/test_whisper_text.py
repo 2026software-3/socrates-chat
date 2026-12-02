@@ -1,4 +1,3 @@
-"""whisper_text 的單元測試（中文一律輸出臺灣繁體）。執行：python3 scripts/test_whisper_text.py"""
 import unittest
 
 from whisper_text import keep_segment, normalize, strip_credits
@@ -15,7 +14,12 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(normalize("这樣的行為", "zh"), "這樣的行為")
 
     def test_traditional_chinese_is_unchanged(self):
-        for text in ["這樣的行為和為了得到獎勵而做的行為有什麼不同?", "蘇格拉底的產婆術", "著作與後來的皇后", ""]:
+        for text in [
+            "這樣的行為和為了得到獎勵而做的行為有什麼不同?",
+            "蘇格拉底的產婆術",
+            "著作與後來的皇后",
+            "",
+        ]:
             self.assertEqual(normalize(text, "zh"), text)
 
     def test_other_languages_are_unchanged(self):
@@ -34,7 +38,12 @@ class CreditsTest(unittest.TestCase):
         )
 
     def test_real_speech_about_these_topics_stays(self):
-        for text in ["我覺得訂閱制不公平", "他不吝嗇自己的時間", "字幕讓我更容易理解", "謝謝你的觀看建議"]:
+        for text in [
+            "我覺得訂閱制不公平",
+            "他不吝嗇自己的時間",
+            "字幕讓我更容易理解",
+            "謝謝你的觀看建議",
+        ]:
             self.assertEqual(strip_credits(text), text)
 
 

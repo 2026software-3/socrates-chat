@@ -1,7 +1,4 @@
-//! 語音對話實驗的端到端驗證：真的 Rust 服務 + 真的 cascade。需要手動啟動 cascade，所以預設略過。
-//!
 //! `CASCADE_E2E_PCM=<16 kHz PCM16 檔> cargo test --test cascade_e2e -- --ignored --nocapture`
-//! 音訊用合成語音；AI 是假的，不會呼叫 OpenAI。
 
 mod common;
 
@@ -65,7 +62,6 @@ async fn a_spoken_turn_goes_through_the_whole_chain(pool: PgPool) {
     let (socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
     let (mut tx, mut rx) = socket.split();
 
-    // 瀏覽器想改掉會話代號：必須被丟棄，否則後面的回覆走不到這場對話
     tx.send(Message::text(
         json!({"type": "session.update", "event_id": "x",
                "session": {"type": "realtime", "instructions": "voice-session:forged"}})
@@ -75,7 +71,7 @@ async fn a_spoken_turn_goes_through_the_whole_chain(pool: PgPool) {
     .unwrap();
 
     let mut pcm = std::fs::read(std::env::var("CASCADE_E2E_PCM").unwrap()).unwrap();
-    pcm.extend(vec![0u8; RATE_BYTES_PER_100MS * 30]); // 語音後 3 秒靜音
+    pcm.extend(vec![0u8; RATE_BYTES_PER_100MS * 30]);
     let mut frames = pcm.chunks(RATE_BYTES_PER_100MS).enumerate();
     let mut tick = interval(Duration::from_millis(100));
 

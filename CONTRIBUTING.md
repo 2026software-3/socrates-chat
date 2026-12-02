@@ -129,7 +129,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-三項都要通過。
+三項都要通過。改到 `docker/` 或 `scripts/` 的 Python 檔時，在 repo 根目錄另跑 `uvx ruff check` 與 `uvx ruff format --check`（設定在 `ruff.toml`）。
 
 **8. 推送並開 PR**
 
@@ -247,7 +247,8 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
    - `Conventional Commits`：PR 內每個 commit 的訊息格式；
    - `PR title`：PR 標題格式；
    - `Reviewer approval`：核准者符合下一點的規則；
-   - 改到 `backend/` 時，另有後端 CI（fmt、clippy、test），也必須通過。
+   - 改到 `backend/` 時，另有後端 CI（fmt、clippy、test），也必須通過；
+   - 改到 `.py` 時，另有 `Python lint`（ruff check、ruff format --check）。
 5. **必須有一位符合資格的成員 approve 才能合併**，任一位即可：
    - 維護者：`@Ray05202006`、`@whyhugo`、`@freEZeT29276632`；
    - 或 PR 的 label 所對應 GitHub team 的成員：

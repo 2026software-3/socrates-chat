@@ -267,7 +267,7 @@ async fn a_conflicting_candidate_does_not_mix_another_authors_edition_into_the_o
 
 #[sqlx::test]
 async fn a_conflicting_language_does_not_supplement_a_different_translation(pool: PgPool) {
-    let result = candidate("Same title"); // The external edition is English.
+    let result = candidate("Same title");
     let report = import_csv(
         &pool,
         "title,language\nSame title,es\n",
@@ -286,7 +286,7 @@ async fn a_conflicting_language_does_not_supplement_a_different_translation(pool
 
 #[sqlx::test]
 async fn an_unconfirmed_candidate_does_not_supply_metadata_for_a_specific_isbn(pool: PgPool) {
-    let result = candidate("Specific edition"); // Missing ISBN cannot corroborate this edition.
+    let result = candidate("Specific edition");
     let report = import_csv(
         &pool,
         "title,isbn\nSpecific edition,9780306406157\n",

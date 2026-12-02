@@ -1,5 +1,3 @@
-//! 對話 API 帶活動名稱（`activity_title`），讓「我的對話」來源欄能顯示活動名稱與題目。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -24,7 +22,6 @@ async fn activity_conversation_carries_the_activity_title_next_to_the_topic_titl
     let topic = seed_topic("電車難題").await;
     let activity = publish_activity(&app, &a, "倫理學第一週", &topic).await;
 
-    // 建立回應
     let created = start(
         &app,
         &a.student,
@@ -35,7 +32,6 @@ async fn activity_conversation_carries_the_activity_title_next_to_the_topic_titl
     assert_eq!(created["title"], "電車難題");
     let id = created["id"].as_str().unwrap();
 
-    // 單場讀取
     let res = send(
         &app,
         get(&format!("/api/conversations/{id}"), Some(&a.student)),
@@ -44,7 +40,6 @@ async fn activity_conversation_carries_the_activity_title_next_to_the_topic_titl
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["activity_title"], "倫理學第一週");
 
-    // 列表
     let items = all_items(&app, "/api/conversations", &a.student).await;
     assert_eq!(items[0]["activity_title"], "倫理學第一週");
 }

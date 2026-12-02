@@ -198,20 +198,13 @@ finish() {
 # the whole file before the first prompt, so an edit mid-run can't break it.
 # ──────────────────────────────────────────────────────────────────────────
 
-# ──────────────────────────────────────────────────────────────────────────
-# STAGES: staging-sync 的一次性設定（GitHub App、secret／variable、auto-merge 前置設定）。
-# 設計與運作見 docs/staging-sync.md。可重複執行：已設好的值會被覆蓋成你這次貼的值。
-# ──────────────────────────────────────────────────────────────────────────
-
 run_wizard() {
 
 TOTAL_STAGES=6
-# 這支 wizard 不把值寫進 .env（那是 app 自己的檔案）；ask 的「保留現值」用不到，指向一個空的暫存檔。
-ENV_FILE="$(mktemp)"
+ENV_FILE=/dev/null
 
 banner "Staging sync: GitHub App 與設定"
 
-# ── 1. 前置檢查 ────────────────────────────────────────────────────────────
 stage "檢查 gh 與權限"
 command -v gh >/dev/null 2>&1 || { warn "找不到 gh（https://cli.github.com）"; exit 1; }
 command -v jq >/dev/null 2>&1 || { warn "找不到 jq"; exit 1; }
@@ -231,7 +224,6 @@ gh variable list 2>/dev/null | grep -E '^STAGING_SYNC_' | sed 's/^/    /' || not
 gh secret list 2>/dev/null | grep -E '^STAGING_SYNC_' | sed 's/^/    /' || note "（還沒有 STAGING_SYNC_* secret）"
 pause "Enter 繼續"
 
-# ── 2. 建立 GitHub App ─────────────────────────────────────────────────────
 stage "建立 GitHub App"
 say "這個 App 負責每晚推 auto/main-into-staging 並開 PR（用它而不是 GITHUB_TOKEN，PR 才會觸發 CI）。"
 open_url "https://github.com/organizations/$ORG/settings/apps/new"
@@ -248,7 +240,6 @@ step "按 Create GitHub App。建立後的頁面上方有 Client ID（Iv… 開�
 ask CLIENT_ID "貼上 Client ID："
 ask APP_SLUG "貼上 App slug（網址 /apps/<slug> 的那段）："
 
-# ── 3. 私鑰 ────────────────────────────────────────────────────────────────
 stage "產生私鑰並存成 secret"
 open_url "https://github.com/organizations/$ORG/settings/apps/$APP_SLUG"
 step "在頁面下方 Private keys → Generate a private key，瀏覽器會下載一個 .pem 檔。"
@@ -268,7 +259,7 @@ fi
 say "✓ environment staging-sync 已建立，只允許 main 分支部署"
 if printf '%s' "$(<"$PEM_PATH")" | gh secret set STAGING_SYNC_PRIVATE_KEY --env staging-sync >/dev/null; then
   say "✓ 已把私鑰存成 environment secret STAGING_SYNC_PRIVATE_KEY"
-  # 早期版本（或手動）可能留下 repo 層級的同名 secret；它任何分支的 workflow 都讀得到，要刪掉。
+  # repo 層級的同名 secret 任何分支的 workflow 都讀得到，要刪掉。
   if gh secret list --json name --jq '.[].name' 2>/dev/null | grep -qx STAGING_SYNC_PRIVATE_KEY; then
     gh secret delete STAGING_SYNC_PRIVATE_KEY >/dev/null
     say "✓ 已刪除舊的 repo 層級 secret STAGING_SYNC_PRIVATE_KEY"
@@ -282,7 +273,6 @@ if confirm "私鑰已存進 GitHub secret，現在刪掉本機的 .pem 檔嗎？
   rm -f -- "$PEM_PATH" && say "已刪除 $PEM_PATH"
 fi
 
-# ── 4. 安裝 App 並啟用 workflow ────────────────────────────────────────────
 stage "把 App 安裝到 repo"
 open_url "https://github.com/organizations/$ORG/settings/apps/$APP_SLUG/installations"
 step "按 Install（或 Configure）→ Only select repositories → 選 ${REPO#*/} → Install。"
@@ -290,7 +280,6 @@ pause "裝好了按 Enter"
 # 變數放最後設：workflow 以 STAGING_SYNC_CLIENT_ID 是否存在判斷要不要跑，App 還沒裝好就設會讓每晚排程失敗。
 set_var STAGING_SYNC_CLIENT_ID "$CLIENT_ID"
 
-# ── 5. auto-merge 前置設定 ─────────────────────────────────────────────────
 stage "讓 staging 的同步 PR 自動合併（可略過）"
 say "自動合併需要兩件事，都是 repo 設定的變更："
 say "  1. 開啟 repo 的 Allow auto-merge。"
@@ -321,7 +310,6 @@ else
   note "略過：同步 PR 會照常開，由人合併（merge commit，不要 squash）。"
 fi
 
-# ── 6. 試跑 ────────────────────────────────────────────────────────────────
 stage "試跑（dry run，不會推送也不會開 PR）"
 if gh api "repos/$REPO/contents/.github/workflows/staging-sync.yml?ref=main" >/dev/null 2>&1; then
   gh workflow run staging-sync.yml -f dry_run=true
@@ -330,7 +318,7 @@ if gh api "repos/$REPO/contents/.github/workflows/staging-sync.yml?ref=main" >/d
   RUN_ID=$(gh run list --workflow staging-sync.yml --limit 1 --json databaseId --jq '.[0].databaseId')
   say "https://github.com/$REPO/actions/runs/$RUN_ID"
   if gh run watch "$RUN_ID" --exit-status >/dev/null 2>&1; then
-    say "✓ dry run 成功。今晚 02:00（台北）起每晚自動跑；要立刻真跑一次：gh workflow run staging-sync.yml -f dry_run=false"
+    say "✓ dry run 成功。今晚 01:23（台北）起每晚自動跑；要立刻真跑一次：gh workflow run staging-sync.yml -f dry_run=false"
   else
     warn "dry run 失敗，看上面的連結。常見原因：App 沒裝到這個 repo、Workflows 權限沒給、Client ID 貼錯。"
     SKIPPED+=("dry run 失敗：$RUN_ID")

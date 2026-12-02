@@ -1,5 +1,3 @@
-//! 身分服務（Google OIDC，S-08.2）。以 trait 包裝，測試時換成假實作。
-
 use async_trait::async_trait;
 use openidconnect::core::{CoreClient, CoreProviderMetadata, CoreResponseType};
 use openidconnect::reqwest;
@@ -18,7 +16,6 @@ pub struct AuthRequest {
     pub pkce_verifier: String,
 }
 
-/// 通過 ID token 驗證後的 Google 身分。
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub sub: String,
@@ -57,7 +54,6 @@ pub struct GoogleIdentity {
 }
 
 impl GoogleIdentity {
-    /// 啟動時探索 Google 的 OIDC 設定；失敗就不該啟動服務。
     pub async fn discover(
         client_id: &str,
         client_secret: &str,

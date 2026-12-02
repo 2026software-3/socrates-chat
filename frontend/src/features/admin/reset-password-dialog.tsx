@@ -16,24 +16,15 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 
-/**
- * 要重設的帳號：有電子郵件的帳號以信箱指定；沒有電子郵件的學生以學號指定（#413），
- * 對話框會顯示姓名與所屬教室供管理者核對。
- */
 export type ResetTarget =
   | { kind: 'email'; email: string }
   | { kind: 'student'; studentNumber: string; name: string | null; classroom: string }
 
-/** 對話框中指稱這個帳號的文字：有姓名就「姓名（學號）」。 */
 function labelOf(target: ResetTarget): string {
   if (target.kind === 'email') return target.email
   return target.name ? `${target.name}（${target.studentNumber}）` : target.studentNumber
 }
 
-/**
- * 管理者重設某個帳號的密碼：先確認，再把臨時密碼顯示一次（教師與學生共用）。
- * `target` 為 undefined 時不顯示；結束（取消或已記下）時呼叫 `onClose`。
- */
 export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget | undefined; onClose: () => void }) {
   const t = useT()
   const [resetting, setResetting] = useState(false)
@@ -50,7 +41,6 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
         '/api/admin/users/reset-password',
         body,
       )
-      // 信箱以伺服器正規化後實際重設的為準；學號則顯示姓名與學號
       const label = target.kind === 'email' ? (res.email ?? target.email) : labelOf(target)
       setIssued({ label, password: res.temporary_password })
     } catch (err) {

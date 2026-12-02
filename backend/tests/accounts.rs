@@ -1,5 +1,3 @@
-//! F-01.4 帳號停用與復原、F-22.1 稽核日誌、F-22.5 刪除學生帳號：行為與授權（合成資料）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -42,8 +40,7 @@ async fn audit_actions(pool: &PgPool) -> Vec<(String, String, Option<String>)> {
 async fn student_list_shows_account_state_to_teachers_and_admins_only(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // 另一位還沒登入過的名單學生
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &a.teacher,
         &a.classroom,
@@ -380,7 +377,6 @@ async fn disabled_account_cannot_use_password_login(pool: PgPool) {
     let res = login(temp).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert_eq!(json_body(res).await["error"]["code"], "account_disabled");
-    // 密碼不對時不揭露帳號狀態
     let res = login("wrong-password".into()).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
@@ -398,7 +394,6 @@ async fn deleting_a_student_removes_account_data_and_roster_entry(pool: PgPool) 
         .await
         .unwrap();
 
-    // 沒有再次確認（學號不符）不能刪
     let res = send(
         &app,
         json_req(
@@ -464,7 +459,6 @@ async fn deleting_a_student_removes_account_data_and_roster_entry(pool: PgPool) 
         )]
     );
 
-    // 再刪一次：已不存在
     let res = send(
         &app,
         json_req(
@@ -503,7 +497,6 @@ async fn delete_is_limited_to_teachers_and_never_removes_staff(pool: PgPool) {
             status
         );
     }
-    // 教師與管理者帳號不是學生帳號，不能從這裡刪
     for email in ["teacher@example.com", "admin@example.com"] {
         let res = send(
             &app,
@@ -524,15 +517,13 @@ async fn delete_is_limited_to_teachers_and_never_removes_staff(pool: PgPool) {
     );
 }
 
-/// 學生可以屬於多個教室：教師只能刪除「所有教室都是自己建立」的學生帳號，
-/// 其餘回與不存在相同的 404，管理者不受限。
 #[sqlx::test]
 async fn teachers_cannot_delete_students_outside_their_own_classrooms(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let second = add_teacher(&app, &a.admin, "sub-t2", "teacher2@example.com").await;
     let other_room = create_classroom(&app, &second, "別人的教室").await;
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &second,
         &other_room,
@@ -562,20 +553,16 @@ async fn teachers_cannot_delete_students_outside_their_own_classrooms(pool: PgPo
         }
     };
 
-    // 只在別的教師教室內的學生
     let res = delete(&a.teacher, "theirs@example.com").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(count("theirs@example.com").await, 1);
-    // 同時在兩位教師教室內的學生：只有管理者能刪
     let res = delete(&a.teacher, "student@example.com").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(count("student@example.com").await, 2);
-    // 不存在的帳號回應一致
     let res = delete(&a.teacher, "nobody@example.com").await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert!(audit_actions(&pool).await.is_empty());
 
-    // 自己教室內的學生可以刪；管理者可以刪任何人
     assert_eq!(
         delete(&second, "theirs@example.com").await.status(),
         StatusCode::NO_CONTENT
@@ -591,7 +578,8 @@ async fn teachers_cannot_delete_students_outside_their_own_classrooms(pool: PgPo
 async fn deleting_a_student_without_email_requires_student_number_confirmation(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    let response = import_roster(&app, &a.teacher, &a.classroom, "無信箱學生,87654321a,").await;
+    let response =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "無信箱學生,87654321a,").await;
     assert_eq!(response.status(), StatusCode::OK);
     let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE student_id = '87654321A'")
         .fetch_one(&pool)
