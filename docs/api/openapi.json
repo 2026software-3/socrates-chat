@@ -2616,6 +2616,82 @@
         }
       }
     },
+    "/api/admin/error-fingerprints": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Period"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依期間內次數由多到少，最多 50 筆",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFingerprintList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/health": {
       "get": {
         "tags": [
@@ -17001,6 +17077,114 @@
               "null"
             ],
             "description": "只有少數錯誤帶：指出是請求中的哪一項（例如 `primary`、`fallback_1`）"
+          }
+        }
+      },
+      "ErrorFingerprintItem": {
+        "type": "object",
+        "required": [
+          "fingerprint",
+          "level",
+          "target",
+          "location",
+          "first_seen",
+          "last_seen",
+          "total",
+          "trend"
+        ],
+        "properties": {
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期間內最近一次出現時所在請求的 trace；該 trace 不一定仍有保存的 span"
+          },
+          "level": {
+            "type": "string",
+            "description": "`warn` 或 `error`"
+          },
+          "location": {
+            "type": "string",
+            "description": "來源檔案與行號"
+          },
+          "target": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "所選期間內的次數"
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorFingerprintPoint"
+            }
+          }
+        }
+      },
+      "ErrorFingerprintList": {
+        "type": "object",
+        "required": [
+          "period",
+          "bucket",
+          "items"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "`trend` 的時間粒度：24 小時與 7 天為 `hour`，30 天為 `day`"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorFingerprintItem"
+            }
+          },
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          }
+        }
+      },
+      "ErrorFingerprintPoint": {
+        "type": "object",
+        "required": [
+          "bucket",
+          "count"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "format": "date-time",
+            "description": "該小時（或該日，視 `bucket`）的開始時間"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

@@ -140,6 +140,11 @@ struct SpanRecord {
 }
 
 impl Collector {
+    /// 請求內是否發生過需要保存這條 trace 的失敗（診斷失敗事件或 WARN／ERROR 日誌）。
+    pub(crate) fn failure_seen(&self) -> bool {
+        self.failure.load(Ordering::Relaxed)
+    }
+
     fn push(&self, record: SpanRecord) {
         let mut spans = lock(&self.spans);
         // 根 span 另外計算，所以子 span 最多 MAX_SPANS_PER_TRACE - 1 個。
@@ -252,7 +257,7 @@ pub(crate) fn finish(
     if IGNORED_ROUTES.contains(&route) {
         return;
     }
-    let failure = collector.failure.load(Ordering::Relaxed);
+    let failure = collector.failure_seen();
     let roll = (uuid::Uuid::new_v4().as_u128() % 100) as u8;
     if !should_keep(&state.config.trace_capture, status, failure, duration, roll) {
         return;

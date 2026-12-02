@@ -141,6 +141,7 @@ impl Modify for SessionCookie {
         crate::diagnostics::list,
         crate::trace_spans::list,
         crate::trace_spans::detail,
+        crate::error_fingerprints::list,
         crate::service_monitor::list,
         crate::service_monitor::check,
         crate::admin_health::health,
