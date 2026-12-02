@@ -1,4 +1,5 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -54,4 +55,10 @@ export function renderApp(ui: ReactElement | null = null, { route = '/', lang = 
       </AuthProvider>
     </I18nProvider>,
   )
+}
+
+/** 打開列或卡片右側的「更多」選單（Vedute MoreMenu），再選其中一項。 */
+export async function chooseMenuItem(trigger: HTMLElement, item: string | RegExp) {
+  await userEvent.click(trigger)
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }))
 }

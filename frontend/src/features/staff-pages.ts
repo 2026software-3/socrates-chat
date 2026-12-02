@@ -10,7 +10,6 @@ export {
   ClassroomActivityPage,
   ClassroomPage,
   ClassroomStudentPage,
-  ClassroomStudentsPage,
 } from '@/features/classrooms/classroom-pages'
 export { ClassroomsPage } from '@/features/classrooms/classrooms-page'
 export { TranscriptPage } from '@/features/classrooms/transcript-page'
