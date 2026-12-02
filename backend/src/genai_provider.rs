@@ -20,7 +20,8 @@ use genai::{
 
 use crate::{
     ai::{
-        AiError, AiProvider, AiRequest, AiStream, ChatRole, StructuredCompletion, StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ChatRole, StructuredCompletion,
+        StructuredRequest,
     },
     diagnostics::Failure,
 };
@@ -155,9 +156,8 @@ impl AiProvider for GenaiProvider {
             let model = model.clone();
             async move {
                 match event {
-                    Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(chunk.content)),
-                    // 模型開始推理、還沒有正文：算作首個 token，但不帶文字（S-03.5）
-                    Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(String::new())),
+                    Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(AiChunk::Text(chunk.content))),
+                    Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(AiChunk::ReasoningStarted)),
                     Ok(ChatStreamEvent::End(end)) => {
                         if let Some(u) = end.captured_usage {
                             *usage.lock().expect("usage lock poisoned") = TokenUsage::from(&u);

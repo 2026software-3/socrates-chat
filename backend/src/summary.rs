@@ -197,7 +197,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             let mut radar = None;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
-                radar = crate::radar::claim_after_summary(
+                radar = crate::radar::claim_after_summary_best_effort(
                     &mut tx,
                     id,
                     state.config.generation_stale_secs(),
@@ -731,21 +731,6 @@ pub(crate) struct SummaryQuery {
 
 const CURSOR_KIND: &str = "summaries_by_completion";
 
-const MAX_SEARCH_CHARS: usize = 100;
-
-fn like_pattern(q: &str) -> String {
-    let mut out = String::with_capacity(q.len() + 2);
-    out.push('%');
-    for c in q.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
-}
-
 struct Filters<'a> {
     student: Option<Uuid>,
     activity: Option<Uuid>,
@@ -790,18 +775,12 @@ impl SummaryQuery {
             Some(t) if t.trim().is_empty() => return Err(invalid()),
             Some(t) => Some(t),
         };
-        let q = match self.q.as_deref().map(str::trim) {
-            None => None,
-            Some(q) if q.is_empty() || q.chars().count() > MAX_SEARCH_CHARS => {
-                return Err(invalid());
-            }
-            Some(q) => Some(q),
-        };
+        let q = crate::pagination::search_term(self.q.as_deref())?;
         Ok(Filters {
             student,
             activity,
             topic,
-            search: q.map(like_pattern),
+            search: q.map(crate::pagination::like_pattern),
             fingerprint: fingerprint(classroom, student, activity, topic, q),
         })
     }

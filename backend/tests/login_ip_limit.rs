@@ -6,7 +6,9 @@ use axum::{body::Body, extract::ConnectInfo, http::StatusCode};
 use common::*;
 use serde_json::json;
 use socrates_chat_backend::{
-    auth_store::MAX_EMAIL_LOGIN_FAILURES, client_ip::parse_cidrs, login_rate_limit::BURST,
+    auth_store::MAX_EMAIL_LOGIN_FAILURES,
+    client_ip::parse_cidrs,
+    login_rate_limit::{DEFAULT_BURST, DEFAULT_REPLENISH},
 };
 use sqlx::PgPool;
 
@@ -348,7 +350,7 @@ async fn cheap_request(app: &axum::Router, peer: &str, xff: Option<&str>) -> Sta
 #[sqlx::test]
 async fn one_ip_flooding_the_login_endpoint_is_rate_limited(pool: PgPool) {
     let app = test_app(pool);
-    for i in 0..BURST {
+    for i in 0..DEFAULT_BURST {
         assert_ne!(
             cheap_request(&app, "198.51.100.7", None).await,
             StatusCode::TOO_MANY_REQUESTS,
@@ -403,15 +405,17 @@ async fn burst_and_replenish_interval_come_from_the_config(pool: PgPool) {
     );
 }
 
+const WHOLE_CLASS_BEHIND_ONE_CAMPUS_NAT: u32 = 60;
+const MIN_REPLENISH_SECS_AGAINST_ARGON2_FLOOD: u64 = 3;
 const _: () = {
-    assert!(socrates_chat_backend::login_rate_limit::DEFAULT_BURST >= 60);
-    assert!(socrates_chat_backend::login_rate_limit::DEFAULT_REPLENISH.as_secs() >= 3);
+    assert!(DEFAULT_BURST >= WHOLE_CLASS_BEHIND_ONE_CAMPUS_NAT);
+    assert!(DEFAULT_REPLENISH.as_secs() >= MIN_REPLENISH_SECS_AGAINST_ARGON2_FLOOD);
 };
 
 #[sqlx::test]
 async fn the_rate_limit_is_per_forwarded_client_behind_a_trusted_proxy(pool: PgPool) {
     let app = test_app_with_config(pool, FakeAi::with(vec![]), config_trusting("127.0.0.0/8"));
-    for _ in 0..BURST {
+    for _ in 0..DEFAULT_BURST {
         cheap_request(&app, "127.0.0.1", Some("203.0.113.9")).await;
     }
     assert_eq!(

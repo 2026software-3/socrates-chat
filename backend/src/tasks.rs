@@ -90,34 +90,39 @@ fn source_id(id: &str, start: NaiveDate) -> String {
     format!("{id}:{start}")
 }
 
+async fn claimed(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    source_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM point_ledger
+                        WHERE user_id = $1 AND source_type = 'task' AND source_id = $2)",
+    )
+    .bind(user_id)
+    .bind(source_id)
+    .fetch_one(conn)
+    .await
+}
+
 #[utoipa::path(get, path = "/api/tasks", tag = "tasks", summary = "我的任務", responses((status = 200, body = [TaskView])))]
 pub(crate) async fn list(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<TaskView>>, ApiError> {
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT t.id, t.period, t.goal, t.reward, p.start AS period_start,
-                    (SELECT count(*) FROM achievement_completion_events e
-                     WHERE e.user_id = $1
-                       AND e.completed_at >= (p.start::timestamp AT TIME ZONE 'Asia/Taipei')
-                       AND e.completed_at < ((p.start + CASE WHEN t.period = 'weekly' THEN 7 ELSE 1 END)::timestamp
-                                             AT TIME ZONE 'Asia/Taipei')) AS progress,
-                    EXISTS (SELECT 1 FROM point_ledger l
-                            WHERE l.user_id = $1 AND l.source_type = 'task'
-                              AND l.source_id = t.id || ':' || to_char(p.start, 'YYYY-MM-DD')) AS claimed
-             FROM tasks t
-             CROSS JOIN LATERAL (
-                 SELECT CASE WHEN t.period = 'weekly'
-                             THEN date_trunc('week', clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date
-                             ELSE (clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date END AS start
-             ) p
-             ORDER BY t.period",
-        )
-        .bind(cu.user.id)
-        .fetch_all(&state.pool)
-        .await?,
-    ))
+    let mut conn = state.pool.acquire().await?;
+    let tasks: Vec<Task> =
+        sqlx::query_as("SELECT id, period, goal, reward FROM tasks ORDER BY period")
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut views = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let start = period_start(&mut conn, &task.period).await?;
+        let progress = progress(&mut conn, cu.user.id, &task, start).await?;
+        let claimed = claimed(&mut conn, cu.user.id, &source_id(&task.id, start)).await?;
+        views.push(TaskView::new(task, start, progress, claimed));
+    }
+    Ok(Json(views))
 }
 
 #[utoipa::path(post, path = "/api/tasks/{id}/claim", tag = "tasks", summary = "領取任務獎勵", params(("id" = String, Path)), request_body = Claim, responses((status = 200, body = TaskView), (status = 409, body = crate::error::ErrorBody)))]

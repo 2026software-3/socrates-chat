@@ -17,7 +17,9 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    },
     app,
     config::Config,
     identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
@@ -189,13 +191,14 @@ impl AiProvider for FakeAi {
             self.scripts.lock().unwrap().pop_front()
         };
         match script {
-            Some(Script::Reply(chunks)) => {
-                Ok(stream::iter(chunks.into_iter().map(|c| Ok(c.to_string()))).boxed())
-            }
+            Some(Script::Reply(chunks)) => Ok(stream::iter(
+                chunks.into_iter().map(|c| Ok(AiChunk::Text(c.to_string()))),
+            )
+            .boxed()),
             Some(Script::FailAfter(chunks)) => Ok(stream::iter(
                 chunks
                     .into_iter()
-                    .map(|c| Ok(c.to_string()))
+                    .map(|c| Ok(AiChunk::Text(c.to_string())))
                     .chain([Err(AiError::unclassified())]),
             )
             .boxed()),
@@ -203,7 +206,7 @@ impl AiProvider for FakeAi {
             Some(Script::Paced(chunks, delay)) => Ok(stream::iter(chunks)
                 .then(move |c| async move {
                     tokio::time::sleep(delay).await;
-                    Ok(c.to_string())
+                    Ok(AiChunk::Text(c.to_string()))
                 })
                 .boxed()),
             Some(Script::Gated(chunks, mut gate)) => Ok(stream::once(async move {
@@ -211,7 +214,7 @@ impl AiProvider for FakeAi {
                 stream::iter(
                     chunks
                         .into_iter()
-                        .map(|c| Ok::<String, AiError>(c.to_string())),
+                        .map(|c| Ok::<AiChunk, AiError>(AiChunk::Text(c.to_string()))),
                 )
             })
             .flatten()
@@ -476,16 +479,16 @@ pub async fn create_classroom(app: &Router, cookie: &str, name: &str) -> String 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-pub async fn import_roster(
+pub async fn import_roster_linking_emails(
     app: &Router,
     cookie: &str,
     classroom: &str,
     text: &str,
 ) -> Response<Body> {
-    import_roster_as(app, Some(cookie), classroom, text).await
+    import_roster_linking_emails_as(app, Some(cookie), classroom, text).await
 }
 
-pub async fn import_roster_as(
+pub async fn import_roster_linking_emails_as(
     app: &Router,
     cookie: Option<&str>,
     classroom: &str,
@@ -645,7 +648,7 @@ pub async fn start_from_activity(app: &Router, cookie: &str, activity_id: &str) 
 }
 
 pub async fn add_student(app: &Router, a: &Actors, sub: &str, email: &str) -> String {
-    let res = import_roster(app, &a.admin, &a.classroom, email).await;
+    let res = import_roster_linking_emails(app, &a.admin, &a.classroom, email).await;
     assert!(res.status().is_success());
     login_as(app, sub, email).await
 }
@@ -779,7 +782,7 @@ pub async fn seed_classroom(app: &Router, admin: &str) -> (String, String) {
 pub async fn seed_actors(app: &Router) -> Actors {
     let admin = login_as(app, "sub-admin", "admin@example.com").await;
     let (teacher, classroom) = seed_classroom(app, &admin).await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &admin,
         &classroom,

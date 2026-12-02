@@ -3,7 +3,7 @@
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
-    AppState, ai::OpenAiProvider, ai_job_store, app, auth_store, catalog, complaints,
+    AppState, ai::SystemAiUnavailable, ai_job_store, app, auth_store, catalog, complaints,
     config::Config, demo, error, identity::GoogleIdentity, logging, password, radar_store,
     service_monitor, summary, summary_translation,
 };
@@ -85,13 +85,7 @@ async fn main() {
     .expect("failed to discover Google OIDC configuration");
 
     let addr = config.listen_addr.clone();
-    let ai = OpenAiProvider::new(
-        &config.openai_base_url,
-        config.openai_keys.clone(),
-        &config.openai_model,
-    )
-    .with_fallbacks(config.openai_fallback_models.clone())
-    .with_reasoning_effort(config.openai_reasoning_effort.clone());
+    let ai = SystemAiUnavailable::new(&config.openai_model);
     let state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
     state.spawn_housekeeping();
     socrates_chat_backend::topic_translations::spawn_worker(&state);

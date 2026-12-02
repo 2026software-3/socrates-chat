@@ -400,7 +400,8 @@ async fn selecting_an_activity_topic_still_enforces_authorization_and_availabili
     );
     let other_classroom = create_classroom(&app, &actors.teacher, "另一個教室").await;
     let response =
-        import_roster(&app, &actors.teacher, &other_classroom, "other@example.com").await;
+        import_roster_linking_emails(&app, &actors.teacher, &other_classroom, "other@example.com")
+            .await;
     assert!(response.status().is_success());
     let other = login_as(&app, "other-student", "other@example.com").await;
     let response = start_topic(&app, Some(&other), &activity, &second).await;

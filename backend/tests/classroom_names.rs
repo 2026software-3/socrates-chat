@@ -54,7 +54,7 @@ async fn published_in(app: &Router, a: &Actors, classroom: &str, title: &str) ->
 }
 
 async fn enroll_student(app: &Router, a: &Actors, classroom: &str) {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.admin,
         classroom,

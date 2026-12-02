@@ -478,27 +478,7 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
     }
 
     for node in &outline.nodes {
-        let mut seen = HashSet::new();
-        let mut cursor = node.id.as_str();
-        loop {
-            if !seen.insert(cursor) {
-                return Err(TreeError::Rejected(
-                    Rule::Cycle,
-                    format!("{} 上方存在循環", node.id),
-                ));
-            }
-            let current = &outline.nodes[by_id[cursor]];
-            match current.parent.as_deref() {
-                Some(parent) => cursor = parent,
-                None if cursor == root_id => break,
-                None => {
-                    return Err(TreeError::Rejected(
-                        Rule::NotConnectedToRoot,
-                        format!("{} 沒有連到主根", node.id),
-                    ));
-                }
-            }
-        }
+        check_ancestors_reach_root(node, &outline.nodes, &by_id, &root_id)?;
     }
 
     fn expand(idx: usize, nodes: &[OutlineNode], children: &[Vec<usize>]) -> DisplayNode {
@@ -518,6 +498,34 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         review_status: "unreviewed".into(),
         root: expand(root_idx, &outline.nodes, &children),
     })
+}
+
+fn check_ancestors_reach_root(
+    node: &OutlineNode,
+    nodes: &[OutlineNode],
+    by_id: &HashMap<&str, usize>,
+    root_id: &str,
+) -> Result<(), TreeError> {
+    let mut seen = HashSet::new();
+    let mut cursor = node.id.as_str();
+    loop {
+        if !seen.insert(cursor) {
+            return Err(TreeError::Rejected(
+                Rule::Cycle,
+                format!("{} 上方存在循環", node.id),
+            ));
+        }
+        match nodes[by_id[cursor]].parent.as_deref() {
+            Some(parent) => cursor = parent,
+            None if cursor == root_id => return Ok(()),
+            None => {
+                return Err(TreeError::Rejected(
+                    Rule::NotConnectedToRoot,
+                    format!("{} 沒有連到主根", node.id),
+                ));
+            }
+        }
+    }
 }
 
 fn escape_html(s: &str) -> String {

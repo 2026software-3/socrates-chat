@@ -27,8 +27,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, rules_version,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
+        TurnMeta, build_system_prompt, closing_instruction, rules_version,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, heard_only, load_messages},
@@ -539,7 +539,12 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
-    match save_reply(state, conv, &text, &meta, !reply.is_voice()).await {
+    let claim = if reply.is_voice() {
+        GenerationClaim::ReleaseAfterHeardSaved
+    } else {
+        GenerationClaim::ReleaseWithReply
+    };
+    match save_reply(state, conv, &text, &meta, claim).await {
         Ok(Some(saved)) => Ok(Done {
             event: event(
                 "done",
@@ -590,7 +595,8 @@ async fn attempt(
             Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
             Ok(Some(Err(error))) => return Err((error, emitted)),
             Ok(None) => break,
-            Ok(Some(Ok(chunk))) => {
+            Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+            Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                 got_chunk = true;
                 let out = splitter.push(&chunk);
                 if !out.is_empty() {
@@ -642,12 +648,42 @@ async fn dimension_context(
     ))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenerationClaim {
+    ReleaseWithReply,
+    ReleaseAfterHeardSaved,
+}
+
+async fn dimension_coverage(
+    tx: &mut sqlx::PgConnection,
+    conv: &Conversation,
+    meta: &TurnMeta,
+) -> Result<(Vec<String>, bool), sqlx::Error> {
+    if !conv.dimension_rules {
+        return Ok((Vec::new(), true));
+    }
+    // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
+    let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT t.dimensions, c.covered_dimensions,
+            COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
+                          THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
+                      AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
+         FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
+        .bind(conv.id).fetch_one(&mut *tx).await?;
+    let covered = meta.dimensions.covered(&previous, &asked);
+    let complete = dimensions.is_none()
+        || crate::dimension_dialogue::IDS
+            .iter()
+            .all(|id| covered.iter().any(|c| c == id));
+    Ok((covered, complete))
+}
+
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
     text: &str,
     meta: &TurnMeta,
-    release: bool,
+    claim: GenerationClaim,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
@@ -665,29 +701,12 @@ async fn save_reply(
         stage
     };
     let converge_ready = ready || (stage == 3 && meta.advance);
-    let (covered, coverage_ready) = if conv.dimension_rules {
-        // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
-        let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
-            "SELECT t.dimensions, c.covered_dimensions,
-                COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
-                              THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
-                          AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
-             FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
-            .bind(conv.id).fetch_one(&mut *tx).await?;
-        let covered = meta.dimensions.covered(&previous, &asked);
-        let complete = dimensions.is_none()
-            || crate::dimension_dialogue::IDS
-                .iter()
-                .all(|id| covered.iter().any(|c| c == id));
-        (covered, complete)
-    } else {
-        (Vec::new(), true)
-    };
+    let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
     let closing = meta.question_type.as_deref() == Some("wrap_up")
         && coverage_ready
         && (converge_ready
             || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
-    let release = release && !closing;
+    let release = claim == GenerationClaim::ReleaseWithReply && !closing;
     // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (

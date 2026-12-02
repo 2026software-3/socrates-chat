@@ -96,7 +96,7 @@ async fn owner_generates_validated_tree_and_reads_it_after_reloading(pool: PgPoo
 async fn tree_api_enforces_login_membership_role_and_ownership(pool: PgPool) {
     let ai = FakeAi::with(vec![]);
     let (app, a, conv) = fixture(&pool, ai.clone()).await;
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &a.admin,
         &a.classroom,

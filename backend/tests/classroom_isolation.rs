@@ -112,7 +112,7 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let topic = create_topic(app, &a, "電車難題").await;
     let room_b = create_classroom(app, &other_teacher, B_ROOM_NAME).await;
     assert!(
-        import_roster(app, &other_teacher, &room_b, B_EMAIL)
+        import_roster_linking_emails(app, &other_teacher, &room_b, B_EMAIL)
             .await
             .status()
             .is_success()
@@ -246,6 +246,23 @@ fn ep(method: &'static str, path: String, body: Option<Value>) -> Endpoint {
 impl Endpoint {
     fn is_student_side(&self) -> bool {
         self.path.starts_with("/api/conversations")
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Caller {
+    Teacher,
+    Student,
+    OutsideEveryRoster,
+}
+
+impl Caller {
+    fn refusal_matches_missing_resource(self, endpoint: &Endpoint) -> bool {
+        match self {
+            Self::Teacher => !endpoint.is_student_side(),
+            Self::Student => endpoint.is_student_side(),
+            Self::OutsideEveryRoster => false,
+        }
     }
 }
 
@@ -557,13 +574,13 @@ async fn another_classrooms_resources_look_exactly_like_missing_ones(pool: PgPoo
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
     let (a, b) = (s.target_a(), s.target_b());
-    for (who, cookie, side, target) in [
-        ("A 班教師", &s.a.teacher, Some(false), &b),
-        ("A 班學生", &s.a.student, Some(true), &b),
-        ("名單外帳號", &s.a.outsider, None, &b),
-        ("B 班教師", &s.other_teacher, Some(false), &a),
-        ("B 班學生", &s.b_student, Some(true), &a),
-        ("名單外帳號", &s.a.outsider, None, &a),
+    for (who, cookie, caller, target) in [
+        ("A 班教師", &s.a.teacher, Caller::Teacher, &b),
+        ("A 班學生", &s.a.student, Caller::Student, &b),
+        ("名單外帳號", &s.a.outsider, Caller::OutsideEveryRoster, &b),
+        ("B 班教師", &s.other_teacher, Caller::Teacher, &a),
+        ("B 班學生", &s.b_student, Caller::Student, &a),
+        ("名單外帳號", &s.a.outsider, Caller::OutsideEveryRoster, &a),
     ] {
         for (real, missing) in real_and_missing(target, &s.topic) {
             let rr = call(&app, &real, Some(cookie)).await;
@@ -572,7 +589,7 @@ async fn another_classrooms_resources_look_exactly_like_missing_ones(pool: PgPoo
                 target.room_name, real.method, real.path
             );
             assert_clean_refusal(&rr, target, &what);
-            if side != Some(real.is_student_side()) {
+            if !caller.refusal_matches_missing_resource(&real) {
                 continue;
             }
             let rn = call(&app, &missing, Some(cookie)).await;

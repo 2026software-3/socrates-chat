@@ -40,7 +40,7 @@ async fn audit_actions(pool: &PgPool) -> Vec<(String, String, Option<String>)> {
 async fn student_list_shows_account_state_to_teachers_and_admins_only(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &a.teacher,
         &a.classroom,
@@ -523,7 +523,7 @@ async fn teachers_cannot_delete_students_outside_their_own_classrooms(pool: PgPo
     let a = seed_actors(&app).await;
     let second = add_teacher(&app, &a.admin, "sub-t2", "teacher2@example.com").await;
     let other_room = create_classroom(&app, &second, "別人的教室").await;
-    import_roster(
+    import_roster_linking_emails(
         &app,
         &second,
         &other_room,
@@ -578,7 +578,8 @@ async fn teachers_cannot_delete_students_outside_their_own_classrooms(pool: PgPo
 async fn deleting_a_student_without_email_requires_student_number_confirmation(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    let response = import_roster(&app, &a.teacher, &a.classroom, "無信箱學生,87654321a,").await;
+    let response =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "無信箱學生,87654321a,").await;
     assert_eq!(response.status(), StatusCode::OK);
     let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE student_id = '87654321A'")
         .fetch_one(&pool)

@@ -11,7 +11,7 @@ async fn import(
     classroom: &str,
     text: &str,
 ) -> (StatusCode, Value) {
-    let res = import_roster_as(app, cookie, classroom, text).await;
+    let res = import_roster_linking_emails_as(app, cookie, classroom, text).await;
     (res.status(), json_body(res).await)
 }
 

@@ -20,7 +20,6 @@ pub const DEFAULT_BURST: u32 = 60;
 /// 額度回補的間隔。登入每次都要做一次 Argon2 雜湊，持續的洪水主要耗 CPU，
 /// 所以收緊的是持續速率而不是瞬間額度。
 pub const DEFAULT_REPLENISH: Duration = Duration::from_secs(3);
-pub const BURST: u32 = DEFAULT_BURST;
 const CLEANUP_EVERY: Duration = Duration::from_secs(60);
 
 pub(crate) const TOO_MANY_ATTEMPTS: ApiError = ApiError::new(

@@ -469,10 +469,10 @@ impl Monitor {
 
     async fn view(&self, pool: &PgPool, period_days: i64) -> ServicesView {
         let services: Vec<_> = self.services.iter().collect();
-        let (services, history_available) = rows(&services, pool, period_days).await;
+        let rows = rows(&services, pool, period_days).await;
         ServicesView {
-            services,
-            history_available,
+            services: rows.views,
+            history_available: rows.history_available,
             period_days,
             voice_nodes: Vec::new(),
         }
@@ -523,8 +523,9 @@ impl Monitor {
     ) -> std::collections::HashMap<String, ServiceView> {
         let owned = self.voice_services();
         let services: Vec<_> = owned.iter().map(|service| &**service).collect();
-        let (views, _) = rows(&services, pool, period_days).await;
-        views
+        rows(&services, pool, period_days)
+            .await
+            .views
             .into_iter()
             .map(|view| (view.name.clone(), view))
             .collect()
@@ -543,7 +544,12 @@ fn endpoint_target(url: &Url) -> String {
     }
 }
 
-async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> (Vec<ServiceView>, bool) {
+struct Rows {
+    views: Vec<ServiceView>,
+    history_available: bool,
+}
+
+async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> Rows {
     let now = Utc::now();
     let names: Vec<_> = services
         .iter()
@@ -576,7 +582,10 @@ async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> (Vec<Se
         })
         .collect();
     views.sort_by_key(|service| service.current.status != Status::Unhealthy);
-    (views, history.is_some())
+    Rows {
+        views,
+        history_available: history.is_some(),
+    }
 }
 
 /// 解析 `SERVICE_PROBE_INTERVAL_SECS`：未設定或空白用預設 30 秒；

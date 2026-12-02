@@ -426,13 +426,20 @@ impl AiActivity {
         self,
         state: &AppState,
         model: Option<&str>,
-        retry: i32,
+        caller_retries: i32,
         future: impl Future<Output = Result<T, crate::ai::AiError>>,
     ) -> Result<T, crate::ai::AiError> {
         crate::telemetry::in_component_span("ai", self.function, async {
             let started = Instant::now();
             let (result, trace) = traced(future).await;
-            self.record(state, model, retry, started, result.as_ref().err(), &trace);
+            self.record(
+                state,
+                model,
+                caller_retries,
+                started,
+                result.as_ref().err(),
+                &trace,
+            );
             result
         })
         .await
@@ -442,7 +449,7 @@ impl AiActivity {
         self,
         state: &AppState,
         model: Option<&str>,
-        retry: i32,
+        caller_retries: i32,
         started: Instant,
         error: Option<&crate::ai::AiError>,
         trace: &AiSnapshot,
@@ -452,7 +459,7 @@ impl AiActivity {
             .map(|error| error.provider_attempts)
             .filter(|attempts| *attempts > 0)
             .unwrap_or(trace.attempts);
-        let retries = retry + (attempts - 1).max(0);
+        let retries = caller_retries + (attempts - 1).max(0);
         let resolved_model = error
             .and_then(|error| error.model.clone())
             .or_else(|| trace.model.clone())
