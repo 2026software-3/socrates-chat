@@ -9,6 +9,7 @@ import {
   AdminPartsPage,
   AdminTasksPage,
   DiagnosticsPage,
+  MetricsPage,
   RosterPage,
   ServicesPage,
   SystemAiPage,
@@ -29,24 +30,24 @@ export const adminFeature: Feature = {
     { path: '/admin/topics', element: <TopicsPage />, access: 'admin' },
     { path: '/admin/services', element: <ServicesPage />, access: 'admin' },
     { path: '/admin/diagnostics', element: <DiagnosticsPage />, access: 'admin' },
+    { path: '/admin/metrics', element: <MetricsPage />, access: 'admin' },
     { path: '/admin/tasks', element: <AdminTasksPage />, access: 'admin' },
     { path: '/admin/parts', element: <AdminPartsPage />, access: 'admin' },
     { path: '/admin/announcements', element: <AdminAnnouncementsPage />, access: 'admin' },
   ],
-  // 同時具備教師／學生角色的管理者沿用一般導覽，另有管理者專屬頁面。
   nav: [
     { to: '/admin/teachers', labelKey: 'admin.nav.teachers', access: 'admin' },
     { to: '/admin/admins', labelKey: 'admin.nav.admins', access: 'admin' },
     { to: '/admin/system-ai', labelKey: 'systemAi.nav', access: 'admin' },
     { to: '/admin/services', labelKey: 'admin.nav.services', access: 'admin' },
     { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics', access: 'admin' },
+    { to: '/admin/metrics', labelKey: 'admin.nav.metrics', access: 'admin' },
     { to: '/admin/tasks', labelKey: 'tasks.admin', access: 'admin' },
     { to: '/admin/parts', labelKey: 'parts.admin', access: 'admin' },
     { to: '/admin/announcements', labelKey: 'admin.nav.announcements', access: 'admin' },
   ],
 }
 
-/** 純管理者（沒有教師／學生角色）的維運導覽：只有維運頁面。 */
 export const opsNav: NavItem[] = [
   { to: '/admin', labelKey: 'admin.nav.home', access: 'admin' },
   { to: '/admin/classrooms', labelKey: 'classrooms.nav', access: 'admin' },
@@ -56,6 +57,8 @@ export const opsNav: NavItem[] = [
   { to: '/admin/topics', labelKey: 'admin.nav.topics', access: 'admin' },
   { to: '/admin/books', labelKey: 'books.nav', access: 'admin' },
   { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics', access: 'admin' },
+  { to: '/admin/services', labelKey: 'admin.nav.services', access: 'admin' },
+  { to: '/admin/metrics', labelKey: 'admin.nav.metrics', access: 'admin' },
   { to: '/admin/tasks', labelKey: 'tasks.admin', access: 'admin' },
   { to: '/admin/parts', labelKey: 'parts.admin', access: 'admin' },
   { to: '/admin/announcements', labelKey: 'admin.nav.announcements', access: 'admin' },

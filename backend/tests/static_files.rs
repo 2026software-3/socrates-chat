@@ -1,5 +1,3 @@
-//! 由 Rust 後端提供前端建置產物（S-08.1：前端與 API 同網域）。
-
 mod common;
 
 use std::sync::Arc;
@@ -12,7 +10,6 @@ use common::*;
 use socrates_chat_backend::{AppState, app};
 use sqlx::postgres::PgPoolOptions;
 
-/// 建立含 `index.html` 與 `assets/app.js` 的暫存前端目錄，並回傳掛上它的 app。
 fn app_with_frontend() -> (Router, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("socrates-fe-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(dir.join("assets")).unwrap();
@@ -76,7 +73,6 @@ async fn hashed_assets_cache_forever_and_pages_revalidate() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// 重新部署後舊分頁要的 chunk 已不存在：回 404，不能把 `index.html` 當成 JS 回去，更不能讓它被長期快取。
 #[tokio::test]
 async fn a_missing_asset_is_404_not_the_spa() {
     let (app, dir) = app_with_frontend();
@@ -87,7 +83,6 @@ async fn a_missing_asset_is_404_not_the_spa() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// 建置時預先壓好的 `.gz`（Dockerfile）：瀏覽器接受 gzip 時直接送它，否則送原檔；沒有 `.gz` 的檔案照常送原檔。
 #[tokio::test]
 async fn serves_the_precompressed_file_when_the_client_accepts_gzip() {
     let (app, dir) = app_with_frontend();
@@ -115,7 +110,6 @@ async fn serves_the_precompressed_file_when_the_client_accepts_gzip() {
     assert!(!res.headers().contains_key(header::CONTENT_ENCODING));
     assert_eq!(text_body(res).await, "console.log('hi')");
 
-    // index.html 沒有 .gz：接受 gzip 也送原檔
     let res = send(&app, gzip("/")).await;
     assert!(!res.headers().contains_key(header::CONTENT_ENCODING));
     assert!(text_body(res).await.contains("<title>SPA</title>"));
@@ -137,7 +131,6 @@ async fn api_and_health_still_work_with_frontend_mounted() {
     let (app, dir) = app_with_frontend();
     let res = send(&app, get("/health", None)).await;
     assert_eq!(res.status(), StatusCode::OK);
-    // 未登入的 API 仍是 401，而不是被前端吃掉
     let res = send(&app, get("/api/me", None)).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     std::fs::remove_dir_all(dir).ok();

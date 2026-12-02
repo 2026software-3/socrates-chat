@@ -53,7 +53,6 @@ function localTime(iso: string | null): string {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-/** 目前時間（到分鐘）；新選的開放時間不可早於它，沿用 datetime-local 的格式當 min。 */
 function nowLocal(): string {
   return localTime(new Date().toISOString())
 }
@@ -62,7 +61,6 @@ function utcTime(local: string): string | null {
   return local ? new Date(local).toISOString() : null
 }
 
-/** 建立與編輯共用的表單。 */
 function ActivityForm({
   idPrefix,
   initial,
@@ -77,9 +75,7 @@ function ActivityForm({
   topicById: ReadonlyMap<string, Topic>
   topicsFailed: boolean
   submitLabel: string
-  /** 有值時多一顆「儲存並發布」按鈕（建立表單用）。 */
   publishLabel?: string
-  /** 失敗時 throw。 */
   onSubmit: (v: Values, publish: boolean) => Promise<void>
 }) {
   const t = useT()
@@ -88,20 +84,17 @@ function ActivityForm({
   const [titleError, setTitleError] = useState(false)
   const [topicError, setTopicError] = useState(false)
   const [serverError, setServerError] = useState<string>()
-  // 後端回 409 activity_topic_locked 後，已儲存的題目固定在最前面，只能在其後新增
   const [locked, setLocked] = useState(false)
   const busy = useRef(false)
 
   async function submit(e: FormEvent | undefined, publish = false) {
     e?.preventDefault()
     if (busy.current) return
-    // 活動至少要有一個題庫題目（S-04.7）；標題與題目都缺時一起提示
     const titleMissing = !values.title.trim()
     const topicMissing = values.topicIds.length === 0
     setTitleError(titleMissing)
     setTopicError(topicMissing)
     if (titleMissing || topicMissing) return
-    // 只擋「這次改動」的欄位：既有的過去時間（例如已結束的活動）不改就仍可儲存
     const now = nowLocal()
     if ((values.opensAt !== initial.opensAt && values.opensAt && values.opensAt < now) ||
         (values.closesAt !== initial.closesAt && values.closesAt && values.closesAt < now)) {
@@ -121,11 +114,9 @@ function ActivityForm({
       await onSubmit({ ...values, title: values.title.trim() }, publish)
     } catch (err) {
       if (isApiError(err) && err.code === 'activity_topic_locked') {
-        // 已有學生開始對話：題目清單還原成已儲存的內容並鎖住它們，教師只能在後面新增
         setValues((v) => ({ ...v, topicIds: initial.topicIds }))
         setLocked(true)
       }
-      // 前端自己丟的一般 Error（例如尚無可用教室）直接顯示其訊息
       setServerError(err instanceof Error && err.name !== 'ApiError' ? err.message : errorText(t, err))
     } finally {
       busy.current = false
@@ -239,7 +230,6 @@ function ActivityRow({
   const description = activity.translations?.[lang]?.description ?? activity.description
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    // Refresh on the exact next boundary, then schedule the following one.
     const next = [activity.opens_at, activity.closes_at].filter((v): v is string => !!v)
       .map((v) => new Date(v).getTime()).filter((v) => v > now).sort((a, b) => a - b)[0]
     if (next === undefined) return
@@ -335,17 +325,12 @@ function ActivityRow({
   )
 }
 
-/**
- * 教師／管理者：建立、編輯、發布、停止開放討論活動。
- * 帶 `classroomId` 時只管理該教室（教室頁內嵌），活動標題連到 `${detailBase}/${活動 id}` 的論點分布。
- */
 export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: string; detailBase?: string }) {
   const t = useT()
   const { lang } = useI18n()
   const classrooms = useFetch<Classroom[]>('/api/classrooms')
   const [roomId, setRoomId] = useState(classroomId ?? '')
   const writableRooms = useMemo(() => (classrooms.data ?? []).filter((r) => !r.is_archived), [classrooms.data])
-  // 只有確定載入且未封存的教室才可編輯；載入中或失敗時視為不可用
   const writableRoomIds = useMemo(() => new Set(writableRooms.map((r) => r.id)), [writableRooms])
   const selectedRoom = classroomId
     ? writableRoomIds.has(classroomId)
@@ -375,7 +360,6 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   const [editing, setEditing] = useState<Activity | null>(null)
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set())
   const busyRef = useRef(new Set<string>())
-  // 以活動 id 記錄列內錯誤，顯示在失敗的那一列
   const [rowError, setRowError] = useState<{ id: string; message: string }>()
 
   async function create(v: Values, publish: boolean) {
@@ -392,7 +376,6 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
       try {
         await api.post<Activity>(`/api/activities/${created.id}/publish`)
       } catch (err) {
-        // 草稿已建立，只是沒發布成功：關掉表單，讓教師從列表重試發布
         setCreating(false)
         list.reload()
         setRowError({ id: created.id, message: errorText(t, err) })
@@ -410,7 +393,6 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
       const accepted = await new Promise<boolean>((resolve) => setTopicConfirmation({ resolve }))
       if (!accepted) return
     }
-    // 只在題目清單有變動時才送 topic_ids：已有學生開始的活動不能動既有題目（409 activity_topic_locked），沒改就不該碰到它
     const topicChanged = v.topicIds.length !== a.topic_ids.length || v.topicIds.some((id, i) => id !== a.topic_ids[i])
     await api.patch<Activity>(`/api/activities/${a.id}`, {
       title: v.title,

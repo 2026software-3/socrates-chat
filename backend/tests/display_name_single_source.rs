@@ -1,10 +1,7 @@
-//! #548：顯示名稱只能經 `display_name_sql!` 解析；原始碼不得再以 `<別名>.display_name` 直接讀取該欄位。
-
 use std::{fs, path::Path};
 
 mod common;
 
-/// SQL 字串內的 `<別名>.display_name`（Rust 結構欄位存取不在引號內，不受影響）。
 fn raw_reads(line: &str) -> bool {
     line.split('"').skip(1).step_by(2).any(|literal| {
         literal.match_indices(".display_name").any(|(i, _)| {

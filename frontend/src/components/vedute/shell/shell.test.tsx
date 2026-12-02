@@ -132,6 +132,7 @@ describe('shell area definitions and route resolution', () => {
     expect(resolveCurrentArea('admin', '/admin/tasks', '')?.id).toBe('settings')
     expect(resolveCurrentArea('admin', '/admin/parts', '')?.id).toBe('settings')
     expect(resolveCurrentArea('admin', '/admin/services', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/metrics', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/complaints', '')?.id).toBe('logs')
   })
 
@@ -355,13 +356,11 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     await userEvent.click(await screen.findByRole('button', { name: '開啟導覽' }))
     expect(await screen.findByRole('dialog', { name: '主導覽' })).toBeInTheDocument()
 
-    // Crossing 768 -> 1024 closes the drawer; resizing back to 768 keeps it closed
     vp.resize(1024)
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '主導覽' })).not.toBeInTheDocument())
     vp.resize(768)
     expect(screen.queryByRole('dialog', { name: '主導覽' })).not.toBeInTheDocument()
 
-    // Crossing to 375 -> open PlanSheet -> resize to 768 closes sheet and releases trap
     vp.resize(375)
     const tabBar = screen.getByRole('navigation', { name: '主要區域' })
     await userEvent.click(within(tabBar).getByRole('button', { name: '廣場' }))

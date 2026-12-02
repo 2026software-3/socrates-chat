@@ -1,5 +1,3 @@
-//! F-03.4: generate and maintain the six topic-specific radar dimensions.
-
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
@@ -28,8 +26,9 @@ pub const PROMPT_VERSION: &str = "topic-dimensions-v1";
 pub const STANCE_VERSION: &str = "topic-stance-dimensions-v1";
 const LANGUAGES: [&str; 3] = ["zh-TW", "en", "es"];
 const IDS: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
+const ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE: usize = 2;
+const GENERATION_ATTEMPTS: usize = 2;
 
-/// 正在產生維度的題目；同一題目同時只跑一個產生工作，避免重複呼叫 AI。
 #[derive(Default)]
 pub struct Jobs(Mutex<HashSet<Uuid>>);
 
@@ -70,7 +69,6 @@ pub(crate) struct Localized {
 }
 
 impl Localized {
-    /// The text in `language`; anything but `en` and `es` reads the zh-TW slot.
     pub(crate) fn get(&self, language: &str) -> &str {
         match language {
             "en" => &self.en,
@@ -218,35 +216,48 @@ pub(crate) async fn retry(
     }
 }
 
-/// 背景產生；結果在 `topics.dimensions`，工作本身只記成功或固定錯誤代碼。
 async fn run_generation(state: AppState, job: Uuid, id: Uuid, language: String) {
-    let _ = ai_job_store::mark_running(&state.pool, job).await;
-    let outcome = match generate(&state, id, &language).await {
-        Err(error) => {
-            tracing::warn!(topic_id = %id, ?error, "topic dimensions job failed");
-            Err("internal")
-        }
-        Ok(()) => {
-            let done: Result<bool, sqlx::Error> =
-                sqlx::query_scalar("SELECT dimensions IS NOT NULL FROM topics WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&state.pool)
-                    .await
-                    .map(|v| v.unwrap_or(false));
-            match done {
-                Ok(true) => Ok(()),
-                Ok(false) => Err("ai_unavailable"),
-                Err(_) => Err("internal"),
+    crate::telemetry::in_component_span("background_job", "topic_dimensions", async {
+        let job_metric = state.metrics.track_background_job("topic_dimensions");
+        let _ = ai_job_store::mark_running(&state.pool, job).await;
+        let outcome = match generate(&state, id, &language).await {
+            Err(error) => {
+                tracing::warn!(
+                    topic_id = %id,
+                    code = error.code,
+                    status = error.status.as_u16(),
+                    "topic dimensions job failed"
+                );
+                Err("internal")
             }
+            Ok(()) => {
+                let done: Result<bool, sqlx::Error> =
+                    sqlx::query_scalar("SELECT dimensions IS NOT NULL FROM topics WHERE id = $1")
+                        .bind(id)
+                        .fetch_optional(&state.pool)
+                        .await
+                        .map(|v| v.unwrap_or(false));
+                match done {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("ai_unavailable"),
+                    Err(_) => Err("internal"),
+                }
+            }
+        };
+        let status = if outcome.is_ok() { "ok" } else { "failed" };
+        let finished = match outcome {
+            Ok(()) => ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await,
+            Err(code) => ai_job_store::finish_failed(&state.pool, job, code).await,
+        };
+        if let Err(error) = finished {
+            tracing::error!(
+                class = %crate::error::db_error_class(&error),
+                "topic dimensions job bookkeeping failed"
+            );
         }
-    };
-    let finished = match outcome {
-        Ok(()) => ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await,
-        Err(code) => ai_job_store::finish_failed(&state.pool, job, code).await,
-    };
-    if let Err(error) = finished {
-        tracing::error!(?error, "topic dimensions job bookkeeping failed");
-    }
+        job_metric.finish(status);
+    })
+    .await;
 }
 
 #[utoipa::path(patch, path = "/api/topics/{id}/dimensions", tag = "topics",
@@ -299,8 +310,6 @@ pub(crate) async fn update(
         if let Some(rubric) = edit.rubric {
             let rubric = clean_rubric(rubric).ok_or_else(invalid)?;
             if rubric != stored.rubric && rubric_language.as_deref() != Some(&body.language) {
-                // The rubric exists in one language only; editing it from another
-                // language view would overwrite it with text in the wrong language.
                 return Err(invalid());
             }
             if topic.has_had_conversation && rubric != stored.rubric {
@@ -367,15 +376,26 @@ pub fn parse_generation(raw: &str) -> Option<[Draft; 6]> {
 pub fn spawn(state: &AppState, id: Uuid, source: &str) {
     let state = state.clone();
     let source = source.to_owned();
-    tokio::spawn(async move {
-        if let Err(error) = generate(&state, id, &source).await {
-            tracing::warn!(topic_id = %id, ?error, "failed to generate topic dimensions");
-        }
-    });
+    tokio::spawn(crate::diagnostics::inherit_request(
+        crate::telemetry::in_component_span("background_job", "topic_dimensions", async move {
+            let job_metric = state.metrics.track_background_job("topic_dimensions");
+            match generate_inner(&state, id, &source).await {
+                Ok(true) => job_metric.finish("ok"),
+                Ok(false) => job_metric.finish("failed"),
+                Err(error) => {
+                    tracing::warn!(
+                        topic_id = %id,
+                        code = error.code,
+                        status = error.status.as_u16(),
+                        "failed to generate topic dimensions"
+                    );
+                    job_metric.finish("failed");
+                }
+            }
+        }),
+    ));
 }
 
-/// Rubric text is written in the topic author's language; fall back to
-/// zh-TW when the account language is not one of the supported three.
 fn source_language(language: &str) -> &'static str {
     LANGUAGES
         .iter()
@@ -384,27 +404,29 @@ fn source_language(language: &str) -> &'static str {
         .unwrap_or(LANGUAGES[0])
 }
 
-/// Also used by startup for the built-in trolley topic. A completed set is
-/// immutable to generation, even if another request already filled it. Only one
-/// generation per topic runs at a time; a concurrent call returns immediately.
+/// A completed set is immutable to generation, even if another request already filled it.
+/// Only one generation per topic runs at a time; a concurrent call returns immediately.
 pub async fn generate(state: &AppState, id: Uuid, source: &str) -> Result<(), ApiError> {
+    let _ = generate_inner(state, id, source).await?;
+    Ok(())
+}
+
+async fn generate_inner(state: &AppState, id: Uuid, source: &str) -> Result<bool, ApiError> {
     let source = source_language(source);
     let Some(_job) = state.dimension_jobs.start(id) else {
-        return Ok(());
+        return Ok(true);
     };
-    // A second pass picks up a title or guiding questions edited while the first ran.
-    for _ in 0..2 {
+    for _ in 0..ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE {
         let topic = {
             let mut conn = state.pool.acquire().await?;
             load(&mut conn, id).await?
         };
         if topic.dimensions.is_some() {
-            return Ok(());
+            return Ok(true);
         }
         let Some((dimensions, pending)) = prepare(state, &topic, source).await else {
-            return Ok(());
+            return Ok(false);
         };
-        // Discard a stale result instead of attaching it to a different question.
         let stored = sqlx::query(
             "UPDATE topics SET dimensions = $2, dimensions_prompt_version = $3,
                         dimensions_language = $4, dimensions_pending_languages = $5
@@ -420,10 +442,10 @@ pub async fn generate(state: &AppState, id: Uuid, source: &str) -> Result<(), Ap
         .execute(&state.pool)
         .await?;
         if stored.rows_affected() > 0 {
-            return Ok(());
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 async fn prepare(
@@ -438,7 +460,7 @@ async fn prepare(
         );
     }
     let generation = async {
-        for _ in 0..2 {
+        for _ in 0..GENERATION_ATTEMPTS {
             if let Ok(raw) = ask(state, request.clone()).await
                 && let Some(valid) = parse_generation(&raw)
             {
@@ -525,13 +547,16 @@ pub fn build_request(title: &str, guiding_questions: &[String], source: &str) ->
 }
 
 async fn ask(state: &AppState, request: AiRequest) -> Result<String, crate::ai::AiError> {
-    let system = state.system_route().await;
-    collect(
-        system.ai.as_ref(),
-        request,
-        state.config.ai_first_token_timeout,
-        state.config.ai_total_timeout,
-    )
+    crate::telemetry::in_component_span("ai", "topic_dimensions", async {
+        let system = state.system_route().await;
+        collect(
+            system.ai.as_ref(),
+            request,
+            state.config.ai_first_token_timeout,
+            state.config.ai_total_timeout,
+        )
+        .await
+    })
     .await
 }
 
@@ -559,9 +584,18 @@ async fn translate(
     {
         return Some(translated);
     }
+    let started = std::time::Instant::now();
     let request = build_translation_request(source, target, text);
-    let raw = ask(state, request).await.ok()?;
-    parse_translation(&raw)
+    let result = ask(state, request)
+        .await
+        .ok()
+        .and_then(|raw| parse_translation(&raw));
+    state.metrics.record_translation(
+        "ai",
+        if result.is_some() { "ok" } else { "error" },
+        started.elapsed(),
+    );
+    result
 }
 
 pub fn build_translation_request(source: &str, target: &str, text: [&str; 12]) -> AiRequest {

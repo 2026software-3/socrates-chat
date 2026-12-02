@@ -27,7 +27,6 @@ type Complaint = {
 type Filter = 'all' | Status
 const FILTERS: Filter[] = ['all', 'open', 'resolved']
 
-/** 管理者的客訴列表（S-17.4）：看原文、標記處理狀態、重寄失敗的通知信。 */
 export function AdminComplaintsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -97,7 +96,6 @@ export function AdminComplaintsPage() {
               >
                 {t(c.status === 'open' ? 'complaints.admin.resolve' : 'complaints.admin.reopen')}
               </Button>
-              {/* 沒寄出的都能重寄：failed；卡在 pending（寄送途中程序重啟）；skipped（設定 SMTP 之前送出的） */}
               {c.mail_status !== 'sent' ? (
                 <Button
                   size="sm"

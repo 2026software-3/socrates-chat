@@ -24,7 +24,6 @@ const classroom = (over: Partial<Classroom> = {}): Classroom => ({
   ai_model_missing: false,
   ...over,
 })
-/** 背景工作（GET /api/ai-jobs/{id}）：契約規定的欄位齊全，`over` 可帶 `error_code` 等額外欄位。 */
 const aiJob = (id: string, status: 'pending' | 'ready' | 'failed', over: Record<string, unknown> = {}) => ({
   id, kind: 'classroom_ai_settings', status, label_key: 'jobs.classroom_ai_settings', scope: { classroom_id: CID },
   started_at: '2026-11-18T01:00:00Z', finished_at: status === 'pending' ? null : '2026-11-18T01:00:05Z', retryable: false, ...over,
@@ -106,7 +105,6 @@ describe('ClassroomAiSettingsPage', () => {
       }),
     )
     await open()
-    // 還沒選供應商：不取清單、沒有建議
     const model = await screen.findByLabelText('模型 ID')
     expect(asked).toEqual([])
     expect(model).not.toHaveAttribute('list')
@@ -118,7 +116,6 @@ describe('ClassroomAiSettingsPage', () => {
     const options = Array.from(document.querySelectorAll(`datalist#${listId} option`)).map((o) => o.getAttribute('value'))
     expect(options).toEqual(['gpt-4o', 'gpt-4o-mini'])
 
-    // 清單以外的模型 ID 照樣能輸入並儲存；儲存內容與沒有清單時相同
     await userEvent.type(model, 'my-new-model')
     await userEvent.click(screen.getByRole('checkbox', { name: /我已確認符合我的授課與隱私需求/ }))
     await userEvent.click(screen.getByRole('button', { name: '驗證並儲存' }))
@@ -140,17 +137,14 @@ describe('ClassroomAiSettingsPage', () => {
     )
     await open()
     const model = await screen.findByLabelText('模型 ID')
-    // 取不到清單：說明並可直接輸入
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'anthropic')
     expect(await screen.findByText(/暫時無法取得這個供應商的模型清單，請直接輸入模型 ID/)).toBeInTheDocument()
     expect(model).not.toHaveAttribute('list')
     await userEvent.type(model, 'claude-typed')
     expect(model).toHaveValue('claude-typed')
-    // 沒有 key：不顯示額外說明，仍可輸入
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'openai')
     await waitFor(() => expect(screen.queryByText(/暫時無法取得這個供應商的模型清單/)).not.toBeInTheDocument())
     expect(model).not.toHaveAttribute('list')
-    // 請求失敗：整頁不受影響，仍可輸入
     await userEvent.selectOptions(screen.getByLabelText('供應商'), 'deepseek')
     expect(screen.getByRole('heading', { name: '教室 AI 設定' })).toBeInTheDocument()
     expect(model).not.toHaveAttribute('list')
@@ -261,7 +255,7 @@ describe('ClassroomAiSettingsPage', () => {
     expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
     expect(await screen.findByText(/可離開此頁/)).toBeInTheDocument()
     expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
-    expect(reloads).toBeGreaterThan(before)
+    await waitFor(() => expect(reloads).toBeGreaterThan(before))
   }, 15_000)
 
   it('translates verification failures and points at the failing model', async () => {

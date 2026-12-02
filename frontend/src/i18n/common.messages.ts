@@ -1,6 +1,5 @@
 import { defineMessages } from '@/i18n/define'
 
-/** 全站共用文字：外框、角色名稱、通用按鈕，以及後端錯誤碼（`error.<code>`，S-12.1）。 */
 export const common = defineMessages({
   'zh-TW': {
     'app.name': '蘇格拉底式對話學習',

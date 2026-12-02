@@ -38,14 +38,6 @@ async function translateText(translator: BrowserTranslator, text: string): Promi
   return parts.join('')
 }
 
-/**
- * Uses the browser's on-device Translator API when the requested pair is installed.
- * Returns `null` when the API is missing, the pair is unavailable or its language pack is not
- * installed yet (`create()` would wait on a large download), or translation fails, allowing the
- * caller to use its server-side fallback. A `downloadable` pack starts downloading in the
- * background (this call is the user gesture it needs) so later calls can translate on-device.
- * Blank texts are returned as `''` without being sent to the translator.
- */
 export async function translateInBrowser(source: Lang, target: Lang, texts: string[]): Promise<string[] | null> {
   const factory = (globalThis as typeof globalThis & { Translator?: BrowserTranslatorFactory }).Translator
   if (!factory) return null

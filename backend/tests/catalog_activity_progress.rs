@@ -1,5 +1,3 @@
-//! F-29.6：`GET /api/catalog` 的活動帶每題標題與該學生的對話狀態、整體完成度（Issue #391、S-04.7）。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -92,7 +90,6 @@ async fn catalog_shows_per_topic_progress_and_completion(pool: PgPool) {
     )
     .await;
 
-    // 還沒開始：依教師排定順序列出三題，沒有對話，未完成
     let card = catalog_activity(&app, &a.student, &activity).await;
     let topics = card["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 3);
@@ -108,7 +105,6 @@ async fn catalog_shows_per_topic_progress_and_completion(pool: PgPool) {
     assert!(topics.iter().all(|t| t["summary_ready"] == false));
     assert_eq!(card["completed"], false);
 
-    // 第一題進行中：帶對話 id 與狀態 active，尚無總結
     let c1 = start(&app, &a.student, &activity, &t1).await;
     let card = catalog_activity(&app, &a.student, &activity).await;
     let first = &card["topics"][0];
@@ -117,7 +113,6 @@ async fn catalog_shows_per_topic_progress_and_completion(pool: PgPool) {
     assert_eq!(first["summary_ready"], false);
     assert!(card["topics"][1]["conversation_id"].is_null());
 
-    // 完成 2 題：第 3 題仍可開始，活動尚未完成
     finish(&app, &pool, &a.student, &c1).await;
     let c2 = start(&app, &a.student, &activity, &t2).await;
     finish(&app, &pool, &a.student, &c2).await;
@@ -128,7 +123,6 @@ async fn catalog_shows_per_topic_progress_and_completion(pool: PgPool) {
     assert!(card["topics"][2]["conversation_id"].is_null());
     assert_eq!(card["completed"], false);
 
-    // 完成第 3 題：已完成
     let c3 = start(&app, &a.student, &activity, &t3).await;
     finish(&app, &pool, &a.student, &c3).await;
     let card = catalog_activity(&app, &a.student, &activity).await;

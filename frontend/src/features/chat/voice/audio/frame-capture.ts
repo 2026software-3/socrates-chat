@@ -1,7 +1,3 @@
-/**
- * 音訊管線的分幀段（S-05.5）：麥克風 → 可選的 DSP 階段 → AudioWorklet 分幀 → 消費者。
- * 幀處理不經過 React；消費者要自己決定何時才更新畫面。
- */
 import { PROCESSING_FEATURES, type MicrophoneDiagnostics, type ProcessingFeature } from '@/features/chat/voice/audio/microphone'
 
 const PROCESSOR_NAME = 'pcm-frame-processor'
@@ -9,10 +5,6 @@ const PROCESSOR_URL = `${import.meta.env.BASE_URL}audio/${PROCESSOR_NAME}.js`
 
 export type AudioFrame = { samples: Float32Array; sampleRate: number }
 
-/**
- * 日後接 SpeexDSP WASM 等處理的擴充點：以音訊節點的形式插入，才能跑在音訊執行緒。
- * 回音消除的實作還需要同步的播放參考訊號，這個介面不負責提供，見 S-05.5 文件。
- */
 export type DspStage = {
   name: string
   provides: readonly ProcessingFeature[]
@@ -41,14 +33,12 @@ function loadProcessor(ctx: AudioContext): Promise<void> {
 }
 
 export type FrameCapture = {
-  /** 拆掉這次建立的節點；可重複呼叫。不負責關閉 `stream` 或 `ctx`。 */
   stop: () => void
 }
 
 type CaptureOptions = {
   frameMs: number
   onFrame: (frame: AudioFrame) => void
-  /** AudioWorklet 執行中當掉。 */
   onError: (error: Error) => void
   stages?: readonly DspStage[]
   signal?: AbortSignal

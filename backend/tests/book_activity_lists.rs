@@ -1,4 +1,3 @@
-//! Keep customized activity reading lists through the actual activity PATCH endpoint.
 mod common;
 use axum::http::StatusCode;
 use common::*;

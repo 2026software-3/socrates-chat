@@ -6,8 +6,6 @@ import type { Roles } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** 個人設定的「更改密碼」（F-37、S-18）：所有有內建密碼的角色都能主動更改；全部使用合成資料。 */
-
 function mockDashboard() {
   server.use(
     http.get('/api/dashboard/me', () =>
@@ -16,7 +14,6 @@ function mockDashboard() {
   )
 }
 
-/** 以指定角色開啟個人設定，`can_change_password` 由呼叫端決定（後端的 `/api/me` 欄位）。 */
 async function openSettings(roles: Partial<Roles>, canChange = true) {
   mockDashboard()
   mockMe(makeMe(roles, { can_change_password: canChange }))
@@ -25,7 +22,6 @@ async function openSettings(roles: Partial<Roles>, canChange = true) {
 }
 
 
-/** 頁面上只有一個「更改密碼」按鈕；表單在按下後的彈出視窗裡（S-18）。 */
 const section = () => screen.getByRole('dialog', { name: '更改密碼' })
 
 async function openDialog() {
@@ -71,7 +67,6 @@ describe('change password in the personal settings', () => {
     await openSettings({ student: true })
     await fill('old-pass-123', 'new-pass-456', 'new-pass-456')
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改')
-    // 失敗與前端檢查的路徑也一樣：視窗裡按 Enter 或送出都不會碰到外層的個人設定表單
     await openDialog()
     await userEvent.type(within(section()).getByLabelText('目前密碼'), 'x{Enter}')
     await userEvent.keyboard('{Escape}')
@@ -87,18 +82,13 @@ describe('change password in the personal settings', () => {
     expect(form.getByLabelText('確認新密碼')).toBeInTheDocument()
   })
 
-  // 教師與純管理者沒有個人設定頁（/dashboard 只給學生），他們在 /account 更改密碼，見 features/account
-
   it('has no button when the backend says the account cannot change its password, and says why in the settings', async () => {
-    // 只用 Google 登入的帳號沒有內建密碼，或示範模式的示範帳號
     await openSettings({ student: true }, false)
     expect(screen.queryByRole('button', { name: '更改密碼' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
-    // 不讓學生以為功能壞掉：個人設定裡（按鈕本來的位置）顯示說明，與教師、管理者的帳號頁同一句
     const settings = screen.getByRole('form', { name: '個人設定' })
     expect(within(settings).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
     expect(within(settings).getByRole('button', { name: '儲存' })).toBeInTheDocument()
-    // 只是說明，不是錯誤
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -112,7 +102,6 @@ describe('change password in the personal settings', () => {
     ['Spanish', 'es', 'Esta cuenta no puede cambiar su contraseña aquí.'],
   ] as const)('explains it in %s too', async (_name, lang, text) => {
     mockDashboard()
-    // 畫面語言跟著使用者的偏好（`me.language`），所以從這裡設
     mockMe(makeMe({ student: true }, { can_change_password: false, language: lang }))
     renderApp(null, { route: '/account', lang })
     expect(await screen.findByText(text)).toBeInTheDocument()
@@ -129,13 +118,10 @@ describe('change password in the personal settings', () => {
     await openSettings({ student: true })
     await fill('old-pass-123', 'new-pass-456', 'new-pass-456')
 
-    // 成功後彈出視窗關閉，確認訊息留在頁面上
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(posts).toEqual([{ current_password: 'old-pass-123', new_password: 'new-pass-456' }])
-    // 仍留在個人設定：目前的登入保持，不會被帶去登入頁
     expect(screen.getByRole('heading', { name: '個人設定' })).toBeInTheDocument()
-    // 再開一次，欄位是空的：密碼不留在畫面或元件裡
     await openDialog()
     expect(within(section()).getByLabelText('目前密碼')).toHaveValue('')
     expect(within(section()).getByLabelText('新密碼')).toHaveValue('')
@@ -169,7 +155,6 @@ describe('change password in the personal settings', () => {
     await fill('old-pass-123', 'new-pass-456', 'new-pass-456')
     expect(await within(section()).findByRole('alert')).toHaveTextContent(text)
     expect(within(section()).queryByRole('status')).not.toBeInTheDocument()
-    // 失敗時保留輸入，使用者只要修正一欄；不把密碼清掉也不顯示出來
     await waitFor(() => expect(within(section()).getByLabelText('新密碼')).toHaveValue('new-pass-456'))
     expect(within(section()).getByLabelText('新密碼')).toHaveAttribute('type', 'password')
   })

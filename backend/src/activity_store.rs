@@ -1,8 +1,3 @@
-//! F-28.3 活動資料存取：活動屬於教室（S-14）；題目是全域的，活動只引用它。
-//!
-//! 教師端的查詢一律經過教室（`JOIN classrooms`）：教師只看得到自己建立的教室，管理者看全部。
-//! 學生端只看得到自己所在教室名單內、已發布的活動。
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -30,14 +25,12 @@ pub struct Activity {
     pub created_at: DateTime<Utc>,
 }
 
-/// `topic_ids`（依順序）與相容舊欄位 `topic_id`（第一個題目）兩個輸出欄位；需搭配 `topic_join!`。
 macro_rules! topic_columns {
     () => {
         "COALESCE(tp.ids, ARRAY[]::uuid[]) AS topic_ids, tp.ids[1] AS topic_id"
     };
 }
 
-/// 取得活動（table alias 為 `$alias`）的有序題目陣列 `tp.ids`。
 macro_rules! topic_join {
     ($alias:literal) => {
         concat!(
@@ -189,12 +182,10 @@ pub async fn set_status_writable(
     .await
 }
 
-/// 學生可選的活動：已發布、未封存、在開放期間內（以資料庫時間計算），且所在教室的名單內有這位學生。
 pub async fn list_published_for_student(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Vec<PublishedActivity>, sqlx::Error> {
-    // 同一個查詢帶出教室名稱：活動都在學生名單內的教室，所以只會有學生自己所在教室的名稱（S-14）
     sqlx::query_as(concat!(
         "SELECT a.id, a.title, a.description, a.translations, ",
         topic_columns!(),
@@ -214,8 +205,6 @@ pub async fn list_published_for_student(
     .await
 }
 
-/// 學生可選的已發布活動，多帶所屬教室名稱（S-14）。
-/// 學生看得到的教室資訊只有名稱，不含教師、教室說明或其他學生。
 #[derive(Debug, FromRow)]
 pub struct PublishedActivity {
     #[sqlx(flatten)]
@@ -253,7 +242,6 @@ pub struct StudentActivity {
     pub completed: bool,
 }
 
-/// 學生可選的活動，附上該學生在每題的對話狀態。
 pub async fn list_published_with_progress(
     pool: &PgPool,
     user_id: Uuid,
@@ -304,7 +292,6 @@ pub async fn list_published_with_progress(
         .collect())
 }
 
-/// 學生可以開始對話的活動。
 #[derive(Debug, FromRow)]
 pub struct Startable {
     pub id: Uuid,

@@ -1,6 +1,3 @@
-//! F-10 語音備援：授權、輸入驗證、錯誤邊界，以及對本機假 OpenAI 伺服器的請求格式（合成資料）。
-//! 音訊只在記憶體中轉送，不保存（S-05.4）。
-
 mod common;
 
 use std::{
@@ -27,7 +24,6 @@ use socrates_chat_backend::{
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
-/// 假的語音服務：記錄收到的內容，並依設定成功或失敗。
 #[derive(Default)]
 struct FakeVoice {
     fail: bool,
@@ -71,7 +67,6 @@ impl VoiceProvider for FakeVoice {
     }
 }
 
-/// 自架語音：合成會停住，直到測試放行，用來讓請求同時進行。
 struct HeldVoice {
     entered: Notify,
     release: Notify,
@@ -102,7 +97,6 @@ impl HeldVoice {
         })
     }
 
-    /// 等一個請求開始合成；請求被擋下時要失敗，而不是一直等。
     async fn wait_for_synthesis(&self) {
         tokio::time::timeout(Duration::from_secs(5), self.entered.notified())
             .await
@@ -168,7 +162,6 @@ async fn transcribe_returns_text_and_passes_language_and_mime(pool: PgPool) {
     );
 }
 
-/// 被拒絕的上傳內容不得出現在錯誤回應裡。
 const UNAUTHORIZED_AUDIO: &[u8] = b"UNAUTHORIZED_AUDIO_PAYLOAD";
 
 #[sqlx::test]
@@ -248,13 +241,11 @@ async fn transcribe_validates_input(pool: PgPool) {
         ),
     )
     .await;
-    // 與其他端點相同的 JSON 錯誤格式（#324）
     assert_json_error(res, StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large").await;
 }
 
 #[sqlx::test]
 async fn transcribe_accepts_audio_larger_than_the_json_body_limit(pool: PgPool) {
-    // 語音辨識有自己的 10 MB 上限，不受全域 JSON body 上限影響（#324）
     let voice = Arc::new(FakeVoice::default());
     let app = app_with_voice(pool, voice.clone());
     let a = seed_actors(&app).await;
@@ -331,7 +322,6 @@ async fn self_hosted_speech_is_not_ai_usage_and_goes_sentence_by_sentence(pool: 
     };
     let app = app_with_voice_config(pool, Arc::new(voice), config);
     let a = seed_actors(&app).await;
-    // 超過額度也能唸：自架服務不是外部 AI 費用
     for _ in 0..3 {
         let res = send(&app, speech_req(&a.student)).await;
         assert_eq!(res.status(), StatusCode::OK);
@@ -359,7 +349,6 @@ async fn self_hosted_speech_allows_one_request_per_user_at_a_time(pool: PgPool) 
     voice.release.notify_one();
     assert_eq!(running.await.unwrap(), StatusCode::OK);
 
-    // 前一個結束後名額就釋出
     let again = {
         let (app, cookie) = (app.clone(), a.student.clone());
         tokio::spawn(async move { send(&app, speech_req(&cookie)).await.status() })
@@ -375,7 +364,6 @@ async fn self_hosted_speech_frees_the_slot_when_the_client_goes_away(pool: PgPoo
     let app = app_with_voice(pool, voice.clone());
     let a = seed_actors(&app).await;
 
-    // 學生打斷時前端中止請求，後端的 handler 就被丟棄
     let interrupted = {
         let (app, cookie) = (app.clone(), a.student.clone());
         tokio::spawn(async move { send(&app, speech_req(&cookie)).await.status() })
@@ -460,7 +448,6 @@ async fn provider_failure_is_a_bad_gateway_without_internal_details(pool: PgPool
 
 #[sqlx::test]
 async fn voice_is_unavailable_until_models_are_configured(pool: PgPool) {
-    // 預設設定沒有語音模型（具體模型尚未決定）
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let res = send(
@@ -488,11 +475,8 @@ async fn voice_is_unavailable_until_models_are_configured(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
-// ---- OpenAiVoice 對本機假伺服器 ----
-
 type Captured = Arc<Mutex<Vec<(String, String, Vec<u8>)>>>;
 
-/// 回報收到的路徑、授權標頭與本文；辨識回 JSON，合成回固定位元組。
 async fn spawn_fake_openai() -> (String, Captured) {
     async fn handle(State(c): State<Captured>, req: Request<Body>) -> axum::response::Response {
         let path = req.uri().path().to_string();
@@ -556,7 +540,6 @@ async fn openai_voice_sends_multipart_transcription_with_model_and_language() {
 
 #[tokio::test]
 async fn openai_voice_sends_transcription_to_the_stt_base_url_when_set() {
-    // 辨識可指向自架的 Whisper 服務；合成與對話仍走 OPENAI_BASE_URL
     let (chat_base, chat_calls) = spawn_fake_openai().await;
     let (stt_base, stt_calls) = spawn_fake_openai().await;
     let mut c = test_config();
@@ -629,7 +612,6 @@ async fn speech_stays_metered_without_a_tts_base_url() {
 
 #[tokio::test]
 async fn openai_voice_reports_failure_when_the_service_is_unreachable() {
-    // 預設假位址 127.0.0.1:1 連不上
     let v = openai_voice("http://127.0.0.1:1");
     let expected =
         VoiceError::Classified(socrates_chat_backend::diagnostics::Failure::ConnectionFailed);
@@ -667,7 +649,6 @@ async fn openai_voice_failures_never_change_the_shared_key_state() {
             v.speak("hi", "en").await,
             Err(VoiceError::Classified(class))
         );
-        // 語音端點的錯誤（例如模型沒開放）不能讓對話用的 key 被冷卻或停用
         assert_eq!(c.openai_keys.usable_count(), 1, "{status}");
         assert!(c.openai_keys.acquire().is_some(), "{status}");
     }
@@ -675,7 +656,6 @@ async fn openai_voice_failures_never_change_the_shared_key_state() {
 
 #[tokio::test]
 async fn self_hosted_transcription_needs_no_openai_key_and_sends_none() {
-    // 主機 key 淘汰後：自架 Whisper 不需要也不會收到任何 OpenAI 金鑰
     let (stt_base, stt_calls) = spawn_fake_openai().await;
     let mut c = test_config();
     c.openai_keys = std::sync::Arc::new(socrates_chat_backend::key_pool::KeyPool::empty());

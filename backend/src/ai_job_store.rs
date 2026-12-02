@@ -1,5 +1,3 @@
-//! 背景 AI 工作的資料表操作（`ai_jobs`，S-20 §3.1）。
-//!
 //! 登記工作是一次已提交的 INSERT，呼叫端在它之後才 `tokio::spawn`：請求被取消也不會留下沒有紀錄的工作，
 //! 也不會重複扣額度。同一個 `scope_key` 未結束的工作只能有一筆（部分唯一索引），再次登記回傳既有的那筆。
 //! 狀態只能從 `pending`／`running` 往 `ready`／`failed` 走：被標記為中斷的工作，晚到的結果不會再寫回去。
@@ -9,7 +7,6 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// 已結束的工作保留幾天後清除（暫定，S-20 §6）。
 const RETAIN_DAYS: i32 = 7;
 
 pub enum Registered {
@@ -19,7 +16,6 @@ pub enum Registered {
     Existing(Uuid),
 }
 
-/// 登記一個工作（`pending`）。
 pub async fn register(
     pool: &PgPool,
     owner: Uuid,
@@ -39,7 +35,6 @@ pub async fn register(
     .bind(stale_secs)
     .execute(pool)
     .await?;
-    // 順手清掉過期的已結束工作（有索引，量很小）
     sqlx::query(
         "DELETE FROM ai_jobs WHERE finished_at IS NOT NULL
            AND finished_at < now() - make_interval(days => $1)",
@@ -92,7 +87,6 @@ pub async fn active_for(
     .await
 }
 
-/// 工作開始執行。
 pub async fn mark_running(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE ai_jobs SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'pending'",

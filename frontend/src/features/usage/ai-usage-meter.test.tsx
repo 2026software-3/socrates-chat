@@ -15,7 +15,6 @@ const usage = (over: Partial<AiUsage> = {}): AiUsage => ({
   ...over,
 })
 
-/** 依序回傳；最後一個會一直重複。 */
 function mockUsage(...list: AiUsage[]) {
   let i = 0
   server.use(http.get('/api/me/usage', () => HttpResponse.json(list[Math.min(i++, list.length - 1)])))

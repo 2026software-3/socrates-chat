@@ -1,4 +1,3 @@
-//! Teacher book lookup. Credentials stay server-side; provider failures never trigger fallback.
 use crate::diagnostics::Failure;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -106,7 +105,6 @@ impl HttpBookSource {
             ol_last_request: Arc::default(),
         }
     }
-    /// Shorter budgets for deterministic fake-server tests; production defaults to ten seconds.
     pub fn with_provider_timeout(mut self, timeout: Duration) -> Self {
         self.provider_timeout = timeout;
         self
@@ -473,7 +471,6 @@ fn matches_query(book: &BookCandidate, query: &str) -> bool {
         .split_whitespace()
         .all(|word| haystack.contains(&word.to_lowercase()))
 }
-/// ISBN-10/13 checksum and canonical comparison; no provider guesses.
 pub fn isbn13(value: &str) -> Option<String> {
     let s: String = value
         .chars()
@@ -528,7 +525,6 @@ pub fn isbn13(value: &str) -> Option<String> {
         .then_some(s)
 }
 
-// Other editions deliberately use Open Library work relations independently of Google lookup.
 fn ol_key(value: &str, kind: &str, suffix: char) -> bool {
     value
         .strip_prefix(&format!("/{kind}/OL"))
@@ -816,7 +812,6 @@ mod tests {
             server.abort();
         }
 
-        // Timeout without fixed sleep
         let (url, server) = mock_server(
             StatusCode::OK,
             "{}".to_owned(),
@@ -838,7 +833,6 @@ mod tests {
         );
         server.abort();
 
-        // Open Library 503 when no key is set
         let (url, server) = mock_server(
             StatusCode::OK,
             "{}".to_owned(),

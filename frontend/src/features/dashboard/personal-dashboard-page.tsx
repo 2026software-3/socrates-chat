@@ -9,7 +9,6 @@ import { useI18n, useT } from '@/i18n'
 import type { PersonalDashboard } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/** 學生帳號頁（S-18）裡的儀表板內容：自己的對話數量、最近完成的討論（主張、立場、回合數）。只算自己的資料。 */
 export function PersonalDashboardContent() {
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<PersonalDashboard>(`/api/dashboard/me?language=${lang}`)

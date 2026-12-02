@@ -12,7 +12,6 @@ export type StackBarSegment = {
   tone?: StackBarTone
 }
 
-/** DESIGN.md The No Right-or-Wrong Rule：龐貝藍 → 赭金 → 銅綠 → 淡墨未表態 */
 const DEFAULT_TONES: readonly StackBarTone[] = ['caeruleum', 'ochra', 'aerugo', 'neutral']
 
 function toneClass(tone: StackBarTone, onPaper: boolean): string {

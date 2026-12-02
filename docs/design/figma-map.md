@@ -697,6 +697,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/admin/complaints` | `complaints/admin-complaints-page.tsx` | 管理者客訴列表 |
 | `/admin/services` | `admin/services-page.tsx` | 服務健康度（S-09.3） |
 | `/admin/diagnostics` | `admin/diagnostics-page.tsx` | 診斷 |
+| `/admin/metrics` | `admin/metrics-page.tsx` | 系統指標（#581） |
 | `/admin/announcements` | `announcements/admin-announcements-page.tsx` | 公告與維護模式（S-15） |
 | `/admin/system-ai` | `keys/system-ai-page.tsx` | 系統 AI 設定 |
 | `/admin/teachers/keys` | `keys/admin-keys-page.tsx` | 教師金鑰 |

@@ -34,8 +34,6 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
     percentage: pct.format(total > 0 ? group.count / total : 0),
   }))
 
-  // 重新分組是背景工作（S-20）：切頁也照跑，進度由全域追蹤器顯示。這裡只看這個題目有沒有進行中的重新分組，
-  // 它結束（成功或失敗）時重新載入儀表板；失敗另由全域通知說明。
   const active = usePollState<{ jobs: ActiveJob[] }>('active-jobs')
   const running = (active.data?.jobs ?? []).some(
     (j: ActiveJob) => j.kind === 'regroup' && j.status === 'pending' && j.scope.activity_id === activityId && j.scope.topic_id === topic.topic_id,
@@ -52,7 +50,6 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
     try {
       await api.post('/api/dashboard/class/regroup', { activity_id: activityId, topic_id: topic.topic_id })
       setConfirming(false)
-      // 202：背景工作已登記，叫全域追蹤器馬上查；舊版 204 代表已經同步完成
       wakeAiJobs()
       onChanged()
     } catch (e) {

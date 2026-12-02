@@ -2796,6 +2796,58 @@
         }
       }
     },
+    "/api/admin/metrics": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "匯出 Prometheus 系統指標",
+        "description": "以 Prometheus 文字格式（0.0.4）匯出 HTTP、AI、背景工作、連線池與周邊服務的 Counter／Gauge／Histogram 指標。限系統管理者或設定了 `METRICS_TOKEN` 的 Bearer 憑證使用，不含任何個資或對話原文。",
+        "operationId": "scrape",
+        "responses": {
+          "200": {
+            "description": "Prometheus 文字格式指標",
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入或 Bearer token 無效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "非系統管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/parts": {
       "get": {
         "tags": [
@@ -3693,7 +3745,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "設定系統用途的供應商與模型（儲存前驗證）",
+        "summary": "設定系統用途的主模型與備援（儲存前驗證）",
         "operationId": "set_model",
         "requestBody": {
           "content": {
@@ -3716,7 +3768,7 @@
             }
           },
           "400": {
-            "description": "供應商不支援、模型格式不正確、沒有該供應商的 key 或模型驗證失敗"
+            "description": "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_streaming_unsupported、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -16581,6 +16633,25 @@
           "unhealthy"
         ]
       },
+      "FallbackBody": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "example": "deepseek-chat",
+            "maxLength": 200
+          },
+          "provider": {
+            "type": "string",
+            "example": "deepseek"
+          }
+        },
+        "additionalProperties": false
+      },
       "Health": {
         "type": "object",
         "required": [
@@ -17114,6 +17185,13 @@
           "model"
         ],
         "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FallbackBody"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商；整組取代，不給就是沒有備援"
+          },
           "model": {
             "type": "string",
             "example": "gpt-4o-mini",
@@ -17141,6 +17219,25 @@
           "provider": {
             "type": "string",
             "example": "openai"
+          }
+        }
+      },
+      "ModelChoiceItem": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
           }
         }
       },
@@ -17173,9 +17270,17 @@
         "required": [
           "provider",
           "provider_name",
-          "model"
+          "model",
+          "fallbacks"
         ],
         "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelChoiceItem"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商"
+          },
           "model": {
             "type": "string"
           },

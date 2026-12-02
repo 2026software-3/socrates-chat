@@ -6,11 +6,8 @@ import type { Me, Roles } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** `/account`（F-37、S-18）：教師與管理者更改密碼的地方，所有已開通的角色都進得去；全部使用合成資料。 */
-
 const emptyDashboard = { total_conversations: 0, completed: 0, total_turns: 0, recent: [] }
 
-/** 學生的帳號頁會讀個人儀表板；教師與管理者不會（見下面的測試）。 */
 function mockDashboard(data: object = emptyDashboard) {
   server.use(http.get('/api/dashboard/me', () => HttpResponse.json(data)))
 }
@@ -21,7 +18,6 @@ const open = async (roles: Partial<Roles>, overrides: Partial<Me> = {}) => {
   await screen.findByRole('heading', { level: 1, name: '帳號' })
 }
 
-/** 「更改密碼」是頁面上的一個按鈕，表單在按下後的彈出視窗裡（S-18）。 */
 const changeButton = () => screen.getByRole('button', { name: '更改密碼' })
 const noChangeButton = () => expect(screen.queryByRole('button', { name: '更改密碼' })).not.toBeInTheDocument()
 async function openDialog() {
@@ -31,7 +27,6 @@ async function openDialog() {
 
 const settingsCard = () => screen.getByRole('form', { name: '個人設定' })
 
-/** `/api/me` 的 GET 與 PATCH 共用一份可變的使用者，模擬後端保存名稱。 */
 function mockProfileApi(roles: Partial<Roles>, initial: string | null) {
   let name = initial
   const patches: unknown[] = []
@@ -55,18 +50,15 @@ describe('the account page', () => {
   ])('gives %s the same 個人設定 form as students, plus read-only account info', async (_label, roles, roleText) => {
     await open(roles)
     const card = within(settingsCard())
-    // 與學生同一個表單：同一個標題、可編輯的顯示名稱、「儲存」與「更改密碼」
     expect(card.getByRole('heading', { level: 2, name: '個人設定' })).toBeInTheDocument()
     expect(card.getByLabelText('顯示名稱')).toHaveValue('Test User')
     expect(card.getByRole('button', { name: '儲存' })).toBeInTheDocument()
     expect(card.getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
-    // 電子郵件與角色是唯讀的帳號資訊（教師與管理者才有這兩列）
     expect(card.getByText('電子郵件')).toBeInTheDocument()
     expect(card.getByText('user@example.com')).toBeInTheDocument()
     expect(card.getByText('角色')).toBeInTheDocument()
     expect(card.getByText(roleText)).toBeInTheDocument()
     expect(card.getAllByRole('textbox')).toHaveLength(1)
-    // 沒有學生才有的內容
     expect(screen.queryByRole('heading', { name: 'Google 帳號' })).not.toBeInTheDocument()
     expect(screen.queryByText('已完成對話')).not.toBeInTheDocument()
   })
@@ -152,7 +144,6 @@ describe('the account page', () => {
     await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
     await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456')
     await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
-    // 成功後彈出視窗關閉，確認訊息留在頁面上
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(posts).toEqual([{ current_password: 'old-pass-123', new_password: 'new-pass-456' }])
@@ -174,7 +165,6 @@ describe('the account page', () => {
     ['an admin-only account', { admin: true }],
   ])('explains inside the card that %s without a built-in password cannot change it here', async (_label, roles) => {
     await open(roles, { can_change_password: false })
-    // 表單照常可編輯顯示名稱，按鈕本來的位置改為說明（與學生同一句）
     expect(within(settingsCard()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
     expect(within(settingsCard()).getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(within(settingsCard()).getByText('user@example.com')).toBeInTheDocument()
@@ -262,13 +252,11 @@ describe('the account page for students (the former personal dashboard, S-18)', 
   it('shows the personal settings and the dashboard content on one page', async () => {
     mockDashboard({ total_conversations: 5, completed: 2, total_turns: 17, recent })
     await open({ student: true })
-    // 個人設定：顯示名稱、Google 帳號、更改密碼
     expect(screen.getByRole('heading', { name: '個人設定' })).toBeInTheDocument()
     expect(screen.getByLabelText('顯示名稱')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Google 帳號' })).toBeInTheDocument()
     expect(within(screen.getByRole('form', { name: '個人設定' })).getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
-    // 原個人儀表板的內容
     expect(await screen.findByText('已完成對話')).toBeInTheDocument()
     expect(screen.getByText('17')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '電車難題' })).toHaveAttribute('href', '/conversations/11111111-1111-4111-8111-111111111111')

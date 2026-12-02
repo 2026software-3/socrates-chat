@@ -259,7 +259,6 @@ function statusOf(s: StudentRow): 'disabled' | 'pending' | 'active' {
   return s.disabled ? 'disabled' : s.has_account ? 'active' : 'pending'
 }
 
-/** 重設密碼的對象：有信箱用信箱；沒有信箱的學生以學號（#413，對話框顯示姓名與教室供核對）；還沒有帳號則不能重設。 */
 function resetTargetOf(s: StudentRow, classroomName: string): ResetTarget | undefined {
   if (s.email) return { kind: 'email', email: s.email }
   if (s.has_account) return { kind: 'student', studentNumber: s.student_number, name: s.display_name, classroom: classroomName }
@@ -278,7 +277,6 @@ function StatusBadge({ status }: { status: 'disabled' | 'pending' | 'active' }) 
 const selectClass =
   'border-input bg-background h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none'
 
-/** 教師與管理者：學生帳號管理——先選教室，再看該教室的名單與帳號狀態、匯入、移出名單、刪除帳號；管理者另可重設密碼、停用與復原。 */
 export function RosterPage() {
   const t = useT()
   const auth = useAuth()
@@ -314,7 +312,6 @@ export function RosterPage() {
               ))}
             </select>
           </div>
-          {/* 以教室為 key：換教室時重設搜尋、對話框與匯入結果 */}
           <ClassroomRoster key={current.id} classroom={current} />
         </>
       ) : null}
@@ -354,7 +351,6 @@ function RosterActionButton({ classroomDetail, destructive, ...props }: RosterAc
 export function ClassroomRoster({ classroom, classroomDetail = false }: { classroom: Classroom; classroomDetail?: boolean }) {
   const t = useT()
   const base = useClassroomsBase()
-  // 搜尋與人數都由後端計算：送出搜尋後從第一頁重新載入，其餘頁按「載入更多」才取
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const roster = usePagedFetch<StudentRow, StudentPage>(
@@ -369,7 +365,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
   const busy = useRef(false)
-  // 手機用卡片、桌面用表格：只渲染其中一種，避免同一份資料在畫面上出現兩次
   const wide = useMediaQuery('(min-width: 768px)')
 
   const students = roster.items
@@ -392,7 +387,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     setAction(a)
   }
 
-  /** 送出一個帳號操作；成功或 404（已不存在）都重新整理。 */
   async function run(call: () => Promise<unknown>, successKey: Parameters<typeof t>[0]) {
     if (busy.current) return
     busy.current = true
@@ -416,7 +410,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     await run(() => api.put(`/api/admin/users/${encodeURIComponent(id)}/status`, { disabled: false }), 'teacher.roster.enabledToast')
   }
 
-  /** 管理者的重設密碼按鈕；對象由 `resetTargetOf` 決定，沒有可重設的對象就不顯示。 */
   const resetButton = (s: StudentRow) => {
     const target = isAdmin ? resetTargetOf(s, classroom.name) : undefined
     if (!target) return null
@@ -436,7 +429,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     )
   }
 
-  /** 每位學生可做的操作：管理者另有重設密碼、停用與復原。 */
   const rowActions = (s: StudentRow) => (
     <>
       {resetButton(s)}
@@ -786,7 +778,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
   )
 }
 
-/** 帳號操作共用的確認對話框：標題、說明、（選填）輸入欄位、錯誤與確認按鈕。 */
 function AccountDialog({
   open,
   onOpenChange,

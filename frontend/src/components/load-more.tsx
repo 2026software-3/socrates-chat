@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button'
 import { useT } from '@/i18n'
 import type { ApiError } from '@/lib/api'
 
-/** 分頁列表底部：還有下一頁時顯示「載入更多」；載入失敗時保留已載入的項目並顯示重試。 */
 export function LoadMore({
   hasMore,
   loading,

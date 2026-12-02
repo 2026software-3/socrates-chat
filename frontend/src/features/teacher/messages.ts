@@ -73,7 +73,6 @@ export const teacherMessages = defineMessages({
     'teacher.activities.title': '討論活動',
     'teacher.roster.title': '學生帳號管理',
     'teacher.summaries.title': '學生總結',
-    // 活動
     'teacher.activities.createHeading': '建立討論活動',
     'teacher.activities.titleLabel': '活動標題',
     'teacher.activities.descriptionLabel': '說明（選填）',
@@ -130,7 +129,6 @@ export const teacherMessages = defineMessages({
     'teacher.activities.emptyArchived': '沒有已封存的活動。',
     'teacher.working': '處理中…',
     'teacher.activities.topicUnavailable': '（已停用或無法載入的題目）',
-    // 名單
     'teacher.roster.count': '學生人數：{count}',
     'teacher.roster.searchLabel': '搜尋電子郵件或姓名',
     'teacher.roster.searchPlaceholder': '搜尋姓名或電子郵件',
@@ -175,7 +173,6 @@ export const teacherMessages = defineMessages({
     'teacher.roster.credsPassword': '臨時密碼',
     'teacher.roster.credsCopyAll': '複製全部（CSV）',
     'teacher.roster.credsCopied': '已複製',
-    // 總結
     'teacher.summaries.privacyNote': '這裡顯示 AI 產生的總結；可打開學生已結束的活動對話閱讀完整內容（唯讀，個人練習不在其中）。',
     'teacher.summaries.viewTranscript': '查看完整對話',
     'teacher.transcript.list': '對話原文',

@@ -25,7 +25,6 @@ const key = (over: Partial<TeacherKey> = {}): TeacherKey => ({
 
 type Call = { method: string; url: string; body?: unknown }
 
-/** 有狀態的假後端：記錄寫入類請求。 */
 function mockKeys(initial: TeacherKey[]) {
   const keys = [...initial]
   const calls: Call[] = []
@@ -163,7 +162,6 @@ describe('KeysPage', () => {
     const { keys } = mockKeys([key({ status: 'invalid', status_at: '2026-11-18T02:00:00Z' })])
     server.use(
       http.post('/api/teacher/keys/:id/test', () => {
-        // 後端在測試可用時把狀態清為 ok
         keys[0] = key()
         return HttpResponse.json({ result: 'usable' })
       }),

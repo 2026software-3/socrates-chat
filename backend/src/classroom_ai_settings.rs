@@ -1,9 +1,3 @@
-//! 教室的 AI 對話模型與備援設定（F-40.4-BE，#597；S-03.1）。
-//!
-//! 只有教室建立者（教師）能讀寫；管理者能否檢視規格未明，預設不開放（待確認）。
-//! 儲存前先確認教師有每個供應商的 key，再用 F-40.3 的 `verify_model` 驗證每個模型，全部通過才儲存。
-//! 學生只看得到供應商名稱，看不到模型 ID、備援或 key。
-
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -24,7 +18,7 @@ use crate::{
 };
 
 const MAX_MODEL_CHARS: usize = 200;
-const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
+pub(crate) const FALLBACK_TARGETS: [&str; 3] = ["fallback_1", "fallback_2", "fallback_3"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -136,7 +130,6 @@ pub(crate) async fn get_settings(
     Ok(Json(view(&state, classroom.id).await?))
 }
 
-/// 驗證失敗的固定代碼（背景工作也用它當 `error_code`）。
 fn check_code(reason: ModelCheckError) -> &'static str {
     match reason {
         ModelCheckError::AuthFailed => "model_auth_failed",
@@ -163,13 +156,13 @@ pub(crate) fn check_error(reason: ModelCheckError, target: &'static str) -> ApiE
     ApiError::bad_request(code, message).with_target(target)
 }
 
-struct Entry {
-    target: &'static str,
-    provider: &'static Provider,
-    model: String,
+pub(crate) struct Entry {
+    pub(crate) target: &'static str,
+    pub(crate) provider: &'static Provider,
+    pub(crate) model: String,
 }
 
-fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
+pub(crate) fn entry(target: &'static str, provider: &str, model: &str) -> Result<Entry, ApiError> {
     let provider = ai_providers::find(provider)
         .ok_or(ApiError::bad_request("invalid_provider", "不支援這個供應商").with_target(target))?;
     let model = model.trim();
@@ -230,7 +223,6 @@ pub(crate) async fn put_settings(
         entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
     }
 
-    // 每個供應商都要有教師自己的 key（可跨供應商）
     let cipher = state
         .config
         .teacher_key_cipher
@@ -243,7 +235,6 @@ pub(crate) async fn put_settings(
     let mut secrets = Vec::new();
     for e in &entries {
         let mut usable = keys::keys_for(&state.pool, cipher, cu.user.id, e.provider.id).await?;
-        // 優先用狀態正常的 key
         usable.sort_by_key(|k| k.status != keys::KeyStatus::Ok);
         let key = usable.into_iter().next().ok_or(
             ApiError::bad_request("no_key_for_provider", "請先綁定這個供應商的 API key")
@@ -252,7 +243,6 @@ pub(crate) async fn put_settings(
         secrets.push(key);
     }
 
-    // 第一次選定某家供應商（含備援）要先確認資料流
     let confirmed = store::confirmed_providers(&state.pool, classroom.id).await?;
     if !body.data_flow_confirmed
         && entries
@@ -303,32 +293,43 @@ pub(crate) async fn put_settings(
     let task_state = state.clone();
     let classroom_id = classroom.id;
     let user = cu.user.id;
-    tokio::spawn(crate::diagnostics::inherit_request(async move {
-        let state = task_state;
-        let _ = ai_job_store::mark_running(&state.pool, job).await;
-        // 各模型同時驗證（最多四個，各自有逾時）；失敗時回報清單中第一個不通過的
-        let checks =
-            futures_util::future::join_all(entries.iter().zip(&secrets).map(|(e, key)| {
-                state
-                    .model_verifier
-                    .verify_model(e.provider, &e.model, key.secret())
-            }))
-            .await;
-        for (e, check) in entries.iter().zip(checks) {
-            if let Err(reason) = check {
-                let target = serde_json::json!({ "target": e.target });
-                let _ =
-                    ai_job_store::finish_failed_with(&state.pool, job, check_code(reason), &target)
-                        .await;
-                return;
+    tokio::spawn(crate::diagnostics::inherit_request(
+        crate::telemetry::in_component_span("background_job", "classroom_ai_verify", async move {
+            let state = task_state;
+            let job_metric = state.metrics.track_background_job("classroom_ai_verify");
+            let _ = ai_job_store::mark_running(&state.pool, job).await;
+            let checks =
+                futures_util::future::join_all(entries.iter().zip(&secrets).map(|(e, key)| {
+                    state
+                        .model_verifier
+                        .verify_model(e.provider, &e.model, key.secret())
+                }))
+                .await;
+            for (e, check) in entries.iter().zip(checks) {
+                if let Err(reason) = check {
+                    let target = serde_json::json!({ "target": e.target });
+                    let _ = ai_job_store::finish_failed_with(
+                        &state.pool,
+                        job,
+                        check_code(reason),
+                        &target,
+                    )
+                    .await;
+                    job_metric.finish("failed");
+                    return;
+                }
             }
-        }
-        let outcome = apply_verified(&state, classroom_id, user, &entries).await;
-        let _ = match outcome {
-            Ok(()) => ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await,
-            Err(code) => ai_job_store::finish_failed(&state.pool, job, code).await,
-        };
-    }));
+            let outcome = apply_verified(&state, classroom_id, user, &entries).await;
+            let status = if outcome.is_ok() { "ok" } else { "failed" };
+            let _ = match outcome {
+                Ok(()) => {
+                    ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await
+                }
+                Err(code) => ai_job_store::finish_failed(&state.pool, job, code).await,
+            };
+            job_metric.finish(status);
+        }),
+    ));
     Ok((
         StatusCode::ACCEPTED,
         Json(crate::ai_jobs::JobAccepted::pending(job)),

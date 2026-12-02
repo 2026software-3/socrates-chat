@@ -1,4 +1,3 @@
-//! F-19.4：點數購買以合成部件驗證。
 mod common;
 
 use axum::http::StatusCode;
@@ -354,7 +353,6 @@ async fn migration_preserves_existing_audit_actions_and_records(pool: PgPool) {
     .await
     .unwrap();
     sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email) VALUES ($1, 'achievement_created', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
-    // Simulate another deployed slice adding its own audit action before this migration.
     sqlx::raw_sql("DO $$ DECLARE old_rule text; BEGIN SELECT pg_get_expr(conbin, conrelid) INTO STRICT old_rule FROM pg_constraint WHERE conrelid='audit_logs'::regclass AND conname='audit_logs_action_check'; ALTER TABLE audit_logs DROP CONSTRAINT audit_logs_action_check; EXECUTE format('ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_action_check CHECK ((%s) OR action = %L)', old_rule, 'task_updated'); END $$;").execute(&pool).await.unwrap();
     migrator.run(&pool).await.unwrap();
     migrator.run(&pool).await.unwrap();

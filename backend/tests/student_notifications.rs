@@ -63,7 +63,7 @@ async fn only_the_recipient_can_read_and_dismiss_an_unread_notification(pool: Pg
     .fetch_one(&pool)
     .await
     .unwrap();
-    let imported = import_roster(
+    let imported = import_roster_linking_emails(
         &app,
         &a.admin,
         &a.classroom,
@@ -84,7 +84,6 @@ async fn only_the_recipient_can_read_and_dismiss_an_unread_notification(pool: Pg
         "not_found",
     )
     .await;
-    // 教師也會收到站內通知（F-40.9），但看不到學生的；只有管理者身分與名單外帳號不能用
     assert_eq!(
         json_body(send(&app, get(PATH, Some(&a.teacher))).await).await,
         json!([])
@@ -96,7 +95,6 @@ async fn only_the_recipient_can_read_and_dismiss_an_unread_notification(pool: Pg
         );
     }
 
-    // An old notification persists across repeated reads until the student dismisses it.
     for _ in 0..2 {
         let response = send(&app, get(PATH, Some(&a.student))).await;
         assert_eq!(response.status(), StatusCode::OK);

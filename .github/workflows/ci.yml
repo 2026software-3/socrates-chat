@@ -59,7 +59,7 @@ jobs:
           if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             frontend=true
           fi
-          if grep -qE '^(\.github/scripts/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$)' <<< "$files"; then
             scripts=true
           fi
 
@@ -69,7 +69,6 @@ jobs:
             echo "scripts=$scripts"
           } >> "$GITHUB_OUTPUT"
 
-  # fmt/clippy 不需要 Postgres，獨立一個 job 與測試並行，也能更早回報 lint 失敗
   backend-lint:
     name: Backend (fmt, clippy)
     needs: changes
@@ -90,7 +89,6 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  # 相依套件已知漏洞；豁免清單與理由在 backend/.cargo/audit.toml
   backend-audit:
     name: Backend (cargo audit)
     needs: changes
@@ -143,8 +141,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
-      # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案），
-      # 同時量測覆蓋率；目前只報告，不設門檻（見 docs/specs/decisions.md）。
+      # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案）。
       # 整合測試用 sqlx::test，每個測試各自一個資料庫，可安全並行。
       - run: cargo llvm-cov nextest --locked --lcov --output-path lcov.info
       - run: |
@@ -179,8 +176,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # 點擊測試、三寬度截圖與 axe（S-11.6）。在官方 Playwright Docker image 裡跑（版本跟著 @playwright/test），
-      # 與本機 `npm run test:e2e:linux` 產生基準截圖的環境完全相同；Vite dev server＋MSW，不需要後端。
+      # 在官方 Playwright Docker image 裡跑（版本跟著 @playwright/test），
+      # 與本機 `npm run test:e2e:linux` 產生基準截圖的環境完全相同。
       - name: Playwright (click, screenshot, axe)
         run: npm run test:e2e:linux
       - name: Upload Playwright report, traces and screenshot diffs
@@ -194,13 +191,17 @@ jobs:
           retention-days: 14
 
   scripts:
-    name: Scripts (project-status tests)
+    name: Scripts (project-status, staging-sync, staging-promote, commitlint tests)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: .github/scripts/project-status.test.sh
+      - run: .github/scripts/staging-sync.test.sh
+      - run: .github/scripts/staging-promote.test.sh
+      - run: .github/scripts/commitlint-config.test.sh
+      - run: .github/scripts/maintainers.test.sh
 
   # 永遠執行的匯總檢查（Protect main ruleset 的單一 required status check）。
   # 未觸發的區塊為 skipped 視為通過；任一已觸發 job 失敗或取消皆擋下 PR。

@@ -1,5 +1,3 @@
-//! F-28.1 教室資料存取；每位教師只看得到自己建立的教室，管理者可看全部。
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
