@@ -5448,6 +5448,301 @@
         }
       }
     },
+    "/api/admin/voice-service-nodes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "列出語音服務節點（含環境節點）",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceNodeView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "新增語音服務節點",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceNodeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "voice_service_node_name_taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voice-service-nodes/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "移除語音服務節點；進行中的請求照常完成，之後不再選到它",
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已移除"
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "節點不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "修改語音服務節點的名稱、網址或狀態（種類不能改）",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceNodePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceNodeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "節點不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "voice_service_node_name_taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ai-jobs/active": {
       "get": {
         "tags": [
@@ -18235,6 +18530,27 @@
           }
         }
       },
+      "NewServiceNode": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`asr` 或 `tts`"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網"
+          }
+        }
+      },
       "NewText": {
         "oneOf": [
           {
@@ -19161,6 +19477,76 @@
           "non_2xx"
         ]
       },
+      "ServiceNodePatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`active`／`draining`／`disabled`"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ServiceNodeView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "url",
+          "status",
+          "healthy",
+          "in_flight",
+          "read_only"
+        ],
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "最近的探測結果"
+          },
+          "id": {
+            "type": "string",
+            "description": "環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID"
+          },
+          "in_flight": {
+            "type": "integer",
+            "description": "目前進行中的請求數（這個程序的記憶體，重啟歸零）",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`asr`／`tts`"
+          },
+          "name": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "環境節點由環境變數決定，不能改也不能刪"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`／`draining`／`disabled`"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "ServiceSummary": {
         "type": "object",
         "description": "周邊服務的狀態摘要（不含資料庫）。",
@@ -19295,13 +19681,64 @@
         ],
         "description": "即時語音節點（S-19）：監控資料與周邊服務相同（狀態、回應時間、可用率、歷史），另加節點自己的欄位。"
       },
+      "ServiceVoiceServiceNode": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "url",
+              "node_status",
+              "healthy",
+              "in_flight",
+              "read_only"
+            ],
+            "properties": {
+              "healthy": {
+                "type": "boolean",
+                "description": "是否接新請求的路由判斷（連續 3 次探測失敗為 false）"
+              },
+              "id": {
+                "type": "string",
+                "description": "環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID"
+              },
+              "in_flight": {
+                "type": "integer",
+                "description": "目前進行中的請求數",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "description": "`asr` 或 `tts`"
+              },
+              "node_status": {
+                "type": "string",
+                "description": "`active`、`draining` 或 `disabled`"
+              },
+              "read_only": {
+                "type": "boolean",
+                "description": "環境節點由環境變數決定，不能改也不能刪"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "語音服務節點（S-19.1，即時語音用的 ASR／TTS）：監控資料同上，另加節點自己的欄位，管理頁可編輯。"
+      },
       "ServicesView": {
         "type": "object",
         "required": [
           "services",
           "history_available",
           "period_days",
-          "voice_nodes"
+          "voice_nodes",
+          "voice_service_nodes"
         ],
         "properties": {
           "history_available": {
@@ -19321,6 +19758,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ServiceVoiceNode"
+            }
+          },
+          "voice_service_nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceVoiceServiceNode"
             }
           }
         }
