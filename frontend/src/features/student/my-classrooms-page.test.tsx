@@ -45,8 +45,8 @@ it('groups by classroom ID, orders duplicate names by ID, and uses the nearest a
   ])
   const first = links[0].closest('li')!
   expect(within(first).getByText('3 項可選活動')).toBeInTheDocument()
-  expect(within(first).getByText(/2099年1月15日/)).toBeInTheDocument()
-  expect(within(first).queryByText(/2099年2月1日/)).not.toBeInTheDocument()
+  expect(within(first).getByText(/2099 年 1 月 15 日/)).toBeInTheDocument()
+  expect(within(first).queryByText(/2099 年 2 月 1 日/)).not.toBeInTheDocument()
   expect(within(links[2].closest('li')!).queryByText('最近截止')).not.toBeInTheDocument()
 })
 

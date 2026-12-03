@@ -36,7 +36,8 @@ it('recommends the nearest unfinished deadline and distinguishes unavailable his
   expect(within(next).getByRole('heading', { name: '最近的任務' })).toBeInTheDocument()
   expect(screen.queryByText('異班任務')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('tab', { name: '已結束' }))
-  expect(screen.getByText('目前無法取得完整的已結束活動清單。')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '注意' }))
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('目前無法取得完整的已結束活動清單。')
 })
 
 it('shows a locked upcoming activity, hides drafts and individually archived activities, and protects ended actions', async () => {

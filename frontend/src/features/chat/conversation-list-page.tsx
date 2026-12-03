@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { StageScale } from '@/components/vedute/stage-scale'
 import { Stamp } from '@/components/vedute/stamp'
@@ -219,7 +220,7 @@ function ConversationRow({
     <DirectoryRow
       tone={ended ? 'ended' : 'active'}
       stamp={<Stamp prefix="TAV." numeral="" tone={ended ? 'paper' : 'aerugo'} />}
-      title={<h2>{c.title}{c.title_pending && <small className="type-note"> {t('admin.dimensions.translationPending')}</small>}</h2>}
+      title={<h2>{c.title}{c.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}</h2>}
       status={<StatusChip tone={ended ? 'inactive' : 'active'}>{t(`chat.status.${c.status}`)}</StatusChip>}
       meta={
         <>

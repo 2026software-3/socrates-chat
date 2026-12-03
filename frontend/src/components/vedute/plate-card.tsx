@@ -67,7 +67,7 @@ export function PlateCard({
         />
         <span
           aria-hidden="true"
-          className="type-plate-tag absolute top-2.5 left-2.5 border border-ink bg-paper px-1.5 py-px text-ink select-none"
+          className="type-plate-tag absolute top-2.5 left-2.5 border border-ink bg-paper px-1.5 pt-0.5 pb-0 text-ink select-none"
         >
           {prefix} {formatted}
         </span>

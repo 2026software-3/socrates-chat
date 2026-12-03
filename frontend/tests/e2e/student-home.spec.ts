@@ -27,7 +27,7 @@ test.describe('student login → home', () => {
     const cards = list.getByRole('article')
     await expect(cards).toHaveCount(3)
     await expect(list.getByText('2 項可選活動')).toBeVisible()
-    await expect(list.getByText(/2026年11月15日/)).toBeVisible()
+    await expect(list.getByText(/2026 年 11 月 15 日/)).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
     const [a, b, c] = await cards.evaluateAll((items) => items.map((node) => {
       const { x, y, height } = node.getBoundingClientRect()

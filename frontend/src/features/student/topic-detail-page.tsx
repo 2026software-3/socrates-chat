@@ -1,11 +1,11 @@
-import { Lock } from 'lucide-react'
+import { ArrowRight, Lock, Play } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Available } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
@@ -100,8 +100,10 @@ export function TopicDetailPage() {
     <div className="flex max-w-2xl flex-col gap-6">
       {back}
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl leading-8 font-medium break-words">{topic.title}</h1>
-        {topic.title_pending && <span role="status">{t('admin.dimensions.translationPending')}</span>}
+        <h1 className="text-2xl leading-8 font-medium break-words">
+          {topic.title}
+          {topic.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
+        </h1>
       </div>
       {questions.length > 0 ? (
         <section aria-labelledby="topic-guiding-heading" className="flex flex-col gap-3">
@@ -112,7 +114,7 @@ export function TopicDetailPage() {
             {questions.map((q, i) => (
               <li key={i} className="break-words whitespace-pre-line">
                 {q}
-                {topic.pending_questions?.includes(i) && <span role="status"> {t('admin.dimensions.translationPending')}</span>}
+                {topic.pending_questions?.includes(i) && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
               </li>
             ))}
           </ol>
@@ -137,16 +139,16 @@ export function TopicDetailPage() {
           </VeduteButton>
         ) : existing ? (
           // 每題在一個活動裡只有一場對話：已開始過就只能繼續或查看總結，不能再開始（後端會回 409）
-          <Button
-            variant="outline"
+          <VeduteButton
+            variant={existing.ended ? 'quiet' : 'primary'}
             onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
             aria-label={t(
               existing.ended ? 'student.available.viewSummaryNamed' : 'student.available.continueNamed',
               { title: topic.title },
             )}
           >
-            {t(existing.ended ? 'chat.list.viewSummary' : 'student.available.continue')}
-          </Button>
+            {t(existing.ended ? 'chat.list.viewSummary' : 'student.available.continue')} <ArrowRight aria-hidden />
+          </VeduteButton>
         ) : fromClassroom && activityStatus === 'ended' ? (
           <VeduteButton variant="quiet" disabled>{t('student.activities.ended')}</VeduteButton>
         ) : fromPractice ? (
@@ -154,7 +156,7 @@ export function TopicDetailPage() {
             {t(starting ? 'student.available.starting' : 'student.available.startPractice')}
           </VeduteButton>
         ) : (
-          <Button onClick={() => {
+          <VeduteButton onClick={() => {
             if (fromClassroom) {
               const currentTime = Date.now()
               if (!activity || studentActivityStatus(activity, currentTime) !== 'open') {
@@ -164,8 +166,8 @@ export function TopicDetailPage() {
             }
             void start(topicId, activityId)
           }} disabled={starting}>
-            {starting ? t('student.available.starting') : t('student.available.start')}
-          </Button>
+            {starting ? t('student.available.starting') : t('student.available.start')} <Play aria-hidden />
+          </VeduteButton>
         )}
       </div>
     </div>

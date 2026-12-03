@@ -75,7 +75,7 @@ export function DirectoryRow({
       {stamp && <div className="shrink-0">{stamp}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
         <div className={cn('flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <div className="flex items-center gap-x-2.5">
             <div className="type-h3 min-w-0 line-clamp-2 text-ink">{title}</div>
             {status && <div className="shrink-0">{status}</div>}
           </div>

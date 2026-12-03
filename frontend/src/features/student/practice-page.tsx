@@ -6,6 +6,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { Stamp } from '@/components/vedute/stamp'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -64,6 +65,7 @@ export function PracticePage() {
         <Field
           type="search"
           className="min-h-11"
+          hideLabel
           label={t('student.available.searchLabel')}
           placeholder={t('student.available.searchPlaceholder')}
           value={composition ?? query}
@@ -112,7 +114,7 @@ export function PracticePage() {
                 variant="topic"
                 stamp={<Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />}
                 title={<h2 className="wrap-anywhere">{topic.title}</h2>}
-                meta={topic.title_pending ? <span role="status" className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span> : undefined}
+                meta={topic.title_pending ? <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint> : undefined}
                 actions={
                   <div className="flex flex-wrap justify-end gap-1">
                     <Button asChild variant="quiet">

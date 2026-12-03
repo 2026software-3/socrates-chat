@@ -6,7 +6,7 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await page.goto('/#practice')
   await expect(page).toHaveURL(/\/practice$/)
   await expect(page.getByRole('heading', { name: '個人練習', level: 1 })).toBeVisible()
-  await expect(page.getByText(/翻譯尚待完成/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '注意' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'practice.png')

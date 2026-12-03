@@ -263,7 +263,7 @@ describe('SummariesPage', () => {
     const card = cardOf(await screen.findByText('王小明'))
     expect(within(card).getByText('ming@example.com')).toBeInTheDocument()
     expect(within(card).getByText('電車難題')).toBeInTheDocument()
-    expect(within(card).getByText(/結束於 2026年3月5日/)).toBeInTheDocument()
+    expect(within(card).getByText(/結束於 2026 年 3 月 5 日/)).toBeInTheDocument()
     expect(within(card).getByText('應該拉桿')).toBeInTheDocument()
     expect(within(card).getByText('拯救較多人')).toBeInTheDocument()
   })

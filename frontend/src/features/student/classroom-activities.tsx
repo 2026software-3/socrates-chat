@@ -1,4 +1,4 @@
-import { Archive, ArrowRight, CalendarClock, Eye, ListChecks, Lock, MessageSquare, Play, Timer } from 'lucide-react'
+import { Archive, ArrowRight, CalendarClock, Eye, Lock, MessageSquare, Play, Timer } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { PageHeader } from '@/components/page'
@@ -6,6 +6,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { StageScale } from '@/components/vedute/stage-scale'
 import { Stamp } from '@/components/vedute/stamp'
@@ -46,9 +47,17 @@ export function ClassroomActivities({
   return (
     <div className="flex max-w-235 flex-col gap-4">
       <PageHeader title={t('student.available.activities')} crumbs={classroom ? [{ label: classroom.classroom_name }] : undefined} />
-      <Button asChild variant="quiet" className="self-start">
-        <Link to="/">{t('student.classrooms.back')}</Link>
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button asChild variant="quiet">
+          <Link to="/">{t('student.classrooms.back')}</Link>
+        </Button>
+        {classroom && (
+          <div className="flex items-center gap-2">
+            <ClassroomProviderNote classroomId={classroomId} />
+            <InfoHint label={t('common.hint.info')}>{t('classroomAi.privacy')}</InfoHint>
+          </div>
+        )}
+      </div>
       {catalog.error && (
         <Alert kind="error">
           <p>{errorText(t, catalog.error)}</p>
@@ -65,9 +74,6 @@ export function ClassroomActivities({
       ) : null}
       {classroom ? (
         <>
-          <ClassroomProviderNote classroomId={classroomId} />
-          <p className="type-note text-ink-soft">{t('classroomAi.privacy')}</p>
-          <Meta variant="bibliographic" icon={ListChecks} value={t('student.activities.scope')} />
           <ClassroomActivityList activities={activities} conversations={progress?.items} {...commands} />
         </>
       ) : catalog.data ? <p className="type-body border border-ink-faint p-6">{t('student.classrooms.unavailable')}</p> : null}
@@ -140,14 +146,12 @@ export function ClassroomActivityList({
                 status={<StatusChip tone={active ? 'active' : 'inactive'}>{label}</StatusChip>}
                 meta={
                   <>
-                    {mainTopic && mainTopic.title !== activity.title && (
-                      <span className="basis-full type-note wrap-anywhere text-ink-soft">{mainTopic.title}</span>
+                    {(mainTopic?.title_pending || activity.title_pending) && (
+                      <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
                     )}
-                    {mainTopic?.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
                     {date && <Meta variant="bibliographic" icon={CalendarClock} value={t(status === 'upcoming' ? 'student.activities.opensAt' : 'student.activities.deadline', { date: formatDate(date, lang) })} />}
                     <Meta variant="bibliographic" icon={MessageSquare} value={t('student.available.progress', { done: activity.topics.filter((topic) => topic.summary_ready).length, total: activity.topics.length })} />
                     {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: progress.turn_count })} />}
-                    {activity.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
                   </>
                 }
                 trailing={progress && active ? stageScale(progress) : null}
@@ -158,10 +162,6 @@ export function ClassroomActivityList({
                   </div>
                 ) : upcoming ? <Button variant="quiet" disabled><Lock aria-hidden />{label}</Button> : null}
               />
-              {activity.description && (
-                <p className="type-note px-4 pt-2 whitespace-pre-line wrap-anywhere text-ink-soft">{activity.description}</p>
-              )}
-              {activity.description_pending && <p className="type-note px-4 text-ink-soft">{t('admin.dimensions.translationPending')}</p>}
               {!mainTopic && activity.topics.length > 0 && (
                 <ul role="list" aria-label={activity.title} className="flex flex-col gap-2 px-4 pt-2">
                   {activity.topics.map((topic) => {
@@ -170,7 +170,7 @@ export function ClassroomActivityList({
                     <li key={topic.topic_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint pb-2">
                       <div className="min-w-0">
                         <h3 className="type-body-strong wrap-anywhere">{topic.title}</h3>
-                        {topic.title_pending && <span className="type-note text-ink-soft">{t('admin.dimensions.translationPending')}</span>}
+                        {topic.title_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
                         {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: topicProgress.turn_count })} />}
                       </div>
                       {active && topicProgress ? stageScale(topicProgress) : null}
@@ -212,7 +212,8 @@ export function ClassroomActivityList({
         </section>
       )}
       <div className="max-w-sm">
-        <Field type="search" className="min-h-11" label={t('student.available.searchLabel')} value={input}
+        <Field type="search" className="min-h-11" hideLabel label={t('student.available.searchLabel')}
+          placeholder={t('student.available.searchPlaceholder')} value={input}
           onCompositionStart={() => { composing.current = true }}
           onCompositionEnd={(event) => {
             composing.current = false
@@ -228,15 +229,15 @@ export function ClassroomActivityList({
       </div>
       {archived ? renderRows(visible) : (
         <Tabs defaultValue="open">
-          <TabsList aria-label={t('student.available.activities')}>
-            <TabsTrigger value="open">{t('student.activities.open')}</TabsTrigger>
-            <TabsTrigger value="ended">{t('student.activities.ended')}</TabsTrigger>
-          </TabsList>
+          <div className="flex items-center gap-3">
+            <TabsList aria-label={t('student.available.activities')}>
+              <TabsTrigger value="open">{t('student.activities.open')}</TabsTrigger>
+              <TabsTrigger value="ended">{t('student.activities.ended')}</TabsTrigger>
+            </TabsList>
+            <InfoHint kind="warn" label={t('common.hint.warn')}>{t('student.activities.incompleteHistory')}</InfoHint>
+          </div>
           <TabsContent value="open">{renderRows(open)}</TabsContent>
-          <TabsContent value="ended">
-            <Alert className="mb-3">{t('student.activities.incompleteHistory')}</Alert>
-            {ended.length > 0 ? renderRows(ended) : null}
-          </TabsContent>
+          <TabsContent value="ended">{renderRows(ended)}</TabsContent>
         </Tabs>
       )}
     </>
