@@ -416,7 +416,8 @@ pub(crate) async fn detail(
         conversation,
         messages,
         generating,
-        voice_realtime: state.voice_nodes.any_available(&state).await,
+        voice_realtime: state.voice_engine.is_some()
+            || state.voice_nodes.any_available(&state).await,
         guiding_questions,
     }))
 }

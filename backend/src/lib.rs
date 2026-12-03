@@ -121,6 +121,9 @@ pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
 pub mod voice_nodes;
+pub mod voice_orchestrator;
+pub mod voice_sentence;
+pub mod voice_vad;
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -156,6 +159,7 @@ pub struct AppState {
     pub(crate) speech_slots: Arc<voice::SpeechSlots>,
     pub voice_sessions: Arc<cascade::VoiceSessions>,
     pub voice_nodes: Arc<voice_nodes::VoiceNodes>,
+    pub voice_engine: Option<Arc<voice_orchestrator::VoiceEngine>>,
     pub live: Arc<reply::LiveReplies>,
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
     pub(crate) summary_translation_wake: Arc<tokio::sync::Notify>,
@@ -220,6 +224,7 @@ impl AppState {
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
+            voice_engine: None,
             live: Arc::default(),
             translation_limit: Arc::default(),
             summary_translation_wake: Arc::default(),
@@ -264,6 +269,11 @@ impl AppState {
 
     pub fn with_voice(mut self, voice: Arc<dyn VoiceProvider>) -> Self {
         self.voice = voice;
+        self
+    }
+
+    pub fn with_voice_engine(mut self, engine: Arc<voice_orchestrator::VoiceEngine>) -> Self {
+        self.voice_engine = Some(engine);
         self
     }
 
@@ -440,6 +450,8 @@ mod timeout_observability_tests {
             openai_stt_model: None,
             openai_tts_model: None,
             openai_tts_voice: "alloy".into(),
+            openai_tts_fallback_model: None,
+            voice_direct: voice_orchestrator::DirectVoiceConfig::default(),
             cascade_realtime_url: None,
             cascade_llm_token: None,
             cascade_max_sessions: None,
