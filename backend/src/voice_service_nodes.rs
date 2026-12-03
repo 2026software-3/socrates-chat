@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    metrics::Metrics,
     mutex::lock,
     voice_nodes::{
         FAILURES_TO_DEGRADE, LIST_TTL, NodeId, NodeStatus, PROBE_INTERVAL, PROBE_TIMEOUT,
@@ -134,6 +135,8 @@ pub struct VoiceServiceNodes {
     stale: AtomicBool,
     failures: Mutex<HashMap<Key, u32>>,
     in_flight: Mutex<HashMap<Key, usize>>,
+    /// 沒有指標（單元測試的預設值）時不計數。
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl Default for VoiceServiceNodes {
@@ -154,6 +157,25 @@ impl VoiceServiceNodes {
             stale: AtomicBool::new(false),
             failures: Mutex::default(),
             in_flight: Mutex::default(),
+            metrics: None,
+        }
+    }
+
+    /// 同 [`Self::new`]，並把每次節點請求的結果記進指標（`socrates_voice_service_requests_total`）。
+    pub fn with_metrics(
+        env_asr: Option<&str>,
+        env_tts: Option<&str>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            metrics: Some(metrics),
+            ..Self::new(env_asr, env_tts)
+        }
+    }
+
+    fn record_request(&self, kind: Kind, outcome: &str) {
+        if let Some(metrics) = &self.metrics {
+            metrics.record_voice_service_request(kind.as_str(), outcome);
         }
     }
 
@@ -384,16 +406,32 @@ where
     let mut tried: Vec<NodeId> = Vec::new();
     for _ in 0..2 {
         let Some((node, _in_flight)) = nodes.claim(pool, kind, &tried).await else {
+            // 第一次就沒有節點才算 no_node；重試時沒有別的節點可換只是沒得重試
+            if tried.is_empty() {
+                nodes.record_request(kind, "no_node");
+            }
             break;
         };
         match call(node.clone()).await {
             Ok(value) => {
+                nodes.record_request(kind, "ok");
                 nodes.record_probe(node.key(), true);
                 return Ok(value);
             }
             // 請求本身有問題（4xx）：換節點也一樣，不重試，也不怪節點
-            Err(VoiceBackendError::Failed) => return Err(VoiceBackendError::Failed),
+            Err(VoiceBackendError::Failed) => {
+                nodes.record_request(kind, "client_error");
+                return Err(VoiceBackendError::Failed);
+            }
             Err(err) => {
+                nodes.record_request(
+                    kind,
+                    if err == VoiceBackendError::Unreachable {
+                        "unreachable"
+                    } else {
+                        "server_error"
+                    },
+                );
                 // 只有「連不上」計入節點的連續失敗：5xx 與逾時可能是學生的輸入造成，
                 // 若計入，一個人送壞請求就能把共用節點推到不健康。節點是否壞了由背景探測判斷。
                 if err == VoiceBackendError::Unreachable {

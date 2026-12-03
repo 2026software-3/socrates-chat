@@ -611,6 +611,25 @@ function DependenciesSection({ summary, number }: { summary: MetricsSummary; num
           <OutcomeList icon={Layers} label={t('admin.metrics.translations')} rows={dep.translations} number={number} />
           <OutcomeList icon={Layers} label={t('admin.metrics.bookLookups')} rows={dep.bookSourceLookups} number={number} />
           <OutcomeList icon={ShieldCheck} label={t('admin.metrics.authEvents')} rows={dep.authEvents} number={number} />
+          <OutcomeList icon={Mic} label={t('admin.metrics.voiceService')} rows={dep.voiceService} number={number} />
+          <div className="space-y-1.5">
+            <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+              <AlertTriangle className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+              <span>{t('admin.metrics.voiceTurnFailures')}</span>
+            </dt>
+            <dd className="space-y-1">
+              {dep.voiceTurnFailures.length === 0 ? (
+                <span className="type-body text-ink-soft">—</span>
+              ) : (
+                dep.voiceTurnFailures.map((r) => (
+                  <div key={r.reason} className="type-note flex items-center justify-between gap-2 text-ink tabular-nums">
+                    <span className="type-body-strong">{r.reason}</span>
+                    <span className="text-error">{number.format(r.count)}</span>
+                  </div>
+                ))
+              )}
+            </dd>
+          </div>
           <div className="space-y-1">
             <dt className="type-note flex items-center gap-1.5 text-ink-soft">
               <Mail className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />

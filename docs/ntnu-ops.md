@@ -351,6 +351,10 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 - **換節點的順序**：先新增新節點、確認卡片變「正常」，再把舊節點設成「排空中」或刪除；進行中的請求照常完成。
 - 環境節點（`env-asr`、`env-tts`）在管理頁只顯示，要改得改環境變數並重建 `app`。
 - 池裡 ASR 或 TTS 任一種沒有健康節點時，語音回 `503 voice_unavailable`，前端改用瀏覽器語音。
+- **診斷「這一輪沒有成功，語音對話先停止了」**：瀏覽器收到的 `socrates.turn.failed` 帶 `code`，管理頁 `admin/metrics`「外部依賴」區塊（或 `GET /api/admin/metrics`）也有對應計數，不必翻容器日誌：
+  - `socrates_voice_turn_failures_total{reason}`：失敗的語音回合，`reason` 就是 `code`。`asr_failed`＝辨識失敗（會中斷整個語音會話）、`vad_failed`＝語音活動偵測出錯、`submit_failed`＝辨識後送出訊息失敗（維護模式、字數不合…）、`ai_failed`＝AI 回覆失敗（AI 失敗類別另見 `admin/diagnostics`）、`tts_failed`＝語音合成失敗、`classroom_ai_unavailable`＝教室 AI 不可用。
+  - `socrates_voice_service_requests_total{kind,outcome}`：對辨識（`asr`）與合成（`tts`）節點的**每一次嘗試**（重試算一次）。`outcome`：`ok`、`client_error`（請求被 4xx 拒絕）、`server_error`（5xx 或逾時）、`unreachable`（連不上）、`no_node`（沒有可用節點）。`asr_failed` 偏多時看 `asr` 的 `server_error`／`unreachable`／`no_node` 哪個在增加。
+  - 計數從後端容器啟動後累積，重啟歸零。
 
 ## 9. 客訴通知信（SMTP）
 

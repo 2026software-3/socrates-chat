@@ -479,6 +479,7 @@ impl Drop for VoiceSession {
     path = "/api/conversations/{id}/voice",
     tag = "conversations",
     summary = "語音對話 WebSocket（實驗，預設關閉）",
+    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，會中斷整個語音會話）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`（`GET /api/admin/metrics`）。",
     params(("id" = Uuid, Path, description = "對話 ID")),
     responses(
         (status = 101, description = "升級為 WebSocket"),

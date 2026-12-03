@@ -9,7 +9,10 @@ use std::{
     collections::VecDeque,
     io,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -36,10 +39,14 @@ use uuid::Uuid;
 
 struct QueueVad {
     probs: Arc<Mutex<VecDeque<f32>>>,
+    fail: Arc<AtomicBool>,
 }
 
 impl VadModel for QueueVad {
     fn speech_prob(&mut self, _chunk_512: &[f32]) -> Result<f32, String> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("vad model failed".into());
+        }
         Ok(self.probs.lock().unwrap().pop_front().unwrap_or(0.0))
     }
 
@@ -138,6 +145,26 @@ impl RealtimeTts for FakeTts {
             gate.notified().await;
         }
         Ok(self.pcm_per_sentence.clone())
+    }
+}
+
+/// 辨識節點整個壞掉：每次都失敗。
+struct ErrAsr;
+
+#[async_trait]
+impl RealtimeAsr for ErrAsr {
+    async fn transcribe(&self, _wav: Vec<u8>, _lang: &str) -> Result<String, VoiceBackendError> {
+        Err(VoiceBackendError::Failed)
+    }
+}
+
+/// 合成節點整個壞掉：每次都失敗。
+struct ErrTts;
+
+#[async_trait]
+impl RealtimeTts for ErrTts {
+    async fn synthesize_pcm(&self, _text: &str, _lang: &str) -> Result<Vec<u8>, VoiceBackendError> {
+        Err(VoiceBackendError::Failed)
     }
 }
 
@@ -257,25 +284,29 @@ struct Rig {
     state: AppState,
     ai: Arc<FakeAi>,
     probs: Arc<Mutex<VecDeque<f32>>>,
+    vad_fail: Arc<AtomicBool>,
 }
 
 fn direct_rig(
     pool: PgPool,
     scripts: Vec<Script>,
-    asr: Arc<FakeAsr>,
-    tts: Arc<FakeTts>,
+    asr: Arc<dyn RealtimeAsr>,
+    tts: Arc<dyn RealtimeTts>,
     max_sessions: Option<usize>,
     classroom_ai_routing: bool,
 ) -> Rig {
     register_fixture_pool(&pool);
     let probs = Arc::new(Mutex::new(VecDeque::new()));
     let probs_clone = probs.clone();
+    let vad_fail = Arc::new(AtomicBool::new(false));
+    let vad_fail_clone = vad_fail.clone();
     let engine = Arc::new(VoiceEngine::with_parts(
-        asr.clone(),
-        tts.clone(),
+        asr,
+        tts,
         Arc::new(move || {
             Box::new(QueueVad {
                 probs: probs_clone.clone(),
+                fail: vad_fail_clone.clone(),
             })
         }),
         None,
@@ -292,6 +323,7 @@ fn direct_rig(
         state,
         ai,
         probs,
+        vad_fail,
     }
 }
 
@@ -774,6 +806,7 @@ async fn maintenance_mode_blocks_new_turn_mid_session(pool: PgPool) {
     loop {
         let ev = next_event(&mut rx).await;
         if ev["type"] == "socrates.turn.failed" {
+            assert_eq!(ev["code"], "submit_failed");
             break;
         }
     }
@@ -920,6 +953,166 @@ async fn ended_turn_speaks_localized_closing_and_classroom_ai_error_propagates(p
         }
     }
     assert_eq!(r2.ai.request_count(), 0);
+    assert_eq!(
+        turn_failure_count(&r2, &a, "classroom_ai_unavailable").await,
+        1,
+        "the code already on the wire is also the metric reason"
+    );
+}
+
+// ---------- socrates.turn.failed 的原因碼與失敗計數（後台可觀測） ----------
+
+/// 連上語音、說一段話，回傳第一個 `socrates.turn.failed` 事件。
+async fn first_turn_failure(r: &Rig, a: &Actors) -> Value {
+    let conv = start_conversation(&r.app, a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        let ev = next_event(&mut rx).await;
+        if ev["type"] == "socrates.turn.failed" {
+            return ev;
+        }
+    }
+}
+
+/// `/api/admin/metrics` 裡 `socrates_voice_turn_failures_total{reason="…"}` 的值；沒出現就是 0。
+async fn turn_failure_count(r: &Rig, a: &Actors, reason: &str) -> u64 {
+    let res = send(&r.app, get("/api/admin/metrics", Some(&a.admin))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let needle = format!("socrates_voice_turn_failures_total{{reason=\"{reason}\"}} ");
+    text_body(res)
+        .await
+        .lines()
+        .find_map(|l| l.strip_prefix(&needle).map(|v| v.trim().parse().unwrap()))
+        .unwrap_or(0)
+}
+
+#[sqlx::test]
+async fn vad_failure_reports_vad_failed_and_counts_it(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![],
+        FakeAsr::new([]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    r.vad_fail.store(true, Ordering::SeqCst);
+    assert_eq!(turn_failure_count(&r, &a, "vad_failed").await, 0);
+
+    let ev = first_turn_failure(&r, &a).await;
+
+    assert_eq!(ev["code"], "vad_failed");
+    assert_eq!(turn_failure_count(&r, &a, "vad_failed").await, 1);
+    assert_eq!(r.ai.request_count(), 0);
+}
+
+#[sqlx::test]
+async fn asr_failure_reports_asr_failed_and_counts_it(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec!["不應呼叫 AI"])],
+        Arc::new(ErrAsr),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+
+    let ev = first_turn_failure(&r, &a).await;
+
+    assert_eq!(ev["code"], "asr_failed");
+    assert_eq!(turn_failure_count(&r, &a, "asr_failed").await, 1);
+    assert_eq!(r.ai.request_count(), 0, "failed before the AI is called");
+}
+
+#[sqlx::test]
+async fn submit_failure_reports_submit_failed_and_counts_it(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec!["不應呼叫 AI"])],
+        FakeAsr::new(["維護中說的話"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    // 會話已建立之後才開維護模式（維護中連建立對話都會被擋）
+    let res = send(
+        &r.app,
+        json_req(
+            "PUT",
+            "/api/admin/maintenance",
+            Some(&a.admin),
+            Some(json!({"enabled": true})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    let ev = loop {
+        let ev = next_event(&mut rx).await;
+        if ev["type"] == "socrates.turn.failed" {
+            break ev;
+        }
+    };
+
+    assert_eq!(ev["code"], "submit_failed");
+    assert_eq!(turn_failure_count(&r, &a, "submit_failed").await, 1);
+}
+
+#[sqlx::test]
+async fn ai_failure_reports_ai_failed_and_counts_it(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Fail, Fail],
+        FakeAsr::new(["請回答"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+
+    let ev = first_turn_failure(&r, &a).await;
+
+    assert_eq!(ev["code"], "ai_failed");
+    assert_eq!(turn_failure_count(&r, &a, "ai_failed").await, 1);
+}
+
+#[sqlx::test]
+async fn tts_failure_reports_tts_failed_and_counts_it(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![
+            "你為什麼這樣認為？<<<META>>>{\"question_type\":\"clarify\"}",
+        ])],
+        FakeAsr::new(["我認為應該拉桿"]),
+        Arc::new(ErrTts),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+
+    let ev = first_turn_failure(&r, &a).await;
+
+    assert_eq!(ev["code"], "tts_failed");
+    assert_eq!(turn_failure_count(&r, &a, "tts_failed").await, 1);
 }
 
 #[derive(Clone, Default)]
