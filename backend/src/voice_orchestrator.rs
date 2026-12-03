@@ -16,6 +16,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::multipart;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use tokio::{sync::mpsc, task::JoinHandle};
 use uuid::Uuid;
 
@@ -26,6 +27,7 @@ use crate::{
     config::ConfigError,
     reply::{Abandoned, ReplyText, begin_text_stream},
     voice_sentence::SentenceSplitter,
+    voice_service_nodes::{PooledAsr, PooledTts, VoiceServiceNodes},
     voice_vad::{
         OrtSileroVadFactory, OrtSmartTurn, TurnDetector, TurnDetectorConfig, TurnEvent, TurnModel,
         VadModel, encode_wav_16k_mono, init_ort_environment,
@@ -41,7 +43,31 @@ const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
 /// 語音端點錯誤；只帶內部狀態類別，不含原文或 URL。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceBackendError {
+    /// 這個請求本身被拒或回應不能用（4xx、格式不符）：換節點也沒用，不影響節點的健康判斷
     Failed,
+    /// 節點出錯或逾時（5xx、逾時、其他傳輸錯誤）：可換節點重試，但不計入健康判斷
+    /// （學生的輸入可能造成，只有背景探測能降級節點）
+    ServerError,
+    /// 連不上節點（連線被拒、DNS 失敗）：與輸入無關，計入連續失敗
+    Unreachable,
+}
+
+impl VoiceBackendError {
+    fn transport(error: &reqwest::Error) -> Self {
+        if error.is_connect() {
+            Self::Unreachable
+        } else {
+            Self::ServerError
+        }
+    }
+
+    fn status(status: reqwest::StatusCode) -> Self {
+        if status.is_server_error() {
+            Self::ServerError
+        } else {
+            Self::Failed
+        }
+    }
 }
 
 #[async_trait]
@@ -106,11 +132,11 @@ impl RealtimeAsr for HttpRealtimeAsr {
         let res = req.send().await.map_err(|e| {
             let class = crate::ai::AiError::transport(&e).class;
             tracing::warn!(?class, "realtime ASR transport failed");
-            VoiceBackendError::Failed
+            VoiceBackendError::transport(&e)
         })?;
         if !res.status().is_success() {
             tracing::warn!(status = %res.status(), "realtime ASR returned non-success status");
-            return Err(VoiceBackendError::Failed);
+            return Err(VoiceBackendError::status(res.status()));
         }
         let body: Value = res.json().await.map_err(|_| VoiceBackendError::Failed)?;
         body["text"]
@@ -171,11 +197,11 @@ impl RealtimeTts for HttpRealtimeTts {
         let res = req.send().await.map_err(|e| {
             let class = crate::ai::AiError::transport(&e).class;
             tracing::warn!(?class, "realtime TTS transport failed");
-            VoiceBackendError::Failed
+            VoiceBackendError::transport(&e)
         })?;
         if !res.status().is_success() {
             tracing::warn!(status = %res.status(), "realtime TTS returned non-success status");
-            return Err(VoiceBackendError::Failed);
+            return Err(VoiceBackendError::status(res.status()));
         }
         res.bytes()
             .await
@@ -205,6 +231,8 @@ pub struct VoiceEngine {
     vad_factory: Arc<dyn Fn() -> Box<dyn VadModel> + Send + Sync>,
     turn_model: Option<Arc<dyn TurnModel>>,
     pub max_sessions: Option<usize>,
+    /// ASR／TTS 來自節點池（S-19.1）：可用性要看池裡有沒有健康的節點。`with_parts` 注入的假實作不算。
+    pooled: bool,
 }
 
 impl VoiceEngine {
@@ -221,27 +249,27 @@ impl VoiceEngine {
             vad_factory,
             turn_model,
             max_sessions,
+            pooled: false,
         }
     }
 
-    /// 依環境設定初始化 ONNX 模型與 HTTP 語音服務；三個必要欄位皆未設時回傳 `Ok(None)`。
-    pub fn from_config(cfg: &DirectVoiceConfig) -> Result<Option<Arc<Self>>, ConfigError> {
-        let count = [
-            cfg.asr_url.as_ref(),
-            cfg.tts_url.as_ref(),
-            cfg.vad_model.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .count();
-        if count == 0 {
-            return Ok(None);
-        }
-        let (Some(asr_url), Some(tts_url), Some(vad_path)) =
-            (&cfg.asr_url, &cfg.tts_url, &cfg.vad_model)
-        else {
+    pub fn is_pooled(&self) -> bool {
+        self.pooled
+    }
+
+    /// 依環境設定初始化 ONNX 模型；ASR／TTS 走節點池（環境變數的網址是池裡的環境節點，其餘由管理頁登錄）。
+    /// 沒設 `VOICE_VAD_MODEL`：兩個網址也都沒設時回傳 `Ok(None)`，設了任一個網址則啟動失敗。
+    pub fn from_config(
+        cfg: &DirectVoiceConfig,
+        pool: &PgPool,
+        nodes: &Arc<VoiceServiceNodes>,
+    ) -> Result<Option<Arc<Self>>, ConfigError> {
+        let Some(vad_path) = &cfg.vad_model else {
+            if cfg.asr_url.is_none() && cfg.tts_url.is_none() {
+                return Ok(None);
+            }
             return Err(ConfigError(
-                "VOICE_ASR_URL, VOICE_TTS_URL, and VOICE_VAD_MODEL must all be set together".into(),
+                "VOICE_VAD_MODEL must be set when VOICE_ASR_URL or VOICE_TTS_URL is set".into(),
             ));
         };
 
@@ -263,9 +291,10 @@ impl VoiceEngine {
             .tts_model
             .clone()
             .unwrap_or_else(|| "hexgrad/Kokoro-82M".to_string());
-        let asr = Arc::new(HttpRealtimeAsr::new(asr_url, asr_model));
-        let tts = Arc::new(HttpRealtimeTts::new(
-            tts_url,
+        let asr = Arc::new(PooledAsr::new(nodes.clone(), pool.clone(), asr_model));
+        let tts = Arc::new(PooledTts::new(
+            nodes.clone(),
+            pool.clone(),
             tts_model,
             cfg.tts_voice.clone(),
         ));
@@ -275,6 +304,7 @@ impl VoiceEngine {
             vad_factory: Arc::new(move || Box::new(vad_factory.new_stream())),
             turn_model,
             max_sessions: cfg.max_sessions,
+            pooled: true,
         })))
     }
 
@@ -941,19 +971,32 @@ where
 mod tests {
     use super::*;
 
-    #[test]
-    fn from_config_returns_none_when_unset_and_errors_when_partial() {
+    fn lazy_pool() -> PgPool {
+        PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap()
+    }
+
+    #[tokio::test]
+    async fn from_config_returns_none_when_unset_and_errors_on_urls_without_a_vad_model() {
+        let nodes = Arc::new(VoiceServiceNodes::default());
+        let pool = lazy_pool();
         assert!(
-            VoiceEngine::from_config(&DirectVoiceConfig::default())
+            VoiceEngine::from_config(&DirectVoiceConfig::default(), &pool, &nodes)
                 .unwrap()
                 .is_none()
         );
-        let partial = DirectVoiceConfig {
-            asr_url: Some("http://127.0.0.1:8101/v1".into()),
-            ..DirectVoiceConfig::default()
-        };
-        let err = VoiceEngine::from_config(&partial).err().unwrap();
-        assert!(err.0.contains("VOICE_ASR_URL"));
+        for cfg in [
+            DirectVoiceConfig {
+                asr_url: Some("http://127.0.0.1:8101/v1".into()),
+                ..DirectVoiceConfig::default()
+            },
+            DirectVoiceConfig {
+                tts_url: Some("http://127.0.0.1:8100/v1".into()),
+                ..DirectVoiceConfig::default()
+            },
+        ] {
+            let err = VoiceEngine::from_config(&cfg, &pool, &nodes).err().unwrap();
+            assert!(err.0.contains("VOICE_VAD_MODEL"), "{}", err.0);
+        }
     }
 
     #[test]

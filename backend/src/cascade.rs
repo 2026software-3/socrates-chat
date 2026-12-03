@@ -495,6 +495,11 @@ pub(crate) async fn socket(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let direct_engine = state.voice_engine.clone();
+    if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
+        && !state.voice_service_nodes.available(&state.pool).await
+    {
+        return Err(UNAVAILABLE);
+    }
     let candidates = if direct_engine.is_some() {
         Vec::new()
     } else {
