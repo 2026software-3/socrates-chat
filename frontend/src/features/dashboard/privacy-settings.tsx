@@ -2,7 +2,6 @@ import {
   BarChart2,
   Eye,
   FileText,
-  Lock,
   Mail,
   MessageSquare,
   Shirt,
@@ -19,16 +18,17 @@ type PrivacyItem = {
   id: string
   icon: LucideIcon
   labelKey: MessageKey
+  hintKey: MessageKey
   mode: 'planned' | 'locked'
 }
 
 const PRIVACY_ITEMS: readonly PrivacyItem[] = [
-  { id: 'display-name', icon: User, labelKey: 'privacy.item.displayName', mode: 'planned' },
-  { id: 'avatar', icon: Shirt, labelKey: 'privacy.item.avatar', mode: 'planned' },
-  { id: 'email', icon: Mail, labelKey: 'privacy.item.email', mode: 'locked' },
-  { id: 'stats', icon: BarChart2, labelKey: 'privacy.item.stats', mode: 'locked' },
-  { id: 'conversations', icon: MessageSquare, labelKey: 'privacy.item.conversations', mode: 'locked' },
-  { id: 'summaries', icon: FileText, labelKey: 'privacy.item.summaries', mode: 'locked' },
+  { id: 'display-name', icon: User, labelKey: 'privacy.item.displayName', hintKey: 'privacy.status.plannedHint', mode: 'planned' },
+  { id: 'avatar', icon: Shirt, labelKey: 'privacy.item.avatar', hintKey: 'privacy.status.plannedHint', mode: 'planned' },
+  { id: 'email', icon: Mail, labelKey: 'privacy.item.email', hintKey: 'privacy.status.neverPublic', mode: 'locked' },
+  { id: 'stats', icon: BarChart2, labelKey: 'privacy.item.stats', hintKey: 'privacy.status.neverPublic', mode: 'locked' },
+  { id: 'conversations', icon: MessageSquare, labelKey: 'privacy.item.conversations', hintKey: 'privacy.status.conversationsHint', mode: 'locked' },
+  { id: 'summaries', icon: FileText, labelKey: 'privacy.item.summaries', hintKey: 'privacy.status.summariesHint', mode: 'locked' },
 ]
 
 /**
@@ -41,19 +41,19 @@ export function PrivacySettingsSection() {
   const auth = useAuth()
   if (auth.status !== 'authed') return null
 
-  const me = auth.me
-  const name = me.display_name ?? me.email ?? ''
-  const initial = [...name][0]?.toUpperCase() ?? '?'
+  // 同學只會看到顯示名稱；沒設定時不能拿電子郵件代替（電子郵件永不公開）。
+  const name = auth.me.display_name?.trim() || null
+  const initial = name ? [...name][0].toUpperCase() : '?'
 
   return (
     <div className="space-y-6">
       <Alert kind="info">{t('privacy.banner')}</Alert>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         {/* 左卡：同學看得到什麼 */}
         <section
           aria-labelledby="privacy-classmates-heading"
-          className="flex flex-col justify-between gap-5 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
+          className="flex flex-col justify-between gap-5 lg:col-span-2 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
         >
           <div className="space-y-4">
             <h2 id="privacy-classmates-heading" className="type-h3 text-ink">
@@ -67,19 +67,12 @@ export function PrivacySettingsSection() {
                 const label = t(item.labelKey)
                 return (
                   <li key={item.id} className="flex items-center justify-between gap-3 py-3">
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Icon className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
-                        <span className="type-body-strong text-ink">{label}</span>
-                        {isPlanned ? (
-                          <StatusChip tone="draft">{t('privacy.status.planned')}</StatusChip>
-                        ) : (
-                          <StatusChip tone="inactive">{t('privacy.status.neverPublic')}</StatusChip>
-                        )}
+                    <div className="flex min-w-0 items-start gap-3">
+                      <Icon className="mt-0.5 size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <span className="type-body text-ink">{label}</span>
+                        <p className={isPlanned ? 'type-note text-ochra' : 'type-note text-ink-soft'}>{t(item.hintKey)}</p>
                       </div>
-                      <p className={isPlanned ? 'type-note text-ochra' : 'type-note text-ink-soft'}>
-                        {t(isPlanned ? 'privacy.status.plannedHint' : 'privacy.status.neverPublicHint')}
-                      </p>
                     </div>
 
                     <div className="flex min-h-11 min-w-14 shrink-0 items-center justify-end">
@@ -108,8 +101,9 @@ export function PrivacySettingsSection() {
           aria-labelledby="privacy-preview-heading"
           className="flex flex-col gap-4 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
         >
-          <h2 id="privacy-preview-heading" className="type-h3 text-ink">
-            {t('privacy.previewTitle')}
+          <h2 id="privacy-preview-heading" className="type-h3 flex items-center gap-2 text-ink">
+            <Eye className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <span>{t('privacy.previewTitle')}</span>
           </h2>
 
           <div className="flex flex-col items-center gap-3 rounded-sm border border-ink-faint bg-paper p-6 text-center">
@@ -120,15 +114,12 @@ export function PrivacySettingsSection() {
               {initial}
             </div>
             <div className="space-y-1.5">
-              <p className="type-h3 text-ink">{name}</p>
+              <p className={name ? 'type-h3 text-ink' : 'type-body text-ink-soft'}>{name ?? t('privacy.previewNoName')}</p>
               <StatusChip tone="inactive">{t('role.student')}</StatusChip>
             </div>
           </div>
 
-          <p className="type-note flex items-center gap-1.5 text-ink-soft">
-            <Lock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            <span>{t('privacy.previewNote')}</span>
-          </p>
+          <p className="type-note text-ink-soft">{t('privacy.previewNote')}</p>
         </section>
       </div>
     </div>

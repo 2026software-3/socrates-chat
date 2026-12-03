@@ -158,11 +158,10 @@ describe('student topic detail page', () => {
     expect(screen.getAllByText('倫理學第一週討論')).toHaveLength(2)
     expect(screen.getAllByText('哲學概論 A 班')).toHaveLength(2)
     expect(screen.getByText('進行中')).toBeInTheDocument()
-    expect(screen.getByText(/發布人/)).toBeInTheDocument()
+    expect(screen.queryByText(/發布人|待確認/)).not.toBeInTheDocument()
     expect(screen.getByText(/發布時間/)).toBeInTheDocument()
     expect(screen.getByText(/截止時間/)).toBeInTheDocument()
     expect(screen.getByText('請閱讀課前資料後，選擇一個立場並說明你的理由。')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: '教師推薦書籍' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /返回活動列表/ })).toHaveAttribute('href', '/')
   })
 

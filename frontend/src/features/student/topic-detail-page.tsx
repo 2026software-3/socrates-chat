@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, Calendar, CalendarClock, Eye, Play, User } from 'lucide-react'
+import { ArrowLeft, Calendar, CalendarClock, Eye, Play } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -133,14 +133,10 @@ export function TopicDetailPage() {
           </div>
         )}
 
-        {/* R02 活動 Meta 資訊列（教室名稱、發布人、發布時間、截止時間） */}
+        {/* R02 活動 Meta 資訊列（教室名稱、發布時間、截止時間；發布人與書單待後端欄位） */}
         {activity && (
           <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
             <span>{activity.classroom_name}</span>
-            <span className="inline-flex items-center gap-1.5">
-              <User className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              {t('student.detail.publisher', { name: t('student.detail.publisherPending') })}
-            </span>
             {activity.opens_at && (
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -194,20 +190,6 @@ export function TopicDetailPage() {
                 </li>
               ))}
             </ol>
-          </section>
-        )}
-
-        {/* 教師推薦書籍（依 DESIGN.md：Book/Cover S + 書名 + 說明；目前 API 無欄位，標示待確認） */}
-        {activity && (
-          <section
-            aria-labelledby="activity-books-heading"
-            className="space-y-2 border-t border-ink-faint pt-5"
-          >
-            <h2 id="activity-books-heading" className="type-h3 flex items-center gap-2 text-ink">
-              <BookOpen className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
-              <span>{t('student.detail.recommendedBooks')}</span>
-            </h2>
-            <p className="type-note text-ink-soft">{t('student.detail.recommendedBooksPending')}</p>
           </section>
         )}
 

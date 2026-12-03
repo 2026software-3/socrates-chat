@@ -310,8 +310,11 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(screen.getByText('3')).toBeInTheDocument()
     expect(screen.getByText('對話總數')).toBeInTheDocument()
     expect(screen.getByText('5')).toBeInTheDocument()
-    expect(screen.getByText('17 回合')).toBeInTheDocument()
-    expect(screen.getByText('85 點')).toBeInTheDocument()
+    expect(screen.getByText('含個人練習')).toBeInTheDocument()
+    expect(screen.getByText('5 場')).toBeInTheDocument()
+    const points = screen.getByRole('region', { name: '點數與成就' })
+    expect(within(points).getByText('85')).toBeInTheDocument()
+    expect(screen.queryByText(/待確認/)).not.toBeInTheDocument()
 
     expect(screen.getByText('電車難題')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /查看總結/ })).toHaveAttribute(
@@ -355,11 +358,22 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
       expect(sw).not.toBeChecked()
       expect(sw).toHaveAttribute('data-locked', 'true')
     }
-    expect(screen.getAllByText('永不公開')).toHaveLength(4)
+    expect(screen.getAllByText('永不公開')).toHaveLength(2)
+    expect(screen.getByText('永不公開（授課教師依規則可看已結束活動）')).toBeInTheDocument()
+    expect(screen.getByText('永不公開（授課教師可看）')).toBeInTheDocument()
 
     const previewHeading = screen.getByRole('heading', { name: '同學看到的樣子（預覽）' })
     const previewCard = previewHeading.closest('section') as HTMLElement
     expect(within(previewCard).getByText('蘇格拉底學生')).toBeInTheDocument()
+  })
+
+  it('never shows the email in the classmate preview when no display name is set', async () => {
+    await openStudent({ display_name: null, email: 'student@example.com' })
+    await userEvent.click(screen.getByRole('tab', { name: '隱私設定' }))
+
+    const previewCard = screen.getByRole('heading', { name: '同學看到的樣子（預覽）' }).closest('section') as HTMLElement
+    expect(within(previewCard).getByText('尚未設定顯示名稱')).toBeInTheDocument()
+    expect(within(previewCard).queryByText(/student@example\.com/)).not.toBeInTheDocument()
   })
 
   it('keeps the other content and explains, in the settings, why a student cannot change the password', async () => {

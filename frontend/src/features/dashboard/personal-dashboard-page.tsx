@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { Award, CircleCheck, FileText, ListChecks, Lock, MessageSquare } from 'lucide-react'
+import { BarChart3, BookOpen, Calendar, CircleCheck, Coins, FileText, ListChecks, Lock, MessageSquare, Trophy } from 'lucide-react'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
@@ -55,7 +55,9 @@ export function PersonalDashboardContent() {
 function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
   const t = useT()
   const { lang } = useI18n()
+  // 後端目前只有總數與「已產生總結」數，進行中以兩者相減近似；正確的進行中數另開後端 Issue。
   const inProgress = Math.max(0, d.total_conversations - d.completed)
+  const latest = d.recent[0]
 
   const statCards = [
     {
@@ -64,6 +66,12 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
       label: t('dashboard.me.completedDiscussions'),
       value: d.completed,
       numeralClass: 'text-aerugo',
+      note: latest
+        ? t('dashboard.me.latestCompleted', {
+            title: latest.title,
+            date: latest.ended_at ? formatDate(latest.ended_at, lang) : '',
+          })
+        : null,
     },
     {
       id: 'in-progress',
@@ -71,6 +79,7 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
       label: t('dashboard.me.inProgressDiscussions'),
       value: inProgress,
       numeralClass: 'text-ink',
+      note: inProgress === 0 ? t('dashboard.me.noneInProgress') : null,
     },
     {
       id: 'total',
@@ -78,33 +87,31 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
       label: t('dashboard.me.conversations'),
       value: d.total_conversations,
       numeralClass: 'text-ink',
+      note: t('dashboard.me.includesPractice'),
     },
   ] as const
 
   return (
-    <div className="space-y-6">
-      {/* 第一排三張數字卡（桌機與平板三欄，手機橫向一列、數字靠右） */}
+    <div className="max-w-5xl space-y-6">
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {statCards.map((card) => {
           const Icon = card.icon
           return (
             <div
               key={card.id}
-              className="flex items-center justify-between gap-3 rounded-sm border border-ink-faint bg-surface px-4 py-3.5 md:flex-col md:items-start md:justify-between md:p-4"
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-sm border border-ink bg-surface px-4 py-3.5 md:flex-col md:flex-nowrap md:items-start md:justify-start md:gap-y-3 md:p-5"
             >
               <div className="flex items-center gap-2 text-ink-soft">
                 <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
                 <span className="type-note">{card.label}</span>
               </div>
-              <p className={`font-serif text-4xl leading-none font-bold tabular-nums ${card.numeralClass}`}>
-                {card.value}
-              </p>
+              <p className={`font-serif text-4xl leading-none font-bold tabular-nums ${card.numeralClass}`}>{card.value}</p>
+              {card.note ? <p className="type-note basis-full text-ink-soft md:basis-auto">{card.note}</p> : null}
             </div>
           )
         })}
       </div>
 
-      {/* 最近完成的討論 */}
       {d.completed === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-sm border border-ink-faint bg-paper p-6 text-center">
           <p className="type-body text-ink-soft">{t('dashboard.me.empty')}</p>
@@ -113,14 +120,15 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
           </Button>
         </div>
       ) : (
-        <section className="space-y-3" aria-labelledby="me-recent">
-          <h2 id="me-recent" className="type-h3 text-ink">
+        <section className="rounded-sm border border-ink bg-surface" aria-labelledby="me-recent">
+          <h2 id="me-recent" className="type-note flex items-center gap-2 px-5 pt-4 text-ink-soft">
+            <BookOpen className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
             {t('dashboard.me.recent')}
           </h2>
-          <ul className="divide-y divide-ink-faint rounded-sm border border-ink-faint bg-surface">
+          <ul className="divide-y divide-ink-faint">
             {d.recent.map((r) => (
-              <li key={r.conversation_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+              <li key={r.conversation_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="type-body-strong min-w-0 break-words text-ink">
                     {r.title}
                     {r.title_pending && (
@@ -130,7 +138,10 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
                     )}
                   </span>
                   {r.ended_at ? (
-                    <span className="type-note shrink-0 text-ink-soft">{formatDate(r.ended_at, lang)}</span>
+                    <span className="type-note inline-flex items-center gap-1.5 text-ink-soft">
+                      <Calendar className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                      {t('dashboard.me.endedOn', { date: formatDate(r.ended_at, lang) })}
+                    </span>
                   ) : null}
                 </div>
                 <Button variant="quiet" asChild>
@@ -145,47 +156,39 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
         </section>
       )}
 
-      {/* 下排兩張：對話次數（累計回合數）與點數與成就（赭金圖示與點數） */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <section
-          aria-labelledby="me-turns-heading"
-          className="flex flex-col justify-between gap-3 rounded-sm border border-ink-faint bg-surface p-4"
-        >
-          <div className="flex items-center gap-2">
-            <MessageSquare className="size-4.5 shrink-0 text-caeruleum" strokeWidth={1.5} aria-hidden="true" />
-            <h2 id="me-turns-heading" className="type-h3 text-ink">
-              {t('dashboard.me.turnChartTitle')}
-            </h2>
+        <section aria-labelledby="me-count-heading" className="space-y-4 rounded-sm border border-ink bg-surface p-5">
+          <h2 id="me-count-heading" className="type-note flex items-center gap-2 text-ink-soft">
+            <BarChart3 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            {t('dashboard.me.countTitle')}
+          </h2>
+          {/* 近 30 天、近 7 天的場數要等後端提供，目前只畫「全部」一列 */}
+          <div className="flex items-center gap-4">
+            <span className="type-body w-16 shrink-0 text-ink">{t('dashboard.me.rangeAll')}</span>
+            <span aria-hidden="true" className="h-2 flex-1 bg-caeruleum" />
+            <span className="type-body-strong shrink-0 text-ink tabular-nums">
+              {t('dashboard.me.sessions', { count: d.total_conversations })}
+            </span>
           </div>
-          <p className="font-serif text-3xl leading-none font-bold text-caeruleum tabular-nums">
-            {t('dashboard.me.turnsOf', { count: d.total_turns })}
-          </p>
-          <p className="type-note text-ink-soft">{t('dashboard.me.turnChartPending', { count: d.total_turns })}</p>
         </section>
 
-        <section
-          aria-labelledby="me-points-heading"
-          className="flex flex-col justify-between gap-3 rounded-sm border border-ink-faint bg-surface p-4"
-        >
-          <div className="flex items-center gap-2">
-            <Award className="size-4.5 shrink-0 text-ochra" strokeWidth={1.5} aria-hidden="true" />
-            <h2 id="me-points-heading" className="type-h3 text-ink">
-              {t('dashboard.me.pointsTitle')}
-            </h2>
+        <section aria-labelledby="me-points-heading" className="space-y-2 rounded-sm border border-ink bg-surface p-5">
+          <h2 id="me-points-heading" className="type-note flex items-center gap-2 text-ink-soft">
+            <Trophy className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            {t('dashboard.me.pointsTitle')}
+          </h2>
+          <div className="flex items-center justify-between gap-3 border-b border-ink-faint py-3">
+            <span className="type-body inline-flex items-center gap-2 text-ink">
+              <Coins className="size-4 shrink-0 text-ochra" strokeWidth={1.5} aria-hidden="true" />
+              {t('dashboard.me.currentPoints')}
+            </span>
+            <span className="font-serif text-xl leading-none font-bold text-ochra tabular-nums">
+              {points ?? '—'}
+            </span>
           </div>
-          {points !== null ? (
-            <div className="flex items-baseline gap-2">
-              <span className="type-note text-ink-soft">{t('dashboard.me.currentPoints')}</span>
-              <span className="font-serif text-3xl leading-none font-bold text-ochra tabular-nums">
-                {t('dashboard.me.pointsValue', { points })}
-              </span>
-            </div>
-          ) : null}
-          <p className="type-note text-ink-soft">{t('dashboard.me.pointsPending')}</p>
         </section>
       </div>
 
-      {/* 最下方隱私提示 */}
       <p className="type-note flex items-center gap-1.5 text-ink-soft">
         <Lock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
         <span>{t('dashboard.me.privacyNote')}</span>
