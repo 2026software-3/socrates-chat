@@ -1,7 +1,16 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { Check, KeyRound, Link2, Mail, Pencil, School, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
+import { Check, KeyRound, Link2, LogIn, Mail, MailX, Pencil, RotateCcw, School, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
@@ -229,7 +238,7 @@ function SecuritySettings({ me, update, showToast }: { me: Me; update: (me: Me) 
             <Button variant="quiet" onClick={password.start}>{t('profile.password.title')}</Button>
           ) : null}
         </div>
-        <GoogleLinkRow me={me} update={update} showToast={showToast} />
+        <GoogleLinkRow me={me} update={update} showToast={showToast} onChangePassword={me.can_change_password ? password.start : undefined} />
       </div>
       {me.can_change_password ? password.dialog : null}
     </section>
@@ -246,27 +255,22 @@ function SettingTitle({ icon: Icon, id, children }: { icon: LucideIcon; id?: str
   )
 }
 
-function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => void; showToast: ShowToast }) {
+function GoogleLinkRow({
+  me,
+  update,
+  showToast,
+  onChangePassword,
+}: {
+  me: Me
+  update: (me: Me) => void
+  showToast: ShowToast
+  onChangePassword?: () => void
+}) {
   const t = useT()
   const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-
-  async function unlink() {
-    setBusy(true)
-    try {
-      await api.delete('/api/me/google-link')
-      update({ ...me, email: null })
-      setConfirming(false)
-      showToast('success', t('account.security.unlinked'))
-    } catch (err) {
-      showToast('error', errorText(t, err))
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
-    <section aria-labelledby="google-link-title" className="space-y-3 py-5">
+    <section aria-labelledby="google-link-title" className="py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <SettingTitle icon={Link2} id="google-link-title">
@@ -282,25 +286,123 @@ function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => 
           <Button asChild variant={me.email ? 'quiet' : 'primary'}>
             <a href="/api/auth/google/link">{t(me.email ? 'profile.google.change' : 'profile.google.link')}</a>
           </Button>
-          {me.email && !confirming ? (
+          {me.email ? (
             <Button variant="ghost" onClick={() => setConfirming(true)}>{t('profile.google.unlink')}</Button>
-          ) : null}
-          {me.email && confirming ? (
-            <>
-              <Button
-                variant="quiet"
-                className="border-error text-error hover:bg-error hover:text-paper"
-                disabled={busy}
-                onClick={() => void unlink()}
-              >
-                {t('profile.google.unlinkConfirm')}
-              </Button>
-              <Button variant="ghost" onClick={() => setConfirming(false)}>{t('profile.google.cancel')}</Button>
-            </>
           ) : null}
         </div>
       </div>
-      {confirming ? <p className="type-body pl-8 text-ink-soft">{t('profile.google.unlinkWarn')}</p> : null}
+      {me.email ? (
+        <UnlinkGoogleDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          email={me.email}
+          onChangePassword={onChangePassword}
+          onUnlinked={() => {
+            update({ ...me, email: null })
+            showToast('success', t('account.security.unlinked'))
+          }}
+        />
+      ) : null}
     </section>
+  )
+}
+
+/**
+ * 取消連結前的確認視窗：說清楚取消後會怎樣，並提供「先更改密碼」這個下一步，
+ * 避免學生忘了密碼又取消 Google 連結而登入不了。失敗時留在視窗內顯示原因。
+ */
+function UnlinkGoogleDialog({
+  open,
+  onOpenChange,
+  email,
+  onChangePassword,
+  onUnlinked,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  email: string
+  onChangePassword?: () => void
+  onUnlinked: () => void
+}) {
+  const t = useT()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const consequences: { icon: LucideIcon; key: MessageKey }[] = [
+    { icon: LogIn, key: 'account.security.unlink.signIn' },
+    { icon: MailX, key: 'account.security.unlink.email' },
+    { icon: KeyRound, key: 'account.security.unlink.forgot' },
+    { icon: RotateCcw, key: 'account.security.unlink.relink' },
+  ]
+
+  function change(next: boolean) {
+    if (busy) return
+    if (!next) setError(null)
+    onOpenChange(next)
+  }
+
+  async function unlink() {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.delete('/api/me/google-link')
+      onOpenChange(false)
+      onUnlinked()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AlertDialog open={open} onOpenChange={change}>
+      <AlertDialogContent className="sm:max-w-lg!">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            <span className="type-h3 text-ink">{t('account.security.unlink.title')}</span>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            <span className="type-body text-ink-soft">
+              {t('account.security.unlink.current')} <strong className="break-all text-ink">{email}</strong>
+            </span>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <ul className="space-y-3">
+          {consequences.map(({ icon: Icon, key }) => (
+            <li key={key} className="type-body flex items-start gap-3 text-ink">
+              <Icon className="mt-1 size-5 shrink-0 text-ink-soft" strokeWidth={1.75} aria-hidden="true" />
+              {t(key)}
+            </li>
+          ))}
+        </ul>
+        {onChangePassword ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-ink-faint bg-paper p-4">
+            <p className="type-body text-ink">{t('account.security.unlink.checkPassword')}</p>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={() => {
+                change(false)
+                onChangePassword()
+              }}
+            >
+              {t('account.security.unlink.changePasswordFirst')}
+            </Button>
+          </div>
+        ) : null}
+        {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
+        <AlertDialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={() => change(false)}>{t('account.security.unlink.keep')}</Button>
+          <Button
+            variant="quiet"
+            className="border-error text-error hover:bg-error hover:text-paper"
+            disabled={busy}
+            onClick={() => void unlink()}
+          >
+            {t('profile.google.unlinkConfirm')}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

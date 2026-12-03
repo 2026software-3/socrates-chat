@@ -27,7 +27,17 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await card.getByRole('button', { name: '儲存' }).click()
     await expect(card.getByText('蘇格拉底學生')).toBeVisible()
     await expect(page.getByText('顯示名稱已更新為「蘇格拉底學生」。').last()).toBeVisible()
-    await expect(page.getByRole('region', { name: '安全設定' }).getByRole('button', { name: '更改密碼' })).toBeVisible()
+    const security = page.getByRole('region', { name: '安全設定' })
+    await expect(security.getByRole('button', { name: '更改密碼' })).toBeVisible()
+
+    // 取消 Google 連結：先彈出視窗說明後果，可以改選「保留連結」
+    await security.getByRole('button', { name: '取消連結' }).click()
+    const unlinkDialog = page.getByRole('alertdialog', { name: '取消連結 Google 帳號？' })
+    await expect(unlinkDialog.getByRole('button', { name: '先更改密碼' })).toBeVisible()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, 'account-unlink-google.png')
+    await unlinkDialog.getByRole('button', { name: '保留連結' }).click()
+    await expect(unlinkDialog).toBeHidden()
 
     // 點擊切換至「統計資料」頁籤
     const statsTab = page.getByRole('tab', { name: '統計資料' })

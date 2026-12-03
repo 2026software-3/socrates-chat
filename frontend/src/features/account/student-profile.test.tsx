@@ -166,16 +166,53 @@ describe('student security settings', () => {
     expect(within(security()).getByRole('link', { name: '改連結其他 Google 帳號' })).toHaveAttribute('href', '/api/auth/google/link')
   })
 
-  it('asks for a second click before unlinking, then shows the unlinked state', async () => {
+  it('explains what unlinking means in a dialog before unlinking, then shows the unlinked state', async () => {
     const { deletes } = mockStudent()
     await open()
     await userEvent.click(within(security()).getByRole('button', { name: '取消連結' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '取消連結 Google 帳號？' })
     expect(deletes).toHaveLength(0)
-    expect(within(security()).getByText(/取消後只能用學號和密碼登入/)).toBeInTheDocument()
-    await userEvent.click(within(security()).getByRole('button', { name: '確定取消連結' }))
+    expect(within(dialog).getByText('mine@example.com')).toBeInTheDocument()
+    expect(within(dialog).getByText(/只能用學號和密碼登入/)).toBeInTheDocument()
+    expect(within(dialog).getByText('這個信箱會從你的帳號移除。')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '確定取消連結' }))
     expect(await within(security()).findByText('尚未連結 Google 帳號')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(deletes).toHaveLength(1)
     expect(toastText()).toContain('已取消連結 Google 帳號。')
+  })
+
+  it('keeps the link when the student backs out of the dialog', async () => {
+    const { deletes } = mockStudent()
+    await open()
+    await userEvent.click(within(security()).getByRole('button', { name: '取消連結' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '保留連結' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(within(security()).getByText('mine@example.com')).toBeInTheDocument()
+    expect(deletes).toHaveLength(0)
+  })
+
+  it('offers to change the password first from the unlink dialog', async () => {
+    mockStudent()
+    await open()
+    await userEvent.click(within(security()).getByRole('button', { name: '取消連結' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '先更改密碼' }))
+    expect(await screen.findByRole('dialog', { name: '更改密碼' })).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('stays in the dialog and shows why when unlinking fails', async () => {
+    mockStudent()
+    server.use(http.delete('/api/me/google-link', () => apiError(403, 'forbidden')))
+    await open()
+    await userEvent.click(within(security()).getByRole('button', { name: '取消連結' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '確定取消連結' }))
+    expect(await within(dialog).findByRole('alert')).not.toHaveTextContent(/^$/)
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 
   it.each([
