@@ -1231,6 +1231,8 @@ mod tests {
             openai_stt_model: None,
             openai_tts_model: None,
             openai_tts_voice: "alloy".into(),
+            openai_tts_fallback_model: None,
+            voice_direct: crate::voice_orchestrator::DirectVoiceConfig::default(),
             cascade_realtime_url: None,
             cascade_llm_token: None,
             cascade_max_sessions: None,

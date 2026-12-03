@@ -2,7 +2,7 @@
 # 使用（在 /var/lib/socrates-prod；日常部署走自動部署，見 docs/ntnu-ops.md §4）：
 #   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
 #   docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build
-# .env 不進版控；.env 要有 CASCADE_INTEL_TAG、APP_IMAGE_TAG、CLOUDFLARE_TUNNEL_TOKEN、CASCADE_LLM_TOKEN。
+# .env 不進版控；.env 要有 CASCADE_INTEL_TAG、APP_IMAGE_TAG、CLOUDFLARE_TUNNEL_TOKEN。
 # 沒有 DEMO_MODE（測試堆疊的 browser-test/compose.yml 才有，不可對公網開放）。
 # 資料庫放命名 volume pgdata_v2；舊的 socrates-ntnu_pgdata 留作退路，不要 down -v。
 name: socrates-ntnu
@@ -29,21 +29,19 @@ services:
       # 後端由右往左跳過受信任代理取得 Cloudflare 帶來的真實來源。不要放整段 100.64.0.0/10，否則 tailnet 內任何裝置都能偽造來源
       # 必填：沒設就不要啟動。漏掉代理所在網段時，所有學生會共用同一個來源 IP，登入限流會把整班一起鎖住
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?設定 .env 的 TRUSTED_PROXIES（compose 網段 172.16.0.0/12）}
-      CASCADE_REALTIME_URL: ws://cascade:8110/v1/realtime
-      # 語音訊息的 STT：沿用 NPU 上的 Whisper（OpenAI 相容的 /v1/audio/transcriptions）
+      VOICE_ASR_URL: http://cascade-whisper:8101/v1
+      VOICE_TTS_URL: http://cascade-tts:8100/v1
+      VOICE_VAD_MODEL: /models/silero_vad.onnx
+      VOICE_TURN_MODEL: /models/smart-turn-v3.2-cpu.onnx
+      # 語音訊息的 STT／TTS：沿用 NPU Whisper 與 iGPU Kokoro（OpenAI 相容端點）
       OPENAI_STT_BASE_URL: http://cascade-whisper:8101/v1
-      # cascade 回呼的內部端點（/internal/cascade/*）改由獨立的 3001 提供，公開的 3000 回 404（S-19 7.4）。
-      # 下面的 cascade 必須同時改指 3001，只改一邊語音會整個壞掉（docs/ntnu-ops.md §8.5）
+      OPENAI_TTS_BASE_URL: http://cascade-tts:8100/v1
+      # S-19 遠端語音節點回呼的內部端點（/internal/cascade/*）由獨立的 3001 提供，公開的 3000 回 404（docs/ntnu-ops.md §8.5）
       INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
     # 3001 只綁 tailnet 位址（遠端語音節點從 tailnet 回呼），不綁 0.0.0.0：宿舍網路與公網都連不到。
     # 3002 是 staging 的內部埠，不要重複
     ports:
       - "${PROXY_TAILNET_IP:-100.71.164.60}:3001:3001"
-
-  cascade:
-    environment:
-      # 同一個 compose 網路內直接連 app 的內部埠
-      CASCADE_LLM_BASE_URL: http://app:3001/internal/cascade/v1
 
   proxy:
     restart: unless-stopped

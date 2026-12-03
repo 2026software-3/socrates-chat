@@ -112,6 +112,8 @@ pub fn test_config() -> Config {
         openai_stt_model: None,
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
+        openai_tts_fallback_model: None,
+        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
         ai_first_token_timeout: Duration::from_millis(200),

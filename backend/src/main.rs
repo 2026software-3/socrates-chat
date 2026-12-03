@@ -86,7 +86,14 @@ async fn main() {
 
     let addr = config.listen_addr.clone();
     let ai = SystemAiUnavailable::new(&config.openai_model);
-    let state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    let mut state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    if let Some(engine) = socrates_chat_backend::voice_orchestrator::VoiceEngine::from_config(
+        &state.config.voice_direct,
+    )
+    .expect("invalid voice orchestrator configuration")
+    {
+        state = state.with_voice_engine(engine);
+    }
     state.spawn_housekeeping();
     socrates_chat_backend::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
