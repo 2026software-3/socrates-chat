@@ -58,11 +58,28 @@ export type VoiceNodeRow = ServiceRow & {
   max_sessions: number | null
 }
 
+export type VoiceServiceKind = 'asr' | 'tts'
+export type NodeStatus = 'active' | 'draining' | 'disabled'
+
+/** 語音服務節點（S-19.1）：即時語音用的 ASR／TTS，可在管理頁新增、編輯、刪除。 */
+export type VoiceServiceNodeRow = ServiceRow & {
+  /** 環境節點是 env-asr／env-tts；其他是節點的 UUID */
+  id: string
+  kind: VoiceServiceKind
+  url: string
+  node_status: NodeStatus
+  healthy: boolean
+  in_flight: number
+  /** 環境節點由環境變數決定，不能改也不能刪 */
+  read_only: boolean
+}
+
 export type ServicesView = {
   services: ServiceRow[]
   history_available: boolean
   period_days: number
   voice_nodes: VoiceNodeRow[]
+  voice_service_nodes: VoiceServiceNodeRow[]
 }
 
 export function splitDuration(seconds: number): { days: number; hours: number; minutes: number } {

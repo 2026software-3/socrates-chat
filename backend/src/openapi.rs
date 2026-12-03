@@ -159,6 +159,8 @@ impl Modify for SessionCookie {
         crate::admin_teacher_keys::list_keys, crate::admin_teacher_keys::delete_key,
         crate::admin_voice_nodes::list, crate::admin_voice_nodes::create, crate::admin_voice_nodes::update,
         crate::admin_voice_nodes::rotate_token, crate::admin_voice_nodes::remove,
+        crate::admin_voice_service_nodes::list, crate::admin_voice_service_nodes::create,
+        crate::admin_voice_service_nodes::update, crate::admin_voice_service_nodes::remove,
         crate::system_ai::overview, crate::system_ai::list_models, crate::system_ai::usage, crate::system_ai::set_model, crate::system_ai::clear_model,
         crate::system_ai::add_key, crate::system_ai::replace_key, crate::system_ai::delete_key,
         crate::system_ai::test_key,

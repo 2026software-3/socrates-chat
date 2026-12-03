@@ -2,7 +2,7 @@
 
 2026-11-01 原先以 `sglang-omni==0.2.0` Streaming Cascade 驗證架構；2026-12-03 完成實測後改為 **Rust 後端直接協調（Route 3）**，移除 `sglang-omni`、`tts_adapter.py` 與 `patch_dialog.py`，並全面開放 **`zh-TW` / `en` / `es` 三語**。
 
-> 未設定 `VOICE_ASR_URL`／`VOICE_TTS_URL`／`VOICE_VAD_MODEL` 時，仍相容舊的 `CASCADE_REALTIME_URL` 與 [S-19](S-19-voice-node-registry.md)（其未來演進為無狀態 HTTP ASR／TTS 池待確認）。
+> 未設定 `VOICE_VAD_MODEL`（且未設 `VOICE_ASR_URL`／`VOICE_TTS_URL`）時，仍相容舊的 `CASCADE_REALTIME_URL` 與 [S-19](S-19-voice-node-registry.md)。ASR／TTS 的節點可在管理頁新增編輯，見 [S-19.1](S-19.1-voice-service-nodes.md)（暫定）。
 
 ## 架構
 
@@ -14,7 +14,7 @@
                                                 └─ TTS：三語增量斷句 → HTTP Kokoro-82M（`VOICE_TTS_URL`，msi_cubi 跑 PyTorch Intel XPU；內建 OpenCC t2s）
 ```
 
-- **設定與啟用**：同時設定 `VOICE_ASR_URL`、`VOICE_TTS_URL`、`VOICE_VAD_MODEL`（皆未設時回退檢查 `CASCADE_REALTIME_URL` / S-19；只設部分時後端啟動失敗）。選填：`VOICE_TURN_MODEL`（未設時以 1000 ms 靜音為準）、`VOICE_ASR_MODEL`（預設 `whisper-small`）、`VOICE_TTS_MODEL`（預設 `hexgrad/Kokoro-82M`）、`VOICE_TTS_VOICE`、`VOICE_MAX_SESSIONS`、`ORT_DYLIB_PATH`。
+- **設定與啟用**：設定 `VOICE_VAD_MODEL` 即啟用（皆未設時回退檢查 `CASCADE_REALTIME_URL` / S-19；只設 `VOICE_ASR_URL`／`VOICE_TTS_URL` 而沒設 `VOICE_VAD_MODEL` 時後端啟動失敗）。`VOICE_ASR_URL`／`VOICE_TTS_URL` 是節點池裡固定的環境節點，其他節點由管理頁新增（[S-19.1](S-19.1-voice-service-nodes.md)）；池裡沒有健康的 ASR 或 TTS 節點時語音回 `503 voice_unavailable`。選填：`VOICE_TURN_MODEL`（未設時以 1000 ms 靜音為準）、`VOICE_ASR_MODEL`（預設 `whisper-small`）、`VOICE_TTS_MODEL`（預設 `hexgrad/Kokoro-82M`）、`VOICE_TTS_VOICE`、`VOICE_MAX_SESSIONS`、`ORT_DYLIB_PATH`。
 - **S-15.2／不變條件**：每輪開始前檢查維護模式；學生仍在說話（`is_speaking`）時延後開回覆（內建原 `patch_dialog` 不變條件）；回覆未出字前被打斷立即 `Abandoned` 退額度並於續說時走 `rejoin_message` 不加回合；音訊與 MP3 轉碼全程僅在記憶體處理（S-05.4）。
 - **Kokoro TTS（`docker/cascade/kokoro_server.py`）**：共用單一 `KModel` 掛載 `z`／`a`／`e` 三語 `KPipeline`（預設聲線 `zm_yunjian`、`af_heart`、`ef_dora`），僅在中文路徑做 `OpenCC t2s`，並忽略 OpenAI 預設音色名稱（如 `alloy`）；支援 `response_format: "pcm" | "mp3"`（記憶體 pipe 呼叫 `ffmpeg`，無暫存檔），亦供 `POST /api/voice/speech` 直接使用（失敗可依 `OPENAI_TTS_FALLBACK_MODEL` 退回 OpenAI TTS）。
 - **msi_cubi 實測分工**：OpenVINO NPU Whisper（`~712 MiB` RAM、0 CPU）+ PyTorch Intel XPU Kokoro 單鎖（不佔 CPU、`c4 6.82x` 吞吐）+ Rust 內建 `ort` VAD/Smart Turn（`~60 MiB` 推算、單純 `libonnxruntime.so` 動態載入）。

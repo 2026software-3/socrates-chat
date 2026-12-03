@@ -89,6 +89,8 @@ async fn main() {
     let mut state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
     if let Some(engine) = socrates_chat_backend::voice_orchestrator::VoiceEngine::from_config(
         &state.config.voice_direct,
+        &state.pool,
+        &state.voice_service_nodes,
     )
     .expect("invalid voice orchestrator configuration")
     {
@@ -136,6 +138,7 @@ async fn main() {
         });
     }
     socrates_chat_backend::voice_nodes::spawn(&state);
+    socrates_chat_backend::voice_service_nodes::spawn(&state);
 
     // ConnectInfo 提供 TCP 對端位址，登入的 IP 限流要用
     axum::serve(

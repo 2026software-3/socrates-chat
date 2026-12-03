@@ -164,7 +164,7 @@ const INTERNAL_SUFFIXES: [&str; 5] = [".internal", ".local", ".lan", ".localdoma
 
 /// 只判斷寫法，不做 DNS 解析：IP 必須是私有、迴路、link-local、CGNAT（tailnet）；
 /// 主機名稱必須沒有點（例如 compose 服務名 `cascade`）或以內部後綴結尾。
-fn is_internal_host(host: &str) -> bool {
+pub(crate) fn is_internal_host(host: &str) -> bool {
     use std::net::IpAddr;
     // `Url` 已把 134744072、0x7f.1 這類寫法正規化成點分十進位；IPv6 帶方括號
     let bare = host.trim_start_matches('[').trim_end_matches(']');
