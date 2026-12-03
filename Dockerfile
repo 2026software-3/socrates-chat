@@ -28,13 +28,21 @@ COPY backend/eval/main_argument_tree ./eval/main_argument_tree
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
+ARG ORT_VERSION=1.24.1
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates curl tar \
+    && curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" \
+       | tar -xz -C /tmp \
+    && cp "/tmp/onnxruntime-linux-x64-${ORT_VERSION}/lib"/libonnxruntime.so* /usr/local/lib/ \
+    && ln -sf "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime.so \
+    && ldconfig \
+    && rm -rf "/tmp/onnxruntime-linux-x64-${ORT_VERSION}" \
+    && apt-get purge -y --auto-remove curl tar \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --no-create-home socrates
 COPY --from=api /api/target/release/socrates-chat-backend /usr/local/bin/socrates-chat-backend
 COPY --from=web /web/dist /app/dist
 USER socrates
-ENV LISTEN_ADDR=0.0.0.0:3000 FRONTEND_DIR=/app/dist
+ENV LISTEN_ADDR=0.0.0.0:3000 FRONTEND_DIR=/app/dist ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so
 EXPOSE 3000
 CMD ["socrates-chat-backend"]
