@@ -796,3 +796,63 @@ async fn check_now_probes_a_service_node(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["status"], "healthy");
 }
+
+// ---------- 節點請求計數（後台可觀測） ----------
+
+/// `socrates_voice_service_requests_total{kind="…",outcome="…"}` 的值；沒出現就是 0。
+async fn request_count(r: &Rig, admin: &str, kind: &str, outcome: &str) -> u64 {
+    let res = send(&r.app, get("/api/admin/metrics", Some(admin))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let needle =
+        format!("socrates_voice_service_requests_total{{kind=\"{kind}\",outcome=\"{outcome}\"}} ");
+    text_body(res)
+        .await
+        .lines()
+        .find_map(|l| l.strip_prefix(&needle).map(|v| v.trim().parse().unwrap()))
+        .unwrap_or(0)
+}
+
+#[sqlx::test]
+async fn every_node_attempt_is_counted_by_kind_and_outcome(pool: PgPool) {
+    let node = fake().await;
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+    add(&r, &a.admin, "only", "tts", &node.url).await;
+    let client = tts(&r);
+
+    assert!(client.synthesize_pcm("hi", "en").await.is_ok());
+    assert_eq!(request_count(&r, &a.admin, "tts", "ok").await, 1);
+
+    // 只有一個節點：5xx 之後沒有別的節點可換，不算 no_node
+    node.set_status(500);
+    assert!(client.synthesize_pcm("hi", "en").await.is_err());
+    assert_eq!(request_count(&r, &a.admin, "tts", "server_error").await, 1);
+
+    node.set_status(400);
+    assert!(client.synthesize_pcm("hi", "en").await.is_err());
+    assert_eq!(request_count(&r, &a.admin, "tts", "client_error").await, 1);
+
+    assert_eq!(request_count(&r, &a.admin, "tts", "ok").await, 1);
+    assert_eq!(request_count(&r, &a.admin, "tts", "no_node").await, 0);
+    assert_eq!(
+        request_count(&r, &a.admin, "asr", "ok").await,
+        0,
+        "asr and tts are counted apart"
+    );
+}
+
+#[sqlx::test]
+async fn unreachable_and_missing_nodes_are_counted_per_kind(pool: PgPool) {
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+
+    // 沒有任何辨識節點
+    assert!(asr(&r).transcribe(vec![0; 4], "en").await.is_err());
+    assert_eq!(request_count(&r, &a.admin, "asr", "no_node").await, 1);
+
+    // 登錄的合成節點連不上
+    add(&r, &a.admin, "dead", "tts", &dead_url().await).await;
+    assert!(tts(&r).synthesize_pcm("hi", "en").await.is_err());
+    assert_eq!(request_count(&r, &a.admin, "tts", "unreachable").await, 1);
+    assert_eq!(request_count(&r, &a.admin, "tts", "no_node").await, 0);
+}

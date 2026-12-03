@@ -206,9 +206,10 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
-        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::new(
+        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
             config.voice_direct.asr_url.as_deref(),
             config.voice_direct.tts_url.as_deref(),
+            metrics.clone(),
         ));
         Self {
             pool,

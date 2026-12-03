@@ -101,6 +101,10 @@ export type MetricsSummary = {
     bookSourceLookups: OutcomeGroupRow[]
     complaintMails: { ok: number; skipped: number; failures: number; total: number }
     authEvents: OutcomeGroupRow[]
+    /** 語音辨識／合成節點的請求（每個節點嘗試算一次）；`name` 是 `asr`／`tts`，非 ok 的結果都算失敗 */
+    voiceService: OutcomeGroupRow[]
+    /** 語音回合失敗的原因碼（與 `socrates.turn.failed` 的 `code` 相同），次數多的在前 */
+    voiceTurnFailures: { reason: string; count: number }[]
     diagnosticWritesDropped: number
   }
 }
@@ -575,6 +579,11 @@ export function summarizeMetrics(input: string): MetricsSummary {
       bookSourceLookups: summarizeOutcomes(samplesOf('socrates_book_source_lookups_total'), 'provider'),
       complaintMails,
       authEvents: summarizeOutcomes(samplesOf('socrates_auth_events_total'), 'method'),
+      voiceService: summarizeOutcomes(samplesOf('socrates_voice_service_requests_total'), 'kind'),
+      voiceTurnFailures: samplesOf('socrates_voice_turn_failures_total')
+        .map((s) => ({ reason: s.labels.reason ?? 'unknown', count: finiteOrZero(s.value) }))
+        .filter((r) => r.count > 0)
+        .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
       diagnosticWritesDropped,
     },
   }
