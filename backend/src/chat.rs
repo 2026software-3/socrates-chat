@@ -525,6 +525,24 @@ pub(crate) async fn submit_message(
     })
 }
 
+/// 送出學生訊息時對話的狀態，取自 claim 這一輪時鎖住對話列的 `UPDATE`；
+/// 存進該則訊息，回退到這則時恢復成這些值（S-02.5）。
+#[derive(FromRow)]
+struct TurnState {
+    turn_count: i32,
+    stage: i16,
+    dimension_rules: bool,
+    converge_ready: bool,
+    covered_dimensions: Vec<String>,
+}
+
+/// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
+macro_rules! turn_state_columns {
+    () => {
+        "turn_count, stage, dimension_rules, converge_ready, covered_dimensions"
+    };
+}
+
 #[derive(FromRow)]
 struct Claimed {
     turn_count: i32,
@@ -555,12 +573,13 @@ async fn claim_turn(
                     ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules
+        "    RETURNING turn_count, stage, dimension_rules, converge_ready, covered_dimensions
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
-             INSERT INTO messages (conversation_id, role, content, source)
-             SELECT $1, 'student', $4, $5 FROM c
+             INSERT INTO messages (conversation_id, role, content, source, rewind_stage,
+                                   rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
+             SELECT $1, 'student', $4, $5, c.stage, c.converge_ready, c.covered_dimensions, c.turn_count FROM c
              RETURNING id, role, content, source, question_type, created_at
          )
          SELECT c.turn_count, c.stage, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
@@ -586,19 +605,20 @@ async fn claim_answered_turn(
     source: &str,
 ) -> Result<Option<Claimed>, ApiError> {
     // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
-    let turn: Option<(i32, i16, bool)> = sqlx::query_as(concat!(
+    let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, dimension_rules",
+        " RETURNING ",
+        turn_state_columns!(),
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
     .bind(state.config.max_turns as i32)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((turn, stage, dimension_rules)) = turn else {
+    let Some(turn) = turn else {
         return Ok(None);
     };
     // 上面的 UPDATE 鎖住對話列，檢查與寫入之間不會有別的訊息。沒被聽到的回覆也算回覆過
@@ -614,25 +634,40 @@ async fn claim_answered_turn(
             "上一則訊息還沒有回覆",
         ));
     }
-    let message = sqlx::query_as(
-        "INSERT INTO messages (conversation_id, role, content, source)
-         VALUES ($1, 'student', $2, $3)
+    let message = insert_student_message(conn, id, content, source, &turn).await?;
+    let auto_ended = !turn.dimension_rules
+        && turn.turn_count >= state.config.max_turns as i32
+        && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
+    Ok(Some(Claimed {
+        turn_count: turn.turn_count,
+        stage: turn.stage,
+        message,
+        auto_ended,
+    }))
+}
+
+async fn insert_student_message(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    content: &str,
+    source: &str,
+    turn: &TurnState,
+) -> Result<Message, sqlx::Error> {
+    sqlx::query_as(
+        "INSERT INTO messages (conversation_id, role, content, source, rewind_stage,
+                               rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
+         VALUES ($1, 'student', $2, $3, $4, $5, $6, $7)
          RETURNING id, role, content, source, question_type, created_at",
     )
     .bind(id)
     .bind(content)
     .bind(source)
+    .bind(turn.stage)
+    .bind(turn.converge_ready)
+    .bind(&turn.covered_dimensions)
+    .bind(turn.turn_count)
     .fetch_one(&mut *conn)
-    .await?;
-    let auto_ended = !dimension_rules
-        && turn >= state.config.max_turns as i32
-        && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
-    Ok(Some(Claimed {
-        turn_count: turn,
-        stage,
-        message,
-        auto_ended,
-    }))
+    .await
 }
 
 /// 學生在上一則回覆沒被聽到時接著說的話：存成獨立的一則學生訊息，回合數不變，並取得產生回覆的權利。
@@ -650,17 +685,18 @@ pub(crate) async fn rejoin_message(
     if conversation.status != "active" {
         return Err(ApiError::conversation_ended());
     }
-    let turn: Option<(i32, i16, bool)> = sqlx::query_as(concat!(
+    let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET generating_since = now()
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, dimension_rules",
+        " RETURNING ",
+        turn_state_columns!(),
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((turn, stage, _dimension_rules)) = turn else {
+    let Some(turn) = turn else {
         return Err(ApiError::reply_in_progress());
     };
     let last: Option<(String, Option<i32>)> = sqlx::query_as(
@@ -673,16 +709,8 @@ pub(crate) async fn rejoin_message(
     if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
         return Ok(None);
     }
-    let m = sqlx::query_as(
-        "INSERT INTO messages (conversation_id, role, content, source)
-         VALUES ($1, 'student', $2, $3)
-         RETURNING id, role, content, source, question_type, created_at",
-    )
-    .bind(id)
-    .bind(content)
-    .bind(source)
-    .fetch_one(&mut *tx)
-    .await?;
+    // 回合數不變：接著說的這則與上一則同一回合
+    let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
     tx.commit().await?;
     let first = reply::event(
         "message",
@@ -692,8 +720,8 @@ pub(crate) async fn rejoin_message(
         })
         .map_err(|_| ApiError::internal())?,
     );
-    conversation.turn_count = turn;
-    conversation.stage = stage;
+    conversation.turn_count = turn.turn_count;
+    conversation.stage = turn.stage;
     Ok(Some(Submitted::Reply {
         conversation: Box::new(conversation),
         first,

@@ -616,3 +616,137 @@ async fn concurrent_starts_for_the_same_activity_create_one_conversation(pool: P
         .unwrap();
     assert_eq!(n, 1);
 }
+
+/// 學生訊息存下送出當時（AI 回覆前）的對話狀態，回退到這則時恢復成這些值（S-02.5、F-43.1）。
+type RewindState = (
+    String,
+    Option<i16>,
+    Option<bool>,
+    Option<Vec<String>>,
+    Option<i32>,
+);
+
+async fn rewind_states(pool: &PgPool, conv: &str) -> Vec<RewindState> {
+    let id: uuid::Uuid = conv.parse().unwrap();
+    sqlx::query_as(
+        "SELECT role, rewind_stage, rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count
+         FROM messages WHERE conversation_id = $1 ORDER BY seq",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn student_messages_keep_the_state_they_were_sent_in(pool: PgPool) {
+    let reply = || {
+        Script::Reply(vec![
+            "你為什麼這樣認為？<<<META>>>{\"question_type\":\"clarify\"}",
+        ])
+    };
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(vec![reply(), reply()]));
+    let a = seed_actors(&app).await;
+    // 題目直接建在資料庫：經 API 建立會先用 AI 產生雷達維度，用掉準備好的回覆
+    let conv = start_conversation(&app, &a).await;
+
+    assert_eq!(
+        say(&app, &a.student, &conv, "我會轉向。").await,
+        StatusCode::OK
+    );
+    // 模擬之後的回覆讓對話晉級、收斂並覆蓋了兩個維度
+    let id: uuid::Uuid = conv.parse().unwrap();
+    sqlx::query(
+        "UPDATE conversations SET stage = 2, converge_ready = true, covered_dimensions = '{d1,d4}'
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        say(&app, &a.student, &conv, "因為五個人比一個人重要。").await,
+        StatusCode::OK
+    );
+
+    let student = |stage, ready, covered: &[&str], turn| {
+        (
+            "student".to_string(),
+            Some(stage),
+            Some(ready),
+            Some(covered.iter().map(|d| d.to_string()).collect()),
+            Some(turn),
+        )
+    };
+    let ai = ("ai".to_string(), None, None, None, None);
+    assert_eq!(
+        rewind_states(&pool, &conv).await,
+        [
+            student(1, false, &[], 1),
+            ai.clone(),
+            student(2, true, &["d1", "d4"], 2),
+            ai,
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn stored_rewind_state_is_complete_and_only_on_student_messages(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let act = published_activity(&app, &a.teacher, &a.classroom).await;
+    let conv = start(&app, &a.student, &act).await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+    let insert = |role: &'static str, state: RewindState| {
+        let pool = pool.clone();
+        async move {
+            let (_, stage, ready, covered, turn) = state;
+            sqlx::query(
+                "INSERT INTO messages (conversation_id, role, content, rewind_stage,
+                     rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
+                 VALUES ($1, $2, '合成內容', $3, $4, $5, $6)",
+            )
+            .bind(id)
+            .bind(role)
+            .bind(stage)
+            .bind(ready)
+            .bind(covered)
+            .bind(turn)
+            .execute(&pool)
+            .await
+        }
+    };
+    let state =
+        |stage, ready: Option<bool>, turn| (String::new(), stage, ready, Some(Vec::new()), turn);
+    let none = (String::new(), None, None, None, None);
+
+    // 功能上線前的學生訊息與 AI 訊息沒有狀態
+    assert!(insert("student", none.clone()).await.is_ok());
+    assert!(insert("ai", none).await.is_ok());
+    assert!(
+        insert("student", state(Some(1), Some(false), Some(1)))
+            .await
+            .is_ok()
+    );
+    // 只存一部分、AI 訊息帶狀態、階段或回合數超出範圍都拒絕
+    assert!(
+        insert("student", state(Some(1), None, Some(1)))
+            .await
+            .is_err()
+    );
+    assert!(
+        insert("ai", state(Some(1), Some(false), Some(1)))
+            .await
+            .is_err()
+    );
+    assert!(
+        insert("student", state(Some(4), Some(false), Some(1)))
+            .await
+            .is_err()
+    );
+    assert!(
+        insert("student", state(Some(1), Some(false), Some(0)))
+            .await
+            .is_err()
+    );
+}
