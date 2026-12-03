@@ -113,24 +113,23 @@ export function PracticePage() {
               <DirectoryRow
                 variant="topic"
                 stamp={<Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />}
-                title={<h2 className="wrap-anywhere">{topic.title}</h2>}
-                meta={topic.title_pending ? <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint> : undefined}
+                title={
+                  <h2 className="wrap-anywhere">
+                    <Link to={`/practice/${encodeURIComponent(topic.id)}${suffix}`} className="vedute-title-link">
+                      {topic.title}
+                    </Link>
+                    {topic.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
+                  </h2>
+                }
                 actions={
-                  <div className="flex flex-wrap justify-end gap-1">
-                    <Button asChild variant="quiet">
-                      <Link to={`/practice/${encodeURIComponent(topic.id)}${suffix}`} aria-label={t('student.available.viewTopicNamed', { title: topic.title })}>
-                        {t('student.available.viewTopic')}
-                      </Link>
-                    </Button>
-                    <Button
-                      aria-label={startingId === topic.id ? undefined : t('student.available.startPracticeNamed', { title: topic.title })}
-                      disabled={startingId !== undefined}
-                      onClick={() => void start(topic.id)}
-                    >
-                      {t(startingId === topic.id ? 'student.available.starting' : 'student.available.startPractice')}
-                      <Play aria-hidden />
-                    </Button>
-                  </div>
+                  <Button
+                    aria-label={startingId === topic.id ? undefined : t('student.available.startPracticeNamed', { title: topic.title })}
+                    disabled={startingId !== undefined}
+                    onClick={() => void start(topic.id)}
+                  >
+                    {t(startingId === topic.id ? 'student.available.starting' : 'student.available.startPractice')}
+                    <Play aria-hidden />
+                  </Button>
                 }
               />
             </li>

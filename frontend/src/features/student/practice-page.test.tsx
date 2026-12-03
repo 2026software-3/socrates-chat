@@ -23,7 +23,7 @@ it.each(['/practice', '/#practice'])('opens practice from %s and returns from th
   expect(screen.getAllByText('個人練習的對話內容不會顯示給教師。').length).toBeGreaterThan(0)
   const user = userEvent.setup()
   await user.type(screen.getByRole('searchbox'), '合成關鍵詞')
-  const topicLink = await screen.findByRole('link', { name: '查看題目：合成題目：自由意志' })
+  const topicLink = await screen.findByRole('link', { name: '合成題目：自由意志' })
   await user.click(screen.getByRole('button', { name: '注意' }))
   expect(await screen.findByRole('tooltip')).toHaveTextContent(/翻譯尚待完成/)
   await user.keyboard('{Escape}')
@@ -42,7 +42,7 @@ it('reports a search with no matches and can clear it', async () => {
 
 it('keeps the committed search during composition and applies the final text once', async () => {
   setup('/practice?q=合成')
-  const result = await screen.findByRole('link', { name: /查看題目：合成題目/ })
+  const result = await screen.findByRole('link', { name: /^合成題目/ })
   const input = screen.getByRole('searchbox')
   input.focus()
   fireEvent.compositionStart(input)
@@ -74,9 +74,9 @@ it('searches pasted Chinese and English text and keeps focus while clearing the 
   expect(await screen.findByRole('heading', { name: topic.title })).toBeInTheDocument()
   await user.clear(input)
   await user.paste('FREE WILL')
-  expect(await screen.findByRole('link', { name: /查看題目/ })).toHaveAttribute('href', '/practice/practice-topic?q=FREE+WILL')
+  expect(await screen.findByRole('link', { name: topic.title })).toHaveAttribute('href', '/practice/practice-topic?q=FREE+WILL')
   await user.clear(input)
-  expect(screen.getByRole('link', { name: /查看題目/ })).toHaveAttribute('href', '/practice/practice-topic')
+  expect(screen.getByRole('link', { name: topic.title })).toHaveAttribute('href', '/practice/practice-topic')
   expect(input).toHaveFocus()
 })
 

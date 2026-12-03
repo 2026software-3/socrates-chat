@@ -126,7 +126,7 @@ it('checks the verified classroom when returning from a scoped activity topic', 
       pending_questions: [], guiding_questions: ['合成引導問題？'] }],
   })))
   renderStudent('/classrooms/room-a/activities')
-  await userEvent.click(await screen.findByRole('link', { name: '查看題目：合成題目 a1' }))
+  await userEvent.click(await screen.findByRole('link', { name: '合成活動 a1' }))
   expect(await screen.findByText('合成引導問題？')).toBeInTheDocument()
   const back = screen.getByRole('link', { name: '返回教室活動' })
   expect(back).toHaveAttribute('href', '/classrooms/room-a/activities')

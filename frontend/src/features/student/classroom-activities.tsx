@@ -1,5 +1,5 @@
-import { Archive, ArrowRight, CalendarClock, Eye, Lock, MessageSquare, Play, Timer } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Archive, ArrowRight, CalendarClock, Eye, ListChecks, Lock, MessageSquare, Play, Timer } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
@@ -14,7 +14,7 @@ import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { ClassroomProviderNote } from '@/features/keys/classroom-provider-note'
 import { errorText, useI18n, useT } from '@/i18n'
-import { formatDate } from '@/lib/format'
+import { daysFromToday, formatDate, formatShortDate } from '@/lib/format'
 import type { Available, Conversation, Page, StudentActivity, TopicProgress } from '@/lib/types'
 import { useFetch, type FetchState } from '@/lib/use-fetch'
 import { studentActivityStatus, type StudentActivityStatus } from './activity-availability'
@@ -125,6 +125,16 @@ export function ClassroomActivityList({
     return <StageScale stage={progress.stage} labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]} ariaLabel={t('chat.stage.label')} />
   }
 
+  function dateLabel(status: StudentActivityStatus, date: string) {
+    const short = formatShortDate(date, lang, now)
+    if (status === 'upcoming') return t('student.activities.opensAt', { date: short })
+    if (status !== 'open') return t('student.activities.deadline', { date: short })
+    const days = daysFromToday(date, now)
+    return days <= 0
+      ? t('student.activities.deadlineToday', { date: short })
+      : t('student.activities.deadlineIn', { date: short, days })
+  }
+
   function renderRows(items: typeof rows) {
     if (!items.length) return <p role="status" className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
     return (
@@ -142,24 +152,25 @@ export function ClassroomActivityList({
               <DirectoryRow
                 tone={active ? 'active' : 'ended'}
                 stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
-                title={<h2 className="wrap-anywhere">{activity.title}</h2>}
+                title={
+                  <h2 className="wrap-anywhere">
+                    {mainTopic && mode !== 'readonly' && !upcoming ? <TopicTitleLink activity={activity} topic={mainTopic}>{activity.title}</TopicTitleLink> : activity.title}
+                  </h2>
+                }
                 status={<StatusChip tone={active ? 'active' : 'inactive'}>{label}</StatusChip>}
                 meta={
                   <>
                     {(mainTopic?.title_pending || activity.title_pending) && (
                       <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
                     )}
-                    {date && <Meta variant="bibliographic" icon={CalendarClock} value={t(status === 'upcoming' ? 'student.activities.opensAt' : 'student.activities.deadline', { date: formatDate(date, lang) })} />}
-                    <Meta variant="bibliographic" icon={MessageSquare} value={t('student.available.progress', { done: activity.topics.filter((topic) => topic.summary_ready).length, total: activity.topics.length })} />
-                    {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: progress.turn_count })} />}
+                    {date && <Meta variant="bibliographic" icon={CalendarClock} value={dateLabel(status, date)} />}
+                    {!mainTopic && <Meta variant="bibliographic" icon={ListChecks} value={t('student.available.progress', { done: activity.topics.filter((topic) => topic.summary_ready).length, total: activity.topics.length })} />}
+                    {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: progress.turn_count })} />}
                   </>
                 }
                 trailing={progress && active ? stageScale(progress) : null}
                 actions={mainTopic ? (
-                  <div className="flex flex-wrap justify-end gap-1">
-                    {mode !== 'readonly' && !upcoming && <TopicLink activity={activity} topic={mainTopic} />}
-                    <TopicButton activity={activity} topic={mainTopic} mode={mode} {...commands} />
-                  </div>
+                  <TopicButton activity={activity} topic={mainTopic} mode={mode} {...commands} />
                 ) : upcoming ? <Button variant="quiet" disabled><Lock aria-hidden />{label}</Button> : null}
               />
               {!mainTopic && activity.topics.length > 0 && (
@@ -169,15 +180,14 @@ export function ClassroomActivityList({
                     return (
                     <li key={topic.topic_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-faint pb-2">
                       <div className="min-w-0">
-                        <h3 className="type-body-strong wrap-anywhere">{topic.title}</h3>
+                        <h3 className="type-body-strong wrap-anywhere">
+                          {mode !== 'readonly' && !upcoming ? <TopicTitleLink activity={activity} topic={topic}>{topic.title}</TopicTitleLink> : topic.title}
+                        </h3>
                         {topic.title_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
-                        {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('chat.round', { count: topicProgress.turn_count })} />}
+                        {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: topicProgress.turn_count })} />}
                       </div>
                       {active && topicProgress ? stageScale(topicProgress) : null}
-                      <div className="flex flex-wrap justify-end gap-1">
-                        {mode !== 'readonly' && !upcoming && <TopicLink activity={activity} topic={topic} />}
-                        {!upcoming && <TopicButton activity={activity} topic={topic} mode={mode} {...commands} />}
-                      </div>
+                      {!upcoming && <TopicButton activity={activity} topic={topic} mode={mode} {...commands} />}
                     </li>
                     )
                   })}
@@ -229,10 +239,10 @@ export function ClassroomActivityList({
       </div>
       {archived ? renderRows(visible) : (
         <Tabs defaultValue="open">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center justify-between gap-3">
             <TabsList aria-label={t('student.available.activities')}>
-              <TabsTrigger value="open">{t('student.activities.open')}</TabsTrigger>
-              <TabsTrigger value="ended">{t('student.activities.ended')}</TabsTrigger>
+              <TabsTrigger value="open">{t('student.activities.openCount', { count: open.length })}</TabsTrigger>
+              <TabsTrigger value="ended">{t('student.activities.endedCount', { count: ended.length })}</TabsTrigger>
             </TabsList>
             <InfoHint kind="warn" label={t('common.hint.warn')}>{t('student.activities.incompleteHistory')}</InfoHint>
           </div>
@@ -244,15 +254,14 @@ export function ClassroomActivityList({
   )
 }
 
-function TopicLink({ activity, topic }: { activity: StudentActivity; topic: TopicProgress }) {
-  const t = useT()
+function TopicTitleLink({ activity, topic, children }: { activity: StudentActivity; topic: TopicProgress; children: ReactNode }) {
   return (
-    <Button asChild variant="quiet">
-      <Link to={`/topics/${encodeURIComponent(topic.topic_id)}?${new URLSearchParams({ activity: activity.id, from: 'classroom' })}`}
-        aria-label={t('student.available.viewTopicNamed', { title: topic.title })}>
-        {t('student.available.viewTopic')}
-      </Link>
-    </Button>
+    <Link
+      to={`/topics/${encodeURIComponent(topic.topic_id)}?${new URLSearchParams({ activity: activity.id, from: 'classroom' })}`}
+      className="vedute-title-link"
+    >
+      {children}
+    </Link>
   )
 }
 
@@ -263,7 +272,7 @@ function TopicButton({
   const key = activityKey(activity, topic)
   if (mode === 'upcoming') return <Button variant="quiet" disabled><Lock aria-hidden />{t('student.activities.upcoming')}</Button>
   if (topic.conversation_id) {
-    const label = mode === 'readonly' ? t('student.activities.review') : topic.conversation_status === 'ended' ? t('chat.list.viewSummary') : t('student.available.continue')
+    const label = mode === 'readonly' ? t('student.activities.review') : topic.conversation_status === 'ended' ? t('chat.list.viewSummary') : t('chat.list.resume')
     return (
       <Button asChild variant={mode === 'open' && topic.conversation_status === 'active' ? 'primary' : 'quiet'}>
         <Link to={`/conversations/${encodeURIComponent(topic.conversation_id)}`} aria-label={t('student.activities.actionNamed', { action: label, title: topic.title })}>

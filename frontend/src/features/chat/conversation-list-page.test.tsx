@@ -30,7 +30,7 @@ describe('ConversationListPage', () => {
 
   it('lists conversations with title, status, turns, date and a link', async () => {
     setup([
-      makeConversation(),
+      makeConversation({ updated_at: new Date().toISOString() }),
       makeConversation({ id: 'c2', title: '合成題目：功利主義', status: 'ended', turn_count: 5 }),
     ])
     renderApp(null, { route: '/conversations' })
@@ -38,8 +38,9 @@ describe('ConversationListPage', () => {
     expect(link).toHaveAttribute('href', '/conversations/c1')
     const first = link.closest('li') as HTMLElement
     expect(within(first).getByText('進行中')).toBeInTheDocument()
-    expect(within(first).getAllByText('回合：3')[0]).toBeInTheDocument()
-    expect(within(first).getByText(/2026/)).toBeInTheDocument()
+    expect(within(first).getByText('3 回合')).toBeInTheDocument()
+    expect(within(first).getByText('今天')).toBeInTheDocument()
+    expect(within(first).getByText('I')).toBeInTheDocument()
     const second = screen.getByRole('link', { name: '回顧對話：合成題目：功利主義' }).closest('li') as HTMLElement
     expect(within(second).getByText('已結束')).toBeInTheDocument()
   })
@@ -110,9 +111,9 @@ describe('ConversationListPage', () => {
   })
 
   it('formats the date with the active language', async () => {
-    setup([makeConversation()], 'en')
+    setup([makeConversation({ updated_at: '2025-03-05T12:00:00Z' })], 'en')
     renderApp(null, { route: '/conversations', lang: 'en' })
-    expect(await screen.findByText(/Mar 5, 2026/)).toBeInTheDocument()
+    expect(await screen.findByText('Mar 5, 2025')).toBeInTheDocument()
   })
 
   it('shows an empty state that links to the topic chooser', async () => {
@@ -149,10 +150,12 @@ describe('ConversationListPage', () => {
       ),
     )
     renderApp(null, { route: '/conversations' })
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: '封存 合成題目：電車難題' }))
     await waitFor(() => expect(screen.queryByRole('link', { name: /電車難題/ })).not.toBeInTheDocument())
     expect(calls).toEqual(['archive:c1'])
-    await userEvent.click(screen.getByRole('button', { name: '已封存' }))
+    await userEvent.click(screen.getByRole('tab', { name: '已封存' }))
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: '復原 合成題目：舊對話' }))
     await waitFor(() => expect(calls).toEqual(['archive:c1', 'unarchive:c9']))
   })
@@ -167,6 +170,8 @@ describe('ConversationListPage', () => {
       }),
     )
     renderApp(null, { route: '/conversations?archived=true' })
+    expect(await screen.findByRole('tab', { name: '已封存' })).toHaveAttribute('aria-selected', 'true')
+    await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     expect(await screen.findByRole('button', { name: '復原 合成題目：舊對話' })).toBeInTheDocument()
     expect(queries[0]).toContain('archived=true')
   })

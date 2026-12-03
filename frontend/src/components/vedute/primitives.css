@@ -496,7 +496,7 @@ textarea.vedute-input {
 }
 
 .vedute-info-hint {
-  @apply -m-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
+  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
 }
 
 .vedute-info-hint:hover {
@@ -509,4 +509,9 @@ textarea.vedute-input {
 
 .vedute-info-hint-content {
   @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+}
+
+.vedute-title-link {
+  /* 行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
+  @apply py-2.5 underline-offset-4 outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
 }

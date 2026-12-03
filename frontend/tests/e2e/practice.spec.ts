@@ -29,7 +29,7 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await search.fill('找不到的題目')
   await expect(page.getByText('沒有符合的題目。')).toBeVisible()
   await search.fill('勇氣')
-  const detail = page.getByRole('link', { name: /查看題目：勇氣/ })
+  const detail = page.getByRole('link', { name: /^勇氣/ })
   expect((await detail.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   await detail.focus()
   await page.keyboard.press('Enter')
