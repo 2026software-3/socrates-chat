@@ -406,7 +406,7 @@ SMTP_PASSWORD=...
 
 ## 12. staging 環境
 
-只有 app、db、proxy，**不接語音**（沒有 cascade、Whisper、TTS），空資料庫加合成資料。網址與作法與正式相同：Cloudflare for SaaS 自訂主機名稱加學校 DNS，進**同一條** tunnel（見 §2）。記憶體上限：`staging-app` 768 MB、`staging-db` 512 MB、`staging-proxy` 64 MB。
+只有 app、db、proxy，**主機上不跑語音服務**（沒有 cascade、Whisper、TTS；語音走外部 ASR／TTS 節點，見下方「語音引擎」），空資料庫加合成資料。網址與作法與正式相同：Cloudflare for SaaS 自訂主機名稱加學校 DNS，進**同一條** tunnel（見 §2）。記憶體上限：`staging-app` 768 MB、`staging-db` 512 MB、`staging-proxy` 64 MB。
 
 - 服務名是 `staging-app`、`staging-db`、`staging-proxy`，不叫 `app`、`db`、`proxy`（理由見 §2）。
 - 正式環境沒在跑時，`staging-proxy` 起不來（它要接的網路 `socrates-ntnu_default` 不存在）。
@@ -425,28 +425,27 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 3. 匯入合成資料（可重複執行；不需要管理者密碼）：`DEMO_PSQL='docker exec -i socrates-staging-staging-db-1 psql -U socrates -d socrates' ./scripts/seed-staging.sh`。不用 `seed-demo.sh`，它是舊 schema。
 4. **馬上把示範帳號密碼換成私有的**（`UPDATE users SET password_hash = <argon2id> WHERE student_id LIKE '115000%' OR email = 'demo.teacher@example.com'`），再以同樣的方式、不帶 `STAGING_DEMO_MODE` 執行 `up -d` 關掉 DEMO_MODE（`up -d` 會一併啟動 `staging-proxy`）。staging 在公網，公開的示範密碼不能留著。
 
-### 開啟新語音引擎（Rust 直接協調，#842、S-19.1）
+### 語音引擎（Rust 直接協調，#842、S-19.1）：部署時自動啟用
 
-staging 預設**不開**：`staging-app` 掛了空的 `voice_models_staging` 卷（`/models`，唯讀），沒設 `VOICE_VAD_MODEL` 時語音仍走 S-19 的遠端節點（§8.5）。要開，ASR／TTS 節點先在管理頁 `admin/services` 登錄（§8.6），且卡片是「正常」；再依序：
+`VOICE_VAD_MODEL`、`VOICE_TURN_MODEL` 直接寫在 `docker-compose.staging.yml` 的 `staging-app`（不放 `.env.staging`；compose 的 `environment` 優先於 env_file）。語音走管理頁 `admin/services` 登錄的 ASR／TTS 節點（§8.6），不再用 S-19 的遠端 WebSocket 節點（§8.5；筆電的舊節點與兩邊的登錄列已於 2026-12-03 淘汰）。
 
-1. **放入模型檔**（卷在第一次部署這個 compose 後就存在；以 root 在 msi_cubi 執行，檔案固定版本、用 SHA256 驗證）：
+模型檔由一次性服務 `staging-voice-models` 放進命名卷 `voice_models_staging`，`staging-app` 唯讀掛在 `/models`：
 
-   ```bash
-   V=$(docker volume inspect -f '{{.Mountpoint}}' socrates-staging_voice_models_staging)
-   curl -fsSL -o "$V/silero_vad.onnx" https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx
-   curl -fsSL -o "$V/smart-turn-v3.2-cpu.onnx" https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx
-   (cd "$V" && printf '%s  %s\n' \
-     2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f silero_vad.onnx \
-     2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f smart-turn-v3.2-cpu.onnx | sha256sum -c -)
-   ```
+- 腳本與雜湊在 `docker/staging/fetch-voice-models.sh`：Silero VAD v5.1.2、Smart Turn v3.2（固定的 Hugging Face commit），一律用 SHA256 驗證。換模型版本時，網址與 SHA256 一起改。
+- 已存在且雜湊相符就略過；檔案損毀會重抓；雜湊不符會丟棄並讓服務失敗（先下載成 `.part` 再改名，後端不會讀到寫到一半的檔案）。
+- 映像是固定到 digest 的 `curlimages/curl`（app 映像為了縮小已清掉 curl）。
+- `staging-app` 要等它成功才啟動（`service_completed_successfully`）。
 
-   `sha256sum -c` 兩行都要是 `OK`，否則刪掉重抓（Smart Turn 的網址是 `main`，上游若更新了檔案，雜湊會不符；不要硬用）。
+沒有健康的 ASR 與 TTS 節點時，語音回 `503 voice_unavailable`，前端改用瀏覽器語音，所以節點要先登錄、卡片是「正常」。`staging-app` 的記憶體上限是 768 MB，夠不夠新引擎的同時場次還沒量過；看到 `OOMKilled`（`docker inspect socrates-staging-staging-app-1`）再調。
 
-2. 在 `.env.staging` 加兩行：`VOICE_VAD_MODEL=/models/silero_vad.onnx`、`VOICE_TURN_MODEL=/models/smart-turn-v3.2-cpu.onnx`。**一定要先做第 1 步**：模型檔不存在時後端會起不來。
-3. 用 §5 的指令加 `--force-recreate staging-app` 重建。
-4. 確認：`docker logs socrates-staging-staging-app-1` 沒有 `VOICE_VAD_MODEL` 相關錯誤；`admin/services` 的語音節點卡片「正常」；用測試學生開一場語音對話。
+**失敗時（實測過的行為）**
 
-**回退**：拿掉 `.env.staging` 的那兩行再 `--force-recreate staging-app`，語音回到 S-19 遠端節點（舊節點要還是「啟用」狀態）。所以**舊節點在新引擎驗證通過前不要設成排空中或刪除**。
+- 下載失敗或 SHA256 不符 → `docker compose up` 回非零，部署失敗。compose 會**先把 `staging-app` 換成新容器、再檢查相依**，所以失敗的部署會讓 staging 停擺（新容器建好但沒啟動），直到修好；它不會保留舊的繼續跑。看 `docker logs socrates-staging-staging-voice-models-1`，修好原因（例如主機對外連線）後重跑部署，初始化會再試。
+- 這個風險只在第一次部署與換模型版本：檔案已在卷裡且雜湊相符時，之後的部署不需要網路。
+- 模型載入失敗（檔案壞、libonnxruntime 不相容）→ `staging-app` 起不來，部署的健康檢查 60 秒內沒回 200 而失敗；看 `docker logs socrates-staging-staging-app-1`。
+- 上游檔案變了 → 雜湊不符。不要硬用；確認新檔案後再改腳本。
+
+**回退**：用一般 PR 還原這次的改動（卷留著無妨）。回退後 staging 沒有語音，因為舊的遠端節點已淘汰。
 
 ### 注意
 

@@ -52,8 +52,11 @@ services:
       GIT_COMMIT: ${STAGING_APP_IMAGE_TAG}
       # 遠端語音節點回呼的內部端點（/internal/cascade/*）只在 3001，公開的 3000 回 404（S-19 7.4）
       INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
-    # 新語音引擎（Rust 直接協調，S-19.1）要讀的 VAD 與斷句模型：唯讀掛在 /models。這個卷預設是空的，什麼都不改；
-    # 要開引擎時才依 docs/ntnu-ops.md §12「開啟新語音引擎」放入模型檔，並在 .env.staging 設 VOICE_VAD_MODEL。
+      # 新語音引擎（Rust 直接協調，#842、S-19.1）：設了 VOICE_VAD_MODEL 就啟用，語音改走管理頁 admin/services
+      # 登錄的 ASR／TTS 節點（不再用 S-19 的遠端 WebSocket 節點）。模型檔由 staging-voice-models 放進 /models。
+      VOICE_VAD_MODEL: /models/silero_vad.onnx
+      VOICE_TURN_MODEL: /models/smart-turn-v3.2-cpu.onnx
+    # 語音模型卷：唯讀（由 staging-voice-models 寫入）
     volumes:
       - voice_models_staging:/models:ro
     # 內部埠只綁 msi_cubi 的 tailnet 位址，對主機是 3002（3001 是正式環境的）；staging 沒有自己的 cascade，
@@ -70,6 +73,25 @@ services:
     depends_on:
       staging-db:
         condition: service_healthy
+      # 模型沒放好（下載失敗、SHA256 不符）就不啟動 staging-app。注意：compose 會先把 staging-app 換成新容器
+      # 再檢查相依，所以失敗的部署會讓 staging 停擺到修好為止（實測，docs/ntnu-ops.md §12）。
+      # 只有第一次部署與換模型版本需要下載；檔案已在卷裡且雜湊相符時，之後的部署不需要網路。
+      staging-voice-models:
+        condition: service_completed_successfully
+
+  # 一次性：把語音引擎要讀的兩個 ONNX 模型放進 voice_models_staging。固定版本、SHA256 驗證，已就緒就略過
+  # （腳本與雜湊見 docker/staging/fetch-voice-models.sh；docs/ntnu-ops.md §12）。映像固定到 digest：
+  # app 映像為了縮小已清掉 curl，所以用這個只有 curl 的小映像。
+  staging-voice-models:
+    image: curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+    restart: "no"
+    mem_limit: 64m
+    # 寫入命名卷需要 root（映像預設是 curl_user）
+    user: "0:0"
+    entrypoint: ["sh", "/fetch-voice-models.sh"]
+    volumes:
+      - voice_models_staging:/models
+      - ./docker/staging/fetch-voice-models.sh:/fetch-voice-models.sh:ro
 
   staging-proxy:
     # Pingap（Rust、Cloudflare Pingora；S-16）；版本固定，升級前要重跑 scripts/verify-proxy.sh。
