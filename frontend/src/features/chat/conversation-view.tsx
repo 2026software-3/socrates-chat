@@ -87,7 +87,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   // 伺服器端即時語音支援繁中、英文與西文三語（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
- if (!loaded.voice_realtime || !['zh-TW', 'en', 'es'].includes(loaded.language)) return undefined
+    if (!loaded.voice_realtime || !['zh-TW', 'en', 'es'].includes(loaded.language)) return undefined
     return {
       conversationId: loaded.id,
       turns: voiceTurns,
