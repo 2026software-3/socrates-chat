@@ -323,7 +323,8 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
       'href',
       '/conversations/11111111-1111-4111-8111-111111111111',
     )
-    expect(screen.getByText('統計只有你自己看得到')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '說明' }))
+    expect((await screen.findAllByText('統計只有你自己看得到。')).length).toBeGreaterThan(0)
   })
 
   it('shows a retryable Vedute Alert when dashboard stats fail to load without hiding other tabs', async () => {
@@ -344,7 +345,11 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     await openStudent({ display_name: '蘇格拉底學生' })
     await userEvent.click(screen.getByRole('tab', { name: '隱私設定' }))
 
-    expect(screen.getByRole('status')).toHaveTextContent('公開功能還沒開放，規則待確認。目前所有資料只有你自己看得到。')
+    expect(screen.queryByText(/規則待確認/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '說明' }))
+    expect((await screen.findAllByText('公開功能還沒開放，目前所有資料只有你自己看得到。')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/個人練習與進行中的對話不會顯示給教師/).length).toBeGreaterThan(0)
+    await userEvent.keyboard('{Escape}')
 
     const displayNameSwitch = screen.getByRole('switch', { name: '顯示名稱' })
     const avatarSwitch = screen.getByRole('switch', { name: '角色外觀' })

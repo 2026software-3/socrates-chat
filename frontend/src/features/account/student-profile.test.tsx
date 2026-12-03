@@ -60,7 +60,8 @@ describe('student profile card', () => {
     expect(within(card).getByText('mine@example.com')).toBeInTheDocument()
     expect(within(card).getByText('學生')).toBeInTheDocument()
     expect(await within(card).findByText('合成 A 班、合成 B 班')).toBeInTheDocument()
-    expect(screen.getByText('個人資料僅教師與本人可見。')).toBeInTheDocument()
+    await userEvent.click(screen.getAllByRole('button', { name: '說明' })[0])
+    expect((await screen.findAllByText('個人資料僅教師與本人可見。')).length).toBeGreaterThan(0)
   })
 
   it('edits the display name in place and confirms with a toast', async () => {

@@ -100,8 +100,9 @@ describe('student topic detail page', () => {
     mockCatalog([{ ...topic({ guiding_questions: ['Who is responsible?', '意圖重要嗎？'] }), pending_questions: [1] }])
     renderDetail()
     const items = await screen.findAllByRole('listitem')
-    expect(within(items[0]).queryByRole('status')).toBeNull()
-    expect(within(items[1]).getByRole('status')).toHaveTextContent('翻譯尚待完成')
+    expect(within(items[0]).queryByRole('button', { name: '注意' })).toBeNull()
+    await userEvent.click(within(items[1]).getByRole('button', { name: '注意' }))
+    expect((await screen.findAllByText(/翻譯尚待完成/)).length).toBeGreaterThan(0)
   })
 
   it('hides the guiding questions block when the topic has none', async () => {

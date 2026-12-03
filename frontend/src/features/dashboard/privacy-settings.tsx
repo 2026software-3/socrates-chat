@@ -9,7 +9,6 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
-import { Alert } from '@/components/vedute/alert'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Switch } from '@/components/vedute/switch'
 import { useT, type MessageKey } from '@/i18n'
@@ -47,8 +46,6 @@ export function PrivacySettingsSection() {
 
   return (
     <div className="space-y-6">
-      <Alert kind="info">{t('privacy.banner')}</Alert>
-
       <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
         {/* 左卡：同學看得到什麼 */}
         <section
@@ -67,12 +64,12 @@ export function PrivacySettingsSection() {
                 const label = t(item.labelKey)
                 return (
                   <li key={item.id} className="flex items-center justify-between gap-3 py-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <Icon className="mt-0.5 size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <span className="type-body text-ink">{label}</span>
-                        <p className={isPlanned ? 'type-note text-ochra' : 'type-note text-ink-soft'}>{t(item.hintKey)}</p>
-                      </div>
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span className="type-body flex items-center gap-3 text-ink">
+                        <Icon className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+                        {label}
+                      </span>
+                      <p className={`type-note pl-7 ${isPlanned ? 'text-ochra' : 'text-ink-soft'}`}>{t(item.hintKey)}</p>
                     </div>
 
                     <div className="flex min-h-11 min-w-14 shrink-0 items-center justify-end">
@@ -90,10 +87,6 @@ export function PrivacySettingsSection() {
             </ul>
           </div>
 
-          <p className="type-note flex items-start gap-2 text-ink-soft">
-            <Eye className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-            <span>{t('privacy.teacherNote')}</span>
-          </p>
         </section>
 
         {/* 右卡：同學看到的樣子（預覽） */}
@@ -101,8 +94,8 @@ export function PrivacySettingsSection() {
           aria-labelledby="privacy-preview-heading"
           className="flex flex-col gap-4 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
         >
-          <h2 id="privacy-preview-heading" className="type-h3 flex items-center gap-2 text-ink">
-            <Eye className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+          <h2 id="privacy-preview-heading" className="type-h3 flex items-start gap-2 text-ink">
+            <Eye className="mt-1.5 size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
             <span>{t('privacy.previewTitle')}</span>
           </h2>
 
@@ -119,7 +112,6 @@ export function PrivacySettingsSection() {
             </div>
           </div>
 
-          <p className="type-note text-ink-soft">{t('privacy.previewNote')}</p>
         </section>
       </div>
     </div>

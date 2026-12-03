@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { Page } from '@/components/page'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { PersonalDashboardContent } from '@/features/dashboard/personal-dashboard-page'
 import { PrivacySettingsSection } from '@/features/dashboard/privacy-settings'
@@ -38,11 +39,24 @@ export function AccountPage() {
     return (
       <Page title={t('account.profileTitle')}>
         <Tabs value={tab} onValueChange={selectTab} className="space-y-6">
-          <TabsList aria-label={t('account.tabs.label')}>
-            <TabsTrigger value="settings">{t('account.tabs.settings')}</TabsTrigger>
-            <TabsTrigger value="stats">{t('account.tabs.stats')}</TabsTrigger>
-            <TabsTrigger value="privacy">{t('account.tabs.privacy')}</TabsTrigger>
-          </TabsList>
+          <div className="flex items-center justify-between gap-3">
+            <TabsList aria-label={t('account.tabs.label')}>
+              <TabsTrigger value="settings">{t('account.tabs.settings')}</TabsTrigger>
+              <TabsTrigger value="stats">{t('account.tabs.stats')}</TabsTrigger>
+              <TabsTrigger value="privacy">{t('account.tabs.privacy')}</TabsTrigger>
+            </TabsList>
+            {/* 誰看得到這一頁的資料：收在頁籤列右側的說明圖示，不佔版面 */}
+            <InfoHint label={t('common.hint.info')} className="mr-1.5">
+              {tab === 'settings' && t('account.profile.privacyNote')}
+              {tab === 'stats' && t('dashboard.me.privacyNote')}
+              {tab === 'privacy' && (
+                <span className="flex flex-col gap-1.5">
+                  <span>{t('privacy.banner')}</span>
+                  <span>{t('privacy.teacherNote')}</span>
+                </span>
+              )}
+            </InfoHint>
+          </div>
 
           <TabsContent value="settings">
             <StudentProfile />

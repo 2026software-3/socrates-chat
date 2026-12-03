@@ -30,7 +30,6 @@ describe('personal dashboard content (shown on the student profile stats tab)', 
     const row = screen.getByText('電車難題').closest('li') as HTMLElement
     expect(within(row).getByRole('link', { name: /查看總結/ })).toHaveAttribute('href', '/conversations/c1')
     expect(screen.getByText('說謊可以嗎')).toBeInTheDocument()
-    expect(screen.getByText('統計只有你自己看得到')).toBeInTheDocument()
   })
 
   it('shows no radar chart and no ethical school label', async () => {

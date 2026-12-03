@@ -1,9 +1,10 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { Check, KeyRound, Link2, Lock, Mail, Pencil, School, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
+import { Check, KeyRound, Link2, Mail, Pencil, School, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Skeleton } from '@/components/vedute/skeleton'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
@@ -35,10 +36,6 @@ export function StudentProfile() {
   return (
     <div className="max-w-5xl space-y-6">
       <ProfileCard me={auth.me} update={auth.update} showToast={showToast} />
-      <p className="type-note flex items-center gap-2 text-ink-soft">
-        <Lock className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        {t('account.profile.privacyNote')}
-      </p>
       <SecuritySettings me={auth.me} update={auth.update} showToast={showToast} />
       <Toast notification={toast} dismissLabel={t('account.profile.dismiss')} onDismiss={() => setToast(null)} />
     </div>
@@ -267,7 +264,10 @@ function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => 
         <div className="flex min-w-0 items-start gap-2">
           <Link2 className="mt-1 size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
           <div className="min-w-0">
-            <h3 id="google-link-title" className="type-body-strong text-ink">{t('profile.google.title')}</h3>
+            <h3 id="google-link-title" className="type-body-strong text-ink">
+              {t('profile.google.title')}{' '}
+              <InfoHint label={t('common.hint.info')}>{t('profile.google.hint')}</InfoHint>
+            </h3>
             <p className="type-note break-words text-ink-soft">
               {me.email ? <>{t('profile.google.current')} <strong className="text-ink">{me.email}</strong></> : t('profile.google.none')}
             </p>
@@ -296,7 +296,7 @@ function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => 
           ) : null}
         </div>
       </div>
-      <p className="type-note pl-6 text-ink-soft">{t(confirming ? 'profile.google.unlinkWarn' : 'profile.google.hint')}</p>
+      {confirming ? <p className="type-note pl-6 text-ink-soft">{t('profile.google.unlinkWarn')}</p> : null}
     </section>
   )
 }

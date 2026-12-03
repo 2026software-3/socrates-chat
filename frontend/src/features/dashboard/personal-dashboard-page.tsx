@@ -1,7 +1,8 @@
 import { Link } from 'react-router'
-import { BarChart3, BookOpen, Calendar, CircleCheck, Coins, FileText, ListChecks, Lock, MessageSquare, Trophy } from 'lucide-react'
+import { BarChart3, BookOpen, Calendar, CircleCheck, Coins, FileText, ListChecks, MessageSquare, Trophy } from 'lucide-react'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -131,11 +132,7 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="type-body-strong min-w-0 break-words text-ink">
                     {r.title}
-                    {r.title_pending && (
-                      <small className="type-note ml-1.5 font-normal text-ochra">
-                        {t('admin.dimensions.translationPending')}
-                      </small>
-                    )}
+                    {r.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
                   </span>
                   {r.ended_at ? (
                     <span className="type-note inline-flex items-center gap-1.5 text-ink-soft">
@@ -189,10 +186,6 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
         </section>
       </div>
 
-      <p className="type-note flex items-center gap-1.5 text-ink-soft">
-        <Lock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <span>{t('dashboard.me.privacyNote')}</span>
-      </p>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { ArrowLeft, Calendar, CalendarClock, Eye, Play } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { formatDate } from '@/lib/format'
@@ -127,9 +128,7 @@ export function TopicDetailPage() {
         {/* 翻譯中狀態提示（題目或活動標題待翻譯） */}
         {(topic.title_pending || activity?.title_pending) && (
           <div>
-            <span role="status" className="type-note text-ochra">
-              {t('admin.dimensions.translationPending')}
-            </span>
+            <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
           </div>
         )}
 
@@ -159,11 +158,7 @@ export function TopicDetailPage() {
               <h2 id="activity-description-heading" className="type-h3 text-ink">
                 {t('student.detail.activityDescription')}
               </h2>
-              {activity.description_pending && (
-                <span role="status" className="type-note text-ochra">
-                  {t('admin.dimensions.translationPending')}
-                </span>
-              )}
+              {activity.description_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
             </div>
             <p className="type-body break-words whitespace-pre-line text-ink">{activity.description}</p>
           </section>
@@ -182,11 +177,7 @@ export function TopicDetailPage() {
               {questions.map((q, i) => (
                 <li key={i} className="break-words whitespace-pre-line">
                   {q}
-                  {topic.pending_questions?.includes(i) && (
-                    <span role="status" className="type-note ml-2 text-ochra">
-                      {t('admin.dimensions.translationPending')}
-                    </span>
-                  )}
+                  {topic.pending_questions?.includes(i) && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
                 </li>
               ))}
             </ol>
