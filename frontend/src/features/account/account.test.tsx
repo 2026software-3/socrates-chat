@@ -357,7 +357,7 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(displayNameSwitch).not.toBeChecked()
     expect(avatarSwitch).toBeDisabled()
     expect(avatarSwitch).not.toBeChecked()
-    expect(screen.getAllByText('規劃中・目前只有你看得到')).toHaveLength(2)
+    expect(screen.getAllByText('新功能，敬請期待')).toHaveLength(2)
 
     for (const label of ['電子郵件', '統計資料', '對話內容', '學習總結']) {
       const sw = screen.getByRole('switch', { name: label })

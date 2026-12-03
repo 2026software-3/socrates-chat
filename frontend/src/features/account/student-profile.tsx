@@ -72,7 +72,7 @@ function ProfileCard({ me, update, showToast }: { me: Me; update: (me: Me) => vo
       className="flex gap-7 rounded-sm border border-ink-faint bg-paper p-4 md:p-7"
     >
       <div className="hidden w-30 shrink-0 flex-col items-center lg:flex">
-        <Avatar name={name} className="size-20 text-3xl" />
+        <Avatar name={name} className="size-24 text-4xl" />
       </div>
       <div className="min-w-0 flex-1 divide-y divide-ink-faint">
         <DisplayNameRow name={name} update={update} showToast={showToast} />
@@ -85,10 +85,10 @@ function ProfileCard({ me, update, showToast }: { me: Me; update: (me: Me) => vo
 }
 
 function RowLabel({ icon: Icon, label, htmlFor }: { icon: LucideIcon; label: string; htmlFor?: string }) {
-  const text = <span className="type-note w-14 shrink-0 text-ink-soft">{label}</span>
+  const text = <span className="type-body w-20 shrink-0 text-ink-soft">{label}</span>
   return (
-    <span className="flex min-h-11 shrink-0 items-center gap-2 text-ink-soft">
-      <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+    <span className="flex min-h-11 shrink-0 items-center gap-3 text-ink-soft">
+      <Icon className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
       {htmlFor ? <label htmlFor={htmlFor}>{text}</label> : text}
     </span>
   )
@@ -96,9 +96,9 @@ function RowLabel({ icon: Icon, label, htmlFor }: { icon: LucideIcon; label: str
 
 function InfoRow({ icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-2 py-3">
+    <div className="flex flex-col py-3 md:flex-row md:items-center md:gap-3 md:py-4">
       <RowLabel icon={icon} label={label} />
-      <div className="type-body min-w-0 break-words text-ink">{children}</div>
+      <div className="type-control min-w-0 break-words pl-8 text-ink md:pl-0">{children}</div>
     </div>
   )
 }
@@ -151,11 +151,11 @@ function DisplayNameRow({ name, update, showToast }: { name: string | null; upda
     }
   }
 
-  const mobileAvatar = <Avatar name={name} className="size-12 text-xl lg:hidden" />
+  const mobileAvatar = <Avatar name={name} className="size-14 text-2xl lg:hidden" />
 
   if (!editing) {
     return (
-      <div className="flex items-center gap-2 pb-3">
+      <div className="flex items-center gap-3 pb-4">
         {mobileAvatar}
         <span className="hidden lg:contents">
           <RowLabel icon={User} label={t('profile.name')} />
@@ -165,7 +165,7 @@ function DisplayNameRow({ name, update, showToast }: { name: string | null; upda
           {name ? (
             <span className="type-h2 text-ink">{name}</span>
           ) : (
-            <span className="type-body text-ink-soft">{t('privacy.previewNoName')}</span>
+            <span className="type-control text-ink-soft">{t('privacy.previewNoName')}</span>
           )}
         </p>
         <Button variant="icon" aria-label={t('account.profile.editName')} onClick={startEditing}>
@@ -181,7 +181,7 @@ function DisplayNameRow({ name, update, showToast }: { name: string | null; upda
       onKeyDown={(e) => {
         if (e.key === 'Escape') setEditing(false)
       }}
-      className="flex items-start gap-2 pb-3"
+      className="flex items-start gap-3 pb-4"
     >
       {mobileAvatar}
       <span className="hidden lg:contents">
@@ -217,16 +217,13 @@ function SecuritySettings({ me, update, showToast }: { me: Me; update: (me: Me) 
   const password = usePasswordChange(() => showToast('success', t('profile.password.saved')))
 
   return (
-    <section aria-labelledby="security-title" className="space-y-3">
-      <h2 id="security-title" className="type-h3 text-ink">{t('account.security.title')}</h2>
+    <section aria-labelledby="security-title" className="space-y-4">
+      <h2 id="security-title" className="type-h2 text-ink">{t('account.security.title')}</h2>
       <div className="divide-y divide-ink-faint rounded-sm border border-ink-faint bg-surface px-4 md:px-7">
-        <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div className="flex min-w-0 items-start gap-2">
-            <KeyRound className="mt-1 size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="type-body-strong text-ink">{t('account.security.password')}</p>
-              {me.can_change_password ? null : <p className="type-note text-ink-soft">{t('account.unavailable')}</p>}
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 py-5">
+          <div className="min-w-0 space-y-1">
+            <SettingTitle icon={KeyRound}>{t('account.security.password')}</SettingTitle>
+            {me.can_change_password ? null : <p className="type-body pl-8 text-ink-soft">{t('account.unavailable')}</p>}
           </div>
           {me.can_change_password ? (
             <Button variant="quiet" onClick={password.start}>{t('profile.password.title')}</Button>
@@ -236,6 +233,16 @@ function SecuritySettings({ me, update, showToast }: { me: Me; update: (me: Me) 
       </div>
       {me.can_change_password ? password.dialog : null}
     </section>
+  )
+}
+
+/** 設定列的標題：圖示與文字同一行置中；下方說明用 pl-8（圖示 20＋間距 12）對齊文字開頭。 */
+function SettingTitle({ icon: Icon, id, children }: { icon: LucideIcon; id?: string; children: ReactNode }) {
+  return (
+    <h3 id={id} className="type-control-strong flex min-h-11 items-center gap-3 text-ink">
+      <Icon className="size-5 shrink-0 text-ink-soft" strokeWidth={1.75} aria-hidden="true" />
+      <span className="flex min-w-0 items-center">{children}</span>
+    </h3>
   )
 }
 
@@ -259,19 +266,16 @@ function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => 
   }
 
   return (
-    <section aria-labelledby="google-link-title" className="space-y-3 py-4">
+    <section aria-labelledby="google-link-title" className="space-y-3 py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <Link2 className="mt-1 size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
-          <div className="min-w-0">
-            <h3 id="google-link-title" className="type-body-strong text-ink">
-              {t('profile.google.title')}{' '}
-              <InfoHint label={t('common.hint.info')}>{t('profile.google.hint')}</InfoHint>
-            </h3>
-            <p className="type-note break-words text-ink-soft">
-              {me.email ? <>{t('profile.google.current')} <strong className="text-ink">{me.email}</strong></> : t('profile.google.none')}
-            </p>
-          </div>
+        <div className="min-w-0 space-y-1">
+          <SettingTitle icon={Link2} id="google-link-title">
+            {t('profile.google.title')}
+            <InfoHint label={t('common.hint.info')}>{t('profile.google.hint')}</InfoHint>
+          </SettingTitle>
+          <p className="type-body break-words pl-8 text-ink-soft">
+            {me.email ? <>{t('profile.google.current')} <strong className="text-ink">{me.email}</strong></> : t('profile.google.none')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* 整頁導向：授權由後端與 Google 完成，前端不處理任何 token */}
@@ -296,7 +300,7 @@ function GoogleLinkRow({ me, update, showToast }: { me: Me; update: (me: Me) => 
           ) : null}
         </div>
       </div>
-      {confirming ? <p className="type-note pl-6 text-ink-soft">{t('profile.google.unlinkWarn')}</p> : null}
+      {confirming ? <p className="type-body pl-8 text-ink-soft">{t('profile.google.unlinkWarn')}</p> : null}
     </section>
   )
 }

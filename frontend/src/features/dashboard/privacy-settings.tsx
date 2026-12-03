@@ -32,7 +32,7 @@ const PRIVACY_ITEMS: readonly PrivacyItem[] = [
 
 /**
  * 個人檔案・隱私設定（F-41.17、DESIGN.md）：
- * 公開功能尚未開放（現況）：「顯示名稱」「角色外觀」為 disabled off + 規劃中說明；
+ * 公開功能尚未開放（現況）：「顯示名稱」「角色外觀」為 disabled off + 「新功能，敬請期待」；
  * 「電子郵件」「統計資料」「對話內容」「學習總結」為 locked + 永不公開說明。
  */
 export function PrivacySettingsSection() {
@@ -50,10 +50,10 @@ export function PrivacySettingsSection() {
         {/* 左卡：同學看得到什麼 */}
         <section
           aria-labelledby="privacy-classmates-heading"
-          className="flex flex-col justify-between gap-5 md:col-span-2 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
+          className="flex flex-col justify-between gap-5 md:col-span-2 rounded-sm border border-ink-faint bg-surface p-4 md:p-7"
         >
           <div className="space-y-4">
-            <h2 id="privacy-classmates-heading" className="type-h3 text-ink">
+            <h2 id="privacy-classmates-heading" className="type-h2 text-ink">
               {t('privacy.classmatesTitle')}
             </h2>
 
@@ -63,13 +63,13 @@ export function PrivacySettingsSection() {
                 const isPlanned = item.mode === 'planned'
                 const label = t(item.labelKey)
                 return (
-                  <li key={item.id} className="flex items-center justify-between gap-3 py-3">
+                  <li key={item.id} className="flex items-center justify-between gap-3 py-4">
                     <div className="flex min-w-0 flex-col gap-1">
-                      <span className="type-body flex items-center gap-3 text-ink">
-                        <Icon className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+                      <span className="type-control flex items-center gap-3 text-ink">
+                        <Icon className="size-5 shrink-0 text-ink-soft" strokeWidth={1.75} aria-hidden="true" />
                         {label}
                       </span>
-                      <p className={`type-note pl-7 ${isPlanned ? 'text-ochra' : 'text-ink-soft'}`}>{t(item.hintKey)}</p>
+                      <p className={`type-body pl-8 ${isPlanned ? 'text-ochra' : 'text-ink-soft'}`}>{t(item.hintKey)}</p>
                     </div>
 
                     <div className="flex min-h-11 min-w-14 shrink-0 items-center justify-end">
@@ -92,22 +92,22 @@ export function PrivacySettingsSection() {
         {/* 右卡：同學看到的樣子（預覽） */}
         <section
           aria-labelledby="privacy-preview-heading"
-          className="flex flex-col gap-4 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
+          className="flex flex-col gap-4 rounded-sm border border-ink-faint bg-surface p-4 md:p-7"
         >
-          <h2 id="privacy-preview-heading" className="type-h3 flex items-start gap-2 text-ink">
-            <Eye className="mt-1.5 size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+          <h2 id="privacy-preview-heading" className="type-h2 flex items-start gap-3 text-ink">
+            <Eye className="mt-1.5 size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span>{t('privacy.previewTitle')}</span>
           </h2>
 
           <div className="flex flex-col items-center gap-3 rounded-sm border border-ink-faint bg-paper p-6 text-center">
             <div
               aria-hidden="true"
-              className="font-serif flex size-18 items-center justify-center rounded-full border border-ink bg-paper-deep text-2xl font-bold text-ink"
+              className="font-serif flex size-20 items-center justify-center rounded-full border border-ink bg-paper-deep text-3xl font-bold text-ink"
             >
               {initial}
             </div>
             <div className="space-y-1.5">
-              <p className={name ? 'type-h3 text-ink' : 'type-body text-ink-soft'}>{name ?? t('privacy.previewNoName')}</p>
+              <p className={name ? 'type-h2 text-ink' : 'type-control text-ink-soft'}>{name ?? t('privacy.previewNoName')}</p>
               <StatusChip tone="inactive">{t('role.student')}</StatusChip>
             </div>
           </div>
