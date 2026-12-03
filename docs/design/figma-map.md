@@ -261,9 +261,9 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 | R01 教室活動列表 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681（待確認） | 已重畫 |
 | R02 活動詳細 | `/topics/:topicId`（暫對應題目詳情頁） | `student/topic-detail-page.tsx` | `student/topic-detail-page.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
 | R03 使用指引 | 尚無路由 | — | — | —（待確認） | 已重畫 |
-| R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`dashboard/profile-form.test.tsx`<br>`dashboard/change-password.test.tsx` | #685 | 已重畫 |
-| R05 統計資料 | `/account`（個人檔案的頁籤） | `dashboard` | `dashboard/dashboard.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
-| R06 隱私設定與預覽 | 尚無路由（將是 `/account` 的頁籤） | — | — | #685 | 已重畫，含提案 |
+| R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`account/student-profile.test.tsx`<br>`dashboard/profile-form.test.tsx`<br>`dashboard/change-password.test.tsx` | #685 | 已重畫 |
+| R05 統計資料 | `/account`（個人檔案的頁籤，`?tab=stats`） | `dashboard` | `dashboard/dashboard.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
+| R06 隱私設定與預覽 | `/account`（個人檔案的頁籤，`?tab=privacy`） | `dashboard/privacy-settings.tsx` | `account/account.test.tsx` | #685 | 已重畫，含提案 |
 | R07 未儲存離開提醒 | — | — | — | #685 | 僅提案 |
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx`<br>`chat/radar-chart.test.tsx` | —（待確認） | 已重畫 |

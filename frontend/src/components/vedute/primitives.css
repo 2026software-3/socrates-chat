@@ -511,3 +511,19 @@ textarea.vedute-input {
     animation-duration: 0s;
   }
 }
+
+.vedute-info-hint {
+  @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
+}
+
+.vedute-info-hint:hover {
+  @apply text-ink;
+}
+
+.vedute-info-hint:focus-visible {
+  @apply outline-2 -outline-offset-8 outline-chalk;
+}
+
+.vedute-info-hint-content {
+  @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+}
