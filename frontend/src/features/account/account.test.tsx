@@ -8,7 +8,7 @@ import { server } from '@/test/server'
 
 /**
  * `/account`（F-37、S-18、F-41.17）：
- * - 學生：主標題為「個人檔案」，分成「個人設定」「統計資料」「隱私設定」三個頁籤。
+ * - 學生：主標題為「個人檔案」，分成「個人檔案」「統計資料」「隱私設定」三個頁籤。
  * - 教師與管理者：主標題維持「帳號」，更改密碼與檢視唯讀帳號資訊的地方；全部使用合成資料。
  */
 
@@ -19,6 +19,7 @@ function mockDashboard(data: object = emptyDashboard, balance = 120) {
   server.use(
     http.get('/api/dashboard/me', () => HttpResponse.json(data)),
     http.get('/api/points', () => HttpResponse.json({ balance })),
+    http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })),
   )
 }
 
@@ -285,17 +286,18 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     },
   ]
 
-  it('renders three tabs under 個人檔案 and defaults to 個人設定', async () => {
+  it('renders three tabs under 個人檔案 and defaults to the profile card', async () => {
     await openStudent({}, { total_conversations: 5, completed: 2, total_turns: 17, recent })
     const tablist = screen.getByRole('tablist', { name: '個人檔案分頁' })
-    expect(within(tablist).getByRole('tab', { name: '個人設定', selected: true })).toBeInTheDocument()
+    expect(within(tablist).getByRole('tab', { name: '個人檔案', selected: true })).toBeInTheDocument()
     expect(within(tablist).getByRole('tab', { name: '統計資料', selected: false })).toBeInTheDocument()
     expect(within(tablist).getByRole('tab', { name: '隱私設定', selected: false })).toBeInTheDocument()
 
-    expect(screen.getByRole('heading', { name: '個人設定' })).toBeInTheDocument()
-    expect(screen.getByLabelText('顯示名稱')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Google 帳號' })).toBeInTheDocument()
-    expect(within(settingsCard()).getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '個人檔案' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
+    const security = screen.getByRole('region', { name: '安全設定' })
+    expect(within(security).getByRole('heading', { name: 'Google 帳號' })).toBeInTheDocument()
+    expect(within(security).getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: '我的儀表板' })).not.toBeInTheDocument()
   })
@@ -376,12 +378,12 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     expect(within(previewCard).queryByText(/student@example\.com/)).not.toBeInTheDocument()
   })
 
-  it('keeps the other content and explains, in the settings, why a student cannot change the password', async () => {
+  it('keeps the other content and explains, in the security settings, why a student cannot change the password', async () => {
     await openStudent({ can_change_password: false })
-    expect(screen.getByLabelText('顯示名稱')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
     noChangeButton()
-    expect(within(settingsCard()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: '安全設定' })).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
+    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
   })
 
   it('explains it to a student who is also a teacher, too', async () => {
@@ -390,6 +392,17 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
     renderApp(null, { route: '/account' })
     await screen.findByRole('heading', { level: 1, name: '個人檔案' })
     expect(screen.getAllByText('這個帳號不能在這裡更改密碼。')).toHaveLength(1)
+  })
+
+  it('opens the tab named in ?tab= and keeps the URL in step when switching tabs', async () => {
+    mockDashboard()
+    mockMe(makeMe({ student: true }))
+    renderApp(null, { route: '/account?tab=privacy' })
+    expect(await screen.findByRole('tab', { name: '隱私設定', selected: true })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: '統計資料' }))
+    expect(screen.getByRole('tab', { name: '統計資料', selected: true })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: '個人檔案' }))
+    expect(screen.getByRole('tab', { name: '個人檔案', selected: true })).toBeInTheDocument()
   })
 
   it('reaches /account via VI 個人檔案 in the sidebar without old 帳號 or 我的儀表板 links', async () => {

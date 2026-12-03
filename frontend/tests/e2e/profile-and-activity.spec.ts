@@ -14,6 +14,21 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'account-settings.png')
 
+    // 顯示名稱就地編輯：空白不能存，改名後回到檢視並顯示 Toast
+    const card = page.getByRole('region', { name: '個人檔案' })
+    await card.getByRole('button', { name: '編輯顯示名稱' }).click()
+    const nameInput = card.getByLabel('顯示名稱')
+    await nameInput.fill('')
+    await card.getByRole('button', { name: '儲存' }).click()
+    await expect(card.getByText('名稱不可空白，請重新輸入。')).toBeVisible()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, 'account-profile-name-error.png')
+    await nameInput.fill('蘇格拉底學生')
+    await card.getByRole('button', { name: '儲存' }).click()
+    await expect(card.getByText('蘇格拉底學生')).toBeVisible()
+    await expect(page.getByText('顯示名稱已更新為「蘇格拉底學生」。').last()).toBeVisible()
+    await expect(page.getByRole('region', { name: '安全設定' }).getByRole('button', { name: '更改密碼' })).toBeVisible()
+
     // 點擊切換至「統計資料」頁籤
     const statsTab = page.getByRole('tab', { name: '統計資料' })
     await statsTab.click()

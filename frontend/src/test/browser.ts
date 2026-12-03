@@ -97,6 +97,13 @@ const e2eHandlers = [
     const role = currentRole()
     return role ? HttpResponse.json(me(role)) : apiError(401, 'unauthorized')
   }),
+  // 個人檔案就地編輯顯示名稱：回傳改名後的帳號，不寫回（重新整理後恢復原名）。
+  http.patch('/api/me', async ({ request }) => {
+    const role = currentRole()
+    if (!role) return apiError(401, 'unauthorized')
+    const body = (await request.json()) as { display_name?: string | null }
+    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name })
+  }),
   http.post('/api/auth/login', async ({ request }) => {
     const body = (await request.json()) as { account?: string; password?: string }
     const role = (Object.keys(E2E_ACCOUNTS) as E2eRole[]).find((r) => E2E_ACCOUNTS[r] === body.account)

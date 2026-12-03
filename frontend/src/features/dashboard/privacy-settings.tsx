@@ -49,11 +49,11 @@ export function PrivacySettingsSection() {
     <div className="space-y-6">
       <Alert kind="info">{t('privacy.banner')}</Alert>
 
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-3">
         {/* 左卡：同學看得到什麼 */}
         <section
           aria-labelledby="privacy-classmates-heading"
-          className="flex flex-col justify-between gap-5 lg:col-span-2 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
+          className="flex flex-col justify-between gap-5 md:col-span-2 rounded-sm border border-ink-faint bg-surface p-4 md:p-5"
         >
           <div className="space-y-4">
             <h2 id="privacy-classmates-heading" className="type-h3 text-ink">
