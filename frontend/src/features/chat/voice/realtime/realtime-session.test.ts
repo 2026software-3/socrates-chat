@@ -535,18 +535,169 @@ describe('realtime session', () => {
     })
   })
 
-  it.each([
-    ['closes before any event', (ws: FakeSocket) => ws.drop()],
-    ['fails to open', (ws: FakeSocket) => ws.onerror?.()],
-  ])('reports the service as unreachable when it %s', async (_name, fail) => {
-    createRealtimeSession('conv1', cb, true)
-    await flush()
-    FakeSocket.last.open()
-    await flush()
-    fail(FakeSocket.last)
-    expect(cb.onClosed).toHaveBeenCalledWith('unreachable')
-    expect(cb.onClosed).toHaveBeenCalledTimes(1)
-    expect(micClose).toHaveBeenCalled()
+  describe('the reply being heard by its own microphone', () => {
+    const tone = (hz: number, amplitude: number) =>
+      Float32Array.from({ length: 4800 }, (_, i) => amplitude * Math.sin((2 * Math.PI * hz * i) / 48_000))
+    const peak = (e: Record<string, unknown>) => Math.max(...[...decodePcm16(e.audio as string)].map(Math.abs))
+    const echo = () => frame(tone(150, 0.05))
+    const voice = () => frame(tone(220, 0.5))
+
+    async function playing() {
+      const session = await connected()
+      const ws = FakeSocket.last
+      ws.event(created('resp_1'))
+      ws.event(audioDelta('resp_1', 4000))
+      return { session, ws }
+    }
+
+    it('uploads silence instead of the reply’s own sound while it plays', async () => {
+      const { session, ws } = await playing()
+      for (let i = 0; i < 15; i += 1) echo()
+      const appends = ws.ofType('input_audio_buffer.append')
+      expect(appends).toHaveLength(15)
+      expect(appends.map(peak)).toEqual(Array(15).fill(0))
+      session.close()
+    })
+
+    it('lets the student through once speech is clearly louder than the reply, replaying its first frames', async () => {
+      const { session, ws } = await playing()
+      for (let i = 0; i < 10; i += 1) echo()
+      for (let i = 0; i < 5; i += 1) voice()
+      const loud = ws.ofType('input_audio_buffer.append').filter((e) => peak(e) > 10_000)
+      expect(loud.length).toBeGreaterThanOrEqual(4)
+      expect(peak(ws.ofType('input_audio_buffer.append').at(-1) ?? {})).toBeGreaterThan(10_000)
+      session.close()
+    })
+
+    it('keeps the seq contiguous while muted and after speech gets through', async () => {
+      const { session, ws } = await playing()
+      for (let i = 0; i < 10; i += 1) echo()
+      for (let i = 0; i < 5; i += 1) voice()
+      const seqs = ws.ofType('input_audio_buffer.append').map((e) => (e.sglang as { seq: number }).seq)
+      expect(seqs).toEqual(seqs.map((_, i) => i))
+      session.close()
+    })
+
+    it('does not touch the microphone while the reply has no sound yet, so the student can talk over the thinking pause', async () => {
+      const session = await connected()
+      const ws = FakeSocket.last
+      ws.event(created('resp_1'))
+      voice()
+      expect(peak(ws.ofType('input_audio_buffer.append')[0])).toBeGreaterThan(10_000)
+      session.close()
+    })
+
+    it('keeps muting for a moment after the last sound, then opens again', async () => {
+      const session = await connected()
+      const ws = FakeSocket.last
+      ws.event(created('resp_1'))
+      ws.event(audioDelta('resp_1'))
+      ws.event(done('resp_1'))
+      audio.sources[0].onended?.()
+      echo()
+      vi.advanceTimersByTime(800)
+      echo()
+      const [tail, after] = ws.ofType('input_audio_buffer.append')
+      expect(peak(tail)).toBe(0)
+      expect(peak(after)).toBeGreaterThan(0)
+      session.close()
+    })
+
+    it('opens again once the reply was cut off', async () => {
+      const { session, ws } = await playing()
+      session.interrupt()
+      echo()
+      expect(peak(ws.ofType('input_audio_buffer.append')[0])).toBeGreaterThan(0)
+      session.close()
+    })
+  })
+
+  describe('a connection that fails before the server answered', () => {
+    const attempt = async (fail: (ws: FakeSocket) => void) => {
+      FakeSocket.last.open()
+      await flush()
+      fail(FakeSocket.last)
+    }
+    const ways: [string, (ws: FakeSocket) => void][] = [
+      ['closes', (ws) => ws.drop()],
+      ['errors', (ws) => ws.onerror?.()],
+    ]
+
+    it.each(ways)('is retried with a new socket when it %s, keeping the microphone', async (_name, fail) => {
+      createRealtimeSession('conv1', cb, true)
+      await flush()
+      const first = FakeSocket.last
+      await attempt(fail)
+      expect(cb.onClosed).not.toHaveBeenCalled()
+      expect(micClose).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1500)
+      expect(FakeSocket.last).not.toBe(first)
+      FakeSocket.last.open()
+      await flush()
+      FakeSocket.last.event({ type: 'sglang.input_audio.accepted', seq: 0 })
+      expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
+      expect(cb.onClosed).not.toHaveBeenCalled()
+      expect(captureStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('starts the new socket’s audio from seq 0', async () => {
+      createRealtimeSession('conv1', cb, true)
+      await flush()
+      await attempt((ws) => ws.drop())
+      sendFrame()
+      vi.advanceTimersByTime(1500)
+      FakeSocket.last.open()
+      await flush()
+      sendFrame()
+      expect(FakeSocket.last.ofType('input_audio_buffer.append').map((e) => (e.sglang as { seq: number }).seq)).toEqual([0])
+    })
+
+    it.each(ways)('reports the service as unreachable after the last retry when it %s', async (_name, fail) => {
+      createRealtimeSession('conv1', cb, true)
+      await flush()
+      for (let tries = 0; tries < 3; tries += 1) {
+        expect(cb.onClosed).not.toHaveBeenCalled()
+        await attempt(fail)
+        vi.advanceTimersByTime(3000)
+      }
+      expect(cb.onClosed).toHaveBeenCalledWith('unreachable')
+      expect(cb.onClosed).toHaveBeenCalledTimes(1)
+      expect(micClose).toHaveBeenCalled()
+    })
+
+    it('is not retried once the server answered: that is a lost connection', async () => {
+      await connected()
+      const first = FakeSocket.last
+      first.drop()
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(first)
+      expect(cb.onClosed).toHaveBeenCalledWith('lost')
+    })
+
+    it('counts one failure once even when the browser reports both an error and a close', async () => {
+      createRealtimeSession('conv1', cb, true)
+      await flush()
+      FakeSocket.last.open()
+      await flush()
+      const first = FakeSocket.last
+      first.onerror?.()
+      first.drop()
+      vi.advanceTimersByTime(1500)
+      const second = FakeSocket.last
+      expect(second).not.toBe(first)
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(second)
+    })
+
+    it('is not retried after the session was closed', async () => {
+      const session = createRealtimeSession('conv1', cb, true)
+      await flush()
+      const first = FakeSocket.last
+      await attempt((ws) => ws.drop())
+      session.close()
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(first)
+    })
   })
 
   it('gives up when the server stays silent', async () => {
