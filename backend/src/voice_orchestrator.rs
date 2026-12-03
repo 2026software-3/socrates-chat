@@ -380,7 +380,7 @@ enum ReplyOut {
         response_id: String,
     },
     TurnFailed {
-        code: Option<&'static str>,
+        code: &'static str,
     },
 }
 
@@ -438,6 +438,27 @@ where
     tx.send(ClientFrame::Text(value.to_string().into()))
         .await
         .map_err(|_| ())
+}
+
+// `socrates.turn.failed` 的原因碼：瀏覽器與後台指標（`socrates_voice_turn_failures_total{reason}`）共用。
+/// 語音活動偵測（VAD）模型推論出錯。
+pub const VAD_FAILED: &str = "vad_failed";
+/// 辨識（ASR）失敗；這一類會中斷整個語音會話。
+pub const ASR_FAILED: &str = "asr_failed";
+/// 辨識完成後送出訊息失敗：維護模式、字數不合、同場對話已有進行中的回覆等。
+pub const SUBMIT_FAILED: &str = "submit_failed";
+/// AI 回覆失敗（已用完重試）。
+pub const AI_FAILED: &str = "ai_failed";
+/// 語音合成（TTS）失敗。
+pub const TTS_FAILED: &str = "tts_failed";
+
+/// 通知瀏覽器這一輪失敗並計入指標。
+async fn send_turn_failed<S>(tx: &mut S, state: &AppState, code: &str)
+where
+    S: SinkExt<ClientFrame> + Unpin,
+{
+    state.metrics.record_voice_turn_failure(code);
+    let _ = send_json(tx, json!({"type": "socrates.turn.failed", "code": code})).await;
 }
 
 fn new_id() -> String {
@@ -504,7 +525,7 @@ pub async fn run_session(
                                 continue;
                             };
                             let Ok(vad_events) = detector.feed_pcm16_le(&pcm_bytes).await else {
-                                let _ = send_json(&mut to_client, json!({"type": "socrates.turn.failed"})).await;
+                                send_turn_failed(&mut to_client, &state, VAD_FAILED).await;
                                 break;
                             };
                             let mut keep_going = true;
@@ -591,7 +612,7 @@ pub async fn run_session(
                 ctx.asr_in_flight = ctx.asr_in_flight.saturating_sub(1);
                 match asr_res {
                     Err(_) => {
-                        let _ = send_json(&mut to_client, json!({"type": "socrates.turn.failed"})).await;
+                        send_turn_failed(&mut to_client, &state, ASR_FAILED).await;
                         break;
                     }
                     Ok(transcript) => {
@@ -678,11 +699,7 @@ pub async fn run_session(
                     }
                     ReplyOut::TurnFailed { code } => {
                         ctx.active_reply = None;
-                        let notice = match code {
-                            Some(code) => json!({"type": "socrates.turn.failed", "code": code}),
-                            None => json!({"type": "socrates.turn.failed"}),
-                        };
-                        let _ = send_json(&mut to_client, notice).await;
+                        send_turn_failed(&mut to_client, ctx.state, code).await;
                         break;
                     }
                 }
@@ -748,7 +765,7 @@ where
 {
     let content = utterance.trim();
     if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
-        let _ = send_json(to_client, json!({"type": "socrates.turn.failed"})).await;
+        send_turn_failed(to_client, ctx.state, SUBMIT_FAILED).await;
         return false;
     }
 
@@ -758,7 +775,7 @@ where
     let submitted = loop {
         // S-15.2：每次開新輪次前檢查維護模式，開啟即結束會話。
         if ctx.state.maintenance.is_on(&ctx.state.pool).await {
-            let _ = send_json(to_client, json!({"type": "socrates.turn.failed"})).await;
+            send_turn_failed(to_client, ctx.state, SUBMIT_FAILED).await;
             return false;
         }
         let rejoined = if ctx.last_reply_unheard {
@@ -780,7 +797,7 @@ where
                 tokio::time::sleep(REPLY_WAIT_STEP).await;
             }
             Err(_) => {
-                let _ = send_json(to_client, json!({"type": "socrates.turn.failed"})).await;
+                send_turn_failed(to_client, ctx.state, SUBMIT_FAILED).await;
                 return false;
             }
         }
@@ -828,7 +845,7 @@ where
                         });
                     }
                     Err(_) => {
-                        let _ = tx.send(ReplyOut::TurnFailed { code: None });
+                        let _ = tx.send(ReplyOut::TurnFailed { code: TTS_FAILED });
                     }
                 }
             }));
@@ -851,13 +868,12 @@ where
                 match begin_text_stream(ctx.state.clone(), ctx.user, *conversation, first).await {
                     Ok(pair) => pair,
                     Err(e) => {
-                        let code = (e.code == "classroom_ai_unavailable")
-                            .then_some("classroom_ai_unavailable");
-                        let notice = match code {
-                            Some(c) => json!({"type": "socrates.turn.failed", "code": c}),
-                            None => json!({"type": "socrates.turn.failed"}),
+                        let code = if e.code == "classroom_ai_unavailable" {
+                            "classroom_ai_unavailable"
+                        } else {
+                            AI_FAILED
                         };
-                        let _ = send_json(to_client, notice).await;
+                        send_turn_failed(to_client, ctx.state, code).await;
                         return false;
                     }
                 };
@@ -930,7 +946,9 @@ where
                 }
 
                 if let Some(code) = failed {
-                    let _ = tx.send(ReplyOut::TurnFailed { code });
+                    let _ = tx.send(ReplyOut::TurnFailed {
+                        code: code.unwrap_or(AI_FAILED),
+                    });
                     return;
                 }
 
@@ -947,7 +965,7 @@ where
                             });
                         }
                         _ => {
-                            let _ = tx.send(ReplyOut::TurnFailed { code: None });
+                            let _ = tx.send(ReplyOut::TurnFailed { code: TTS_FAILED });
                         }
                     }
                 }
