@@ -317,7 +317,7 @@
   - **直接協調架構（取代 `sglang-omni`、`tts_adapter.py` 與 `patch_dialog.py`）**：設定 `VOICE_ASR_URL`、`VOICE_TTS_URL`、`VOICE_VAD_MODEL`（選填 `VOICE_TURN_MODEL`）時，Rust 後端透過 `pykeio/ort`（動態載入 `libonnxruntime.so`）直接在程序內執行 Silero VAD v5 與 Smart Turn v3.2，並直接以 HTTP 呼叫三語 Whisper ASR 與 Kokoro TTS，走現有對話／用量／遮蔽／存檔與教室路由（S-03.1），不再經由 `sglang-omni` 與轉接層。音訊僅在記憶體中處理，不寫入資料庫、磁碟或日誌（S-05.4）；未設定時維持原有 `CASCADE_REALTIME_URL`（相容回退）或瀏覽器語音。
   - **三語支援（`zh-TW` / `en` / `es`）**：前端與後端即時語音全面開放繁中、英文與西文。Kokoro TTS 單一模型依語言切換管線（預設聲線 `zm_yunjian`／`af_heart`／`ef_dora`，繁中於 TTS 服務內建 `OpenCC t2s`），並於 `msi_cubi` 維持 PyTorch Intel XPU 單鎖部署、搭配 OpenVINO NPU Whisper（0 CPU）。
   - **非串流備援 `POST /api/voice/speech`**：`OPENAI_TTS_BASE_URL` 指向自架 Kokoro 服務（支援 `response_format: "mp3"` 記憶體即時轉碼）並傳遞 `language`；若自架 TTS 失敗且設定了 `OPENAI_TTS_FALLBACK_MODEL` 與系統 OpenAI key，自動退回 OpenAI TTS 並依用量規則計費／失敗退額度，否則回 `502` 交由前端退回瀏覽器語音。
-  - **仍待需求方確認**：三語正式聲線自然度與授權、S-19 多節點登錄是否由 WebSocket cascade 演進為無狀態 HTTP ASR／TTS 池。細節見 [`cascade-voice-spike.md`](cascade-voice-spike.md)。
+  - **仍待需求方確認**：三語正式聲線自然度與授權、S-19 多節點登錄是否由 WebSocket cascade 演進為無狀態 HTTP ASR／TTS 池（開發方已先做成 [S-19.1](S-19.1-voice-service-nodes.md)，待追認）。細節見 [`cascade-voice-spike.md`](cascade-voice-spike.md)。
 - 偵測門檻尚未用真實裝置校正，各平台實機結果未驗證。詳見 [`S-05.5-audio-processing.md`](S-05.5-audio-processing.md)。
 
 ## S-06 確認 AI 題目／資料查詢／閱讀推薦的資料來源
@@ -742,6 +742,16 @@ Given / When / Then：
 - **與現行行為的差異**：`voice_realtime` 改看節點健康（節點啟動時先視為健康）；其餘只設環境變數時不變。啟用 `INTERNAL_LISTEN_ADDR` 時，本機 cascade 的回呼要同時改到內部埠。
 - **仍待確認**：場次上限預設值、探測間隔與逾時（含每次連線 3 秒）、`INTERNAL_LISTEN_ADDR` 在 NTNU 的實測、與需求方對「由開發者決定」的追認。
 
+## S-19.1 語音服務節點（暫定，2026-12-03，無需求方 Issue；詳細規格見 [S-19.1-voice-service-nodes.md](S-19.1-voice-service-nodes.md)）
+
+背景：直接協調架構（上方「伺服器端語音對話」）之後，ASR 與 TTS 是無狀態 HTTP 服務，網址只在環境變數，換節點要改檔重啟，S-19 的節點登錄也不再適用。**由開發者依使用者委派自行決定，未經需求方確認。**
+
+- **節點表與管理頁**：新增 `voice_service_nodes`（`kind` 為 `asr`／`tts`），管理者在 `admin/services` 新增、編輯、暫停、刪除，不重啟。`VOICE_ASR_URL`、`VOICE_TTS_URL` 成為固定的環境節點。
+- **啟用條件**：只設 `VOICE_VAD_MODEL` 即可啟用，ASR／TTS 全由登錄節點提供。
+- **選節點**：每次請求選一次，取進行中請求最少者（環境節點平手優先），失敗換節點重試一次；不綁場次、沒有密鑰。ASR 與 TTS 各至少一個健康節點才算可用。
+- **安全**：網址只允許內網主機（同 S-19）；稽核不記 URL；學生語音以 HTTP 明文送節點，須在私網。
+- **仍待確認**：需求方追認；S-19 WebSocket 節點的去留；探測與重試的暫定值。
+
 ## 活動開放時間（F-02.4，已決定）
 
 教師可為活動設定開放的開始與結束時間，學生只能在期間內從該活動開始新對話。
@@ -833,6 +843,7 @@ Given / When / Then：
 - F-20 類型卡與 S-04.5 思辨標籤在主要學派取消後的依據。
 - S-17 管理者是否可手動刪除客訴與已處理客訴的保存期限（見各項）。
 - S-19 語音節點登錄：由開發者代決，待需求方追認；場次上限預設、探測間隔與逾時、`INTERNAL_LISTEN_ADDR` 在 NTNU 的實測（見該節）。
+- S-19.1 語音服務節點：由開發者代決，待需求方追認；S-19 WebSocket 節點的去留、探測與重試的暫定值（見該節）。
 
 **尚未討論**
 - S-04.1 題目統計指標

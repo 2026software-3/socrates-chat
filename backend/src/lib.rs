@@ -47,6 +47,7 @@ pub mod activity_store;
 pub mod admin_health;
 pub mod admin_teacher_keys;
 pub(crate) mod admin_voice_nodes;
+pub(crate) mod admin_voice_service_nodes;
 pub mod ai;
 pub mod ai_job_store;
 pub mod ai_jobs;
@@ -123,6 +124,7 @@ pub mod voice;
 pub mod voice_nodes;
 pub mod voice_orchestrator;
 pub mod voice_sentence;
+pub mod voice_service_nodes;
 pub mod voice_vad;
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -159,6 +161,7 @@ pub struct AppState {
     pub(crate) speech_slots: Arc<voice::SpeechSlots>,
     pub voice_sessions: Arc<cascade::VoiceSessions>,
     pub voice_nodes: Arc<voice_nodes::VoiceNodes>,
+    pub voice_service_nodes: Arc<voice_service_nodes::VoiceServiceNodes>,
     pub voice_engine: Option<Arc<voice_orchestrator::VoiceEngine>>,
     pub live: Arc<reply::LiveReplies>,
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
@@ -203,6 +206,10 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
+        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::new(
+            config.voice_direct.asr_url.as_deref(),
+            config.voice_direct.tts_url.as_deref(),
+        ));
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
@@ -224,6 +231,7 @@ impl AppState {
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
+            voice_service_nodes,
             voice_engine: None,
             live: Arc::default(),
             translation_limit: Arc::default(),
@@ -905,6 +913,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(admin_health::routes())
         .merge(metrics::routes())
         .merge(admin_voice_nodes::routes())
+        .merge(admin_voice_service_nodes::routes())
         .merge(summary::routes())
         .merge(argument_tree::routes())
         .merge(voice::routes())

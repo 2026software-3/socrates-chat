@@ -361,6 +361,7 @@ const e2eHandlers = [
         },
       ],
       voice_nodes: [],
+      voice_service_nodes: [],
     })
   }),
   http.post('/api/admin/services/check', async ({ request }) => {
