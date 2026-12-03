@@ -28,16 +28,25 @@ COPY backend/eval/main_argument_tree ./eval/main_argument_tree
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim
-ARG ORT_VERSION=1.24.1
+# 從 PyPI 官方 wheel 取出 libonnxruntime.so（microsoft/onnxruntime GitHub releases 曾因下架回 404，
+# PyPI wheel 具固定 SHA256 校驗且相容 Debian bookworm glibc 2.36）。
+ARG ORT_VERSION=1.24.4
+ARG ORT_WHEEL_URL=https://files.pythonhosted.org/packages/6d/ab/5b68110e0460d73fad814d5bd11c7b1ddcce5c37b10177eb264d6a36e331/onnxruntime-1.24.4-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+ARG ORT_WHEEL_SHA256=0d640eb9f3782689b55cfa715094474cd5662f2f137be6a6f847a594b6e9705c
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl tar \
-    && curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" \
-       | tar -xz -C /tmp \
-    && cp "/tmp/onnxruntime-linux-x64-${ORT_VERSION}/lib"/libonnxruntime.so* /usr/local/lib/ \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 curl unzip \
+    && curl -fsSL "${ORT_WHEEL_URL}" -o /tmp/ort.whl \
+    && echo "${ORT_WHEEL_SHA256}  /tmp/ort.whl" | sha256sum -c - \
+    && unzip -j /tmp/ort.whl \
+       "onnxruntime/capi/libonnxruntime.so.${ORT_VERSION}" \
+       "onnxruntime/capi/libonnxruntime_providers_shared.so" \
+       -d /usr/local/lib \
+    && chmod 0644 "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime_providers_shared.so \
+    && ln -sf "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime.so.1 \
     && ln -sf "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime.so \
     && ldconfig \
-    && rm -rf "/tmp/onnxruntime-linux-x64-${ORT_VERSION}" \
-    && apt-get purge -y --auto-remove curl tar \
+    && rm -f /tmp/ort.whl \
+    && apt-get purge -y --auto-remove curl unzip \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --no-create-home socrates
 COPY --from=api /api/target/release/socrates-chat-backend /usr/local/bin/socrates-chat-backend
