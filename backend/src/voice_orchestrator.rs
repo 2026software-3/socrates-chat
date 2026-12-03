@@ -786,7 +786,16 @@ where
         let result = match rejoined {
             Ok(Some(submitted)) => Ok(submitted),
             Ok(None) => {
-                submit_message(ctx.state, ctx.user, ctx.conv_id, content, SOURCE, true).await
+                submit_message(
+                    ctx.state,
+                    ctx.user,
+                    ctx.conv_id,
+                    content,
+                    SOURCE,
+                    None,
+                    true,
+                )
+                .await
             }
             Err(e) => Err(e),
         };
