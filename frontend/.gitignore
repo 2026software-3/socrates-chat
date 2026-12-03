@@ -23,6 +23,8 @@ dist-ssr
 
 /test-results/
 /playwright-report/
+/test-results-fullstack/
+/playwright-report-fullstack/
 /blob-report/
 /tests/e2e/__screenshots__/**/*-darwin.png
 /tests/e2e/__screenshots__/**/*-win32.png
