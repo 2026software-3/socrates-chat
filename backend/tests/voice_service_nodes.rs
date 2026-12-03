@@ -509,13 +509,69 @@ async fn a_busy_node_is_skipped_for_an_idle_one(pool: PgPool) {
     assert!(eventually(10, || nodes.in_flight(first_key) == 0).await);
 }
 
+/// 連不上的網址：先佔一個埠再放掉，之後連線一定被拒。
+async fn dead_url() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{addr}/v1")
+}
+
 #[sqlx::test]
-async fn a_failing_node_is_retried_on_another_and_degrades_after_three(pool: PgPool) {
+async fn a_server_error_is_retried_elsewhere_but_never_degrades_the_node(pool: PgPool) {
     let (bad, good) = (fake().await, fake().await);
     bad.set_status(500);
     let r = rig(pool, test_config());
     let a = seed_actors(&r.app).await;
     let first = add(&r, &a.admin, "a-bad", "tts", &bad.url).await;
+    add(&r, &a.admin, "b-good", "tts", &good.url).await;
+    let key = (Kind::Tts, db_id(&first));
+    let client = tts(&r);
+
+    // 5xx 可能是學生的輸入造成：每次都換節點重試成功，但不能把共用節點推到不健康
+    for round in 1..=FAILURES_TO_DEGRADE * 2 {
+        assert_eq!(
+            client.synthesize_pcm("hi", "en").await,
+            Ok(vec![1, 2, 3, 4]),
+            "round {round}: the retry lands on the good node"
+        );
+    }
+    assert_eq!(bad.hits(), (FAILURES_TO_DEGRADE * 2) as usize);
+    assert!(r.state.voice_service_nodes.is_healthy(key));
+}
+
+#[sqlx::test]
+async fn a_rejected_request_is_not_retried_and_does_not_hurt_the_node(pool: PgPool) {
+    let (picky, other) = (fake().await, fake().await);
+    picky.set_status(400);
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+    let first = add(&r, &a.admin, "a-picky", "tts", &picky.url).await;
+    add(&r, &a.admin, "b-other", "tts", &other.url).await;
+    let key = (Kind::Tts, db_id(&first));
+    let client = tts(&r);
+
+    for _ in 0..FAILURES_TO_DEGRADE * 2 {
+        assert!(client.synthesize_pcm("bad input", "en").await.is_err());
+    }
+    assert_eq!(
+        other.hits(),
+        0,
+        "a rejected request is not retried elsewhere"
+    );
+    assert!(
+        r.state.voice_service_nodes.is_healthy(key),
+        "one student's bad requests cannot degrade a shared node"
+    );
+}
+
+#[sqlx::test]
+async fn an_unreachable_node_degrades_after_three_and_is_then_skipped(pool: PgPool) {
+    let good = fake().await;
+    let dead = dead_url().await;
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+    let first = add(&r, &a.admin, "a-dead", "tts", &dead).await;
     add(&r, &a.admin, "b-good", "tts", &good.url).await;
     let key = (Kind::Tts, db_id(&first));
     let client = tts(&r);
@@ -527,15 +583,14 @@ async fn a_failing_node_is_retried_on_another_and_degrades_after_three(pool: PgP
             "round {round}: the retry lands on the good node"
         );
     }
-    assert_eq!(bad.hits(), FAILURES_TO_DEGRADE as usize);
     assert!(!r.state.voice_service_nodes.is_healthy(key));
 
-    let before = bad.hits();
+    let before = good.hits();
     assert_eq!(
         client.synthesize_pcm("hi", "en").await,
         Ok(vec![1, 2, 3, 4])
     );
-    assert_eq!(bad.hits(), before, "a degraded node takes no new requests");
+    assert_eq!(good.hits(), before + 1, "served by the good node alone");
 }
 
 #[sqlx::test]

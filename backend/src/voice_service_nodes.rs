@@ -369,7 +369,8 @@ pub fn spawn(state: &AppState) {
     });
 }
 
-/// 對池子裡的節點發請求：挑節點、呼叫、失敗就排除該節點重試一次。
+/// 對池子裡的節點發請求：挑節點、呼叫；節點出錯就排除它重試一次，請求本身被拒（4xx）則直接回錯。
+/// 成功重置節點的連續失敗數；怎樣才計入失敗見下方（避免使用者輸入汙染共用的健康狀態）。
 async fn with_node<T, F, Fut>(
     nodes: &Arc<VoiceServiceNodes>,
     pool: &PgPool,
@@ -390,8 +391,14 @@ where
                 nodes.record_probe(node.key(), true);
                 return Ok(value);
             }
-            Err(_) => {
-                nodes.record_probe(node.key(), false);
+            // 請求本身有問題（4xx）：換節點也一樣，不重試，也不怪節點
+            Err(VoiceBackendError::Failed) => return Err(VoiceBackendError::Failed),
+            Err(err) => {
+                // 只有「連不上」計入節點的連續失敗：5xx 與逾時可能是學生的輸入造成，
+                // 若計入，一個人送壞請求就能把共用節點推到不健康。節點是否壞了由背景探測判斷。
+                if err == VoiceBackendError::Unreachable {
+                    nodes.record_probe(node.key(), false);
+                }
                 tracing::warn!(node = %node.id, kind = kind.as_str(), "voice service node request failed");
                 tried.push(node.id);
             }

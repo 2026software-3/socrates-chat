@@ -43,7 +43,31 @@ const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
 /// 語音端點錯誤；只帶內部狀態類別，不含原文或 URL。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceBackendError {
+    /// 這個請求本身被拒或回應不能用（4xx、格式不符）：換節點也沒用，不影響節點的健康判斷
     Failed,
+    /// 節點出錯或逾時（5xx、逾時、其他傳輸錯誤）：可換節點重試，但不計入健康判斷
+    /// （學生的輸入可能造成，只有背景探測能降級節點）
+    ServerError,
+    /// 連不上節點（連線被拒、DNS 失敗）：與輸入無關，計入連續失敗
+    Unreachable,
+}
+
+impl VoiceBackendError {
+    fn transport(error: &reqwest::Error) -> Self {
+        if error.is_connect() {
+            Self::Unreachable
+        } else {
+            Self::ServerError
+        }
+    }
+
+    fn status(status: reqwest::StatusCode) -> Self {
+        if status.is_server_error() {
+            Self::ServerError
+        } else {
+            Self::Failed
+        }
+    }
 }
 
 #[async_trait]
@@ -108,11 +132,11 @@ impl RealtimeAsr for HttpRealtimeAsr {
         let res = req.send().await.map_err(|e| {
             let class = crate::ai::AiError::transport(&e).class;
             tracing::warn!(?class, "realtime ASR transport failed");
-            VoiceBackendError::Failed
+            VoiceBackendError::transport(&e)
         })?;
         if !res.status().is_success() {
             tracing::warn!(status = %res.status(), "realtime ASR returned non-success status");
-            return Err(VoiceBackendError::Failed);
+            return Err(VoiceBackendError::status(res.status()));
         }
         let body: Value = res.json().await.map_err(|_| VoiceBackendError::Failed)?;
         body["text"]
@@ -173,11 +197,11 @@ impl RealtimeTts for HttpRealtimeTts {
         let res = req.send().await.map_err(|e| {
             let class = crate::ai::AiError::transport(&e).class;
             tracing::warn!(?class, "realtime TTS transport failed");
-            VoiceBackendError::Failed
+            VoiceBackendError::transport(&e)
         })?;
         if !res.status().is_success() {
             tracing::warn!(status = %res.status(), "realtime TTS returned non-success status");
-            return Err(VoiceBackendError::Failed);
+            return Err(VoiceBackendError::status(res.status()));
         }
         res.bytes()
             .await
