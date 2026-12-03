@@ -425,6 +425,29 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 3. 匯入合成資料（可重複執行；不需要管理者密碼）：`DEMO_PSQL='docker exec -i socrates-staging-staging-db-1 psql -U socrates -d socrates' ./scripts/seed-staging.sh`。不用 `seed-demo.sh`，它是舊 schema。
 4. **馬上把示範帳號密碼換成私有的**（`UPDATE users SET password_hash = <argon2id> WHERE student_id LIKE '115000%' OR email = 'demo.teacher@example.com'`），再以同樣的方式、不帶 `STAGING_DEMO_MODE` 執行 `up -d` 關掉 DEMO_MODE（`up -d` 會一併啟動 `staging-proxy`）。staging 在公網，公開的示範密碼不能留著。
 
+### 開啟新語音引擎（Rust 直接協調，#842、S-19.1）
+
+staging 預設**不開**：`staging-app` 掛了空的 `voice_models_staging` 卷（`/models`，唯讀），沒設 `VOICE_VAD_MODEL` 時語音仍走 S-19 的遠端節點（§8.5）。要開，ASR／TTS 節點先在管理頁 `admin/services` 登錄（§8.6），且卡片是「正常」；再依序：
+
+1. **放入模型檔**（卷在第一次部署這個 compose 後就存在；以 root 在 msi_cubi 執行，檔案固定版本、用 SHA256 驗證）：
+
+   ```bash
+   V=$(docker volume inspect -f '{{.Mountpoint}}' socrates-staging_voice_models_staging)
+   curl -fsSL -o "$V/silero_vad.onnx" https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx
+   curl -fsSL -o "$V/smart-turn-v3.2-cpu.onnx" https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx
+   (cd "$V" && printf '%s  %s\n' \
+     2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f silero_vad.onnx \
+     2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f smart-turn-v3.2-cpu.onnx | sha256sum -c -)
+   ```
+
+   `sha256sum -c` 兩行都要是 `OK`，否則刪掉重抓（Smart Turn 的網址是 `main`，上游若更新了檔案，雜湊會不符；不要硬用）。
+
+2. 在 `.env.staging` 加兩行：`VOICE_VAD_MODEL=/models/silero_vad.onnx`、`VOICE_TURN_MODEL=/models/smart-turn-v3.2-cpu.onnx`。**一定要先做第 1 步**：模型檔不存在時後端會起不來。
+3. 用 §5 的指令加 `--force-recreate staging-app` 重建。
+4. 確認：`docker logs socrates-staging-staging-app-1` 沒有 `VOICE_VAD_MODEL` 相關錯誤；`admin/services` 的語音節點卡片「正常」；用測試學生開一場語音對話。
+
+**回退**：拿掉 `.env.staging` 的那兩行再 `--force-recreate staging-app`，語音回到 S-19 遠端節點（舊節點要還是「啟用」狀態）。所以**舊節點在新引擎驗證通過前不要設成排空中或刪除**。
+
 ### 注意
 
 - `/var/lib/socrates-staging` 會被部署腳本 `git reset --hard`，**不要在那裡手動改程式**。

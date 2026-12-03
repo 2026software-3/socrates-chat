@@ -52,6 +52,10 @@ services:
       GIT_COMMIT: ${STAGING_APP_IMAGE_TAG}
       # 遠端語音節點回呼的內部端點（/internal/cascade/*）只在 3001，公開的 3000 回 404（S-19 7.4）
       INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
+    # 新語音引擎（Rust 直接協調，S-19.1）要讀的 VAD 與斷句模型：唯讀掛在 /models。這個卷預設是空的，什麼都不改；
+    # 要開引擎時才依 docs/ntnu-ops.md §12「開啟新語音引擎」放入模型檔，並在 .env.staging 設 VOICE_VAD_MODEL。
+    volumes:
+      - voice_models_staging:/models:ro
     # 內部埠只綁 msi_cubi 的 tailnet 位址，對主機是 3002（3001 是正式環境的）；staging 沒有自己的 cascade，
     # 只有遠端節點會連（docs/ntnu-ops.md §8.5）
     ports:
@@ -121,3 +125,4 @@ networks:
 
 volumes:
   pgdata_staging:
+  voice_models_staging:
