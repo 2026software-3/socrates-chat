@@ -57,6 +57,12 @@ const SAMPLE_METRICS = [
   'socrates_background_jobs_total{job="summary",outcome="ok"} 7',
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
+  '# TYPE socrates_voice_service_requests_total counter',
+  'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
+  'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
+  'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
+  '# TYPE socrates_voice_turn_failures_total counter',
+  'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
   '# TYPE socrates_complaint_mails_total counter',
   'socrates_complaint_mails_total{outcome="sent"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
@@ -129,6 +135,13 @@ describe('MetricsPage', () => {
     expect(screen.getByText('對話回覆')).toBeInTheDocument()
     expect(screen.getByText('思考脈絡分析')).toBeInTheDocument()
     expect(screen.getByText('summary')).toBeInTheDocument()
+
+    // 語音辨識／合成節點請求與回合失敗原因（後台可觀測）
+    expect(screen.getByText('語音辨識／合成節點請求')).toBeInTheDocument()
+    expect(screen.getByText('成功 40／失敗 2')).toBeInTheDocument()
+    expect(screen.getByText('成功 120／失敗 0')).toBeInTheDocument()
+    expect(screen.getByText('語音回合失敗原因')).toBeInTheDocument()
+    expect(screen.getByText('asr_failed')).toBeInTheDocument()
 
     expect(container.textContent).not.toContain('@')
   })
