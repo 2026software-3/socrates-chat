@@ -92,6 +92,8 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
       await expect(page.getByRole('table', { name: '各路由請求統計' })).toHaveCount(0)
     }
 
+    await expect(page.getByText('語音回合失敗原因')).toBeVisible()
+    await expect(page.getByText('asr_failed')).toBeVisible()
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'admin-metrics.png')
 

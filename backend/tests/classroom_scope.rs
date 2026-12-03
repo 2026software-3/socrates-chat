@@ -356,7 +356,7 @@ async fn a_student_outside_the_activitys_classroom_is_rejected_like_a_missing_ac
     assert_eq!(b1["error"]["code"], "invalid_conversation_source");
     assert_eq!(b1["error"]["code"], b2["error"]["code"]);
 
-    import_roster(&app, &t2, &room_b, "student@example.com").await;
+    import_roster_linking_emails(&app, &t2, &room_b, "student@example.com").await;
     let (_, mine) = new_activity(&app, &a.teacher, &a.classroom, &topic, "本班活動").await;
     publish(&app, &a.teacher, mine["id"].as_str().unwrap()).await;
     let catalog = list(&app, "/api/catalog", &a.student).await;
@@ -421,11 +421,11 @@ async fn scene(app: &Router, pool: &PgPool) -> Scene {
     let room_other = create_classroom(app, &other_teacher, "別人的教室").await;
 
     let b_student = {
-        import_roster(app, &a.teacher, &room_b, "bee@example.com").await;
+        import_roster_linking_emails(app, &a.teacher, &room_b, "bee@example.com").await;
         login_as(app, "sub-bee", "bee@example.com").await
     };
     let o_student = {
-        import_roster(app, &other_teacher, &room_other, "oh@example.com").await;
+        import_roster_linking_emails(app, &other_teacher, &room_other, "oh@example.com").await;
         login_as(app, "sub-oh", "oh@example.com").await
     };
 
@@ -807,7 +807,7 @@ async fn teachers_cannot_regroup_another_teachers_activity(pool: PgPool) {
 async fn student_list_counts_only_that_classrooms_completed_conversations(pool: PgPool) {
     let app = test_app(pool.clone());
     let s = scene(&app, &pool).await;
-    import_roster(&app, &s.a.teacher, &s.room_b, "student@example.com").await;
+    import_roster_linking_emails(&app, &s.a.teacher, &s.room_b, "student@example.com").await;
 
     let rows = list(
         &app,

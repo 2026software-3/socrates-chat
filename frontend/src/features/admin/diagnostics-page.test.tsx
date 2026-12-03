@@ -10,6 +10,7 @@ import { server } from '@/test/server'
 const REQUEST_ID = '11111111-1111-4111-8111-111111111111'
 const USER_ID = '22222222-2222-4222-8222-222222222222'
 const CLASSROOM_ID = '33333333-3333-4333-8333-333333333333'
+const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 const aiEvent: DiagnosticEvent = {
   occurred_at: '2026-11-12T03:00:00Z',
@@ -402,5 +403,67 @@ describe('DiagnosticsPage', () => {
     } finally {
       window.matchMedia = original
     }
+  })
+
+  it('links an event to its trace and narrows the list to that trace', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics((params) =>
+      pageOf(params.get('trace_id') ? [aiEvent] : [{ ...aiEvent, trace_id: TRACE_ID }, loginEvent]),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0])
+    expect(within(table).getByText(TRACE_ID)).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: '查看追蹤' })).toHaveAttribute('href', `/admin/traces/${TRACE_ID}`)
+
+    await user.click(within(table).getByRole('button', { name: '只看這條 trace' }))
+    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+  })
+
+  it('offers no trace links for events without a trace ID', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics(() => pageOf([loginEvent]))
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    await user.click(within(table).getByRole('button', { name: '詳情' }))
+    expect(within(table).queryByRole('link', { name: '查看追蹤' })).not.toBeInTheDocument()
+    expect(within(table).queryByRole('button', { name: '只看這條 trace' })).not.toBeInTheDocument()
+  })
+
+  it('validates the trace ID before querying and normalises case', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics()
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+    await screen.findByRole('table', { name: '診斷事件' })
+    const before = queries.length
+
+    await user.type(screen.getByLabelText('Trace ID'), 'not-a-trace')
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    expect(await screen.findByText('Trace ID 必須是 32 位小寫十六進位。')).toBeInTheDocument()
+    expect(queries).toHaveLength(before)
+
+    await user.clear(screen.getByLabelText('Trace ID'))
+    await user.type(screen.getByLabelText('Trace ID'), TRACE_ID.toUpperCase())
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+  })
+
+  it('links to the error fingerprints and slow request views', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const nav = await screen.findByRole('navigation', { name: '相關檢視' })
+    expect(within(nav).getByRole('link', { name: '錯誤指紋' })).toHaveAttribute('href', '/admin/diagnostics/fingerprints')
+    expect(within(nav).getByRole('link', { name: '慢請求與追蹤' })).toHaveAttribute('href', '/admin/traces')
   })
 })

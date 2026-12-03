@@ -35,7 +35,7 @@ const MODEL: &str = "classroom-model";
 enum Behavior {
     Ok,
     Status(u16, &'static str),
-    LimitedFor(&'static str),
+    RateLimitedRetryAfterSecs(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -93,10 +93,10 @@ async fn handle(State(f): State<Fake>, headers: HeaderMap, body: Bytes) -> Respo
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
             .unwrap(),
-        Behavior::LimitedFor(secs) => Response::builder()
+        Behavior::RateLimitedRetryAfterSecs(secs) => Response::builder()
             .status(StatusCode::TOO_MANY_REQUESTS)
             .header(header::CONTENT_TYPE, "application/json")
-            .header("retry-after", secs)
+            .header("retry-after", secs.to_string())
             .body(Body::from(r#"{"error":{"message":"slow down"}}"#))
             .unwrap(),
         Behavior::Ok => {
@@ -352,7 +352,7 @@ async fn rejected_limited_or_exhausted_key_is_recorded_and_the_next_key_is_tried
         ),
         (Behavior::Status(402, "{}"), KeyStatus::QuotaExhausted),
     ] {
-        let w = world(pool_clone(&pool).await).await;
+        let w = world(truncate_for_next_round(&pool).await).await;
         let bad = w.add_key(w.owner, "openai", KEY_1).await;
         let good = w.add_key(w.owner, "openai", KEY_2).await;
         w.configure().await;
@@ -369,7 +369,7 @@ async fn rejected_limited_or_exhausted_key_is_recorded_and_the_next_key_is_tried
     }
 }
 
-async fn pool_clone(pool: &PgPool) -> PgPool {
+async fn truncate_for_next_round(pool: &PgPool) -> PgPool {
     wait_until_no_other_db_activity(pool).await;
     sqlx::query("TRUNCATE users, classrooms, teachers RESTART IDENTITY CASCADE")
         .execute(pool)
@@ -427,7 +427,7 @@ async fn rate_limited_key_waits_as_long_as_the_providers_retry_after(pool: PgPoo
     let w = world(pool.clone()).await;
     let key = w.add_key(w.owner, "openai", KEY_1).await;
     w.configure().await;
-    w.fake.set(KEY_1, Behavior::LimitedFor("300"));
+    w.fake.set(KEY_1, Behavior::RateLimitedRetryAfterSecs(300));
     assert_eq!(
         error_code(&w.say().await).as_deref(),
         Some("classroom_ai_unavailable")
@@ -762,7 +762,7 @@ async fn invalid_or_exhausted_primary_keys_also_trigger_the_switch(pool: PgPool)
         let w = world(if i == 0 {
             pool.clone()
         } else {
-            pool_clone(&pool).await
+            truncate_for_next_round(&pool).await
         })
         .await;
         w.add_key(w.owner, "openai", KEY_1).await;
@@ -956,7 +956,7 @@ async fn system_purposes_use_the_admin_configured_key_and_model_and_record_syste
 }
 
 #[sqlx::test]
-async fn system_purposes_keep_using_the_host_key_until_a_model_is_set(pool: PgPool) {
+async fn system_purposes_use_the_app_state_ai_until_a_model_is_set(pool: PgPool) {
     let w = world(pool.clone()).await;
     w.system_setup(false).await;
     let events = w.say().await;
@@ -966,23 +966,18 @@ async fn system_purposes_keep_using_the_host_key_until_a_model_is_set(pool: PgPo
 }
 
 #[sqlx::test]
-async fn a_failing_system_key_is_recorded_and_the_host_key_takes_over(pool: PgPool) {
+async fn a_failing_system_key_is_recorded_and_system_ai_becomes_unavailable(pool: PgPool) {
     let w = world(pool.clone()).await;
     let key = w.system_setup(true).await;
     w.fake.set(SYSTEM_KEY, Behavior::Status(401, "{}"));
     let events = w.say().await;
-    assert_eq!(error_code(&events), None, "{events:?}");
-    assert_eq!(w.system_status(key).await, "invalid");
     assert_eq!(
-        w.system.request_count(),
-        1,
-        "管理者設定的 key 都不能用時退回主機的 key"
+        error_code(&events).as_deref(),
+        Some("ai_unavailable"),
+        "{events:?}"
     );
-    let before = w.fake.keys_seen().len();
-    let events = w.say().await;
-    assert_eq!(error_code(&events), None, "{events:?}");
-    assert_eq!(w.fake.keys_seen().len(), before);
-    assert_eq!(w.system.request_count(), 2);
+    assert_eq!(w.system_status(key).await, "invalid");
+    assert_eq!(w.system.request_count(), 0, "不該用主機的 key");
 }
 
 #[sqlx::test]

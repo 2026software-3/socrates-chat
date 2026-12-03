@@ -47,6 +47,7 @@ pub mod activity_store;
 pub mod admin_health;
 pub mod admin_teacher_keys;
 pub(crate) mod admin_voice_nodes;
+pub(crate) mod admin_voice_service_nodes;
 pub mod ai;
 pub mod ai_job_store;
 pub mod ai_jobs;
@@ -78,6 +79,7 @@ pub mod dashboard;
 pub mod demo;
 pub mod diagnostics;
 pub mod error;
+pub mod error_fingerprints;
 pub mod genai_provider;
 mod google_translation;
 pub mod identity;
@@ -115,10 +117,15 @@ pub mod teacher_keys;
 pub mod telemetry;
 pub mod topic_dimensions;
 pub mod topic_translations;
+pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
 pub mod voice_nodes;
+pub mod voice_orchestrator;
+pub mod voice_sentence;
+pub mod voice_service_nodes;
+pub mod voice_vad;
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -154,6 +161,8 @@ pub struct AppState {
     pub(crate) speech_slots: Arc<voice::SpeechSlots>,
     pub voice_sessions: Arc<cascade::VoiceSessions>,
     pub voice_nodes: Arc<voice_nodes::VoiceNodes>,
+    pub voice_service_nodes: Arc<voice_service_nodes::VoiceServiceNodes>,
+    pub voice_engine: Option<Arc<voice_orchestrator::VoiceEngine>>,
     pub live: Arc<reply::LiveReplies>,
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
     pub(crate) summary_translation_wake: Arc<tokio::sync::Notify>,
@@ -197,6 +206,11 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
+        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
+            config.voice_direct.asr_url.as_deref(),
+            config.voice_direct.tts_url.as_deref(),
+            metrics.clone(),
+        ));
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
@@ -218,6 +232,8 @@ impl AppState {
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
+            voice_service_nodes,
+            voice_engine: None,
             live: Arc::default(),
             translation_limit: Arc::default(),
             summary_translation_wake: Arc::default(),
@@ -253,6 +269,7 @@ impl AppState {
             self.metrics.clone(),
         );
         request_stats::spawn(self);
+        error_fingerprints::spawn(self);
     }
 
     pub async fn flush_request_stats(&self) {
@@ -261,6 +278,11 @@ impl AppState {
 
     pub fn with_voice(mut self, voice: Arc<dyn VoiceProvider>) -> Self {
         self.voice = voice;
+        self
+    }
+
+    pub fn with_voice_engine(mut self, engine: Arc<voice_orchestrator::VoiceEngine>) -> Self {
+        self.voice_engine = Some(engine);
         self
     }
 
@@ -326,6 +348,38 @@ mod version_tests {
         assert_eq!(version_from(Some(" abc1234567890123 ")), "abc123456789");
         assert_eq!(version_from(Some("")), env!("CARGO_PKG_VERSION"));
         assert_eq!(version_from(None), env!("CARGO_PKG_VERSION"));
+    }
+}
+
+#[cfg(test)]
+mod maintenance_exempt_tests {
+    use super::maintenance_exempt;
+
+    fn frontend_contract_pattern() -> regex::Regex {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../frontend/src/test/contract.ts"
+        );
+        let source = std::fs::read_to_string(path).expect("frontend contract helper is readable");
+        let literal = source
+            .lines()
+            .find_map(|line| line.strip_prefix("const MAINTENANCE_EXEMPT = /"))
+            .and_then(|rest| rest.strip_suffix('/'))
+            .expect("contract.ts declares MAINTENANCE_EXEMPT as a regex literal");
+        regex::Regex::new(&literal.replace("\\/", "/")).expect("MAINTENANCE_EXEMPT compiles")
+    }
+
+    #[test]
+    fn matches_the_frontend_contract_helper_for_every_documented_path() {
+        let frontend = frontend_contract_pattern();
+        let documented = crate::openapi::document().paths.paths.into_keys();
+        for path in documented.chain(["/api/docs".into(), "/api/docs/index.html".into()]) {
+            assert_eq!(
+                maintenance_exempt(&path),
+                frontend.is_match(&path),
+                "{path}"
+            );
+        }
     }
 }
 
@@ -405,6 +459,8 @@ mod timeout_observability_tests {
             openai_stt_model: None,
             openai_tts_model: None,
             openai_tts_voice: "alloy".into(),
+            openai_tts_fallback_model: None,
+            voice_direct: voice_orchestrator::DirectVoiceConfig::default(),
             cascade_realtime_url: None,
             cascade_llm_token: None,
             cascade_max_sessions: None,
@@ -423,6 +479,7 @@ mod timeout_observability_tests {
             service_probe_interval: Duration::from_secs(30),
             database_max_connections: 1,
             metrics_token: None,
+            trace_capture: trace_spans::CaptureConfig::default(),
         };
         AppState::new(pool, config, Arc::new(DummyId), Arc::new(DummyAi))
     }
@@ -774,7 +831,7 @@ mod timeout_observability_tests {
         #[async_trait::async_trait]
         impl AiProvider for StubAi {
             async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
-                let res = self.0.clone();
+                let res = self.0.clone().map(crate::ai::AiChunk::Text);
                 Ok(futures_util::stream::once(async move { res }).boxed())
             }
         }
@@ -851,10 +908,13 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(chat::routes())
         .merge(reply::routes())
         .merge(diagnostics::routes())
+        .merge(trace_spans::routes())
+        .merge(error_fingerprints::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
         .merge(metrics::routes())
         .merge(admin_voice_nodes::routes())
+        .merge(admin_voice_service_nodes::routes())
         .merge(summary::routes())
         .merge(argument_tree::routes())
         .merge(voice::routes())
@@ -1057,15 +1117,20 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         state.metrics.clone(),
         in_flight,
     );
+    let spans = Arc::new(trace_spans::Collector::default());
+    let root_trace = trace.clone();
     let mut res = error::REQUEST_ID
         .scope(
             id,
             telemetry::scope_trace(
                 trace,
-                diagnostics::scope_request(
-                    request_uuid,
-                    &route,
-                    next.run(req).instrument(span.clone()),
+                trace_spans::scope(
+                    spans.clone(),
+                    diagnostics::scope_request(
+                        request_uuid,
+                        &route,
+                        next.run(req).instrument(span.clone()),
+                    ),
                 ),
             ),
         )
@@ -1081,6 +1146,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
     state.request_stats.record(status, duration_ms);
+    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()

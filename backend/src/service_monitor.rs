@@ -469,42 +469,77 @@ impl Monitor {
 
     async fn view(&self, pool: &PgPool, period_days: i64) -> ServicesView {
         let services: Vec<_> = self.services.iter().collect();
-        let (services, history_available) = rows(&services, pool, period_days).await;
+        let rows = rows(&services, pool, period_days).await;
         ServicesView {
-            services,
-            history_available,
+            services: rows.views,
+            history_available: rows.history_available,
             period_days,
             voice_nodes: Vec::new(),
+            voice_service_nodes: Vec::new(),
         }
     }
 
-    pub(crate) fn sync_voice_nodes(&self, nodes: &[crate::voice_nodes::Node]) {
-        let mut voice = lock(&self.voice);
-        let wanted: Vec<_> = nodes
+    /// 讓即時語音節點（S-19 的 cascade 節點）與語音服務節點（S-19.1 的 ASR／TTS）各有一個監控項目。
+    pub(crate) fn sync_voice(
+        &self,
+        nodes: &[crate::voice_nodes::Node],
+        service_nodes: &[crate::voice_service_nodes::ServiceNode],
+    ) {
+        let realtime = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "即時語音".into()),
+            ("en".into(), "Real-time voice".into()),
+            ("es".into(), "Voz en tiempo real".into()),
+        ]));
+        let speech_input = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "語音輸入".into()),
+            ("en".into(), "Voice input".into()),
+            ("es".into(), "Entrada de voz".into()),
+        ]));
+        let speech_output = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "語音回覆".into()),
+            ("en".into(), "Voice replies".into()),
+            ("es".into(), "Respuestas de voz".into()),
+        ]));
+        let mut wanted: Vec<(String, String, Url, ServiceText)> = nodes
             .iter()
             .filter_map(|node| {
                 let endpoint = crate::voice_nodes::health_url(&node.realtime_url)?;
-                Some((voice_service_name(node.id), node.name.clone(), endpoint))
+                Some((
+                    voice_service_name(node.id),
+                    node.name.clone(),
+                    endpoint,
+                    realtime.clone(),
+                ))
             })
             .collect();
+        wanted.extend(service_nodes.iter().filter_map(|node| {
+            let endpoint = crate::voice_service_nodes::health_url(node.kind, &node.url)?;
+            let impact = match node.kind {
+                crate::voice_service_nodes::Kind::Asr => speech_input.clone(),
+                crate::voice_service_nodes::Kind::Tts => speech_output.clone(),
+            };
+            Some((
+                voice_service_node_name(node.kind, node.id),
+                node.name.clone(),
+                endpoint,
+                impact,
+            ))
+        }));
+        let mut voice = lock(&self.voice);
         voice.retain(|service| {
-            wanted.iter().any(|(name, label, endpoint)| {
+            wanted.iter().any(|(name, label, endpoint, _)| {
                 *name == service.name
                     && service.endpoint.as_ref() == Some(endpoint)
                     && matches!(&service.label, ServiceText::Text(text) if text == label)
             })
         });
-        for (name, label, endpoint) in wanted {
+        for (name, label, endpoint, impact) in wanted {
             if voice.iter().all(|service| service.name != name) {
                 let target = endpoint_target(&endpoint);
                 voice.push(std::sync::Arc::new(Service::new(
                     name,
                     ServiceText::Text(label),
-                    ServiceText::Translations(BTreeMap::from([
-                        ("zh-TW".into(), "即時語音".into()),
-                        ("en".into(), "Real-time voice".into()),
-                        ("es".into(), "Voz en tiempo real".into()),
-                    ])),
+                    impact,
                     Some(endpoint),
                     Some(target),
                 )));
@@ -523,8 +558,9 @@ impl Monitor {
     ) -> std::collections::HashMap<String, ServiceView> {
         let owned = self.voice_services();
         let services: Vec<_> = owned.iter().map(|service| &**service).collect();
-        let (views, _) = rows(&services, pool, period_days).await;
-        views
+        rows(&services, pool, period_days)
+            .await
+            .views
             .into_iter()
             .map(|view| (view.name.clone(), view))
             .collect()
@@ -535,6 +571,13 @@ pub(crate) fn voice_service_name(id: crate::voice_nodes::NodeId) -> String {
     format!("voice-node:{id}")
 }
 
+pub(crate) fn voice_service_node_name(
+    kind: crate::voice_service_nodes::Kind,
+    id: crate::voice_nodes::NodeId,
+) -> String {
+    format!("voice-service:{}:{id}", kind.as_str())
+}
+
 fn endpoint_target(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     match url.port() {
@@ -543,7 +586,12 @@ fn endpoint_target(url: &Url) -> String {
     }
 }
 
-async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> (Vec<ServiceView>, bool) {
+struct Rows {
+    views: Vec<ServiceView>,
+    history_available: bool,
+}
+
+async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> Rows {
     let now = Utc::now();
     let names: Vec<_> = services
         .iter()
@@ -576,7 +624,10 @@ async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> (Vec<Se
         })
         .collect();
     views.sort_by_key(|service| service.current.status != Status::Unhealthy);
-    (views, history.is_some())
+    Rows {
+        views,
+        history_available: history.is_some(),
+    }
 }
 
 /// 解析 `SERVICE_PROBE_INTERVAL_SECS`：未設定或空白用預設 30 秒；
@@ -601,7 +652,10 @@ async fn run_scheduled_cycle(state: &AppState) {
     crate::telemetry::in_component_span("background_job", "service_monitor_cycle", async {
         let job_metric = state.metrics.track_background_job("service_monitor");
         let monitor = &state.service_monitor;
-        monitor.sync_voice_nodes(&state.voice_nodes.all(state).await);
+        monitor.sync_voice(
+            &state.voice_nodes.all(state).await,
+            &state.voice_service_nodes.all(&state.pool).await,
+        );
         let voice = monitor.voice_services();
         let all = monitor
             .services
@@ -738,12 +792,33 @@ pub(crate) struct ServiceVoiceNode {
     max_sessions: Option<usize>,
 }
 
+/// 語音服務節點（S-19.1，即時語音用的 ASR／TTS）：監控資料同上，另加節點自己的欄位，管理頁可編輯。
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ServiceVoiceServiceNode {
+    #[serde(flatten)]
+    service: ServiceView,
+    /// 環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID
+    id: String,
+    /// `asr` 或 `tts`
+    kind: String,
+    url: String,
+    /// `active`、`draining` 或 `disabled`
+    node_status: String,
+    /// 是否接新請求的路由判斷（連續 3 次探測失敗為 false）
+    healthy: bool,
+    /// 目前進行中的請求數
+    in_flight: usize,
+    /// 環境節點由環境變數決定，不能改也不能刪
+    read_only: bool,
+}
+
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ServicesView {
     services: Vec<ServiceView>,
     history_available: bool,
     period_days: i64,
     voice_nodes: Vec<ServiceVoiceNode>,
+    voice_service_nodes: Vec<ServiceVoiceServiceNode>,
 }
 
 #[derive(Deserialize)]
@@ -786,7 +861,8 @@ pub(crate) async fn list(
         .ok_or_else(|| ApiError::bad_request("invalid_service_period", "期間須介於 1 至 30 天"))?;
     let monitor = &state.service_monitor;
     let nodes = state.voice_nodes.all(&state).await;
-    monitor.sync_voice_nodes(&nodes);
+    let service_nodes = state.voice_service_nodes.all(&state.pool).await;
+    monitor.sync_voice(&nodes, &service_nodes);
     let (mut view, mut voice) = tokio::join!(
         monitor.view(&state.pool, period_days),
         monitor.voice_views(&state.pool, period_days)
@@ -807,6 +883,22 @@ pub(crate) async fn list(
             })
         })
         .collect();
+    view.voice_service_nodes = service_nodes
+        .into_iter()
+        .filter_map(|node| {
+            let row = crate::admin_voice_service_nodes::view(&state, &node);
+            Some(ServiceVoiceServiceNode {
+                service: voice.remove(&voice_service_node_name(node.kind, node.id))?,
+                id: row.id,
+                kind: row.kind,
+                url: row.url,
+                node_status: row.status,
+                healthy: row.healthy,
+                in_flight: row.in_flight,
+                read_only: row.read_only,
+            })
+        })
+        .collect();
     Ok(Json(view))
 }
 
@@ -820,7 +912,10 @@ pub(crate) async fn check(
     Json(body): Json<CheckBody>,
 ) -> Result<Json<ServiceView>, ApiError> {
     let monitor = &state.service_monitor;
-    monitor.sync_voice_nodes(&state.voice_nodes.all(&state).await);
+    monitor.sync_voice(
+        &state.voice_nodes.all(&state).await,
+        &state.voice_service_nodes.all(&state.pool).await,
+    );
     let voice = monitor.voice_services();
     let service = monitor
         .services
@@ -1222,6 +1317,8 @@ mod tests {
             openai_stt_model: None,
             openai_tts_model: None,
             openai_tts_voice: "alloy".into(),
+            openai_tts_fallback_model: None,
+            voice_direct: crate::voice_orchestrator::DirectVoiceConfig::default(),
             cascade_realtime_url: None,
             cascade_llm_token: None,
             cascade_max_sessions: None,
@@ -1240,6 +1337,7 @@ mod tests {
             service_probe_interval: Duration::from_secs(30),
             database_max_connections: 1,
             metrics_token: None,
+            trace_capture: crate::trace_spans::CaptureConfig::default(),
         };
         let state = AppState::new(closed_pool, config, Arc::new(DummyId), Arc::new(DummyAi));
 

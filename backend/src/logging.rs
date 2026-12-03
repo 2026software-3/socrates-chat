@@ -4,6 +4,8 @@ use tracing_subscriber::{
         SubscriberBuilder,
         format::{FmtSpan, Format, Json, JsonFields},
     },
+    layer::SubscriberExt,
+    util::SubscriberInitExt,
 };
 
 use crate::config::ConfigError;
@@ -105,20 +107,29 @@ pub fn init_from_env() -> Result<(), ConfigError> {
     let format = LogFormat::parse(std::env::var("LOG_FORMAT").ok().as_deref())?;
     let span_events = parse_span_events(std::env::var("LOG_SPAN_EVENTS").ok().as_deref())?;
     let filter = env_filter(std::env::var("RUST_LOG").ok().as_deref());
+    // WARN／ERROR 事件依程式位置歸成指紋（只存計數，不存訊息文字；S-09.3「追蹤與錯誤事件」）。
+    let fingerprints =
+        crate::error_fingerprints::FingerprintLayer::new(crate::error_fingerprints::global());
     match format {
         LogFormat::Json => json_subscriber()
             .with_span_events(span_events)
             .with_env_filter(filter)
+            .finish()
+            .with(fingerprints)
             .init(),
         LogFormat::Compact => tracing_subscriber::fmt()
             .compact()
             .with_span_events(span_events)
             .with_env_filter(filter)
+            .finish()
+            .with(fingerprints)
             .init(),
         LogFormat::Pretty => tracing_subscriber::fmt()
             .pretty()
             .with_span_events(span_events)
             .with_env_filter(filter)
+            .finish()
+            .with(fingerprints)
             .init(),
     }
     Ok(())

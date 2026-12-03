@@ -35,7 +35,20 @@ services:
     environment:
       DATABASE_URL: postgres://socrates:socrates@db:5432/socrates
       RUN_MIGRATIONS: "true"
-      MONITORED_SERVICES: '${MONITORED_SERVICES:-${CASCADE_REALTIME_URL:+[{"name":"tts","label":{"zh-TW":"語音合成","en":"Speech synthesis","es":"Síntesis de voz"},"url":"http://cascade-tts:8100/health","impact":{"zh-TW":"語音回覆","en":"Voice replies","es":"Respuestas de voz"}},{"name":"asr","label":{"zh-TW":"語音辨識","en":"Speech recognition","es":"Reconocimiento de voz"},"url":"http://cascade-whisper:8101/openapi.json","impact":{"zh-TW":"語音輸入","en":"Voice input","es":"Entrada de voz"}},{"name":"adapter","label":{"zh-TW":"語音轉接層","en":"Voice adapter","es":"Adaptador de voz"},"url":"http://cascade-adapter:8103/v1/models","impact":{"zh-TW":"語音辨識與語音回覆","en":"Speech recognition and voice replies","es":"Reconocimiento y respuestas de voz"}},{"name":"cascade","label":{"zh-TW":"即時語音對話","en":"Realtime voice","es":"Voz en tiempo real"},"url":"http://cascade:8110/health","impact":{"zh-TW":"即時語音對話","en":"Realtime voice conversations","es":"Conversaciones de voz en tiempo real"}}]}}'
+      VOICE_ASR_URL: ${VOICE_ASR_URL:-}
+      VOICE_TTS_URL: ${VOICE_TTS_URL:-}
+      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-}
+      VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-}
+      VOICE_TTS_VOICE: ${VOICE_TTS_VOICE:-}
+      VOICE_VAD_MODEL: ${VOICE_VAD_MODEL:-}
+      VOICE_TURN_MODEL: ${VOICE_TURN_MODEL:-}
+      VOICE_MAX_SESSIONS: ${VOICE_MAX_SESSIONS:-}
+      OPENAI_TTS_BASE_URL: ${OPENAI_TTS_BASE_URL:-}
+      OPENAI_TTS_MODEL: ${OPENAI_TTS_MODEL:-}
+      OPENAI_TTS_FALLBACK_MODEL: ${OPENAI_TTS_FALLBACK_MODEL:-}
+      MONITORED_SERVICES: '${MONITORED_SERVICES:-${VOICE_ASR_URL:+[{"name":"tts","label":{"zh-TW":"語音合成","en":"Speech synthesis","es":"Síntesis de voz"},"url":"http://cascade-tts:8100/health","impact":{"zh-TW":"語音回覆","en":"Voice replies","es":"Respuestas de voz"}},{"name":"asr","label":{"zh-TW":"語音辨識","en":"Speech recognition","es":"Reconocimiento de voz"},"url":"http://cascade-whisper:8101/openapi.json","impact":{"zh-TW":"語音輸入","en":"Voice input","es":"Entrada de voz"}}]}}'
+    volumes:
+      - voice_models:/models:ro
     depends_on:
       db:
         condition: service_healthy
@@ -63,7 +76,6 @@ services:
               count: 1
               capabilities: [gpu]
     volumes:
-      - cascade_cache:/root/.cache
       - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
@@ -94,49 +106,6 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
-
-  cascade-adapter:
-    profiles: ["cascade"]
-    image: socrates-cascade:latest
-    command: ["adapter"]
-    restart: unless-stopped
-    logging: *cascade-logging
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8103/v1/models', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-    depends_on:
-      cascade-tts:
-        condition: service_healthy
-      cascade-whisper:
-        condition: service_healthy
-
-  cascade:
-    profiles: ["cascade"]
-    image: socrates-cascade:latest
-    command: ["cascade"]
-    restart: unless-stopped
-    logging: *cascade-logging
-    environment:
-      CASCADE_LLM_TOKEN: ${CASCADE_LLM_TOKEN:-}
-      CASCADE_LLM_BASE_URL: ${CASCADE_LLM_BASE_URL:-}
-    volumes:
-      - cascade_cache:/root/.cache
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8110/health', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 60s
-    depends_on:
-      cascade-adapter:
-        condition: service_healthy
-      app:
-        condition: service_started
-        required: false
 
   # 刻意不 depends_on app：app 停掉時代理要還活著。
   proxy:
@@ -176,5 +145,5 @@ networks:
 
 volumes:
   pgdata:
-  cascade_cache:
   cascade_hf:
+  voice_models:

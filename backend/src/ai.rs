@@ -276,8 +276,14 @@ impl AiError {
     }
 }
 
-/// 依序給出文字片段。空字串代表模型開始推理、還沒有正文：算作首個 token（S-03.5），但不帶文字。
-pub type AiStream = BoxStream<'static, Result<String, AiError>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiChunk {
+    /// 算作首個 token（S-03.5）
+    ReasoningStarted,
+    Text(String),
+}
+
+pub type AiStream = BoxStream<'static, Result<AiChunk, AiError>>;
 
 /// A structured Responses request; input remains typed JSON until masking is complete.
 #[derive(Debug, Clone)]
@@ -979,6 +985,34 @@ fn build_system_prompt_es(c: &PromptContext) -> String {
     )
 }
 
+pub struct SystemAiUnavailable {
+    model: String,
+}
+
+impl SystemAiUnavailable {
+    pub fn new(model: &str) -> Self {
+        Self {
+            model: model.to_owned(),
+        }
+    }
+
+    pub(crate) fn error(&self) -> AiError {
+        tracing::error!("system AI has no configured model or usable key");
+        AiError::classified(crate::diagnostics::Failure::InvalidKey).with_model(&self.model)
+    }
+}
+
+#[async_trait]
+impl AiProvider for SystemAiUnavailable {
+    async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
+        Err(self.error())
+    }
+
+    async fn complete_json(&self, _: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        Err(self.error())
+    }
+}
+
 #[derive(Clone)]
 pub struct OpenAiProvider {
     http: reqwest::Client,
@@ -1048,18 +1082,20 @@ impl OpenAiProvider {
         self
     }
 
-    /// 取一把可用的 key；全部冷卻時等最快恢復的那把（不超過 `MAX_KEY_WAIT`）。
-    /// `may_wait` 為 false（後面還有備援模型可換）時不等，直接放棄。
+    /// 取一把可用的 key；最後一個模型的 key 全部冷卻時等最快恢復的那把（不超過 `MAX_KEY_WAIT`），
+    /// 其他模型直接放棄、改換備援。
     async fn acquire_key(
         keys: &KeyPool,
-        may_wait: bool,
+        is_last_model: bool,
     ) -> Result<crate::key_pool::Lease, AiError> {
         for _ in 0..=MAX_KEY_RETRIES {
             if let Some(lease) = keys.acquire() {
                 return Ok(lease);
             }
             match keys.next_available_in() {
-                Some(wait) if may_wait && wait <= MAX_KEY_WAIT => tokio::time::sleep(wait).await,
+                Some(wait) if is_last_model && wait <= MAX_KEY_WAIT => {
+                    tokio::time::sleep(wait).await
+                }
                 _ => break,
             }
         }
@@ -1074,7 +1110,7 @@ impl OpenAiProvider {
         keys: &KeyPool,
         endpoint: &str,
         body: &(impl Serialize + Sync),
-        may_wait: bool,
+        is_last_model: bool,
     ) -> Result<(reqwest::Response, i32), SendFailure> {
         let mut server_errored: Vec<usize> = Vec::new();
         let mut attempts = 0;
@@ -1087,9 +1123,9 @@ impl OpenAiProvider {
             crate::diagnostics::Failure::InvalidKey
         });
         for _ in 0..=MAX_KEY_RETRIES {
-            let Ok(lease) = Self::acquire_key(keys, may_wait).await else {
+            let Ok(lease) = Self::acquire_key(keys, is_last_model).await else {
                 // 後面還有備援模型時，這只是要換模型的訊號，不是錯誤
-                if may_wait {
+                if is_last_model {
                     tracing::error!("no usable AI key");
                 } else {
                     tracing::warn!("no usable AI key for this model");
@@ -1284,13 +1320,9 @@ impl OpenAiProvider {
             reasoning_effort: self.reasoning_effort.as_deref(),
             stream: true,
         };
-        self.send_with_failover(
-            &target.keys,
-            "chat/completions",
-            &body,
-            index + 1 == self.targets.len(),
-        )
-        .await
+        let is_last_model = index == self.targets.len() - 1;
+        self.send_with_failover(&target.keys, "chat/completions", &body, is_last_model)
+            .await
     }
 
     /// 從第 `start` 個模型起，找第一個能送出請求的；只在限流（429）時往下一個找，
@@ -1397,7 +1429,7 @@ enum Pump {
     CapacityBeforeContent,
 }
 
-async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<String, AiError>>) -> Pump {
+async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>>) -> Pump {
     let mut bytes = res.bytes_stream();
     let mut decoder = SseDecoder::default();
     let mut started = false;
@@ -1413,15 +1445,14 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<String, AiError>>
             match item {
                 SseItem::Delta(t) => {
                     started = true;
-                    if tx.send(Ok(t)).await.is_err() {
+                    if tx.send(Ok(AiChunk::Text(t))).await.is_err() {
                         return Pump::Finished;
                     }
                 }
-                // 推理模型可能推理數十秒才輸出正文：推理一開始就送一個空片段，
-                // 讓呼叫端知道模型已在回應，不套用首字逾時
+                // 推理模型可能推理數十秒才輸出正文：推理一開始就通知呼叫端模型已在回應，不套用首字逾時
                 SseItem::Reasoning if !started => {
                     started = true;
-                    if tx.send(Ok(String::new())).await.is_err() {
+                    if tx.send(Ok(AiChunk::ReasoningStarted)).await.is_err() {
                         return Pump::Finished;
                     }
                 }
@@ -1466,8 +1497,9 @@ impl AiProvider for OpenAiProvider {
             if let Some(effort) = &self.reasoning_effort {
                 body["reasoning"] = serde_json::json!({"effort":effort});
             }
+            let is_last_model = index == last;
             let (response, current_attempts) = match self
-                .send_with_failover(&target.keys, "responses", &body, index == last)
+                .send_with_failover(&target.keys, "responses", &body, is_last_model)
                 .await
             {
                 Ok(sent) => sent,
@@ -1544,7 +1576,9 @@ pub async fn collect(
             Ok(None) => return Ok(text),
             Ok(Some(Ok(chunk))) => {
                 got_chunk = true;
-                text.push_str(&chunk);
+                if let AiChunk::Text(chunk) = chunk {
+                    text.push_str(&chunk);
+                }
             }
         }
     }
@@ -2829,7 +2863,7 @@ mod tests {
             let delay = self.0;
             Ok(futures_util::stream::once(async move {
                 tokio::time::sleep(delay).await;
-                Ok("{}".to_string())
+                Ok(AiChunk::Text("{}".to_string()))
             })
             .boxed())
         }
@@ -2950,7 +2984,9 @@ mod tests {
                                 .expect("initial stream opens");
                             let mut text = String::new();
                             while let Some(chunk) = stream.next().await {
-                                text.push_str(&chunk.expect("fallback succeeds"));
+                                if let AiChunk::Text(chunk) = chunk.expect("fallback succeeds") {
+                                    text.push_str(&chunk);
+                                }
                             }
                             text
                         })

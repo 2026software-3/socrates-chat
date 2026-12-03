@@ -17,7 +17,9 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    },
     app,
     config::Config,
     identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
@@ -110,6 +112,8 @@ pub fn test_config() -> Config {
         openai_stt_model: None,
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
+        openai_tts_fallback_model: None,
+        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
         ai_first_token_timeout: Duration::from_millis(200),
@@ -124,6 +128,11 @@ pub fn test_config() -> Config {
         service_probe_interval: socrates_chat_backend::service_monitor::DEFAULT_PROBE_INTERVAL,
         database_max_connections: socrates_chat_backend::config::DEFAULT_DATABASE_MAX_CONNECTIONS,
         metrics_token: None,
+        // 測試預設不隨機取樣，也不把慢請求納入，只有錯誤與診斷失敗事件會保存；要別的取樣就覆寫。
+        trace_capture: socrates_chat_backend::trace_spans::CaptureConfig {
+            slow_threshold: Duration::from_secs(3600),
+            sample_percent: 0,
+        },
     }
 }
 
@@ -189,13 +198,14 @@ impl AiProvider for FakeAi {
             self.scripts.lock().unwrap().pop_front()
         };
         match script {
-            Some(Script::Reply(chunks)) => {
-                Ok(stream::iter(chunks.into_iter().map(|c| Ok(c.to_string()))).boxed())
-            }
+            Some(Script::Reply(chunks)) => Ok(stream::iter(
+                chunks.into_iter().map(|c| Ok(AiChunk::Text(c.to_string()))),
+            )
+            .boxed()),
             Some(Script::FailAfter(chunks)) => Ok(stream::iter(
                 chunks
                     .into_iter()
-                    .map(|c| Ok(c.to_string()))
+                    .map(|c| Ok(AiChunk::Text(c.to_string())))
                     .chain([Err(AiError::unclassified())]),
             )
             .boxed()),
@@ -203,7 +213,7 @@ impl AiProvider for FakeAi {
             Some(Script::Paced(chunks, delay)) => Ok(stream::iter(chunks)
                 .then(move |c| async move {
                     tokio::time::sleep(delay).await;
-                    Ok(c.to_string())
+                    Ok(AiChunk::Text(c.to_string()))
                 })
                 .boxed()),
             Some(Script::Gated(chunks, mut gate)) => Ok(stream::once(async move {
@@ -211,7 +221,7 @@ impl AiProvider for FakeAi {
                 stream::iter(
                     chunks
                         .into_iter()
-                        .map(|c| Ok::<String, AiError>(c.to_string())),
+                        .map(|c| Ok::<AiChunk, AiError>(AiChunk::Text(c.to_string()))),
                 )
             })
             .flatten()
@@ -476,16 +486,16 @@ pub async fn create_classroom(app: &Router, cookie: &str, name: &str) -> String 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-pub async fn import_roster(
+pub async fn import_roster_linking_emails(
     app: &Router,
     cookie: &str,
     classroom: &str,
     text: &str,
 ) -> Response<Body> {
-    import_roster_as(app, Some(cookie), classroom, text).await
+    import_roster_linking_emails_as(app, Some(cookie), classroom, text).await
 }
 
-pub async fn import_roster_as(
+pub async fn import_roster_linking_emails_as(
     app: &Router,
     cookie: Option<&str>,
     classroom: &str,
@@ -645,7 +655,7 @@ pub async fn start_from_activity(app: &Router, cookie: &str, activity_id: &str) 
 }
 
 pub async fn add_student(app: &Router, a: &Actors, sub: &str, email: &str) -> String {
-    let res = import_roster(app, &a.admin, &a.classroom, email).await;
+    let res = import_roster_linking_emails(app, &a.admin, &a.classroom, email).await;
     assert!(res.status().is_success());
     login_as(app, sub, email).await
 }
@@ -779,7 +789,7 @@ pub async fn seed_classroom(app: &Router, admin: &str) -> (String, String) {
 pub async fn seed_actors(app: &Router) -> Actors {
     let admin = login_as(app, "sub-admin", "admin@example.com").await;
     let (teacher, classroom) = seed_classroom(app, &admin).await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &admin,
         &classroom,

@@ -628,3 +628,85 @@ async fn external_book_source_failure_is_recorded_without_query_and_excludes_ai_
     assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
     assert!(!listed.to_string().contains("secret-book-query"));
 }
+
+#[sqlx::test]
+async fn diagnostic_events_carry_the_trace_id_and_can_be_filtered_by_it(pool: PgPool) {
+    let app = test_app(pool);
+    let actors = seed_actors(&app).await;
+    let upstream = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let mut request = json_req(
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({"account": "missing-trace@example.com", "password": "synthetic-secret"})),
+    );
+    request.headers_mut().insert(
+        "traceparent",
+        format!("00-{upstream}-00f067aa0ba902b7-01")
+            .parse()
+            .unwrap(),
+    );
+    let response = send(&app, request).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let listed = admin_json(
+        &app,
+        &actors.admin,
+        &format!("/api/admin/diagnostics?trace_id={upstream}"),
+    )
+    .await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{listed}");
+    assert_eq!(items[0]["trace_id"], upstream);
+
+    let other = admin_json(
+        &app,
+        &actors.admin,
+        "/api/admin/diagnostics?trace_id=0af7651916cd43dd8448eb211c80319c",
+    )
+    .await;
+    assert!(other["items"].as_array().unwrap().is_empty(), "{other}");
+
+    let status = admin_json(&app, &actors.admin, "/api/admin/status").await;
+    assert_eq!(status["recent_errors"][0]["trace_id"], upstream, "{status}");
+}
+
+#[sqlx::test]
+async fn events_without_a_trace_id_are_still_listed_and_bad_trace_filters_are_rejected(
+    pool: PgPool,
+) {
+    let app = test_app(pool.clone());
+    let actors = seed_actors(&app).await;
+    sqlx::query(
+        "INSERT INTO diagnostic_events
+            (request_id, kind, failure_class, function, route, status, error_code)
+         VALUES ($1, 'login', 'invalid_credentials', 'password_login', '/api/auth/login', 401,
+                 'invalid_credentials')",
+    )
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let listed = admin_json(&app, &actors.admin, "/api/admin/diagnostics").await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{listed}");
+    assert!(items[0]["trace_id"].is_null(), "{listed}");
+
+    for bad in [
+        "not-a-trace",
+        "00000000000000000000000000000000",
+        "4BF92F3577B34DA6A3CE929D0E0E4736",
+        "4bf92f3577b34da6a3ce929d0e0e47",
+    ] {
+        let response = send(
+            &app,
+            get(
+                &format!("/api/admin/diagnostics?trace_id={bad}"),
+                Some(&actors.admin),
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+}

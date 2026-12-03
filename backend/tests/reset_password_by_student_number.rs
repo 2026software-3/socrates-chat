@@ -44,7 +44,7 @@ async fn reset_by_student_number(
 }
 
 async fn import_student_without_email(app: &Router, a: &Actors, student_number: &str) -> String {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.admin,
         &a.classroom,

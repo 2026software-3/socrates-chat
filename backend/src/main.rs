@@ -3,7 +3,7 @@
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
-    AppState, ai::OpenAiProvider, ai_job_store, app, auth_store, catalog, complaints,
+    AppState, ai::SystemAiUnavailable, ai_job_store, app, auth_store, catalog, complaints,
     config::Config, demo, error, identity::GoogleIdentity, logging, password, radar_store,
     service_monitor, summary, summary_translation,
 };
@@ -85,14 +85,17 @@ async fn main() {
     .expect("failed to discover Google OIDC configuration");
 
     let addr = config.listen_addr.clone();
-    let ai = OpenAiProvider::new(
-        &config.openai_base_url,
-        config.openai_keys.clone(),
-        &config.openai_model,
+    let ai = SystemAiUnavailable::new(&config.openai_model);
+    let mut state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    if let Some(engine) = socrates_chat_backend::voice_orchestrator::VoiceEngine::from_config(
+        &state.config.voice_direct,
+        &state.pool,
+        &state.voice_service_nodes,
     )
-    .with_fallbacks(config.openai_fallback_models.clone())
-    .with_reasoning_effort(config.openai_reasoning_effort.clone());
-    let state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    .expect("invalid voice orchestrator configuration")
+    {
+        state = state.with_voice_engine(engine);
+    }
     state.spawn_housekeeping();
     socrates_chat_backend::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
@@ -135,6 +138,7 @@ async fn main() {
         });
     }
     socrates_chat_backend::voice_nodes::spawn(&state);
+    socrates_chat_backend::voice_service_nodes::spawn(&state);
 
     // ConnectInfo 提供 TCP 對端位址，登入的 IP 限流要用
     axum::serve(

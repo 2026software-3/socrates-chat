@@ -87,3 +87,24 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 
 - 在 macOS 直接跑 `npm run test:e2e` 時，第一次會寫出 `*-darwin.png`（已被 `.gitignore` 排除），之後拿來比對自己的改動；
   要重來就刪掉這些檔案。
+
+### 真後端 E2E（跨前後端）
+
+與上一節互補：上一節用 MSW 假後端驗畫面、截圖與 axe；這一節驗「前後端接在一起之後」的流程。兩者不重複，也不互相取代。
+
+- **組成**：瀏覽器 → Vite（`/api` 代理）→ `backend/examples/e2e_server.rs` → PostgreSQL。後端是真的 router、真的 session cookie 與 SSE；
+  只有 Google 身分與 AI 換成假的（AI 固定回一句追問），啟動時用真的 API 種好教師、教室、名單、活動與三個密碼帳號。
+  這個 example 不進正式映像、不改 `main.rs`；代價是 `main.rs` 的組裝（讀設定、背景工作啟動）沒被涵蓋。
+- **測試**放在 `tests/fullstack/*.spec.ts`，設定在 `playwright.fullstack.config.ts`（只跑 Chromium、單一寬度、不比截圖、一次一個測試，
+  因為共用一個資料庫）。帳號與假 AI 回覆的常數在 `tests/fullstack/accounts.ts`，要與 `e2e_server.rs` 一致。
+- **執行**需要一個**可丟棄的空 PostgreSQL**（`e2e_server` 會跑 migration 並寫入固定帳號與本次執行隨機產生的密碼，絕不能指向真實資料庫）：
+
+  ```bash
+  E2E_DATABASE_URL=postgres://socrates:socrates@127.0.0.1:5432/e2e npm run test:e2e:fullstack
+  ```
+
+  第一次要編譯後端（數分鐘）。本機不要為此留編譯產物：依專案慣例丟 sandbox 或交給 CI。
+- **CI**：`ci.yml` 的 `e2e` job，與前後端 job 並行（不 `needs` 它們），目前 `continue-on-error`、不在 CI Gate，只報告。
+  連續 10 次綠燈後改成必過（拿掉 `continue-on-error`，加進 gate），這個門檻待需求方確認。
+- **新增流程**：只放「接在一起才會壞」的情境（登入與 session、SSE 串流、資料真的存進資料庫、授權由後端把關）。
+  純畫面、文案與 RWD 仍寫在 `tests/e2e/`（MSW）。需要新的種子資料時，在 `e2e_server.rs` 用 API 加，不要手寫 SQL。

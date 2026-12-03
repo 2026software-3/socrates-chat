@@ -13,7 +13,7 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::Value;
 use socrates_chat_backend::{
-    ai::{AiProvider, AiRequest, ChatRole, ChatTurn, OpenAiProvider},
+    ai::{AiChunk, AiProvider, AiRequest, ChatRole, ChatTurn, OpenAiProvider},
     key_pool::KeyPool,
 };
 
@@ -101,6 +101,11 @@ async fn text_of(p: &OpenAiProvider) -> Result<String, ()> {
     let chunks: Vec<_> = stream.collect().await;
     chunks
         .into_iter()
+        .map(|c| match c {
+            Ok(AiChunk::Text(t)) => Ok(t),
+            Ok(AiChunk::ReasoningStarted) => Ok(String::new()),
+            Err(_) => Err(()),
+        })
         .collect::<Result<Vec<_>, _>>()
         .map(|c| c.concat())
         .map_err(|_| ())
@@ -130,14 +135,21 @@ async fn streams_text_chunks_and_sends_expected_request() {
                 data: [DONE]\n\n";
     let (base, captured) = spawn_server(StatusCode::OK, body).await;
     let p = OpenAiProvider::new(&base, single("k"), "some-model");
-    let chunks: Vec<String> = p
+    let chunks: Vec<AiChunk> = p
         .stream_chat(request())
         .await
         .unwrap()
         .map(|c| c.unwrap())
         .collect()
         .await;
-    assert_eq!(chunks.concat(), "你好");
+    let text: String = chunks
+        .into_iter()
+        .map(|c| match c {
+            AiChunk::Text(t) => t,
+            AiChunk::ReasoningStarted => String::new(),
+        })
+        .collect();
+    assert_eq!(text, "你好");
 
     let sent = captured.lock().unwrap()[0].clone();
     assert_eq!(sent["model"], "some-model");
@@ -152,8 +164,8 @@ async fn streams_text_chunks_and_sends_expected_request() {
 }
 
 #[tokio::test]
-async fn reasoning_becomes_one_empty_chunk_before_the_text() {
-    // 推理模型先串流推理內容才輸出正文；推理只發出一個空片段（算作首字），推理文字不外流
+async fn reasoning_becomes_one_reasoning_started_chunk_before_the_text() {
+    // 推理模型先串流推理內容才輸出正文；推理只發出一個 ReasoningStarted（算作首字），推理文字不外流
     let body = "data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning\":\"先想\"}}]}\n\n\
                 data: {\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning\":\"再想\"}}]}\n\n\
                 data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"還在想\"}}]}\n\n\
@@ -161,14 +173,17 @@ async fn reasoning_becomes_one_empty_chunk_before_the_text() {
                 data: [DONE]\n\n";
     let (base, _) = spawn_server(StatusCode::OK, body).await;
     let p = OpenAiProvider::new(&base, single("k"), "m");
-    let chunks: Vec<String> = p
+    let chunks: Vec<AiChunk> = p
         .stream_chat(request())
         .await
         .unwrap()
         .map(|c| c.unwrap())
         .collect()
         .await;
-    assert_eq!(chunks, ["", "答案"]);
+    assert_eq!(
+        chunks,
+        [AiChunk::ReasoningStarted, AiChunk::Text("答案".into())]
+    );
 }
 
 #[tokio::test]

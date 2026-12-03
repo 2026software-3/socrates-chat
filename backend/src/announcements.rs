@@ -232,7 +232,33 @@ pub(crate) struct AnnouncementPatch {
     enabled: Option<bool>,
 }
 
-type PublicRow = (Uuid, String, String, Option<String>, Option<String>);
+#[derive(FromRow)]
+struct PublicRow {
+    id: Uuid,
+    kind: String,
+    text_zh_tw: String,
+    text_en: Option<String>,
+    text_es: Option<String>,
+}
+
+enum TranslationUpdate {
+    Keep,
+    Clear,
+    Set(String),
+}
+
+impl TranslationUpdate {
+    fn touches(&self) -> bool {
+        !matches!(self, Self::Keep)
+    }
+
+    fn into_text(self) -> Option<String> {
+        match self {
+            Self::Set(text) => Some(text),
+            Self::Keep | Self::Clear => None,
+        }
+    }
+}
 
 #[derive(Deserialize, utoipa::IntoParams)]
 pub(crate) struct PublicQuery {
@@ -559,14 +585,18 @@ pub(crate) async fn public_list(
     let lang = q.lang.as_deref().unwrap_or("zh-TW");
     let announcements = rows
         .into_iter()
-        .map(|(id, kind, zh, en, es)| {
+        .map(|row| {
             let text = match lang {
-                "en" => en,
-                "es" => es,
+                "en" => row.text_en,
+                "es" => row.text_es,
                 _ => None,
             }
-            .unwrap_or(zh);
-            PublicAnnouncement { id, kind, text }
+            .unwrap_or(row.text_zh_tw);
+            PublicAnnouncement {
+                id: row.id,
+                kind: row.kind,
+                text,
+            }
         })
         .collect();
     Ok(Json(PublicList {
@@ -724,29 +754,31 @@ pub(crate) async fn update(
     .await;
     let mut auto = [auto_en, auto_es];
 
-    let mut en: Option<Option<String>> = None;
-    let mut es: Option<Option<String>> = None;
+    let mut en = TranslationUpdate::Keep;
+    let mut es = TranslationUpdate::Keep;
     let mut touched: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     for (i, (code, _)) in TRANSLATED.into_iter().enumerate() {
         let manual = if code == "en" { &manual_en } else { &manual_es };
-        let value = if let Some(m) = manual {
-            Some(m.clone())
+        let update = if let Some(m) = manual {
+            TranslationUpdate::Set(m.clone())
         } else if zh_changed {
             // 內文改了：用新譯文覆蓋舊譯文；失敗時舊譯文已過期，清掉並標示待完成
-            let translated = auto[i].take();
-            if translated.is_none() {
-                failed.push(code.to_string());
+            match auto[i].take() {
+                Some(translated) => TranslationUpdate::Set(translated),
+                None => {
+                    failed.push(code.to_string());
+                    TranslationUpdate::Clear
+                }
             }
-            translated
         } else {
             continue;
         };
         touched.push(code.to_string());
         if code == "en" {
-            en = Some(value);
+            en = update;
         } else {
-            es = Some(value);
+            es = update;
         }
     }
 
@@ -777,10 +809,10 @@ pub(crate) async fn update(
     .bind(id)
     .bind(b.kind.as_deref())
     .bind(zh_changed.then_some(&text))
-    .bind(en.is_some())
-    .bind(en.flatten())
-    .bind(es.is_some())
-    .bind(es.flatten())
+    .bind(en.touches())
+    .bind(en.into_text())
+    .bind(es.touches())
+    .bind(es.into_text())
     .bind(&touched)
     .bind(&failed)
     .bind(b.starts_at)

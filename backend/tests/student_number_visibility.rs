@@ -28,7 +28,7 @@ async fn add_teacher(app: &Router, admin: &str, email: &str) {
 
 async fn add_other_student(app: &Router, a: &Actors) -> String {
     let line = format!("同學,{},other@example.com", OTHER_NUMBER.to_lowercase());
-    let res = import_roster(app, &a.teacher, &a.classroom, &line).await;
+    let res = import_roster_linking_emails(app, &a.teacher, &a.classroom, &line).await;
     assert_eq!(res.status(), StatusCode::OK);
     login_as(app, "sub-other", "other@example.com").await
 }

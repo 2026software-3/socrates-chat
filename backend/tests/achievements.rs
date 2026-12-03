@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 use socrates_chat_backend::achievements::{
     Unlock, record_completed_conversation, record_completed_conversation_in_tx,
     record_dimension_score, record_first_character_part, record_first_task_reward,
@@ -35,11 +35,19 @@ async fn counts(pool: &PgPool, user_id: Uuid) -> (i64, i64) {
     .unwrap()
 }
 
+fn taipei_time(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+    FixedOffset::east_opt(8 * 60 * 60)
+        .unwrap()
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
 #[sqlx::test]
 async fn completion_unlocks_once_and_duplicate_events_do_not_award_points(pool: PgPool) {
     let user_id = user(&pool).await;
     let conversation_id = Uuid::new_v4();
-    let completed_at = Utc.with_ymd_and_hms(2026, 10, 24, 4, 0, 0).unwrap();
+    let completed_at = taipei_time(2026, 10, 24, 12, 0);
 
     let first = complete(&pool, user_id, conversation_id, completed_at).await;
     let repeated = complete(&pool, user_id, conversation_id, completed_at).await;
@@ -63,7 +71,7 @@ async fn completion_unlocks_once_and_duplicate_events_do_not_award_points(pool: 
 #[sqlx::test]
 async fn simultaneous_completions_cannot_skip_a_threshold(pool: PgPool) {
     let user_id = user(&pool).await;
-    let at = Utc.with_ymd_and_hms(2026, 10, 24, 4, 0, 0).unwrap();
+    let at = taipei_time(2026, 10, 24, 12, 0);
     let (left, right) = tokio::join!(
         complete(&pool, user_id, Uuid::new_v4(), at),
         complete(&pool, user_id, Uuid::new_v4(), at),
@@ -81,7 +89,7 @@ async fn simultaneous_completions_cannot_skip_a_threshold(pool: PgPool) {
 #[sqlx::test]
 async fn completion_unlocks_progress_levels_and_taipei_streak_once(pool: PgPool) {
     let user_id = user(&pool).await;
-    let start = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap();
+    let start = taipei_time(2026, 10, 21, 0, 5);
     let mut unlocked_by_completion = Vec::new();
     for i in 0..50 {
         let at = start + Duration::days(i / 17);
@@ -146,7 +154,7 @@ async fn score_task_and_purchase_signals_are_idempotent(pool: PgPool) {
 #[sqlx::test]
 async fn event_transaction_rollback_also_rolls_back_achievement_and_points(pool: PgPool) {
     let user_id = user(&pool).await;
-    let at = Utc.with_ymd_and_hms(2026, 10, 24, 4, 0, 0).unwrap();
+    let at = taipei_time(2026, 10, 24, 12, 0);
     let mut tx = pool.begin().await.unwrap();
     let from_reward = record_first_task_reward_in_tx(&mut tx, user_id)
         .await
@@ -185,7 +193,7 @@ async fn streak_unlocks(pool: &PgPool, user_id: Uuid) -> i64 {
 #[sqlx::test]
 async fn a_missed_day_resets_the_streak_until_three_adjacent_days_follow(pool: PgPool) {
     let user_id = user(&pool).await;
-    let day = |n: i64| Utc.with_ymd_and_hms(2026, 10, 1, 4, 0, 0).unwrap() + Duration::days(n - 1);
+    let day = |n: i64| taipei_time(2026, 10, 1, 12, 0) + Duration::days(n - 1);
     for n in [1, 2, 4] {
         complete(&pool, user_id, Uuid::new_v4(), day(n)).await;
     }
@@ -208,7 +216,7 @@ async fn a_missed_day_resets_the_streak_until_three_adjacent_days_follow(pool: P
 #[sqlx::test]
 async fn streak_days_are_split_at_taipei_midnight_not_utc_midnight(pool: PgPool) {
     let user_id = user(&pool).await;
-    let late = Utc.with_ymd_and_hms(2026, 10, 20, 15, 59, 0).unwrap();
+    let late = taipei_time(2026, 10, 20, 23, 59);
     let after_midnight = late + Duration::minutes(2);
     complete(&pool, user_id, Uuid::new_v4(), late).await;
     complete(&pool, user_id, Uuid::new_v4(), after_midnight).await;
@@ -228,7 +236,7 @@ async fn streak_days_are_split_at_taipei_midnight_not_utc_midnight(pool: PgPool)
     assert!(third.iter().any(|u| u.achievement_id == "three_day_streak"));
 
     let other = common::seed_user(&pool, "same-day@example.com").await;
-    let morning = Utc.with_ymd_and_hms(2026, 10, 20, 16, 5, 0).unwrap();
+    let morning = taipei_time(2026, 10, 21, 0, 5);
     for at in [
         morning,
         morning + Duration::hours(20),
@@ -279,7 +287,10 @@ async fn zero_point_unlock_writes_no_ledger_row(pool: PgPool) {
 #[sqlx::test]
 async fn achievements_and_points_survive_removal_and_account_disabling(pool: PgPool) {
     use axum::http::StatusCode;
-    use common::{get, import_roster, json_body, json_req, login_as, seed_actors, send, test_app};
+    use common::{
+        get, import_roster_linking_emails, json_body, json_req, login_as, seed_actors, send,
+        test_app,
+    };
     use serde_json::json;
 
     let app = test_app(pool.clone());
@@ -310,7 +321,7 @@ async fn achievements_and_points_survive_removal_and_account_disabling(pool: PgP
     );
     assert_eq!(counts(&pool, user_id).await, (1, 1));
     assert!(
-        import_roster(
+        import_roster_linking_emails(
             &app,
             &actors.teacher,
             &actors.classroom,

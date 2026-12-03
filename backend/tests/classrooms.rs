@@ -459,7 +459,7 @@ async fn imported_students_are_counted_as_never_logged_in(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -492,7 +492,7 @@ async fn logged_in_students_are_counted_as_joined(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Login statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -528,7 +528,7 @@ async fn disabled_students_are_excluded_from_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Disabled student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -572,7 +572,7 @@ async fn removed_students_are_excluded_from_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Removed student statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -629,7 +629,7 @@ async fn archived_classroom_keeps_student_statistics(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Archived statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -726,7 +726,7 @@ async fn repeated_logins_count_a_student_once(pool: PgPool) {
     let classroom = create_classroom(&app, &teacher, "Repeated login statistics").await;
     let id = classroom["id"].as_str().unwrap();
 
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &teacher,
         id,
@@ -767,7 +767,7 @@ async fn create_and_update_responses_include_student_statistics(pool: PgPool) {
     assert_eq!(created["never_logged_in_count"], 0);
     let id = created["id"].as_str().unwrap();
 
-    let response = import_roster(&app, &teacher, id, "student1@example.com").await;
+    let response = import_roster_linking_emails(&app, &teacher, id, "student1@example.com").await;
     assert!(response.status().is_success());
     login_as(&app, "student-login-1", "student1@example.com").await;
 

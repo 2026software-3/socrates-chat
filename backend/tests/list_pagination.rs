@@ -34,7 +34,7 @@ fn field(pages: &[Value], name: &str) -> Vec<String> {
 
 async fn enroll(app: &Router, a: &Actors, n: usize) -> Vec<String> {
     let emails: Vec<String> = (1..=n).map(|i| format!("s{i:02}@example.com")).collect();
-    let res = import_roster(app, &a.admin, &a.classroom, &emails.join("\n")).await;
+    let res = import_roster_linking_emails(app, &a.admin, &a.classroom, &emails.join("\n")).await;
     assert!(res.status().is_success());
     emails
 }
@@ -184,7 +184,7 @@ async fn students_q_is_scoped_to_the_classroom(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let other = create_classroom(&app, &a.teacher, "另一間").await;
-    import_roster(&app, &a.teacher, &other, "elsewhere@example.com").await;
+    import_roster_linking_emails(&app, &a.teacher, &other, "elsewhere@example.com").await;
     let page = json_body(
         send(
             &app,
@@ -569,7 +569,7 @@ async fn roster_and_student_pages_are_stable_when_an_email_is_added(pool: PgPool
     let app = test_app(pool.clone());
     let actors = seed_actors(&app).await;
     let room = create_classroom(&app, &actors.teacher, "分頁測試教室").await;
-    let response = import_roster(
+    let response = import_roster_linking_emails(
         &app,
         &actors.teacher,
         &room,

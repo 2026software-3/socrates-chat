@@ -63,7 +63,7 @@ async fn only_the_recipient_can_read_and_dismiss_an_unread_notification(pool: Pg
     .fetch_one(&pool)
     .await
     .unwrap();
-    let imported = import_roster(
+    let imported = import_roster_linking_emails(
         &app,
         &a.admin,
         &a.classroom,

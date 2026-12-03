@@ -16,27 +16,33 @@ const LOCAL: &str = "(?:[0-9]{2,4}[ -][0-9]{4}|[0-9]{6,8})";
 
 const MOBILE: &str = "(?:\\+?886[ -]?|0)9(?:[ -]?[0-9]){8}";
 
-static RULES: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
+static EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"));
+
+static IDS_AND_PHONES: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
     let landline = format!("(?:\\+?886[ -]?\\(?{AREA}\\)?|\\(?0{AREA}\\)?)[ -]?{LOCAL}");
-    let re = |pattern: &str| Regex::new(pattern).expect("pii masking rules must compile");
     [
-        (
-            re("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"),
-            "[EMAIL]",
-        ),
-        (re("[A-Za-z][12][0-9]{8}"), "[NATIONAL_ID]"),
-        (re("[0-9]{8}[A-Za-z]"), "[STUDENT_ID]"),
-        (re(&format!("{MOBILE}|{landline}")), "[PHONE]"),
+        (compile("[A-Za-z][12][0-9]{8}"), "[NATIONAL_ID]"),
+        (compile("[0-9]{8}[A-Za-z]"), "[STUDENT_ID]"),
+        (compile(&format!("{MOBILE}|{landline}")), "[PHONE]"),
     ]
 });
 
-pub(crate) fn mask(mut text: String) -> String {
-    for (re, placeholder) in RULES.iter() {
-        if let Some(masked) = replace_isolated(&text, re, placeholder) {
-            text = masked;
-        }
-    }
-    text
+fn compile(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("pii masking rules must compile")
+}
+
+pub(crate) fn mask(text: String) -> String {
+    let emails_masked = mask_with(text, &EMAIL, "[EMAIL]");
+    IDS_AND_PHONES
+        .iter()
+        .fold(emails_masked, |text, (re, placeholder)| {
+            mask_with(text, re, placeholder)
+        })
+}
+
+fn mask_with(text: String, re: &Regex, placeholder: &str) -> String {
+    replace_isolated(&text, re, placeholder).unwrap_or(text)
 }
 
 fn replace_isolated(text: &str, re: &Regex, placeholder: &str) -> Option<String> {
@@ -71,7 +77,8 @@ pub struct MaskingAi {
 
 impl MaskingAi {
     pub fn new(inner: Arc<dyn AiProvider>) -> Self {
-        LazyLock::force(&RULES);
+        LazyLock::force(&EMAIL);
+        LazyLock::force(&IDS_AND_PHONES);
         Self { inner }
     }
 }

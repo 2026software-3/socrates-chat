@@ -51,6 +51,10 @@ pub struct Config {
     pub openai_stt_model: Option<String>,
     pub openai_tts_model: Option<String>,
     pub openai_tts_voice: String,
+    /// 自架 TTS 失敗時的 OpenAI 備援合成模型（選填）。
+    pub openai_tts_fallback_model: Option<String>,
+    /// Rust 直接協調語音對話的設定（`VOICE_*` 環境變數）。
+    pub voice_direct: crate::voice_orchestrator::DirectVoiceConfig,
     /// cascade 的 `/v1/realtime` 位址；沒設定就不開放語音對話。
     pub cascade_realtime_url: Option<String>,
     /// cascade 呼叫內部 LLM 端點用的共用密鑰。
@@ -86,6 +90,8 @@ pub struct Config {
     /// Prometheus 指標端點（`GET /api/admin/metrics`）的選填 Bearer 密鑰（`METRICS_TOKEN`）；
     /// 未設定時只能以系統管理者 session 存取。
     pub metrics_token: Option<String>,
+    /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
+    pub trace_capture: crate::trace_spans::CaptureConfig,
 }
 
 #[derive(Debug)]
@@ -417,6 +423,47 @@ impl Config {
                 .ok()
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "alloy".into()),
+            openai_tts_fallback_model: env::var("OPENAI_TTS_FALLBACK_MODEL")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            voice_direct: crate::voice_orchestrator::DirectVoiceConfig {
+                asr_url: env::var("VOICE_ASR_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_url: env::var("VOICE_TTS_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                asr_model: env::var("VOICE_ASR_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_model: env::var("VOICE_TTS_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_voice: env::var("VOICE_TTS_VOICE")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                vad_model: env::var("VOICE_VAD_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                turn_model: env::var("VOICE_TURN_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                ort_dylib_path: env::var("ORT_DYLIB_PATH")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                max_sessions: optional_env("VOICE_MAX_SESSIONS", |v| {
+                    v.trim().parse::<usize>().ok().filter(|n| *n >= 1)
+                })?,
+            },
             wrap_up_turn,
             max_turns,
             ai_first_token_timeout: Duration::from_secs(parse_or(
@@ -440,6 +487,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
+            trace_capture: crate::trace_spans::CaptureConfig::from_env()?,
             app_base_url,
         })
     }

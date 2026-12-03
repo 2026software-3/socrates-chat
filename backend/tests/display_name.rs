@@ -206,7 +206,8 @@ async fn google_student_clear_restores_imported_name_on_patch_and_relogin(pool: 
 async fn password_student_clear_restores_imported_name(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    let res = import_roster(&app, &a.teacher, &a.classroom, "匯入姓名,11234567A").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "匯入姓名,11234567A").await;
     assert_eq!(res.status(), StatusCode::OK);
     let password = json_body(res).await["credentials"][0]["temporary_password"].clone();
     let res = send(
@@ -319,7 +320,7 @@ async fn google_sub_of(pool: &PgPool, student_number: &str) -> Option<String> {
 }
 
 async fn import_unbound_student(app: &axum::Router, a: &Actors) {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.teacher,
         &a.classroom,
