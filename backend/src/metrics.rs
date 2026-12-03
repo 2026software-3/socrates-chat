@@ -328,6 +328,8 @@ pub struct Metrics {
     complaint_mails_total: CounterVec,
     auth_events_total: CounterVec,
     diagnostic_writes_dropped_total: CounterVec,
+    voice_service_requests_total: CounterVec,
+    voice_turn_failures_total: CounterVec,
 }
 
 impl Default for Metrics {
@@ -362,6 +364,8 @@ impl Metrics {
             complaint_mails_total: CounterVec::new(&["outcome"]),
             auth_events_total: CounterVec::new(&["method", "outcome"]),
             diagnostic_writes_dropped_total: CounterVec::new(&["anonymous"]),
+            voice_service_requests_total: CounterVec::new(&["kind", "outcome"]),
+            voice_turn_failures_total: CounterVec::new(&["reason"]),
         }
     }
 
@@ -448,6 +452,18 @@ impl Metrics {
 
     pub(crate) fn record_auth_event(&self, method: &str, outcome: &str) {
         self.auth_events_total.inc(&[method, outcome]);
+    }
+
+    /// 語音辨識／合成節點的每一次嘗試（重試算一次）。`kind` 是 `asr`／`tts`；
+    /// `outcome` 是 `ok`、`client_error`（4xx 等請求本身被拒）、`server_error`（5xx 或逾時）、
+    /// `unreachable`（連不上）、`no_node`（沒有可用節點，一個請求都沒送出）。
+    pub(crate) fn record_voice_service_request(&self, kind: &str, outcome: &str) {
+        self.voice_service_requests_total.inc(&[kind, outcome]);
+    }
+
+    /// 一輪語音回合失敗，`reason` 就是送給瀏覽器的 `socrates.turn.failed` 原因碼。
+    pub(crate) fn record_voice_turn_failure(&self, reason: &str) {
+        self.voice_turn_failures_total.inc(&[reason]);
     }
 
     pub(crate) fn record_diagnostic_write_dropped(&self, anonymous: bool) {
@@ -646,6 +662,16 @@ impl Metrics {
             &mut out,
             "socrates_diagnostic_writes_dropped_total",
             "Total diagnostic writes dropped due to write backlog.",
+        );
+        self.voice_service_requests_total.render(
+            &mut out,
+            "socrates_voice_service_requests_total",
+            "Total realtime voice ASR/TTS node attempts by kind and outcome.",
+        );
+        self.voice_turn_failures_total.render(
+            &mut out,
+            "socrates_voice_turn_failures_total",
+            "Total failed realtime voice turns by the reason code sent to the browser.",
         );
 
         out

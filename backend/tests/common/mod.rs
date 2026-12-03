@@ -112,6 +112,8 @@ pub fn test_config() -> Config {
         openai_stt_model: None,
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
+        openai_tts_fallback_model: None,
+        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
         language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
@@ -127,6 +129,11 @@ pub fn test_config() -> Config {
         service_probe_interval: socrates_chat_backend::service_monitor::DEFAULT_PROBE_INTERVAL,
         database_max_connections: socrates_chat_backend::config::DEFAULT_DATABASE_MAX_CONNECTIONS,
         metrics_token: None,
+        // 測試預設不隨機取樣，也不把慢請求納入，只有錯誤與診斷失敗事件會保存；要別的取樣就覆寫。
+        trace_capture: socrates_chat_backend::trace_spans::CaptureConfig {
+            slow_threshold: Duration::from_secs(3600),
+            sample_percent: 0,
+        },
     }
 }
 

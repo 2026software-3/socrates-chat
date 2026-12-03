@@ -684,3 +684,115 @@ async fn openai_transcription_fails_cleanly_without_any_host_key() {
     );
     assert!(calls.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn self_hosted_speech_forwards_language_to_tts_service() {
+    let (_chat_base, _) = spawn_fake_openai().await;
+    let (tts_base, tts_calls) = spawn_fake_openai().await;
+    let mut c = test_config();
+    c.openai_tts_base_url = Some(tts_base);
+    c.openai_tts_model = Some("hexgrad/Kokoro-82M".into());
+    let voice = OpenAiVoice::from_config(&c);
+
+    assert_eq!(voice.speak("Hola", "es").await.unwrap(), vec![9, 8, 7]);
+    let calls = tts_calls.lock().unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&calls[0].2).unwrap();
+    assert_eq!(sent["language"], "es");
+    assert_eq!(sent["response_format"], "mp3");
+}
+
+#[sqlx::test]
+async fn self_hosted_speech_falls_back_to_openai_when_primary_fails_and_charges_usage(
+    pool: PgPool,
+) {
+    use socrates_chat_backend::{system_key_store, teacher_key_crypto::KeyCipher};
+
+    const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    const SYS_KEY: &str = "sk-synthetic-SYSK-1111-2222-3333-ssss";
+
+    let (fallback_base, fallback_calls) = spawn_fake_openai().await;
+    let failing_tts = Router::new().route(
+        "/audio/speech",
+        post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let failing_base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, failing_tts).await.unwrap() });
+
+    let cipher = Arc::new(KeyCipher::parse(ENC).unwrap());
+    let mut c = test_config();
+    c.openai_base_url = fallback_base;
+    c.openai_tts_base_url = Some(failing_base);
+    c.openai_tts_model = Some("hexgrad/Kokoro-82M".into());
+    c.openai_tts_fallback_model = Some("gpt-4o-mini-tts".into());
+    c.openai_keys = Arc::new(socrates_chat_backend::key_pool::KeyPool::empty());
+    c.teacher_key_cipher = Some(cipher.clone());
+
+    let app = app_with_voice_config(pool.clone(), Arc::new(OpenAiVoice::from_config(&c)), c);
+    let a = seed_actors(&app).await;
+    let admin_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind("admin@example.com")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    system_key_store::add(&pool, &cipher, admin_id, "openai", SYS_KEY)
+        .await
+        .unwrap();
+
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/voice/speech",
+            Some(&a.student),
+            Some(json!({"text": "Hello", "language": "en"})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get(SPEECH_PACING_HEADER).is_none());
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(body.as_ref(), &[9, 8, 7]);
+    assert_eq!(used_ai_calls(&app, &a.student).await, 1);
+
+    let calls = fallback_calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].1, format!("Bearer {SYS_KEY}"));
+    let sent: serde_json::Value = serde_json::from_slice(&calls[0].2).unwrap();
+    assert_eq!(sent["model"], "gpt-4o-mini-tts");
+    assert_eq!(sent["input"], "Hello");
+}
+
+#[sqlx::test]
+async fn self_hosted_speech_refunds_usage_when_openai_fallback_also_fails(pool: PgPool) {
+    let failing = Router::new().route(
+        "/audio/speech",
+        post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, failing).await.unwrap() });
+
+    let mut c = test_config();
+    c.openai_base_url = base.clone();
+    c.openai_tts_base_url = Some(base);
+    c.openai_tts_model = Some("hexgrad/Kokoro-82M".into());
+    c.openai_tts_fallback_model = Some("gpt-4o-mini-tts".into());
+
+    let app = app_with_voice_config(pool, Arc::new(OpenAiVoice::from_config(&c)), c);
+    let a = seed_actors(&app).await;
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/voice/speech",
+            Some(&a.student),
+            Some(json!({"text": "Hello", "language": "en"})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(used_ai_calls(&app, &a.student).await, 0);
+}

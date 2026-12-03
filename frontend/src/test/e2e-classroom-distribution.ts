@@ -1,0 +1,75 @@
+import { http, HttpResponse } from 'msw'
+import type { SetupWorker } from 'msw/browser'
+import type { ActivityDistribution, ClassDashboard, TopicDistribution } from '@/lib/types'
+import type { ActiveJob } from '@/features/jobs/active-jobs'
+import { ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM } from './e2e-classroom-activities-data'
+import { mockClassroomActivities } from './e2e-classroom-activities'
+import {
+  ARCHIVED_ROOM_ACTIVITY, DISTRIBUTION_ACTIVITY, DISTRIBUTION_TOPIC, LONG_CLAIM, LONG_REASON, OTHER_ACTIVITY,
+} from './e2e-classroom-distribution-data'
+
+const firstTopic: TopicDistribution = {
+  topic_id: DISTRIBUTION_TOPIC, title: '電車難題', completed: 12, ungrouped: 2,
+  claims: [
+    { name: LONG_CLAIM, other: false, count: 6, reasons: [LONG_REASON, '合成理由：也要衡量對其他人的影響。'] },
+    { name: '優先保護個人權利', other: false, count: 3, reasons: ['合成理由：尊重每個人的選擇。'] },
+    { name: null, other: true, count: 1, reasons: [] },
+  ],
+}
+const secondTopic: TopicDistribution = {
+  topic_id: '00000000-0000-4000-8000-000000000321', title: '自由意志與責任', completed: 0, claims: [], ungrouped: 0,
+}
+const activities: ActivityDistribution[] = [
+  { activity_id: DISTRIBUTION_ACTIVITY, title: ACTIVITY_TITLES.published, completed: 12, topics: [firstTopic, secondTopic] },
+  { activity_id: OTHER_ACTIVITY, title: ACTIVITY_TITLES.closed, completed: 4, topics: [{
+    ...firstTopic, completed: 4, ungrouped: 0, claims: [{ name: '另一活動的合成主張', other: false, count: 4, reasons: [] }],
+  }] },
+]
+
+export function mockClassroomDistribution(worker: SetupWorker, scenario: string, admin: boolean) {
+  mockClassroomActivities(worker, 'management')
+  let registered = false
+  const ready = () => sessionStorage.getItem('e2e-distribution-job') === 'ready'
+  const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-distribution' } }, { status })
+
+  worker.use(
+    http.get('/api/dashboard/class', async ({ request }) => {
+      const room = new URL(request.url).searchParams.get('classroom_id')
+      if (scenario === 'read-error') {
+        if (!sessionStorage.getItem('e2e-distribution-read')) {
+          await new Promise<void>((resolve) => window.addEventListener('e2e-distribution-release', () => resolve(), { once: true }))
+        }
+        if (sessionStorage.getItem('e2e-distribution-read') !== 'retry') return error(500, 'internal')
+      }
+      const dashboard: ClassDashboard = { masked: admin, students_total: 18, students_participating: 0, completed: 0, activities: [] }
+      if (admin || scenario === 'read-error') return HttpResponse.json(dashboard)
+      if (room === ARCHIVED_ACTIVITY_ROOM) {
+        return HttpResponse.json({ ...dashboard, completed: 12, students_participating: 12, activities: [
+          { activity_id: ARCHIVED_ROOM_ACTIVITY, title: ACTIVITY_TITLES.draft, completed: 12, topics: [firstTopic] },
+        ] })
+      }
+      if (room !== ACTIVITY_ROOM) return error(404, 'not_found')
+      const [first, second] = activities
+      const updated = registered && ready()
+      return HttpResponse.json({ ...dashboard, completed: 16, students_participating: 12, activities: [
+        { ...first, topics: [{ ...firstTopic, ungrouped: updated ? 0 : 2 }, secondTopic] }, second,
+      ] })
+    }),
+    http.post('/api/dashboard/class/regroup', async ({ request }) => {
+      const input = await request.json() as { activity_id: string; topic_id: string }
+      if (admin) return error(403, 'no_permission')
+      if (input.activity_id !== DISTRIBUTION_ACTIVITY || input.topic_id !== DISTRIBUTION_TOPIC) return error(404, 'not_found')
+      if (scenario === 'regroup-error') return error(429, 'ai_usage_exceeded')
+      registered = true
+      return HttpResponse.json({ job_id: 'e2e-regroup', status: 'pending' }, { status: 202 })
+    }),
+    http.get('/api/ai-jobs/active', () => {
+      const job: ActiveJob = {
+        id: 'e2e-regroup', kind: 'regroup', status: ready() ? 'ready' : 'pending', label_key: 'jobs.regroup',
+        scope: { classroom_id: ACTIVITY_ROOM, activity_id: DISTRIBUTION_ACTIVITY, topic_id: DISTRIBUTION_TOPIC },
+        started_at: '2026-11-02T01:00:00Z', finished_at: ready() ? '2026-11-02T01:01:00Z' : null, retryable: false,
+      }
+      return HttpResponse.json({ jobs: registered ? [job] : [] })
+    }),
+  )
+}
