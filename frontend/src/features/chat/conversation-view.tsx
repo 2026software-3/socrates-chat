@@ -80,9 +80,9 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     runtime.thread.startRun({ parentId: last.id })
   }, [detail, runtime])
 
-  // 伺服器端語音的辨識與聲音目前只有中文（見 docs/specs/cascade-voice-spike.md）
+  // 伺服器端即時語音支援繁中、英文與西文三語（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
-    if (!detail.voice_realtime || detail.language !== 'zh-TW') return undefined
+    if (!detail.voice_realtime || !['zh-TW', 'en', 'es'].includes(detail.language)) return undefined
     return {
       conversationId: detail.id,
       turns: voiceTurns,

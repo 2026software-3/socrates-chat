@@ -71,6 +71,17 @@ pub trait VoiceProvider: Send + Sync {
     /// 合成語音，回傳 mp3 位元組。
     async fn speak(&self, text: &str, language: &str) -> Result<Vec<u8>, VoiceError>;
 
+    /// 自架語音失敗時的 OpenAI TTS 備援。預設回 `Unavailable`（測試假實作可覆寫）。
+    async fn speak_openai_fallback(
+        &self,
+        _text: &str,
+        _language: &str,
+        _api_key: &str,
+        _model: &str,
+    ) -> Result<Vec<u8>, VoiceError> {
+        Err(VoiceError::Unavailable)
+    }
+
     /// 語音合成是否由自架服務處理；是的話不計入 AI 用量。
     fn self_hosted_speech(&self) -> bool {
         false
@@ -203,8 +214,7 @@ impl VoiceProvider for OpenAiVoice {
             .ok_or(VoiceError::Failed)
     }
 
-    async fn speak(&self, text: &str, _language: &str) -> Result<Vec<u8>, VoiceError> {
-        // 語言由輸入文字本身決定，OpenAI 的語音合成沒有語言參數
+    async fn speak(&self, text: &str, language: &str) -> Result<Vec<u8>, VoiceError> {
         let model = self.tts_model.as_deref().ok_or(VoiceError::Unavailable)?;
         let (base_url, lease) = match &self.tts_base_url {
             Some(url) => (url, None),
@@ -213,15 +223,26 @@ impl VoiceProvider for OpenAiVoice {
                 Some(self.keys.acquire().ok_or(VoiceError::Failed)?),
             ),
         };
-        let mut req = self
-            .http
-            .post(format!("{base_url}/audio/speech"))
-            .json(&json!({
+        let body = if self.tts_base_url.is_some() {
+            json!({
+                "model": model,
+                "voice": self.tts_voice,
+                "input": text,
+                "language": language,
+                "response_format": "mp3",
+            })
+        } else {
+            json!({
                 "model": model,
                 "voice": self.tts_voice,
                 "input": text,
                 "response_format": "mp3",
-            }));
+            })
+        };
+        let mut req = self
+            .http
+            .post(format!("{base_url}/audio/speech"))
+            .json(&body);
         if let Some(lease) = &lease {
             req = req.bearer_auth(&lease.key);
         } else if let Some(tp) = crate::telemetry::current_traceparent() {
@@ -234,6 +255,42 @@ impl VoiceProvider for OpenAiVoice {
         if !res.status().is_success() {
             let key = lease.as_ref().map(|lease| lease.index + 1);
             tracing::warn!(status = %res.status(), key, "text-to-speech returned an error status");
+            return Err(VoiceError::classified(
+                crate::ai::AiError::response(res).await,
+            ));
+        }
+        res.bytes()
+            .await
+            .map(Vec::from)
+            .map_err(|_| VoiceError::Failed)
+    }
+
+    async fn speak_openai_fallback(
+        &self,
+        text: &str,
+        _language: &str,
+        api_key: &str,
+        model: &str,
+    ) -> Result<Vec<u8>, VoiceError> {
+        let mut req = self
+            .http
+            .post(format!("{}/audio/speech", self.base_url))
+            .bearer_auth(api_key)
+            .json(&json!({
+                "model": model,
+                "voice": self.tts_voice,
+                "input": text,
+                "response_format": "mp3",
+            }));
+        if let Some(tp) = crate::telemetry::current_traceparent() {
+            req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|error| VoiceError::classified(crate::ai::AiError::transport(&error)))?;
+        if !res.status().is_success() {
+            tracing::warn!(status = %res.status(), "fallback OpenAI text-to-speech returned an error status");
             return Err(VoiceError::classified(
                 crate::ai::AiError::response(res).await,
             ));
@@ -428,7 +485,7 @@ pub(crate) async fn speech(
     }
     if state.voice.self_hosted_speech() {
         let _slot = state.speech_slots.acquire(cu.user.id).ok_or(SPEECH_BUSY)?;
-        let audio = observe_voice(
+        match observe_voice(
             &state,
             cu.user.id,
             "voice_synthesis",
@@ -436,15 +493,46 @@ pub(crate) async fn speech(
             state.voice.speak(text, language),
         )
         .await
-        .map_err(voice_error)?;
-        return Ok((
-            [
-                (header::CONTENT_TYPE, "audio/mpeg"),
-                (HeaderName::from_static(SPEECH_PACING_HEADER), "sentence"),
-            ],
-            audio,
-        )
-            .into_response());
+        {
+            Ok(audio) => {
+                return Ok((
+                    [
+                        (header::CONTENT_TYPE, "audio/mpeg"),
+                        (HeaderName::from_static(SPEECH_PACING_HEADER), "sentence"),
+                    ],
+                    audio,
+                )
+                    .into_response());
+            }
+            Err(primary_err) if primary_err != VoiceError::Unavailable => {
+                if let Some(fallback_model) = state.config.openai_tts_fallback_model.as_deref()
+                    && let Some(api_key) = resolve_tts_fallback_key(&state).await
+                {
+                    tracing::warn!(
+                        ?primary_err,
+                        "self-hosted TTS failed; falling back to OpenAI TTS"
+                    );
+                    let quota = state.charge_ai(cu.user.id)?;
+                    let audio = observe_voice(
+                        &state,
+                        cu.user.id,
+                        "voice_synthesis",
+                        Some(fallback_model),
+                        state
+                            .voice
+                            .speak_openai_fallback(text, language, &api_key, fallback_model),
+                    )
+                    .await
+                    .map_err(|e| {
+                        state.refund_ai(cu.user.id, quota);
+                        voice_error(e)
+                    })?;
+                    return Ok(([(header::CONTENT_TYPE, "audio/mpeg")], audio).into_response());
+                }
+                return Err(voice_error(primary_err));
+            }
+            Err(primary_err) => return Err(voice_error(primary_err)),
+        }
     }
     let slot = state.charge_ai(cu.user.id)?;
     let audio = observe_voice(
@@ -460,4 +548,20 @@ pub(crate) async fn speech(
         voice_error(e)
     })?;
     Ok(([(header::CONTENT_TYPE, "audio/mpeg")], audio).into_response())
+}
+
+async fn resolve_tts_fallback_key(state: &AppState) -> Option<String> {
+    if let Some(cipher) = &state.config.teacher_key_cipher
+        && let Ok(keys) = crate::system_key_store::keys_for(&state.pool, cipher, "openai").await
+        && let Some(usable) = keys
+            .into_iter()
+            .find(|k| k.status == crate::teacher_key_store::KeyStatus::Ok)
+    {
+        return Some(usable.secret().to_string());
+    }
+    state
+        .config
+        .openai_keys
+        .acquire()
+        .map(|lease| lease.key.clone())
 }

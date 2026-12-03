@@ -313,7 +313,11 @@
 - 原先預設關閉待 iOS Safari 實機驗證，2026-11-27 需求方改為強制開啟並移除開關，iOS 實機結果仍待驗證；「說話」按鈕永遠可用。系統把麥克風靜音時，這次語音對話不再嘗試。
 - 沒有播放參考訊號時無法完全區分 AI 回音與學生，偵測規則只求降低誤判，並接受漏判。
 - 不導入 SpeexDSP，只保留 `DspStage` 擴充點。
-- **伺服器端語音對話（2026-11-01 需求方先行接受，暫定）**：部署方同時設了 `CASCADE_REALTIME_URL` 與 `CASCADE_LLM_TOKEN` 時（缺任何一個都不啟用），語音對話的音訊經 WebSocket 即時上傳到 Rust 再轉給 cascade，開口、斷句與打斷都在伺服器決定，開口偵測「只在瀏覽器內」的規則不適用於這條路徑。沒設定時維持瀏覽器路徑與上述規則；語音輸入（S-05.1）不受影響。音訊仍不保存（S-05.4），畫面要告知學生。目前只開放 `zh-TW` 對話。細節見 [`cascade-voice-spike.md`](cascade-voice-spike.md)。
+- **伺服器端語音對話（2026-11-01 需求方先行接受，2026-12-03 開發方依技術決策重構，暫定）**：
+  - **直接協調架構（取代 `sglang-omni`、`tts_adapter.py` 與 `patch_dialog.py`）**：設定 `VOICE_ASR_URL`、`VOICE_TTS_URL`、`VOICE_VAD_MODEL`（選填 `VOICE_TURN_MODEL`）時，Rust 後端透過 `pykeio/ort`（動態載入 `libonnxruntime.so`）直接在程序內執行 Silero VAD v5 與 Smart Turn v3.2，並直接以 HTTP 呼叫三語 Whisper ASR 與 Kokoro TTS，走現有對話／用量／遮蔽／存檔與教室路由（S-03.1），不再經由 `sglang-omni` 與轉接層。音訊僅在記憶體中處理，不寫入資料庫、磁碟或日誌（S-05.4）；未設定時維持原有 `CASCADE_REALTIME_URL`（相容回退）或瀏覽器語音。
+  - **三語支援（`zh-TW` / `en` / `es`）**：前端與後端即時語音全面開放繁中、英文與西文。Kokoro TTS 單一模型依語言切換管線（預設聲線 `zm_yunjian`／`af_heart`／`ef_dora`，繁中於 TTS 服務內建 `OpenCC t2s`），並於 `msi_cubi` 維持 PyTorch Intel XPU 單鎖部署、搭配 OpenVINO NPU Whisper（0 CPU）。
+  - **非串流備援 `POST /api/voice/speech`**：`OPENAI_TTS_BASE_URL` 指向自架 Kokoro 服務（支援 `response_format: "mp3"` 記憶體即時轉碼）並傳遞 `language`；若自架 TTS 失敗且設定了 `OPENAI_TTS_FALLBACK_MODEL` 與系統 OpenAI key，自動退回 OpenAI TTS 並依用量規則計費／失敗退額度，否則回 `502` 交由前端退回瀏覽器語音。
+  - **仍待需求方確認**：三語正式聲線自然度與授權、S-19 多節點登錄是否由 WebSocket cascade 演進為無狀態 HTTP ASR／TTS 池。細節見 [`cascade-voice-spike.md`](cascade-voice-spike.md)。
 - 偵測門檻尚未用真實裝置校正，各平台實機結果未驗證。詳見 [`S-05.5-audio-processing.md`](S-05.5-audio-processing.md)。
 
 ## S-06 確認 AI 題目／資料查詢／閱讀推薦的資料來源
