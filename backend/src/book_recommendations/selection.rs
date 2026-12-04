@@ -588,15 +588,21 @@ pub(super) async fn generate(
     let mut fresh = match super::verification::resolve(state, source, &missing).await {
         Ok(outcomes) => outcomes.into_iter(),
         Err(code) => {
+            trace::record("web_verification_fallback", json!({"reason":code}));
             let status = if code == SOURCE_FAILED {
                 crate::book_verifications::Status::SourceFailed
             } else {
                 crate::book_verifications::Status::Unconfirmed
             };
-            for proposal in &missing {
-                save_verification(state, source, proposal, status, None, &[]).await;
-            }
-            return Err(code);
+            missing
+                .iter()
+                .cloned()
+                .map(|proposal| super::verification::Outcome {
+                    status,
+                    resolution: Some(super::verification::Resolution::original(proposal)),
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
         }
     };
     let mut resolved = Vec::new();
@@ -804,7 +810,16 @@ async fn save_verification(
     let Some(ttl) = state.config.book_verification_cache_ttl else {
         return;
     };
-    let name = resolution.map(super::verification::Resolution::shared_name);
+    // A successful API lookup after bypassing Brave must not become a reusable
+    // web-verified identity. Keep the incomplete status so a later run retries.
+    let web_bypassed =
+        state.book_web_search.is_some() && resolution.is_some_and(|value| value.evidence.is_none());
+    if web_bypassed && matches!(status, crate::book_verifications::Status::Confirmed) {
+        return;
+    }
+    let name = resolution
+        .filter(|_| !web_bypassed)
+        .map(super::verification::Resolution::shared_name);
     if let Err(error) = crate::book_verifications::record(
         &state.pool,
         &verification_key(state, source, proposal),

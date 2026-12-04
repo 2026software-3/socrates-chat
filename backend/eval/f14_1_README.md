@@ -38,11 +38,11 @@ FROM book_verifications ORDER BY checked_at DESC LIMIT 20;
 
 ## Brave 前置書目核對
 
-後端啟動前明確載入根目錄 `.env`。設定 `BOOK_RECOMMENDATION_WEB_VERIFICATION=true` 並提供 `BRAVE_SEARCH_API_KEY` 可開啟前置核對，預設關閉。教室 AI 設定仍須可用；設定 Google API key 時以 Google Books 優先，未設定則依主線規則直接使用 Open Library。
+後端啟動前明確載入根目錄 `.env`。設定 `BOOK_RECOMMENDATION_WEB_VERIFICATION=true` 並提供 `BRAVE_SEARCH_API_KEY` 可開啟前置核對，預設關閉；沒有管理介面開關，修改環境設定後於下次啟動生效。開關開啟但 key 未設定、空值或僅空白時，自動停用 Brave，不阻止啟動。教室 AI 設定仍須可用；設定 Google API key 時以 Google Books 優先，未設定則依主線規則直接使用 Open Library。
 
 每本提議只向 Brave 發一次公開書名＋作者查詢，最多五筆搜尋摘錄。多本集中交給原教室設定的供應商、模型及金鑰核對，提示版本為 `book-verification-v1`。核對輸入只含公開書目和搜尋資料，上限 48,000 bytes。模型須回傳正式書名、作者、可選 ISBN 及來源逐字引用；同段引用須支持所有欄位，否則不繼續查書目 API。沒有頁面時略過核對 AI。
 
-核對後的相同 ISBN 可通過初步身分檢查，完整候選仍連同原提議及來源證據交給 AI 判斷作品及相關性。未啟用 Brave 時最多三次邏輯 AI 呼叫，啟用時最多四次，均不含供應商失敗重試。已有合適教師書單且無額外提議時不呼叫外部搜尋。Brave 失敗沿用來源失敗與手動重試。
+核對後的相同 ISBN 可通過初步身分檢查，完整候選仍連同原提議及來源證據交給 AI 判斷作品及相關性。未啟用 Brave 時最多三次邏輯 AI 呼叫，啟用時最多四次，均不含供應商失敗重試。已有合適教師書單且無額外提議時不呼叫外部搜尋。Brave HTTP 錯誤（含 402／429）、連線／逾時及前置核對 AI／輸出處理技術失敗時，以原始書名／作者繼續書目 API 查核，不使用未核實的修正或 ISBN，也不追加提議 AI 呼叫。正常查無、未確認、作者衝突或不受引用支持仍略過；正式書目 API／最終 AI 失敗沿用原規則。回退不會記為 Brave 已核實的共用對應，也不會關閉下一場的 Brave；本機沒有月額度／扣款控制。
 
 字串證據與 ISBN 校驗碼不能證明來源權威性或作品等價。真實模型遵循來源類型規則、修正準確率及更多真實書目的覆蓋率仍需後續評估。Google Books 持久保存的相容性仍待確認。
 
@@ -79,7 +79,7 @@ CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
 cargo test --manifest-path backend/Cargo.toml --lib book_ -- --test-threads=1
 ```
 
-Brave 整合情境可加 `web_verification_` 篩選。涵蓋成功保存、ISBN 不符、引用與欄位無證據、作者與語言差異、部分無法確認、不相關、來源失敗及重試、教師書單免查、快照重開不重算。來源介面另測三語搜尋、回傳上限與來源錯誤。診斷測試涵蓋隱私、停用、並行隔離、權限、中斷、重試另存及模擬供應商 token 用量。
+Brave 整合情境可加 `web_verification_` 篩選。涵蓋成功保存、ISBN 不符、引用與欄位無證據、作者與語言差異、部分無法確認、不相關、Brave／前置核對技術失敗回退、共用紀錄不誤存為網頁已確認、教師書單免查、快照重開不重算。來源介面另測三語搜尋、回傳上限與來源錯誤。診斷測試涵蓋隱私、停用、並行隔離、權限、中斷、重試另存及模擬供應商 token 用量。
 
 真實模型評估需要另行設定評分模型與額度；離線契約及整合測試不等同推薦品質已通過。
 

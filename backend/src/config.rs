@@ -389,7 +389,16 @@ impl Config {
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
                 false,
             )? {
-                Some(required("BRAVE_SEARCH_API_KEY")?)
+                let key = env::var("BRAVE_SEARCH_API_KEY")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty());
+                if key.is_none() {
+                    tracing::warn!(
+                        "Brave book verification disabled: BRAVE_SEARCH_API_KEY is missing or blank"
+                    );
+                }
+                key
             } else {
                 None
             },
@@ -483,6 +492,58 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brave_is_optional_even_when_requested() {
+        const CHILD: &str = "SOCRATES_BRAVE_CONFIG_TEST_CHILD";
+        if env::var_os(CHILD).is_some() {
+            let config = Config::from_env().expect("optional Brave key must not fail startup");
+            assert_eq!(
+                config.brave_book_search_key,
+                env::var("EXPECTED_BRAVE_KEY").ok()
+            );
+            return;
+        }
+        for (enabled, key, expected) in [
+            ("true", None, None),
+            ("true", Some(""), None),
+            ("true", Some(" \t "), None),
+            ("false", Some("synthetic-key"), None),
+            ("true", Some(" synthetic-key "), Some("synthetic-key")),
+        ] {
+            let mut command = std::process::Command::new(env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "config::tests::brave_is_optional_even_when_requested",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("APP_BASE_URL", "http://localhost:5173")
+                .env(
+                    "DATABASE_URL",
+                    "postgres://synthetic:synthetic@localhost/synthetic",
+                )
+                .env("GOOGLE_CLIENT_ID", "synthetic-client")
+                .env("GOOGLE_CLIENT_SECRET", "synthetic-secret")
+                .env("OPENAI_MODEL", "synthetic-model")
+                .env("BOOK_RECOMMENDATION_WEB_VERIFICATION", enabled);
+            if let Some(key) = key {
+                command.env("BRAVE_SEARCH_API_KEY", key);
+            }
+            if let Some(expected) = expected {
+                command.env("EXPECTED_BRAVE_KEY", expected);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "isolated configuration check failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     fn temp_file(name: &str, content: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("socrates-keys-{}-{name}", std::process::id()));

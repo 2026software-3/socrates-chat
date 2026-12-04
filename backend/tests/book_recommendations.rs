@@ -115,6 +115,7 @@ struct ScriptedAi {
     choices: Mutex<VecDeque<&'static str>>,
     requests: Mutex<Vec<Value>>,
     wait_for: Option<Arc<tokio::sync::Notify>>,
+    fail_verification: bool,
 }
 
 #[async_trait]
@@ -131,6 +132,9 @@ impl AiProvider for ScriptedAi {
             return Err(AiError::unclassified());
         }
         self.requests.lock().unwrap().push(req.input);
+        if self.fail_verification && req.name == "book_verification" {
+            return Err(AiError::unclassified());
+        }
         if let Some(wait) = &self.wait_for {
             wait.notified().await;
         }
@@ -1466,8 +1470,48 @@ async fn local_diagnostics_unwritable_destination_does_not_fail_recommendation(p
 }
 
 const VERIFIED_SYNTHETIC_BOOK: &str = r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"合成作者","isbn":"9780306406157","source_index":0,"quote":"正义与社会 合成作者 ISBN 9780306406157 简体中文"}]}"#;
+const API_IDENTITY_PROPOSAL: &str =
+    r#"{"picks":[],"proposals":[{"title":"正义与社会","author":"作者省略名"}]}"#;
+
+#[sqlx::test]
+async fn web_verification_fallback_on_service_failure(pool: PgPool) {
+    assert_web_failure_fallback(&pool, StatusCode::SERVICE_UNAVAILABLE).await;
+}
+
+#[sqlx::test]
+async fn web_verification_fallback_on_payment_required(pool: PgPool) {
+    assert_web_failure_fallback(&pool, StatusCode::PAYMENT_REQUIRED).await;
+}
+
+#[sqlx::test]
+async fn web_verification_fallback_on_rate_limit(pool: PgPool) {
+    assert_web_failure_fallback(&pool, StatusCode::TOO_MANY_REQUESTS).await;
+}
+
+async fn assert_web_failure_fallback(pool: &PgPool, web_failure_status: StatusCode) {
+    let f = verification_fixture(
+        pool,
+        VerificationScenario {
+            fail_first_web: true,
+            web_failure_status,
+            ..Default::default()
+        },
+    )
+    .await;
+    *f.ai.choices.lock().unwrap() = [API_IDENTITY_PROPOSAL, COVERED].into();
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    let result = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(result["status"], "ready", "{web_failure_status}: {result}");
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+    assert_eq!(f.ai.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        *f.source_calls.lock().unwrap(),
+        ["\"正义与社会\" \"作者省略名\"", "detail"]
+    );
+}
 
 struct VerificationScenario {
+    fail_verification: bool,
     shared_verification: bool,
     verification: &'static str,
     search_isbn: &'static str,
@@ -1475,11 +1519,13 @@ struct VerificationScenario {
     language: &'static str,
     final_choice: &'static str,
     fail_first_web: bool,
+    web_failure_status: StatusCode,
     catalog_choice: &'static str,
 }
 impl Default for VerificationScenario {
     fn default() -> Self {
         Self {
+            fail_verification: false,
             shared_verification: false,
             verification: VERIFIED_SYNTHETIC_BOOK,
             search_isbn: "9780306406157",
@@ -1487,6 +1533,7 @@ impl Default for VerificationScenario {
             language: "zh",
             final_choice: COVERED,
             fail_first_web: false,
+            web_failure_status: StatusCode::SERVICE_UNAVAILABLE,
             catalog_choice: NEEDS_SOURCE,
         }
     }
@@ -1523,7 +1570,7 @@ async fn verification_fixture(
             let mut calls=web_counted.lock().unwrap();calls.push(params["q"].clone());
             let fail=scenario.fail_first_web && calls.len()==1;
             async move {
-                if fail {return (StatusCode::SERVICE_UNAVAILABLE,axum::Json(json!({"error":"synthetic"})));}
+                if fail {return (scenario.web_failure_status,axum::Json(json!({"error":"synthetic"})));}
                 (StatusCode::OK,axum::Json(json!({"web":{"results":[{"title":"正义与社会","url":"https://www.books.com.tw/products/synthetic","description":"正义与社会 合成作者 ISBN 9780306406157 简体中文"}]}})))
             }
         }))
@@ -1552,6 +1599,7 @@ async fn verification_fixture(
     ]);
     let ai = Arc::new(ScriptedAi {
         choices: Mutex::new(choices),
+        fail_verification: scenario.fail_verification,
         ..ScriptedAi::default()
     });
     let mut config = test_config();
@@ -1622,19 +1670,23 @@ async fn shared_verification_records_source_failure_and_rechecks_later(pool: PgP
         VerificationScenario {
             shared_verification: true,
             fail_first_web: true,
-            ..VerificationScenario::default()
+            ..Default::default()
         },
     )
     .await;
+    *f.ai.choices.lock().unwrap() = [API_IDENTITY_PROPOSAL, COVERED].into();
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
     let first = settled(&f.app, &f.actors, &f.conv).await;
-    assert_eq!(first["status"], "failed");
-    assert_eq!(first["error_code"], "book_source_unavailable");
-    let status: String = sqlx::query_scalar("SELECT status FROM book_verifications")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    assert_eq!(first["status"], "ready", "{first}");
+    let (status, name_absent): (String, bool) =
+        sqlx::query_as("SELECT status, name IS NULL FROM book_verifications")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(status, "source_failed");
+    assert!(name_absent, "fallback must not claim a web-confirmed name");
+    *f.ai.choices.lock().unwrap() =
+        [API_IDENTITY_PROPOSAL, VERIFIED_SYNTHETIC_BOOK, COVERED].into();
     let next = start_conversation(&f.app, &f.actors).await;
     seed_student_message(&pool, &next, "另一場合成討論。").await;
     finish_dialogue(&f.app, &f.actors, &next).await;
@@ -1952,9 +2004,7 @@ async fn web_verification_verified_isbn_does_not_override_explicit_disallowed_ap
 }
 
 #[sqlx::test]
-async fn web_verification_verification_search_failure_keeps_summary_and_supports_manual_retry(
-    pool: PgPool,
-) {
+async fn web_verification_search_failure_preserves_identity_checks_and_summary(pool: PgPool) {
     let f = verification_fixture(
         &pool,
         VerificationScenario {
@@ -1963,22 +2013,24 @@ async fn web_verification_verification_search_failure_keeps_summary_and_supports
         },
     )
     .await;
+    *f.ai.choices.lock().unwrap() = [NEEDS_SOURCE].into();
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
-    let failed = settled(&f.app, &f.actors, &f.conv).await;
-    assert_eq!(failed["status"], "failed");
-    assert_eq!(failed["error_code"], "book_source_unavailable");
-    assert_eq!(failed["can_retry"], true);
-    assert!(f.source_calls.lock().unwrap().is_empty());
+    // The original title/author do not match the API edition. Bypassing Brave
+    // must not relax identity checks or adopt the search page's corrected ISBN.
+    let result = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(result["status"], "no_results", "{result}");
+    assert_eq!(result["can_retry"], false);
+    assert_eq!(
+        *f.source_calls.lock().unwrap(),
+        ["\"正義與社會\" \"合成作者\"", "detail", "Open Library"]
+    );
     assert_eq!(
         settled_summary(&f.app, &f.actors.student, &f.conv).await["status"],
         "ready"
     );
-    sqlx::query("UPDATE book_recommendations SET started_at=now()-interval '31 seconds' WHERE conversation_id=$1")
-        .bind(Uuid::parse_str(&f.conv).unwrap()).execute(&pool).await.unwrap();
-    let (status, _) = recommendation(&f.app, "POST", &f.conv, Some(&f.actors.student)).await;
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
-    assert_eq!(f.web_calls.lock().unwrap().len(), 2);
+    assert_eq!(settled(&f.app, &f.actors, &f.conv).await, result);
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+    assert_eq!(f.ai.requests.lock().unwrap().len(), 1);
 }
 
 #[sqlx::test]
@@ -2071,22 +2123,47 @@ async fn web_verification_corrected_title_without_isbn_does_not_bypass_author_id
 }
 
 #[sqlx::test]
-async fn web_verification_verification_missing_case_is_failure_and_does_not_search_books(
-    pool: PgPool,
-) {
+async fn web_verification_fallback_on_missing_extraction_case(pool: PgPool) {
+    assert_invalid_extraction_fallback(&pool, r#"{"books":[]}"#).await;
+}
+
+#[sqlx::test]
+async fn web_verification_fallback_on_malformed_extraction(pool: PgPool) {
+    assert_invalid_extraction_fallback(&pool, "invalid JSON").await;
+}
+
+async fn assert_invalid_extraction_fallback(pool: &PgPool, invalid: &'static str) {
+    let f = verification_fixture(pool, VerificationScenario::default()).await;
+    *f.ai.choices.lock().unwrap() = [API_IDENTITY_PROPOSAL, invalid, COVERED].into();
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    let result = settled(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(
+        *f.source_calls.lock().unwrap(),
+        ["\"正义与社会\" \"作者省略名\"", "detail"]
+    );
+    assert_eq!(f.ai.requests.lock().unwrap().len(), 3);
+}
+
+#[sqlx::test]
+async fn web_verification_ai_failure_uses_original_proposal(pool: PgPool) {
     let f = verification_fixture(
         &pool,
         VerificationScenario {
-            verification: r#"{"books":[]}"#,
+            fail_verification: true,
             ..Default::default()
         },
     )
     .await;
+    *f.ai.choices.lock().unwrap() = [API_IDENTITY_PROPOSAL, COVERED].into();
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
     let result = settled(&f.app, &f.actors, &f.conv).await;
-    assert_eq!(result["status"], "failed");
-    assert_eq!(result["error_code"], "recommendation_invalid_output");
-    assert!(f.source_calls.lock().unwrap().is_empty());
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(
+        *f.source_calls.lock().unwrap(),
+        ["\"正义与社会\" \"作者省略名\"", "detail"]
+    );
+    assert_eq!(f.ai.requests.lock().unwrap().len(), 3);
 }
 
 #[sqlx::test]

@@ -27,6 +27,14 @@ pub(super) struct Resolution {
     pub(super) evidence: Option<serde_json::Value>,
 }
 impl Resolution {
+    pub(super) fn original(proposal: Proposal) -> Self {
+        Self {
+            proposal,
+            isbn: None,
+            evidence: None,
+        }
+    }
+
     pub(super) fn shared_name(&self) -> crate::book_verifications::VerifiedName {
         crate::book_verifications::VerifiedName {
             title: self.proposal.title.clone(),
@@ -153,11 +161,7 @@ pub(super) async fn resolve(
             .cloned()
             .map(|proposal| Outcome {
                 status: crate::book_verifications::Status::Unconfirmed,
-                resolution: Some(Resolution {
-                    proposal,
-                    isbn: None,
-                    evidence: None,
-                }),
+                resolution: Some(Resolution::original(proposal)),
             })
             .collect());
     };
