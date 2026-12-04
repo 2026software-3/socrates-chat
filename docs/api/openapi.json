@@ -18945,6 +18945,10 @@
           "total_conversations",
           "total_turns",
           "completed",
+          "in_progress",
+          "conversations_30d",
+          "conversations_7d",
+          "points_earned",
           "recent"
         ],
         "properties": {
@@ -18952,6 +18956,26 @@
             "type": "integer",
             "format": "int64",
             "description": "已產生總結的對話數"
+          },
+          "conversations_30d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "近 30 天建立的對話場數（含個人練習與教室活動）"
+          },
+          "conversations_7d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "近 7 天建立的對話場數（含個人練習與教室活動）"
+          },
+          "in_progress": {
+            "type": "integer",
+            "format": "int64",
+            "description": "進行中的對話數（status = 'active'）"
+          },
+          "points_earned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "累積獲得點數（只加總正數 delta）"
           },
           "recent": {
             "type": "array",

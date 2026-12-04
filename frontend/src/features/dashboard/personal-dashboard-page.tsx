@@ -56,9 +56,9 @@ export function PersonalDashboardContent() {
 function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
   const t = useT()
   const { lang } = useI18n()
-  // 後端目前只有總數與「已產生總結」數，進行中以兩者相減近似；正確的進行中數另開後端 Issue。
-  const inProgress = Math.max(0, d.total_conversations - d.completed)
+  const inProgress = d.in_progress
   const latest = d.recent[0]
+  const maxSessions = Math.max(1, d.total_conversations)
 
   const statCards = [
     {
@@ -90,6 +90,12 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
       numeralClass: 'text-ink',
       note: t('dashboard.me.includesPractice'),
     },
+  ] as const
+
+  const countRows = [
+    { id: 'all', label: t('dashboard.me.rangeAll'), count: d.total_conversations },
+    { id: '30d', label: t('dashboard.me.range30d'), count: d.conversations_30d },
+    { id: '7d', label: t('dashboard.me.range7d'), count: d.conversations_7d },
   ] as const
 
   return (
@@ -159,13 +165,21 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
             <BarChart3 className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
             {t('dashboard.me.countTitle')}
           </h2>
-          {/* 近 30 天、近 7 天的場數要等後端提供，目前只畫「全部」一列 */}
-          <div className="flex items-center gap-4">
-            <span className="type-body w-16 shrink-0 text-ink">{t('dashboard.me.rangeAll')}</span>
-            <span aria-hidden="true" className="h-2 flex-1 bg-caeruleum" />
-            <span className="type-body-strong shrink-0 text-ink tabular-nums">
-              {t('dashboard.me.sessions', { count: d.total_conversations })}
-            </span>
+          <div className="space-y-3">
+            {countRows.map((row) => {
+              const pct = row.count === 0 ? 0 : Math.max(4, Math.round((row.count / maxSessions) * 100))
+              return (
+                <div key={row.id} className="flex items-center gap-4">
+                  <span className="type-body w-20 shrink-0 text-ink">{row.label}</span>
+                  <div aria-hidden="true" className="h-2 flex-1 bg-paper">
+                    <div className="h-full bg-caeruleum" style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="type-body-strong shrink-0 text-ink tabular-nums">
+                    {t('dashboard.me.sessions', { count: row.count })}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </section>
 
@@ -183,9 +197,17 @@ function Body({ d, points }: { d: PersonalDashboard; points: number | null }) {
               {points ?? '—'}
             </span>
           </div>
+          <div className="flex items-center justify-between gap-3 py-3">
+            <span className="type-body inline-flex items-center gap-2 text-ink">
+              <Trophy className="size-4 shrink-0 text-ochra" strokeWidth={1.5} aria-hidden="true" />
+              {t('dashboard.me.pointsEarned')}
+            </span>
+            <span className="font-serif text-xl leading-none font-bold text-ochra tabular-nums">
+              {d.points_earned}
+            </span>
+          </div>
         </section>
       </div>
-
     </div>
   )
 }

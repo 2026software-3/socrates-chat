@@ -363,3 +363,243 @@ async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test]
+async fn personal_dashboard_counts_active_windows_and_points_earned(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+
+    let act = published_activity_with_topic(&app, &a, "教室題目").await;
+    let topic_active = seed_topic("進行中練習").await;
+    let topic_failed = seed_topic("總結失敗練習").await;
+    let topic_7d_out = seed_topic("超過7天練習").await;
+    let topic_30d_in = seed_topic("30天邊界內練習").await;
+    let topic_30d_out = seed_topic("超過30天練習").await;
+
+    // 1. 進行中對話（status = 'active'，應計入 in_progress、7d、30d、total）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_active})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let conv_active: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 從剛建立的對話直接取得 student1 的 user_id，不依賴寫死的 email
+    let (student1_id,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT user_id FROM conversations WHERE id = $1")
+            .bind(conv_active)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 2. 已結束但總結失敗（status = 'ended'，不應計入 in_progress 與 completed）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_failed})),
+        ),
+    )
+    .await;
+    let conv_failed: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
+        .bind(conv_failed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO summaries (conversation_id, status)
+         VALUES ($1, 'failed')",
+    )
+    .bind(conv_failed)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 3. 教室活動對話：設為 6 天 23 小時前（7 天邊界內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"activity_id": act})),
+        ),
+    )
+    .await;
+    let conv_7d_in: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '6 days 23 hours',
+             ended_at = now() - interval '6 days 23 hours'
+         WHERE id = $1",
+    )
+    .bind(conv_7d_in)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 4. 個人練習對話：設為 7 天 1 小時前（剛超過 7 天邊界，仍在 30 天內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_7d_out})),
+        ),
+    )
+    .await;
+    let conv_7d_out: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '7 days 1 hour',
+             ended_at = now() - interval '7 days 1 hour'
+         WHERE id = $1",
+    )
+    .bind(conv_7d_out)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 5. 個人練習對話：設為 29 天 23 小時前（30 天邊界內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_30d_in})),
+        ),
+    )
+    .await;
+    let conv_30d_in: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '29 days 23 hours',
+             ended_at = now() - interval '29 days 23 hours'
+         WHERE id = $1",
+    )
+    .bind(conv_30d_in)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 6. 個人練習對話：設為 30 天 1 小時前（剛超過 30 天邊界，僅計入 total_conversations）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_30d_out})),
+        ),
+    )
+    .await;
+    let conv_30d_out: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '30 days 1 hour',
+             ended_at = now() - interval '30 days 1 hour'
+         WHERE id = $1",
+    )
+    .bind(conv_30d_out)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 7. 其他學生的進行中對話與點數（不可混入）
+    let res2 = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&student2),
+            Some(json!({"topic_id": topic_active})),
+        ),
+    )
+    .await;
+    let conv_other: uuid::Uuid = json_body(res2).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (student2_id,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT user_id FROM conversations WHERE id = $1")
+            .bind(conv_other)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 8. 寫入點數異動紀錄（+10、+25 入帳，-15 扣點；points_earned 應為 35）
+    sqlx::query(
+        "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
+         VALUES
+           ($1, 10, '完成對話', 'conversation', 'c1', NULL),
+           ($1, 25, '解鎖成就', 'achievement', 'a1', NULL),
+           ($1, -15, '購買部件', 'purchase', 'p1', 15),
+           ($2, 100, '他人點數', 'conversation', 'c2', NULL)",
+    )
+    .bind(student1_id)
+    .bind(student2_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
+    assert_eq!(d["total_conversations"], 6);
+    assert_eq!(
+        d["in_progress"], 1,
+        "只有 status = 'active' 才算進行中，總結失敗不算"
+    );
+    assert_eq!(d["completed"], 0);
+    assert_eq!(
+        d["conversations_7d"], 3,
+        "現在、總結失敗(剛建立)、6天23小時前共 3 場"
+    );
+    assert_eq!(
+        d["conversations_30d"], 5,
+        "上述 3 場加上 7天1小時前、29天23小時前共 5 場"
+    );
+    assert_eq!(
+        d["points_earned"], 35,
+        "只加總正數 delta（10 + 25），忽略扣點與他人紀錄"
+    );
+}

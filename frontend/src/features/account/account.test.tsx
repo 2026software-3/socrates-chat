@@ -12,8 +12,16 @@ import { server } from '@/test/server'
  * - 教師與管理者：主標題維持「帳號」，更改密碼與檢視唯讀帳號資訊的地方；全部使用合成資料。
  */
 
-const emptyDashboard = { total_conversations: 0, completed: 0, total_turns: 0, recent: [] }
-
+const emptyDashboard = {
+  total_conversations: 0,
+  completed: 0,
+  total_turns: 0,
+  in_progress: 0,
+  conversations_30d: 0,
+  conversations_7d: 0,
+  points_earned: 0,
+  recent: [],
+}
 /** 學生的個人檔案（統計資料頁籤）會讀個人儀表板與點數；教師與管理者不會（見下面的測試）。 */
 function mockDashboard(data: object = emptyDashboard, balance = 120) {
   server.use(
@@ -287,7 +295,20 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
   ]
 
   it('renders three tabs under 個人檔案 and defaults to the profile card', async () => {
-    await openStudent({}, { total_conversations: 5, completed: 2, total_turns: 17, recent })
+    await openStudent(
+      {},
+      {
+        total_conversations: 5,
+        completed: 2,
+        total_turns: 17,
+        in_progress: 3,
+        conversations_30d: 4,
+        conversations_7d: 2,
+        points_earned: 150,
+        recent,
+      },
+      85,
+    )
     const tablist = screen.getByRole('tablist', { name: '個人檔案分頁' })
     expect(within(tablist).getByRole('tab', { name: '個人檔案', selected: true })).toBeInTheDocument()
     expect(within(tablist).getByRole('tab', { name: '統計資料', selected: false })).toBeInTheDocument()
@@ -303,7 +324,20 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
   })
 
   it('switches to 統計資料 tab and shows stats, points, recent discussions with 查看總結, and privacy note', async () => {
-    await openStudent({}, { total_conversations: 5, completed: 2, total_turns: 17, recent }, 85)
+    await openStudent(
+      {},
+      {
+        total_conversations: 5,
+        completed: 2,
+        total_turns: 17,
+        in_progress: 3,
+        conversations_30d: 4,
+        conversations_7d: 2,
+        points_earned: 150,
+        recent,
+      },
+      85,
+    )
     await userEvent.click(screen.getByRole('tab', { name: '統計資料' }))
 
     expect(await screen.findByText('已完成的討論')).toBeInTheDocument()
