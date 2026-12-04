@@ -139,11 +139,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
               <Badge variant={ended ? 'secondary' : 'default'}>{t(`chat.status.${status}`)}</Badge>
             </div>
-            {guidingQuestion ? (
-              <p data-testid="guiding-question" className="text-muted-foreground text-sm break-words whitespace-pre-line">
-                {guidingQuestion}
-              </p>
-            ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <RoundCount uncounted={uncounted} />
               <StageIndicator stage={stage} />
@@ -165,6 +160,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         </header>
 
         <ChatThread
+          opening={guidingQuestion ?? t('chat.thread.start')}
           showComposer={!ended}
           composerDisabled={ending}
           language={detail.language}
