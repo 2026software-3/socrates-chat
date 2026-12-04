@@ -295,12 +295,32 @@ fn direct_rig(
     max_sessions: Option<usize>,
     classroom_ai_routing: bool,
 ) -> Rig {
+    rig_with_idle_timeout(
+        pool,
+        scripts,
+        asr,
+        tts,
+        max_sessions,
+        classroom_ai_routing,
+        None,
+    )
+}
+
+fn rig_with_idle_timeout(
+    pool: PgPool,
+    scripts: Vec<Script>,
+    asr: Arc<dyn RealtimeAsr>,
+    tts: Arc<dyn RealtimeTts>,
+    max_sessions: Option<usize>,
+    classroom_ai_routing: bool,
+    idle_timeout: Option<Duration>,
+) -> Rig {
     register_fixture_pool(&pool);
     let probs = Arc::new(Mutex::new(VecDeque::new()));
     let probs_clone = probs.clone();
     let vad_fail = Arc::new(AtomicBool::new(false));
     let vad_fail_clone = vad_fail.clone();
-    let engine = Arc::new(VoiceEngine::with_parts(
+    let engine = VoiceEngine::with_parts(
         asr,
         tts,
         Arc::new(move || {
@@ -311,7 +331,11 @@ fn direct_rig(
         }),
         None,
         max_sessions,
-    ));
+    );
+    let engine = Arc::new(match idle_timeout {
+        Some(idle) => engine.with_idle_timeout(idle),
+        None => engine,
+    });
     let mut cfg = test_config();
     cfg.classroom_ai_routing = classroom_ai_routing;
     let ai = FakeAi::with(scripts);
@@ -881,6 +905,46 @@ async fn direct_voice_enforces_auth_csrf_single_session_and_max_sessions_cap(poo
     assert!(
         format!("{cap_err}").contains("503"),
         "expected 503 unavailable: {cap_err}"
+    );
+}
+
+/// 瀏覽器沒正常關閉連線（網路切換、休眠）時，伺服器收不到 Close。沒有存活偵測的話，那一場會一直占著
+/// 「一位學生一場」的名額，學生重新連線只會收到 409。
+#[sqlx::test]
+async fn a_client_that_went_silent_is_dropped_so_the_student_can_reconnect(pool: PgPool) {
+    let r = rig_with_idle_timeout(
+        pool,
+        vec![],
+        FakeAsr::new([]),
+        FakeTts::new(vec![]),
+        None,
+        false,
+        Some(Duration::from_millis(300)),
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+
+    let (_silent_tx, mut silent_rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut silent_rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    // 伺服器收掉這一場：先釋放名額再送 Close，所以看到結束就代表名額已經空出來
+    timeout(Duration::from_secs(10), async {
+        while let Some(Ok(frame)) = silent_rx.next().await {
+            if matches!(frame, WsMsg::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the idle session was never closed");
+
+    let (_tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
     );
 }
 
