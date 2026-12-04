@@ -226,6 +226,10 @@ fn evaluation_cases_build_production_requests_in_each_language() {
 
 #[tokio::test]
 #[ignore = "requires an explicitly configured generation and separate evaluation model; uses API quota"]
+#[expect(
+    clippy::print_stdout,
+    reason = "This opt-in evaluation writes a JSONL report of synthetic case scores, not server logs."
+)]
 async fn live_book_recommendation_evaluation() {
     dotenvy::dotenv().ok();
     let model = env::var("OPENAI_MODEL").expect("OPENAI_MODEL must be configured");
