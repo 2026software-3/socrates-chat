@@ -57,6 +57,44 @@ pub struct Book {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
+pub struct StudentBook {
+    pub id: Uuid,
+    pub title: String,
+    pub authors: Option<String>,
+    pub isbn: Option<String>,
+    pub source_url: Option<String>,
+    pub description: Option<String>,
+    pub recommendation_note: Option<String>,
+}
+
+pub async fn student_activity_books<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    activity_id: Uuid,
+    topic_id: Uuid,
+) -> Result<Vec<StudentBook>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT w.id, w.title, ed.authors, ed.isbn, ed.source_url, ed.description, ed.recommendation_note
+         FROM book_works w
+         JOIN activity_topic_books ab ON ab.book_id = w.id
+         JOIN LATERAL (
+             SELECT b.authors, b.isbn, b.source_url, b.description, b.recommendation_note
+             FROM books b
+             WHERE b.work_id = w.id AND b.is_active
+             ORDER BY b.created_at, b.id
+             LIMIT 1
+         ) ed ON true
+         WHERE ab.activity_id = $1
+           AND ab.topic_id = $2
+           AND w.is_active
+         ORDER BY w.title, w.id",
+    )
+    .bind(activity_id)
+    .bind(topic_id)
+    .fetch_all(executor)
+    .await
+}
+
 pub async fn list(
     pool: &PgPool,
     query: Option<&str>,

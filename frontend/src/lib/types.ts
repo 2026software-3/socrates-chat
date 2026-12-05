@@ -49,7 +49,14 @@ export type TopicProgress = {
   summary_ready: boolean
 }
 
-export type StudentActivity = Activity & { title_pending?: boolean; description_pending?: boolean; classroom_name: string; topics: TopicProgress[]; completed: boolean }
+export type StudentActivity = Activity & {
+  title_pending?: boolean
+  description_pending?: boolean
+  classroom_name: string
+  publisher_name?: string | null
+  topics: TopicProgress[]
+  completed: boolean
+}
 
 export type Available = { activities: StudentActivity[]; topics: Topic[] }
 
@@ -327,6 +334,16 @@ export type ClassroomAiSettings = {
   fallbacks: ModelRef[]
   confirmed_providers: string[]
   pending_job?: string | null
+}
+
+export type StudentBook = {
+  id: string
+  title: string
+  authors: string | null
+  isbn: string | null
+  source_url: string | null
+  description: string | null
+  recommendation_note: string | null
 }
 
 export type SystemAiKey = {

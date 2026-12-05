@@ -168,6 +168,7 @@ impl Modify for SessionCookie {
         complaints::submit, complaints::list, complaints::update, complaints::resend,
         argument_tree::read,
         argument_tree::create,
+        crate::books::student_activity_list,
     ),
     components(schemas(ErrorBody, classroom_store::Classroom, roster_store::StudentRow)),
     modifiers(&SessionCookie, &CommonErrorResponses),
