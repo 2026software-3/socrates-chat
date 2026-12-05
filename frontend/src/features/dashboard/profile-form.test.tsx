@@ -105,10 +105,10 @@ describe('profile form on the account page', () => {
   })
 
   it.each([
-    ['zh-TW', '最多 30 個字元。留空會顯示匯入名單時的姓名。'],
-    ['en', 'Up to 30 characters. Leave blank to show the name from the imported roster.'],
-    ['es', 'Hasta 30 caracteres. Deja el campo vacío para mostrar el nombre de la lista importada.'],
-  ] as const)('explains the imported-name fallback in %s', async (language, hint) => {
+    ['zh-TW', '最多 30 個字元；留空則顯示你的電子郵件。'],
+    ['en', 'Up to 30 characters; leave empty to show your email.'],
+    ['es', 'Hasta 30 caracteres; déjalo vacío para mostrar tu correo.'],
+  ] as const)('explains the email fallback for teachers and admins in %s', async (language, hint) => {
     mockProfileApi('小明', language)
     renderApp(null, { route: '/dashboard', lang: language })
     expect(await screen.findByText(hint, { exact: false })).toBeInTheDocument()
