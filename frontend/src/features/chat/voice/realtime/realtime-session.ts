@@ -249,6 +249,7 @@ export function createRealtimeSession(
         }
         break
       case 'socrates.turn.failed':
+        console.warn('[voice] turn failed:', loggableCode(event.code))
         cb.onReplyFailed()
         fail(event.code === 'classroom_ai_unavailable' ? 'classroomUnavailable' : 'replyFailed')
         break
