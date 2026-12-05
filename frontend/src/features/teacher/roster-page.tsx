@@ -33,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
+import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { LoadMore } from '@/components/load-more'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -359,6 +360,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
   const auth = useAuth()
   const isAdmin = auth.status === 'authed' && auth.me.roles.admin
   const [toReset, setToReset] = useState<ResetTarget>()
+  const [toCorrect, setToCorrect] = useState<StudentRow>()
   const [action, setAction] = useState<AccountAction | null>(null)
   const [reason, setReason] = useState('')
   const [confirmText, setConfirmText] = useState('')
@@ -431,6 +433,16 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
 
   const rowActions = (s: StudentRow) => (
     <>
+      {s.id && s.has_account ? (
+        <RosterActionButton
+          classroomDetail={classroomDetail}
+          disabled={classroom.is_archived}
+          aria-label={t('teacher.roster.correctLabel', { number: s.student_number })}
+          onClick={() => setToCorrect(s)}
+        >
+          {t('teacher.roster.correctNumber')}
+        </RosterActionButton>
+      ) : null}
       {resetButton(s)}
       {isAdmin && s.has_account ? (
         s.disabled ? (
@@ -482,6 +494,12 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       <MoreMenu
         label={t('common.moreActions', { name: s.display_name ?? who })}
         items={[
+          !!s.id && s.has_account && {
+            label: t('teacher.roster.correctNumber'),
+            icon: IdCard,
+            disabled: classroom.is_archived,
+            onSelect: () => setToCorrect(s),
+          },
           reset && { label: t('admin.reset.resetConfirm'), icon: KeyRound, onSelect: () => setToReset(reset) },
           isAdmin && s.has_account && (s.disabled
             ? { label: t('teacher.roster.enable'), icon: CircleCheck, disabled: pending, onSelect: () => void enable(s.id!) }
@@ -716,6 +734,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       )}
 
       <ResetPasswordDialog target={toReset} onClose={() => setToReset(undefined)} />
+      {toCorrect ? <CorrectStudentNumberDialog student={toCorrect} onClose={() => setToCorrect(undefined)} onCorrected={roster.reload} /> : null}
 
       <AccountDialog
         open={!classroom.is_archived && action?.kind === 'remove'}

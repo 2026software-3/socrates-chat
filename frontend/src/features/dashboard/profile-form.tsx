@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
 import { dictionaries, errorText, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
@@ -64,7 +64,6 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
     }
   }
 
-  const linkClass = buttonVariants({ variant: me.email ? 'outline' : 'default' })
   return (
     <Card>
       <CardContent>
@@ -73,15 +72,11 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
             {t('profile.google.title')}
           </h2>
           {resultKey ? (
-            <Alert variant={resultKey === 'profile.google.linked' ? 'default' : 'destructive'} role="status">
-              <AlertTitle>{t(resultKey)}</AlertTitle>
+            <Alert kind={resultKey === 'profile.google.linked' ? 'info' : 'error'}>
+              {t(resultKey)}
             </Alert>
           ) : null}
-          {error ? (
-            <Alert variant="destructive" role="alert">
-              <AlertTitle>{errorText(t, error)}</AlertTitle>
-            </Alert>
-          ) : null}
+          {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
           {me.email ? (
             <p className="text-sm">
               {t('profile.google.current')} <strong>{me.email}</strong>
@@ -91,9 +86,12 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
           )}
           <p className="text-muted-foreground text-xs">{t('profile.google.hint')}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <a href="/api/auth/google/link" className={linkClass}>
-              {t(me.email ? 'profile.google.change' : 'profile.google.link')}
-            </a>
+            {/* 整頁導向：授權由後端與 Google 完成，前端不處理任何 token */}
+            <Button asChild variant={me.email ? 'quiet' : 'primary'}>
+              <a href="/api/auth/google/link">
+                {t(me.email ? 'profile.google.change' : 'profile.google.link')}
+              </a>
+            </Button>
             {me.email && !confirming ? (
               <Button type="button" variant="ghost" onClick={() => setConfirming(true)}>
                 {t('profile.google.unlink')}
@@ -101,7 +99,13 @@ function GoogleLink({ me, update }: { me: Me; update: (me: Me) => void }) {
             ) : null}
             {me.email && confirming ? (
               <>
-                <Button type="button" variant="destructive" disabled={busy} onClick={() => void unlink()}>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  className="border-error text-error hover:bg-error hover:text-paper"
+                  disabled={busy}
+                  onClick={() => void unlink()}
+                >
                   {t('profile.google.unlinkConfirm')}
                 </Button>
                 <Button type="button" variant="ghost" onClick={() => setConfirming(false)}>
@@ -172,11 +176,7 @@ function Form({ me, update, password }: { me: Me; update: (me: Me) => void; pass
           <h2 id="profile-title" className="text-lg font-medium">
             {t('profile.title')}
           </h2>
-          {error ? (
-            <Alert variant="destructive" role="alert">
-              <AlertTitle>{errorText(t, error)}</AlertTitle>
-            </Alert>
-          ) : null}
+          {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
           <div className="space-y-1.5">
             <Label htmlFor="profile-name">{t('profile.name')}</Label>
             <Input
@@ -205,7 +205,7 @@ function Form({ me, update, password }: { me: Me; update: (me: Me) => void; pass
               {t('profile.save')}
             </Button>
             {password ? (
-              <Button type="button" variant="outline" onClick={password.open}>
+              <Button type="button" variant="quiet" onClick={password.open}>
                 {t('profile.password.title')}
               </Button>
             ) : (

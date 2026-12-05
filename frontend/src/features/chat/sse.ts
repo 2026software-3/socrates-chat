@@ -159,7 +159,7 @@ async function* openStreamUnnotified(url: string, init: RequestInit, signal?: Ab
 
 export function sendMessage(
   conversationId: string,
-  body: { content: string; source: string },
+  body: { content: string; source: string; language?: string },
   signal?: AbortSignal,
 ): AsyncGenerator<SendEvent> {
   return openStream(
