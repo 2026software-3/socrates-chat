@@ -12652,6 +12652,138 @@
         }
       }
     },
+    "/api/students/{id}/student-number": {
+      "put": {
+        "tags": [
+          "roster"
+        ],
+        "summary": "更正學生學號（不接受電子郵件變更）",
+        "operationId": "correct_student_number",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "學生帳號內部 UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectStudentNumberBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已更正；相同學號不重複稽核與通知"
+          },
+          "400": {
+            "description": "invalid_body / invalid_student_number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "student_number_in_use / not_a_student",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/summaries": {
       "get": {
         "tags": [
@@ -16867,6 +16999,18 @@
             "type": "string"
           }
         }
+      },
+      "CorrectStudentNumberBody": {
+        "type": "object",
+        "required": [
+          "student_number"
+        ],
+        "properties": {
+          "student_number": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Credential": {
         "type": "object",
