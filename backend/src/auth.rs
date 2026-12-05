@@ -754,9 +754,9 @@ fn dummy_hash() -> &'static str {
     HASH.get_or_init(|| password::hash(&password::generate_temporary()).unwrap_or_default())
 }
 
-/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在 blocking 執行緒上完成）。
+/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在雜湊執行緒上完成）。
 async fn verify_blocking(password: String, hash: Option<String>) -> bool {
-    tokio::task::spawn_blocking(move || {
+    password::run_hashing(move || {
         password::verify(&password, hash.as_deref().unwrap_or_else(|| dummy_hash()))
     })
     .await
@@ -764,9 +764,8 @@ async fn verify_blocking(password: String, hash: Option<String>) -> bool {
 }
 
 pub async fn hash_blocking(password: String) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || password::hash(&password))
+    password::run_hashing(move || password::hash(&password))
         .await
-        .ok()
         .and_then(Result::ok)
         .ok_or_else(ApiError::internal)
 }
