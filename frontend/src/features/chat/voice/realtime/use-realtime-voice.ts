@@ -10,6 +10,8 @@ import type { VoiceTurn, VoiceTurns } from '@/features/chat/voice/realtime/voice
 
 export type RealtimeHost = {
   conversationId: string
+  /** 學生目前的介面語言；語音開始後換了語言就結束這場語音，重新開始時改用新語言。 */
+  language: string
   turns: VoiceTurns
   appendStudent: (text: string, options: { followUp: boolean }) => void
   onSettled: () => void
@@ -25,6 +27,7 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
   const [microphone, setMicrophone] = useState<MicrophoneDiagnostics>()
 
   const sessionRef = useRef<RealtimeSession>(undefined)
+  const sessionLanguageRef = useRef<string>(undefined)
   const turnRef = useRef<VoiceTurn>(undefined)
   const unansweredRef = useRef(false)
   const fallbackRef = useRef(onUnreachable)
@@ -49,8 +52,10 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     setNotice(undefined)
     setActive(true)
     unansweredRef.current = false
+    sessionLanguageRef.current = host.language
     sessionRef.current = createRealtimeSession(
       host.conversationId,
+      host.language,
       {
         onPhase: setPhase,
         onMicrophone: setMicrophone,
@@ -93,6 +98,11 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     endTurn()
     setActive(false)
   }, [endTurn])
+
+  const language = host?.language
+  useEffect(() => {
+    if (sessionRef.current && language !== sessionLanguageRef.current) stop()
+  }, [language, stop])
 
   useEffect(
     () => () => {

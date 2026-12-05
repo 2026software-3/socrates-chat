@@ -407,10 +407,33 @@ struct ActiveReply {
     _guard: AbortOnDrop<()>,
 }
 
+/// 語音會話的語言。學生開始語音時帶了介面語言，這場語音就用它辨識、合成，
+/// 送出的每則訊息也把對話語言換成它；沒帶（舊版前端）就沿用對話目前的語言、不改動。
+pub enum SessionLanguage {
+    Requested(String),
+    Conversation(String),
+}
+
+impl SessionLanguage {
+    fn code(&self) -> &str {
+        match self {
+            Self::Requested(l) | Self::Conversation(l) => l,
+        }
+    }
+
+    fn for_turn(&self) -> Option<&str> {
+        match self {
+            Self::Requested(l) => Some(l),
+            Self::Conversation(_) => None,
+        }
+    }
+}
+
 struct SessionState<'a> {
     user: Uuid,
     conv_id: Uuid,
     conversation_lang: &'a str,
+    turn_lang: Option<&'a str>,
     iso_lang: &'static str,
     engine: &'a Arc<VoiceEngine>,
     state: &'a AppState,
@@ -482,13 +505,14 @@ fn new_id() -> String {
 pub async fn run_session(
     client: WebSocket,
     session: VoiceSession,
-    conversation_lang: String,
+    language: SessionLanguage,
     engine: Arc<VoiceEngine>,
     state: AppState,
 ) {
     let user = session.user_id();
     let conv_id = session.conversation_id();
-    let iso_lang = iso_language(&conversation_lang);
+    let conversation_lang = language.code();
+    let iso_lang = iso_language(conversation_lang);
     let mut detector = engine.detector();
     let (mut to_client, mut from_client) = client.split();
 
@@ -509,11 +533,12 @@ pub async fn run_session(
     let mut ctx = SessionState {
         user,
         conv_id,
-        conversation_lang: &conversation_lang,
+        conversation_lang,
+        turn_lang: language.for_turn(),
         iso_lang,
         engine: &engine,
         state: &state,
-        heard_tracker: HeardTracker::for_language(&conversation_lang),
+        heard_tracker: HeardTracker::for_language(conversation_lang),
         active_reply: None,
         last_item_id: None,
         last_reply_unheard: false,
@@ -815,7 +840,7 @@ where
                     ctx.conv_id,
                     content,
                     SOURCE,
-                    None,
+                    ctx.turn_lang,
                     true,
                 )
                 .await

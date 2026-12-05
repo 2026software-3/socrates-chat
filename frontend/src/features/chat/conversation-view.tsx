@@ -90,6 +90,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     if (!loaded.voice_realtime || !['zh-TW', 'en', 'es'].includes(loaded.language)) return undefined
     return {
       conversationId: loaded.id,
+      language: lang,
       turns: voiceTurns,
       appendStudent(text, { followUp }) {
         if (followUp) setUncounted((n) => n + 1)
@@ -109,7 +110,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [loaded, runtime, voiceTurns])
+  }, [loaded, lang, runtime, voiceTurns])
 
   const ended = status === 'ended'
   const guidingQuestion = useMemo(
