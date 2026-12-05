@@ -49,7 +49,7 @@ pub(crate) struct Personal {
     conversations_30d: i64,
     /// 近 7 天建立的對話場數（含個人練習與教室活動）
     conversations_7d: i64,
-    /// 累積獲得點數（只加總正數 delta）
+    /// 累積獲得點數（只加總正數 delta，不含管理者調整）
     points_earned: i64,
     /// 最近完成的 10 場，新的在前
     recent: Vec<RecentRow>,
@@ -92,7 +92,8 @@ pub(crate) async fn personal(
                     count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS conversations_7d,
                     (SELECT COALESCE(sum(delta), 0)::bigint
                      FROM point_ledger
-                     WHERE user_id = $1 AND delta > 0) AS points_earned
+                     WHERE user_id = $1 AND delta > 0
+                       AND source_type <> 'admin_adjustment') AS points_earned
              FROM conversations WHERE user_id = $1",
         )
         .bind(cu.user.id)

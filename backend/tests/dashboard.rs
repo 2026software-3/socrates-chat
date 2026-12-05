@@ -568,13 +568,16 @@ async fn personal_dashboard_counts_active_windows_and_points_earned(pool: PgPool
             .await
             .unwrap();
 
-    // 8. 寫入點數異動紀錄（+10、+25 入帳，-15 扣點；points_earned 應為 35）
+    // 8. 寫入點數異動紀錄（+10、+25 入帳，-15 扣點，管理者調整 +500／-500／+40 不計；points_earned 應為 35）
     sqlx::query(
         "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
          VALUES
            ($1, 10, '完成對話', 'conversation', 'c1', NULL),
            ($1, 25, '解鎖成就', 'achievement', 'a1', NULL),
            ($1, -15, '購買部件', 'purchase', 'p1', 15),
+           ($1, 500, '誤加', 'admin_adjustment', 'adj1', NULL),
+           ($1, -500, '更正', 'admin_adjustment', 'adj2', NULL),
+           ($1, 40, '補發', 'admin_adjustment', 'adj3', NULL),
            ($2, 100, '他人點數', 'conversation', 'c2', NULL)",
     )
     .bind(student1_id)
@@ -600,7 +603,7 @@ async fn personal_dashboard_counts_active_windows_and_points_earned(pool: PgPool
     );
     assert_eq!(
         d["points_earned"], 35,
-        "只加總正數 delta（10 + 25），忽略扣點與他人紀錄"
+        "只加總正數 delta（10 + 25），忽略扣點、管理者調整與他人紀錄"
     );
 }
 

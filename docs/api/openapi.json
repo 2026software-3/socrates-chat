@@ -18975,7 +18975,7 @@
           "points_earned": {
             "type": "integer",
             "format": "int64",
-            "description": "累積獲得點數（只加總正數 delta）"
+            "description": "累積獲得點數（只加總正數 delta，不含管理者調整）"
           },
           "recent": {
             "type": "array",
