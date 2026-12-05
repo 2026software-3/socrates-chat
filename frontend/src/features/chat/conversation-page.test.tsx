@@ -102,9 +102,9 @@ describe('ConversationPage: opening line', () => {
     expect(within(await opening()).getByText('說說你對這個題目的第一個想法吧。')).toBeInTheDocument()
   })
 
-  it('uses the language of the conversation page', async () => {
-    mockDetail(makeDetail({ guiding_questions: [] }, []))
-    renderPage({ lang: 'en' })
+  it('uses the conversation language, not the interface language', async () => {
+    mockDetail(makeDetail({ language: 'en', guiding_questions: [] }, []))
+    renderPage({ lang: 'es' })
     expect(within(await screen.findByTestId('opening')).getByText('Share your first thought about this topic.')).toBeInTheDocument()
   })
 
@@ -112,7 +112,7 @@ describe('ConversationPage: opening line', () => {
     mockDetail(makeDetail({ guiding_questions: questions }, []))
     renderPage()
     await opening()
-    expect(screen.getByText(/回合/).textContent).toMatch(/0/)
+    expect(screen.getByText('回合：0')).toBeInTheDocument()
   })
 
   it('stays above the conversation once the student has replied', async () => {
