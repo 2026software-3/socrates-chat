@@ -1328,6 +1328,7 @@ mod tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            language_guard: crate::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_millis(50),
             ai_total_timeout: Duration::from_millis(50),
             argument_tree_timeout: Duration::from_millis(50),

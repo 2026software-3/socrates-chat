@@ -119,6 +119,7 @@ pub fn test_config() -> Config {
         voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
+        language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
         ai_first_token_timeout: Duration::from_millis(200),
         ai_total_timeout: Duration::from_millis(1000),
         argument_tree_timeout: Duration::from_millis(1000),

@@ -451,6 +451,49 @@ pub fn closing_instruction(language: &str) -> &'static str {
     }
 }
 
+/// 歷史或學生這一則是另一種語言時，模型會跟著那種語言回覆，所以在最後一則學生訊息後面再指定一次。
+/// 只用在請求裡，不寫進對話紀錄。
+pub fn language_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Language for this response: the student is now using English. Reply ONLY in English from this response on, even if the student writes in another language or earlier turns in this conversation are in another language. Keep the same output format."
+        }
+        "es" => {
+            "Idioma de esta respuesta: el estudiante ahora usa español. Responde SOLO en español a partir de esta respuesta, aunque el estudiante escriba en otro idioma o los turnos anteriores de la conversación estén en otro idioma. Mantén el mismo formato de salida."
+        }
+        _ => {
+            "本次回覆語言：學生現在使用繁體中文。從這次回覆起只用繁體中文（台灣用字，不用簡體字）回覆，即使學生用其他語言書寫，或前面的對話是其他語言。輸出格式不變。"
+        }
+    }
+}
+
+pub fn language_retry_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your previous attempt was not in English. Write the whole visible reply in English."
+        }
+        "es" => {
+            "Tu intento anterior no estaba en español. Escribe toda la respuesta visible en español."
+        }
+        _ => "上一次的回覆不是繁體中文。整段正文都必須用繁體中文書寫。",
+    }
+}
+
+/// 已送出的文字放在它前面的 assistant 訊息。
+pub fn continuation_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your reply above was cut off because part of it was not in English. Continue it from exactly where it stops, writing ONLY in English. Do not repeat what is already written and do not start over. Then finish with the same output format: the rest of the visible reply, then the META line and its JSON."
+        }
+        "es" => {
+            "Tu respuesta de arriba se interrumpió porque una parte no estaba en español. Continúala exactamente desde donde se detiene, escribiendo SOLO en español. No repitas lo que ya está escrito ni empieces de nuevo. Luego termina con el mismo formato de salida: el resto de la respuesta visible, después la línea META y su JSON."
+        }
+        _ => {
+            "你上面的回覆因為有一部分不是繁體中文而被中斷。請從它停下的地方直接接著寫，只用繁體中文（台灣用字，不用簡體字）。不要重複已經寫過的內容，也不要重新開始。最後照原本的輸出格式結束：先寫完給學生看的回覆，再輸出 META 那一行與 JSON。"
+        }
+    }
+}
+
 fn guiding_questions_section(language: &str, questions: &[String]) -> String {
     if questions.is_empty() {
         return String::new();

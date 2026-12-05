@@ -277,3 +277,26 @@ describe('createChatAdapter', () => {
     expect(out).toEqual([])
   })
 })
+
+describe('per-turn language (S-12.1)', () => {
+  it('sends the interface language read at send time', async () => {
+    const calls: unknown[] = []
+    mockSend(calls, [delta('Why?'), doneFrame])
+    let lang = 'zh-TW'
+    const adapter = createChatAdapter({ conversationId: 'c1', takeLanguage: () => lang })
+    await drain(adapter.run(runOptions([userMsg('u1')])))
+    lang = 'en'
+    await drain(adapter.run(runOptions([userMsg('u1'), userMsg('u2', 'Because')])))
+    expect(calls).toEqual([
+      { content: '合成問題', source: 'text', language: 'zh-TW' },
+      { content: 'Because', source: 'text', language: 'en' },
+    ])
+  })
+
+  it('omits the language when none is provided', async () => {
+    const calls: unknown[] = []
+    mockSend(calls, [doneFrame])
+    await drain(createChatAdapter({ conversationId: 'c1' }).run(runOptions([userMsg('u1')])))
+    expect(calls).toEqual([{ content: '合成問題', source: 'text' }])
+  })
+})

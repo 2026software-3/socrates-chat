@@ -110,7 +110,7 @@ describe('realtime session', () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve()
   }
   async function connected(interruptible = true) {
-    const session = createRealtimeSession('conv1', cb, interruptible)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, interruptible)
     await flush()
     FakeSocket.last.open()
     await flush()
@@ -149,12 +149,12 @@ describe('realtime session', () => {
   })
 
   it('builds a same-origin websocket url', () => {
-    expect(realtimeUrl('c1', { protocol: 'https:', host: 'a.example' })).toBe('wss://a.example/api/conversations/c1/voice')
-    expect(realtimeUrl('c1', { protocol: 'http:', host: 'localhost:5173' })).toBe('ws://localhost:5173/api/conversations/c1/voice')
+    expect(realtimeUrl('c1', 'en', { protocol: 'https:', host: 'a.example' })).toBe('wss://a.example/api/conversations/c1/voice?language=en')
+    expect(realtimeUrl('c1', 'zh-TW', { protocol: 'http:', host: 'localhost:5173' })).toBe('ws://localhost:5173/api/conversations/c1/voice?language=zh-TW')
   })
 
   it('reports listening only after the server answered', async () => {
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(cb.onPhase).toHaveBeenLastCalledWith('connecting')
     FakeSocket.last.open()
@@ -178,7 +178,7 @@ describe('realtime session', () => {
   })
 
   it('does not send audio before the socket is open', async () => {
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(startFrameCapture).not.toHaveBeenCalled()
     session.close()
@@ -624,7 +624,7 @@ describe('realtime session', () => {
     ]
 
     it.each(ways)('is retried with a new socket when it %s, keeping the microphone', async (_name, fail) => {
-      createRealtimeSession('conv1', cb, true)
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
       await flush()
       const first = FakeSocket.last
       await attempt(fail)
@@ -641,7 +641,7 @@ describe('realtime session', () => {
     })
 
     it('starts the new socket’s audio from seq 0', async () => {
-      createRealtimeSession('conv1', cb, true)
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
       await flush()
       await attempt((ws) => ws.drop())
       sendFrame()
@@ -653,7 +653,7 @@ describe('realtime session', () => {
     })
 
     it.each(ways)('reports the service as unreachable after the last retry when it %s', async (_name, fail) => {
-      createRealtimeSession('conv1', cb, true)
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
       await flush()
       for (let tries = 0; tries < 3; tries += 1) {
         expect(cb.onClosed).not.toHaveBeenCalled()
@@ -675,7 +675,7 @@ describe('realtime session', () => {
     })
 
     it('counts one failure once even when the browser reports both an error and a close', async () => {
-      createRealtimeSession('conv1', cb, true)
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
       await flush()
       FakeSocket.last.open()
       await flush()
@@ -690,7 +690,7 @@ describe('realtime session', () => {
     })
 
     it('is not retried after the session was closed', async () => {
-      const session = createRealtimeSession('conv1', cb, true)
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
       await flush()
       const first = FakeSocket.last
       await attempt((ws) => ws.drop())
@@ -701,7 +701,7 @@ describe('realtime session', () => {
   })
 
   it('gives up when the server stays silent', async () => {
-    createRealtimeSession('conv1', cb, true)
+    createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     FakeSocket.last.open()
     await flush()
@@ -774,7 +774,7 @@ describe('realtime session', () => {
   ] as const)('maps microphone failure %s without opening a socket', async (kind, reason) => {
     vi.mocked(openMicrophone).mockRejectedValueOnce(new MicrophoneError(kind))
     const before = FakeSocket.last
-    createRealtimeSession('conv1', cb, true)
+    createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(cb.onClosed).toHaveBeenCalledWith(reason)
     expect(FakeSocket.last).toBe(before)
@@ -809,7 +809,7 @@ describe('realtime session', () => {
         }),
     )
     const before = FakeSocket.last
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     session.close()
     await flush()
     finish({} as never)
@@ -821,7 +821,7 @@ describe('realtime session', () => {
   it('stops the capture when it finishes starting after close', async () => {
     let finish: (c: { stop: () => void }) => void = () => {}
     vi.mocked(startFrameCapture).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     FakeSocket.last.open()
     await flush()

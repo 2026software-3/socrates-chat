@@ -74,6 +74,7 @@ pub struct Config {
     pub wrap_up_turn: u32,
     /// 回合上限：第幾回合時直接結束。
     pub max_turns: u32,
+    pub language_guard: crate::lang_check::GuardSettings,
     pub ai_first_token_timeout: Duration,
     pub ai_total_timeout: Duration,
     pub argument_tree_timeout: Duration,
@@ -201,6 +202,20 @@ pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigErr
             "WRAP_UP_TURN and MAX_TURNS must satisfy 1 <= WRAP_UP_TURN <= MAX_TURNS <= 1000".into(),
         ))
     }
+}
+
+fn language_guard_settings() -> Result<crate::lang_check::GuardSettings, ConfigError> {
+    let default = crate::lang_check::GuardSettings::default();
+    let settings = crate::lang_check::GuardSettings {
+        window_units: parse_or("LANGUAGE_GUARD_WINDOW_UNITS", default.window_units)?,
+        max_foreign_share: parse_or(
+            "LANGUAGE_GUARD_MAX_FOREIGN_SHARE",
+            default.max_foreign_share,
+        )?,
+        max_retries: parse_or("LANGUAGE_GUARD_MAX_RETRIES", default.max_retries)?,
+    };
+    settings.validate().map_err(ConfigError)?;
+    Ok(settings)
 }
 
 /// 以逗號分隔的信箱清單，去空白並轉小寫。
@@ -336,6 +351,7 @@ impl Config {
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
+        let language_guard = language_guard_settings()?;
         let request_timeout_secs: u64 = parse_or("REQUEST_TIMEOUT_SECS", 10)?;
         if request_timeout_secs == 0 {
             return Err(ConfigError(
@@ -510,6 +526,7 @@ impl Config {
             },
             wrap_up_turn,
             max_turns,
+            language_guard,
             ai_first_token_timeout: Duration::from_secs(parse_or(
                 "AI_FIRST_TOKEN_TIMEOUT_SECS",
                 15,
