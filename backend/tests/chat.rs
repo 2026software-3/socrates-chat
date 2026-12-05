@@ -750,3 +750,78 @@ async fn stored_rewind_state_is_complete_and_only_on_student_messages(pool: PgPo
             .is_err()
     );
 }
+
+/// 新規則對話照實際流程：每則學生訊息存的是上一則 AI 回覆帶來的晉級與覆蓋之後、自己的回覆之前的狀態。
+#[sqlx::test]
+async fn dimension_rule_messages_keep_the_state_before_their_reply(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Script::Reply(vec![
+            r#"你怎麼看？<<<META>>>{"question_type":"reason","advance":true,"question_dimensions":["d1"]}"#,
+        ]),
+        Script::Reply(vec![
+            r#"那另一個情境呢？<<<META>>>{"question_type":"reason","advance":true,"answered_dimensions":["d1"],"question_dimensions":["d2"],"response_kind":"answered"}"#,
+        ]),
+        Script::Reply(vec![
+            r#"再說說理由？<<<META>>>{"question_type":"reason","advance":true,"answered_dimensions":["d2"],"question_dimensions":["d3"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+    let dimensions: Vec<Value> = (1..=6)
+        .map(|n| {
+            json!({
+                "id": format!("d{n}"),
+                "name": {"zh_tw": format!("立場{n}"), "en": format!("Position {n}"), "es": format!("Postura {n}")},
+                "description": {"zh_tw": "贊成或反對", "en": "Agree or disagree", "es": "Acuerdo o desacuerdo"},
+                "rubric": ["強烈反對", "稍微反對", "無感", "稍微贊成", "強烈贊成"]
+            })
+        })
+        .collect();
+    sqlx::query(
+        "UPDATE topics SET radar_scale = 'stance', dimensions = $2,
+             dimensions_prompt_version = 'topic-stance-dimensions-v1', dimensions_language = 'zh-TW'
+         WHERE id = (SELECT topic_id FROM conversations WHERE id = $1)",
+    )
+    .bind(id)
+    .bind(sqlx::types::Json(dimensions))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE conversations SET dimension_rules = true WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for text in [
+        "我會轉向。",
+        "因為五個人比一個人重要。",
+        "數量本身就有道德分量。",
+    ] {
+        assert_eq!(say(&app, &a.student, &conv, text).await, StatusCode::OK);
+    }
+
+    let student = |stage, covered: &[&str], turn| {
+        (
+            "student".to_string(),
+            Some(stage),
+            Some(false),
+            Some(covered.iter().map(|d| d.to_string()).collect()),
+            Some(turn),
+        )
+    };
+    let ai = ("ai".to_string(), None, None, None, None);
+    assert_eq!(
+        rewind_states(&pool, &conv).await,
+        [
+            student(1, &[], 1),
+            ai.clone(),
+            student(2, &[], 2),
+            ai.clone(),
+            student(3, &["d1"], 3),
+            ai,
+        ]
+    );
+}
