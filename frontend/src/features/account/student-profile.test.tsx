@@ -23,7 +23,18 @@ function mockStudent(overrides: Partial<Me> = {}, { patch }: { patch?: (body: { 
   const deletes: string[] = []
   server.use(
     http.get('/api/me', () => HttpResponse.json(me)),
-    http.get('/api/dashboard/me', () => HttpResponse.json({ total_conversations: 0, completed: 0, total_turns: 0, recent: [] })),
+    http.get('/api/dashboard/me', () =>
+      HttpResponse.json({
+        total_conversations: 0,
+        completed: 0,
+        total_turns: 0,
+        in_progress: 0,
+        conversations_30d: 0,
+        conversations_7d: 0,
+        points_earned: 0,
+        recent: [],
+      }),
+    ),
     http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
     http.get('/api/catalog', () => HttpResponse.json({
       topics: [],

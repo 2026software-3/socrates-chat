@@ -531,7 +531,14 @@ async fn generate(
         let (result, trace) = crate::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(route.ai.as_ref(), state, reply, &req, guard)),
+            diagnostics::traced(attempt(
+                route.ai.as_ref(),
+                state,
+                reply,
+                &req,
+                guard,
+                conv.dimension_rules,
+            )),
         )
         .await;
         activity.record(
@@ -632,6 +639,7 @@ async fn attempt(
     reply: &LiveReply,
     req: &AiRequest,
     guard: Guard<'_>,
+    scrub: bool,
 ) -> Result<(String, TurnMeta), (AiError, bool)> {
     let start = Instant::now();
     let total_deadline = start + state.config.ai_total_timeout;
@@ -651,6 +659,8 @@ async fn attempt(
             };
         let mut got_chunk = false;
         let mut splitter = MetaSplitter::default();
+        // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
+        let mut filter = scrub.then(crate::dimension_dialogue::ReplyFilter::default);
         let mut rejected = None;
         loop {
             let limit = if got_chunk {
@@ -665,7 +675,10 @@ async fn attempt(
                 Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
                 Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                     got_chunk = true;
-                    let out = splitter.push(&chunk);
+                    let mut out = splitter.push(&chunk);
+                    if let Some(filter) = filter.as_mut() {
+                        out = filter.push(&out);
+                    }
                     if out.is_empty() {
                         continue;
                     }
@@ -680,7 +693,11 @@ async fn attempt(
         }
         if rejected.is_none() {
             let delimited = splitter.has_meta();
-            let (rest, meta_raw) = splitter.finish();
+            let (mut rest, meta_raw) = splitter.finish();
+            if let Some(mut filter) = filter {
+                rest = filter.push(&rest);
+                rest.push_str(&filter.finish());
+            }
             let pushed = monitor.push(&rest);
             emit(reply, &mut sent, &mut emitted, &pushed.passed);
             let tail = match pushed.rejected {
