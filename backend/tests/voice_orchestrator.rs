@@ -1818,3 +1818,242 @@ async fn voice_rejects_an_unsupported_language(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_body(res).await["error"]["code"], "invalid_language");
 }
+
+// ---------- 已經顯示在畫面上、卻沒能開始這一輪的發言不能在重整後消失 ----------
+
+async fn student_messages(pool: &PgPool, conv: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT content FROM messages
+         WHERE conversation_id = $1::uuid AND role = 'student' ORDER BY seq",
+    )
+    .bind(conv)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// 輪詢到資料庫裡有 `n` 則學生訊息為止，回傳內容。
+async fn wait_until_student_messages(pool: &PgPool, conv: &str, n: usize) -> Vec<String> {
+    for _ in 0..500 {
+        let saved = student_messages(pool, conv).await;
+        if saved.len() >= n {
+            return saved;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    student_messages(pool, conv).await
+}
+
+#[sqlx::test]
+async fn an_utterance_refused_after_a_failed_turn_is_saved_so_a_reload_keeps_it(pool: PgPool) {
+    // 語音會話已連線（last_reply_unheard = false）時，同一場對話從文字端送出訊息且 AI 失敗，
+    // 留下還沒回覆的學生訊息；這時在語音裡說話會被 submit_failed（unanswered_message）拒收，
+    // 但這句話已經顯示在畫面上，必須存下來讓重整後還在。
+    let r = direct_rig(
+        pool.clone(),
+        vec![Fail, Fail],
+        FakeAsr::new(["第二句"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    let res = send(
+        &r.app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conv}/messages"),
+            Some(&a.student),
+            Some(json!({"content": "第一句"})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let _ = text_body(res).await;
+    assert_eq!(student_messages(&pool, &conv).await, vec!["第一句"]);
+
+    speak(&r, &mut tx).await;
+    let mut shown = None;
+    loop {
+        let ev = next_event(&mut rx).await;
+        if ev["type"] == "conversation.item.input_audio_transcription.completed" {
+            shown = ev["transcript"].as_str().map(String::from);
+        }
+        if ev["type"] == "socrates.turn.failed" {
+            assert_eq!(ev["code"], "submit_failed");
+            assert!(ev.get("recoverable").is_none());
+            break;
+        }
+    }
+    assert_eq!(shown.as_deref(), Some("第二句"));
+
+    let saved = wait_until_student_messages(&pool, &conv, 2).await;
+    assert_eq!(
+        saved,
+        vec!["第一句", "第二句"],
+        "what the student saw must survive a reload"
+    );
+}
+
+#[sqlx::test]
+async fn an_utterance_still_waiting_for_the_student_to_finish_is_saved_when_the_session_ends(
+    pool: PgPool,
+) {
+    let asr_gate = Arc::new(Notify::new());
+    let r = direct_rig(
+        pool.clone(),
+        vec![Reply(vec!["不應呼叫 AI"])],
+        FakeAsr::gated(asr_gate.clone(), ["第一句"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_stopped" {
+            break;
+        }
+    }
+    // 第一句還在辨識時，學生已開始說第二句，所以辨識完也不會開回覆
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 8).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_started" {
+            break;
+        }
+    }
+    asr_gate.notify_one();
+    loop {
+        let ev = next_event(&mut rx).await;
+        if ev["type"] == "conversation.item.input_audio_transcription.completed" {
+            assert_eq!(ev["transcript"], "第一句");
+            break;
+        }
+    }
+    assert_eq!(r.ai.request_count(), 0);
+
+    // 還沒送出就離開（關頁面、斷線）
+    tx.close().await.unwrap();
+
+    let saved = wait_until_student_messages(&pool, &conv, 1).await;
+    assert_eq!(saved, vec!["第一句"]);
+    assert_eq!(r.ai.request_count(), 0, "saving must not start a reply");
+}
+
+#[sqlx::test]
+async fn unsent_utterances_do_not_pile_up_without_a_limit(pool: PgPool) {
+    let r = direct_rig(
+        pool.clone(),
+        (0..14).map(|_| Fail).collect(),
+        FakeAsr::new(["一", "二", "三", "四", "五", "六", "七"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    for _ in 0..5 {
+        speak(&r, &mut tx).await;
+        let failed = event_of_type(&mut rx, "socrates.turn.failed").await;
+        assert_eq!(failed["code"], "ai_failed");
+        assert_eq!(failed["recoverable"], true);
+    }
+
+    // 第六句超過未回覆上限：被拒（submit_failed）並結束會話，也不再存進資料庫
+    speak(&r, &mut tx).await;
+    let refused = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(refused["code"], "submit_failed");
+    assert!(refused.get("recoverable").is_none());
+    timeout(Duration::from_secs(5), async {
+        while rx.next().await.is_some() {}
+    })
+    .await
+    .expect("the server should close the refused session");
+
+    // 重連後第七句一樣受限於上限
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+    speak(&r, &mut tx).await;
+    let refused = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(refused["code"], "submit_failed");
+    assert!(refused.get("recoverable").is_none());
+    timeout(Duration::from_secs(5), async {
+        while rx.next().await.is_some() {}
+    })
+    .await
+    .expect("the server should close the refused session");
+
+    assert_eq!(
+        student_messages(&pool, &conv).await,
+        vec!["一", "二", "三", "四", "五"],
+        "at most five unanswered student messages are kept"
+    );
+}
+
+#[sqlx::test]
+async fn an_oversized_pending_utterance_is_not_saved(pool: PgPool) {
+    let asr_gate = Arc::new(Notify::new());
+    let too_long: &'static str = Box::leak("字".repeat(4001).into_boxed_str());
+    let r = direct_rig(
+        pool.clone(),
+        vec![],
+        FakeAsr::gated(asr_gate.clone(), [too_long]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_stopped" {
+            break;
+        }
+    }
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 8).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_started" {
+            break;
+        }
+    }
+    asr_gate.notify_one();
+    loop {
+        if next_event(&mut rx).await["type"]
+            == "conversation.item.input_audio_transcription.completed"
+        {
+            break;
+        }
+    }
+    tx.close().await.unwrap();
+    // 伺服器存完（或決定不存）才會送出結束的 Close
+    timeout(Duration::from_secs(5), async {
+        while rx.next().await.is_some() {}
+    })
+    .await
+    .expect("the server should close the session");
+
+    assert!(student_messages(&pool, &conv).await.is_empty());
+}

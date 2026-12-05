@@ -339,6 +339,7 @@ export function createRealtimeSession(
         }
         break
       case 'socrates.turn.failed':
+        console.warn('[voice] turn failed:', loggableCode(event.code))
         if (event.recoverable === true && event.code !== 'classroom_ai_unavailable') {
           // 辨識、語音偵測這一句沒成功：還沒有送出任何訊息，只提醒再說一次。
           // AI 回覆或語音合成這一輪沒成功：標成可重試，會話繼續。

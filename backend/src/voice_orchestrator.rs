@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     cascade::{HeardTracker, VoiceSession, record_heard},
-    chat::{MAX_MESSAGE_CHARS, Submitted, rejoin_message, submit_message},
+    chat::{MAX_MESSAGE_CHARS, Submitted, rejoin_message, save_unsent_message, submit_message},
     config::ConfigError,
     reply::{Abandoned, ReplyText, begin_text_stream},
     voice_sentence::SentenceSplitter,
@@ -500,6 +500,23 @@ impl SessionState<'_> {
         self.last_reply_unheard = false;
         true
     }
+
+    /// 已經送到瀏覽器畫面上、卻沒能開始這一輪的發言：存下來，重整後還在，學生可以按「重試」。
+    /// 存不起來也不影響結束流程；日誌只記錯誤碼，不記內容。
+    async fn save_unsent(&self, text: &str) {
+        if let Err(e) = save_unsent_message(
+            self.state,
+            self.user,
+            self.conv_id,
+            text,
+            SOURCE,
+            self.turn_lang,
+        )
+        .await
+        {
+            tracing::warn!(code = e.code, "could not save an unsent voice utterance");
+        }
+    }
 }
 
 async fn send_json<S>(tx: &mut S, value: Value) -> Result<(), ()>
@@ -859,6 +876,12 @@ pub async fn run_session(
         }
     }
 
+    // 離開時還在等學生說完的發言：畫面上已經有了，不存的話重整後就不見
+    if !ctx.pending_utterances.is_empty() {
+        let text = std::mem::take(&mut ctx.pending_utterances).join(" ");
+        ctx.save_unsent(&text).await;
+    }
+
     drop(ctx.active_reply);
     drop(session);
     let _ = to_client.send(ClientFrame::Close(None)).await;
@@ -1047,6 +1070,8 @@ where
                 tokio::time::sleep(REPLY_WAIT_STEP).await;
             }
             Err(_) => {
+                // 這句已經顯示在畫面上（例如上一則還沒有回覆）：存成學生訊息，重整後還在
+                ctx.save_unsent(content).await;
                 send_turn_failed(to_client, ctx.state, SUBMIT_FAILED).await;
                 return false;
             }
