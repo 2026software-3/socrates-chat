@@ -31,6 +31,21 @@ impl Edition {
             .as_deref()
             .is_some_and(|value| language_matches(value, language))
     }
+
+    fn is_native(&self, language: &str) -> bool {
+        self.language
+            .as_deref()
+            .is_some_and(|value| native_language_matches(value, language))
+    }
+}
+
+/// Lowercased alphanumeric characters only, for comparing titles, authors and quotes.
+pub(super) fn normalized(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 pub(super) fn language_codes(language: &str) -> (&'static [&'static str], Option<&'static str>) {
@@ -129,22 +144,12 @@ impl Candidate {
 }
 
 fn has_native_edition(editions: &[Edition], language: &str) -> bool {
-    editions.iter().any(|edition| {
-        edition
-            .language
-            .as_deref()
-            .is_some_and(|value| native_language_matches(value, language))
-    })
+    editions.iter().any(|edition| edition.is_native(language))
 }
 
 fn prefer_native_editions(editions: &mut Vec<Edition>, language: &str) {
     if has_native_edition(editions, language) {
-        editions.retain(|edition| {
-            edition
-                .language
-                .as_deref()
-                .is_some_and(|value| native_language_matches(value, language))
-        });
+        editions.retain(|edition| edition.is_native(language));
     }
 }
 
@@ -182,6 +187,12 @@ fn same_edition(first: &Edition, second: &Edition) -> bool {
             .any(|source| second.external_sources.contains(source))
 }
 
+fn shares_edition(first: &[Edition], second: &[Edition]) -> bool {
+    first
+        .iter()
+        .any(|edition| second.iter().any(|other| same_edition(edition, other)))
+}
+
 fn external_candidates(
     books: Vec<RecommendationEdition>,
     category: RecommendationCategory,
@@ -194,19 +205,14 @@ fn external_candidates(
         let Some(edition) = Edition::from_external(source_edition.book.clone(), category) else {
             continue;
         };
+        let edition_slice = std::slice::from_ref(&edition);
         if !edition.matches(language)
-            || local.iter().any(|candidate| {
-                candidate
-                    .editions
-                    .iter()
-                    .any(|other| same_edition(&edition, other))
-            })
-            || groups.iter().any(|(_, candidate)| {
-                candidate
-                    .editions
-                    .iter()
-                    .any(|other| same_edition(&edition, other))
-            })
+            || local
+                .iter()
+                .any(|candidate| shares_edition(edition_slice, &candidate.editions))
+            || groups
+                .iter()
+                .any(|(_, candidate)| shares_edition(edition_slice, &candidate.editions))
         {
             continue;
         }
@@ -267,13 +273,6 @@ pub(super) struct Proposal {
 // Only matching uses the shortened form. The full source title is always preserved
 // in the AI input and snapshot, including annotations that may identify a derivative.
 fn title_matches(proposed: &str, actual: &str) -> bool {
-    fn normalized(value: &str) -> String {
-        value
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
     fn without_annotation(value: &str) -> &str {
         let value = value.trim();
         value
@@ -312,12 +311,6 @@ impl Proposal {
     }
 
     pub(super) fn matches(&self, book: &crate::book_sources::BookCandidate) -> bool {
-        fn normalized(text: &str) -> String {
-            text.chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect()
-        }
         let title = normalized(&self.title);
         let author = normalized(&self.author);
         !title.is_empty()
@@ -632,14 +625,16 @@ pub(super) async fn generate(
     let mut external_results: Vec<(usize, Recommendation)> = Vec::new();
     // Preserve per-proposal Google-first semantics, but assess each source's candidates
     // together. Only books with no accepted Google candidate reach Open Library.
-    for (provider, category) in [
+    for (provider, category, provider_name) in [
         (
             RecommendationSource::GoogleBooks,
             RecommendationCategory::GoogleBooks,
+            "Google Books",
         ),
         (
             RecommendationSource::OpenLibrary,
             RecommendationCategory::OpenLibrary,
+            "Open Library",
         ),
     ] {
         let mut owners = Vec::new();
@@ -653,10 +648,6 @@ pub(super) async fn generate(
             };
             let query = resolution.query()?;
             let started = std::time::Instant::now();
-            let provider_name = match provider {
-                RecommendationSource::GoogleBooks => "Google Books",
-                RecommendationSource::OpenLibrary => "Open Library",
-            };
             let books = if let Some(identity) = &cached[index] {
                 if identity
                     .editions
@@ -717,13 +708,10 @@ pub(super) async fn generate(
                 .filter(|edition| resolution.matches(&edition.book))
                 .collect();
             for mut candidate in external_candidates(books, category, local, &source.language) {
-                if external_results.iter().any(|(_, book)| {
-                    candidate.editions.iter().any(|edition| {
-                        book.editions
-                            .iter()
-                            .any(|other| same_edition(edition, other))
-                    })
-                }) {
+                if external_results
+                    .iter()
+                    .any(|(_, book)| shares_edition(&candidate.editions, &book.editions))
+                {
                     accepted.insert(index);
                     continue;
                 }
@@ -743,13 +731,7 @@ pub(super) async fn generate(
         for book in additional {
             let selected = candidates
                 .iter()
-                .position(|candidate| {
-                    candidate.editions.iter().any(|edition| {
-                        book.editions
-                            .iter()
-                            .any(|other| same_edition(edition, other))
-                    })
-                })
+                .position(|candidate| shares_edition(&candidate.editions, &book.editions))
                 .ok_or(INVALID_OUTPUT)?;
             let owner = owners[selected];
             if cached[owner].is_none() {
@@ -764,14 +746,10 @@ pub(super) async fn generate(
                 .await;
             }
             accepted.insert(owner);
-            if !external_results.iter().any(|(_, other)| {
-                book.editions.iter().any(|edition| {
-                    other
-                        .editions
-                        .iter()
-                        .any(|other| same_edition(edition, other))
-                })
-            }) {
+            if !external_results
+                .iter()
+                .any(|(_, other)| shares_edition(&book.editions, &other.editions))
+            {
                 external_results.push((owner, book));
             }
         }

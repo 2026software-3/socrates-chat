@@ -221,14 +221,7 @@ pub(crate) async fn read(
         RecommendationStatus::Failed | RecommendationStatus::Interrupted
     ) {
         view.retry_at = row.retry_at;
-    }
-    if matches!(
-        view.status,
-        RecommendationStatus::Failed | RecommendationStatus::Interrupted
-    ) {
-        let mut conn = state.pool.acquire().await?;
-        view.can_retry = store::eligible(&mut conn, id).await?;
-        drop(conn);
+        view.can_retry = store::eligible(&mut *state.pool.acquire().await?, id).await?;
         if view.status == RecommendationStatus::Interrupted {
             view.error_code = Some(INTERRUPTED.into());
         }

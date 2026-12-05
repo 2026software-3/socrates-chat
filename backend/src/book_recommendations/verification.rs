@@ -1,6 +1,6 @@
 //! Public-book evidence resolution; never send dialogue or summaries to search/extraction.
 use super::{
-    selection::{AI_FAILED, INVALID_OUTPUT, Proposal, SOURCE_FAILED},
+    selection::{AI_FAILED, INVALID_OUTPUT, Proposal, SOURCE_FAILED, normalized},
     store::Source,
     trace,
 };
@@ -93,13 +93,6 @@ struct Choice {
     isbn: Option<String>,
     source_index: Option<usize>,
     quote: String,
-}
-fn normalized(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 fn field_supported(value: &str, limit: usize, text: &str) -> bool {
     !value.trim().is_empty()
