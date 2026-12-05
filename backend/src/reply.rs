@@ -181,7 +181,7 @@ pub async fn claim_generation(state: &AppState, id: Uuid) -> Result<bool, sqlx::
     Ok(r.rows_affected() > 0)
 }
 
-async fn release_generation(state: &AppState, id: Uuid) {
+pub(crate) async fn release_generation(state: &AppState, id: Uuid) {
     if let Err(e) = sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
         .bind(id)
         .execute(&state.pool)

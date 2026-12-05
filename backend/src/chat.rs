@@ -755,6 +755,30 @@ pub(crate) async fn rejoin_message(
     }))
 }
 
+/// 語音辨識出來、這一輪卻沒能開始（送出被拒、辨識失敗、連線結束）的發言：存成沒有回覆的學生訊息，
+/// 不產生回覆。這句話已經顯示在學生的畫面上，不存的話重整頁面就消失；存下來之後，學生可以在對話裡按「重試」。
+/// 上一則學生訊息還沒有回覆時疊在後面，回合數不變（同 [`rejoin_message`]）。
+pub(crate) async fn save_unsent_message(
+    state: &AppState,
+    user: Uuid,
+    id: Uuid,
+    content: &str,
+    source: &str,
+    language: Option<&str>,
+) -> Result<(), ApiError> {
+    let saved = match submit_message(state, user, id, content, source, language, true).await {
+        Err(e) if e.code == "unanswered_message" => {
+            rejoin_message(state, user, id, content, source).await?
+        }
+        other => Some(other?),
+    };
+    // 兩條路徑都順便取得了產生回覆的權利；這裡只存訊息，馬上還回去，重試才拿得到
+    if let Some(Submitted::Reply { conversation, .. }) = saved {
+        reply::release_generation(state, conversation.id).await;
+    }
+    Ok(())
+}
+
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct SentMessage {
     #[serde(flatten)]
