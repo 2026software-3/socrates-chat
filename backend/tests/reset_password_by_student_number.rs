@@ -1,6 +1,3 @@
-//! #413（F-30.8）：管理者以學號重設沒有電子郵件的學生密碼（S-01.4、S-08.2 第 1 節）。
-//! 全部使用合成資料。
-
 mod common;
 
 use axum::{
@@ -46,9 +43,8 @@ async fn reset_by_student_number(
     reset(app, cookie, json!({"student_number": student_number})).await
 }
 
-/// 管理者把一位沒有電子郵件的學生匯入教室，回傳匯入時給的臨時密碼。
 async fn import_student_without_email(app: &Router, a: &Actors, student_number: &str) -> String {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.admin,
         &a.classroom,
@@ -67,7 +63,6 @@ async fn admin_resets_a_student_without_email_by_student_number(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let old = import_student_without_email(&app, &a, "11234567A").await;
-    // 學號大小寫不分：小寫也能指定到同一個帳號
     let res = reset_by_student_number(&app, Some(&a.admin), "11234567a").await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
@@ -97,7 +92,6 @@ async fn student_reset_clears_sessions_and_the_lockout(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     let cookie = session_cookie(&res).unwrap();
 
-    // 連續輸錯達鎖定門檻（同一登入帳號輸入、同一來源 IP）
     for _ in 0..5 {
         assert_eq!(
             login_account(&app, "11234567A", "wrong-password-xyz")
@@ -120,7 +114,6 @@ async fn student_reset_clears_sessions_and_the_lockout(pool: PgPool) {
         .unwrap()
         .to_string();
 
-    // 重設後鎖定解除，舊 session 失效
     assert_eq!(
         send(&app, get("/api/me", Some(&cookie))).await.status(),
         StatusCode::UNAUTHORIZED
@@ -208,7 +201,6 @@ async fn a_student_with_an_email_reset_by_student_number_returns_and_audits_the_
 ) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // seed 的學生有學號 10000000A 與信箱 student@example.com
     let res = reset_by_student_number(&app, Some(&a.admin), "10000000a").await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
@@ -222,8 +214,6 @@ async fn a_student_with_an_email_reset_by_student_number_returns_and_audits_the_
             .unwrap();
     assert_eq!(targets, vec![("student@example.com".to_string(),)]);
 
-    // 同一組臨時密碼學號與信箱都能登入
-    // 失敗訊息只用固定標籤，不把帳號本身印出來
     for (label, account) in [
         ("student ID", "10000000A"),
         ("email", "student@example.com"),
@@ -250,7 +240,6 @@ async fn a_rejected_non_admin_attempt_leaves_the_password_unchanged(pool: PgPool
         let res = reset_by_student_number(&app, cookie.map(String::as_str), "11234567A").await;
         assert_eq!(res.status(), expected);
     }
-    // 原本的臨時密碼仍然有效，也沒有留下任何重設的稽核紀錄
     assert_eq!(
         login_account(&app, "11234567A", &temp).await.status(),
         StatusCode::OK

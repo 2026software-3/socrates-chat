@@ -1,5 +1,3 @@
-//! F-36 / S-17：客訴與寄信。全部使用合成資料；寄信對象是測試內的假 SMTP 伺服器。
-
 mod common;
 
 use std::{
@@ -62,9 +60,6 @@ async fn list(app: &axum::Router, admin: &str, query: &str) -> Vec<Value> {
     v.as_array().unwrap().clone()
 }
 
-// ---------------------------------------------------------------- 假 SMTP
-
-/// 收到的一封信：信封收件人與 DATA 原文。
 #[derive(Clone, Debug)]
 struct Mail {
     recipients: Vec<String>,
@@ -81,7 +76,6 @@ impl Mail {
             .map(|l| l[prefix.len()..].trim().to_string())
     }
 
-    /// 解開 base64 內文（實作固定用 base64 傳輸編碼）。
     fn body(&self) -> String {
         let (_, body) = self.data.split_once("\r\n\r\n").expect("沒有內文");
         let joined: String = body.split_whitespace().collect();
@@ -95,12 +89,10 @@ struct FakeSmtp {
 }
 
 impl FakeSmtp {
-    /// `reject_rcpt` 為真時，對收件人回 550（模擬被拒）。
     async fn start(reject_rcpt: bool) -> Self {
         Self::start_slow(reject_rcpt, Duration::ZERO).await
     }
 
-    /// 與 `start` 相同，但收到信件內容後先等 `delay` 才回應（讓同時進來的重寄有機會重疊）。
     async fn start_slow(reject_rcpt: bool, delay: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -190,7 +182,6 @@ fn smtp_config(port: u16) -> SmtpConfig {
     }
 }
 
-/// 一個已經關掉的埠：連線會被拒。
 async fn closed_port() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     l.local_addr().unwrap().port()
@@ -202,7 +193,6 @@ fn app_with_smtp(pool: PgPool, smtp: Option<SmtpConfig>) -> axum::Router {
     test_app_with_config(pool, FakeAi::with(vec![]), config)
 }
 
-/// 等背景寄信結束（狀態不再是 pending）。
 async fn settled(app: &axum::Router, admin: &str, id: &str) -> Value {
     for _ in 0..100 {
         let rows = list(app, admin, "").await;
@@ -225,8 +215,6 @@ async fn only_complaint_id(app: &axum::Router, admin: &str) -> String {
     rows[0]["id"].as_str().unwrap().to_string()
 }
 
-// ---------------------------------------------------------------- 送出的權限
-
 #[sqlx::test]
 async fn only_logged_in_students_and_teachers_can_submit(pool: PgPool) {
     let app = app_with_smtp(pool, None);
@@ -235,14 +223,12 @@ async fn only_logged_in_students_and_teachers_can_submit(pool: PgPool) {
     let (status, _) = call(&app, "POST", SUBMIT, None, Some(complaint("連不上"))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    // 尚未開通（名單外）的帳號
     let (status, v) = submit(&app, &a.outsider, complaint("連不上")).await;
     assert_eq!(
         (status, v["error"]["code"].as_str()),
         (StatusCode::FORBIDDEN, Some("not_enrolled"))
     );
 
-    // 純管理者不是學生或教師
     let (status, v) = submit(&app, &a.admin, complaint("連不上")).await;
     assert_eq!(
         (status, v["error"]["code"].as_str()),
@@ -301,7 +287,6 @@ async fn description_and_category_are_validated(pool: PgPool) {
     }
     assert!(list(&app, &a.admin, "").await.is_empty());
 
-    // 上限正好 2000 字（以字元計，不是位元組），前後空白去掉
     let exactly = "字".repeat(2000);
     assert_eq!(
         submit(&app, &a.student, complaint(&format!("  {exactly}\n")))
@@ -312,7 +297,6 @@ async fn description_and_category_are_validated(pool: PgPool) {
     let rows = list(&app, &a.admin, "").await;
     assert_eq!(rows[0]["description"], exactly);
 
-    // 四種類別都收；每次送完清掉，避免撞到每小時 3 則的上限
     for category in ["connection", "voice", "content", "other"] {
         sqlx::query("DELETE FROM complaints")
             .execute(&pool)
@@ -342,7 +326,6 @@ async fn a_conversation_can_only_be_attached_by_its_owner(pool: PgPool) {
         StatusCode::NO_CONTENT
     );
 
-    // 別人的對話、不存在的對話、教師附對話：一律 404，不透露是否存在
     for (cookie, id) in [
         (&other, conv.clone()),
         (&a.student, uuid::Uuid::new_v4().to_string()),
@@ -360,8 +343,6 @@ async fn a_conversation_can_only_be_attached_by_its_owner(pool: PgPool) {
     assert_eq!(rows[0]["conversation_id"], conv);
     assert_eq!(rows[0]["classroom_name"], "測試教室");
 }
-
-// ---------------------------------------------------------------- 限流
 
 #[sqlx::test]
 async fn at_most_three_per_hour_per_person(pool: PgPool) {
@@ -383,7 +364,6 @@ async fn at_most_three_per_hour_per_person(pool: PgPool) {
             Some("complaint_rate_limited")
         )
     );
-    // 被擋下的不保存；別人不受影響
     assert_eq!(list(&app, &a.admin, "").await.len(), 3);
     assert_eq!(
         submit(&app, &other, complaint("別人")).await.0,
@@ -410,14 +390,12 @@ async fn the_hourly_window_slides_and_the_daily_cap_is_ten(pool: PgPool) {
     let app = app_with_smtp(pool.clone(), None);
     let a = seed_actors(&app).await;
 
-    // 3 則都在 2 小時前：不佔每小時額度，這一則可以送（今天共 4 則）
     seed_old_complaints(&pool, "student@example.com", 3, 2).await;
     assert_eq!(
         submit(&app, &a.student, complaint("現在的")).await.0,
         StatusCode::NO_CONTENT
     );
 
-    // 再補 6 則在 5 小時前（今天共 10 則）：每小時額度還有，但每日已滿
     seed_old_complaints(&pool, "student@example.com", 6, 5).await;
     let (status, v) = submit(&app, &a.student, complaint("第十一則")).await;
     assert_eq!(
@@ -428,7 +406,6 @@ async fn the_hourly_window_slides_and_the_daily_cap_is_ten(pool: PgPool) {
         )
     );
 
-    // 超過 24 小時的不算進每日額度
     sqlx::query(
         "UPDATE complaints SET created_at = now() - interval '25 hours' WHERE description = 'seed'",
     )
@@ -440,8 +417,6 @@ async fn the_hourly_window_slides_and_the_daily_cap_is_ten(pool: PgPool) {
         StatusCode::NO_CONTENT
     );
 }
-
-// ---------------------------------------------------------------- 管理介面
 
 #[sqlx::test]
 async fn only_admins_can_list_view_and_change_complaints(pool: PgPool) {
@@ -482,7 +457,6 @@ async fn only_admins_can_list_view_and_change_complaints(pool: PgPool) {
             expected
         );
     }
-    // 沒被改動
     assert_eq!(list(&app, &a.admin, "").await[0]["status"], "open");
 }
 
@@ -505,7 +479,6 @@ async fn admin_sees_the_description_verbatim_with_the_submitter(pool: PgPool) {
     assert_eq!(row["submitter_role"], "student");
     assert!(row["conversation_id"].is_null());
     assert!(row["classroom_name"].is_null());
-    // 不洩漏學號與電子郵件
     let text = row.to_string();
     assert!(
         !text.contains("10000000A") && !text.contains("student@example.com"),
@@ -531,7 +504,6 @@ async fn status_changes_are_audited_without_the_description(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "resolved");
-    // 沒有變更就不再記
     assert_eq!(
         call(
             &app,
@@ -612,8 +584,6 @@ async fn status_changes_are_audited_without_the_description(pool: PgPool) {
     );
 }
 
-// ---------------------------------------------------------------- 寄信
-
 #[sqlx::test]
 async fn without_smtp_the_complaint_is_kept_and_the_mail_is_skipped(pool: PgPool) {
     let app = app_with_smtp(pool, None);
@@ -654,7 +624,6 @@ async fn the_mail_has_the_complaint_but_no_personal_identifiers(pool: PgPool) {
             .unwrap()
             .contains("noreply@example.test")
     );
-    // 標題只有編號與類別，不含描述
     assert_eq!(
         mail.header("Subject").unwrap(),
         format!("Complaint {id} (content)")
@@ -672,7 +641,6 @@ async fn the_mail_has_the_complaint_but_no_personal_identifiers(pool: PgPool) {
     ] {
         assert!(text.contains(expected), "信裡缺少 {expected}：\n{text}");
     }
-    // 不含學號、電子郵件與對話原文
     for forbidden in ["10000000A", "student@example.com", "對話原文不能出現在信裡"] {
         assert!(
             !text.contains(forbidden),
@@ -703,7 +671,6 @@ async fn the_classroom_is_only_in_the_mail_when_a_conversation_is_attached(pool:
 
 #[sqlx::test]
 async fn a_failed_mail_keeps_the_complaint_and_can_be_resent(pool: PgPool) {
-    // 連線被拒：提交者照常成功，狀態 failed
     let app = app_with_smtp(pool.clone(), Some(smtp_config(closed_port().await)));
     let a = seed_actors(&app).await;
     assert_eq!(
@@ -713,7 +680,6 @@ async fn a_failed_mail_keeps_the_complaint_and_can_be_resent(pool: PgPool) {
     let id = only_complaint_id(&app, &a.admin).await;
     assert_eq!(settled(&app, &a.admin, &id).await["mail_status"], "failed");
 
-    // 管理者修好設定後重寄（同一個資料庫，換一個有伺服器的應用程式）
     let smtp = FakeSmtp::start(false).await;
     let fixed = app_with_smtp(pool.clone(), Some(smtp.config()));
     let admin = login_as(&fixed, "sub-admin", "admin@example.com").await;
@@ -732,7 +698,6 @@ async fn a_failed_mail_keeps_the_complaint_and_can_be_resent(pool: PgPool) {
 
 #[sqlx::test]
 async fn two_concurrent_resends_send_exactly_one_mail(pool: PgPool) {
-    // 先在沒有 SMTP 的情況下送出，狀態是 skipped；之後有伺服器了，同時按兩次重寄
     let app = app_with_smtp(pool.clone(), None);
     let a = seed_actors(&app).await;
     assert_eq!(
@@ -753,8 +718,7 @@ async fn two_concurrent_resends_send_exactly_one_mail(pool: PgPool) {
     assert_eq!(first.0, StatusCode::NO_CONTENT);
     assert_eq!(second.0, StatusCode::NO_CONTENT);
     assert_eq!(settled(&fixed, &admin, &id).await["mail_status"], "sent");
-    // 再等一下，確認沒有第二封晚到
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    wait_until_background_idle().await;
     assert_eq!(smtp.mails().len(), 1);
 }
 
@@ -773,7 +737,6 @@ async fn startup_requeues_only_stale_pending_complaints(pool: PgPool) {
     let app = socrates_chat_backend::app(state.clone());
     let a = seed_actors(&app).await;
     for text in ["卡住的", "剛開始寄的", "舊版留下的"] {
-        // 直接寫入：不經過背景寄信
         sqlx::query(
             "INSERT INTO complaints (user_id, category, description, submitter_role)
              SELECT id, 'other', $1, 'student' FROM users WHERE email = 'student@example.com'",
@@ -791,7 +754,6 @@ async fn startup_requeues_only_stale_pending_complaints(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    // 「舊版留下的」沒有開始時間（migration 之前就卡住的列）
     let _ = &a;
 
     let n = socrates_chat_backend::complaints::requeue_stale(&state).await;
@@ -832,8 +794,6 @@ async fn a_rejecting_server_also_gives_failed(pool: PgPool) {
     let id = only_complaint_id(&app, &a.admin).await;
     assert_eq!(settled(&app, &a.admin, &id).await["mail_status"], "failed");
 }
-
-// ---------------------------------------------------------------- 帳號刪除
 
 #[sqlx::test]
 async fn deleting_a_student_deletes_their_complaints_only(pool: PgPool) {

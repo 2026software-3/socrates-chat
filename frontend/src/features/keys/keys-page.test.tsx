@@ -25,7 +25,6 @@ const key = (over: Partial<TeacherKey> = {}): TeacherKey => ({
 
 type Call = { method: string; url: string; body?: unknown }
 
-/** 有狀態的假後端：記錄寫入類請求。 */
 function mockKeys(initial: TeacherKey[]) {
   const keys = [...initial]
   const calls: Call[] = []
@@ -163,7 +162,6 @@ describe('KeysPage', () => {
     const { keys } = mockKeys([key({ status: 'invalid', status_at: '2026-11-18T02:00:00Z' })])
     server.use(
       http.post('/api/teacher/keys/:id/test', () => {
-        // 後端在測試可用時把狀態清為 ok
         keys[0] = key()
         return HttpResponse.json({ result: 'usable' })
       }),
@@ -201,6 +199,28 @@ describe('KeysPage', () => {
     server.use(http.post('/api/teacher/keys/:id/test', () => HttpResponse.json({ result: 'connection_failed' })))
     await userEvent.click(screen.getByRole('button', { name: '測試 OpenAI …aaaa 的 key' }))
     expect(await screen.findByText('連線失敗')).toBeInTheDocument()
+  })
+
+  it('aborts a pending key test when leaving the page and shows nothing afterwards (S-20)', async () => {
+    mockKeys([key()])
+    let aborted = false
+    let started = false
+    server.use(
+      http.post('/api/teacher/keys/:id/test', ({ request }) => {
+        started = true
+        return new Promise<Response>((_, reject) => {
+          request.signal.addEventListener('abort', () => {
+            aborted = true
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        })
+      }),
+    )
+    const view = render()
+    await userEvent.click(await screen.findByRole('button', { name: '測試 OpenAI …aaaa 的 key' }))
+    await waitFor(() => expect(started).toBe(true))
+    view.unmount()
+    await waitFor(() => expect(aborted).toBe(true))
   })
 
   it('shows the rate limit message when testing too often', async () => {

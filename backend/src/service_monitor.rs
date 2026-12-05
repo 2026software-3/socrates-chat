@@ -1,5 +1,3 @@
-//! Container health probes and their status history (F-39.1 / S-09.3).
-
 use std::{
     collections::{BTreeMap, HashSet},
     fmt,
@@ -29,7 +27,6 @@ use crate::{
 };
 
 const DATABASE: &str = "database";
-/// 背景探測間隔：預設 30 秒，可用 `SERVICE_PROBE_INTERVAL_SECS` 在 10 至 300 秒之間調整（S-09.3）。
 pub const DEFAULT_PROBE_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_PROBE_INTERVAL_SECS: u64 = 10;
 const MAX_PROBE_INTERVAL_SECS: u64 = 300;
@@ -145,7 +142,7 @@ enum Status {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
-enum Failure {
+enum ServiceFailure {
     ConnectionFailed,
     Timeout,
     #[serde(rename = "non_2xx")]
@@ -167,13 +164,13 @@ struct StatusEvent {
     service_name: String,
     status: EventStatus,
     occurred_at: DateTime<Utc>,
-    failure: Option<Failure>,
+    failure: Option<ServiceFailure>,
 }
 
 #[derive(Clone, Default, Serialize, ToSchema)]
 struct CurrentStatus {
     status: Status,
-    failure: Option<Failure>,
+    failure: Option<ServiceFailure>,
     response_time_ms: Option<u64>,
     checked_at: Option<DateTime<Utc>>,
     last_healthy_at: Option<DateTime<Utc>>,
@@ -194,13 +191,11 @@ enum Trigger {
 }
 
 struct ProbeResult {
-    failure: Option<Failure>,
+    failure: Option<ServiceFailure>,
     response_time_ms: Option<u64>,
 }
 
 impl ProbeState {
-    /// Only scheduled probes count toward the consecutive-failure rule, so repeated manual
-    /// checks cannot shorten the debounce window. A manual failure still refreshes the probe data.
     fn observe(&mut self, result: ProbeResult, at: DateTime<Utc>, trigger: Trigger) {
         self.current.checked_at = Some(at);
         self.current.response_time_ms = result.response_time_ms;
@@ -254,7 +249,6 @@ struct Service {
     state: std::sync::Mutex<ProbeState>,
     last_manual: std::sync::Mutex<Option<Instant>>,
     in_flight: Mutex<()>,
-    /// Status changes whose database write failed, oldest first. Retried on the next check.
     outbox: std::sync::Mutex<Vec<StatusEvent>>,
 }
 
@@ -295,10 +289,20 @@ impl Service {
 pub(crate) struct Monitor {
     http: Client,
     services: Vec<Service>,
+    voice: std::sync::Mutex<Vec<std::sync::Arc<Service>>>,
+    metrics: std::sync::Arc<crate::metrics::Metrics>,
 }
 
 impl Monitor {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(config: &[MonitoredService]) -> Self {
+        Self::with_metrics(config, std::sync::Arc::default())
+    }
+
+    pub(crate) fn with_metrics(
+        config: &[MonitoredService],
+        metrics: std::sync::Arc<crate::metrics::Metrics>,
+    ) -> Self {
         let database = Service::new(
             DATABASE.into(),
             ServiceText::Text("PostgreSQL".into()),
@@ -327,44 +331,76 @@ impl Monitor {
             .timeout(READY_DB_TIMEOUT)
             .build()
             .expect("failed to construct service probe HTTP client");
-        Self { http, services }
-    }
-
-    async fn probe(&self, service: &Service, pool: &PgPool) -> ProbeResult {
-        let start = Instant::now();
-        let elapsed = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let failure = if let Some(url) = &service.endpoint {
-            match self.http.get(url.clone()).send().await {
-                Ok(response) => {
-                    return ProbeResult {
-                        failure: (!response.status().is_success()).then_some(Failure::Non2xx),
-                        response_time_ms: Some(elapsed()),
-                    };
-                }
-                Err(error) if error.is_timeout() => Failure::Timeout,
-                Err(_) => Failure::ConnectionFailed,
-            }
-        } else {
-            match crate::probe_database(pool).await {
-                Ok(Ok(_)) => {
-                    return ProbeResult {
-                        failure: None,
-                        response_time_ms: Some(elapsed()),
-                    };
-                }
-                Err(_) | Ok(Err(sqlx::Error::PoolTimedOut)) => Failure::Timeout,
-                Ok(Err(_)) => Failure::ConnectionFailed,
-            }
-        };
-        ProbeResult {
-            failure: Some(failure),
-            response_time_ms: None,
+        Self {
+            http,
+            services,
+            voice: std::sync::Mutex::default(),
+            metrics,
         }
     }
 
-    // The caller serializes checks for this service, including event persistence.
-    async fn check(&self, service: &Service, pool: &PgPool, trigger: Trigger) {
+    async fn probe(&self, service: &Service, pool: &PgPool) -> ProbeResult {
+        crate::telemetry::in_component_span_with_target(
+            "service_probe",
+            "health_check",
+            Some(&service.name),
+            async {
+                let start = Instant::now();
+                let elapsed_ms = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let result = if let Some(url) = &service.endpoint {
+                    let mut req = self.http.get(url.clone());
+                    // 只透傳 W3C traceparent，不帶 cookie 或授權標頭。
+                    if let Some(tp) = crate::telemetry::current_traceparent() {
+                        req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
+                    }
+                    match req.send().await {
+                        Ok(response) => ProbeResult {
+                            failure: (!response.status().is_success())
+                                .then_some(ServiceFailure::Non2xx),
+                            response_time_ms: Some(elapsed_ms()),
+                        },
+                        Err(error) if error.is_timeout() => ProbeResult {
+                            failure: Some(ServiceFailure::Timeout),
+                            response_time_ms: None,
+                        },
+                        Err(_) => ProbeResult {
+                            failure: Some(ServiceFailure::ConnectionFailed),
+                            response_time_ms: None,
+                        },
+                    }
+                } else {
+                    match crate::probe_database(pool).await {
+                        Ok(Ok(_)) => ProbeResult {
+                            failure: None,
+                            response_time_ms: Some(elapsed_ms()),
+                        },
+                        Err(_) | Ok(Err(sqlx::Error::PoolTimedOut)) => ProbeResult {
+                            failure: Some(ServiceFailure::Timeout),
+                            response_time_ms: None,
+                        },
+                        Ok(Err(_)) => ProbeResult {
+                            failure: Some(ServiceFailure::ConnectionFailed),
+                            response_time_ms: None,
+                        },
+                    }
+                };
+                let outcome = match result.failure {
+                    None => "ok",
+                    Some(ServiceFailure::ConnectionFailed) => "connection_failed",
+                    Some(ServiceFailure::Timeout) => "timeout",
+                    Some(ServiceFailure::Non2xx) => "non_2xx",
+                };
+                self.metrics
+                    .record_service_probe(&service.name, outcome, start.elapsed());
+                result
+            },
+        )
+        .await
+    }
+
+    async fn check(&self, service: &Service, pool: &PgPool, trigger: Trigger) -> bool {
         let result = self.probe(service, pool).await;
+        let ok = result.failure.is_none();
         let pending = {
             let mut state = lock(&service.state);
             state.observe(result, Utc::now(), trigger);
@@ -384,19 +420,26 @@ impl Monitor {
             match tokio::time::timeout(HISTORY_TIMEOUT, record_event(pool, event)).await {
                 Ok(Ok(())) => written += 1,
                 Ok(Err(error)) => {
-                    tracing::warn!(class = %crate::error::db_error_class(&error), "service status event write failed");
+                    tracing::warn!(
+                        service = %service.name,
+                        class = %crate::error::db_error_class(&error),
+                        "service status event write failed"
+                    );
                     break;
                 }
                 Err(_) => {
-                    tracing::warn!("service status event write timed out");
+                    tracing::warn!(
+                        service = %service.name,
+                        "service status event write timed out"
+                    );
                     break;
                 }
             }
         }
         lock(&service.outbox).drain(..written);
+        ok
     }
 
-    /// 周邊服務（不含資料庫）的狀態摘要，給首頁健康度使用。
     pub(crate) fn summary(&self) -> ServiceSummary {
         let mut summary = ServiceSummary::default();
         for service in self.services.iter().filter(|s| s.name != DATABASE) {
@@ -410,47 +453,180 @@ impl Monitor {
         summary
     }
 
-    async fn view(&self, pool: &PgPool, period_days: i64) -> ServicesView {
-        let now = Utc::now();
-        let names: Vec<_> = self
-            .services
+    pub(crate) fn statuses(&self) -> Vec<(String, bool)> {
+        let voice = self.voice_services();
+        self.services
             .iter()
-            .map(|service| service.name.as_str())
-            .collect();
-        let history = tokio::time::timeout(HISTORY_TIMEOUT, load_history(pool, &names, now)).await;
-        let mut history = match history {
-            Ok(Ok(events)) => Some(events),
-            Ok(Err(error)) => {
-                tracing::warn!(class = %crate::error::db_error_class(&error), "service status history read failed");
-                None
-            }
-            Err(_) => {
-                tracing::warn!("service status history read timed out");
-                None
-            }
-        };
-        let mut services: Vec<_> = self
-            .services
-            .iter()
+            .chain(voice.iter().map(|service| &**service))
             .map(|service| {
-                let mut row = service.view();
-                if let Some(events) = history
-                    .as_mut()
-                    .and_then(|history| history.remove(&service.name))
-                {
-                    row.availability =
-                        availability(&events, now - TimeDelta::days(period_days), now);
-                    row.recent_events = events.into_iter().rev().take(RECENT_EVENTS).collect();
-                }
-                row
+                (
+                    service.name.clone(),
+                    lock(&service.state).current.status == Status::Healthy,
+                )
+            })
+            .collect()
+    }
+
+    async fn view(&self, pool: &PgPool, period_days: i64) -> ServicesView {
+        let services: Vec<_> = self.services.iter().collect();
+        let rows = rows(&services, pool, period_days).await;
+        ServicesView {
+            services: rows.views,
+            history_available: rows.history_available,
+            period_days,
+            voice_nodes: Vec::new(),
+            voice_service_nodes: Vec::new(),
+        }
+    }
+
+    /// 讓即時語音節點（S-19 的 cascade 節點）與語音服務節點（S-19.1 的 ASR／TTS）各有一個監控項目。
+    pub(crate) fn sync_voice(
+        &self,
+        nodes: &[crate::voice_nodes::Node],
+        service_nodes: &[crate::voice_service_nodes::ServiceNode],
+    ) {
+        let realtime = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "即時語音".into()),
+            ("en".into(), "Real-time voice".into()),
+            ("es".into(), "Voz en tiempo real".into()),
+        ]));
+        let speech_input = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "語音輸入".into()),
+            ("en".into(), "Voice input".into()),
+            ("es".into(), "Entrada de voz".into()),
+        ]));
+        let speech_output = ServiceText::Translations(BTreeMap::from([
+            ("zh-TW".into(), "語音回覆".into()),
+            ("en".into(), "Voice replies".into()),
+            ("es".into(), "Respuestas de voz".into()),
+        ]));
+        let mut wanted: Vec<(String, String, Url, ServiceText)> = nodes
+            .iter()
+            .filter_map(|node| {
+                let endpoint = crate::voice_nodes::health_url(&node.realtime_url)?;
+                Some((
+                    voice_service_name(node.id),
+                    node.name.clone(),
+                    endpoint,
+                    realtime.clone(),
+                ))
             })
             .collect();
-        services.sort_by_key(|service| service.current.status != Status::Unhealthy);
-        ServicesView {
-            services,
-            history_available: history.is_some(),
-            period_days,
+        wanted.extend(service_nodes.iter().filter_map(|node| {
+            let endpoint = crate::voice_service_nodes::health_url(node.kind, &node.url)?;
+            let impact = match node.kind {
+                crate::voice_service_nodes::Kind::Asr => speech_input.clone(),
+                crate::voice_service_nodes::Kind::Tts => speech_output.clone(),
+            };
+            Some((
+                voice_service_node_name(node.kind, node.id),
+                node.name.clone(),
+                endpoint,
+                impact,
+            ))
+        }));
+        let mut voice = lock(&self.voice);
+        voice.retain(|service| {
+            wanted.iter().any(|(name, label, endpoint, _)| {
+                *name == service.name
+                    && service.endpoint.as_ref() == Some(endpoint)
+                    && matches!(&service.label, ServiceText::Text(text) if text == label)
+            })
+        });
+        for (name, label, endpoint, impact) in wanted {
+            if voice.iter().all(|service| service.name != name) {
+                let target = endpoint_target(&endpoint);
+                voice.push(std::sync::Arc::new(Service::new(
+                    name,
+                    ServiceText::Text(label),
+                    impact,
+                    Some(endpoint),
+                    Some(target),
+                )));
+            }
         }
+    }
+
+    fn voice_services(&self) -> Vec<std::sync::Arc<Service>> {
+        lock(&self.voice).clone()
+    }
+
+    async fn voice_views(
+        &self,
+        pool: &PgPool,
+        period_days: i64,
+    ) -> std::collections::HashMap<String, ServiceView> {
+        let owned = self.voice_services();
+        let services: Vec<_> = owned.iter().map(|service| &**service).collect();
+        rows(&services, pool, period_days)
+            .await
+            .views
+            .into_iter()
+            .map(|view| (view.name.clone(), view))
+            .collect()
+    }
+}
+
+pub(crate) fn voice_service_name(id: crate::voice_nodes::NodeId) -> String {
+    format!("voice-node:{id}")
+}
+
+pub(crate) fn voice_service_node_name(
+    kind: crate::voice_service_nodes::Kind,
+    id: crate::voice_nodes::NodeId,
+) -> String {
+    format!("voice-service:{}:{id}", kind.as_str())
+}
+
+fn endpoint_target(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    match url.port() {
+        Some(port) => format!("{host}:{port}{}", url.path()),
+        None => format!("{host}{}", url.path()),
+    }
+}
+
+struct Rows {
+    views: Vec<ServiceView>,
+    history_available: bool,
+}
+
+async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> Rows {
+    let now = Utc::now();
+    let names: Vec<_> = services
+        .iter()
+        .map(|service| service.name.as_str())
+        .collect();
+    let history = tokio::time::timeout(HISTORY_TIMEOUT, load_history(pool, &names, now)).await;
+    let mut history = match history {
+        Ok(Ok(events)) => Some(events),
+        Ok(Err(error)) => {
+            tracing::warn!(class = %crate::error::db_error_class(&error), "service status history read failed");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("service status history read timed out");
+            None
+        }
+    };
+    let mut views: Vec<_> = services
+        .iter()
+        .map(|service| {
+            let mut row = service.view();
+            if let Some(events) = history
+                .as_mut()
+                .and_then(|history| history.remove(&service.name))
+            {
+                row.availability = availability(&events, now - TimeDelta::days(period_days), now);
+                row.recent_events = events.into_iter().rev().take(RECENT_EVENTS).collect();
+            }
+            row
+        })
+        .collect();
+    views.sort_by_key(|service| service.current.status != Status::Unhealthy);
+    Rows {
+        views,
+        history_available: history.is_some(),
     }
 }
 
@@ -472,21 +648,44 @@ pub fn parse_probe_interval(raw: Option<&str>) -> Result<Duration, ConfigError> 
         })
 }
 
+async fn run_scheduled_cycle(state: &AppState) {
+    crate::telemetry::in_component_span("background_job", "service_monitor_cycle", async {
+        let job_metric = state.metrics.track_background_job("service_monitor");
+        let monitor = &state.service_monitor;
+        monitor.sync_voice(
+            &state.voice_nodes.all(state).await,
+            &state.voice_service_nodes.all(&state.pool).await,
+        );
+        let voice = monitor.voice_services();
+        let all = monitor
+            .services
+            .iter()
+            .chain(voice.iter().map(|service| &**service));
+        let results = join_all(all.map(|service| async {
+            if let Ok(_guard) = service.in_flight.try_lock() {
+                monitor
+                    .check(service, &state.pool, Trigger::Scheduled)
+                    .await
+            } else {
+                true
+            }
+        }))
+        .await;
+        let all_ok = results.into_iter().all(std::convert::identity);
+        job_metric.finish(if all_ok { "ok" } else { "degraded" });
+    })
+    .await;
+}
+
 pub fn spawn(state: &AppState) {
-    let monitor = state.service_monitor.clone();
-    let pool = state.pool.clone();
+    let state = state.clone();
     let probe_interval = state.config.service_probe_interval;
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(probe_interval);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
-            join_all(monitor.services.iter().map(|service| async {
-                if let Ok(_guard) = service.in_flight.try_lock() {
-                    monitor.check(service, &pool, Trigger::Scheduled).await;
-                }
-            }))
-            .await;
+            run_scheduled_cycle(&state).await;
         }
     });
 }
@@ -579,11 +778,47 @@ pub(crate) struct ServiceSummary {
     pub unknown: u32,
 }
 
+/// 即時語音節點（S-19）：監控資料與周邊服務相同（狀態、回應時間、可用率、歷史），另加節點自己的欄位。
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ServiceVoiceNode {
+    #[serde(flatten)]
+    service: ServiceView,
+    /// `active`、`draining` 或 `disabled`
+    node_status: String,
+    /// 是否接新場次的路由判斷（連續 3 次探測失敗為 false），與 `status` 的判斷規則不同
+    healthy: bool,
+    sessions: usize,
+    /// 環境節點預設不設上限
+    max_sessions: Option<usize>,
+}
+
+/// 語音服務節點（S-19.1，即時語音用的 ASR／TTS）：監控資料同上，另加節點自己的欄位，管理頁可編輯。
+#[derive(Serialize, ToSchema)]
+pub(crate) struct ServiceVoiceServiceNode {
+    #[serde(flatten)]
+    service: ServiceView,
+    /// 環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID
+    id: String,
+    /// `asr` 或 `tts`
+    kind: String,
+    url: String,
+    /// `active`、`draining` 或 `disabled`
+    node_status: String,
+    /// 是否接新請求的路由判斷（連續 3 次探測失敗為 false）
+    healthy: bool,
+    /// 目前進行中的請求數
+    in_flight: usize,
+    /// 環境節點由環境變數決定，不能改也不能刪
+    read_only: bool,
+}
+
 #[derive(Serialize, ToSchema)]
 pub(crate) struct ServicesView {
     services: Vec<ServiceView>,
     history_available: bool,
     period_days: i64,
+    voice_nodes: Vec<ServiceVoiceNode>,
+    voice_service_nodes: Vec<ServiceVoiceServiceNode>,
 }
 
 #[derive(Deserialize)]
@@ -624,9 +859,47 @@ pub(crate) async fn list(
         .map(|Query(query)| query.period_days.unwrap_or(RETENTION_DAYS))
         .filter(|days| (1..=RETENTION_DAYS).contains(days))
         .ok_or_else(|| ApiError::bad_request("invalid_service_period", "期間須介於 1 至 30 天"))?;
-    Ok(Json(
-        state.service_monitor.view(&state.pool, period_days).await,
-    ))
+    let monitor = &state.service_monitor;
+    let nodes = state.voice_nodes.all(&state).await;
+    let service_nodes = state.voice_service_nodes.all(&state.pool).await;
+    monitor.sync_voice(&nodes, &service_nodes);
+    let (mut view, mut voice) = tokio::join!(
+        monitor.view(&state.pool, period_days),
+        monitor.voice_views(&state.pool, period_days)
+    );
+    let voice_targets: Vec<_> = voice.values().filter_map(|v| v.target.clone()).collect();
+    view.services
+        .retain(|s| s.target.as_ref().is_none_or(|t| !voice_targets.contains(t)));
+    let counts = state.voice_sessions.counts();
+    view.voice_nodes = nodes
+        .into_iter()
+        .filter_map(|node| {
+            Some(ServiceVoiceNode {
+                service: voice.remove(&voice_service_name(node.id))?,
+                healthy: state.voice_nodes.is_healthy(node.id),
+                sessions: counts.get(&node.id).copied().unwrap_or(0),
+                node_status: node.status.as_str().into(),
+                max_sessions: node.max_sessions,
+            })
+        })
+        .collect();
+    view.voice_service_nodes = service_nodes
+        .into_iter()
+        .filter_map(|node| {
+            let row = crate::admin_voice_service_nodes::view(&state, &node);
+            Some(ServiceVoiceServiceNode {
+                service: voice.remove(&voice_service_node_name(node.kind, node.id))?,
+                id: row.id,
+                kind: row.kind,
+                url: row.url,
+                node_status: row.status,
+                healthy: row.healthy,
+                in_flight: row.in_flight,
+                read_only: row.read_only,
+            })
+        })
+        .collect();
+    Ok(Json(view))
 }
 
 #[utoipa::path(post, path = "/api/admin/services/check", tag = "admin", request_body = CheckBody,
@@ -639,9 +912,15 @@ pub(crate) async fn check(
     Json(body): Json<CheckBody>,
 ) -> Result<Json<ServiceView>, ApiError> {
     let monitor = &state.service_monitor;
+    monitor.sync_voice(
+        &state.voice_nodes.all(&state).await,
+        &state.voice_service_nodes.all(&state.pool).await,
+    );
+    let voice = monitor.voice_services();
     let service = monitor
         .services
         .iter()
+        .chain(voice.iter().map(|service| &**service))
         .find(|service| service.name == body.name)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "service_not_found", "找不到服務"))?;
     {
@@ -658,7 +937,6 @@ pub(crate) async fn check(
     if let Ok(_guard) = service.in_flight.try_lock() {
         monitor.check(service, &state.pool, Trigger::Manual).await;
     } else {
-        // An in-flight scheduled check already supplies the fresh result.
         let _guard = service.in_flight.lock().await;
     }
     Ok(Json(service.view()))
@@ -723,8 +1001,8 @@ mod tests {
         let results = [
             (Status::Healthy, None, 1),
             (Status::Healthy, None, 1),
-            (Status::Unhealthy, Some(Failure::Timeout), 2),
-            (Status::Unhealthy, Some(Failure::Non2xx), 2),
+            (Status::Unhealthy, Some(ServiceFailure::Timeout), 2),
+            (Status::Unhealthy, Some(ServiceFailure::Non2xx), 2),
             (Status::Healthy, None, 3),
             (Status::Healthy, None, 3),
         ];
@@ -750,7 +1028,7 @@ mod tests {
             .await;
         let history = load_history(&pool, &["asr"], Utc::now()).await.unwrap();
         assert_eq!(history["asr"].len(), 3);
-        assert_eq!(history["asr"][1].failure, Some(Failure::Timeout));
+        assert_eq!(history["asr"][1].failure, Some(ServiceFailure::Timeout));
         let closed = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://127.0.0.1:1/unused")
             .unwrap();
@@ -807,7 +1085,7 @@ mod tests {
 
     fn failed() -> ProbeResult {
         ProbeResult {
-            failure: Some(Failure::Timeout),
+            failure: Some(ServiceFailure::Timeout),
             response_time_ms: None,
         }
     }
@@ -903,5 +1181,230 @@ mod tests {
         .unwrap();
         assert_eq!(statuses, ["healthy", "unhealthy", "healthy"]);
         assert!(lock(&service.outbox).is_empty());
+    }
+
+    #[tokio::test]
+    async fn scheduled_cycle_shares_trace_across_probes_and_records_background_job_metrics() {
+        use std::{io, sync::Mutex as StdMutex};
+
+        use axum::http::HeaderMap;
+        use serde_json::Value;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        use crate::{
+            ai::{AiError, AiProvider, AiRequest, AiStream},
+            config::Config,
+            identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
+            key_pool::KeyPool,
+        };
+
+        #[derive(Clone, Default)]
+        struct Captured(Arc<StdMutex<Vec<u8>>>);
+        struct Sink(Arc<StdMutex<Vec<u8>>>);
+        impl io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for Captured {
+            type Writer = Sink;
+            fn make_writer(&'a self) -> Sink {
+                Sink(self.0.clone())
+            }
+        }
+
+        struct DummyId;
+        #[async_trait::async_trait]
+        impl IdentityProvider for DummyId {
+            fn start(&self) -> AuthRequest {
+                AuthRequest {
+                    url: String::new(),
+                    state: String::new(),
+                    nonce: String::new(),
+                    pkce_verifier: String::new(),
+                }
+            }
+            async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
+                Err(IdentityError)
+            }
+        }
+
+        struct DummyAi;
+        #[async_trait::async_trait]
+        impl AiProvider for DummyAi {
+            async fn stream_chat(&self, _: AiRequest) -> Result<AiStream, AiError> {
+                Err(AiError::unclassified())
+            }
+        }
+
+        let captured = Captured::default();
+        let subscriber = crate::logging::json_subscriber()
+            .with_env_filter(crate::logging::env_filter(Some("info")))
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let received = Arc::new(StdMutex::new(BTreeMap::<String, String>::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let server = {
+            let received = Arc::clone(&received);
+            tokio::spawn(async move {
+                let record =
+                    |name: &'static str, received: Arc<StdMutex<BTreeMap<String, String>>>| {
+                        move |headers: HeaderMap| async move {
+                            if let Some(tp) = headers
+                                .get(crate::telemetry::TRACEPARENT_HEADER)
+                                .and_then(|v| v.to_str().ok())
+                            {
+                                received
+                                    .lock()
+                                    .unwrap()
+                                    .insert(name.to_string(), tp.to_string());
+                            }
+                            StatusCode::OK
+                        }
+                    };
+                let app = Router::new()
+                    .route("/a", get(record("svc-a", Arc::clone(&received))))
+                    .route("/b", get(record("svc-b", received)));
+                axum::serve(listener, app).await.unwrap();
+            })
+        };
+
+        let monitored_services = MonitoredService::parse(&format!(
+            r#"[
+                {{"name":"svc-a","label":"A","impact":"Voice","url":"http://{endpoint}/a"}},
+                {{"name":"svc-b","label":"B","impact":"Voice","url":"http://{endpoint}/b"}}
+            ]"#
+        ))
+        .unwrap();
+
+        let closed_pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+            .unwrap();
+        closed_pool.close().await;
+
+        let config = Config {
+            database_url: String::new(),
+            app_base_url: "https://app.test".into(),
+            google_client_id: "c".into(),
+            google_client_secret: "s".into(),
+            google_redirect_url: "https://app.test/cb".into(),
+            google_translation_api_key: None,
+            google_books_api_key: None,
+            admin_emails: vec![],
+            admin_initial_password: None,
+            cookie_secure: true,
+            listen_addr: "127.0.0.1:0".into(),
+            trusted_proxies: vec![],
+            login_rate_burst: 10,
+            login_rate_replenish: Duration::from_secs(1),
+            ai_usage_max: 10,
+            ai_usage_window: Duration::from_secs(60),
+            frontend_dir: None,
+            openai_keys: Arc::new(KeyPool::empty()),
+            openai_model: "m".into(),
+            openai_fallback_models: vec![],
+            openai_reasoning_effort: None,
+            openai_base_url: "http://127.0.0.1:1".into(),
+            openai_stt_base_url: None,
+            openai_tts_base_url: None,
+            openai_stt_model: None,
+            openai_tts_model: None,
+            openai_tts_voice: "alloy".into(),
+            openai_tts_fallback_model: None,
+            voice_direct: crate::voice_orchestrator::DirectVoiceConfig::default(),
+            cascade_realtime_url: None,
+            cascade_llm_token: None,
+            cascade_max_sessions: None,
+            internal_listen_addr: None,
+            wrap_up_turn: 3,
+            max_turns: 5,
+            ai_first_token_timeout: Duration::from_millis(50),
+            ai_total_timeout: Duration::from_millis(50),
+            argument_tree_timeout: Duration::from_millis(50),
+            request_timeout: Duration::from_secs(5),
+            demo_mode: false,
+            smtp: None,
+            teacher_key_cipher: None,
+            classroom_ai_routing: false,
+            monitored_services,
+            service_probe_interval: Duration::from_secs(30),
+            database_max_connections: 1,
+            metrics_token: None,
+            trace_capture: crate::trace_spans::CaptureConfig::default(),
+        };
+        let state = AppState::new(closed_pool, config, Arc::new(DummyId), Arc::new(DummyAi));
+
+        run_scheduled_cycle(&state).await;
+
+        let cycle_trace_id = {
+            let headers = received.lock().unwrap();
+            let tp_a: Vec<&str> = headers["svc-a"].split('-').collect();
+            let tp_b: Vec<&str> = headers["svc-b"].split('-').collect();
+            assert_eq!(tp_a.len(), 4);
+            assert_eq!(tp_b.len(), 4);
+            assert_eq!(
+                tp_a[1], tp_b[1],
+                "probes in the same scheduled cycle must share one trace_id"
+            );
+            assert_ne!(
+                tp_a[2], tp_b[2],
+                "each service probe must have its own child span_id"
+            );
+            tp_a[1].to_owned()
+        };
+
+        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let warn_entry: Value = out
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|e| e["fields"]["message"] == "service status event write failed")
+            .expect("expected DB write warning inside cycle");
+        assert_eq!(warn_entry["span"]["component"], "background_job");
+        assert_eq!(warn_entry["span"]["operation"], "service_monitor_cycle");
+        assert_eq!(warn_entry["span"]["trace_id"], cycle_trace_id);
+        assert!(warn_entry["fields"]["service"].is_string());
+
+        let mut ok_monitor =
+            Monitor::with_metrics(&state.config.monitored_services, state.metrics.clone());
+        ok_monitor.services.retain(|s| s.name != DATABASE);
+        let mut ok_state = state.clone();
+        ok_state.service_monitor = Arc::new(ok_monitor);
+        run_scheduled_cycle(&ok_state).await;
+        server.abort();
+
+        let headers_after = received.lock().unwrap();
+        let tp_a_2: Vec<&str> = headers_after["svc-a"].split('-').collect();
+        assert_ne!(
+            tp_a_2[1], cycle_trace_id,
+            "each scheduled cycle must start a fresh trace_id"
+        );
+
+        let prom = state.metrics.render(&state);
+        assert!(prom.contains(
+            "socrates_background_jobs_total{job=\"service_monitor\",outcome=\"degraded\"} 1"
+        ));
+        assert!(
+            prom.contains(
+                "socrates_background_jobs_total{job=\"service_monitor\",outcome=\"ok\"} 1"
+            )
+        );
+        assert!(prom.contains("socrates_background_jobs_in_flight{job=\"service_monitor\"} 0"));
+        assert!(
+            prom.contains(
+                "socrates_background_job_duration_seconds_count{job=\"service_monitor\"} 2"
+            )
+        );
+        assert!(prom.contains("socrates_service_probes_total{service=\"svc-a\",outcome=\"ok\"} 2"));
+        assert!(prom.contains("socrates_service_probes_total{service=\"svc-b\",outcome=\"ok\"} 2"));
+        assert!(prom.contains(
+            "socrates_service_probes_total{service=\"database\",outcome=\"connection_failed\"} 1"
+        ));
     }
 }

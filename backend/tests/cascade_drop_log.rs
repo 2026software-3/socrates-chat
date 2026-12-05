@@ -1,6 +1,3 @@
-//! cascade 放棄語音回覆串流時，後端留下一行診斷日誌（時間點與是否已送出內容），不含任何原文。
-//! 用來分辨「回覆一開始就被掐斷」與「說到一半被打斷」；全部使用合成資料與假 AI。
-
 mod common;
 
 use std::{
@@ -52,7 +49,6 @@ impl Captured {
     }
 }
 
-/// 把這個測試的日誌擷取下來；回傳的 guard 離開作用域時還原。
 fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
     let logs = Captured::default();
     let guard = tracing::subscriber::set_default(
@@ -72,7 +68,6 @@ fn enabled() -> Config {
     }
 }
 
-/// 開一場語音並送出一輪 cascade 請求，回傳回應（尚未讀取）。
 async fn spoken_turn(pool: PgPool) -> axum::response::Response {
     register_fixture_pool(&pool);
     let ai = FakeAi::with(vec![Reply(vec!["你為什麼", "這樣認為？"])]);
@@ -114,7 +109,6 @@ async fn spoken_turn(pool: PgPool) -> axum::response::Response {
 async fn a_reply_the_cascade_abandons_before_any_text_is_logged_without_the_speech(pool: PgPool) {
     let (logs, _guard) = capture();
     let res = spoken_turn(pool).await;
-    // cascade 一收到回應就掐斷：串流一個字都沒讀過就被丟棄
     drop(res);
 
     let logs = logs.text();

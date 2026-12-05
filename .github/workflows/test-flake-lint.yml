@@ -1,0 +1,29 @@
+name: Test flake lint
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/tests/**"
+      - "scripts/test-flake-lint/**"
+      - ".github/workflows/test-flake-lint.yml"
+  pull_request:
+    paths:
+      - "backend/tests/**"
+      - "scripts/test-flake-lint/**"
+      - ".github/workflows/test-flake-lint.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Test flake lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --test scripts/test-flake-lint/lint.test.mjs
+      - run: node scripts/test-flake-lint/lint.mjs

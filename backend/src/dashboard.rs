@@ -1,13 +1,3 @@
-//! 儀表板（F-15、F-24；規格見 S-02.2、S-02.4、S-04.6、S-04.7）。
-//!
-//! - 個人儀表板：只算自己的對話與總結。
-//! - 教師儀表板：只給教師看；依 S-02.4 不設最小群體門檻。以「活動內的題目」為彙整單位（S-04.7）：
-//!   每位學生在活動內每題至多一場對話，從題目庫開始的個人練習不屬於任何活動，不列入。
-//!   管理者身分一律拿不到分析結果（S-02.2：分析結果屬敏感欄位），只看得到固定的 `masked: true`。
-//!
-//! 主張（claim）是 AI 在產生總結時給的，分組方式仍屬暫定。固定學派的 6 維雷達圖已取消（S-04.6），
-//! 新的題目綁定維度由後續功能實作。
-
 use std::collections::BTreeMap;
 
 use axum::{
@@ -34,12 +24,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/dashboard/class", get(class))
 }
 
-// ---- 個人 ----
-
 #[derive(Serialize, FromRow, utoipa::ToSchema)]
 pub(crate) struct RecentRow {
     conversation_id: Uuid,
     title: String,
+    title_pending: bool,
     ended_at: Option<DateTime<Utc>>,
     stage: i16,
     turn_count: i32,
@@ -63,13 +52,15 @@ pub(crate) struct Personal {
     path = "/api/dashboard/me",
     tag = "dashboard",
     summary = "個人儀表板",
+    params(("language" = Option<String>, Query, description = "題名顯示語言")),
     responses((status = 200, description = "個人統計", body = Personal))
 )]
 pub(crate) async fn personal(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
+    Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<Personal>, ApiError> {
-    // 已完成的總數在資料庫算，只取最近 10 筆的內容
+    let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
     let ((total_conversations, total_turns, completed), recent): ((i64, i64, i64), Vec<RecentRow>) =
         tokio::try_join!(
             sqlx::query_as(
@@ -82,14 +73,19 @@ pub(crate) async fn personal(
             .bind(cu.user.id)
             .fetch_one(&state.pool),
             sqlx::query_as(
-                "SELECT c.id AS conversation_id, c.title, c.ended_at, c.stage, c.turn_count,
+                "SELECT c.id AS conversation_id,
+                        COALESCE(t.translations -> ($2::text) ->> 'title', c.title) AS title,
+                        ($2 <> 'zh-TW' AND t.id IS NOT NULL AND t.translations -> ($2::text) ->> 'title' IS NULL) AS title_pending,
+                        c.ended_at, c.stage, c.turn_count,
                         s.stance, s.claim
                  FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+                 LEFT JOIN topics t ON t.id = c.topic_id
                  WHERE c.user_id = $1 AND s.status = 'ready'
                  ORDER BY c.ended_at DESC NULLS LAST, c.id
                  LIMIT 10",
             )
             .bind(cu.user.id)
+            .bind(language)
             .fetch_all(&state.pool),
         )?;
     Ok(Json(Personal {
@@ -99,8 +95,6 @@ pub(crate) async fn personal(
         recent,
     }))
 }
-
-// ---- 班上（教師）----
 
 /// 一個主張群組：AI 把意思相近的主張歸成一群並命名（暫定）。
 #[derive(Serialize, utoipa::ToSchema)]
@@ -135,9 +129,7 @@ pub(crate) struct TopicDistribution {
     ungrouped: i64,
 }
 
-/// 主張群組的上限；超過時把最小的幾群併入「其他」。
 const MAX_GROUPS: usize = 6;
-/// 每個群組列出的理由數。
 const MAX_REASONS: usize = 5;
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -290,7 +282,6 @@ pub(crate) async fn class(
     }))
 }
 
-/// 活動內單一題目的累積結果。
 struct TopicAcc {
     title: String,
     completed: i64,

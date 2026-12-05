@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { Skeleton } from '@/components/vedute/skeleton'
+import { jobPath, useActiveJobs, type ActiveJob } from '@/features/jobs/active-jobs'
+import { useT, type MessageKey, type TFunction } from '@/i18n'
+
+function jobName(t: TFunction, job: ActiveJob) {
+  return t(job.label_key as MessageKey)
+}
+
+function elapsedText(t: TFunction, startedAt: string, now: number) {
+  const secs = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000))
+  return secs < 60 ? t('jobs.elapsed', { n: secs }) : t('jobs.elapsedMinutes', { n: Math.floor(secs / 60) })
+}
+
+function useNow(active: boolean) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  return now
+}
+
+function useFinishedToasts(jobs: ActiveJob[], pathname: string) {
+  const t = useT()
+  const navigate = useNavigate()
+  const seen = useRef<Map<string, ActiveJob['status']>>(new Map())
+
+  useEffect(() => {
+    for (const job of jobs) {
+      const before = seen.current.get(job.id)
+      seen.current.set(job.id, job.status)
+      if (before !== 'pending' || job.status === 'pending') continue
+      const path = jobPath(job)
+      if (pathname === path) continue
+      const name = jobName(t, job)
+      const action = { label: t('jobs.open'), onClick: () => void navigate(path) }
+      if (job.status === 'ready') toast.success(t('jobs.done', { name }), { action })
+      else toast.error(t('jobs.failed', { name }), { action })
+    }
+  }, [jobs, pathname, t, navigate])
+}
+
+export function AiJobsIndicator() {
+  const t = useT()
+  const { pathname } = useLocation()
+  const { jobs } = useActiveJobs(pathname)
+  useFinishedToasts(jobs, pathname)
+  const pending = jobs.filter((j) => j.status === 'pending')
+  const [open, setOpen] = useState(false)
+  const now = useNow(open && pending.length > 0)
+
+  if (pending.length === 0) return null
+  return (
+    <div role="status" aria-live="polite">
+      {pending.length > 0 && (
+        <div className="border-b border-ink-faint bg-paper px-4 py-2 md:px-7 lg:px-10">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="type-control inline-flex items-center gap-2 text-ink"
+          >
+            <Skeleton className="h-2 w-8" />
+            {t('jobs.indicator', { n: pending.length })}
+          </button>
+          {open && (
+            <div className="mt-2">
+              <p className="type-note text-ink-soft">{t('jobs.leaveHint')}</p>
+              <ul aria-label={t('jobs.panelTitle')} className="mt-1 flex flex-col gap-1">
+                {pending.map((job) => (
+                  <li key={job.id} className="type-note flex flex-wrap items-baseline gap-x-3">
+                    <Link to={jobPath(job)} className="text-ink underline">
+                      {jobName(t, job)}
+                    </Link>
+                    <span className="text-ink-soft">{elapsedText(t, job.started_at, now)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

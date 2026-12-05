@@ -1,23 +1,48 @@
-import { useMemo, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Users } from 'lucide-react'
+import { Button } from '@/components/vedute/button'
+import { toRoman } from '@/components/vedute/scales'
+import { StackBar } from '@/components/vedute/stack-bar'
+import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import { useI18n, useT } from '@/i18n'
+import type { ActiveJob } from '@/features/jobs/active-jobs'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { api } from '@/lib/api'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
+import { usePollState } from '@/lib/ai-jobs'
 import type { TopicDistribution } from '@/lib/types'
+
+/** 主張欄頭的 2px 底線與理由卡的 3px 左線，與 StackBar 預設配色同序（DESIGN.md：龐貝藍 → 赭金 → 銅綠 → 淡墨），讓圖例與欄位對得起來。 */
+const CLAIM_RULE = ['border-caeruleum', 'border-ochra-graphic', 'border-aerugo'] as const
 
 /**
  * 活動內一個題目的「主張分布」：每列是一種主張（AI 把意思相近的歸成一群並命名），
  * 顯示人數與比例；展開可看這群人的核心理由（AI 總結的文字，沒有姓名與原文）。
  * 分組由 AI 完成，可能不夠穩定，所以教師可以按「重新分組」。
  */
-export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topic: TopicDistribution; activityId: string; onChanged: () => void; canRegroup: boolean }) {
+export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activityTitle }: { activityTitle: string; topic: TopicDistribution; activityId: string; onChanged: () => void; canRegroup: boolean }) {
   const t = useT()
   const { lang } = useI18n()
   const pct = useMemo(() => new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 0 }), [lang])
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<unknown>()
-  const total = topic.claims.reduce((n, g) => n + g.count, 0)
+  const total = topic.claims.reduce((n, group) => n + group.count, 0)
+  const groups = topic.claims.map((group) => ({
+    ...group,
+    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
+    percentage: pct.format(total > 0 ? group.count / total : 0),
+  }))
+
+  const active = usePollState<{ jobs: ActiveJob[] }>('active-jobs')
+  const running = (active.data?.jobs ?? []).some(
+    (j: ActiveJob) => j.kind === 'regroup' && j.status === 'pending' && j.scope.activity_id === activityId && j.scope.topic_id === topic.topic_id,
+  )
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !running) onChanged()
+    wasRunning.current = running
+  }, [running, onChanged])
 
   async function regroup() {
     setPending(true)
@@ -25,6 +50,7 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
     try {
       await api.post('/api/dashboard/class/regroup', { activity_id: activityId, topic_id: topic.topic_id })
       setConfirming(false)
+      wakeAiJobs()
       onChanged()
     } catch (e) {
       setError(e)
@@ -34,58 +60,45 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
   }
 
   return (
-    <section className="space-y-3">
-      <h4 className="text-sm font-medium">{t('dashboard.claims')}</h4>
-      {topic.claims.length === 0 ? (
-        <p className="text-muted-foreground rounded-md border border-dashed p-4 text-center text-sm">{t('dashboard.claims.empty')}</p>
+    <div className="space-y-3">
+      {groups.length === 0 ? (
+        <p className="type-note border border-dashed border-ink-faint p-4 text-center text-ink-soft">{t('dashboard.claims.empty')}</p>
       ) : (
-        <ul aria-label={t('dashboard.claims')} className="space-y-2">
-          {topic.claims.map((g) => {
-            const share = total > 0 ? g.count / total : 0
-            const name = g.other ? t('dashboard.claims.other') : (g.name ?? '')
-            return (
-              <li key={g.other ? '__other__' : g.name} data-testid="claim-group" className="rounded-md border">
-                <details className="group">
-                  <summary className="grid cursor-pointer list-none grid-cols-[minmax(5rem,9rem)_1fr_4.75rem] items-center gap-x-3 p-2.5 text-sm">
-                    <span className="font-medium break-words">{name}</span>
-                    <span className="bg-muted h-3 overflow-hidden rounded-full" aria-hidden>
-                      <span className="bg-primary block h-full rounded-full" style={{ width: `${share * 100}%` }} />
-                    </span>
-                    <span className="text-right tabular-nums">
-                      {g.count}
-                      <span className="text-muted-foreground ml-1">({pct.format(share)})</span>
-                    </span>
-                  </summary>
-                  <div className="space-y-4 border-t p-3">
-                    {g.reasons.length > 0 ? (
-                      <div className="space-y-1">
-                        <p className="text-muted-foreground text-xs font-medium">{t('dashboard.claims.reasons')}</p>
-                        <ul className="list-disc space-y-1 pl-5 text-sm">
-                          {g.reasons.map((r) => (
-                            <li key={r} className="break-words">
-                              {r}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
-                  </div>
-                </details>
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          <StackBar
+            className="min-w-0"
+            ariaLabel={t('dashboard.claims')}
+            segments={groups.map(({ label, count }) => ({ label, value: count }))}
+          />
+          {/* DESIGN.md E12：各主張一欄（桌機三欄、平板兩欄），欄頭是主張名＋人數＋2px 主張色底線，下面是理由卡；
+              手機改成可收合段落，預設展開第一段。 */}
+          {/* 平板以上每欄用 subgrid 共用「欄頭／理由」兩列：主張名換行較長時，同一排其他欄的底線與第一張理由卡仍對齊 */}
+          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 md:items-stretch md:gap-y-3 xl:grid-cols-3">
+            {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
+              <ClaimColumn
+                key={other ? '__other__' : name}
+                label={label}
+                count={count}
+                percentage={percentage}
+                reasons={reasons}
+                rule={CLAIM_RULE[index] ?? 'border-ink-faint'}
+                defaultOpen={index === 0}
+              />
+            ))}
+          </ul>
+        </>
       )}
       {topic.ungrouped > 0 ? (
-        <p role="status" className="text-muted-foreground text-xs">
+        <p role="status" className="type-note text-ink-soft">
           {t('dashboard.claims.ungrouped', { count: topic.ungrouped })}
         </p>
       ) : null}
       {canRegroup && (topic.claims.length > 0 || topic.ungrouped > 0) ? (
         <div className="space-y-2">
-          <p className="text-muted-foreground text-xs">{t('dashboard.claims.regroupHelp')}</p>
-          <Button variant="outline" size="sm" disabled={pending} onClick={() => { setError(undefined); setConfirming(true) }}>
-            {pending ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
+          <p className="type-note text-ink-soft">{t('dashboard.claims.regroupHelp')}</p>
+          <Button variant="quiet" className="focus-visible:outline-solid" disabled={pending || running} onClick={() => { setError(undefined); setConfirming(true) }}>
+            <Users aria-hidden="true" />
+            {pending || running ? t('dashboard.claims.regrouping') : t('dashboard.claims.regroup')}
           </Button>
           <ConfirmDialog
             open={confirming}
@@ -97,10 +110,66 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId }: { topi
             error={error}
             onConfirm={() => void regroup()}
           >
-            <span className="text-muted-foreground">{t('dashboard.claims.regroupNote')}</span>
+            <ConfirmFact label={t('teacher.activities.fact.title')}>{activityTitle}</ConfirmFact>
+            <span className="type-note text-ink-soft">{t('dashboard.claims.regroupNote')}</span>
           </ConfirmDialog>
         </div>
       ) : null}
-    </section>
+    </div>
+  )
+}
+
+function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
+  label: string
+  count: number
+  percentage: string
+  reasons: readonly string[]
+  rule: string
+  defaultOpen: boolean
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(defaultOpen)
+  const id = useId()
+  const header = (
+    <>
+      <span className="type-h3 min-w-0 flex-1 wrap-anywhere text-ink">{label}</span>
+      <span className="type-note whitespace-nowrap text-ink-soft">
+        {count}<span className="ml-1">({percentage})</span>
+      </span>
+    </>
+  )
+  const headerLayout = `flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 border-b-2 py-2 md:items-end ${rule}`
+  // 桌機與平板各欄一律展開；手機才是可收合段落
+  const wide = useMediaQuery('(min-width: 768px)')
+  const collapsible = !wide && reasons.length > 0
+  const expanded = !collapsible || open
+  return (
+    <li data-testid="claim-group" className="min-w-0 space-y-3 md:row-span-2 md:grid md:grid-rows-subgrid md:space-y-0">
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen((v) => !v)}
+          className={`${headerLayout} cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-solid -outline-offset-2 focus-visible:outline-chalk`}
+        >
+          {header}
+          <ChevronDown className={`size-4 shrink-0 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+      ) : <div className={headerLayout}>{header}</div>}
+      {reasons.length > 0 && expanded ? (
+        <div id={id}>
+          <p className="sr-only">{t('dashboard.claims.reasons')}</p>
+          <ol className="space-y-3">
+            {reasons.map((reason, rank) => (
+              <li key={reason} className={`flex gap-2 border-l-3 bg-surface py-2 pr-2 pl-3 ${rule}`}>
+                <span aria-hidden="true" className="type-latin-small shrink-0 text-ink-soft">{toRoman(rank + 1)}.</span>
+                <span className="type-body-strong min-w-0 wrap-anywhere text-ink">{reason}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </li>
   )
 }

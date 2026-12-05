@@ -1,5 +1,3 @@
-//! 教師清單與教室的修課名單（F-01.2、F-25、F-28.2；規格見 S-01.3、S-01.4、S-14）。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -23,6 +21,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/teachers", get(list_teachers).post(add_teacher))
         .route("/api/admin/teachers/{email}", delete(remove_teacher))
+        .route("/api/admin/admins", get(list_admins).post(add_admin))
         .route("/api/classrooms/{id}/roster", get(list_roster))
         .route("/api/classrooms/{id}/roster/import", post(import_roster))
         .route(
@@ -43,8 +42,6 @@ pub fn normalize_email(raw: &str) -> Option<String> {
         && !e.chars().any(char::is_whitespace);
     ok.then_some(e)
 }
-
-// ---- 教師（管理者操作）----
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct EmailBody {
@@ -99,7 +96,6 @@ pub(crate) async fn add_teacher(
         .bind(&email)
         .execute(&mut *tx)
         .await?;
-    // 重複新增沒有改變任何事，不重複記錄
     if r.rows_affected() > 0 {
         audit(&mut *tx, cu.user.id, "teacher_added", &email, None).await?;
     }
@@ -147,7 +143,113 @@ async fn delete_email(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- 教室的修課名單（教室的建立者或管理者操作；他人的教室與不存在的教室一律 404）----
+const LIST_ADMINS: &str =
+    "SELECT email FROM users WHERE is_admin AND email IS NOT NULL ORDER BY email";
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct AdminList {
+    emails: Vec<String>,
+    /// 環境變數 `ADMIN_EMAILS` 的第一個管理者信箱（小寫）；只有本人能重設其密碼。未設定時為 `null`。
+    primary_email: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/admin/admins",
+    tag = "admin",
+    summary = "列出管理者",
+    responses((status = 200, description = "管理者信箱與主要管理者信箱", body = AdminList), crate::error::CommonErrors)
+)]
+pub(crate) async fn list_admins(
+    _: RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<AdminList>, ApiError> {
+    Ok(Json(AdminList {
+        emails: list_emails(&state.pool, LIST_ADMINS).await?,
+        primary_email: state.config.primary_admin_email().map(str::to_lowercase),
+    }))
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct AddAdminResponse {
+    /// 正規化後的信箱。
+    email: String,
+    /// 只在新建帳號時出現，且只出現這一次；既有帳號升為管理者不動密碼，為 `null`。
+    temporary_password: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ExistingUser {
+    id: uuid::Uuid,
+    is_admin: bool,
+    is_student: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/admin/admins",
+    tag = "admin",
+    summary = "新增管理者（沒有帳號就建立並產生臨時密碼；已是管理者則不做事）",
+    request_body = EmailBody,
+    responses(
+        (status = 200, description = "完成；新建帳號時回臨時密碼", body = AddAdminResponse),
+        (status = 400, description = "invalid_email", body = crate::error::ErrorBody),
+        (status = 409, description = "is_student（學生帳號不能升為管理者）", body = crate::error::ErrorBody),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn add_admin(
+    RequireAdmin(cu): RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<EmailBody>,
+) -> Result<Json<AddAdminResponse>, ApiError> {
+    let email = normalize_email(&body.email).ok_or(ApiError::invalid_email())?;
+    let temporary_password = password::generate_temporary();
+    let hash = hash_blocking(temporary_password.clone()).await?;
+    let mut tx = state.pool.begin().await?;
+    let existing: Option<ExistingUser> = sqlx::query_as(
+        "SELECT id, is_admin, student_id IS NOT NULL AS is_student FROM users WHERE email = $1 FOR UPDATE",
+    )
+    .bind(&email)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let issued = match existing {
+        Some(ExistingUser {
+            is_student: true, ..
+        }) => {
+            return Err(ApiError::conflict("is_student", "學生帳號不能設為管理者"));
+        }
+        Some(ExistingUser { is_admin: true, .. }) => None,
+        Some(ExistingUser { id, .. }) => {
+            sqlx::query("UPDATE users SET is_admin = true, updated_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            audit(&mut *tx, cu.user.id, "admin_added", &email, None).await?;
+            None
+        }
+        None => {
+            let created = sqlx::query(
+                "INSERT INTO users (email, password_hash, must_change_password, is_admin)
+                 VALUES ($1, $2, true, true) ON CONFLICT (email) DO NOTHING",
+            )
+            .bind(&email)
+            .bind(&hash)
+            .execute(&mut *tx)
+            .await?;
+            if created.rows_affected() == 0 {
+                return Err(ApiError::conflict("conflict", "帳號剛被建立，請重試"));
+            }
+            audit(&mut *tx, cu.user.id, "admin_added", &email, None).await?;
+            Some(temporary_password)
+        }
+    };
+    tx.commit().await?;
+    Ok(Json(AddAdminResponse {
+        email,
+        temporary_password: issued,
+    }))
+}
 
 /// 名單分頁；只給 OpenAPI 描述（泛型的 `Page<T>` 會把項目欄位展開，無法 `$ref`）。
 #[derive(utoipa::ToSchema)]
@@ -207,7 +309,6 @@ pub struct ParsedStudentRoster {
     pub invalid: Vec<StudentImportError>,
 }
 
-/// 解析單行 CSV，支援引號內逗號與雙引號跳脫；不接受跨行欄位。
 fn csv_fields(line: &str) -> Option<Vec<String>> {
     let mut fields = Vec::new();
     let mut value = String::new();
@@ -314,7 +415,6 @@ pub(crate) struct Credential {
     temporary_password: String,
 }
 
-/// 信箱是否屬於教師或管理者（教師清單、`ADMIN_EMAILS` 或已是管理者的使用者）。
 pub(crate) async fn is_staff_email(
     state: &AppState,
     conn: &mut sqlx::PgConnection,
@@ -361,7 +461,6 @@ pub(crate) async fn import_roster(
     // 封存檢查與寫入同一個交易：教室列的共享鎖持續到提交，封存不會插在中間
     crate::classrooms::ensure_writable(&mut *tx, classroom.id).await?;
     // 整批名單、帳號與稽核一起提交，避免失敗時遺失一次性的臨時密碼。
-    // 匯入只新增，不移除名單上原有的人
     // 匯入交易序列化，避免兩個教室同時替相同學號或信箱建立帳號。
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(IMPORT_LOCK_KEY)

@@ -3,7 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { ServicesPage } from '@/features/admin/services-page'
-import type { ServiceRow, ServicesView } from '@/features/admin/service-health-model'
+import type {
+  ServiceRow,
+  ServicesView,
+  VoiceNodeRow,
+  VoiceServiceNodeRow,
+} from '@/features/admin/service-health-model'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -50,6 +55,8 @@ const view = (services: ServiceRow[], extra: Partial<ServicesView> = {}): Servic
   services,
   history_available: true,
   period_days: 1,
+  voice_nodes: [],
+  voice_service_nodes: [],
   ...extra,
 })
 
@@ -67,6 +74,76 @@ function mockServices(build: (days: string) => ServicesView | Response) {
 }
 
 const card = (name: string) => screen.getByText(name).closest('[data-slot="card"]') as HTMLElement
+
+const node = (overrides: Partial<VoiceNodeRow>): VoiceNodeRow => ({
+  ...row({
+    name: 'voice-node:1',
+    label: 'raynb',
+    impact: { 'zh-TW': '即時語音', en: 'Real-time voice' },
+    target: '100.64.0.1:8110/health',
+  }),
+  node_status: 'active',
+  healthy: true,
+  sessions: 1,
+  max_sessions: 2,
+  ...overrides,
+})
+
+describe('voice nodes on the services page', () => {
+  it('lists nodes as ordinary services, with node status and sessions on the card', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() =>
+      view([DATABASE], {
+        voice_nodes: [
+          node({}),
+          node({ name: 'voice-node:2', label: 'env', sessions: 3, max_sessions: null }),
+          node({ name: 'voice-node:3', label: 'old', node_status: 'draining', status: 'unhealthy', failure: 'timeout' }),
+        ],
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await screen.findByText('raynb')
+    const inCard = (label: string) => within(screen.getByText(label).closest('[data-slot="card"]') as HTMLElement)
+    const raynb = inCard('raynb')
+    expect(raynb.getByText('1 / 2')).toBeInTheDocument()
+    expect(raynb.getByText('運作中')).toBeInTheDocument()
+    expect(raynb.getByText('100.64.0.1:8110/health')).toBeInTheDocument()
+    expect(raynb.getByText('99.87%')).toBeInTheDocument()
+    expect(raynb.getByRole('button', { name: '立即檢查 raynb' })).toBeInTheDocument()
+    expect(inCard('env').getByText('3（無上限）')).toBeInTheDocument()
+    const old = inCard('old')
+    expect(old.getByText('排空中（不接新場次）')).toBeInTheDocument()
+    expect(old.getByRole('status', { name: 'old: 異常' })).toBeInTheDocument()
+  })
+
+  it('checks a node now through the same endpoint as other services', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_nodes: [node({ status: 'unhealthy', failure: 'timeout' })] }))
+    let asked: unknown
+    server.use(
+      http.post('/api/admin/services/check', async ({ request }) => {
+        asked = await request.json()
+        return HttpResponse.json(row({ name: 'voice-node:1', label: 'raynb', status: 'healthy' }))
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '立即檢查 raynb' }))
+    await waitFor(() => expect(asked).toEqual({ name: 'voice-node:1' }))
+    expect(await screen.findByRole('status', { name: 'raynb: 正常' })).toBeInTheDocument()
+  })
+
+  it('filters nodes together with other services', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() =>
+      view([DATABASE], { voice_nodes: [node({}), node({ name: 'voice-node:3', label: 'old', status: 'unhealthy', failure: 'timeout' })] }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '異常' }))
+    expect(screen.getByText('old')).toBeInTheDocument()
+    expect(screen.queryByText('raynb')).not.toBeInTheDocument()
+    expect(screen.queryByText('PostgreSQL')).not.toBeInTheDocument()
+  })
+})
 
 describe('services page', () => {
   it('lists unhealthy services first with their details, in the viewer language order', async () => {
@@ -136,13 +213,12 @@ describe('services page', () => {
     mockMe(makeMe({ admin: true }))
     mockServices(() => view([TTS]))
     let calls = 0
-    let releaseResponse!: () => void
-    const responseReady = new Promise<void>((resolve) => { releaseResponse = resolve })
+    let release!: () => void
+    const responseReady = new Promise<void>((resolve) => (release = resolve))
     server.use(
       http.post('/api/admin/services/check', async ({ request }) => {
         calls += 1
         expect(await request.json()).toEqual({ name: 'tts' })
-        // 先驗證等待狀態，再由測試放行回應，避免 CI 較慢時錯過 50ms 的視窗。
         await responseReady
         return HttpResponse.json(
           row({ ...TTS, status: 'healthy', failure: null, response_time_ms: 7, availability: null, recent_events: [] }),
@@ -153,16 +229,16 @@ describe('services page', () => {
     renderApp(<ServicesPage />)
     await screen.findByText('語音合成')
     const button = screen.getByRole('button', { name: '立即檢查 語音合成' })
+    await user.click(button)
     try {
-      await user.click(button)
-      await waitFor(() => expect(button).toBeDisabled())
+      expect(screen.getByRole('button', { name: '立即檢查 語音合成' })).toBeDisabled()
       expect(within(card('語音合成')).getAllByText('檢查中…').length).toBeGreaterThan(0)
     } finally {
-      releaseResponse()
+      release()
     }
     await waitFor(() => expect(within(card('語音合成')).getByText('7 毫秒')).toBeInTheDocument())
-    expect(button).toBeEnabled()
     expect(within(card('語音合成')).getByText('50%')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '立即檢查 語音合成' })).toBeEnabled()
     expect(calls).toBe(1)
   })
 
@@ -224,5 +300,173 @@ describe('services page', () => {
     renderApp(<ServicesPage />)
     await screen.findByText('語音辨識')
     expect(document.body.textContent).not.toMatch(/secret|token|password|http:\/\//i)
+  })
+})
+
+const serviceNode = (overrides: Partial<VoiceServiceNodeRow>): VoiceServiceNodeRow => ({
+  ...row({
+    name: 'voice-service:tts:1',
+    label: 'gpu-tts',
+    impact: { 'zh-TW': '語音回覆', en: 'Voice replies' },
+    target: '100.64.0.1:8100/health',
+  }),
+  id: '11111111-1111-4111-8111-111111111111',
+  kind: 'tts',
+  url: 'http://100.64.0.1:8100/v1',
+  node_status: 'active',
+  healthy: true,
+  in_flight: 2,
+  read_only: false,
+  ...overrides,
+})
+
+const envNode = serviceNode({
+  name: 'voice-service:asr:env',
+  label: 'env-asr',
+  id: 'env-asr',
+  kind: 'asr',
+  url: 'http://cascade-whisper:8101/v1',
+  read_only: true,
+})
+
+const inCard = (label: string) => within(screen.getByText(label).closest('[data-slot="card"]') as HTMLElement)
+
+/** `POST`／`PATCH` 的回應（`ServiceNodeView`）；契約檢查會對照 OpenAPI 快照。 */
+const nodeBody = (overrides: Record<string, unknown> = {}) => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'gpu-tts',
+  kind: 'tts',
+  url: 'http://100.64.0.1:8100/v1',
+  status: 'active',
+  healthy: true,
+  in_flight: 0,
+  read_only: false,
+  ...overrides,
+})
+
+describe('voice service nodes on the services page', () => {
+  it('shows kind, status and requests in flight, with edit and delete only for editable nodes', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({}), envNode] }))
+    renderApp(<ServicesPage />)
+    await screen.findByText('gpu-tts')
+    const gpu = inCard('gpu-tts')
+    expect(gpu.getByText('語音合成（TTS）')).toBeInTheDocument()
+    expect(gpu.getByText('運作中')).toBeInTheDocument()
+    expect(gpu.getByText('2')).toBeInTheDocument()
+    expect(gpu.getByRole('button', { name: '編輯 gpu-tts' })).toBeInTheDocument()
+    expect(gpu.getByRole('button', { name: '刪除 gpu-tts' })).toBeInTheDocument()
+
+    const env = inCard('env-asr')
+    expect(env.getByText('語音辨識（ASR）')).toBeInTheDocument()
+    expect(env.getByText('由環境變數設定，無法在這裡修改。')).toBeInTheDocument()
+    expect(env.queryByRole('button', { name: /編輯|刪除/ })).not.toBeInTheDocument()
+    expect(env.getByRole('button', { name: '立即檢查 env-asr' })).toBeInTheDocument()
+  })
+
+  it('adds a node and reloads the list', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes: VoiceServiceNodeRow[] = []
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let posted: unknown
+    server.use(
+      http.post('/api/admin/voice-service-nodes', async ({ request }) => {
+        posted = await request.json()
+        nodes = [serviceNode({ label: 'new-asr', kind: 'asr', url: 'http://100.64.0.2:8101/v1' })]
+        return HttpResponse.json(nodeBody({ name: 'new-asr', kind: 'asr' }), { status: 201 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '新增' })).toBeDisabled()
+
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'new-asr')
+    await userEvent.click(within(dialog).getByRole('button', { name: '語音辨識（ASR）' }))
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8101/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+
+    await waitFor(() => expect(posted).toEqual({ name: 'new-asr', kind: 'asr', url: 'http://100.64.0.2:8101/v1' }))
+    expect(await screen.findByText('new-asr')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the server error and keeps the dialog open', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE]))
+    server.use(
+      http.post('/api/admin/voice-service-nodes', () =>
+        apiError(400, 'service_url_not_internal'),
+      ),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'x')
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://8.8.8.8/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('節點網址必須是內網位址或內部主機名稱')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('edits name, URL and status; the kind cannot be changed', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({})] }))
+    let patched: { id?: string; body?: unknown } = {}
+    server.use(
+      http.patch('/api/admin/voice-service-nodes/:id', async ({ params, request }) => {
+        patched = { id: String(params.id), body: await request.json() }
+        return HttpResponse.json(nodeBody({ status: 'draining' }))
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '編輯 gpu-tts' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('名稱')).toHaveValue('gpu-tts')
+    expect(within(dialog).getByLabelText('網址')).toHaveValue('http://100.64.0.1:8100/v1')
+    expect(within(dialog).queryByRole('group', { name: '節點種類' })).not.toBeInTheDocument()
+
+    await userEvent.clear(within(dialog).getByLabelText('網址'))
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.9:8100/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '排空中（不接新場次）' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+
+    await waitFor(() =>
+      expect(patched).toEqual({
+        id: '11111111-1111-4111-8111-111111111111',
+        body: { name: 'gpu-tts', url: 'http://100.64.0.9:8100/v1', status: 'draining' },
+      }),
+    )
+  })
+
+  it('asks before deleting and removes the node', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes = [serviceNode({})]
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let deleted: string | undefined
+    server.use(
+      http.delete('/api/admin/voice-service-nodes/:id', ({ params }) => {
+        deleted = String(params.id)
+        nodes = []
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '刪除 gpu-tts' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(deleted).toBeUndefined()
+    await userEvent.click(within(confirm).getByRole('button', { name: '刪除節點' }))
+    await waitFor(() => expect(deleted).toBe('11111111-1111-4111-8111-111111111111'))
+    await waitFor(() => expect(screen.queryByText('gpu-tts')).not.toBeInTheDocument())
+  })
+
+  it('cancelling the delete confirmation keeps the node', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({})] }))
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '刪除 gpu-tts' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByText('gpu-tts')).toBeInTheDocument()
   })
 })

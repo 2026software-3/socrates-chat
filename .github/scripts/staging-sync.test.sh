@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir "$TMP/bin"
+
+STAGING=deploy/msi-cubi-staging
+SYNC=auto/main-into-staging
+
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+cat >"$TMP/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DIR/calls"
+prev=""
+for arg in "$@"; do
+  [[ "$prev" == --body-file ]] && cat "$arg" >>"$FAKE_DIR/calls"
+  prev="$arg"
+done
+case "$*" in
+  "pr list "*) echo "${FAKE_OPEN_PR:-}" ;;
+  "issue list "*) echo "${FAKE_OPEN_ISSUE:-}" ;;
+  "pr merge "*) [[ -z "${FAKE_MERGE_FAILS:-}" ]] || { echo "auto merge is not allowed" >&2; exit 1; } ;;
+  "pr create "* | "pr edit "* | "issue create "* | "issue comment "* | "issue close "* | "label create "*) ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$TMP/bin/gh"
+
+commit() {
+  local repo="$1" file="$2" content="$3" message="$4"
+  mkdir -p "$(dirname "$repo/$file")"
+  printf '%s\n' "$content" >"$repo/$file"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m "$message"
+}
+
+setup() {
+  rm -rf "$TMP/origin.git" "$TMP/seed" "$TMP/runner"
+  git init -q --bare -b main "$TMP/origin.git"
+  git clone -q "$TMP/origin.git" "$TMP/seed" 2>/dev/null
+  git -C "$TMP/seed" switch -q -c main
+  commit "$TMP/seed" app.txt base "chore: base"
+  git -C "$TMP/seed" push -q origin main
+  git -C "$TMP/seed" push -q origin "main:refs/heads/$STAGING"
+}
+main_commit() {
+  local file="$1" content="$2" message="$3"
+  git -C "$TMP/seed" switch -q main
+  commit "$TMP/seed" "$file" "$content" "$message"
+  git -C "$TMP/seed" push -q origin main
+}
+staging_commit() {
+  local file="$1" content="$2" message="$3"
+  git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
+  commit "$TMP/seed" "$file" "$content" "$message"
+  git -C "$TMP/seed" push -q origin "staging-work:refs/heads/$STAGING"
+  git -C "$TMP/seed" switch -q main
+}
+remote_sha() {
+  local branch="$1"
+  git -C "$TMP/origin.git" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || true
+}
+
+out="" code=0 calls=""
+run() {
+  local env_overrides=("$@")
+  rm -rf "$TMP/runner" "$TMP/calls"
+  git clone -q "$TMP/origin.git" "$TMP/runner" 2>/dev/null
+  out=$(cd "$TMP/runner" && env PATH="$TMP/bin:$PATH" FAKE_DIR="$TMP" GH_TOKEN=x REPO=o/r NOTIFY=alice "${env_overrides[@]}" "$HERE/staging-sync.sh" 2>&1)
+  code=$?
+  calls=""
+  [[ -f "$TMP/calls" ]] && calls=$(<"$TMP/calls")
+}
+
+failures=0
+check() {
+  local name="$1" failed_conditions="$2"
+  if [[ "$failed_conditions" -eq 0 ]]; then echo "ok   - $name"; else
+    echo "FAIL - $name (exit $code)"
+    echo "$out" | sed 's/^/       out: /'
+    echo "$calls" | sed 's/^/       gh:  /'
+    failures=$((failures + 1))
+  fi
+}
+has() { local text="$1"; [[ "$calls" == *"$text"* ]]; echo $?; }
+hasnt() { local text="$1"; [[ "$calls" != *"$text"* ]]; echo $?; }
+outhas() { local text="$1"; [[ "$out" == *"$text"* ]]; echo $?; }
+
+setup
+run
+check "up to date: nothing pushed, no PR" $(( code + $(hasnt "pr create") + $(outhas "已是最新") + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) ))
+
+setup
+main_commit a.txt one "feat: one (#101)"
+main_commit backend/migrations/0001_new.sql "create table t();" "feat: migration (#102)"
+before=$(remote_sha "$STAGING")
+run
+sync_sha=$(remote_sha "$SYNC")
+check "clean merge: sync branch pushed as a merge of staging and main" $(( code + $([[ -n "$sync_sha" ]]; echo $?) + $([[ "$(git -C "$TMP/origin.git" rev-parse "$sync_sha^1")" == "$before" ]]; echo $?) + $([[ "$(git -C "$TMP/origin.git" rev-parse "$sync_sha^2")" == "$(remote_sha main)" ]]; echo $?) ))
+check "clean merge: staging itself is untouched" $(( $([[ "$(remote_sha "$STAGING")" == "$before" ]]; echo $?) ))
+check "clean merge: PR created against staging with a Conventional Commits title" $(( $(has "pr create") + $(has "--base $STAGING") + $(has "--head $SYNC") + $(has "chore(merge): 合併 origin/main（到 #102）到 $STAGING") ))
+check "clean merge: PR body lists commits and migrations" $(( $(has "feat: one (#101)") + $(has "backend/migrations/0001_new.sql") ))
+check "clean merge: auto-merge is off by default" $(hasnt "pr merge")
+
+first_sync=$sync_sha
+run FAKE_OPEN_PR=7
+check "rerun: sync branch not rewritten, PR edited instead of created" $(( code + $([[ "$(remote_sha "$SYNC")" == "$first_sync" ]]; echo $?) + $(hasnt "pr create") + $(has "pr edit 7") ))
+
+staging_commit s.txt s "feat: staging only"
+run FAKE_OPEN_PR=7
+new_sync=$(remote_sha "$SYNC")
+check "staging moved: sync branch rebuilt on the new staging head" $(( code + $([[ "$new_sync" != "$first_sync" ]]; echo $?) + $([[ "$(git -C "$TMP/origin.git" rev-parse "$new_sync^1")" == "$(remote_sha "$STAGING")" ]]; echo $?) ))
+
+run FAKE_OPEN_PR=7 AUTO_MERGE=true
+check "auto-merge: asks for a merge commit, never squash" $(( code + $(has "pr merge 7 --repo o/r --auto --merge") ))
+run FAKE_OPEN_PR=7 AUTO_MERGE=true FAKE_MERGE_FAILS=1
+check "auto-merge failure is a warning, the PR stays for a human" $(( code + $(outhas "::warning::") ))
+
+setup
+main_commit app.txt "from main" "feat: main edit (#201)"
+staging_commit app.txt "from staging" "feat: staging edit"
+run
+check "conflict: nothing pushed, issue opened with the file and the maintainer" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(has "issue create") + $(has "--label deploy-conflict") + $(has "app.txt") + $(has "@alice") ))
+run FAKE_OPEN_ISSUE=9
+check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") ))
+
+git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
+git -C "$TMP/seed" merge -q -X ours --no-edit origin/main
+git -C "$TMP/seed" push -q origin "staging-work:refs/heads/$STAGING"
+run FAKE_OPEN_ISSUE=9
+check "resolved: open conflict issue is closed" $(( code + $(has "issue close 9") + $(hasnt "pr create") ))
+
+setup
+main_commit a.txt one "feat: one (#301)"
+run DRY_RUN=true
+check "dry run: no push, no gh write" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(hasnt "issue create") ))
+
+setup
+main_commit a.txt one "feat: one (#401)"
+run STAGING_BRANCH=does/not-exist
+check "unknown staging branch fails loudly" $(( $([[ "$code" -ne 0 ]]; echo $?) ))
+
+[[ "$failures" -eq 0 ]] && echo "all passed" || { echo "$failures failed"; exit 1; }

@@ -52,12 +52,13 @@
 
 ### 帳號管理
 
-- 重設密碼：`POST /api/admin/users/reset-password`，請求的 `email` 與 `student_number` **恰好擇一**（都有或都沒有回 `400 invalid_target`）。
-  - `{ email }`：有帳號就更新，沒有就建立；`email` 格式錯誤回 `400 invalid_email`。
+- 重設密碼：`POST /api/admin/users/reset-password`，請求的 `email` 與 `student_number` **恰好擇一**（都有或都沒有回 `400 invalid_target`）。環境變數 `ADMIN_EMAILS` 的第一個管理者帳號受保護，只有本人可重設自己的密碼，其他管理者呼叫回 `403 protected_admin`。
+  - `{ email }`：有帳號就更新，沒有就建立；`email` 格式錯誤回 `400 invalid_email`（目標為 `ADMIN_EMAILS` 第一個管理者且操作者非本人時，直接回 `403 protected_admin`，不建立也不更動帳號）。
   - `{ student_number }`（#413，沒有電子郵件的學生）：學號不分大小寫、轉大寫比對；格式錯誤回 `400 invalid_student_number`；學號不屬於任何已有帳號的學生回 `404`，**不建立帳號**。稽核對象用信箱，沒有信箱時用帳號的內部識別碼，日誌與錯誤回應都不含學號。
   - 回應 `{ email, temporary_password }`：`email` 為帳號的信箱，沒有信箱的學生為 `null`；臨時密碼**只出現在這次回應**。
   - 兩種方式都清除該使用者所有 session 與登入鎖定（含學號與信箱兩種登入帳號輸入的計數），並要求下次登入先改密碼；寫入稽核日誌。
 - `PUT /api/admin/users/{id}/status` 接受 `{ disabled, reason? }`，id 為使用者 UUID（學生列表的 `id`，沒有帳號時為 null）；舊 disable／enable POST 已移除。同值重送回 204 且不重複稽核。停用帳號：立即清除該帳號所有 session，資料保留；不能停用自己（`cannot_disable_self`），系統至少保留 1 位啟用中的管理者（`last_admin`）；停用與復原都寫入稽核日誌。
+- 管理者管理：`GET /api/admin/admins` 回傳 `{ emails, primary_email }`（`primary_email` 為 `ADMIN_EMAILS` 第一個信箱，未設定時為 `null`）；`POST /api/admin/admins` 接受 `{ email }`，沒有帳號就建立並回臨時密碼，既有非學生帳號則升為管理者不動密碼（學生帳號回 `409 is_student`）。
 - 新增教師重複送出也回 204（冪等）。
 
 ## 題庫與活動
@@ -138,13 +139,15 @@
 - 總結的 `stance`、`reasons` 與 `claim` 保留原文。`translation` 提供帳號語言的已保存譯文 `{ language, stance, reasons }`，其餘情況為 `null`。總結完成且需要的譯文尚未保存時，`translation_pending` 為 `true`，介面顯示原文並標示待完成。
   - `claim`：學生最終主張的一句短句（AI 寫的，約 30 字內，用對話語言，分組用）。
   - 固定學派的 `framework`（主要學派）與 `framework_scores`（6 維分數）已取消（S-04.6）。題目綁定的維度由教師的 `GET`／`PATCH /api/topics/{id}/dimensions`（F-03.4）管理，單場分數見下一點。
-- 單場雷達圖（F-24.1，S-04.3）：`GET /api/conversations/{id}/radar` 回 `{ status, retryable, scores, dimensions, rules_version, completed_at }`，只有對話擁有者（名單內學生）可讀，授權規則與總結相同。總結成功後後端自動開始計算，`pending` 時請輪詢；計算失敗不影響總結。
+- 單場雷達圖（F-24.1，S-04.3）：`GET /api/conversations/{id}/radar` 回 `{ status, retryable, scale, scores, dimensions, rules_version, completed_at }`，只有對話擁有者（名單內學生）可讀，授權規則與總結相同。總結成功後後端自動開始計算，`pending` 時請輪詢；計算失敗不影響總結。
   - `status`：`summary_not_ready`（對話未結束或總結尚未成功）、`unavailable`（題目已不存在）、`dimensions_pending`（題目的六個維度尚未完成）、`not_started`（可以計算但尚未開始，例如維度在總結之後才完成）、`pending`、`failed`、`ready`。
   - `retryable`：現在能否呼叫重試。`failed`、`not_started`，以及 `pending` 超過逾時上限（例如服務重啟）時為 `true`；教室已封存時一律為 `false`（重試會回 `409 classroom_archived`）。前端依這個欄位決定是否顯示重試，不自行判斷。
-  - `scores`：只有 `ready` 時有值，以維度識別碼 `d1`～`d6` 為 key、0 到 5 的整數，六個齊全；0 代表證據不足，是有效分數。其他狀態為 `null`，不會有部分分數。
+  - `scale`：`legacy` 為既有 0～5 傾向刻度；`stance` 為新題目 -2～2 立場刻度（-2 強烈反對、-1 稍微反對、0 無感、1 稍微贊成、2 強烈贊成）。
+  - `scores`：只有 `ready` 時有值，以 `d1`～`d6` 為 key。`legacy` 六維齊全，0 仍為證據不足；`stance` 允許未知維度省略 key（全部未知時為 `{}`），不可把缺值當作 0。其他狀態為 `null`。舊資料不換算。
   - `dimensions`：題目的六個維度 `{ id, name, description }`，`name` 與 `description` 各含 `zh_tw`、`en`、`es`，前端依介面語言顯示；不含評分準則。題目沒有維度時為 `null`。
   - `rules_version`（評分提示版本）與 `completed_at` 只有 `ready` 時有值。
 - `POST /api/conversations/{id}/radar/retry`：開始或重新計算，成功回 `202` 與目前的雷達圖狀態（`pending`）。`409 dimensions_pending`＝題目維度尚未完成；`409 radar_not_retryable`＝計算中、已成功、總結尚未成功或題目已不存在；`409 classroom_archived`＝教室已封存。失敗時後端已自動重試一次（S-03.5），之後才需要學生手動重試。
+- `GET /api/ai-jobs/active`（S-20）：目前登入者自己的進行中與剛結束（10 分鐘內）的 AI 工作，最新的在前，最多 50 筆，回 `{ jobs: [{ id, kind, status, label_key, scope: { conversation_id }, started_at, finished_at, retryable }] }`。`kind` 為 `reply`（AI 回覆中）、`summary`、`radar`、`argument_tree`、`summary_translation`；`status` 為 `pending`／`ready`／`failed`；`id` 是 `{kind}:{conversation_id}`；`retryable` 只在失敗時為 `true`。只含識別碼與狀態，不含題目、訊息或總結內容；他人與管理者的工作不會出現。前端在重新整理後用它還原進度顯示。
 - 刪除對話會一併刪除訊息與總結。
 
 ## 儀表板
@@ -177,7 +180,7 @@
 
 - **系統 AI（管理者，`/api/admin/system-ai`）**：系統用途（沒有教室的呼叫、過渡中的教室、翻譯、主張分組、維度、公告翻譯）使用的供應商、模型與多把系統 key；沒設定或沒有可用 key 時這些用途的 AI 無法使用（主機的 `.apikeylist` 已淘汰，後端不再讀取）。只有管理者（未登入 `401`、其他角色 `403`），寫入需同源（CSRF）。
   - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
-  - `PUT /api/admin/system-ai/model` `{ provider, model }`：用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用）後儲存；沒有該供應商的 key 回 `400 no_key_for_provider`，驗證失敗的代碼同教室 AI 設定；驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`DELETE` 清除設定（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
+  - `PUT /api/admin/system-ai/model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代主模型與備援（最多 3 個、有順序、可跨供應商，不給就是沒有備援）。對主模型與每個備援，各用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用），全部通過才儲存；任何一個供應商沒有系統 key 回 `400 no_key_for_provider`，超過三個 `400 too_many_fallbacks`，驗證失敗的代碼同教室 AI 設定；錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）。驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`GET` 的 `setting` 含 `fallbacks[]`（`provider`、`provider_name`、`model`）。換用備援的條件同教室備援（限流、額度用盡、key 失效），不分對話記位置。`DELETE` 清除主模型與備援（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
   - `GET /api/admin/system-ai/models?provider=`：用該供應商的系統 key 取模型清單，只當模型欄位的輸入建議（不是白名單，儲存時仍會驗證）。回應與 `GET /api/teacher/keys/models` 相同（`ok`／`no_key`／`unavailable`，取不到仍回 `200`）；供應商不在名單 `400 invalid_provider`，太頻繁 `429 model_list_rate_limited`（與教師共用額度設定）。不使用教師的 key，也不改動 key 狀態。
   - `GET /api/admin/system-ai/usage?range=`：系統用途的 AI 用量，依（供應商、模型）細分並加總各系統 key，格式同 `GET /api/classrooms/{id}/ai-usage`（`range` 為 `today`、`7d`（預設）、`30d`、`all`，其他值 `400 invalid_range`）。只計次數與 token，不計金額；供應商沒回報 token 的請求標示未回報。刪除 key 時該 key 的用量一併刪除。
   - `POST /api/admin/system-ai/keys` `{ provider, key }` → `201`；`PUT …/keys/{id}` `{ key }` 更換（供應商與歷史用量不變、狀態重設）；`DELETE …/keys/{id}` → `204`（用量一併刪除）；`POST …/keys/{id}/test` → `{ result: "usable" | "connection_failed" }`（只呼叫模型清單端點）。錯誤代碼同教師 key（`invalid_provider`、`invalid_key`、`key_already_exists`——與教師 key 全域不得重複、`503 teacher_keys_unavailable`）。
@@ -328,3 +331,5 @@ cargo run              # RUN_MIGRATIONS=true 時啟動前自動 migration
 POST 無需傳送對話內容。200 為已成功，202 為背景產生中，之後查詢 GET。回應包含 status、tree（只有 ready 有值）、prompt_version、completed_at。tree 使用 DisplayTree 的巢狀 root/children 格式。
 
 401／403／404 沿用既有授權規則；進行中或空對話為 409，AI 額度不足為 429。失敗結果不包含模型原始輸出。完整規則見 [摘要論證樹](../specs/summary-argument-tree.md)。
+
+#635：題目維度 API 的回應新增 `scale`（`legacy`／`stance`），`rubric` 五個字串分別依舊刻度對應 1～5、新刻度對應 -2～2。新題目產生立場維度；新題目對話不設回合上限，AI 收斂由後端額外檢查六維覆蓋，學生仍可主動結束。

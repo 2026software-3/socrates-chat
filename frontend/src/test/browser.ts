@@ -1,0 +1,498 @@
+import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
+import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
+import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
+import { http, HttpResponse } from 'msw'
+import { setupWorker } from 'msw/browser'
+import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
+import { mockClassrooms } from '@/test/e2e-classrooms'
+import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
+import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
+import { mockTranscript } from '@/test/e2e-transcript'
+import { defaultHandlers } from '@/test/handlers'
+import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import type { Available, Classroom, Me, Roles } from '@/lib/types'
+
+const ROLES: Record<E2eRole, Roles> = {
+  student: { student: true, teacher: false, admin: false },
+  teacher: { student: false, teacher: true, admin: false },
+  admin: { student: false, teacher: false, admin: true },
+}
+
+const NAMES: Record<E2eRole, string> = { student: '合成學生', teacher: '合成教師', admin: '合成管理者' }
+
+function currentRole(): E2eRole | null {
+  const v = localStorage.getItem(E2E_SESSION_KEY)
+  return v === 'student' || v === 'teacher' || v === 'admin' ? v : null
+}
+
+function me(role: E2eRole): Me {
+  return {
+    id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
+    email: E2E_ACCOUNTS[role],
+    display_name: NAMES[role],
+    language: 'zh-TW',
+    is_admin: role === 'admin',
+    must_change_password: false,
+    can_change_password: true,
+    roles: ROLES[role],
+  }
+}
+
+const apiError = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e' } }, { status })
+
+const E2E_FAIL_ONCE_KEY = 'socrates:e2e-fail-once'
+const E2E_TRACEPARENT = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
+const E2E_TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
+
+function consumeFailOnce(pathname: string) {
+  if (localStorage.getItem(E2E_FAIL_ONCE_KEY) !== pathname) return null
+  localStorage.removeItem(E2E_FAIL_ONCE_KEY)
+  return HttpResponse.json(
+    { error: { code: 'internal', request_id: 'e2e-err-id' } },
+    { status: 500, headers: { 'x-request-id': 'e2e-err-id', traceparent: E2E_TRACEPARENT } },
+  )
+}
+
+const CREATED = '2026-09-01T00:00:00Z'
+
+const CLASSROOMS: Classroom[] = [
+  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
+]
+
+const CATALOG: Available = {
+  activities: [
+    {
+      id: 'act-1',
+      title: '什麼是正義？',
+      description: '從城邦的例子出發，討論正義是否只是強者的利益。',
+      topic_ids: ['topic-justice', 'topic-courage'],
+      opens_at: null,
+      closes_at: null,
+      classroom_id: 'room-a',
+      classroom_name: '合成 A 班',
+      status: 'published',
+      is_archived: false,
+      created_at: CREATED,
+      completed: false,
+      topics: [
+        { topic_id: 'topic-justice', title: '正義是強者的利益嗎？', conversation_id: null, conversation_status: null, summary_ready: false },
+        { topic_id: 'topic-courage', title: '勇氣是一種知識嗎？', conversation_id: null, conversation_status: null, summary_ready: false },
+      ],
+    },
+  ],
+  topics: [
+    {
+      id: 'topic-justice',
+      title: '正義是強者的利益嗎？',
+      description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
+      guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
+      is_active: true,
+    },
+    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true },
+  ],
+}
+
+const e2eHandlers = [
+  http.get('/api/me', () => {
+    const role = currentRole()
+    return role ? HttpResponse.json(me(role)) : apiError(401, 'unauthorized')
+  }),
+  // 個人檔案就地編輯顯示名稱：回傳改名後的帳號，不寫回（重新整理後恢復原名）。
+  http.patch('/api/me', async ({ request }) => {
+    const role = currentRole()
+    if (!role) return apiError(401, 'unauthorized')
+    const body = (await request.json()) as { display_name?: string | null }
+    return HttpResponse.json({ ...me(role), display_name: body.display_name ?? me(role).display_name })
+  }),
+  http.post('/api/auth/login', async ({ request }) => {
+    const body = (await request.json()) as { account?: string; password?: string }
+    const role = (Object.keys(E2E_ACCOUNTS) as E2eRole[]).find((r) => E2E_ACCOUNTS[r] === body.account)
+    if (!role || body.password !== E2E_PASSWORD) return apiError(401, 'invalid_credentials')
+    localStorage.setItem(E2E_SESSION_KEY, role)
+    return HttpResponse.json({ must_change_password: false })
+  }),
+  http.post('/api/auth/logout', () => {
+    localStorage.removeItem(E2E_SESSION_KEY)
+    return new HttpResponse(null, { status: 204 })
+  }),
+  http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
+  http.get('/api/tasks', () => HttpResponse.json([])),
+  http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
+  http.get('/api/conversations/e2e-conv-1', () =>
+    HttpResponse.json({
+      id: 'e2e-conv-1',
+      activity_id: 'act-1',
+      activity_title: '什麼是正義？',
+      topic_id: 'topic-justice',
+      title: '正義是強者的利益嗎？',
+      description: '',
+      language: 'zh-TW',
+      status: 'active',
+      stage: 1,
+      turn_count: 1,
+      converge_ready: false,
+      created_at: CREATED,
+      updated_at: CREATED,
+      ended_at: null,
+      is_archived: false,
+      classroom_name: '合成 A 班',
+      classroom_archived: false,
+      messages: [
+        {
+          id: 'e2e-m1',
+          role: 'student',
+          content: '我認為正義不只是強者的利益。',
+          source: 'text',
+          question_type: null,
+          created_at: CREATED,
+        },
+        {
+          id: 'e2e-m2',
+          role: 'ai',
+          content: '那你認為判斷一件事是否正義的標準是什麼？',
+          source: 'text',
+          question_type: 'clarify',
+          created_at: CREATED,
+        },
+      ],
+      generating: false,
+      voice_realtime: false,
+      guiding_questions: [],
+    }),
+  ),
+  http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
+  http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [E2E_ACCOUNTS.teacher] })),
+  http.get('/api/dashboard/class', () =>
+    HttpResponse.json({ masked: true, students_total: 1, students_participating: 0, completed: 0, activities: [] }),
+  ),
+  http.get('/api/topics', () => HttpResponse.json(CATALOG.topics)),
+  http.get('/api/topics/:id', ({ params }) =>
+    HttpResponse.json({
+      id: String(params.id),
+      title: '正義是強者的利益嗎？',
+      description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
+      guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
+      is_active: true,
+    }),
+  ),
+  http.get('/api/dashboard/me', () =>
+    HttpResponse.json({
+      total_conversations: 4,
+      completed: 2,
+      total_turns: 18,
+      recent: [
+        {
+          conversation_id: 'e2e-conv-1',
+          title: '正義是強者的利益嗎？',
+          title_pending: false,
+          stage: 3,
+          turn_count: 6,
+          claim: '正義不只是強者的利益，而應顧及城邦全體的福祉。',
+          stance: '反對色拉敘馬霍斯',
+          ended_at: CREATED,
+        },
+      ],
+    }),
+  ),
+  http.get('/api/admin/status', ({ request }) =>
+    HttpResponse.json({
+      service: 'ok',
+      database: 'ok',
+      period: new URL(request.url).searchParams.get('period') ?? '24h',
+      diagnostics_available: true,
+      statistics: { ai_status: 'ok', ai_calls: 0, ai_failures: 0, ai_invalid_outputs: 0, login_failures: 0, account_locks: 0 },
+      recent_errors: [],
+    }),
+  ),
+  http.get('/api/admin/diagnostics', ({ request }) => {
+    const failed = consumeFailOnce('/api/admin/diagnostics')
+    if (failed) return failed
+    const params = new URL(request.url).searchParams
+    const kind = params.get('kind')
+    const failureClass = params.get('failure_class')
+    const requestId = params.get('request_id')
+    const all = [
+      {
+        occurred_at: '2026-11-02T00:45:00Z',
+        request_id: '11111111-1111-4111-8111-111111111111',
+        kind: 'ai',
+        failure_class: 'rate_limited',
+        function: 'chat_reply',
+        route: '/api/conversations/{id}/messages',
+        status: 200,
+        error_code: 'ai_unavailable',
+        user_id: '22222222-2222-4222-8222-222222222222',
+        classroom_id: '33333333-3333-4333-8333-333333333333',
+        duration_ms: 420,
+        retry_count: 1,
+        model: 'synthetic-model',
+      },
+      {
+        occurred_at: '2026-11-02T00:30:00Z',
+        request_id: '44444444-4444-4444-8444-444444444444',
+        kind: 'login',
+        failure_class: 'invalid_credentials',
+        function: 'password_login',
+        route: '/api/auth/login',
+        status: 401,
+        error_code: 'invalid_credentials',
+        user_id: null,
+        classroom_id: null,
+        duration_ms: null,
+        retry_count: null,
+        model: null,
+      },
+    ]
+    const items = all.filter(
+      (item) =>
+        (!kind || item.kind === kind) &&
+        (!failureClass || item.failure_class === failureClass) &&
+        (!requestId || item.request_id === requestId),
+    )
+    return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.get('/api/admin/traces', ({ request }) => {
+    const params = new URL(request.url).searchParams
+    const route = params.get('route')
+    const status = params.get('status')
+    const min = Number(params.get('min_duration_ms') ?? 0)
+    const all = [
+      {
+        trace_id: E2E_TRACE_ID,
+        started_at: '2026-12-03T03:00:00Z',
+        route: '/api/conversations/{id}/messages',
+        http_status: 500,
+        duration_ms: 3200,
+        status: 'error',
+        span_count: 4,
+        truncated: false,
+      },
+      {
+        trace_id: '0af7651916cd43dd8448eb211c80319c',
+        started_at: '2026-12-03T02:00:00Z',
+        route: '/api/catalog',
+        http_status: 200,
+        duration_ms: 2100,
+        status: 'ok',
+        span_count: 2,
+        truncated: false,
+      },
+    ]
+    const items = all.filter(
+      (t) => (!route || t.route === route) && (!status || t.status === status) && t.duration_ms >= min,
+    )
+    return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.get('/api/admin/traces/:traceId', ({ params }) => {
+    if (params.traceId !== E2E_TRACE_ID) {
+      return HttpResponse.json({ error: { code: 'not_found', request_id: 'e2e-req' } }, { status: 404 })
+    }
+    const at = (ms: number) => new Date(Date.parse('2026-12-03T03:00:00Z') + ms).toISOString()
+    const span = (id: string, parent: string | null, start: number, duration: number, extra: object = {}) => ({
+      span_id: id,
+      parent_span_id: parent,
+      kind: parent === null ? 'request' : 'component',
+      name: id,
+      component: null,
+      operation: null,
+      target: null,
+      route: null,
+      http_status: null,
+      status: 'ok',
+      failure_class: null,
+      started_at: at(start),
+      duration_ms: duration,
+      truncated: false,
+      ...extra,
+    })
+    return HttpResponse.json({
+      trace_id: E2E_TRACE_ID,
+      spans: [
+        span('a000000000000001', null, 0, 3200, {
+          name: 'POST /api/conversations/{id}/messages',
+          route: '/api/conversations/{id}/messages',
+          http_status: 500,
+          status: 'error',
+        }),
+        span('a000000000000002', 'a000000000000001', 100, 1500, { name: 'ai.chat', component: 'ai', operation: 'chat' }),
+        span('a000000000000003', 'a000000000000001', 400, 1200, {
+          name: 'ai.moderation',
+          component: 'ai',
+          operation: 'moderate',
+          status: 'error',
+          failure_class: 'timeout',
+        }),
+        span('a000000000000004', 'a000000000000001', 2900, 200, { name: 'db.save', component: 'database' }),
+      ],
+    })
+  }),
+  http.get('/api/admin/error-fingerprints', ({ request }) => {
+    const period = new URL(request.url).searchParams.get('period') ?? '24h'
+    return HttpResponse.json({
+      period,
+      bucket: period === '30d' ? 'day' : 'hour',
+      items: [
+        {
+          fingerprint: '0123456789abcdef',
+          level: 'ERROR',
+          target: 'socrates_chat_backend::ai',
+          location: 'src/ai.rs:412',
+          class: 'timeout',
+          error_code: 'ai_unavailable',
+          first_seen: '2026-12-01T00:00:00Z',
+          last_seen: '2026-12-03T02:00:00Z',
+          total: 12,
+          last_trace_id: E2E_TRACE_ID,
+          trend: [
+            { bucket: '2026-12-03T00:00:00Z', count: 5 },
+            { bucket: '2026-12-03T01:00:00Z', count: 0 },
+            { bucket: '2026-12-03T02:00:00Z', count: 7 },
+          ],
+        },
+        {
+          fingerprint: 'fedcba9876543210',
+          level: 'WARN',
+          target: 'socrates_chat_backend::mail',
+          location: 'src/mail.rs:88',
+          class: null,
+          error_code: null,
+          first_seen: '2026-12-02T00:00:00Z',
+          last_seen: '2026-12-02T05:00:00Z',
+          total: 3,
+          last_trace_id: null,
+          trend: [{ bucket: '2026-12-02T05:00:00Z', count: 3 }],
+        },
+      ],
+    })
+  }),
+  http.get('/api/admin/services', ({ request }) => {
+    const days = Number(new URL(request.url).searchParams.get('period_days') ?? '1')
+    return HttpResponse.json({
+      period_days: Number.isFinite(days) ? days : 1,
+      history_available: true,
+      services: [
+        {
+          name: 'database',
+          label: 'PostgreSQL',
+          impact: { 'zh-TW': '全站', en: 'Entire system' },
+          target: null,
+          status: 'healthy',
+          failure: null,
+          response_time_ms: 3,
+          checked_at: '2026-11-02T00:59:30Z',
+          last_healthy_at: '2026-11-02T00:59:30Z',
+          status_since: '2026-11-01T01:00:00Z',
+          availability: 1,
+          recent_events: [{ status: 'healthy', occurred_at: '2026-11-01T01:00:00Z', failure: null }],
+        },
+        {
+          name: 'tts',
+          label: { 'zh-TW': '語音合成', en: 'Speech synthesis' },
+          impact: { 'zh-TW': '語音回覆', en: 'Voice reply' },
+          target: 'cascade-tts:8100/health',
+          status: 'unhealthy',
+          failure: 'timeout',
+          response_time_ms: null,
+          checked_at: '2026-11-02T00:59:30Z',
+          last_healthy_at: '2026-11-02T00:30:00Z',
+          status_since: '2026-11-02T00:45:00Z',
+          availability: 0.96,
+          recent_events: [
+            { status: 'unhealthy', occurred_at: '2026-11-02T00:45:00Z', failure: 'timeout' },
+            { status: 'healthy', occurred_at: '2026-11-01T01:00:00Z', failure: null },
+          ],
+        },
+      ],
+      voice_nodes: [],
+      voice_service_nodes: [],
+    })
+  }),
+  http.post('/api/admin/services/check', async ({ request }) => {
+    const body = (await request.json()) as { name?: string }
+    return HttpResponse.json({
+      name: body.name ?? 'tts',
+      label: body.name === 'database' ? 'PostgreSQL' : { 'zh-TW': '語音合成', en: 'Speech synthesis' },
+      impact: body.name === 'database' ? { 'zh-TW': '全站' } : { 'zh-TW': '語音回覆' },
+      target: body.name === 'database' ? null : 'cascade-tts:8100/health',
+      status: 'healthy',
+      failure: null,
+      response_time_ms: 14,
+      checked_at: '2026-11-02T01:00:00Z',
+      last_healthy_at: '2026-11-02T01:00:00Z',
+      status_since: '2026-11-02T01:00:00Z',
+      availability: null,
+      recent_events: [],
+    })
+  }),
+  http.get('/api/admin/metrics', () =>
+    consumeFailOnce('/api/admin/metrics') ??
+    new HttpResponse(
+      [
+        '# TYPE socrates_build_info gauge',
+        'socrates_build_info{version="e2e-build"} 1',
+        '# TYPE socrates_process_uptime_seconds gauge',
+        'socrates_process_uptime_seconds 3600',
+        '# TYPE socrates_maintenance_mode gauge',
+        'socrates_maintenance_mode 0',
+        '# TYPE socrates_db_pool_connections gauge',
+        'socrates_db_pool_connections{state="active"} 2',
+        'socrates_db_pool_connections{state="idle"} 8',
+        'socrates_db_pool_connections{state="max"} 10',
+        'socrates_db_pool_connections{state="size"} 10',
+        '# TYPE socrates_http_requests_in_flight gauge',
+        'socrates_http_requests_in_flight 2',
+        '# TYPE socrates_live_replies_active gauge',
+        'socrates_live_replies_active 1',
+        '# TYPE socrates_voice_sessions_active gauge',
+        'socrates_voice_sessions_active 0',
+        '# TYPE socrates_service_up gauge',
+        'socrates_service_up{service="database"} 1',
+        'socrates_service_up{service="tts"} 0',
+        '# TYPE socrates_http_requests_total counter',
+        'socrates_http_requests_total{method="GET",route="/api/catalog",status_class="2xx"} 84',
+        'socrates_http_requests_total{method="POST",route="/api/conversations/{id}/messages",status_class="2xx"} 16',
+        '# TYPE socrates_http_request_duration_seconds histogram',
+        'socrates_http_request_duration_seconds_bucket{method="GET",route="/api/catalog",le="0.1"} 84',
+        'socrates_http_request_duration_seconds_bucket{method="GET",route="/api/catalog",le="+Inf"} 84',
+        'socrates_http_request_duration_seconds_sum{method="GET",route="/api/catalog"} 4.2',
+        'socrates_http_request_duration_seconds_count{method="GET",route="/api/catalog"} 84',
+        '# TYPE socrates_ai_requests_total counter',
+        'socrates_ai_requests_total{function="chat_reply",outcome="ok"} 16',
+        '# TYPE socrates_background_jobs_total counter',
+        'socrates_background_jobs_total{job="summary",outcome="ok"} 5',
+        '# TYPE socrates_voice_service_requests_total counter',
+        'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 12',
+        'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 34',
+        '# TYPE socrates_voice_turn_failures_total counter',
+        'socrates_voice_turn_failures_total{reason="asr_failed"} 2',
+      ].join('\n'),
+      { status: 200, headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' } },
+    ),
+  ),
+]
+
+export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+
+export function startWorker() {
+  const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
+  if (transcriptScenario) mockTranscript(worker, transcriptScenario, currentRole() === 'admin')
+  const distributionScenario = sessionStorage.getItem(DISTRIBUTION_SCENARIO)
+  if (distributionScenario) mockClassroomDistribution(worker, distributionScenario, currentRole() === 'admin')
+  const activitiesScenario = sessionStorage.getItem('e2e-activities-scenario')
+  if (activitiesScenario) mockClassroomActivities(worker, activitiesScenario)
+  const classroomScenario = sessionStorage.getItem('e2e-classrooms-scenario')
+  if (classroomScenario === 'management' || classroomScenario === 'error-then-empty') {
+    mockClassrooms(worker, classroomScenario)
+  }
+  const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
+  if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
+    mockClassroomRoster(worker, rosterScenario)
+  }
+  return worker.start({
+    quiet: true,
+    onUnhandledRequest(request, print) {
+      if (new URL(request.url).pathname.startsWith('/api/')) print.error()
+    },
+  })
+}

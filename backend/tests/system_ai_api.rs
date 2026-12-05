@@ -1,4 +1,3 @@
-//! 管理者在介面管理系統 AI（供應商、模型、系統 key）；所有資料皆為合成。
 mod common;
 
 use std::sync::{Arc, Mutex};
@@ -154,7 +153,6 @@ async fn admin_adds_replaces_tests_and_deletes_system_keys_without_leaking_them(
         .unwrap();
     assert!(!stored.contains(KEY_A));
 
-    // 更換：id 與供應商不變，狀態重設
     sqlx::query("UPDATE system_api_keys SET status = 'invalid', status_at = now()")
         .execute(&pool)
         .await
@@ -173,7 +171,6 @@ async fn admin_adds_replaces_tests_and_deletes_system_keys_without_leaking_them(
         (Some(id.as_str()), Some("…bbbb"), Some("ok"))
     );
 
-    // 測試：不可用保留狀態，可用清掉狀態
     sqlx::query("UPDATE system_api_keys SET status = 'rate_limited', status_at = now()")
         .execute(&pool)
         .await
@@ -227,7 +224,6 @@ async fn admin_adds_replaces_tests_and_deletes_system_keys_without_leaking_them(
     )
     .await;
     assert_eq!((s, code(&e)), (StatusCode::NOT_FOUND, "not_found"));
-    // 稽核只記操作與供應商識別碼
     assert_eq!(
         audit_actions(&pool).await,
         vec![
@@ -258,7 +254,6 @@ async fn validation_and_duplicates_cover_teacher_keys_too(pool: PgPool) {
     );
     let (s, e) = add(&app, &a.admin, "anthropic", KEY_A).await;
     assert_eq!((s, code(&e)), (StatusCode::CONFLICT, "key_already_exists"));
-    // 教師已綁定的 key 不能再當系統 key
     call(
         &app,
         "POST",
@@ -269,7 +264,6 @@ async fn validation_and_duplicates_cover_teacher_keys_too(pool: PgPool) {
     .await;
     let (s, e) = add(&app, &a.admin, "openai", TEACHER_KEY).await;
     assert_eq!((s, code(&e)), (StatusCode::CONFLICT, "key_already_exists"));
-    // 沒有 key 的 id 一律 404
     for p in [
         format!("{BASE}/keys/00000000-0000-0000-0000-000000000000/test"),
         format!("{BASE}/keys/not-a-uuid/test"),
@@ -287,7 +281,6 @@ async fn model_is_verified_with_a_system_key_before_it_is_saved_and_can_be_clear
     let app = build(pool.clone(), true, fake.clone());
     let a = seed_actors(&app).await;
     let put = |model: &str| json!({"provider": "openai", "model": model});
-    // 沒有該供應商的 key
     let (s, e) = call(
         &app,
         "PUT",
@@ -301,7 +294,6 @@ async fn model_is_verified_with_a_system_key_before_it_is_saved_and_can_be_clear
         (StatusCode::BAD_REQUEST, "no_key_for_provider")
     );
     add(&app, &a.admin, "openai", KEY_A).await;
-    // 驗證失敗：不儲存
     *fake.model_failure.lock().unwrap() = Some(ModelCheckError::ModelNotFound);
     let (s, e) = call(
         &app,
@@ -317,7 +309,6 @@ async fn model_is_verified_with_a_system_key_before_it_is_saved_and_can_be_clear
         .await
         .unwrap();
     assert_eq!(n, 0);
-    // 通過：儲存並改用資料庫的設定
     *fake.model_failure.lock().unwrap() = None;
     let (s, o) = call(
         &app,
@@ -354,7 +345,6 @@ async fn model_is_verified_with_a_system_key_before_it_is_saved_and_can_be_clear
             StatusCode::BAD_REQUEST
         );
     }
-    // 清除：回到主機的 key，key 保留
     let (s, o) = call(
         &app,
         "DELETE",
@@ -424,14 +414,12 @@ async fn only_admins_can_manage_system_ai(pool: PgPool) {
             );
         }
     }
-    // 沒有任何副作用
     assert!(fake.model_calls.lock().unwrap().is_empty());
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM system_api_keys")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(n, 1);
-    // 教師 key 的管理者刪除端點與教師的 key 清單都碰不到系統 key
     let (s, _) = call(
         &app,
         "DELETE",
@@ -488,7 +476,6 @@ async fn model_suggestions_come_from_the_system_keys_only(pool: PgPool) {
         .lock()
         .unwrap()
         .insert(KEY_A.into(), vec!["gpt-b".into(), "gpt-a".into()]);
-    // 教師自己的 key 即使取得到清單也不會被用在這裡
     fake.lists
         .lock()
         .unwrap()
@@ -512,7 +499,6 @@ async fn model_suggestions_come_from_the_system_keys_only(pool: PgPool) {
     assert_eq!(v["status"], "ok");
     assert_eq!(v["models"], json!(["gpt-b", "gpt-a"]));
     assert_eq!(*fake.list_calls.lock().unwrap(), vec![KEY_A.to_owned()]);
-    // 取不到清單：200 加狀態，不是錯誤，也不改動 key 狀態
     fake.lists.lock().unwrap().clear();
     let (s, v) = call(&app, "GET", &url, Some(&a.admin), None).await;
     assert_eq!(
@@ -602,4 +588,148 @@ async fn system_usage_is_listed_by_model_for_admins_only(pool: PgPool) {
             StatusCode::FORBIDDEN
         );
     }
+}
+
+async fn put_model(app: &Router, cookie: &str, body: Value) -> (StatusCode, Value) {
+    call(
+        app,
+        "PUT",
+        &format!("{BASE}/model"),
+        Some(cookie),
+        Some(body),
+    )
+    .await
+}
+
+#[sqlx::test]
+async fn admin_sets_ordered_fallbacks_across_providers_and_each_one_is_verified(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "openai", KEY_A).await;
+    add(&app, &a.admin, "deepseek", KEY_B).await;
+    let body = json!({
+        "provider": "openai", "model": "gpt-x",
+        "fallbacks": [
+            {"provider": "deepseek", "model": "  ds-1  "},
+            {"provider": "openai", "model": "gpt-y"}
+        ]
+    });
+    let (s, o) = put_model(&app, &a.admin, body).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(o["source"], "database");
+    assert_eq!(
+        o["setting"]["fallbacks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (
+                f["provider"].as_str().unwrap(),
+                f["model"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("deepseek", "ds-1"), ("openai", "gpt-y")]
+    );
+    let mut calls = fake.model_calls.lock().unwrap().clone();
+    calls.sort();
+    assert_eq!(
+        calls,
+        [
+            ("deepseek".into(), "ds-1".into(), KEY_B.into()),
+            ("openai".into(), "gpt-x".into(), KEY_A.into()),
+            ("openai".into(), "gpt-y".into(), KEY_A.into()),
+        ]
+    );
+    let (s, o) = put_model(
+        &app,
+        &a.admin,
+        json!({"provider": "openai", "model": "gpt-x"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(o["setting"]["fallbacks"], json!([]));
+    put_model(
+        &app,
+        &a.admin,
+        json!({"provider": "openai", "model": "gpt-x", "fallbacks": [{"provider": "deepseek", "model": "ds-1"}]}),
+    )
+    .await;
+    call(
+        &app,
+        "DELETE",
+        &format!("{BASE}/model"),
+        Some(&a.admin),
+        None,
+    )
+    .await;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM system_ai_fallbacks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[sqlx::test]
+async fn fallback_errors_name_which_entry_failed_and_nothing_is_saved(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "openai", KEY_A).await;
+    let with =
+        |fallbacks: Value| json!({"provider": "openai", "model": "gpt-x", "fallbacks": fallbacks});
+    let (s, e) = put_model(
+        &app,
+        &a.admin,
+        with(
+            json!([{"provider": "openai", "model": "ok"}, {"provider": "deepseek", "model": "ds"}]),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, code(&e)),
+        (StatusCode::BAD_REQUEST, "no_key_for_provider")
+    );
+    assert_eq!(e["error"]["target"], "fallback_2");
+    let four: Vec<Value> = (0..4)
+        .map(|i| json!({"provider": "openai", "model": format!("m{i}")}))
+        .collect();
+    let (s, e) = put_model(&app, &a.admin, with(Value::Array(four))).await;
+    assert_eq!(
+        (s, code(&e)),
+        (StatusCode::BAD_REQUEST, "too_many_fallbacks")
+    );
+    let (_, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "nope", "model": "m"}])),
+    )
+    .await;
+    assert_eq!(
+        (code(&e), e["error"]["target"].as_str()),
+        ("invalid_provider", Some("fallback_1"))
+    );
+    let (_, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "openai", "model": " "}])),
+    )
+    .await;
+    assert_eq!(
+        (code(&e), e["error"]["target"].as_str()),
+        ("invalid_model", Some("fallback_1"))
+    );
+    *fake.model_failure.lock().unwrap() = Some(ModelCheckError::ModelNotFound);
+    let (s, e) = put_model(
+        &app,
+        &a.admin,
+        with(json!([{"provider": "openai", "model": "nope"}])),
+    )
+    .await;
+    assert_eq!((s, code(&e)), (StatusCode::BAD_REQUEST, "model_not_found"));
+    assert_eq!(e["error"]["target"], "primary");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM system_ai_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
 }

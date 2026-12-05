@@ -1,6 +1,3 @@
-//! 內建電子郵件＋密碼登入（S-01.1、S-08.2 第 1 節）：不開放註冊、臨時密碼、限流與強制更改密碼。
-//! 全部使用合成資料。
-
 mod common;
 
 use axum::{body::Body, http::StatusCode};
@@ -9,7 +6,6 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{auth_store, password};
 use sqlx::PgPool;
 
-/// 每次執行都產生新的密碼，不在原始碼寫死密碼值。
 static GOOD_PASSWORD: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| format!("Good-{}", uuid::Uuid::new_v4()));
 
@@ -26,7 +22,6 @@ async fn login(app: &axum::Router, email: &str, pw: &str) -> axum::http::Respons
     .await
 }
 
-/// 管理者為某信箱產生臨時密碼。
 async fn reset(app: &axum::Router, admin: &str, email: &str) -> String {
     let res = send(
         app,
@@ -59,7 +54,6 @@ async fn change(app: &axum::Router, cookie: &str, current: &str, new: &str) -> S
     .status()
 }
 
-/// 管理者替某信箱建立帳號，使用者已改好密碼；回傳登入後的 session cookie。
 async fn account_with_password(app: &axum::Router, admin: &str, email: &str, pw: &str) -> String {
     let temp = reset(app, admin, email).await;
     let res = login(app, email, &temp).await;
@@ -90,7 +84,6 @@ async fn admin_reset_creates_account_and_temporary_password_logs_in(pool: PgPool
     }
     assert_eq!(json_body(res).await["must_change_password"], true);
 
-    // 資料庫只存雜湊
     let (hash,): (String,) =
         sqlx::query_as("SELECT password_hash FROM users WHERE email = 'teacher@example.com'")
             .fetch_one(&pool)
@@ -137,7 +130,6 @@ async fn five_failures_lock_the_email_even_for_the_right_password(pool: PgPool) 
     assert!(session_cookie(&res).is_none());
     assert_eq!(json_body(res).await["error"]["code"], "too_many_attempts");
 
-    // 鎖定到期後恢復
     sqlx::query("UPDATE login_failures SET locked_until = now() - interval '1 second'")
         .execute(&pool)
         .await
@@ -228,7 +220,6 @@ async fn temporary_password_must_be_changed_before_other_apis(pool: PgPool) {
         json_body(res).await["error"]["code"],
         "password_change_required"
     );
-    // /api/me 仍可呼叫，前端據此導向改密碼頁
     let me = send(&app, get("/api/me", Some(&cookie))).await;
     assert_eq!(me.status(), StatusCode::OK);
     assert_eq!(json_body(me).await["must_change_password"], true);
@@ -243,7 +234,6 @@ async fn temporary_password_must_be_changed_before_other_apis(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
-    // 新密碼可登入，舊的臨時密碼不行
     assert_eq!(
         login(&app, "teacher@example.com", GOOD_PASSWORD.as_str())
             .await
@@ -275,7 +265,6 @@ async fn change_password_validates_input(pool: PgPool) {
         change(&app, &cookie, &temp, &temp).await,
         StatusCode::BAD_REQUEST
     );
-    // 沒登入
     let res = send(
         &app,
         json_req(
@@ -287,7 +276,6 @@ async fn change_password_validates_input(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    // 沒有任何一次成功：臨時密碼仍有效
     assert_eq!(
         login(&app, "teacher@example.com", &temp).await.status(),
         StatusCode::OK
@@ -331,7 +319,6 @@ async fn admin_reset_invalidates_existing_sessions_and_unlocks(pool: PgPool) {
         send(&app, get("/api/me", Some(&teacher))).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    // 重設同時解除鎖定
     assert_eq!(
         login(&app, "teacher@example.com", &temp).await.status(),
         StatusCode::OK
@@ -385,8 +372,7 @@ async fn roster_import_generates_temporary_passwords_for_new_students(pool: PgPo
     let app = test_app(pool);
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
     let (_teacher, room) = seed_classroom(&app, &admin).await;
-    // 夾具在匯入後替帳號填上信箱，模擬學生自己填寫；這裡測的是臨時密碼的機制
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         &app,
         &admin,
         &room,
@@ -415,13 +401,12 @@ async fn roster_import_generates_temporary_passwords_for_new_students(pool: PgPo
         change(&app, &cookie, temp, GOOD_PASSWORD.as_str()).await,
         StatusCode::NO_CONTENT
     );
-    // 名單內學生可以進入學生功能
     let res = send(&app, get("/api/catalog", Some(&cookie))).await;
     assert_ne!(res.status(), StatusCode::FORBIDDEN);
     assert_ne!(res.status(), StatusCode::UNAUTHORIZED);
 
-    // 再次匯入：已存在的人不會被重新發臨時密碼
-    let res = import_roster(&app, &admin, &room, "甲,11000001A,s1@example.com").await;
+    let res =
+        import_roster_linking_emails(&app, &admin, &room, "甲,11000001A,s1@example.com").await;
     let body = json_body(res).await;
     assert_eq!(body["added"], 0);
     assert_eq!(body["credentials"].as_array().unwrap().len(), 0);
@@ -438,10 +423,9 @@ async fn roster_import_does_not_touch_an_existing_google_account(pool: PgPool) {
     let app = test_app(pool.clone());
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
     let (_teacher, room) = seed_classroom(&app, &admin).await;
-    login_as(&app, "sub-s", "student@example.com").await; // 已用 Google 登入過、沒有密碼
-    let res = import_roster_as(&app, Some(&admin), &room, "學生,10000000A").await;
+    login_as(&app, "sub-s", "student@example.com").await;
+    let res = import_roster_linking_emails_as(&app, Some(&admin), &room, "學生,10000000A").await;
     let body = json_body(res).await;
-    // 匯入沒有電子郵件欄，不會把學號連到信箱相同的 Google 帳號，而是另建一個學生帳號
     assert_eq!(body["added"], 1);
     assert_eq!(body["credentials"].as_array().unwrap().len(), 1);
     let google: (Option<String>, Option<String>) = sqlx::query_as(
@@ -473,7 +457,6 @@ async fn google_login_binds_to_the_password_account_with_the_same_email(pool: Pg
         .await
         .unwrap();
     assert_eq!(sub.as_deref(), Some("sub-s"));
-    // 本人用 Google 登入後，建立者知道的臨時密碼就失效
     assert_eq!(
         login(&app, "student@example.com", &temp).await.status(),
         StatusCode::UNAUTHORIZED
@@ -506,7 +489,6 @@ async fn bootstrap_admins_creates_admin_accounts_once(pool: PgPool) {
             .unwrap(),
         1
     );
-    // 重啟不會重設已存在的帳號
     assert_eq!(
         auth_store::bootstrap_admins(&pool, &emails, &hash)
             .await
@@ -569,12 +551,13 @@ async fn google_login_does_not_inherit_the_must_change_gate(pool: PgPool) {
 async fn teachers_importing_the_roster_get_student_credentials(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    let res = import_roster_as(&app, Some(&a.teacher), &a.classroom, "學生,11000003A").await;
+    let res =
+        import_roster_linking_emails_as(&app, Some(&a.teacher), &a.classroom, "學生,11000003A")
+            .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     assert_eq!(body["added"], 1);
     assert_eq!(body["credentials"].as_array().unwrap().len(), 1);
-    // 教師匯入會建立帳號並取得一次性密碼；帳號沒有電子郵件
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM users WHERE student_id = '11000003A' AND email IS NULL",
     )
@@ -590,12 +573,10 @@ async fn pre_created_account_cannot_block_an_admin_email_from_becoming_admin(poo
     config.admin_emails = vec!["admin@example.com".into(), "admin2@example.com".into()];
     let app = test_app_with_config(pool, FakeAi::with(vec![]), config);
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
-    // 有人搶先替 admin2 的信箱建了帳號
     let temp = reset(&app, &admin, "admin2@example.com").await;
     let google = login_as(&app, "sub-admin2", "admin2@example.com").await;
     let me = json_body(send(&app, get("/api/me", Some(&google))).await).await;
     assert_eq!(me["is_admin"], true);
-    // 搶先建立者知道的臨時密碼已失效
     assert_eq!(
         login(&app, "admin2@example.com", &temp).await.status(),
         StatusCode::UNAUTHORIZED

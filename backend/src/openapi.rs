@@ -1,23 +1,17 @@
-//! OpenAPI 文件（機器可讀的 API 契約），由各 handler 的 `#[utoipa::path]` 與型別的 `ToSchema` 產生。
-//! 公開在 `GET /api/openapi.json`；新增或修改端點時，註解要跟著改（測試會檢查每條路由都有收錄）。
-
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, SecurityScheme},
 };
 
 use crate::{
-    accounts, achievement_admin, ai_usage, announcements, argument_tree, auth, cascade, catalog,
-    chat, claims, classroom_ai_settings, classroom_store, classrooms, complaints, dashboard, demo,
-    error::ErrorBody, points, purchase, reply, roster, roster_store, summary, tasks, teacher_keys,
-    usage_api, voice,
+    accounts, achievement_admin, ai_jobs, ai_usage, announcements, argument_tree, auth, cascade,
+    catalog, chat, claims, classroom_ai_settings, classroom_store, classrooms, complaints,
+    dashboard, demo, error::ErrorBody, points, purchase, reply, roster, roster_store, summary,
+    tasks, teacher_keys, usage_api, voice,
 };
 
 struct SessionCookie;
 
-/// 幾乎所有端點共有的錯誤回應，統一補上並以 `$ref` 指向 `ErrorBody`，避免每個端點重複展開：
-/// 401／403 只加在需要登入或會改變狀態的端點；404 只加在有路徑參數的端點；500 一律加。
-/// 端點自己宣告的同狀態碼（例如登入的 401 `invalid_credentials`）不會被覆蓋。
 struct CommonErrorResponses;
 
 impl Modify for CommonErrorResponses {
@@ -114,17 +108,24 @@ impl Modify for SessionCookie {
     ),
     paths(
         auth::login, auth::link_start, auth::unlink_google, auth::callback, auth::password_login, auth::change_password, auth::logout,
-        auth::me, auth::update_me, auth::reset_password, ai_usage::usage,
+        auth::me, auth::update_me, auth::reset_password, ai_usage::usage, ai_jobs::active, ai_jobs::get_job,
         teacher_keys::list_providers, teacher_keys::list_keys, teacher_keys::add_key,
         teacher_keys::replace_key, teacher_keys::delete_key, teacher_keys::test_key, teacher_keys::list_models,
         usage_api::key_usage, usage_api::classroom_usage,
         classroom_ai_settings::get_settings, classroom_ai_settings::put_settings, classroom_ai_settings::get_provider,
         classrooms::list_classrooms, classrooms::create_classroom,
         classrooms::get_classroom, classrooms::update_classroom, classrooms::delete_classroom,
-        roster::list_teachers, roster::add_teacher, roster::remove_teacher, roster::list_roster,
+        roster::list_admins, roster::add_admin, roster::list_teachers, roster::add_teacher, roster::remove_teacher, roster::list_roster,
         roster::import_roster, roster::remove_from_roster,
         accounts::list_students, accounts::set_status,
         accounts::delete_student, accounts::correct_student_number,
+        crate::book_works::rename, crate::book_works::list, crate::book_works::impact, crate::book_works::edition_work_impact,
+        crate::book_works::merge, crate::book_works::move_edition, crate::book_works::set_status, crate::book_works::remove,
+        crate::book_editions::related, crate::book_editions::import,
+        crate::books::list, crate::books::read, crate::books::create, crate::books::update,
+        crate::books::set_status, crate::books::deletion_impact, crate::books::remove, crate::books::search,
+        crate::books::topic_list, crate::books::replace_topic_list,
+        crate::books::activity_list, crate::books::replace_activity_list,
         catalog::list_topics_for_teacher,
         catalog::create_topic_for_teacher,
         crate::topic_dimensions::read,
@@ -138,9 +139,13 @@ impl Modify for SessionCookie {
         reply::stream,
         crate::diagnostics::status,
         crate::diagnostics::list,
+        crate::trace_spans::list,
+        crate::trace_spans::detail,
+        crate::error_fingerprints::list,
         crate::service_monitor::list,
         crate::service_monitor::check,
         crate::admin_health::health,
+        crate::metrics::scrape,
         summary::end, summary::get_summary, summary::retry, summary::list, summary::transcript, summary::translate,
         crate::radar::read, crate::radar::retry,
         dashboard::personal, dashboard::class, claims::regroup,
@@ -149,9 +154,13 @@ impl Modify for SessionCookie {
         tasks::list, tasks::claim, tasks::admin_list, tasks::update,
         purchase::list, purchase::buy, purchase::admin_list, purchase::update,
         achievement_admin::list, achievement_admin::create, achievement_admin::update,
-        announcements::public_list, announcements::list, announcements::create, announcements::update,
+        announcements::public_list, announcements::list, announcements::create, announcements::update, announcements::retranslate,
         announcements::remove, announcements::get_maintenance, announcements::set_maintenance,
         crate::admin_teacher_keys::list_keys, crate::admin_teacher_keys::delete_key,
+        crate::admin_voice_nodes::list, crate::admin_voice_nodes::create, crate::admin_voice_nodes::update,
+        crate::admin_voice_nodes::rotate_token, crate::admin_voice_nodes::remove,
+        crate::admin_voice_service_nodes::list, crate::admin_voice_service_nodes::create,
+        crate::admin_voice_service_nodes::update, crate::admin_voice_service_nodes::remove,
         crate::system_ai::overview, crate::system_ai::list_models, crate::system_ai::usage, crate::system_ai::set_model, crate::system_ai::clear_model,
         crate::system_ai::add_key, crate::system_ai::replace_key, crate::system_ai::delete_key,
         crate::system_ai::test_key,
@@ -166,7 +175,6 @@ impl Modify for SessionCookie {
 )]
 pub struct ApiDoc;
 
-/// 目前所有 handler 註解組成的文件。
 pub fn document() -> utoipa::openapi::OpenApi {
     ApiDoc::openapi()
 }

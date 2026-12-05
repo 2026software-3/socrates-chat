@@ -8,7 +8,9 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
+import { useWatchedJob } from '@/features/jobs/use-watched-job'
 import { api, isInvalidCursor } from '@/lib/api'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { translateInBrowser } from '@/lib/browser-translator'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -25,7 +27,6 @@ function Field({ label, value }: { label: string; value: string | null }) {
   )
 }
 
-/** 一場對話的總結卡片；學生姓名預設連到該學生在這間教室的討論情形。 */
 export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; linkStudent?: boolean }) {
   const t = useT()
   const base = useClassroomsBase()
@@ -34,22 +35,46 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
   const [showOriginal, setShowOriginal] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translationError, setTranslationError] = useState<unknown>(null)
+  const { running: jobRunning, watch } = useWatchedJob(
+    'summary_translation_view',
+    (scope) => scope.conversation_id === row.conversation_id,
+    (outcome) => {
+      if (!outcome.ok) return setTranslationError(outcome.error)
+      api.post<SummaryTranslation>(`/api/summaries/${row.conversation_id}/translation`).then(
+        (result) => {
+          setTranslation(result)
+          setShowOriginal(false)
+        },
+        setTranslationError,
+      )
+    },
+  )
   const saved = row.translation?.language === lang ? row.translation : null
   const current = saved ?? (translation?.language === lang ? translation : null)
   const shown = showOriginal ? null : current
   const visible = shown ?? row
   const masked = row.stance === 'message' && row.reasons === 'message'
 
+  const waiting = translating || jobRunning
+
   async function translate() {
     setTranslating(true)
     setTranslationError(null)
     try {
       const local = await translateInBrowser(row.language, lang, [row.stance ?? '', row.reasons ?? ''])
-      const result = local
-        ? { language: lang, stance: local[0], reasons: local[1] }
-        : await api.post<SummaryTranslation>(`/api/summaries/${row.conversation_id}/translation`)
-      setTranslation(result)
-      setShowOriginal(false)
+      if (local) {
+        setTranslation({ language: lang, stance: local[0], reasons: local[1] })
+        setShowOriginal(false)
+        return
+      }
+      const result = await api.post<SummaryTranslation | { job_id: string }>(`/api/summaries/${row.conversation_id}/translation`)
+      if ('job_id' in result) {
+        watch(result.job_id)
+        wakeAiJobs()
+      } else {
+        setTranslation(result)
+        setShowOriginal(false)
+      }
     } catch (error) {
       setTranslationError(error)
     } finally {
@@ -109,8 +134,8 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
               {t('teacher.summaries.showOriginal')}
             </Button>
           ) : row.language !== lang && !masked ? (
-            <Button type="button" variant="outline" size="sm" disabled={translating} onClick={() => current ? setShowOriginal(false) : void translate()}>
-              {translating ? t('teacher.summaries.translating') : t('teacher.summaries.translate')}
+            <Button type="button" variant="outline" size="sm" disabled={waiting} onClick={() => current ? setShowOriginal(false) : void translate()}>
+              {waiting ? t('teacher.summaries.translating') : t('teacher.summaries.translate')}
             </Button>
           ) : null}
         </CardContent>
@@ -119,16 +144,15 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
   )
 }
 
-/** 教師：學生的 AI 總結列表。列表只載入總結，對話原文要點進去才請求（S-02.1）。依後端的不透明游標前後翻頁；搜尋交給後端（`q`），涵蓋所有頁。 */
 export function SummariesPage() {
   const t = useT()
   const accountLanguage = useAccountLanguage()
+  const { lang } = useI18n()
   const [draft, setDraft] = useState('')
   const [search, setSearch] = useState('')
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   const cursor = cursors[cursors.length - 1]
 
-  // 換搜尋條件時游標失去意義，從第一頁開始
   function submit(e: FormEvent) {
     e.preventDefault()
     setSearch(draft.trim())
@@ -151,9 +175,10 @@ export function SummariesPage() {
       </form>
       {accountLanguage ? (
         <SummaryList
-          key={`${search}\n${cursor ?? ''}\n${accountLanguage}`}
+          key={`${search}\n${cursor ?? ''}\n${accountLanguage}\n${lang}`}
           search={search}
           cursor={cursor}
+          language={lang}
           onNext={(next) => setCursors((previous) => [...previous, next])}
           onPrevious={cursors.length > 1 ? () => setCursors((previous) => previous.slice(0, -1)) : undefined}
           onRestart={() => setCursors([null])}
@@ -163,8 +188,8 @@ export function SummariesPage() {
   )
 }
 
-function summariesPath(search: string, cursor: string | null): string {
-  const params = new URLSearchParams()
+function summariesPath(search: string, cursor: string | null, language: string): string {
+  const params = new URLSearchParams({ language })
   if (search) params.set('q', search)
   if (cursor) params.set('cursor', cursor)
   const query = params.toString()
@@ -174,25 +199,26 @@ function summariesPath(search: string, cursor: string | null): string {
 function SummaryList({
   search,
   cursor,
+  language,
   onNext,
   onPrevious,
   onRestart,
 }: {
   search: string
   cursor: string | null
+  language: string
   onNext: (cursor: string) => void
   onPrevious?: () => void
   onRestart: () => void
 }) {
   const t = useT()
-  const summaries = useFetch<PageResult<TeacherSummary>>(summariesPath(search, cursor))
+  const summaries = useFetch<PageResult<TeacherSummary>>(summariesPath(search, cursor, language))
   const data = summaries.data?.items
   const nextCursor = summaries.data?.next_cursor
 
   return (
     <>
       {summaries.loading && !data ? <LoadingBlock /> : null}
-      {/* 失效的游標（例如部署後游標版本改變）重試也不會成功，改從第一頁開始 */}
       {summaries.error ? <ErrorBlock error={summaries.error} onRetry={isInvalidCursor(summaries.error) ? onRestart : summaries.reload} /> : null}
       {data && data.length === 0 ? <EmptyBlock>{search ? t('teacher.summaries.noMatch') : t('teacher.summaries.empty')}</EmptyBlock> : null}
       {data && data.length > 0 ? (

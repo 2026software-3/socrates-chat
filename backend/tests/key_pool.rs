@@ -1,5 +1,3 @@
-//! KeyPool：輪詢分配、冷卻、停用，以及金鑰清單的解析。
-
 use std::time::Duration;
 
 use socrates_chat_backend::key_pool::{KeyPool, merge_keys, parse_key_lines};
@@ -7,6 +5,22 @@ use socrates_chat_backend::key_pool::{KeyPool, merge_keys, parse_key_lines};
 fn pool(n: usize) -> KeyPool {
     KeyPool::new((1..=n).map(|i| format!("k{i}")).collect()).unwrap()
 }
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "KeyPool 是同步 API，這裡沒有 tokio runtime"
+)]
+fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "等不到：{what}");
+        // flaky-ok: 輪詢間隔，總等待有 10 秒上限且逾時會失敗
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+const LONG: Duration = Duration::from_secs(30);
+const SHORT: Duration = Duration::from_millis(20);
 
 #[test]
 fn empty_pool_is_rejected() {
@@ -21,14 +35,21 @@ fn acquire_rotates_round_robin() {
 }
 
 #[test]
-fn rate_limited_key_is_skipped_until_cooldown_ends() {
+fn rate_limited_key_is_skipped_while_cooling() {
     let p = pool(2);
     let first = p.acquire().unwrap();
-    p.mark_rate_limited(first.index, Some(Duration::from_millis(80)));
+    p.mark_rate_limited(first.index, Some(LONG));
     for _ in 0..4 {
         assert_eq!(p.acquire().unwrap().key, "k2");
     }
-    std::thread::sleep(Duration::from_millis(120));
+}
+
+#[test]
+fn rate_limited_key_comes_back_when_cooldown_ends() {
+    let p = pool(2);
+    let first = p.acquire().unwrap();
+    p.mark_rate_limited(first.index, Some(SHORT));
+    wait_until("k1 恢復", || p.usable_count() == 2);
     let keys: Vec<String> = (0..2).map(|_| p.acquire().unwrap().key).collect();
     assert!(keys.contains(&"k1".to_string()), "{keys:?}");
 }
@@ -37,12 +58,20 @@ fn rate_limited_key_is_skipped_until_cooldown_ends() {
 fn missing_retry_after_uses_default_cooldown() {
     let p = KeyPool::new(vec!["a".into()])
         .unwrap()
-        .with_default_cooldown(Duration::from_millis(60));
+        .with_default_cooldown(LONG);
     let l = p.acquire().unwrap();
     p.mark_rate_limited(l.index, None);
     assert!(p.acquire().is_none());
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(p.acquire().is_some());
+}
+
+#[test]
+fn default_cooldown_ends_by_itself() {
+    let p = KeyPool::new(vec!["a".into()])
+        .unwrap()
+        .with_default_cooldown(SHORT);
+    let l = p.acquire().unwrap();
+    p.mark_rate_limited(l.index, None);
+    wait_until("預設冷卻結束", || p.acquire().is_some());
 }
 
 #[test]
@@ -55,16 +84,22 @@ fn default_cooldown_is_sixty_seconds() {
 }
 
 #[test]
-fn rejected_key_cools_down_then_recovers() {
-    let p = pool(2).with_auth_cooldown(Duration::from_millis(80));
+fn rejected_key_is_skipped_while_cooling() {
+    let p = pool(2).with_auth_cooldown(LONG);
     let first = p.acquire().unwrap();
     p.mark_rejected(first.index);
     for _ in 0..4 {
         assert_eq!(p.acquire().unwrap().key, "k2");
     }
     assert_eq!(p.usable_count(), 1);
-    std::thread::sleep(Duration::from_millis(120));
-    assert_eq!(p.usable_count(), 2);
+}
+
+#[test]
+fn rejected_key_recovers_after_cooldown() {
+    let p = pool(2).with_auth_cooldown(SHORT);
+    let first = p.acquire().unwrap();
+    p.mark_rejected(first.index);
+    wait_until("被拒的 key 恢復", || p.usable_count() == 2);
     let keys: Vec<String> = (0..2).map(|_| p.acquire().unwrap().key).collect();
     assert!(keys.contains(&"k1".to_string()), "{keys:?}");
 }
@@ -75,14 +110,21 @@ fn default_auth_cooldown_is_ten_minutes() {
 }
 
 #[test]
+fn single_rejected_key_is_unavailable_while_cooling() {
+    let p = KeyPool::new(vec!["only".into()])
+        .unwrap()
+        .with_auth_cooldown(LONG);
+    p.mark_rejected(0);
+    assert!(p.acquire().is_none());
+}
+
+#[test]
 fn single_rejected_key_recovers_instead_of_staying_dead() {
     let p = KeyPool::new(vec!["only".into()])
         .unwrap()
-        .with_auth_cooldown(Duration::from_millis(60));
+        .with_auth_cooldown(SHORT);
     p.mark_rejected(0);
-    assert!(p.acquire().is_none());
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(p.acquire().unwrap().key, "only");
+    wait_until("唯一的 key 恢復", || p.acquire().is_some());
 }
 
 #[test]
@@ -98,7 +140,8 @@ fn rate_limit_never_shortens_a_longer_cooldown() {
     let p = pool(1);
     p.mark_rejected(0);
     p.mark_rate_limited(0, Some(Duration::from_millis(1)));
-    std::thread::sleep(Duration::from_millis(10));
+    let wait = p.next_available_in().unwrap();
+    assert!(wait > Duration::from_secs(300), "{wait:?}");
     assert!(p.acquire().is_none());
 }
 
@@ -183,12 +226,10 @@ fn fork_has_the_same_keys_and_settings_but_independent_cooldowns() {
     assert_eq!(forked.len(), 2);
     assert_eq!(forked.default_cooldown(), Duration::from_secs(7));
     assert_eq!(forked.auth_cooldown(), Duration::from_secs(70));
-    // 在原本的池子冷卻一把，不影響分出去的池子
     let lease = original.acquire().unwrap();
     original.mark_rate_limited(lease.index, None);
     assert_eq!(original.usable_count(), 1);
     assert_eq!(forked.usable_count(), 2);
-    // 反過來也一樣，而且分出去時原本池子的冷卻狀態不會被帶過去
     let lease = forked.acquire().unwrap();
     forked.mark_rejected(lease.index);
     assert_eq!(original.usable_count(), 1);

@@ -10,6 +10,7 @@ import { server } from '@/test/server'
 const REQUEST_ID = '11111111-1111-4111-8111-111111111111'
 const USER_ID = '22222222-2222-4222-8222-222222222222'
 const CLASSROOM_ID = '33333333-3333-4333-8333-333333333333'
+const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 const aiEvent: DiagnosticEvent = {
   occurred_at: '2026-11-12T03:00:00Z',
@@ -43,7 +44,6 @@ const loginEvent: DiagnosticEvent = {
   model: null,
 }
 
-/** 記錄每次診斷請求的查詢字串；`respond` 決定回應。 */
 function mockDiagnostics(respond: (params: URLSearchParams) => Response = () => pageOf([aiEvent, loginEvent])) {
   const queries: URLSearchParams[] = []
   server.use(
@@ -170,6 +170,39 @@ describe('DiagnosticsPage', () => {
     await waitFor(() => expect(last(queries).get('failure_class')).toBe('classroom_ai_unavailable'))
   })
 
+  it('names external book lookup failures and lets the admin filter by book_source', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics(() =>
+      pageOf([
+        {
+          ...aiEvent,
+          kind: 'book_source',
+          failure_class: 'invalid_key',
+          function: 'book_search',
+          route: '/api/books/search',
+          status: 503,
+          error_code: 'book_source_unavailable',
+          classroom_id: null,
+          duration_ms: null,
+          retry_count: null,
+          model: null,
+        },
+      ]),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    const row = within(table).getAllByRole('row')[1]
+    for (const text of ['外部書目', '金鑰無效', '書目搜尋', '503']) {
+      expect(within(row).getByText(text)).toBeInTheDocument()
+    }
+    await user.selectOptions(screen.getByLabelText('類型'), 'book_source')
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    await waitFor(() => expect(last(queries).get('kind')).toBe('book_source'))
+  })
+
   it('limits failure classes to those of the selected type and drops one that no longer fits', async () => {
     mockMe(makeMe({ admin: true }))
     mockDiagnostics()
@@ -204,6 +237,8 @@ describe('DiagnosticsPage', () => {
     await user.type(screen.getByLabelText('迄（不含）'), '2026-11-01T08:00')
     await user.click(screen.getByRole('button', { name: '查詢' }))
     expect(await screen.findByText('起始時間必須早於結束時間。')).toBeInTheDocument()
+    expect(screen.getByLabelText('起（含）')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('迄（不含）')).toHaveAttribute('aria-invalid', 'true')
     expect(queries).toHaveLength(before)
   })
 
@@ -327,5 +362,108 @@ describe('DiagnosticsPage', () => {
     renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics?request_id=oops' })
 
     expect(await screen.findByText('篩選條件不正確。')).toBeInTheDocument()
+  })
+
+  it('names argument_tree failures instead of showing the raw function code', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics(() => pageOf([{ ...aiEvent, function: 'argument_tree' }]))
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    const row = within(table).getAllByRole('row')[1]
+    expect(within(row).getByText('思考脈絡分析')).toBeInTheDocument()
+    expect(within(row).queryByText('argument_tree')).not.toBeInTheDocument()
+  })
+
+  it('renders diagnostic events as cards without a table on mobile/tablet viewports (< 1024px)', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: !query.includes('min-width: 1024px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia
+    try {
+      mockMe(makeMe({ admin: true }))
+      mockDiagnostics()
+      const user = userEvent.setup()
+
+      renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+      const list = await screen.findByRole('list', { name: '診斷事件' })
+      expect(screen.queryByRole('table', { name: '診斷事件' })).not.toBeInTheDocument()
+      expect(within(list).getByText('對話回覆')).toBeInTheDocument()
+      await user.click(within(list).getAllByRole('button', { name: '詳情' })[0])
+      expect(within(list).getByText('synthetic-model')).toBeInTheDocument()
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('links an event to its trace and narrows the list to that trace', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics((params) =>
+      pageOf(params.get('trace_id') ? [aiEvent] : [{ ...aiEvent, trace_id: TRACE_ID }, loginEvent]),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0])
+    expect(within(table).getByText(TRACE_ID)).toBeInTheDocument()
+    expect(within(table).getByRole('link', { name: '查看追蹤' })).toHaveAttribute('href', `/admin/traces/${TRACE_ID}`)
+
+    await user.click(within(table).getByRole('button', { name: '只看這條 trace' }))
+    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+  })
+
+  it('offers no trace links for events without a trace ID', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics(() => pageOf([loginEvent]))
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const table = await screen.findByRole('table', { name: '診斷事件' })
+    await user.click(within(table).getByRole('button', { name: '詳情' }))
+    expect(within(table).queryByRole('link', { name: '查看追蹤' })).not.toBeInTheDocument()
+    expect(within(table).queryByRole('button', { name: '只看這條 trace' })).not.toBeInTheDocument()
+  })
+
+  it('validates the trace ID before querying and normalises case', async () => {
+    mockMe(makeMe({ admin: true }))
+    const queries = mockDiagnostics()
+    const user = userEvent.setup()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+    await screen.findByRole('table', { name: '診斷事件' })
+    const before = queries.length
+
+    await user.type(screen.getByLabelText('Trace ID'), 'not-a-trace')
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    expect(await screen.findByText('Trace ID 必須是 32 位小寫十六進位。')).toBeInTheDocument()
+    expect(queries).toHaveLength(before)
+
+    await user.clear(screen.getByLabelText('Trace ID'))
+    await user.type(screen.getByLabelText('Trace ID'), TRACE_ID.toUpperCase())
+    await user.click(screen.getByRole('button', { name: '查詢' }))
+    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+  })
+
+  it('links to the error fingerprints and slow request views', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockDiagnostics()
+
+    renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
+
+    const nav = await screen.findByRole('navigation', { name: '相關檢視' })
+    expect(within(nav).getByRole('link', { name: '錯誤指紋' })).toHaveAttribute('href', '/admin/diagnostics/fingerprints')
+    expect(within(nav).getByRole('link', { name: '慢請求與追蹤' })).toHaveAttribute('href', '/admin/traces')
   })
 })

@@ -1,6 +1,5 @@
 import type { Conversation, ConversationDetail, Message, RadarView, SummaryView } from '@/lib/types'
 
-/** 測試用的合成資料（不含任何真實學生資料）。 */
 export function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
   return {
     id: 'c1',
@@ -8,6 +7,7 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     activity_title: null,
     topic_id: 't1',
     title: '合成題目：電車難題',
+    title_pending: false,
     description: '合成描述：該不該扳動拉桿？',
     language: 'zh-TW',
     status: 'active',
@@ -53,13 +53,14 @@ export function makeSummary(overrides: Partial<SummaryView> = {}): SummaryView {
     stance: '合成立場：支持扳動拉桿',
     reasons: '合成理由：結果論',
     completed_at: '2026-03-05T09:00:00Z',
+    translation_pending: false,
     ...overrides,
   }
 }
 
-/** 已完成的單場雷達圖；其他狀態用 `makeRadarState`。 */
 export function makeRadar(overrides: Partial<RadarView> = {}): RadarView {
   return {
+    scale: 'legacy',
     status: 'ready',
     retryable: false,
     scores: { d1: 5, d2: 0, d3: 3, d4: 1, d5: 0, d6: 2 },
@@ -74,7 +75,6 @@ export function makeRadar(overrides: Partial<RadarView> = {}): RadarView {
   }
 }
 
-/** 還沒有分數的雷達圖狀態。 */
 export function makeRadarState(status: RadarView['status'], retryable = false): RadarView {
   return makeRadar({
     status,

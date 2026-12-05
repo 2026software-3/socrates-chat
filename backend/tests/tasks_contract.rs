@@ -1,4 +1,3 @@
-//! F-19.3 API 契約，不需連線至資料庫。
 mod common;
 
 use common::*;

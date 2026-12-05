@@ -1,8 +1,3 @@
-//! 題目庫（F-03）、討論活動（F-02）與學生可選項目（F-04）。
-//!
-//! 題目庫由教師（含助教）與管理者維護，活動由教師建立與發布，所有教師權限相同（S-01.3）。
-//! 系統啟動時會補上內建題目「電車難題」（`seed_builtin_topics`）。
-
 use crate::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
@@ -65,8 +60,6 @@ pub fn routes() -> Router<AppState> {
 fn valid_text(s: &str) -> bool {
     !s.trim().is_empty()
 }
-
-// ---- 題目庫 ----
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Topic {
@@ -166,7 +159,7 @@ async fn list_topics(state: &AppState) -> Result<Json<Vec<Topic>>, ApiError> {
     tag = "topics",
     summary = "新增題目",
     request_body = NewTopic,
-    responses((status = 201, description = "已建立", body = Topic))
+    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn create_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -195,7 +188,7 @@ async fn insert_topic(
     )
     .await?;
     let t = sqlx::query_as(
-        "INSERT INTO topics (title, description, guiding_questions, translations) VALUES ($1, $2, $3, $4)
+        "INSERT INTO topics (title, description, guiding_questions, translations, radar_scale) VALUES ($1, $2, $3, $4, 'stance')
          RETURNING id, title, description, is_active, guiding_questions, translations",
     )
     .bind(b.title.trim())
@@ -214,7 +207,7 @@ async fn insert_topic(
     summary = "修改題目（merge-patch）",
     params(("id" = Uuid, Path, description = "題目 ID")),
     request_body = TopicPatch,
-    responses((status = 200, description = "更新後的題目", body = Topic))
+    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn update_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -323,10 +316,9 @@ async fn fetch_topic<'e>(
 pub const TROLLEY_TOPIC_ID: Uuid = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0001);
 
 /// 補上內建題目「電車難題」；已存在（含被教師修改或停用）時不動它。
-/// 直接寫入引導問題（S-04.8 修訂：不再寫 description），內容與遷移既有題目的轉換結果相同。
 pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO topics (id, title, guiding_questions) VALUES ($1, $2, $3)
+        "INSERT INTO topics (id, title, guiding_questions, radar_scale) VALUES ($1, $2, $3, 'stance')
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(TROLLEY_TOPIC_ID)
@@ -340,8 +332,6 @@ pub async fn seed_builtin_topics(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
     Ok(())
 }
-
-// ---- 活動 ----
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewActivity {
@@ -409,7 +399,6 @@ fn validate_not_past(
 /// 活動最多可含的題目數（資料表 `activity_topics.position` 的 CHECK 為同一個數字）。
 const MAX_TOPICS_PER_ACTIVITY: usize = 5;
 
-/// 題目清單格式：至少一個、不超過上限、不重複。
 fn validate_topic_list(ids: &[Uuid]) -> Result<(), ApiError> {
     if ids.is_empty() {
         return Err(ApiError::bad_request("invalid_topic", "請選擇題目"));
@@ -477,14 +466,12 @@ pub(crate) struct ActivityPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上教室篩選。
 #[derive(Deserialize)]
 pub(crate) struct ActivityQuery {
     #[serde(flatten)]
     page: Pagination,
     #[serde(flatten)]
     classroom: ClassroomFilter,
-    /// true 只列已封存的活動；預設只列未封存的
     archived: Option<String>,
 }
 
@@ -573,6 +560,7 @@ pub(crate) async fn create_activity(
     validate_not_past((b.opens_at, b.closes_at), (None, None))?;
     validate_schedule(b.opens_at, b.closes_at)?;
     let mut tx = state.pool.begin().await?;
+    crate::book_store::lock_catalog(&mut tx).await?;
     crate::classrooms::ensure_writable(&mut *tx, classroom.id).await?;
     let a = activity_store::create_with_schedule(
         &mut *tx,
@@ -622,6 +610,7 @@ pub(crate) async fn update_activity(
     // 鎖住活動列再檢查對話：開始對話時會以 FOR SHARE 鎖同一列，
     // 所以「檢查沒有對話」與「更換題目」之間不會有新對話插進來。
     let mut tx = state.pool.begin().await?;
+    crate::book_store::lock_catalog(&mut tx).await?;
     type CurrentSchedule = (Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
     let current: Option<CurrentSchedule> = sqlx::query_as(
         "SELECT a.classroom_id, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
@@ -684,25 +673,23 @@ pub(crate) async fn update_activity(
                 ));
             }
 
-            // 更新題目關聯
-            sqlx::query("DELETE FROM activity_topics WHERE activity_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query(
-                "INSERT INTO activity_topics (activity_id, topic_id, position)
-                 SELECT $1, t.topic_id, (t.ord - 1)::integer
-                 FROM unnest($2::uuid[]) WITH ORDINALITY AS t(topic_id, ord)",
-            )
-            .bind(id)
-            .bind(&new_ids)
-            .execute(&mut *tx)
-            .await?;
+            // 保留未移除的題目列及其獨立書單；新增題目由資料庫 trigger 複製預設書單。
+            crate::book_store::sync_activity_topics(&mut tx, id, &new_ids).await?;
         }
     }
 
     sqlx::query(
         "UPDATE activities SET title = COALESCE($2, title), description = COALESCE($3, description),
+                translations = CASE
+                    WHEN ($2::text IS NOT NULL AND $2 <> title)
+                      OR ($3::text IS NOT NULL AND $3 <> description)
+                    THEN (
+                        SELECT COALESCE(jsonb_object_agg(lang, fields
+                            - CASE WHEN $2 IS NOT NULL AND $2 <> title THEN 'title' ELSE '' END
+                            - CASE WHEN $3 IS NOT NULL AND $3 <> description THEN 'description' ELSE '' END), '{}')
+                        FROM jsonb_each(translations) AS entries(lang, fields)
+                    )
+                    ELSE translations END,
                 opens_at = $4, closes_at = $5, updated_at = now()
          WHERE id = $1",
     )
@@ -736,7 +723,6 @@ async fn set_status(
         .await?
         .ok_or_else(ApiError::not_found)?;
     crate::classrooms::ensure_writable(&state.pool, activity.classroom_id).await?;
-    // 已封存的活動要先復原才能改變開放狀態
     Err(ApiError::conflict("activity_archived", "活動已封存"))
 }
 
@@ -784,7 +770,6 @@ async fn set_archived(
     archived: bool,
     reason: Option<String>,
 ) -> Result<Json<Activity>, ApiError> {
-    // 鎖住活動列，封存與稽核在同一個交易內；狀態沒有改變時不重複寫稽核
     let mut tx = state.pool.begin().await?;
     let current: Option<(bool, bool)> = sqlx::query_as(
         "SELECT a.is_archived, cl.is_archived FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
@@ -901,8 +886,6 @@ pub(crate) async fn delete_activity(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- 學生可選項目 ----
-
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Available {
     /// 教師指定的活動：已發布，且在學生所屬教室的名單內
@@ -913,7 +896,7 @@ pub(crate) struct Available {
 
 #[derive(Deserialize)]
 pub(crate) struct CatalogLanguage {
-    language: Option<String>,
+    pub(crate) language: Option<String>,
 }
 
 pub(crate) fn display_language<'a>(
@@ -969,6 +952,23 @@ pub(crate) async fn available(
     }
     let by_id: std::collections::HashMap<_, _> = topics.iter().map(|t| (t.id, t)).collect();
     for activity in &mut activities {
+        let all = std::mem::take(&mut activity.activity.translations);
+        if language != "zh-TW" {
+            let translations = all.get(language);
+            if let Some(title) = translations.and_then(|fields| fields.get("title")) {
+                activity.activity.title.clone_from(title);
+            } else {
+                activity.title_pending = true;
+            }
+            if !activity.activity.description.trim().is_empty() {
+                if let Some(description) = translations.and_then(|fields| fields.get("description"))
+                {
+                    activity.activity.description.clone_from(description);
+                } else {
+                    activity.description_pending = true;
+                }
+            }
+        }
         for progress in &mut activity.topics {
             if let Some(topic) = by_id.get(&progress.topic_id) {
                 progress.title.clone_from(&topic.title);

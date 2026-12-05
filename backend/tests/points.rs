@@ -1,5 +1,3 @@
-//! F-19.1 點數帳本與防重複入帳（S-07.2）：資料存取層、餘額 API 與授權（合成資料）。
-
 mod common;
 
 use std::num::{NonZeroI32, NonZeroU32};
@@ -19,7 +17,6 @@ async fn user_id(pool: &PgPool, email: &str) -> Uuid {
         .unwrap()
 }
 
-/// 完成對話發點的帳本紀錄（數值只是測試用）。
 fn conversation_entry(user_id: Uuid, conversation_id: &str) -> Entry<'_> {
     Entry::award(
         user_id,
@@ -62,7 +59,6 @@ async fn the_same_event_is_recorded_only_once(pool: PgPool) {
     let conv = Uuid::new_v4().to_string();
 
     assert!(record(&pool, &conversation_entry(student, &conv)).await);
-    // 重複送出：不寫入，也不是錯誤（冪等）
     assert!(!record(&pool, &conversation_entry(student, &conv)).await);
 
     assert_eq!(ledger_rows(&pool, student).await, 1);
@@ -87,7 +83,6 @@ async fn different_events_each_get_recorded(pool: PgPool) {
     let (c1, c2) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     assert!(record(&pool, &conversation_entry(student, &c1)).await);
     assert!(record(&pool, &conversation_entry(student, &c2)).await);
-    // 同一個 source_id、不同來源類型是不同事件
     let achievement = Entry::award(
         student,
         NonZeroU32::new(10).unwrap(),
@@ -126,7 +121,6 @@ async fn students_see_only_their_balance_not_the_ledger(pool: PgPool) {
     let conv = Uuid::new_v4().to_string();
     record(&pool, &conversation_entry(student, &conv)).await;
 
-    // 只有餘額；不回帳本明細，也沒有對話標題、訊息或總結（S-02.2）
     assert_eq!(my_points(&app, &a.student).await, json!({"balance": 10}));
 }
 
@@ -193,7 +187,6 @@ async fn points_are_only_readable_by_enrolled_students(pool: PgPool) {
     let res = send(&app, get("/api/points", None)).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
-    // 教師（含助教）與管理者都看不到學生點數；名單外帳號尚未開通
     for (cookie, code) in [
         (&a.teacher, "forbidden"),
         (&a.admin, "forbidden"),
@@ -204,7 +197,6 @@ async fn points_are_only_readable_by_enrolled_students(pool: PgPool) {
         assert_eq!(json_body(res).await["error"]["code"], code);
     }
 
-    // 沒有查詢他人點數的路徑
     let res = send(
         &app,
         get(&format!("/api/points/{student}"), Some(&a.teacher)),
@@ -233,7 +225,6 @@ async fn the_database_rejects_unknown_sources_and_negative_prices(pool: PgPool) 
     }
 }
 
-/// 直接寫入資料庫，繞過應用程式，確認約束由資料庫本身保證。
 async fn insert_raw(
     pool: &PgPool,
     user_id: Uuid,
@@ -259,8 +250,6 @@ async fn insert_raw(
 async fn the_database_keeps_delta_and_unit_price_consistent(pool: PgPool) {
     let (_, _, student) = seeded(&pool).await;
 
-    // 購買：扣的點數等於當下價格；0 點的免費部件也允許（S-07 §5）
-    // 管理者調整可正可負（S-07.2 2.4）
     for (source_type, delta, unit_price) in [
         ("purchase", -30, Some(30)),
         ("purchase", 0, Some(0)),
@@ -278,14 +267,11 @@ async fn the_database_keeps_delta_and_unit_price_consistent(pool: PgPool) {
     }
 
     for (source_type, delta, unit_price) in [
-        // 購買變成加點、扣點與價格不符、沒有記錄價格
         ("purchase", 30, Some(30)),
         ("purchase", -10, Some(30)),
         ("purchase", -30, None),
-        // 沒有變動的紀錄會佔掉 UNIQUE 位置，之後無法補發
         ("conversation", 0, None),
         ("admin_adjustment", 0, None),
-        // 只有扣除記錄價格
         ("conversation", 10, Some(10)),
         ("admin_adjustment", -5, Some(5)),
     ] {
@@ -303,7 +289,6 @@ async fn constructors_produce_entries_the_database_accepts(pool: PgPool) {
     let (app, a, student) = seeded(&pool).await;
     let conv = Uuid::new_v4().to_string();
 
-    // 入帳 +10、免費部件 0、管理者調整 -3、付費部件 -7：餘額 0
     assert!(record(&pool, &conversation_entry(student, &conv)).await);
     assert!(
         record(

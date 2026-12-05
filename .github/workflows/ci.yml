@@ -8,12 +8,9 @@ on:
       - "frontend/**"
       - ".github/workflows/ci.yml"
       - ".github/scripts/**"
+  # PR 不在 workflow 層級設 paths，讓 CI Gate 對所有 PR（含純文件 PR）一律回報狀態，
+  # 才能在 Protect main ruleset 設為 required status check 而不卡住文件 PR（S-11.6）。
   pull_request:
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - ".github/workflows/ci.yml"
-      - ".github/scripts/**"
 
 permissions:
   contents: read
@@ -23,9 +20,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # fmt/clippy 不需要 Postgres，獨立一個 job 與測試並行，也能更早回報 lint 失敗
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Detect changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            {
+              echo "backend=true"
+              echo "frontend=true"
+              echo "scripts=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
+          backend=false
+          frontend=false
+          scripts=false
+
+          if grep -qE '^(backend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            backend=true
+          fi
+          if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            frontend=true
+          fi
+          if grep -qE '^(\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$)' <<< "$files"; then
+            scripts=true
+          fi
+
+          {
+            echo "backend=$backend"
+            echo "frontend=$frontend"
+            echo "scripts=$scripts"
+          } >> "$GITHUB_OUTPUT"
+
   backend-lint:
     name: Backend (fmt, clippy)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -42,9 +89,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  # 相依套件已知漏洞；豁免清單與理由在 backend/.cargo/audit.toml
   backend-audit:
     name: Backend (cargo audit)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,6 +106,8 @@ jobs:
 
   backend:
     name: Backend (test, coverage)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -91,8 +141,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
-      # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案），
-      # 同時量測覆蓋率；目前只報告，不設門檻（見 docs/specs/decisions.md）。
+      # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案）。
       # 整合測試用 sqlx::test，每個測試各自一個資料庫，可安全並行。
       - run: cargo llvm-cov nextest --locked --lcov --output-path lcov.info
       - run: |
@@ -108,7 +157,9 @@ jobs:
           path: backend/lcov.info
 
   frontend:
-    name: Frontend (lint, typecheck, test, build)
+    name: Frontend (lint, typecheck, test, build, e2e)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -125,10 +176,123 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # 在官方 Playwright Docker image 裡跑（版本跟著 @playwright/test），
+      # 與本機 `npm run test:e2e:linux` 產生基準截圖的環境完全相同。
+      - name: Playwright (click, screenshot, axe)
+        run: npm run test:e2e:linux
+      - name: Upload Playwright report, traces and screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 14
+
+  # 跨前後端 E2E：真的後端＋PostgreSQL＋瀏覽器，只有 Google 身分與 AI 是假的（backend/examples/e2e_server.rs）。
+  # 刻意不設 needs 前後端 job：它主要花在編譯後端與裝 Chromium，不依賴那些 job 的產物，並行才不會拉長 PR 回饋時間。
+  # 目前 continue-on-error 且不在 CI Gate：新基礎設施還沒累積穩定度。連續 10 次 main／PR 都綠之後，
+  # 拿掉 continue-on-error 並把 e2e 加進下面 gate 的 needs 與檢查清單（待需求方確認，見 docs/specs/decisions.md「仍待決定」）。
+  e2e:
+    name: E2E (full stack, report only)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      E2E_DATABASE_URL: postgres://socrates:socrates@127.0.0.1:5432/e2e
+    steps:
+      - name: Start Postgres (disposable)
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_USER=socrates -e POSTGRES_PASSWORD=socrates -e POSTGRES_DB=e2e \
+            -p 127.0.0.1:5432:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: backend
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
+          docker logs pg; exit 1
+      # 先單獨編譯，webServer 的啟動逾時只算啟動與種子，不含編譯
+      - name: Build E2E backend
+        working-directory: backend
+        run: cargo build --locked --example e2e_server
+      - name: Playwright (full stack)
+        working-directory: frontend
+        run: npm run test:e2e:fullstack
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-fullstack
+          path: |
+            frontend/playwright-report-fullstack/
+            frontend/test-results-fullstack/
+          retention-days: 14
 
   scripts:
-    name: Scripts (project-status tests)
+    name: Scripts (project-status, staging-sync, staging-promote, commitlint tests)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: .github/scripts/project-status.test.sh
+      - run: .github/scripts/staging-sync.test.sh
+      - run: .github/scripts/staging-promote.test.sh
+      - run: .github/scripts/commitlint-config.test.sh
+      - run: .github/scripts/maintainers.test.sh
+
+  # 永遠執行的匯總檢查（Protect main ruleset 的單一 required status check）。
+  # 未觸發的區塊為 skipped 視為通過；任一已觸發 job 失敗或取消皆擋下 PR。
+  gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs: [changes, backend-lint, backend-audit, backend, frontend, scripts]
+    if: always()
+    steps:
+      - name: Verify all triggered CI jobs succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BACKEND_LINT: ${{ needs.backend-lint.result }}
+          BACKEND_AUDIT: ${{ needs.backend-audit.result }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          SCRIPTS: ${{ needs.scripts.result }}
+        run: |
+          failed=0
+          for pair in \
+            "changes=$CHANGES" \
+            "backend-lint=$BACKEND_LINT" \
+            "backend-audit=$BACKEND_AUDIT" \
+            "backend=$BACKEND" \
+            "frontend=$FRONTEND" \
+            "scripts=$SCRIPTS"; do
+            name=${pair%%=*}
+            status=${pair#*=}
+            echo "$name: $status"
+            case "$status" in
+              success|skipped) ;;
+              *) failed=1 ;;
+            esac
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::One or more CI jobs did not succeed."
+            exit 1
+          fi

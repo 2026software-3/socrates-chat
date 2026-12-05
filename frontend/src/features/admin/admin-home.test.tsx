@@ -44,12 +44,11 @@ const status = (overrides: Partial<SystemStatus> = {}): SystemStatus => ({
   ...overrides,
 })
 
-/** 記錄每次狀態請求用的期間。 */
 function mockStatus(build: (period: string) => SystemStatus | Response = () => status()) {
   const periods: string[] = []
   server.use(
     http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
-    http.get('/api/dashboard/class', () => HttpResponse.json({ students_total: 0 })),
+    http.get('/api/dashboard/class', () => HttpResponse.json({ masked: false, students_total: 0, students_participating: 0, completed: 0, activities: [] })),
     http.get('/api/topics', () => HttpResponse.json([])),
     http.get('/api/admin/status', ({ request }) => {
       const period = new URL(request.url).searchParams.get('period') ?? ''
@@ -73,9 +72,9 @@ it('shows the number of active topics on the admin home page', async () => {
   server.use(
     http.get('/api/topics', () =>
       HttpResponse.json([
-        { id: '1', title: 'Active one', is_active: true },
-        { id: '2', title: 'Active two', is_active: true },
-        { id: '3', title: 'Inactive', is_active: false },
+        { id: '1', title: 'Active one', description: '', is_active: true, title_pending: false, pending_questions: [] },
+        { id: '2', title: 'Active two', description: '', is_active: true, title_pending: false, pending_questions: [] },
+        { id: '3', title: 'Inactive', description: '', is_active: false, title_pending: false, pending_questions: [] },
       ]),
     ),
   )
@@ -139,7 +138,6 @@ describe('system overview', () => {
 
     expect(await screen.findByText('尚無資料')).toBeInTheDocument()
     expect(screen.getByText('這段期間沒有錯誤。')).toBeInTheDocument()
-    // 沒有失敗就沒有詳情連結
     expect(screen.queryByRole('link', { name: /查看詳情/ })).not.toBeInTheDocument()
   })
 
@@ -201,7 +199,6 @@ describe('system overview', () => {
     const fallback = screen.getByText('無法讀取系統狀態；以下是公開健康檢查的結果。').closest('[data-slot="card"]')
     expect(within(fallback as HTMLElement).getByText('異常')).toBeInTheDocument()
     expect(within(fallback as HTMLElement).getByText('正常')).toBeInTheDocument()
-    // 其餘維運入口仍可用
     expect(screen.getByText('啟用中的題目')).toBeInTheDocument()
   })
 

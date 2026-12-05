@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
-/// 健康檢查不碰資料庫，用不會真的連線的 lazy pool。
 fn app() -> axum::Router {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")

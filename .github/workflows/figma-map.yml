@@ -1,0 +1,31 @@
+name: Figma map
+
+# docs/design/figma-map.md 由 scripts/figma-map/build.mjs 產生，寫死了前端的檔名與路由。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/src/**"
+      - "scripts/figma-map/**"
+      - "docs/design/figma-map.md"
+      - ".github/workflows/figma-map.yml"
+  pull_request:
+    paths:
+      - "frontend/src/**"
+      - "scripts/figma-map/**"
+      - "docs/design/figma-map.md"
+      - ".github/workflows/figma-map.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Figma map (check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node scripts/figma-map/build.mjs --check

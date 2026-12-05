@@ -18,17 +18,14 @@ type Props = {
   title: string
   description: ReactNode
   confirmLabel: string
-  /** 進行中：按鈕停用，避免重複送出，且不可關閉。 */
+  confirmDisabled?: boolean
   pending?: boolean
-  /** 上一次確認失敗的錯誤（顯示翻譯後的訊息）。 */
   error?: unknown
   onConfirm: () => void
   destructive?: boolean
-  /** 說明下方的摘要區塊（設計稿的灰底事實列）。 */
   children?: ReactNode
 }
 
-/** 需要確認的操作共用的對話框（刪除對話、結束討論）。 */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -36,6 +33,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   pending = false,
+  confirmDisabled = false,
   error,
   onConfirm,
   destructive = false,
@@ -49,7 +47,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        {children ? <div className="bg-surface flex flex-col gap-1 rounded-xl p-3 text-xs">{children}</div> : null}
+        {children ? <div className="bg-paper flex flex-col gap-1 rounded-xl p-3 text-xs">{children}</div> : null}
         {error ? (
           <Alert variant="destructive" role="alert">
             <AlertTitle>{errorText(t, error)}</AlertTitle>
@@ -59,9 +57,8 @@ export function ConfirmDialog({
           <AlertDialogCancel disabled={pending}>{t('common.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? 'destructive' : 'default'}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
             onClick={(e) => {
-              // 非同步確認：等請求完成才由呼叫端關閉對話框
               e.preventDefault()
               onConfirm()
             }}
@@ -74,7 +71,6 @@ export function ConfirmDialog({
   )
 }
 
-/** ConfirmDialog 摘要區塊的一列：灰色標籤＋內容。 */
 export function ConfirmFact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span>

@@ -1,11 +1,8 @@
 import type { Lang } from '@/i18n/define'
 import type { Period } from '@/features/admin/diagnostics-model'
 
-/** 後端契約（F-39.1／F-39.2）：`GET /api/admin/health`、`GET /api/admin/services`、`POST /api/admin/services/check`。 */
-
 export const PERIOD_DAYS: Record<Period, number> = { '24h': 1, '7d': 7, '30d': 30 }
 
-/** 設定檔裡的名稱與說明：單一字串，或以語言為鍵的對照。 */
 export type ServiceText = string | Record<string, string>
 
 export function serviceText(text: ServiceText, lang: Lang): string {
@@ -54,13 +51,37 @@ export type ServiceRow = {
   recent_events: StatusEvent[]
 }
 
+export type VoiceNodeRow = ServiceRow & {
+  node_status: 'active' | 'draining' | 'disabled'
+  healthy: boolean
+  sessions: number
+  max_sessions: number | null
+}
+
+export type VoiceServiceKind = 'asr' | 'tts'
+export type NodeStatus = 'active' | 'draining' | 'disabled'
+
+/** 語音服務節點（S-19.1）：即時語音用的 ASR／TTS，可在管理頁新增、編輯、刪除。 */
+export type VoiceServiceNodeRow = ServiceRow & {
+  /** 環境節點是 env-asr／env-tts；其他是節點的 UUID */
+  id: string
+  kind: VoiceServiceKind
+  url: string
+  node_status: NodeStatus
+  healthy: boolean
+  in_flight: number
+  /** 環境節點由環境變數決定，不能改也不能刪 */
+  read_only: boolean
+}
+
 export type ServicesView = {
   services: ServiceRow[]
   history_available: boolean
   period_days: number
+  voice_nodes: VoiceNodeRow[]
+  voice_service_nodes: VoiceServiceNodeRow[]
 }
 
-/** 秒數 → `{ unit, n }`：只取最大的兩個單位以內的概略值。 */
 export function splitDuration(seconds: number): { days: number; hours: number; minutes: number } {
   const s = Math.max(0, Math.floor(seconds))
   return { days: Math.floor(s / 86400), hours: Math.floor((s % 86400) / 3600), minutes: Math.floor((s % 3600) / 60) }
