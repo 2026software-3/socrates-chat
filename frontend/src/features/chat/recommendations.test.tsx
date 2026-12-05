@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Link, Route, Routes } from 'react-router'
@@ -112,13 +112,19 @@ describe('學生推薦書單線稿', () => {
   })
 
   it('依 retry_at 等待冷卻到期，到期仍等學生手動重試', async () => {
-    const retry = vi.fn(() => HttpResponse.json({ ...empty, status: 'pending' }, { status: 202 }))
-    renderPanel({ ...empty, status: 'failed', can_retry: true, retry_at: new Date(Date.now() + 1500).toISOString() })
-    server.use(http.post('/api/conversations/c1/recommendations/retry', retry))
-    const button = await screen.findByRole('button', { name: '重試推薦' })
-    expect(button).toBeDisabled()
-    await waitFor(() => expect(button).toBeEnabled())
-    expect(retry).not.toHaveBeenCalled()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const retry = vi.fn(() => HttpResponse.json({ ...empty, status: 'pending' }, { status: 202 }))
+      renderPanel({ ...empty, status: 'failed', can_retry: true, retry_at: new Date(Date.now() + 60_000).toISOString() })
+      server.use(http.post('/api/conversations/c1/recommendations/retry', retry))
+      const button = await screen.findByRole('button', { name: '重試推薦' })
+      expect(button).toBeDisabled()
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(button).toBeEnabled()
+      expect(retry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('失敗但 API 不允許重試時不顯示重試按鈕', async () => {
