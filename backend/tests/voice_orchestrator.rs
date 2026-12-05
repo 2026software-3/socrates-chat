@@ -1098,6 +1098,7 @@ async fn vad_failure_reports_vad_failed_and_counts_it(pool: PgPool) {
     let ev = first_turn_failure(&r, &a).await;
 
     assert_eq!(ev["code"], "vad_failed");
+    assert_eq!(ev["recoverable"], true);
     assert_eq!(turn_failure_count(&r, &a, "vad_failed").await, 1);
     assert_eq!(r.ai.request_count(), 0);
 }
@@ -1117,6 +1118,10 @@ async fn asr_failure_reports_asr_failed_and_counts_it(pool: PgPool) {
     let ev = first_turn_failure(&r, &a).await;
 
     assert_eq!(ev["code"], "asr_failed");
+    assert_eq!(
+        ev["recoverable"], true,
+        "one lost utterance must not end the session"
+    );
     assert_eq!(turn_failure_count(&r, &a, "asr_failed").await, 1);
     assert_eq!(r.ai.request_count(), 0, "failed before the AI is called");
 }
@@ -1180,6 +1185,7 @@ async fn ai_failure_reports_ai_failed_and_counts_it(pool: PgPool) {
     let ev = first_turn_failure(&r, &a).await;
 
     assert_eq!(ev["code"], "ai_failed");
+    assert_eq!(ev["recoverable"], true);
     assert_eq!(turn_failure_count(&r, &a, "ai_failed").await, 1);
 }
 
@@ -1200,7 +1206,454 @@ async fn tts_failure_reports_tts_failed_and_counts_it(pool: PgPool) {
     let ev = first_turn_failure(&r, &a).await;
 
     assert_eq!(ev["code"], "tts_failed");
+    assert_eq!(ev["recoverable"], true);
     assert_eq!(turn_failure_count(&r, &a, "tts_failed").await, 1);
+}
+
+// ---------- 單次失敗不結束會話：辨識重試、空結果、依序、可恢復的失敗 ----------
+
+/// 依呼叫順序回傳預先排好的辨識結果（用完回傳空字串）。第 0 次呼叫可以先卡在閘門，
+/// 第 1 次呼叫完成時通知 `second_done`，讓測試知道後面的句子已經先辨識完。
+struct ScriptedAsr {
+    script: Vec<Result<&'static str, VoiceBackendError>>,
+    next: std::sync::atomic::AtomicUsize,
+    first_gate: Mutex<Option<Arc<Notify>>>,
+    second_done: Arc<Notify>,
+}
+
+impl ScriptedAsr {
+    fn new(script: Vec<Result<&'static str, VoiceBackendError>>) -> Arc<Self> {
+        Arc::new(Self {
+            script,
+            next: std::sync::atomic::AtomicUsize::new(0),
+            first_gate: Mutex::new(None),
+            second_done: Arc::new(Notify::new()),
+        })
+    }
+
+    fn with_first_gate(
+        script: Vec<Result<&'static str, VoiceBackendError>>,
+        gate: Arc<Notify>,
+    ) -> Arc<Self> {
+        let asr = Self::new(script);
+        *asr.first_gate.lock().unwrap() = Some(gate);
+        asr
+    }
+
+    fn calls(&self) -> usize {
+        self.next.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl RealtimeAsr for ScriptedAsr {
+    async fn transcribe(&self, _wav: Vec<u8>, _lang: &str) -> Result<String, VoiceBackendError> {
+        let i = self.next.fetch_add(1, Ordering::SeqCst);
+        if i == 0 {
+            let gate = self.first_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+        }
+        let result = self
+            .script
+            .get(i)
+            .cloned()
+            .unwrap_or(Ok(""))
+            .map(String::from);
+        if i == 1 {
+            self.second_done.notify_one();
+        }
+        result
+    }
+}
+
+type VoiceTx = futures_util::stream::SplitSink<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    WsMsg,
+>;
+type VoiceRx = futures_util::stream::SplitStream<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+>;
+
+/// 連上、等伺服器就緒。
+async fn ready_session(r: &Rig, a: &Actors, conv: &str) -> (VoiceTx, VoiceRx) {
+    let port = spawn_server(r.app.clone()).await;
+    let (tx, mut rx) = connect_voice(port, conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    (tx, rx)
+}
+
+/// 說一句完整的話（開口、收尾）。
+async fn speak(r: &Rig, tx: &mut VoiceTx) {
+    push_speech_and_silence(&r.probs);
+    send_append(tx, 39).await;
+}
+
+/// 讀事件直到指定類型出現，回傳該事件。
+async fn event_of_type(rx: &mut VoiceRx, kind: &str) -> Value {
+    loop {
+        let ev = next_event(rx).await;
+        if ev["type"] == kind {
+            return ev;
+        }
+    }
+}
+
+/// 讀事件直到這一輪回覆完成（`response.done`），途中不得出現失敗事件。
+async fn reply_completes(rx: &mut VoiceRx) {
+    loop {
+        let ev = next_event(rx).await;
+        assert_ne!(
+            ev["type"], "socrates.turn.failed",
+            "unexpected failure: {ev}"
+        );
+        if ev["type"] == "response.done" {
+            assert_eq!(ev["response"]["status"], "completed");
+            return;
+        }
+    }
+}
+
+const AI_QUESTION: &str = "你為什麼這樣認為？<<<META>>>{\"question_type\":\"clarify\"}";
+
+#[sqlx::test]
+async fn transient_asr_errors_are_retried_and_the_utterance_is_still_delivered(pool: PgPool) {
+    let asr = ScriptedAsr::new(vec![
+        Err(VoiceBackendError::ServerError),
+        Err(VoiceBackendError::Unreachable),
+        Ok("重試之後才辨識出來"),
+    ]);
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        asr.clone(),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    let heard = event_of_type(
+        &mut rx,
+        "conversation.item.input_audio_transcription.completed",
+    )
+    .await;
+    assert_eq!(heard["transcript"], "重試之後才辨識出來");
+    reply_completes(&mut rx).await;
+
+    assert_eq!(asr.calls(), 3, "two transient failures, then success");
+    assert_eq!(r.ai.request_count(), 1);
+    assert_eq!(turn_failure_count(&r, &a, "asr_failed").await, 0);
+}
+
+#[sqlx::test]
+async fn a_request_the_asr_rejects_is_not_retried_and_the_session_survives(pool: PgPool) {
+    let asr = ScriptedAsr::new(vec![Err(VoiceBackendError::Failed), Ok("第二次說的話")]);
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        asr.clone(),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    let failed = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(failed["code"], "asr_failed");
+    assert_eq!(failed["recoverable"], true);
+    assert_eq!(asr.calls(), 1, "a rejected request is not retried");
+    assert_eq!(turn_failure_count(&r, &a, "asr_failed").await, 1);
+
+    // 同一場會話繼續：下一句照常辨識、送給 AI
+    speak(&r, &mut tx).await;
+    let heard = event_of_type(
+        &mut rx,
+        "conversation.item.input_audio_transcription.completed",
+    )
+    .await;
+    assert_eq!(heard["transcript"], "第二次說的話");
+    reply_completes(&mut rx).await;
+    assert_eq!(r.ai.request_count(), 1);
+}
+
+#[sqlx::test]
+async fn an_empty_transcript_is_reported_so_the_browser_leaves_transcribing(pool: PgPool) {
+    let asr = ScriptedAsr::new(vec![Ok("   "), Ok("接著說的話")]);
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        asr,
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    let discarded = event_of_type(&mut rx, "socrates.turn.discarded").await;
+    assert_eq!(discarded["reason"], "empty_transcript");
+    assert_eq!(r.ai.request_count(), 0);
+
+    speak(&r, &mut tx).await;
+    let heard = event_of_type(
+        &mut rx,
+        "conversation.item.input_audio_transcription.completed",
+    )
+    .await;
+    assert_eq!(heard["transcript"], "接著說的話");
+    reply_completes(&mut rx).await;
+}
+
+#[sqlx::test]
+async fn transcripts_reach_the_ai_in_the_order_they_were_spoken(pool: PgPool) {
+    let gate = Arc::new(Notify::new());
+    let asr = ScriptedAsr::with_first_gate(vec![Ok("先說的那句"), Ok("後說的那句")], gate.clone());
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        asr.clone(),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    // 第一句的辨識卡住；第二句說完並且先辨識完
+    speak(&r, &mut tx).await;
+    event_of_type(&mut rx, "input_audio_buffer.speech_stopped").await;
+    speak(&r, &mut tx).await;
+    event_of_type(&mut rx, "input_audio_buffer.speech_stopped").await;
+    timeout(Duration::from_secs(5), asr.second_done.notified())
+        .await
+        .expect("the second utterance should be recognized first");
+
+    // 放行第一句：字幕仍要先是第一句、再是第二句，AI 看到的也是這個順序
+    gate.notify_one();
+    let first = event_of_type(
+        &mut rx,
+        "conversation.item.input_audio_transcription.completed",
+    )
+    .await;
+    let second = event_of_type(
+        &mut rx,
+        "conversation.item.input_audio_transcription.completed",
+    )
+    .await;
+    assert_eq!(first["transcript"], "先說的那句");
+    assert_eq!(second["transcript"], "後說的那句");
+    reply_completes(&mut rx).await;
+    let req = r.ai.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        req.messages.last().unwrap().content,
+        "先說的那句 後說的那句"
+    );
+}
+
+/// 對話裡訊息的角色，由舊到新。
+async fn message_roles(pool: &PgPool, conv: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT role FROM messages WHERE conversation_id = $1::uuid ORDER BY seq")
+        .bind(conv)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn an_ai_failure_keeps_the_session_and_the_next_utterance_joins_the_unanswered_message(
+    pool: PgPool,
+) {
+    let r = direct_rig(
+        pool.clone(),
+        vec![Fail, Fail, Reply(vec![AI_QUESTION])],
+        ScriptedAsr::new(vec![Ok("第一句會失敗"), Ok("第二句補上")]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    let failed = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(failed["code"], "ai_failed");
+    assert_eq!(failed["recoverable"], true);
+
+    speak(&r, &mut tx).await;
+    reply_completes(&mut rx).await;
+
+    // 兩句都存成學生訊息（同一回合），然後才是 AI 的回覆；沒有被「上一則還沒回覆」擋下
+    let roles = message_roles(&pool, &conv).await;
+    let tail: Vec<&str> = roles.iter().rev().take(3).map(String::as_str).collect();
+    assert_eq!(tail, ["ai", "student", "student"]);
+    assert_eq!(turn_failure_count(&r, &a, "submit_failed").await, 0);
+}
+
+#[sqlx::test]
+async fn a_tts_failure_keeps_the_session(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        ScriptedAsr::new(vec![Ok("請回答")]),
+        Arc::new(ErrTts),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    let failed = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(failed["code"], "tts_failed");
+    assert_eq!(failed["recoverable"], true);
+
+    // 會話還開著：再送一段音訊，伺服器照樣回應事件（這裡是開口偵測）
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 8).await;
+    event_of_type(&mut rx, "input_audio_buffer.speech_started").await;
+}
+
+#[sqlx::test]
+async fn a_reconnect_after_a_failed_turn_joins_the_unanswered_message(pool: PgPool) {
+    let r = direct_rig(
+        pool.clone(),
+        vec![Fail, Fail, Reply(vec![AI_QUESTION])],
+        ScriptedAsr::new(vec![Ok("連線前說的"), Ok("重連後補的")]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    speak(&r, &mut tx).await;
+    assert_eq!(
+        event_of_type(&mut rx, "socrates.turn.failed").await["code"],
+        "ai_failed"
+    );
+    // 正常結束這一場：伺服器先釋放名額才送 Close，看到 Close 之後才重連
+    tx.send(WsMsg::Close(None)).await.unwrap();
+    while let Some(Ok(frame)) = rx.next().await {
+        if matches!(frame, WsMsg::Close(_)) {
+            break;
+        }
+    }
+
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+    speak(&r, &mut tx).await;
+    reply_completes(&mut rx).await;
+    assert_eq!(turn_failure_count(&r, &a, "submit_failed").await, 0);
+    let roles = message_roles(&pool, &conv).await;
+    let tail: Vec<&str> = roles.iter().rev().take(3).map(String::as_str).collect();
+    assert_eq!(tail, ["ai", "student", "student"]);
+}
+
+#[sqlx::test]
+async fn a_single_vad_error_recovers_but_repeated_ones_end_the_session(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![],
+        FakeAsr::new([]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    r.vad_fail.store(true, Ordering::SeqCst);
+    send_append(&mut tx, 1).await;
+    let first = event_of_type(&mut rx, "socrates.turn.failed").await;
+    assert_eq!(first["code"], "vad_failed");
+    assert_eq!(first["recoverable"], true);
+
+    // 偵測器換新後恢復正常，連續失敗次數歸零
+    r.vad_fail.store(false, Ordering::SeqCst);
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 8).await;
+    event_of_type(&mut rx, "input_audio_buffer.speech_started").await;
+
+    // 一直失敗：第三次連續失敗不再恢復
+    r.vad_fail.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        send_append(&mut tx, 1).await;
+    }
+    let mut last = Value::Null;
+    let mut saw_close = false;
+    while let Some(Ok(frame)) = rx.next().await {
+        match frame {
+            WsMsg::Text(raw) => last = serde_json::from_str(&raw).unwrap(),
+            WsMsg::Close(_) => {
+                saw_close = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_close, "the session ends after repeated VAD failures");
+    assert_eq!(last["code"], "vad_failed");
+    assert!(
+        last.get("recoverable").is_none(),
+        "the last failure is fatal"
+    );
+}
+
+/// `/api/admin/metrics` 裡 `socrates_voice_turn_funnel_total{stage="…"}` 的值；沒出現就是 0。
+async fn funnel_count(r: &Rig, a: &Actors, stage: &str) -> u64 {
+    let res = send(&r.app, get("/api/admin/metrics", Some(&a.admin))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let needle = format!("socrates_voice_turn_funnel_total{{stage=\"{stage}\"}} ");
+    text_body(res)
+        .await
+        .lines()
+        .find_map(|l| l.strip_prefix(&needle).map(|v| v.trim().parse().unwrap()))
+        .unwrap_or(0)
+}
+
+#[sqlx::test]
+async fn the_funnel_counts_how_far_each_utterance_got(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION])],
+        ScriptedAsr::new(vec![Ok(""), Ok("真正說的話")]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+
+    // 第一句辨識不出內容；第二句一路送到 AI
+    speak(&r, &mut tx).await;
+    event_of_type(&mut rx, "socrates.turn.discarded").await;
+    speak(&r, &mut tx).await;
+    reply_completes(&mut rx).await;
+
+    assert_eq!(funnel_count(&r, &a, "speech_detected").await, 2);
+    assert_eq!(funnel_count(&r, &a, "asr_requested").await, 2);
+    assert_eq!(funnel_count(&r, &a, "empty_transcript").await, 1);
+    assert_eq!(funnel_count(&r, &a, "transcribed").await, 1);
+    assert_eq!(funnel_count(&r, &a, "delivered").await, 1);
+    assert_eq!(funnel_count(&r, &a, "too_short").await, 0);
 }
 
 #[derive(Clone, Default)]
