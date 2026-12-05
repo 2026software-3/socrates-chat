@@ -83,6 +83,7 @@ pub mod error_fingerprints;
 pub mod genai_provider;
 mod google_translation;
 pub mod identity;
+pub mod json_reply;
 pub mod key_pool;
 pub mod lang_check;
 pub mod logging;

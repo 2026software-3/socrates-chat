@@ -300,9 +300,34 @@ pub struct StructuredCompletion {
     pub model: String,
 }
 
+/// 要求供應商把串流回覆限制成這個 JSON schema（結構化輸出）。
+#[derive(Debug, Clone)]
+pub struct ReplySchema {
+    /// OpenAI 只允許英數、`-` 與 `_`
+    pub name: String,
+    pub schema: serde_json::Value,
+}
+
 #[async_trait]
 pub trait AiProvider: Send + Sync {
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError>;
+
+    /// 能否用 [`AiProvider::stream_chat_structured`] 強制回覆格式。不支援的供應商（或測試用的假 AI）維持預設的 `false`，
+    /// 呼叫端改用分隔標記格式。
+    fn supports_structured_chat(&self) -> bool {
+        false
+    }
+
+    /// 同 [`AiProvider::stream_chat`]，但供應商必須依 `schema` 回一個 JSON 物件，格式由 API 保證，模型不會漏寫。
+    /// 只能在 `supports_structured_chat()` 為真時呼叫；預設實作忽略 schema，只是為了不讓不支援的供應商當掉。
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        _schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.stream_chat(req).await
+    }
+
     /// Providers without structured-output support fail explicitly.
     async fn complete_json(
         &self,
@@ -375,7 +400,7 @@ pub struct TurnMeta {
 
 const MAX_REASON_CHARS: usize = 500;
 
-const QUESTION_TYPES: [&str; 6] = [
+pub(crate) const QUESTION_TYPES: [&str; 6] = [
     "clarify",
     "reason",
     "assumption",
@@ -476,6 +501,21 @@ pub fn language_retry_instruction(language: &str) -> &'static str {
             "Tu intento anterior no estaba en español. Escribe toda la respuesta visible en español."
         }
         _ => "上一次的回覆不是繁體中文。整段正文都必須用繁體中文書寫。",
+    }
+}
+
+/// 結構化輸出時的接續指示：回覆是一個 JSON 物件，已送出的文字不能再寫進 `reply`，其餘欄位仍描述整個回合。
+pub fn continuation_instruction_structured(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your reply above was cut off because part of it was not in English. Return the same JSON object again, but the `reply` field must contain ONLY the rest of the visible reply, continuing exactly where the text above stops, written ONLY in English. Do not repeat what is already written and do not start over. The other fields describe the whole turn as usual."
+        }
+        "es" => {
+            "Tu respuesta de arriba se interrumpió porque una parte no estaba en español. Devuelve de nuevo el mismo objeto JSON, pero el campo `reply` debe contener SOLO el resto de la respuesta visible, continuando exactamente donde se detiene el texto de arriba, escrito SOLO en español. No repitas lo ya escrito ni empieces de nuevo. Los demás campos describen todo el turno como siempre."
+        }
+        _ => {
+            "你上面的回覆因為有一部分不是繁體中文而被中斷。請再回一次同樣的 JSON 物件，但 `reply` 欄位只能放「剩下的」可見回覆，從上面文字停下的地方直接接著寫，只用繁體中文（台灣用字，不用簡體字）。不要重複已經寫過的內容，也不要重新開始。其他欄位照常描述整個回合。"
+        }
     }
 }
 
