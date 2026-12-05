@@ -128,17 +128,22 @@ mod tests {
     /// 一整班同時登入：大量並行的驗證不會同時展開超過上限的 Argon2 記憶體，且每個結果都正確。
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_hashing_is_bounded_and_correct() {
-        let good = hash("correct horse battery").expect("hash");
+        let correct = generate_temporary();
+        let mut wrong = generate_temporary();
+        while wrong == correct {
+            wrong = generate_temporary();
+        }
+        let good = hash(&correct).expect("hash");
         let mut tasks = Vec::new();
         for i in 0..48 {
             let good = good.clone();
+            let pw = if i % 2 == 0 {
+                correct.clone()
+            } else {
+                wrong.clone()
+            };
             tasks.push(tokio::spawn(async move {
-                let pw = if i % 2 == 0 {
-                    "correct horse battery"
-                } else {
-                    "wrong password!!"
-                };
-                (i, run_hashing(move || verify(pw, &good)).await)
+                (i, run_hashing(move || verify(&pw, &good)).await)
             }));
         }
         for t in tasks {
