@@ -18,6 +18,12 @@ pub struct Config {
     pub google_redirect_url: String,
     pub google_translation_api_key: Option<String>,
     pub google_books_api_key: Option<String>,
+    /// Opt-in recommendation name verification; enabled only with the explicit switch.
+    pub brave_book_search_key: Option<String>,
+    /// Opt-in local recommendation diagnostics; never served through the API.
+    pub book_recommendation_diagnostics_dir: Option<PathBuf>,
+    /// Shared public-book identity records; opt in only after source storage rights are confirmed.
+    pub book_verification_cache_ttl: Option<Duration>,
     /// 首次登入即成為管理者的信箱（小寫）。
     pub admin_emails: Vec<String>,
     /// 首位管理者內建登入的初始密碼；沒設定就不建立內建管理者帳號，只能用 Google 登入。
@@ -375,11 +381,49 @@ impl Config {
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
+            book_verification_cache_ttl: if parse_or::<bool>(
+                "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
+                false,
+            )? {
+                let seconds = parse_or::<u64>("BOOK_VERIFICATION_CACHE_TTL_SECS", 86400)?;
+                if !(1..=2_592_000).contains(&seconds) {
+                    return Err(ConfigError(
+                        "BOOK_VERIFICATION_CACHE_TTL_SECS must be between 1 and 2592000".into(),
+                    ));
+                }
+                Some(Duration::from_secs(seconds))
+            } else {
+                None
+            },
+            book_recommendation_diagnostics_dir: parse_or::<bool>(
+                "BOOK_RECOMMENDATION_DIAGNOSTICS",
+                false,
+            )?
+            .then(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp/recommendation-diagnostics")
+            }),
             database_url: required("DATABASE_URL")?,
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
             google_redirect_url: env::var("GOOGLE_REDIRECT_URL")
                 .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback")),
+            brave_book_search_key: if parse_or::<bool>(
+                "BOOK_RECOMMENDATION_WEB_VERIFICATION",
+                false,
+            )? {
+                let key = env::var("BRAVE_SEARCH_API_KEY")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty());
+                if key.is_none() {
+                    tracing::warn!(
+                        "Brave book verification disabled: BRAVE_SEARCH_API_KEY is missing or blank"
+                    );
+                }
+                key
+            } else {
+                None
+            },
             google_books_api_key: resolve_google_api_key(
                 env::var("GOOGLE_BOOKS_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
@@ -513,6 +557,58 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brave_is_optional_even_when_requested() {
+        const CHILD: &str = "SOCRATES_BRAVE_CONFIG_TEST_CHILD";
+        if env::var_os(CHILD).is_some() {
+            let config = Config::from_env().expect("optional Brave key must not fail startup");
+            assert_eq!(
+                config.brave_book_search_key,
+                env::var("EXPECTED_BRAVE_KEY").ok()
+            );
+            return;
+        }
+        for (enabled, key, expected) in [
+            ("true", None, None),
+            ("true", Some(""), None),
+            ("true", Some(" \t "), None),
+            ("false", Some("synthetic-key"), None),
+            ("true", Some(" synthetic-key "), Some("synthetic-key")),
+        ] {
+            let mut command = std::process::Command::new(env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "config::tests::brave_is_optional_even_when_requested",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("APP_BASE_URL", "http://localhost:5173")
+                .env(
+                    "DATABASE_URL",
+                    "postgres://synthetic:synthetic@localhost/synthetic",
+                )
+                .env("GOOGLE_CLIENT_ID", "synthetic-client")
+                .env("GOOGLE_CLIENT_SECRET", "synthetic-secret")
+                .env("OPENAI_MODEL", "synthetic-model")
+                .env("BOOK_RECOMMENDATION_WEB_VERIFICATION", enabled);
+            if let Some(key) = key {
+                command.env("BRAVE_SEARCH_API_KEY", key);
+            }
+            if let Some(expected) = expected {
+                command.env("EXPECTED_BRAVE_KEY", expected);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "isolated configuration check failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     fn temp_file(name: &str, content: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("socrates-keys-{}-{name}", std::process::id()));

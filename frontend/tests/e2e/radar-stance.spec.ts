@@ -4,6 +4,10 @@ for (const scenario of ['complete', 'partial', 'unknown'] as const) {
   test(`signed stance radar: ${scenario}`, async ({ page, loginAs }) => {
     await loginAs('student')
     await page.goto(`/conversations/stance-${scenario}`)
+    const recommendations = page.getByRole('region', { name: '推薦書單', exact: true })
+    // 推薦在總結成功後才載入；先等待頁面就緒，涵蓋 VM 上較慢的首次載入。
+    await expect(recommendations.getByText('目前找不到可靠的資料', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect(recommendations.getByRole('button')).toHaveCount(0)
     await expect(page.getByTestId('radar-chart')).toBeVisible()
     const missing = scenario === 'unknown' ? 6 : scenario === 'partial' ? 2 : 0
     await expect(page.getByText('證據不足', { exact: true })).toHaveCount(missing)
