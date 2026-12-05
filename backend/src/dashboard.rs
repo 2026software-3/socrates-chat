@@ -124,6 +124,7 @@ pub(crate) async fn personal(
         recent,
     }))
 }
+
 /// 一個主張群組：AI 把意思相近的主張歸成一群並命名（暫定）。
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ClaimGroupView {

@@ -603,3 +603,42 @@ async fn personal_dashboard_counts_active_windows_and_points_earned(pool: PgPool
         "只加總正數 delta（10 + 25），忽略扣點與他人紀錄"
     );
 }
+
+#[sqlx::test]
+async fn personal_dashboard_still_counts_archived_conversations(pool: PgPool) {
+    // 學生封存只從自己的清單隱藏，不影響統計（S-14）
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let topic = seed_topic("封存練習").await;
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let id = json_body(res).await["id"].as_str().unwrap().to_string();
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{id}/archive"),
+            Some(&a.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let list = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
+    assert!(list["items"].as_array().unwrap().is_empty());
+    let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
+    assert_eq!(d["total_conversations"], 1);
+    assert_eq!(d["in_progress"], 1);
+    assert_eq!(d["conversations_30d"], 1);
+    assert_eq!(d["conversations_7d"], 1);
+}
