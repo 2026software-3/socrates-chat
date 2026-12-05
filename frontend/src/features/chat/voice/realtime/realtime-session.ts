@@ -9,6 +9,8 @@ const FRAME_MS = 100
 /** 瀏覽器讀不到 WebSocket 升級失敗的原因，也可能連上後端但 cascade 沒回應。 */
 const CONNECT_TIMEOUT_MS = 10_000
 const REPLY_TIMEOUT_MS = 10_000
+/** 說完一句後學生又開口時，回覆逾時改用這個較長的上限（伺服器會等他說完；太短的雜音不會有「說完」事件，仍要有兜底）。 */
+const SPEAKING_REPLY_TIMEOUT_MS = 90_000
 /**
  * 連上之前失敗（被拒絕、升級失敗、剛好撞上上一場還沒釋放）就換一個新的 socket 再試，麥克風不放掉。
  * 瀏覽器讀不到 WebSocket 升級被拒絕的原因（例如 409 上一場還在收尾），重試比一次失敗就停用即時語音更合理。
@@ -169,13 +171,16 @@ export function createRealtimeSession(
     ctx.close().catch((e: unknown) => console.warn('[voice] audio context did not close:', e))
   }
 
+  /** 說的話已送出、還在等伺服器開始回覆（學生又開口時倒數改用較長的上限，但仍然在等）。 */
+  let replyPending = false
+
   const clearReplyWatchdog = () => {
     window.clearTimeout(replyWatchdog)
     replyWatchdog = undefined
+    replyPending = false
   }
 
-  /** 說的話已送出、還在等伺服器開始回覆。 */
-  const awaitingReply = () => replyWatchdog !== undefined
+  const awaitingReply = () => replyPending
 
   const endText = (r: Reply) => {
     if (r.textEnded) return
@@ -200,14 +205,15 @@ export function createRealtimeSession(
     cb.onSettled()
   }
 
-  const armReplyWatchdog = () => {
+  const armReplyWatchdog = (timeoutMs = REPLY_TIMEOUT_MS) => {
     clearReplyWatchdog()
+    replyPending = true
     replyWatchdog = window.setTimeout(() => {
       replyWatchdog = undefined
       // 伺服器這麼久還沒開始回覆：請它取消，並放棄這一輪
       send({ type: 'response.cancel' })
       abandonTurn('turnFailed')
-    }, REPLY_TIMEOUT_MS)
+    }, timeoutMs)
   }
 
   /** 連線中途斷了：這一輪回覆不會再來了，先收尾，重連之後學生可以繼續說。 */
@@ -279,9 +285,13 @@ export function createRealtimeSession(
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
         if (reply && !reply.interrupted) cutOff(reply)
+        // 學生又開口了：伺服器會等他說完才開回覆，不能照一般的 10 秒判逾時
+        if (replyPending) armReplyWatchdog(SPEAKING_REPLY_TIMEOUT_MS)
         break
       case 'input_audio_buffer.speech_stopped':
         if (!reply || reply.interrupted) phase('transcribing')
+        // 說完了：重新倒數。接下來的辨識結果或雜音通知會再處理這一輪
+        if (replyPending) armReplyWatchdog()
         break
       case 'conversation.item.input_audio_transcription.completed': {
         const text = event.transcript?.trim()

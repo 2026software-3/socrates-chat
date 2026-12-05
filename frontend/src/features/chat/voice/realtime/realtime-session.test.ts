@@ -333,6 +333,52 @@ describe('realtime session', () => {
     session.close()
   })
 
+  it('does not time out the reply while the student keeps talking, and counts again from when they stop', async () => {
+    const session = await connected()
+    const ws = FakeSocket.last
+    ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '第一句' })
+    vi.advanceTimersByTime(4_000)
+    // 學生接著講：伺服器要等他說完才開回覆，講多久都不算回覆逾時
+    ws.event({ type: 'input_audio_buffer.speech_started' })
+    vi.advanceTimersByTime(60_000)
+    expect(cb.onReplyFailed).not.toHaveBeenCalled()
+    expect(ws.ofType('response.cancel')).toHaveLength(0)
+
+    ws.event({ type: 'input_audio_buffer.speech_stopped' })
+    vi.advanceTimersByTime(9_999)
+    expect(cb.onReplyFailed).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(cb.onReplyFailed).toHaveBeenCalledTimes(1)
+    expect(cb.onNotice).toHaveBeenCalledWith('turnFailed')
+    session.close()
+  })
+
+  it('still delivers the reply that comes after the student kept talking past 10 seconds', async () => {
+    const session = await connected()
+    const ws = FakeSocket.last
+    const transcript = (text: string) => ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: text })
+    transcript('第一句')
+    ws.event({ type: 'input_audio_buffer.speech_started' })
+    vi.advanceTimersByTime(30_000)
+    ws.event({ type: 'input_audio_buffer.speech_stopped' })
+    transcript('第二句')
+    ws.event(created('resp_1'))
+    ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '好的' })
+    expect(cb.onReplyDelta).toHaveBeenCalledWith('好的')
+    expect(cb.onReplyFailed).not.toHaveBeenCalled()
+    session.close()
+  })
+
+  it('does not report a lost reply on disconnect while the timeout is paused for speech', async () => {
+    const session = await connected()
+    const ws = FakeSocket.last
+    ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '第一句' })
+    ws.event({ type: 'input_audio_buffer.speech_started' })
+    ws.drop()
+    expect(cb.onReplyFailed).toHaveBeenCalledTimes(1)
+    session.close()
+  })
+
   it('shows nothing of a reply that starts only after its turn was given up, and works again on the next utterance', async () => {
     const session = await connected()
     const ws = FakeSocket.last
