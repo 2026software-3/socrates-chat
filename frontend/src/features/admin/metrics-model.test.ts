@@ -76,6 +76,14 @@ const SAMPLE_EXPOSITION = [
   '# TYPE socrates_auth_events_total counter',
   'socrates_auth_events_total{method="password_login",outcome="ok"} 15',
   'socrates_auth_events_total{method="password_login",outcome="invalid_credentials"} 3',
+  '# TYPE socrates_voice_service_requests_total counter',
+  'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
+  'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
+  'socrates_voice_service_requests_total{kind="asr",outcome="no_node"} 1',
+  'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
+  '# TYPE socrates_voice_turn_failures_total counter',
+  'socrates_voice_turn_failures_total{reason="tts_failed"} 1',
+  'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
 ].join('\n')
@@ -190,6 +198,16 @@ describe('summarizeMetrics', () => {
     expect(summary.dependencies.complaintMails).toEqual({ ok: 2, skipped: 0, failures: 1, total: 3 })
     expect(summary.dependencies.diagnosticWritesDropped).toBe(2)
     expect(summary.dependencies.authEvents[0]).toEqual({ name: 'password_login', total: 18, ok: 15, failures: 3 })
+    // 語音辨識／合成節點：非 ok 的結果（含沒有可用節點）全算失敗
+    expect(summary.dependencies.voiceService).toEqual([
+      { name: 'tts', total: 120, ok: 120, failures: 0 },
+      { name: 'asr', total: 43, ok: 40, failures: 3 },
+    ])
+    // 語音回合失敗原因：次數多的在前
+    expect(summary.dependencies.voiceTurnFailures).toEqual([
+      { reason: 'asr_failed', count: 3 },
+      { reason: 'tts_failed', count: 1 },
+    ])
   })
 
   it('separates invalid_output, skipped, abandoned, degraded, and 1xx/<overflow> outcomes from failures', () => {

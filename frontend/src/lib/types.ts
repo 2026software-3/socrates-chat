@@ -236,6 +236,10 @@ export type PersonalDashboard = {
   total_conversations: number
   total_turns: number
   completed: number
+  in_progress: number
+  conversations_30d: number
+  conversations_7d: number
+  points_earned: number
   recent: {
     conversation_id: string
     title: string

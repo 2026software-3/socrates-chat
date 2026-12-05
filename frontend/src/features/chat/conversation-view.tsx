@@ -19,7 +19,8 @@ import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
 import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
-import { useT } from '@/i18n'
+import { translate, useT } from '@/i18n'
+import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
@@ -81,9 +82,9 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     runtime.thread.startRun({ parentId: last.id })
   }, [detail, runtime])
 
-  // 伺服器端語音的辨識與聲音目前只有中文（見 docs/specs/cascade-voice-spike.md）
+  // 伺服器端即時語音支援繁中、英文與西文三語（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
-    if (!detail.voice_realtime || detail.language !== 'zh-TW') return undefined
+    if (!detail.voice_realtime || !['zh-TW', 'en', 'es'].includes(detail.language)) return undefined
     return {
       conversationId: detail.id,
       turns: voiceTurns,
@@ -140,11 +141,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
               <Badge variant={ended ? 'secondary' : 'default'}>{t(`chat.status.${status}`)}</Badge>
             </div>
-            {guidingQuestion ? (
-              <p data-testid="guiding-question" className="text-muted-foreground text-sm break-words whitespace-pre-line">
-                {guidingQuestion}
-              </p>
-            ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <RoundCount uncounted={uncounted} />
               <StageIndicator stage={stage} />
@@ -166,6 +162,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         </header>
 
         <ChatThread
+          opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
           showComposer={!ended}
           composerDisabled={ending}
           language={detail.language}

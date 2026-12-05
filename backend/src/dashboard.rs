@@ -43,8 +43,27 @@ pub(crate) struct Personal {
     total_turns: i64,
     /// 已產生總結的對話數
     completed: i64,
+    /// 進行中的對話數（status = 'active'）
+    in_progress: i64,
+    /// 近 30 天建立的對話場數（含個人練習與教室活動）
+    conversations_30d: i64,
+    /// 近 7 天建立的對話場數（含個人練習與教室活動）
+    conversations_7d: i64,
+    /// 累積獲得點數（只加總正數 delta，不含管理者調整）
+    points_earned: i64,
     /// 最近完成的 10 場，新的在前
     recent: Vec<RecentRow>,
+}
+
+#[derive(FromRow)]
+struct PersonalCounts {
+    total_conversations: i64,
+    total_turns: i64,
+    completed: i64,
+    in_progress: i64,
+    conversations_30d: i64,
+    conversations_7d: i64,
+    points_earned: i64,
 }
 
 #[utoipa::path(
@@ -61,37 +80,48 @@ pub(crate) async fn personal(
     Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<Personal>, ApiError> {
     let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
-    let ((total_conversations, total_turns, completed), recent): ((i64, i64, i64), Vec<RecentRow>) =
-        tokio::try_join!(
-            sqlx::query_as(
-                "SELECT count(*), COALESCE(sum(turn_count), 0)::bigint,
-                        (SELECT count(*) FROM summaries s
-                         JOIN conversations c ON c.id = s.conversation_id
-                         WHERE c.user_id = $1 AND s.status = 'ready')
-                 FROM conversations WHERE user_id = $1",
-            )
-            .bind(cu.user.id)
-            .fetch_one(&state.pool),
-            sqlx::query_as(
-                "SELECT c.id AS conversation_id,
-                        COALESCE(t.translations -> ($2::text) ->> 'title', c.title) AS title,
-                        ($2 <> 'zh-TW' AND t.id IS NOT NULL AND t.translations -> ($2::text) ->> 'title' IS NULL) AS title_pending,
-                        c.ended_at, c.stage, c.turn_count,
-                        s.stance, s.claim
-                 FROM summaries s JOIN conversations c ON c.id = s.conversation_id
-                 LEFT JOIN topics t ON t.id = c.topic_id
-                 WHERE c.user_id = $1 AND s.status = 'ready'
-                 ORDER BY c.ended_at DESC NULLS LAST, c.id
-                 LIMIT 10",
-            )
-            .bind(cu.user.id)
-            .bind(language)
-            .fetch_all(&state.pool),
-        )?;
+    let (counts, recent): (PersonalCounts, Vec<RecentRow>) = tokio::try_join!(
+        sqlx::query_as::<_, PersonalCounts>(
+            "SELECT count(*) AS total_conversations,
+                    COALESCE(sum(turn_count), 0)::bigint AS total_turns,
+                    (SELECT count(*) FROM summaries s
+                     JOIN conversations c ON c.id = s.conversation_id
+                     WHERE c.user_id = $1 AND s.status = 'ready') AS completed,
+                    count(*) FILTER (WHERE status = 'active') AS in_progress,
+                    count(*) FILTER (WHERE created_at >= now() - interval '30 days') AS conversations_30d,
+                    count(*) FILTER (WHERE created_at >= now() - interval '7 days') AS conversations_7d,
+                    (SELECT COALESCE(sum(delta), 0)::bigint
+                     FROM point_ledger
+                     WHERE user_id = $1 AND delta > 0
+                       AND source_type <> 'admin_adjustment') AS points_earned
+             FROM conversations WHERE user_id = $1",
+        )
+        .bind(cu.user.id)
+        .fetch_one(&state.pool),
+        sqlx::query_as(
+            "SELECT c.id AS conversation_id,
+                    COALESCE(t.translations -> ($2::text) ->> 'title', c.title) AS title,
+                    ($2 <> 'zh-TW' AND t.id IS NOT NULL AND t.translations -> ($2::text) ->> 'title' IS NULL) AS title_pending,
+                    c.ended_at, c.stage, c.turn_count,
+                    s.stance, s.claim
+             FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+             LEFT JOIN topics t ON t.id = c.topic_id
+             WHERE c.user_id = $1 AND s.status = 'ready'
+             ORDER BY c.ended_at DESC NULLS LAST, c.id
+             LIMIT 10",
+        )
+        .bind(cu.user.id)
+        .bind(language)
+        .fetch_all(&state.pool),
+    )?;
     Ok(Json(Personal {
-        total_conversations,
-        total_turns,
-        completed,
+        total_conversations: counts.total_conversations,
+        total_turns: counts.total_turns,
+        completed: counts.completed,
+        in_progress: counts.in_progress,
+        conversations_30d: counts.conversations_30d,
+        conversations_7d: counts.conversations_7d,
+        points_earned: counts.points_earned,
         recent,
     }))
 }

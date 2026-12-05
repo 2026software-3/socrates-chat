@@ -159,7 +159,7 @@ describe('app shell', () => {
         }),
         http.get('/api/admin/services', ({ request }) => {
           requested.push(new URL(request.url).pathname)
-          return HttpResponse.json({ services: [], voice_nodes: [], history_available: true, period_days: 1 })
+          return HttpResponse.json({ services: [], voice_nodes: [], voice_service_nodes: [], history_available: true, period_days: 1 })
         }),
         http.get('/api/admin/metrics', ({ request }) => {
           requested.push(new URL(request.url).pathname)

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
 import type { Activity, Topic } from '@/lib/types'
-import { apiError, mockMe, makeMe, pageOf, renderApp } from '@/test/render'
+import { apiError, chooseMenuItem, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const pendingless = { title_pending: false, pending_questions: [] }
@@ -71,12 +71,20 @@ async function confirmAs(name: string) {
   await userEvent.click(within(dialog).getByRole('button', { name }))
 }
 
-async function addTopic(id: string, scope?: HTMLElement) {
-  const q = scope ? within(scope) : screen
-  const select = await q.findByLabelText('新增題目')
-  await waitFor(() => expect(select.querySelector(`option[value="${id}"]`)).not.toBeNull())
-  await userEvent.selectOptions(select, id)
-  await userEvent.click(q.getByRole('button', { name: '加入題目' }))
+async function openTopicPicker(scope?: HTMLElement) {
+  const query = scope ? within(scope) : screen
+  const trigger = await query.findByRole('combobox', { name: '新增題目' })
+  await waitFor(() => expect(trigger).toBeEnabled())
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  return screen.findByRole('listbox')
+}
+
+/** 在表單的「新增題目」下拉選一個題目並按「加入題目」。 */
+async function addTopic(title: string, scope?: HTMLElement) {
+  const picker = await openTopicPicker(scope)
+  await userEvent.click(within(picker).getByRole('option', { name: title }))
+  await userEvent.click((scope ? within(scope) : screen).getByRole('button', { name: '加入題目' }))
 }
 
 async function openCreate() {
@@ -84,15 +92,162 @@ async function openCreate() {
   await screen.findByRole('dialog', { name: '建立討論活動' })
 }
 
+describe('Vedute classroom activity management', () => {
+  const activityBase = `/teacher/classrooms/${ROOM_A}/activities`
+
+  function setupInClassroom() {
+    mockClassrooms()
+    return renderTeacherPage(<ActivitiesPanel classroomId={ROOM_A} detailBase={activityBase} />)
+  }
+
+  it('renders a directory row and status chip for each activity with only its applicable lifecycle action', async () => {
+    const states = [
+      { title: '合成草稿', status: 'draft', label: '草稿', action: '發布' },
+      { title: '合成已發布', status: 'published', label: '進行中', action: '停止開放' },
+      { title: '合成已停止', status: 'closed', label: '已結束', action: '重新開放' },
+    ] as const
+    mockList(states.map(({ title, status }, index) => act({ id: `activity-${index}`, title, status })))
+    setupInClassroom()
+
+    const items = []
+    for (const { title, label, action } of states) {
+      const link = await screen.findByRole('link', { name: title })
+      const item = link.closest<HTMLElement>('tr, [data-vedute-directory-row]')
+      if (!item) throw new Error(`Missing activity item for ${title}`)
+      const view = within(item)
+      if (action === '停止開放') {
+        // Figma E31：進行中的列只放「查看」，停止開放收在「更多」
+        expect(view.queryAllByRole('button', { name: /^(發布|重新開放)$/ })).toHaveLength(0)
+        await userEvent.click(view.getByRole('button', { name: /的更多操作$/ }))
+        expect(await screen.findByRole('menuitem', { name: action })).toBeEnabled()
+        await userEvent.keyboard('{Escape}')
+      } else {
+        expect(view.getByRole('button', { name: action })).toBeEnabled()
+        expect(view.getAllByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveLength(1)
+      }
+      items.push({ item, status: view.getByText(label, { exact: true }) })
+    }
+    for (const { item, status } of items) {
+      expect.soft(item).toHaveAttribute('data-vedute-directory-row')
+      expect.soft(status).toHaveClass('vedute-status-chip')
+    }
+  })
+
+  it('shows a Vedute skeleton until the activity list resolves to its empty state', async () => {
+    let started = false
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    mockList([])
+    server.use(http.get('/api/activities', async () => {
+      started = true
+      await gate
+      return pageOf([])
+    }))
+    const { container } = setupInClassroom()
+
+    await waitFor(() => expect(started).toBe(true)).catch((error: unknown) => {
+      release()
+      throw error
+    })
+    const showedSkeleton = container.querySelector('.vedute-skeleton') !== null
+    release()
+    expect(await screen.findByText('還沒有任何討論活動，請先建立一個。')).toBeInTheDocument()
+    expect(showedSkeleton, 'A pending activity list should show a Vedute skeleton').toBe(true)
+    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+  })
+
+  it('retries a failed classroom request in the same scope through a Vedute error alert', async () => {
+    const rooms: (string | null)[] = []
+    mockList([])
+    server.use(http.get('/api/activities', ({ request }) => {
+      rooms.push(new URL(request.url).searchParams.get('classroom_id'))
+      return rooms.length === 1 ? apiError(500, 'internal') : pageOf([act()])
+    }))
+    setupInClassroom()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('系統發生錯誤，請稍後再試。')
+    await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
+    expect(await screen.findByRole('link', { name: '第一週討論' })).toHaveAttribute('href', `${activityBase}/a1`)
+    expect(rooms).toEqual([ROOM_A, ROOM_A])
+    expect(alert).toHaveClass('vedute-alert')
+  })
+
+  it('validates Vedute schedule fields and saves a draft scoped to its classroom and chosen topic', async () => {
+    const bodies: unknown[] = []
+    mockList([])
+    server.use(http.post('/api/activities', async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json(act({ title: '合成排程草稿' }), { status: 201 })
+    }))
+    setupInClassroom()
+    await userEvent.click(screen.getByRole('button', { name: '+ 建立活動' }))
+    const title = await screen.findByLabelText('活動標題')
+    const opens = screen.getByLabelText('開始時間（選填）')
+    const closes = screen.getByLabelText('結束時間（選填）')
+    expect(opens).toHaveAttribute('type', 'datetime-local')
+    expect(closes).toHaveAttribute('type', 'datetime-local')
+    const year = new Date().getFullYear() + 1
+    const start = `${year}-01-15T10:00`
+    const end = `${year}-01-15T11:00`
+    await userEvent.type(title, '合成排程草稿')
+    await addTopic('電車難題')
+    fireEvent.change(opens, { target: { value: start } })
+    fireEvent.change(closes, { target: { value: start } })
+    await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
+    expect(await screen.findByText('結束時間必須晚於開始時間。')).toBeInTheDocument()
+    expect(bodies).toEqual([])
+
+    fireEvent.change(closes, { target: { value: end } })
+    await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
+    await waitFor(() => expect(bodies).toEqual([{
+      title: '合成排程草稿', classroom_id: ROOM_A, topic_ids: ['t1'],
+      opens_at: new Date(start).toISOString(), closes_at: new Date(end).toISOString(),
+    }]))
+    for (const input of [title, opens, closes]) expect.soft(input).toHaveClass('vedute-input')
+  })
+})
+
 describe('ActivitiesPanel', () => {
+  it('filters the loaded activities by the E31 status tabs', async () => {
+    mockList([
+      act({ id: 'd', title: '合成草稿活動' }),
+      act({ id: 'p', title: '合成進行中活動', status: 'published' }),
+      act({ id: 'c', title: '合成已結束活動', status: 'closed' }),
+    ])
+    setup()
+    await screen.findByText('合成草稿活動')
+    const tabs = within(screen.getAllByRole('tablist')[0]!)
+    expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['全部', '進行中', '草稿', '已結束', '已封存'])
+    for (const [tab, expected] of [['進行中', '合成進行中活動'], ['草稿', '合成草稿活動'], ['已結束', '合成已結束活動']] as const) {
+      await userEvent.click(tabs.getByRole('tab', { name: tab }))
+      const list = await screen.findByRole('list', { name: '所有活動' })
+      await waitFor(() => expect(list.children).toHaveLength(1))
+      expect(list).toHaveTextContent(expected)
+    }
+    await userEvent.click(tabs.getByRole('tab', { name: '全部' }))
+    await waitFor(() => expect(screen.getByRole('list', { name: '所有活動' }).children).toHaveLength(3))
+  })
+
+  it('says a status tab is empty without claiming the classroom has no activities', async () => {
+    mockList([act({ id: 'd', title: '合成草稿活動' })])
+    setup()
+    await screen.findByText('合成草稿活動')
+    await userEvent.click(within(screen.getAllByRole('tablist')[0]!).getByRole('tab', { name: '已結束' }))
+    expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
+    expect(screen.queryByText('還沒有任何討論活動，請先建立一個。')).not.toBeInTheDocument()
+  })
+
   it('lists activities with status badge and topic title', async () => {
     mockList([act(), act({ id: 'a2', title: '第二週', status: 'published', topic_ids: ['t2'] })])
     setup()
     expect(await screen.findByText('第一週討論')).toBeInTheDocument()
-    expect(screen.getByText('草稿')).toBeInTheDocument()
-    expect(screen.getByText('已發布')).toBeInTheDocument()
-    expect(within(screen.getByRole('table')).getByText('電車難題')).toBeInTheDocument()
-    expect(within(screen.getByRole('table')).getByText('自由意志')).toBeInTheDocument()
+    // 狀態頁籤也叫「草稿」「進行中」，晶片要在清單裡找
+    const rows = within(screen.getByRole('list', { name: '所有活動' }))
+    expect(rows.getByText('草稿')).toBeInTheDocument()
+    expect(rows.getByText('進行中')).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: '所有活動' })).getByText('電車難題')).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: '所有活動' })).getByText('自由意志')).toBeInTheDocument()
   })
 
   it('shows translated activity and topic text in the classroom list', async () => {
@@ -223,11 +378,11 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), '新活動')
-    await addTopic('t2')
+    await addTopic('自由意志')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('活動已建立（草稿）。')).toBeInTheDocument()
     expect(body).toEqual({ title: '新活動', topic_ids: ['t2'], classroom_id: ROOM_A })
-    expect(await screen.findByText('草稿')).toBeInTheDocument()
+    expect(await within(await screen.findByRole('list', { name: '所有活動' })).findByText('草稿')).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -245,7 +400,7 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), 'X')
-    await addTopic('t1')
+    await addTopic('電車難題')
     const btn = screen.getByRole('button', { name: '儲存草稿' })
     await userEvent.dblClick(btn)
     await waitFor(() => expect(btn).toBeDisabled())
@@ -260,7 +415,7 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), 'X')
-    await addTopic('t1')
+    await addTopic('電車難題')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('題目不存在、重複，或超過上限。')).toBeInTheDocument()
   })
@@ -286,14 +441,14 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '封存' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '封存')
     await confirmAs('封存活動')
     expect(await screen.findByText('還沒有任何討論活動，請先建立一個。')).toBeInTheDocument()
     list = [act({ is_archived: true })]
-    await userEvent.click(screen.getByRole('button', { name: '已封存' }))
+    await userEvent.click(screen.getByRole('tab', { name: '已封存' }))
     await screen.findByText('第一週討論')
     expect(calls.at(-1)).toBe('list:true')
-    await userEvent.click(screen.getByRole('button', { name: '刪除' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '刪除')
     const confirm = screen.getByRole('button', { name: '永久刪除' })
     expect(confirm).toBeDisabled()
     await userEvent.type(screen.getByLabelText('請輸入「第一週討論」以確認'), '第一週討論')
@@ -317,7 +472,7 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '已封存' }))
+    await userEvent.click(screen.getByRole('tab', { name: '已封存' }))
     await waitFor(() => expect(screen.queryByText('第一週討論')).not.toBeInTheDocument())
     release()
     expect(await screen.findByText('沒有已封存的活動。')).toBeInTheDocument()
@@ -337,14 +492,14 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     const title = within(dialog).getByLabelText('活動標題')
     expect(title).toHaveValue('第一週討論')
     await userEvent.clear(title)
     await userEvent.type(title, '改名')
     await userEvent.click(within(dialog).getByRole('button', { name: '移除「電車難題」' }))
-    await addTopic('t2', dialog)
+    await addTopic('自由意志', dialog)
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '儲存' }))
     expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
@@ -369,7 +524,7 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
@@ -383,25 +538,29 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(2))
     const [first, second] = within(dialog).getAllByRole('listitem')
     expect(first).toHaveTextContent('自由意志')
     expect(second).toHaveTextContent('電車難題')
-    const picker = within(dialog).getByLabelText('新增題目')
+    // 已選的題目不會再出現在「新增題目」下拉
+    const picker = await openTopicPicker(dialog)
     expect(within(picker).queryByRole('option', { name: '電車難題' })).not.toBeInTheDocument()
     expect(within(picker).getByRole('option', { name: '正義是什麼' })).toBeInTheDocument()
   })
 
-  it('lists every topic of an activity in order in the table', async () => {
+  it('lists every topic of an activity in order in the activity row', async () => {
     server.use(
       http.get('/api/topics', () => HttpResponse.json(topics3)),
       http.get('/api/activities', () => pageOf([act({ topic_ids: ['t3', 't1', 'gone'] })])),
     )
     setup()
-    const items = await within(await screen.findByRole('table')).findAllByRole('listitem')
-    expect(items.map((c) => c.textContent)).toEqual(['正義是什麼', '電車難題', '（已停用或無法載入的題目）'])
+    const list = await screen.findByRole('list', { name: '所有活動' })
+    const row = within(list).getByText('第一週討論').closest('[data-vedute-directory-row]')
+    if (!row) throw new Error('row not found')
+    const items = await within(within(row as HTMLElement).getByRole('list')).findAllByRole('listitem')
+    expect(items.map((c) => c.textContent)).toEqual(['1. 正義是什麼', '2. 電車難題', '3. （已停用或無法載入的題目）'])
   })
 
   it('creates an activity with several topics in the chosen order', async () => {
@@ -418,9 +577,10 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), '多題活動')
-    await addTopic('t1')
-    await addTopic('t2')
-    await addTopic('t3')
+    await addTopic('電車難題')
+    await addTopic('自由意志')
+    await addTopic('正義是什麼')
+    // [t1, t2, t3] → 把 t3 上移兩次 → [t3, t1, t2]
     await userEvent.click(screen.getByRole('button', { name: '上移「正義是什麼」' }))
     await userEvent.click(screen.getByRole('button', { name: '上移「正義是什麼」' }))
     const order = () => within(screen.getByRole('dialog')).getAllByRole('listitem').map((li) => li.textContent)
@@ -440,10 +600,10 @@ describe('ActivitiesPanel', () => {
     setup()
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
-    await addTopic('t1')
+    await addTopic('電車難題')
     await userEvent.click(screen.getByRole('button', { name: '移除「電車難題」' }))
     expect(within(screen.getByRole('dialog')).queryByRole('listitem')).not.toBeInTheDocument()
-    const picker = screen.getByLabelText('新增題目')
+    const picker = await openTopicPicker()
     expect(within(picker).getByRole('option', { name: '電車難題' })).toBeInTheDocument()
   })
 
@@ -452,8 +612,8 @@ describe('ActivitiesPanel', () => {
     setup()
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
-    await addTopic('t1')
-    await addTopic('t2')
+    await addTopic('電車難題')
+    await addTopic('自由意志')
     expect(screen.getByRole('button', { name: '上移「電車難題」' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '下移「電車難題」' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '上移「自由意志」' })).toBeEnabled()
@@ -471,9 +631,9 @@ describe('ActivitiesPanel', () => {
     setup()
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
-    for (const n of ['1', '2', '3', '4']) await addTopic(`m${n}`)
+    for (const n of ['1', '2', '3', '4']) await addTopic(`題目${n}`)
     expect(screen.queryByText('最多只能加入 5 個題目。')).not.toBeInTheDocument()
-    await addTopic('m5')
+    await addTopic('題目5')
     expect(await screen.findByText('最多只能加入 5 個題目。')).toBeInTheDocument()
     expect(screen.getByLabelText('新增題目')).toBeDisabled()
     expect(screen.getByRole('button', { name: '加入題目' })).toBeDisabled()
@@ -486,10 +646,10 @@ describe('ActivitiesPanel', () => {
     mockList([act()])
     server.use(http.patch('/api/activities/a1', () => { patches++; return HttpResponse.json(act({ topic_ids: ['t2'] })) }))
     setup()
-    await userEvent.click(await screen.findByRole('button', { name: '編輯' }))
+    await chooseMenuItem(await screen.findByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await userEvent.click(within(dialog).getByRole('button', { name: '移除「電車難題」' }))
-    await addTopic('t2', dialog)
+    await addTopic('自由意志', dialog)
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     const confirmation = await screen.findByRole('alertdialog')
     expect(confirmation).toHaveTextContent('獨立書單')
@@ -513,7 +673,7 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(2))
     await userEvent.click(within(dialog).getByRole('button', { name: '移除「電車難題」' }))
@@ -528,7 +688,8 @@ describe('ActivitiesPanel', () => {
       expect(within(dialog).getByRole('button', { name: `上移「${title}」` })).toBeDisabled()
       expect(within(dialog).getByRole('button', { name: `下移「${title}」` })).toBeDisabled()
     }
-    await addTopic('t3', dialog)
+    // 仍可新增，新增的題目可以自由移除
+    await addTopic('正義是什麼', dialog)
     expect(within(dialog).getByRole('button', { name: '移除「正義是什麼」' })).toBeEnabled()
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     expect(await screen.findByText('活動已更新。')).toBeInTheDocument()
@@ -543,15 +704,16 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(1))
-    await addTopic('t2', dialog)
+    // 先送出一次（後端回 409）讓清單鎖定，已儲存的題目固定在最前面
+    await addTopic('自由意志', dialog)
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(within(dialog).getByRole('button', { name: '移除「電車難題」' })).toBeDisabled())
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(1)
-    await addTopic('t2', dialog)
-    await addTopic('t3', dialog)
+    await addTopic('自由意志', dialog)
+    await addTopic('正義是什麼', dialog)
     expect(within(dialog).getByRole('button', { name: '上移「自由意志」' })).toBeDisabled()
     expect(within(dialog).getByRole('button', { name: '上移「正義是什麼」' })).toBeEnabled()
     expect(within(dialog).getByRole('button', { name: '下移「自由意志」' })).toBeEnabled()
@@ -569,7 +731,7 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await userEvent.click(await within(dialog).findByRole('button', { name: '移除「電車難題」' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
@@ -580,7 +742,7 @@ describe('ActivitiesPanel', () => {
   it('keeps an inactive topic in the list, labelled as unavailable, and lets it be removed', async () => {
     mockList([act({ topic_ids: ['gone', 't1'] })])
     setup()
-    await userEvent.click(await screen.findByRole('button', { name: '編輯' }))
+    await chooseMenuItem(await screen.findByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await waitFor(() => expect(within(dialog).getAllByRole('listitem')).toHaveLength(2))
     expect(within(dialog).getAllByRole('listitem')[0]).toHaveTextContent('（已停用或無法載入的題目）')
@@ -595,10 +757,10 @@ describe('ActivitiesPanel', () => {
       ),
     )
     setup()
-    expect(await within(await screen.findByRole('table')).findByText('（已停用或無法載入的題目）')).toBeInTheDocument()
+    expect(await within(await screen.findByRole('list', { name: '所有活動' })).findByText('（已停用或無法載入的題目）')).toBeInTheDocument()
     await openCreate()
-    const select = await screen.findByLabelText('新增題目')
-    await waitFor(() => expect(within(select).getByRole('option', { name: '電車難題' })).toBeInTheDocument())
+    const select = await openTopicPicker()
+    expect(within(select).getByRole('option', { name: '電車難題' })).toBeInTheDocument()
     expect(within(select).queryByRole('option', { name: '已停用題目' })).not.toBeInTheDocument()
   })
 
@@ -610,7 +772,7 @@ describe('ActivitiesPanel', () => {
     )
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog', { name: '編輯活動' })
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     expect(await within(dialog).findByText('題目不存在、重複，或超過上限。')).toBeInTheDocument()
@@ -641,7 +803,7 @@ describe('ActivitiesPanel', () => {
     mockList([act()])
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog')
     await userEvent.clear(within(dialog).getByLabelText('活動標題'))
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
@@ -670,13 +832,13 @@ describe('ActivitiesPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '發布' }))
     await confirmAs('確認發布')
     expect(await screen.findByText('活動已發布。')).toBeInTheDocument()
-    await userEvent.click(await screen.findByRole('button', { name: '停止開放' }))
+    await chooseMenuItem(await screen.findByRole('button', { name: /的更多操作$/ }), '停止開放')
     await confirmAs('確認停止開放')
     expect(await screen.findByText('活動已停止開放。')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
     await confirmAs('確認重新開放')
     await waitFor(() => expect(calls).toEqual(['publish', 'close', 'publish']))
-    expect(await screen.findByText('已發布')).toBeInTheDocument()
+    expect(await within(screen.getByRole('list', { name: '所有活動' })).findByText('進行中')).toBeInTheDocument()
   })
 
   it('disables the row button while a status change is pending and shows errors', async () => {
@@ -697,7 +859,7 @@ describe('ActivitiesPanel', () => {
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.dblClick(within(dialog).getByRole('button', { name: '確認發布' }))
     await waitFor(() => expect(btn).toBeDisabled())
-    const row = btn.closest('tr')
+    const row = btn.closest<HTMLElement>('[data-vedute-directory-row]')
     if (!row) throw new Error('row not found')
     expect(await within(row).findByRole('alert')).toBeInTheDocument()
     expect(count).toBe(1)
@@ -717,7 +879,7 @@ describe('ActivitiesPanel', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), '新活動')
-    await addTopic('t1')
+    await addTopic('電車難題')
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
     expect(await screen.findByText('請先建立或選擇未封存的教室。')).toBeInTheDocument()
     expect(posted).toBe(false)
@@ -732,7 +894,8 @@ describe('ActivitiesPanel', () => {
     renderTeacherPage(<ActivitiesPanel />)
     await screen.findByText('第一週討論')
     expect(screen.getByRole('button', { name: '發布' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '編輯' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /的更多操作$/ }))
+    expect(await screen.findByRole('menuitem', { name: '編輯' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('explains a failed topic list and still blocks creating without a topic', async () => {
@@ -765,7 +928,7 @@ describe('activity schedules', () => {
     await openCreate()
     await screen.findByLabelText('新增題目')
     await userEvent.type(screen.getByLabelText('活動標題'), 'scheduled')
-    await addTopic('t1')
+    await addTopic('電車難題')
     fireEvent.change(screen.getByLabelText('開始時間（選填）'), { target: { value: '2030-01-01T10:00' } })
     fireEvent.change(screen.getByLabelText('結束時間（選填）'), { target: { value: '2030-01-01T10:00' } })
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
@@ -786,7 +949,7 @@ describe('activity schedules', () => {
     expect(new Date(opens.min).getTime()).toBeGreaterThan(Date.now() - 2 * 60000)
     expect(new Date(opens.min).getTime()).toBeLessThanOrEqual(Date.now())
     await userEvent.type(screen.getByLabelText('活動標題'), 'past')
-    await addTopic('t1')
+    await addTopic('電車難題')
     fireEvent.change(opens, { target: { value: '2020-01-01T10:00' } })
     fireEvent.change(closes, { target: { value: '2030-01-01T10:00' } })
     await userEvent.click(screen.getByRole('button', { name: '儲存草稿' }))
@@ -808,7 +971,7 @@ describe('activity schedules', () => {
     }))
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
     await waitFor(() => expect(body).toBeDefined())
@@ -824,7 +987,7 @@ describe('activity schedules', () => {
     }))
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const dialog = await screen.findByRole('dialog')
     const input = within(dialog).getByLabelText('開始時間（選填）') as HTMLInputElement
     expect(new Date(input.value).toISOString()).toBe(opens.replace('Z', '.000Z'))
@@ -837,7 +1000,7 @@ describe('activity schedules', () => {
     mockList([act({ opens_at: '2030-01-01T00:00:45Z', closes_at: null })])
     setup()
     await screen.findByText('第一週討論')
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     const input = within(await screen.findByRole('dialog')).getByLabelText('開始時間（選填）') as HTMLInputElement
     expect(input).toHaveAttribute('step', '60')
     expect(input.value).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
@@ -848,9 +1011,9 @@ describe('activity schedules', () => {
     mockList([act({ status: 'published', opens_at: '2100-01-01T00:00:00Z', closes_at: null })])
     server.use(http.patch('/api/activities/a1', () => apiError(400, 'invalid_schedule')))
     setup()
-    expect(await screen.findByText('未開放')).toBeInTheDocument()
-    expect(screen.getByText(/2100/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '編輯' }))
+    // 已發布但還沒到開放時間：列上寫開放日
+    expect(await screen.findByText(/2100.*開放/)).toBeInTheDocument()
+    await chooseMenuItem(screen.getByRole('button', { name: /的更多操作$/ }), '編輯')
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '儲存' }))
     expect(await screen.findByText('結束時間必須晚於開始時間。')).toBeInTheDocument()
   })
@@ -875,7 +1038,7 @@ describe('publishing while creating', () => {
     await screen.findByText('還沒有任何討論活動，請先建立一個。')
     await openCreate()
     await userEvent.type(screen.getByLabelText('活動標題'), '新活動')
-    await addTopic('t1')
+    await addTopic('電車難題')
     await userEvent.click(screen.getByRole('button', { name: '發布活動' }))
     expect(await screen.findByText('活動已發布。')).toBeInTheDocument()
     expect(calls).toEqual(['create', 'publish:new1'])

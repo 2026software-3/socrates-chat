@@ -297,6 +297,44 @@ async fn a_student_repeating_themselves_is_not_trimmed(pool: PgPool) {
     assert_eq!(rounds, 2);
 }
 
+/// 語音的兩條寫入路徑也存下送出當時的狀態；接著說的那則與上一則同一回合（S-02.5、F-43.1）。
+#[sqlx::test]
+async fn spoken_messages_keep_the_state_they_were_sent_in(pool: PgPool) {
+    let v = voice(
+        pool.clone(),
+        vec![Reply(REPLY.to_vec()), Reply(REPLY.to_vec())],
+    )
+    .await;
+    let res = v.say(&[("user", "合成的第一句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+    sqlx::query("UPDATE conversations SET stage = 2 WHERE id = $1")
+        .bind(v.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // 回覆一個字都沒被聽到，cascade 把前後兩句併成一則送來
+    let res = v.say(&[("user", "合成的第一句 合成的第二句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+
+    let states: Vec<(String, Option<i16>, Option<i32>)> = sqlx::query_as(
+        "SELECT content, rewind_stage, rewind_turn_count FROM messages
+         WHERE conversation_id = $1 AND role = 'student' ORDER BY seq",
+    )
+    .bind(v.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        states,
+        [
+            ("合成的第一句".to_string(), Some(1), Some(1)),
+            ("合成的第二句".to_string(), Some(2), Some(1)),
+        ]
+    );
+}
+
 struct Voice {
     r: Rig,
     a: Actors,

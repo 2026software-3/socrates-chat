@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
@@ -64,9 +64,18 @@ describe('server voice conversation', () => {
     expect(createRealtimeSession).not.toHaveBeenCalled()
   })
 
-  it('is not used for languages it cannot handle yet', async () => {
+  it('is enabled for all supported trilingual languages (zh-TW, en, es) and skipped for others', async () => {
+    for (const language of ['en', 'es']) {
+      vi.mocked(createRealtimeSession).mockClear()
+      const user = userEvent.setup()
+      renderPage(makeDetail({ voice_realtime: true, language }))
+      await user.click(await startButton())
+      expect(createRealtimeSession).toHaveBeenCalledWith('c1', expect.anything(), true)
+      cleanup()
+    }
+    vi.mocked(createRealtimeSession).mockClear()
     const user = userEvent.setup()
-    renderPage(makeDetail({ voice_realtime: true, language: 'en' }))
+    renderPage(makeDetail({ voice_realtime: true, language: 'fr' }))
     await user.click(await startButton())
     expect(createRealtimeSession).not.toHaveBeenCalled()
   })

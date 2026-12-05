@@ -190,6 +190,62 @@ jobs:
             frontend/test-results/
           retention-days: 14
 
+  # 跨前後端 E2E：真的後端＋PostgreSQL＋瀏覽器，只有 Google 身分與 AI 是假的（backend/examples/e2e_server.rs）。
+  # 刻意不設 needs 前後端 job：它主要花在編譯後端與裝 Chromium，不依賴那些 job 的產物，並行才不會拉長 PR 回饋時間。
+  # 目前 continue-on-error 且不在 CI Gate：新基礎設施還沒累積穩定度。連續 10 次 main／PR 都綠之後，
+  # 拿掉 continue-on-error 並把 e2e 加進下面 gate 的 needs 與檢查清單（待需求方確認，見 docs/specs/decisions.md「仍待決定」）。
+  e2e:
+    name: E2E (full stack, report only)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      E2E_DATABASE_URL: postgres://socrates:socrates@127.0.0.1:5432/e2e
+    steps:
+      - name: Start Postgres (disposable)
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_USER=socrates -e POSTGRES_PASSWORD=socrates -e POSTGRES_DB=e2e \
+            -p 127.0.0.1:5432:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: backend
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
+          docker logs pg; exit 1
+      # 先單獨編譯，webServer 的啟動逾時只算啟動與種子，不含編譯
+      - name: Build E2E backend
+        working-directory: backend
+        run: cargo build --locked --example e2e_server
+      - name: Playwright (full stack)
+        working-directory: frontend
+        run: npm run test:e2e:fullstack
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-fullstack
+          path: |
+            frontend/playwright-report-fullstack/
+            frontend/test-results-fullstack/
+          retention-days: 14
+
   scripts:
     name: Scripts (project-status, staging-sync, staging-promote, commitlint tests)
     needs: changes

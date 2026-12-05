@@ -1,0 +1,99 @@
+import { http, HttpResponse } from 'msw'
+import type { SetupWorker } from 'msw/browser'
+import type { Activity, Classroom, Topic } from '@/lib/types'
+
+import {
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+} from './e2e-classroom-activities-data'
+
+const created = '2026-09-01T00:00:00Z'
+const topics: Topic[] = ['電車難題', '自由意志與責任', '分配正義', '公共利益', '道德判斷'].map((title, index) => ({
+  id: `00000000-0000-4000-8000-00000000032${index}`, title, description: '', is_active: true,
+  title_pending: false, pending_questions: [],
+}))
+const rooms: Classroom[] = [ACTIVITY_ROOM, ARCHIVED_ACTIVITY_ROOM].map((id, index) => ({
+  id, name: index ? '合成封存活動班' : '合成討論活動班', year_label: null, description: null,
+  is_archived: Boolean(index), created_at: created, updated_at: created,
+}))
+const states = ['draft', 'published', 'closed', 'archived', 'long'] as const
+const WRITABLE_FIELDS = ['title', 'description', 'topic_ids', 'opens_at', 'closes_at'] as const
+type ActivityFields = Pick<Activity, typeof WRITABLE_FIELDS[number]>
+
+export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
+  const activities: Activity[] = states.map((state, index) => ({
+    id: `00000000-0000-4000-8000-00000000033${index}`, classroom_id: ACTIVITY_ROOM,
+    title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
+    topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
+    status: state === 'archived' || state === 'long' ? 'draft' : state,
+    is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+  }))
+  activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })
+  let failedPublish = false
+  const error = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-activities' } }, { status })
+  worker.use(
+    http.get('/api/classrooms', () => HttpResponse.json(rooms)),
+    http.get('/api/topics', () => HttpResponse.json(topics)),
+    http.get('/api/summaries', () => HttpResponse.json({ items: [], next_cursor: null })),
+    http.get('/api/activities', async ({ request }) => {
+      const query = new URL(request.url).searchParams
+      if (scenario === 'error-then-empty') {
+        if (!sessionStorage.getItem('e2e-activities-loading')) {
+          await new Promise<void>((resolve) => window.addEventListener('e2e-activities-resume', () => resolve(), { once: true }))
+        }
+        return sessionStorage.getItem('e2e-activities-retry')
+          ? HttpResponse.json({ items: [], next_cursor: null })
+          : error(500, 'internal')
+      }
+      const cursor = query.get('cursor')
+      if (cursor && cursor !== ACTIVITY_CURSOR) return error(400, 'invalid_cursor')
+      const matches = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
+        activity.is_archived === (query.get('archived') === 'true'))
+      const page = matches.filter((activity) => cursor ? activity.title === ACTIVITY_TITLES.long : activity.title !== ACTIVITY_TITLES.long)
+      return HttpResponse.json({
+        items: query.has('limit') ? matches : page,
+        next_cursor: !cursor && page.length < matches.length && !query.has('limit') ? ACTIVITY_CURSOR : null,
+      })
+    }),
+    http.post('/api/activities', async ({ request }) => {
+      const { classroom_id, ...fields } = await request.json() as Partial<ActivityFields> & Pick<Activity, 'classroom_id'>
+      if (classroom_id !== ACTIVITY_ROOM) return error(400, 'invalid_classroom')
+      const activity: Activity = {
+        id: '00000000-0000-4000-8000-000000000340', classroom_id, status: 'draft', is_archived: false, created_at: created,
+        title: '', description: '', topic_ids: [], opens_at: null, closes_at: null, ...fields,
+      }
+      activities.unshift(activity)
+      return HttpResponse.json(activity, { status: 201 })
+    }),
+    http.patch('/api/activities/:id', async ({ params, request }) => {
+      const activity = activities.find(({ id, classroom_id }) => id === params.id && classroom_id === ACTIVITY_ROOM)
+      if (!activity) return error(404, 'not_found')
+      Object.assign(activity, await request.json() as Partial<ActivityFields>)
+      return HttpResponse.json(activity)
+    }),
+    http.post('/api/activities/:id/:action', ({ params }) => {
+      const activity = activities.find(({ id, classroom_id }) => id === params.id && classroom_id === ACTIVITY_ROOM)
+      if (!activity) return error(404, 'not_found')
+      switch (params.action) {
+        case 'publish':
+          if (scenario === 'publish-fails' && !failedPublish) {
+            failedPublish = true
+            return error(500, 'internal')
+          }
+          activity.status = 'published'
+          break
+        case 'close': activity.status = 'closed'; break
+        case 'archive': activity.is_archived = true; break
+        case 'unarchive': activity.is_archived = false; break
+        default: return error(404, 'not_found')
+      }
+      return HttpResponse.json(activity)
+    }),
+    http.delete('/api/activities/:id', async ({ params, request }) => {
+      const index = activities.findIndex(({ id }) => id === params.id)
+      const body = await request.json() as { confirm_title: string }
+      if (activities[index]?.title !== body.confirm_title) return error(400, 'invalid_confirmation')
+      activities.splice(index, 1)
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+}
