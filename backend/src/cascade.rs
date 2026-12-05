@@ -60,6 +60,12 @@ const UNAVAILABLE: ApiError = ApiError::new(
     "語音服務尚未啟用",
 );
 
+/// 升級前被拒絕時瀏覽器讀不到原因（只看到連線失敗），後端日誌是唯一的線索；不記使用者與對話。
+fn reject(error: ApiError, reason: &'static str) -> ApiError {
+    tracing::warn!(reason, "voice connection rejected");
+    error
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/conversations/{id}/voice", get(socket))
 }
@@ -499,14 +505,14 @@ pub(crate) async fn socket(
     if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
         && !state.voice_service_nodes.available(&state.pool).await
     {
-        return Err(UNAVAILABLE);
+        return Err(reject(UNAVAILABLE, "no_healthy_service_node"));
     }
     let candidates = if direct_engine.is_some() {
         Vec::new()
     } else {
         let c = state.voice_nodes.candidates(&state, &[]).await;
         if c.is_empty() {
-            return Err(UNAVAILABLE);
+            return Err(reject(UNAVAILABLE, "no_cascade_node"));
         }
         c
     };
@@ -531,10 +537,11 @@ pub(crate) async fn socket(
             .voice_sessions
             .open_direct(cu.user.id, id, engine.max_sessions)
             .map_err(|e| match e {
-                OpenError::UserBusy => {
-                    ApiError::conflict("voice_session_active", "已有進行中的語音對話")
-                }
-                OpenError::NoNode => UNAVAILABLE,
+                OpenError::UserBusy => reject(
+                    ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                    "session_active",
+                ),
+                OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
             })?;
         let lang = conversation.language;
         return Ok(upgrade
@@ -547,10 +554,11 @@ pub(crate) async fn socket(
         .voice_sessions
         .open_balanced(cu.user.id, id, &candidates)
         .map_err(|e| match e {
-            OpenError::UserBusy => {
-                ApiError::conflict("voice_session_active", "已有進行中的語音對話")
-            }
-            OpenError::NoNode => UNAVAILABLE,
+            OpenError::UserBusy => reject(
+                ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                "session_active",
+            ),
+            OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
         })?;
     Ok(upgrade
         .max_message_size(MAX_FRAME_BYTES)

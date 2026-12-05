@@ -38,6 +38,10 @@ const SOURCE: &str = "speech-cascade";
 /// 24 kHz 16-bit mono PCM，每包約 200 ms（4800 樣本 = 9600 位元組）。
 const AUDIO_CHUNK_BYTES: usize = 9600;
 const REPLY_WAIT_STEP: Duration = Duration::from_millis(25);
+/// 瀏覽器每 100 ms 就會上傳一幀音訊（沒說話也送靜音），這麼久沒收到任何訊框就是對方已經不在了
+/// （網路切換、休眠、分頁被殺掉而連線沒正常關閉）。不收掉的話，這一場會一直占著「一位學生一場」的名額，
+/// 學生重新連線只會收到 409 `voice_session_active`。
+const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
 
 /// 語音端點錯誤；只帶內部狀態類別，不含原文或 URL。
@@ -231,6 +235,8 @@ pub struct VoiceEngine {
     vad_factory: Arc<dyn Fn() -> Box<dyn VadModel> + Send + Sync>,
     turn_model: Option<Arc<dyn TurnModel>>,
     pub max_sessions: Option<usize>,
+    /// 多久沒收到瀏覽器的任何訊框就結束場次；預設 `CLIENT_IDLE_TIMEOUT`，測試可縮短。
+    idle_timeout: Duration,
     /// ASR／TTS 來自節點池（S-19.1）：可用性要看池裡有沒有健康的節點。`with_parts` 注入的假實作不算。
     pooled: bool,
 }
@@ -249,8 +255,14 @@ impl VoiceEngine {
             vad_factory,
             turn_model,
             max_sessions,
+            idle_timeout: CLIENT_IDLE_TIMEOUT,
             pooled: false,
         }
+    }
+
+    pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
+        self.idle_timeout = idle_timeout;
+        self
     }
 
     pub fn is_pooled(&self) -> bool {
@@ -304,6 +316,7 @@ impl VoiceEngine {
             vad_factory: Arc::new(move || Box::new(vad_factory.new_stream())),
             turn_model,
             max_sessions: cfg.max_sessions,
+            idle_timeout: CLIENT_IDLE_TIMEOUT,
             pooled: true,
         })))
     }
@@ -509,104 +522,114 @@ pub async fn run_session(
         reply_tx,
     };
 
+    let mut last_client_frame = tokio::time::Instant::now();
     loop {
         tokio::select! {
-            frame = from_client.next() => match frame {
-                Some(Ok(ClientFrame::Text(raw))) => {
-                    let Some(event) = serde_json::from_str::<Value>(&raw).ok() else {
-                        continue;
-                    };
-                    match event["type"].as_str() {
-                        Some("input_audio_buffer.append") => {
-                            let Some(b64) = event["audio"].as_str() else {
-                                continue;
-                            };
-                            let Ok(pcm_bytes) = STANDARD.decode(b64) else {
-                                continue;
-                            };
-                            let Ok(vad_events) = detector.feed_pcm16_le(&pcm_bytes).await else {
-                                send_turn_failed(&mut to_client, &state, VAD_FAILED).await;
-                                break;
-                            };
-                            let mut keep_going = true;
-                            for ev in vad_events {
-                                match ev {
-                                    TurnEvent::SpeechStarted { .. } => {
-                                        if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_started"})).await.is_err() {
-                                            keep_going = false;
-                                            break;
-                                        }
-                                        if let Some(reply) = ctx.active_reply.take() {
-                                            cancel_active_reply(
-                                                reply,
-                                                ctx.state,
-                                                ctx.conv_id,
-                                                &ctx.heard_tracker,
-                                                &mut ctx.last_reply_unheard,
-                                                &mut to_client,
-                                            ).await;
-                                        }
-                                    }
-                                    TurnEvent::TurnStopped { valid, audio } => {
-                                        if valid {
-                                            if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_stopped"})).await.is_err() {
+            () = tokio::time::sleep_until(last_client_frame + engine.idle_timeout) => {
+                tracing::info!("voice session closed: no frames from the browser");
+                break;
+            }
+            frame = from_client.next() => {
+                if matches!(frame, Some(Ok(_))) {
+                    last_client_frame = tokio::time::Instant::now();
+                }
+                match frame {
+                    Some(Ok(ClientFrame::Text(raw))) => {
+                        let Some(event) = serde_json::from_str::<Value>(&raw).ok() else {
+                            continue;
+                        };
+                        match event["type"].as_str() {
+                            Some("input_audio_buffer.append") => {
+                                let Some(b64) = event["audio"].as_str() else {
+                                    continue;
+                                };
+                                let Ok(pcm_bytes) = STANDARD.decode(b64) else {
+                                    continue;
+                                };
+                                let Ok(vad_events) = detector.feed_pcm16_le(&pcm_bytes).await else {
+                                    send_turn_failed(&mut to_client, &state, VAD_FAILED).await;
+                                    break;
+                                };
+                                let mut keep_going = true;
+                                for ev in vad_events {
+                                    match ev {
+                                        TurnEvent::SpeechStarted { .. } => {
+                                            if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_started"})).await.is_err() {
                                                 keep_going = false;
                                                 break;
                                             }
-                                            let wav = encode_wav_16k_mono(&audio);
-                                            ctx.asr_in_flight += 1;
-                                            let asr = ctx.engine.asr.clone();
-                                            let tx = asr_tx.clone();
-                                            let lang_iso = ctx.iso_lang;
-                                            tokio::spawn(crate::diagnostics::inherit_request(async move {
-                                                let _ = tx.send(asr.transcribe(wav, lang_iso).await);
-                                            }));
-                                        } else if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
-                                            keep_going = false;
-                                            break;
+                                            if let Some(reply) = ctx.active_reply.take() {
+                                                cancel_active_reply(
+                                                    reply,
+                                                    ctx.state,
+                                                    ctx.conv_id,
+                                                    &ctx.heard_tracker,
+                                                    &mut ctx.last_reply_unheard,
+                                                    &mut to_client,
+                                                ).await;
+                                            }
+                                        }
+                                        TurnEvent::TurnStopped { valid, audio } => {
+                                            if valid {
+                                                if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_stopped"})).await.is_err() {
+                                                    keep_going = false;
+                                                    break;
+                                                }
+                                                let wav = encode_wav_16k_mono(&audio);
+                                                ctx.asr_in_flight += 1;
+                                                let asr = ctx.engine.asr.clone();
+                                                let tx = asr_tx.clone();
+                                                let lang_iso = ctx.iso_lang;
+                                                tokio::spawn(crate::diagnostics::inherit_request(async move {
+                                                    let _ = tx.send(asr.transcribe(wav, lang_iso).await);
+                                                }));
+                                            } else if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
+                                                keep_going = false;
+                                                break;
+                                            }
                                         }
                                     }
                                 }
+                                if !keep_going {
+                                    break;
+                                }
                             }
-                            if !keep_going {
-                                break;
+                            Some("response.cancel") => {
+                                if let Some(reply) = ctx.active_reply.take() {
+                                    cancel_active_reply(
+                                        reply,
+                                        ctx.state,
+                                        ctx.conv_id,
+                                        &ctx.heard_tracker,
+                                        &mut ctx.last_reply_unheard,
+                                        &mut to_client,
+                                    ).await;
+                                }
                             }
+                            Some("conversation.item.truncate") => {
+                                let target = event["item_id"].as_str();
+                                let matches_active = ctx
+                                    .active_reply
+                                    .as_ref()
+                                    .is_some_and(|r| target == Some(r.item_id.as_str()));
+                                let matches_last = ctx
+                                    .last_item_id
+                                    .as_deref()
+                                    .is_some_and(|id| target == Some(id));
+                                if target.is_none() || matches_active || matches_last {
+                                    ctx.heard_tracker.from_client(&event);
+                                    let chars = ctx.heard_tracker.estimated_heard();
+                                    ctx.last_reply_unheard = chars == 0;
+                                    record_heard(ctx.state, ctx.conv_id, chars).await;
+                                }
+                            }
+                            // session.update 等其餘事件一律略過（S-05.5）。
+                            _ => {}
                         }
-                        Some("response.cancel") => {
-                            if let Some(reply) = ctx.active_reply.take() {
-                                cancel_active_reply(
-                                    reply,
-                                    ctx.state,
-                                    ctx.conv_id,
-                                    &ctx.heard_tracker,
-                                    &mut ctx.last_reply_unheard,
-                                    &mut to_client,
-                                ).await;
-                            }
-                        }
-                        Some("conversation.item.truncate") => {
-                            let target = event["item_id"].as_str();
-                            let matches_active = ctx
-                                .active_reply
-                                .as_ref()
-                                .is_some_and(|r| target == Some(r.item_id.as_str()));
-                            let matches_last = ctx
-                                .last_item_id
-                                .as_deref()
-                                .is_some_and(|id| target == Some(id));
-                            if target.is_none() || matches_active || matches_last {
-                                ctx.heard_tracker.from_client(&event);
-                                let chars = ctx.heard_tracker.estimated_heard();
-                                ctx.last_reply_unheard = chars == 0;
-                                record_heard(ctx.state, ctx.conv_id, chars).await;
-                            }
-                        }
-                        // session.update 等其餘事件一律略過（S-05.5）。
-                        _ => {}
                     }
+                    Some(Ok(ClientFrame::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(ClientFrame::Close(_))) | Some(Err(_)) | None => break,
-                Some(Ok(_)) => {}
             },
             Some(asr_res) = asr_rx.recv() => {
                 ctx.asr_in_flight = ctx.asr_in_flight.saturating_sub(1);
