@@ -85,7 +85,7 @@ async fn teacher_corrects_a_shared_student_and_records_only_ids_and_time(pool: P
     let id = student_id(&pool).await;
     let second = create_classroom(&app, &a.teacher, "第二間教室").await;
     assert!(
-        import_roster(&app, &a.teacher, &second, "學生,10000000A")
+        import_roster_linking_emails(&app, &a.teacher, &second, "學生,10000000A")
             .await
             .status()
             .is_success()
@@ -195,7 +195,7 @@ async fn invalid_duplicate_and_email_changes_are_rejected_without_side_effects(p
     let a = seed_actors(&app).await;
     let id = student_id(&pool).await;
     assert!(
-        import_roster(&app, &a.teacher, &a.classroom, "另一位學生,12345678B")
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "另一位學生,12345678B")
             .await
             .status()
             .is_success()
@@ -311,7 +311,7 @@ async fn a_teacher_can_correct_students_shared_with_another_teacher(pool: PgPool
     )
     .await;
     assert!(
-        import_roster(&app, &second, &room, "學生,10000000A")
+        import_roster_linking_emails(&app, &second, &room, "學生,10000000A")
             .await
             .status()
             .is_success()
@@ -358,7 +358,7 @@ async fn concurrent_corrections_cannot_assign_the_same_number_to_two_students(po
     let a = seed_actors(&app).await;
     let first = student_id(&pool).await;
     assert!(
-        import_roster(&app, &a.teacher, &a.classroom, "另一位學生,12345678B")
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "另一位學生,12345678B")
             .await
             .status()
             .is_success()
