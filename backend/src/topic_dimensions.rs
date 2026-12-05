@@ -1,5 +1,3 @@
-//! F-03.4: generate and maintain the six topic-specific radar dimensions.
-
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
@@ -28,8 +26,9 @@ pub const PROMPT_VERSION: &str = "topic-dimensions-v1";
 pub const STANCE_VERSION: &str = "topic-stance-dimensions-v1";
 const LANGUAGES: [&str; 3] = ["zh-TW", "en", "es"];
 const IDS: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
+const ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE: usize = 2;
+const GENERATION_ATTEMPTS: usize = 2;
 
-/// 正在產生維度的題目；同一題目同時只跑一個產生工作，避免重複呼叫 AI。
 #[derive(Default)]
 pub struct Jobs(Mutex<HashSet<Uuid>>);
 
@@ -70,7 +69,6 @@ pub(crate) struct Localized {
 }
 
 impl Localized {
-    /// The text in `language`; anything but `en` and `es` reads the zh-TW slot.
     pub(crate) fn get(&self, language: &str) -> &str {
         match language {
             "en" => &self.en,
@@ -218,7 +216,6 @@ pub(crate) async fn retry(
     }
 }
 
-/// 背景產生；結果在 `topics.dimensions`，工作本身只記成功或固定錯誤代碼。
 async fn run_generation(state: AppState, job: Uuid, id: Uuid, language: String) {
     crate::telemetry::in_component_span("background_job", "topic_dimensions", async {
         let job_metric = state.metrics.track_background_job("topic_dimensions");
@@ -313,8 +310,6 @@ pub(crate) async fn update(
         if let Some(rubric) = edit.rubric {
             let rubric = clean_rubric(rubric).ok_or_else(invalid)?;
             if rubric != stored.rubric && rubric_language.as_deref() != Some(&body.language) {
-                // The rubric exists in one language only; editing it from another
-                // language view would overwrite it with text in the wrong language.
                 return Err(invalid());
             }
             if topic.has_had_conversation && rubric != stored.rubric {
@@ -401,8 +396,6 @@ pub fn spawn(state: &AppState, id: Uuid, source: &str) {
     ));
 }
 
-/// Rubric text is written in the topic author's language; fall back to
-/// zh-TW when the account language is not one of the supported three.
 fn source_language(language: &str) -> &'static str {
     LANGUAGES
         .iter()
@@ -411,9 +404,8 @@ fn source_language(language: &str) -> &'static str {
         .unwrap_or(LANGUAGES[0])
 }
 
-/// Also used by startup for the built-in trolley topic. A completed set is
-/// immutable to generation, even if another request already filled it. Only one
-/// generation per topic runs at a time; a concurrent call returns immediately.
+/// A completed set is immutable to generation, even if another request already filled it.
+/// Only one generation per topic runs at a time; a concurrent call returns immediately.
 pub async fn generate(state: &AppState, id: Uuid, source: &str) -> Result<(), ApiError> {
     let _ = generate_inner(state, id, source).await?;
     Ok(())
@@ -424,8 +416,7 @@ async fn generate_inner(state: &AppState, id: Uuid, source: &str) -> Result<bool
     let Some(_job) = state.dimension_jobs.start(id) else {
         return Ok(true);
     };
-    // A second pass picks up a title or guiding questions edited while the first ran.
-    for _ in 0..2 {
+    for _ in 0..ATTEMPTS_WHILE_TOPIC_EDITED_MEANWHILE {
         let topic = {
             let mut conn = state.pool.acquire().await?;
             load(&mut conn, id).await?
@@ -436,7 +427,6 @@ async fn generate_inner(state: &AppState, id: Uuid, source: &str) -> Result<bool
         let Some((dimensions, pending)) = prepare(state, &topic, source).await else {
             return Ok(false);
         };
-        // Discard a stale result instead of attaching it to a different question.
         let stored = sqlx::query(
             "UPDATE topics SET dimensions = $2, dimensions_prompt_version = $3,
                         dimensions_language = $4, dimensions_pending_languages = $5
@@ -470,7 +460,7 @@ async fn prepare(
         );
     }
     let generation = async {
-        for _ in 0..2 {
+        for _ in 0..GENERATION_ATTEMPTS {
             if let Ok(raw) = ask(state, request.clone()).await
                 && let Some(valid) = parse_generation(&raw)
             {

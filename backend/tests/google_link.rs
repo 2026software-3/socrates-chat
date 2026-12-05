@@ -1,12 +1,9 @@
-//! 學生在個人設定連結 Google 帳號：信箱由 Google 證明是本人的才寫入，之後用 Google 登入會回到同一個帳號。
-
 mod common;
 use axum::{Router, body::Body, http::Request, http::Response, http::StatusCode};
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
 
-/// 教師匯入一位沒有信箱的學生，並以學號登入，回傳學生的 session cookie。
 async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String {
     let res = send(
         app,
@@ -35,7 +32,6 @@ async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String
     assert_eq!(res.status(), StatusCode::OK);
     let temp_cookie = session_cookie(&res).unwrap();
     let new_password = format!("Fresh-{}", uuid::Uuid::new_v4());
-    // 臨時密碼登入後必須先改密碼；改完用新密碼重新登入才是一般的學生 session
     let changed = send(
         app,
         json_req(
@@ -61,7 +57,6 @@ async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String
     session_cookie(&res).unwrap()
 }
 
-/// 開始連結並回傳 state。
 async fn start(app: &Router, cookie: &str) -> String {
     let res = send(app, get("/api/auth/google/link", Some(cookie))).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
@@ -144,7 +139,6 @@ async fn an_email_that_belongs_to_another_account_is_refused(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let cookie = emailless_student(&app, &a, "11234567A").await;
-    // 其他學生、教師與管理者的信箱（含 ADMIN_EMAILS）都不能綁到學號帳號
     for taken in [
         "student@example.com",
         "teacher@example.com",
@@ -166,7 +160,6 @@ async fn a_google_account_already_bound_elsewhere_is_refused(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let cookie = emailless_student(&app, &a, "11234567A").await;
-    // 先用這個 Google 帳號登入過，產生了另一個（未開通）帳號
     login_as(&app, "sub-taken", "elsewhere@example.com").await;
     let state = start(&app, &cookie).await;
     let res = finish(
@@ -196,11 +189,9 @@ async fn the_callback_must_come_from_the_same_signed_in_student(pool: PgPool) {
         );
     }
     assert_eq!(me(&app, &cookie).await["email"], json!(null));
-    // state 單次使用
     let state = start(&app, &cookie).await;
     finish(&app, Some(&cookie), "ok:sub-y:y@example.com", &state).await;
     let again = finish(&app, Some(&cookie), "ok:sub-z:z@example.com", &state).await;
-    // 用過的 state 已不存在，走一般登入的失敗路徑；不會再改信箱，也不會建立 session
     assert!(location(&again).contains("error=invalid_state"));
     assert!(session_cookie(&again).is_none());
     assert_eq!(me(&app, &cookie).await["email"], "y@example.com");

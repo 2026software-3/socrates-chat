@@ -1,5 +1,3 @@
-//! F-01.2 教師管理、F-01.3 角色、F-25 修課名單（S-01.3、S-01.4、S-08.2）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -31,7 +29,6 @@ async fn admin_adds_teacher_before_and_after_first_login(pool: PgPool) {
     let app = test_app(pool);
     let admin = admin_cookie(&app).await;
 
-    // 對方尚未登入過：先加入，登入後即為教師
     let res = send(
         &app,
         json_req(
@@ -46,7 +43,6 @@ async fn admin_adds_teacher_before_and_after_first_login(pool: PgPool) {
     let t = login_as(&app, "sub-t", "teach@example.com").await;
     assert_eq!(roles_of(&app, &t).await["teacher"], true);
 
-    // 已登入過的帳號立即生效
     let other = login_as(&app, "sub-o", "other@example.com").await;
     assert_eq!(roles_of(&app, &other).await["teacher"], false);
     send(
@@ -61,7 +57,6 @@ async fn admin_adds_teacher_before_and_after_first_login(pool: PgPool) {
     .await;
     assert_eq!(roles_of(&app, &other).await["teacher"], true);
 
-    // 重複加入不出錯；移除後立即失效
     let res = send(
         &app,
         json_req(
@@ -125,7 +120,6 @@ async fn teacher_management_is_admin_only(pool: PgPool) {
             ),
         )
         .await;
-        // 未登入時 CSRF 檢查通過（有 Origin），應為 401
         assert_eq!(res.status(), expected);
     }
 }

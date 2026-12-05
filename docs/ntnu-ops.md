@@ -316,7 +316,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 
 ### 內部端點只在 tailnet（`INTERNAL_LISTEN_ADDR`）
 
-`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 回 404，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
+`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 不再有這些路由，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
 
 | 環境 | 後端內部埠（容器內） | msi_cubi 對 tailnet 開的位址 | msi_cubi 自己的 cascade 回呼 |
 | --- | --- | --- | --- |
@@ -326,7 +326,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 - `INTERNAL_LISTEN_ADDR` 與 msi_cubi cascade 的 `CASCADE_LLM_BASE_URL` 寫在同一個疊加檔，一起改、一起部署；只改一邊，正式的語音會整個壞掉。
 - 內部埠不綁 `0.0.0.0`，宿舍網路與公網都連不到；tailnet 內仍要節點密鑰（Bearer）。
 - 改 cascade 的環境變數會讓自動部署直接重建 cascade（不像換映像會先等場次結束），核准這種部署前先確認沒有語音場次：`docker logs --since 10m socrates-ntnu-cascade-1`。
-- 確認：`curl -i https://se3socrateschat.ntnu.cc/internal/cascade/v1/models` 回 404；從 tailnet 內 `curl -i http://100.71.164.60:3001/internal/cascade/v1/models` 回 401（沒帶密鑰）；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。
+- 確認：公開網址 `curl -i https://se3socrateschat.ntnu.cc/internal/cascade/v1/models` 拿到前端頁面（200、`text/html`，SPA 的後備頁，不是 API），`curl -i -X POST https://se3socrateschat.ntnu.cc/internal/cascade/v1/chat/completions` 回 405；從 tailnet 內 `curl -i http://100.71.164.60:3001/internal/cascade/v1/models` 回 401（沒帶密鑰）；`docker logs socrates-ntnu-cascade-1` 沒有重啟迴圈。
 
 ### 遠端節點：同一台機器同時服務正式與 staging
 
@@ -338,8 +338,27 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 | `cascade-b` | 正式 | `http://100.71.164.60:3001/internal/cascade/v1` | `ws://<節點 tailnet IP>:8111/v1/realtime` |
 
 - 兩邊各自用管理 API 登錄節點，各拿一把密鑰。新增的節點一律是 `active`，所以新增後先 `PATCH` 成 `draining`，等節點的 cascade 用新密鑰起來、`/health` 正常後再改回 `active`，免得學生被分到還沒啟動的節點（雖然連不上時會自動改用下一個節點）。
+- 目前（2026-12-02）：筆電 `raynb`（`100.126.176.102`，RTX 4050）的 `cascade` 接 staging、`cascade-b` 接正式，兩邊的節點都叫 `raynb-rtx4050`；compose 與密鑰在筆電的 `~/socrates-node/`（不進版控），`cascade-b` 的埠只綁筆電的 tailnet 位址。
 - `max_sessions` 兩邊都設 1：後端不知道另一個環境的場次，同一台機器最多同時 2 場。
 - 節點的 realtime 埠沒有驗證，只能讓 msi_cubi 經 tailnet 連到；不要開到公網。
+
+## 8.6 語音服務節點（ASR／TTS，S-19.1）
+
+後端設了 `VOICE_VAD_MODEL`（Rust 直接協調語音）之後，ASR 與 TTS 的節點可以在管理頁 `admin/services` 直接新增、編輯、暫停、刪除，**不必改環境變數或重啟**（規格見 [S-19.1](specs/S-19.1-voice-service-nodes.md)）。
+
+- **前提**：後端容器要讀得到 VAD 模型（`VOICE_VAD_MODEL`，選填 `VOICE_TURN_MODEL`）。這兩個檔案是環境設定，不在管理頁；`VOICE_ASR_URL`、`VOICE_TTS_URL` 可以都不設，節點全由管理頁登錄。
+- **網址**：OpenAI 相容的 base URL（含 `/v1`），主機必須是內網（tailnet IP、`.ts.net`、compose 服務名…）。例如筆電節點：`http://100.126.176.102:8201/v1`（Whisper）、`http://100.126.176.102:8200/v1`（Kokoro）。節點的埠只能開給後端所在主機經 tailnet 連到，**沒有驗證，不要綁 0.0.0.0**，學生語音以 HTTP 明文送過去。
+- **換節點的順序**：先新增新節點、確認卡片變「正常」，再把舊節點設成「排空中」或刪除；進行中的請求照常完成。
+- 環境節點（`env-asr`、`env-tts`）在管理頁只顯示，要改得改環境變數並重建 `app`。
+- 池裡 ASR 或 TTS 任一種沒有健康節點時，語音回 `503 voice_unavailable`，前端改用瀏覽器語音。
+- **診斷「這一輪沒有成功，語音對話先停止了」**：瀏覽器收到的 `socrates.turn.failed` 帶 `code`，管理頁 `admin/metrics`「外部依賴」區塊（或 `GET /api/admin/metrics`）也有對應計數，不必翻容器日誌：
+  - `socrates_voice_turn_failures_total{reason}`：失敗的語音回合，`reason` 就是 `code`。`asr_failed`＝辨識失敗（會中斷整個語音會話）、`vad_failed`＝語音活動偵測出錯、`submit_failed`＝辨識後送出訊息失敗（維護模式、字數不合…）、`ai_failed`＝AI 回覆失敗（AI 失敗類別另見 `admin/diagnostics`）、`tts_failed`＝語音合成失敗、`classroom_ai_unavailable`＝教室 AI 不可用。
+  - `socrates_voice_service_requests_total{kind,outcome}`：對辨識（`asr`）與合成（`tts`）節點的**每一次嘗試**（重試算一次）。`outcome`：`ok`、`client_error`（請求被 4xx 拒絕）、`server_error`（5xx 或逾時）、`unreachable`（連不上）、`no_node`（沒有可用節點）。`asr_failed` 偏多時看 `asr` 的 `server_error`／`unreachable`／`no_node` 哪個在增加。
+  - 計數從後端容器啟動後累積，重啟歸零。
+- **診斷「即時語音無法使用」（改用瀏覽器語音）**：瀏覽器讀不到 WebSocket 升級被拒絕的原因，只看到連線失敗；原因在後端：
+  - 日誌有 `voice connection rejected`，`reason`＝`session_active`（同一位學生已有一場：上一場還在收尾，或對方沒正常關閉、要等 20 秒存活偵測收掉）、`at_capacity`（超過 `VOICE_MAX_SESSIONS`）、`no_healthy_service_node`（節點池沒有健康的 ASR／TTS）、`no_cascade_node`（舊路徑沒有節點）。不含使用者與對話。
+  - `socrates_http_request_errors_total{route="/api/conversations/{id}/voice",error_code=…}` 與 `socrates_http_requests_total{…status_class="4xx"}` 有各錯誤碼的次數，`admin/metrics` 的「HTTP 錯誤」也看得到。
+  - 瀏覽器會先換新的 socket 重試兩次（約 1 秒、2 秒後），所以偶發的 `session_active` 通常學生不會察覺；用完重試才改用瀏覽器語音。
 
 ## 9. 客訴通知信（SMTP）
 
@@ -395,7 +414,7 @@ SMTP_PASSWORD=...
 
 ## 12. staging 環境
 
-只有 app、db、proxy，**不接語音**（沒有 cascade、Whisper、TTS），空資料庫加合成資料。網址與作法與正式相同：Cloudflare for SaaS 自訂主機名稱加學校 DNS，進**同一條** tunnel（見 §2）。記憶體上限：`staging-app` 768 MB、`staging-db` 512 MB、`staging-proxy` 64 MB。
+只有 app、db、proxy，**主機上不跑語音服務**（沒有 cascade、Whisper、TTS；語音走外部 ASR／TTS 節點，見下方「語音引擎」），空資料庫加合成資料。網址與作法與正式相同：Cloudflare for SaaS 自訂主機名稱加學校 DNS，進**同一條** tunnel（見 §2）。記憶體上限：`staging-app` 768 MB、`staging-db` 512 MB、`staging-proxy` 64 MB。
 
 - 服務名是 `staging-app`、`staging-db`、`staging-proxy`，不叫 `app`、`db`、`proxy`（理由見 §2）。
 - 正式環境沒在跑時，`staging-proxy` 起不來（它要接的網路 `socrates-ntnu_default` 不存在）。
@@ -413,6 +432,28 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 2. 開 DEMO_MODE 讓後端建立示範帳號：`sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=staging-$(git rev-parse --short=12 HEAD) && STAGING_DEMO_MODE=true docker compose -f docker-compose.staging.yml up -d --no-build'`。
 3. 匯入合成資料（可重複執行；不需要管理者密碼）：`DEMO_PSQL='docker exec -i socrates-staging-staging-db-1 psql -U socrates -d socrates' ./scripts/seed-staging.sh`。不用 `seed-demo.sh`，它是舊 schema。
 4. **馬上把示範帳號密碼換成私有的**（`UPDATE users SET password_hash = <argon2id> WHERE student_id LIKE '115000%' OR email = 'demo.teacher@example.com'`），再以同樣的方式、不帶 `STAGING_DEMO_MODE` 執行 `up -d` 關掉 DEMO_MODE（`up -d` 會一併啟動 `staging-proxy`）。staging 在公網，公開的示範密碼不能留著。
+
+### 語音引擎（Rust 直接協調，#842、S-19.1）：部署時自動啟用
+
+`VOICE_VAD_MODEL`、`VOICE_TURN_MODEL` 直接寫在 `docker-compose.staging.yml` 的 `staging-app`（不放 `.env.staging`；compose 的 `environment` 優先於 env_file）。語音走管理頁 `admin/services` 登錄的 ASR／TTS 節點（§8.6），不再用 S-19 的遠端 WebSocket 節點（§8.5；筆電的舊節點與兩邊的登錄列已於 2026-12-03 淘汰）。
+
+模型檔由一次性服務 `staging-voice-models` 放進命名卷 `voice_models_staging`，`staging-app` 唯讀掛在 `/models`：
+
+- 腳本與雜湊在 `docker/staging/fetch-voice-models.sh`：Silero VAD v5.1.2、Smart Turn v3.2（固定的 Hugging Face commit），一律用 SHA256 驗證。換模型版本時，網址與 SHA256 一起改。
+- 已存在且雜湊相符就略過；檔案損毀會重抓；雜湊不符會丟棄並讓服務失敗（先下載成 `.part` 再改名，後端不會讀到寫到一半的檔案）。
+- 映像是固定到 digest 的 `curlimages/curl`（app 映像為了縮小已清掉 curl）。
+- `staging-app` 要等它成功才啟動（`service_completed_successfully`）。
+
+沒有健康的 ASR 與 TTS 節點時，語音回 `503 voice_unavailable`，前端改用瀏覽器語音，所以節點要先登錄、卡片是「正常」。`staging-app` 的記憶體上限是 768 MB，夠不夠新引擎的同時場次還沒量過；看到 `OOMKilled`（`docker inspect socrates-staging-staging-app-1`）再調。
+
+**失敗時（實測過的行為）**
+
+- 下載失敗或 SHA256 不符 → `docker compose up` 回非零，部署失敗。compose 會**先把 `staging-app` 換成新容器、再檢查相依**，所以失敗的部署會讓 staging 停擺（新容器建好但沒啟動），直到修好；它不會保留舊的繼續跑。看 `docker logs socrates-staging-staging-voice-models-1`，修好原因（例如主機對外連線）後重跑部署，初始化會再試。
+- 這個風險只在第一次部署與換模型版本：檔案已在卷裡且雜湊相符時，之後的部署不需要網路。
+- 模型載入失敗（檔案壞、libonnxruntime 不相容）→ `staging-app` 起不來，部署的健康檢查 60 秒內沒回 200 而失敗；看 `docker logs socrates-staging-staging-app-1`。
+- 上游檔案變了 → 雜湊不符。不要硬用；確認新檔案後再改腳本。
+
+**回退**：用一般 PR 還原這次的改動（卷留著無妨）。回退後 staging 沒有語音，因為舊的遠端節點已淘汰。
 
 ### 注意
 
@@ -471,6 +512,50 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 - 取不到功耗（RAPL、hwmon 要 root）；省電只以 CPU 秒數佐證。
 - Kokoro 遇到新長度的句子首次會多 0.1 到 0.7 秒（SYCL 核心編譯，`SYCL_CACHE_PERSISTENT=1`，快取在 `cascade_cache` volume）。
 - cascade 日誌有 mooncake、nixl 的 ERROR：可選的傳輸層沒裝，不影響功能。
+
+### 新語音引擎上線到正式環境（Rust 直接協調，一次性，root）
+
+staging 已跑新引擎（§12）；把它帶進正式環境的「預覽版 → 正式版」PR 合併前後，有兩件事不會自動發生，要由 root 在 msi_cubi 做一次：
+
+1. 舊的包裝腳本不認識新版：它仍會建 `socrates-cascade-core` 映像，但 `core.Dockerfile` 已刪除，建置失敗而中止（在 `compose up` 之前，正式環境維持舊版）。包裝腳本不隨 commit 更新（§4），所以要重新安裝。
+2. 正式環境的 `voice_models` 卷一開始是空的，後端載入不到 `VOICE_VAD_MODEL` 會直接結束。`docker-compose.msi-prod.yml` 的一次性服務 `voice-models`（和 staging 的 `staging-voice-models` 用同一支腳本與 SHA256）會在部署時補上，並讓 `app` 等它成功才啟動；但**第一次**最好先手動跑一次，這樣部署當下不依賴對外連線（compose 會先把 `app` 換成新容器再檢查相依，下載失敗會讓正式環境停擺到修好為止）。
+
+**順序**（本節的 compose 與腳本變更先合進 `deploy/msi-cubi-staging`，再由「預覽版 → 正式版」的 PR 帶到 `deploy/msi-cubi-intel`）：
+
+1. 合併 staging 到正式的 PR（push 到 `deploy/msi-cubi-intel`）。`prod-deploy` 要人工核准，**先不要核准**那次執行；若已有別人核准，等它跑完或取消。
+2. 在 msi_cubi 以 root 取得新檔案並重新安裝包裝腳本。sudoers 沒有變，不必重裝。
+
+   ```bash
+   cd /var/lib/socrates-prod
+   git fetch origin deploy/msi-cubi-intel
+   git reset --hard origin/deploy/msi-cubi-intel   # 與部署時做的事相同；.env 與 npu-debs 被 .gitignore，不受影響；執行中的容器不會因此改變
+   git diff --quiet origin/deploy/msi-cubi-intel -- scripts/host/socrates-prod-deploy && echo "腳本與分支一致"
+   install -o root -g root -m 0755 scripts/host/socrates-prod-deploy /usr/local/sbin/socrates-prod-deploy
+   bash -n /usr/local/sbin/socrates-prod-deploy
+   runuser -u gha-runner-prod -- docker ps                       # 應該失敗（不在 docker 群組）
+   runuser -u gha-runner-prod -- sudo -n /usr/local/sbin/socrates-prod-deploy 0000000000000000000000000000000000000000   # 應該被拒絕
+   ```
+3. 先把兩個模型檔放進卷（要對外連線；已存在且雜湊相符就略過）。用部署時同一組 `-f` 與 profile，專案名稱 `socrates-ntnu` 由疊加檔決定：
+
+   ```bash
+   cd /var/lib/socrates-prod
+   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
+   docker compose $F --profile app run --rm voice-models
+   docker compose $F --profile app run --rm --entrypoint ls voice-models -l /models   # 應有 silero_vad.onnx、smart-turn-v3.2-cpu.onnx
+   ```
+4. 確認映像建置條件：磁碟可用空間 50 GB 以上（`df -h /var/lib/docker`），而且 `docker/cascade-intel/npu-debs/` 有三個 `.deb`（見上方）。這次 TTS 與 Whisper 的輸入檔都有變，新腳本會重建兩個映像，冷建約 30 分鐘以上；少了 `.deb` 時 whisper 不重建，會沿用舊映像並印警告。
+5. 到 GitHub Actions 核准 `Production deploy (msi_cubi)`。腳本會先備份資料庫，再建映像、更新服務。
+6. 部署後驗證：
+   - `docker ps --filter name=socrates-ntnu --format '{{.Names}} | {{.Image}} | {{.Status}}'`：`app`、`cascade-tts`、`cascade-whisper`、`proxy`、`cloudflared` 都是 Up，後兩個語音服務 healthy。
+   - `docker logs socrates-ntnu-app-1 2>&1 | grep -i -E "panic|voice orchestrator"` 沒有輸出（有 `invalid voice orchestrator configuration` 代表模型檔載入失敗，見下方）。
+   - 後台「服務」頁的語音合成、語音辨識兩張卡是「正常」；學生端開一場即時語音對話，能說、能聽到回覆。
+7. 確認新引擎正常後，才清掉不再使用的舊容器（compose 不會自動移除它們，會一直佔著記憶體）：`docker rm -f socrates-ntnu-cascade-1 socrates-ntnu-cascade-adapter-1`。
+
+**失敗時**
+
+- `voice-models` 失敗（下載失敗、SHA256 不符）：`docker logs socrates-ntnu-voice-models-1`，修好原因後重跑步驟 3，再重跑部署。上游檔案變了（雜湊不符）不要硬用，先確認新檔案再改 `docker/staging/fetch-voice-models.sh`。
+- `app` 起不來或 `/ready` 不通：`docker logs socrates-ntnu-app-1`。模型檔缺或壞，重跑步驟 3 後 `docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build`。
+- 要回到舊版：root 用 `PROD_ALLOW_ROLLBACK=1 /usr/local/sbin/socrates-prod-deploy <舊 commit>`。migration 只往前（§4），回滾前先確認舊映像能跑新 schema；另外舊 commit 的 cascade 映像要靠現有 tag，沒有就得重建（30 分鐘以上）。
 
 ## 14. 瀏覽器測試堆疊（msi_cubi，空資料庫）
 

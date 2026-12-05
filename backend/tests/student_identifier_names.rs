@@ -1,7 +1,3 @@
-//! API 的學生識別欄位命名（#446）：`student_number` 一律是學號，學生的使用者 UUID 另用
-//! `student_user_id`（總結列表、對話原文）或 `id`（學生列表），`student_id` 不再出現在任何對外契約。
-//! 只使用合成資料。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -10,7 +6,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// `seed_actors` 匯入的預設學生（`student@example.com`）的合成學號。
 const STUDENT_NUMBER: &str = "10000000A";
 
 async fn ok_json(app: &Router, path: &str, cookie: &str) -> Value {
@@ -23,7 +18,6 @@ fn items(body: &Value) -> &Vec<Value> {
     body["items"].as_array().unwrap()
 }
 
-/// 直接寫入一份已完成的總結並結束對話，再補上一則訊息，讓原文端點有內容。
 async fn finish(pool: &PgPool, conversation: &str) {
     let id: Uuid = conversation.parse().unwrap();
     sqlx::query(
@@ -42,7 +36,6 @@ async fn finish(pool: &PgPool, conversation: &str) {
     seed_student_message(pool, conversation, "合成的學生訊息").await;
 }
 
-/// 教室名單上這位預設學生的使用者 UUID 與學號（取自學生列表）。
 async fn student_row(app: &Router, a: &Actors) -> (String, Value) {
     let students = ok_json(
         app,
@@ -85,7 +78,8 @@ async fn import_credentials_name_the_number_student_number(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    let res = import_roster(&app, &a.teacher, &a.classroom, "合成學生,22222222b").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "合成學生,22222222b").await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     let credential = &body["credentials"][0];
@@ -107,7 +101,6 @@ async fn summary_list_and_transcript_name_the_user_uuid_student_user_id(pool: Pg
         let row = &items(&list)[0];
         assert_eq!(row["student_user_id"], uuid);
         assert!(row.get("student_id").is_none(), "{row}");
-        // 學號只在 `student_number`（F-30.2）；其餘欄位（含 UUID）都不能帶學號
         assert_eq!(row["student_number"], STUDENT_NUMBER);
         let mut others = row.clone();
         others.as_object_mut().unwrap().remove("student_number");
@@ -135,7 +128,6 @@ async fn student_filter_still_takes_the_user_uuid_from_the_summary_row(pool: PgP
     assert_eq!(items(&filtered).len(), 1);
     assert_eq!(items(&filtered)[0]["conversation_id"], conv);
 
-    // 學號不是 UUID，不能當 `student` 篩選條件
     let res = send(
         &app,
         get(
@@ -155,7 +147,6 @@ async fn delete_confirmation_uses_confirm_student_number_and_ignores_the_old_nam
     let (uuid, _) = student_row(&app, &a).await;
     let path = format!("/api/students/{uuid}");
 
-    // 舊欄位名稱不再被接受：視為沒有確認
     let res = send(
         &app,
         json_req(
@@ -167,7 +158,6 @@ async fn delete_confirmation_uses_confirm_student_number_and_ignores_the_old_nam
     )
     .await;
     assert_json_error(res, StatusCode::BAD_REQUEST, "confirmation_mismatch").await;
-    // 學生 UUID 不是學號，不能拿來確認
     let res = send(
         &app,
         json_req(
@@ -201,7 +191,6 @@ async fn access_rules_hold_for_the_renamed_fields(pool: PgPool) {
     finish(&pool, &conv).await;
     let (uuid, _) = student_row(&app, &a).await;
 
-    // 其他教師：看不到這間教室的名單、總結與對話原文，回應也不含學號或 UUID
     let res = send(
         &app,
         json_req(
@@ -228,7 +217,6 @@ async fn access_rules_hold_for_the_renamed_fields(pool: PgPool) {
     let list = ok_json(&app, "/api/summaries", &other_teacher).await;
     assert!(items(&list).is_empty());
 
-    // 學生、名單外帳號、未登入
     for (cookie, status) in [
         (Some(a.student.as_str()), StatusCode::FORBIDDEN),
         (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),

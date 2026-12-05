@@ -6,10 +6,10 @@ import { FieldLayout, type FieldLabels } from './field-layout'
 type FieldProps = FieldLabels & ComponentProps<typeof Input>
 
 export function Field({
-  id, label, description, error, className, 'aria-describedby': describedBy, ...props
+  id, label, hideLabel, description, error, className, 'aria-describedby': describedBy, ...props
 }: FieldProps) {
   return (
-    <FieldLayout id={id} label={label} description={description} error={error} describedBy={describedBy}>
+    <FieldLayout id={id} label={label} hideLabel={hideLabel} description={description} error={error} describedBy={describedBy}>
       {(attributes) => (
         <Input
           {...props}

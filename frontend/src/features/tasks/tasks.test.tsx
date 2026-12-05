@@ -56,7 +56,6 @@ describe('tasks', () => {
     const claimButton = await screen.findByRole('button', { name: '領取' })
     const enabledAfterClaim: boolean[] = []
     const observer = new MutationObserver((records) => {
-      // 按鈕的 disabled 屬性被移除，代表在刷新完成前已可再次點擊
       if (claimed && records.some((record) => record.oldValue !== null)) enabledAfterClaim.push(true)
     })
     observer.observe(claimButton, { attributes: true, attributeFilter: ['disabled'], attributeOldValue: true })

@@ -1,6 +1,3 @@
-//! 全域請求限制：超過 body 上限回 413（#324）、一般 API 請求逾時回 408（#325），
-//! 兩者都用統一的 JSON 錯誤格式（S-08.1）。全部使用合成資料。
-
 mod common;
 
 use std::time::Duration;
@@ -45,7 +42,6 @@ async fn oversized_body_of_known_length_gets_json_413(pool: PgPool) {
 #[sqlx::test]
 async fn oversized_chunked_body_gets_json_413(pool: PgPool) {
     let app = test_app(pool);
-    // 沒有 Content-Length、分段送來的 body：讀到超過上限時才拒絕
     let chunks: Vec<Result<Bytes, std::io::Error>> = login_body(OVER_LIMIT)
         .into_bytes()
         .chunks(64 * 1024)
@@ -58,7 +54,6 @@ async fn oversized_chunked_body_gets_json_413(pool: PgPool) {
 #[sqlx::test]
 async fn body_within_the_limit_is_still_handled(pool: PgPool) {
     let app = test_app(pool);
-    // 上限內的大 body 照常交給 handler：不存在的帳號回 invalid_credentials
     let res = send(
         &app,
         login_req(Body::from(login_body(MAX_BODY_BYTES - 1024))),
@@ -71,10 +66,8 @@ async fn body_within_the_limit_is_still_handled(pool: PgPool) {
 #[sqlx::test]
 async fn stalled_body_times_out_with_json_408(pool: PgPool) {
     let app = test_app_with_config(pool, FakeAi::with(vec![]), short_timeout());
-    // 送出半個 JSON 後就不再送：模擬慢速（slow-loris）客戶端
     let body = stream::once(async { Ok::<_, std::io::Error>(Bytes::from_static(b"{\"email\":")) })
         .chain(stream::pending());
-    // 測試自己的保險：沒有逾時機制時不要永遠卡住
     let res = tokio::time::timeout(
         Duration::from_secs(5),
         send(&app, login_req(Body::from_stream(body))),
@@ -89,7 +82,6 @@ async fn sse_reply_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
     let seed = test_app(pool.clone());
     let a = seed_actors(&seed).await;
     let conv = start_conversation(&seed, &a).await;
-    // AI 回覆比一般請求逾時慢得多，串流仍要完整送完
     let ai = FakeAi::with(vec![Paced(vec!["慢慢想"], Duration::from_millis(500))]);
     let app = test_app_with_config(pool, ai, short_timeout());
     let (status, events) = student_says_events(&app, &a, &conv, "我會拉桿").await;
@@ -126,7 +118,6 @@ async fn retry_stream_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
 
 #[sqlx::test]
 async fn long_timeout_routes_exist(pool: PgPool) {
-    // 路由改名時，清單裡的舊路徑會默默退回一般逾時；用 OpenAPI 的路徑確認每一條都還在
     let app = test_app(pool);
     let doc = json_body(send(&app, get("/api/openapi.json", None)).await).await;
     for route in LONG_RUNNING_ROUTES {

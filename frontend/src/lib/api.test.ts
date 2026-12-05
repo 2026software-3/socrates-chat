@@ -4,7 +4,6 @@ import { api, ApiError } from '@/lib/api'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
 import { server } from '@/test/server'
 
-/** 記錄 `fn` 執行期間（含之後的微任務）收到幾次「AI 用量可能變了」。 */
 async function staleEvents(fn: () => Promise<unknown>): Promise<number> {
   let n = 0
   const on = () => (n += 1)

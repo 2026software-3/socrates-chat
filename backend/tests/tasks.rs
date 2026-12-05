@@ -1,4 +1,3 @@
-//! F-19.3：任務進度、領取與防重複，以合成資料驗證。
 mod common;
 
 use axum::http::StatusCode;

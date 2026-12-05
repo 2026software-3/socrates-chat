@@ -7,10 +7,8 @@ import type { RadarView } from '@/lib/types'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 
 async function renderResult(radar: RadarView, lang: Lang = 'zh-TW') {
-  // 介面語言跟著帳號語言
   mockMe(makeMe({ student: true }, { language: lang }))
   renderApp(<RadarResult radar={radar} />)
-  // 等帳號語言套用完成
   const settled = { 'zh-TW': /單場分析|沒有可以顯示/, en: /Single-discussion|no radar chart data/, es: /Análisis de un solo|No hay datos/ }[lang]
   await screen.findByText(settled)
 }
@@ -25,7 +23,6 @@ describe('RadarResult', () => {
     expect(items).toHaveLength(6)
     expect(within(items[0]).getByText('合成傾向1')).toBeInTheDocument()
     expect(within(items[0]).getByText('5 / 5')).toBeInTheDocument()
-    // 0 分照樣列出，只顯示 0
     expect(within(items[1]).getByText('合成傾向2')).toBeInTheDocument()
     expect(within(items[1]).getByText('0 / 5')).toBeInTheDocument()
     expect(within(items[5]).getByText('2 / 5')).toBeInTheDocument()
@@ -35,10 +32,8 @@ describe('RadarResult', () => {
     await renderResult(makeRadar())
     const points = screen.getByTestId('radar-shape').getAttribute('points')!.split(' ')
     expect(points).toHaveLength(6)
-    // d1 = 5：正上方的最外圈；d2 = 0：圓心
     expect(points[0]).toBe('220.0,60.0')
     expect(points[1]).toBe('220.0,160.0')
-    // d4 = 1：正下方的第一圈
     expect(points[3]).toBe('220.0,180.0')
   })
 

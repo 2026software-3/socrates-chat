@@ -1,7 +1,5 @@
 import { vi } from 'vitest'
 
-/** 測試用的假瀏覽器音訊 API：只模擬語音前處理會碰到的部分。 */
-
 type Listener = () => void
 
 export class FakeTrack {
@@ -47,7 +45,6 @@ export type FakeMediaOptions = {
   getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>
 }
 
-/** 三項處理都支援也都套用的瀏覽器。 */
 export const ALL_SUPPORTED = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
 export const ALL_APPLIED = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
 
@@ -135,11 +132,8 @@ export function installAudioGraph() {
   vi.stubGlobal('AudioWorkletNode', FakeWorkletNode)
 }
 
-// ---- 合成訊號（不使用任何真實語音）----
-
 const rmsToAmp = (db: number) => 10 ** (db / 20)
 
-/** 有基頻與諧波的「濁音」：週期性高，像人聲或 TTS。相位連續。 */
 export function voicedSource(sampleRate: number, db: number, f0 = 140) {
   let n = 0
   return (ms: number) => {
@@ -155,7 +149,6 @@ export function voicedSource(sampleRate: number, db: number, f0 = 140) {
   }
 }
 
-/** 白噪音（固定種子）：音量可以很大，但沒有週期性，像鍵盤或風扇。 */
 export function noiseSource(sampleRate: number, db: number, seed = 1) {
   let x = seed
   return (ms: number) => {
@@ -169,7 +162,6 @@ export function noiseSource(sampleRate: number, db: number, seed = 1) {
   }
 }
 
-/** 把一段時間切成固定長度的幀，逐幀交給 `push`。 */
 export function feed(source: (ms: number) => Float32Array, totalMs: number, push: (samples: Float32Array) => void, frameMs = 20) {
   for (let t = 0; t < totalMs; t += frameMs) push(source(frameMs))
 }

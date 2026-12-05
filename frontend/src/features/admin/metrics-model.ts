@@ -1,8 +1,3 @@
-/**
- * Prometheus Text Exposition Format 0.0.4 解析與彙總（搭配後端 `GET /api/admin/metrics`，S-09.3）。
- * 純函式、零額外依賴；所有指標皆為聚合計數／量表／直方圖，不含任何個資或對話原文（S-02.2）。
- */
-
 export type MetricType = 'counter' | 'gauge' | 'histogram' | 'summary' | 'untyped'
 
 export type MetricSample = {
@@ -106,6 +101,10 @@ export type MetricsSummary = {
     bookSourceLookups: OutcomeGroupRow[]
     complaintMails: { ok: number; skipped: number; failures: number; total: number }
     authEvents: OutcomeGroupRow[]
+    /** 語音辨識／合成節點的請求（每個節點嘗試算一次）；`name` 是 `asr`／`tts`，非 ok 的結果都算失敗 */
+    voiceService: OutcomeGroupRow[]
+    /** 語音回合失敗的原因碼（與 `socrates.turn.failed` 的 `code` 相同），次數多的在前 */
+    voiceTurnFailures: { reason: string; count: number }[]
     diagnosticWritesDropped: number
   }
 }
@@ -164,7 +163,6 @@ function parseLabels(src: string): Record<string, string> | null {
   return labels
 }
 
-/** 解析 Prometheus Text Exposition Format 0.0.4。無法辨識的行會安全忽略。 */
 export function parsePrometheusText(input: string): MetricFamily[] {
   const families = new Map<string, MetricFamily>()
   const ensure = (name: string): MetricFamily => {
@@ -257,7 +255,6 @@ export function parsePrometheusText(input: string): MetricFamily[] {
   return Array.from(families.values())
 }
 
-/** 依 Prometheus 直方圖分桶線性內插估算分位數（單位與 bucket `le` 一致，無資料回傳 `null`）。 */
 export function estimateHistogramQuantile(
   buckets: { le: number; count: number }[],
   quantile: number,
@@ -343,7 +340,6 @@ function summarizeOutcomes(samples: MetricSample[], labelKey: string): OutcomeGr
   return Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
 }
 
-/** 將 Prometheus 原始文字整理成後台「系統指標」頁面需要的結構化摘要。 */
 export function summarizeMetrics(input: string): MetricsSummary {
   const families = parsePrometheusText(input)
   const byName = new Map(families.map((f) => [f.name, f]))
@@ -357,7 +353,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
   const maintenanceRaw = scalarOf('socrates_maintenance_mode')
   const lastCleanupRaw = scalarOf('socrates_last_cleanup_timestamp_seconds')
 
-  // DB pool
   const poolSamples = samplesOf('socrates_db_pool_connections')
   let dbPool: MetricsSummary['live']['dbPool'] = null
   if (poolSamples.length > 0) {
@@ -370,12 +365,10 @@ export function summarizeMetrics(input: string): MetricsSummary {
     }
   }
 
-  // Services up
   const servicesUp = samplesOf('socrates_service_up')
     .map((s) => ({ service: s.labels.service ?? 'unknown', up: s.value >= 1 }))
     .sort((a, b) => Number(a.up) - Number(b.up) || a.service.localeCompare(b.service))
 
-  // HTTP totals & per-route breakdown
   const statusClasses = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, other: 0 }
   const routeMap = new Map<string, RouteMetricRow>()
   const ensureRoute = (method: string, route: string): RouteMetricRow => {
@@ -439,7 +432,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.errors5xx - a.errors5xx || b.total - a.total || a.route.localeCompare(b.route),
   )
 
-  // AI metrics (S-09.3: invalid_output 與供應商失敗分開計算)
   const aiMap = new Map<string, AiMetricRow>()
   const ensureAi = (fn: string): AiMetricRow => {
     let row = aiMap.get(fn)
@@ -488,7 +480,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.failures - a.failures || b.invalidOutputs - a.invalidOutputs || b.total - a.total,
   )
 
-  // Background jobs
   const jobMap = new Map<string, JobMetricRow>()
   const ensureJob = (job: string): JobMetricRow => {
     let row = jobMap.get(job)
@@ -529,7 +520,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.inFlight - a.inFlight || b.failed - a.failed || b.degraded - a.degraded || a.job.localeCompare(b.job),
   )
 
-  // Dependencies
   const complaintMails = { ok: 0, skipped: 0, failures: 0, total: 0 }
   for (const s of samplesOf('socrates_complaint_mails_total')) {
     const v = finiteOrZero(s.value)
@@ -589,6 +579,11 @@ export function summarizeMetrics(input: string): MetricsSummary {
       bookSourceLookups: summarizeOutcomes(samplesOf('socrates_book_source_lookups_total'), 'provider'),
       complaintMails,
       authEvents: summarizeOutcomes(samplesOf('socrates_auth_events_total'), 'method'),
+      voiceService: summarizeOutcomes(samplesOf('socrates_voice_service_requests_total'), 'kind'),
+      voiceTurnFailures: samplesOf('socrates_voice_turn_failures_total')
+        .map((s) => ({ reason: s.labels.reason ?? 'unknown', count: finiteOrZero(s.value) }))
+        .filter((r) => r.count > 0)
+        .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
       diagnosticWritesDropped,
     },
   }

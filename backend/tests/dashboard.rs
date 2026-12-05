@@ -1,5 +1,3 @@
-//! F-15 班上論點分布、F-24 個人儀表板、教師題庫與內建題目：行為與授權（假 AI、合成資料）。
-
 mod common;
 
 use std::time::Duration;
@@ -16,7 +14,6 @@ const GROUP_PULL: &str = "{\"group\":\"拉桿\"}";
 const GROUP_NOT_PULL: &str = "{\"group\":\"不拉桿\"}";
 const NO_CLASS: &str = "{\"stance\":\"還在想\",\"reasons\":\"不確定\",\"turning_points\":\"無\"}";
 
-/// 總結完成後，背景還會把主張歸群；等到歸群完成（沒有主張的、個人練習的不用等），讓 AI 腳本的順序固定。
 async fn settle_grouping(pool: &PgPool, conv: &str) {
     let id: uuid::Uuid = conv.parse().unwrap();
     for _ in 0..100 {
@@ -37,7 +34,6 @@ async fn settle_grouping(pool: &PgPool, conv: &str) {
     panic!("claim grouping did not finish");
 }
 
-/// 開始一場對話、講一句話、結束並等總結與歸群完成。
 async fn finished_conversation(app: &Router, cookie: &str, source: Value, pool: &PgPool) -> String {
     let res = send(
         app,
@@ -85,10 +81,7 @@ struct Seeded {
     act2: String,
 }
 
-/// 兩個活動：第一個活動兩位學生各完成一場（立場相反），第二個活動一位學生完成一場（沒有主張）；
-/// 另外還有一場從題目庫開始的個人練習（不屬於任何活動）。
 async fn seeded(pool: PgPool) -> Seeded {
-    // 每場對話：先是總結，有主張時接著一次歸群（個人練習不歸群）
     let ai = FakeAi::with(vec![
         Reply(vec![AGREE]),
         Reply(vec![GROUP_PULL]),
@@ -187,7 +180,6 @@ async fn builtin_trolley_problem_is_seeded_once_and_respects_edits(pool: PgPool)
     let topics = avail["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 1, "重複啟動不會重複建立");
     assert_eq!(topics[0]["title"], "電車難題");
-    // 內建題目的內容寫在引導問題（S-04.8 修訂：不再寫 description）
     assert!(
         topics[0]["guiding_questions"][0]
             .as_str()
@@ -195,7 +187,6 @@ async fn builtin_trolley_problem_is_seeded_once_and_respects_edits(pool: PgPool)
             .contains("拉桿")
     );
 
-    // 教師停用並改名後，再次啟動不會被覆寫或復活
     let id = topics[0]["id"].as_str().unwrap();
     send(
         &app,
@@ -229,7 +220,6 @@ async fn summary_has_a_claim_but_no_school_classification(pool: PgPool) {
     for r in list.as_array().unwrap() {
         assert!(r.get("framework").is_none() && r.get("framework_scores").is_none());
     }
-    // 學生本人的總結也沒有學派分類與 6 維分數（S-04.6）
     let conv = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
     let id = conv["items"][0]["id"].as_str().unwrap();
     let s = json_body(
@@ -260,7 +250,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
     assert_eq!(d["students_total"], 2);
     assert_eq!(d["students_participating"], 2);
     assert_eq!(d["completed"], 3, "個人練習不列入教師的彙整");
-    // 學派人數與雷達圖已取消（S-04.6）
     assert!(d.get("frameworks").is_none() && d.get("radar").is_none());
 
     let activities = d["activities"].as_array().unwrap();
@@ -269,7 +258,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
     assert_eq!(activities[0]["title"], "電車難題", "完成場數多的在前");
     assert_eq!(activities[0]["completed"], 2);
     assert!(activities[0].get("radar").is_none());
-    // 主張分布：兩個不同主張各一群；沒有主張的對話不列入
     let claims = activities[0]["topics"][0]["claims"].as_array().unwrap();
     let names: Vec<&str> = claims.iter().map(|g| g["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["不拉桿", "拉桿"]);
@@ -283,7 +271,6 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
             .is_empty()
     );
     assert_eq!(activities[1]["topics"][0]["ungrouped"], 0);
-    // 3 場活動對話各有一次總結，其中兩場有主張而歸群；個人練習只有總結、不歸群
     assert_eq!(ai.request_count(), 6);
 }
 
@@ -302,7 +289,6 @@ async fn class_distribution_is_teacher_only_and_hidden_from_admins(pool: PgPool)
             status
         );
     }
-    // 管理者看不到分析結果（S-02.2）
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.admin))).await).await;
     assert_eq!(d["masked"], true);
     assert_eq!(d["completed"], 0);
@@ -332,7 +318,6 @@ async fn teachers_and_admins_cannot_take_part_in_discussions(pool: PgPool) {
             assert_eq!(json_body(res).await["error"]["code"], "forbidden");
         }
     }
-    // 班上分布不受影響：教師照常可看
     let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.teacher))).await).await;
     assert_eq!(d["completed"], 0);
 }
@@ -356,11 +341,9 @@ async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
             .all(|row| row["title"] == "Localized dashboard title")
     );
     let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
-    // 學生本人 3 場（含個人練習），另一位學生的不算
     assert_eq!(d["total_conversations"], 3);
     assert_eq!(d["total_turns"], 3);
     assert_eq!(d["completed"], 3);
-    // 個人雷達圖與學派人數已取消（S-04.6）
     assert!(d.get("radar").is_none() && d.get("frameworks").is_none());
     let recent = d["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 3);
@@ -379,4 +362,286 @@ async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
             status
         );
     }
+}
+
+#[sqlx::test]
+async fn personal_dashboard_counts_active_windows_and_points_earned(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+
+    let act = published_activity_with_topic(&app, &a, "教室題目").await;
+    let topic_active = seed_topic("進行中練習").await;
+    let topic_failed = seed_topic("總結失敗練習").await;
+    let topic_7d_out = seed_topic("超過7天練習").await;
+    let topic_30d_in = seed_topic("30天邊界內練習").await;
+    let topic_30d_out = seed_topic("超過30天練習").await;
+
+    // 1. 進行中對話（status = 'active'，應計入 in_progress、7d、30d、total）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_active})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let conv_active: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // 從剛建立的對話直接取得 student1 的 user_id，不依賴寫死的 email
+    let (student1_id,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT user_id FROM conversations WHERE id = $1")
+            .bind(conv_active)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 2. 已結束但總結失敗（status = 'ended'，不應計入 in_progress 與 completed）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_failed})),
+        ),
+    )
+    .await;
+    let conv_failed: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
+        .bind(conv_failed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO summaries (conversation_id, status)
+         VALUES ($1, 'failed')",
+    )
+    .bind(conv_failed)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 3. 教室活動對話：設為 6 天 23 小時前（7 天邊界內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"activity_id": act})),
+        ),
+    )
+    .await;
+    let conv_7d_in: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '6 days 23 hours',
+             ended_at = now() - interval '6 days 23 hours'
+         WHERE id = $1",
+    )
+    .bind(conv_7d_in)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 4. 個人練習對話：設為 7 天 1 小時前（剛超過 7 天邊界，仍在 30 天內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_7d_out})),
+        ),
+    )
+    .await;
+    let conv_7d_out: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '7 days 1 hour',
+             ended_at = now() - interval '7 days 1 hour'
+         WHERE id = $1",
+    )
+    .bind(conv_7d_out)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 5. 個人練習對話：設為 29 天 23 小時前（30 天邊界內）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_30d_in})),
+        ),
+    )
+    .await;
+    let conv_30d_in: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '29 days 23 hours',
+             ended_at = now() - interval '29 days 23 hours'
+         WHERE id = $1",
+    )
+    .bind(conv_30d_in)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 6. 個人練習對話：設為 30 天 1 小時前（剛超過 30 天邊界，僅計入 total_conversations）
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic_30d_out})),
+        ),
+    )
+    .await;
+    let conv_30d_out: uuid::Uuid = json_body(res).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    sqlx::query(
+        "UPDATE conversations
+         SET status = 'ended',
+             created_at = now() - interval '30 days 1 hour',
+             ended_at = now() - interval '30 days 1 hour'
+         WHERE id = $1",
+    )
+    .bind(conv_30d_out)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 7. 其他學生的進行中對話與點數（不可混入）
+    let res2 = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&student2),
+            Some(json!({"topic_id": topic_active})),
+        ),
+    )
+    .await;
+    let conv_other: uuid::Uuid = json_body(res2).await["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (student2_id,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT user_id FROM conversations WHERE id = $1")
+            .bind(conv_other)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // 8. 寫入點數異動紀錄（+10、+25 入帳，-15 扣點，管理者調整 +500／-500／+40 不計；points_earned 應為 35）
+    sqlx::query(
+        "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
+         VALUES
+           ($1, 10, '完成對話', 'conversation', 'c1', NULL),
+           ($1, 25, '解鎖成就', 'achievement', 'a1', NULL),
+           ($1, -15, '購買部件', 'purchase', 'p1', 15),
+           ($1, 500, '誤加', 'admin_adjustment', 'adj1', NULL),
+           ($1, -500, '更正', 'admin_adjustment', 'adj2', NULL),
+           ($1, 40, '補發', 'admin_adjustment', 'adj3', NULL),
+           ($2, 100, '他人點數', 'conversation', 'c2', NULL)",
+    )
+    .bind(student1_id)
+    .bind(student2_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
+    assert_eq!(d["total_conversations"], 6);
+    assert_eq!(
+        d["in_progress"], 1,
+        "只有 status = 'active' 才算進行中，總結失敗不算"
+    );
+    assert_eq!(d["completed"], 0);
+    assert_eq!(
+        d["conversations_7d"], 3,
+        "現在、總結失敗(剛建立)、6天23小時前共 3 場"
+    );
+    assert_eq!(
+        d["conversations_30d"], 5,
+        "上述 3 場加上 7天1小時前、29天23小時前共 5 場"
+    );
+    assert_eq!(
+        d["points_earned"], 35,
+        "只加總正數 delta（10 + 25），忽略扣點、管理者調整與他人紀錄"
+    );
+}
+
+#[sqlx::test]
+async fn personal_dashboard_still_counts_archived_conversations(pool: PgPool) {
+    // 學生封存只從自己的清單隱藏，不影響統計（S-14）
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let topic = seed_topic("封存練習").await;
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let id = json_body(res).await["id"].as_str().unwrap().to_string();
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{id}/archive"),
+            Some(&a.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let list = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
+    assert!(list["items"].as_array().unwrap().is_empty());
+    let d = json_body(send(&app, get("/api/dashboard/me", Some(&a.student))).await).await;
+    assert_eq!(d["total_conversations"], 1);
+    assert_eq!(d["in_progress"], 1);
+    assert_eq!(d["conversations_30d"], 1);
+    assert_eq!(d["conversations_7d"], 1);
 }

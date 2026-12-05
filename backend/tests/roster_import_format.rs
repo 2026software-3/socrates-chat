@@ -1,5 +1,3 @@
-//! S-01.4：匯入每一行都是姓名、學號、選填電子郵件。
-
 use socrates_chat_backend::roster::parse_student_roster;
 
 mod common;
@@ -79,8 +77,6 @@ fn parses_students_and_reports_invalid_lines_without_echoing_personal_data() {
     assert!(!errors.contains("12345678"));
 }
 
-/// 匯入只有姓名與學號兩欄；多出來的欄位（例如舊格式的電子郵件）整行拒絕，
-/// 讓教師看得出信箱不會被匯入，而不是悄悄被忽略。
 #[test]
 fn a_line_with_an_email_column_is_rejected() {
     let parsed = parse_student_roster("甲,12345678A,a@example.com\n乙,12345679B,\n丙,12345670C");
@@ -271,7 +267,6 @@ async fn import_checks_identity_classroom_ownership_and_archive_status(pool: PgP
     );
 }
 
-/// 管理者新增第二位教師並登入，回傳該教師的 cookie。
 async fn second_teacher(app: &axum::Router, admin: &str) -> String {
     let response = send(
         app,
@@ -315,8 +310,6 @@ async fn email_of(pool: &PgPool, student_id: &str) -> Option<String> {
         .unwrap()
 }
 
-/// 學生的電子郵件只由學生自己填：匯入沒有電子郵件欄，帶了信箱的行整行拒絕，
-/// 不論誰匯入、學生是否已在自己的名單內，帳號的信箱都不會被改動。
 #[sqlx::test]
 async fn import_never_attaches_an_email_to_an_existing_student(pool: PgPool) {
     let app = test_app(pool.clone());

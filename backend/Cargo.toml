@@ -32,9 +32,16 @@ utoipa-redoc = { version = "7.0.0", features = ["axum"] }
 regex = "1.13.1"
 tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
-# 客訴通知信（S-17.3）：SMTP 客戶端。只開 rustls（沿用 reqwest 已有的 ring 與 webpki-roots），不拉 openssl／native-tls。
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }
+rustfft = "6"
+# 只開 rustls（沿用 reqwest 已有的 ring 與 webpki-roots），不拉 openssl／native-tls。
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "rustls", "ring", "webpki-roots"] }
 genai = "=0.7.5"
+# AI 回覆語言檢驗（S-12.1 每回合語言）：lingua（Apache-2.0）只載入中、英、西三種模型；
+# hanconv（MIT，字典為 OpenCC 的 Apache-2.0）檢查繁體中文回覆是否混入簡體字。
+lingua = { version = "1.8", default-features = false, features = ["chinese", "english", "spanish"] }
+hanconv = "0.6"
 
 [dev-dependencies]
 dotenvy = "0.15.7"
@@ -47,8 +54,6 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# 所有 target（含 tests/）都適用；只限伺服器程式碼的規則寫在 src/lib.rs、src/main.rs 開頭。
-# 參數在 clippy.toml。CI 以 -D warnings 執行，warn 即擋。
 [lints.clippy]
 dbg_macro = "warn"
 todo = "warn"

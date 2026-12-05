@@ -1,42 +1,32 @@
-# Rust
 target/
 
-# Node
 node_modules/
 dist/
 
-# Environment & secrets
 .env
 .env.*
 !.env.example
-# AI API key 清單（一行一把，見 .apikeylist.example）
 .apikeylist
 
-# Editors / OS
 .idea/
 .vscode/*
 !.vscode/extensions.json
 .DS_Store
 *.log
 
-# 本機評估結果與預覽檔
 /backend/eval/results/
 /backend/eval/followup.gbnf
 /backend/examples/docs_preview.rs
 
-# 舊版伺服器端語音（cascade，Qwen）的參考音目錄；Kokoro 已不使用，保留忽略規則避免誤把聲音檔提交
 cascade-refs/
 
-# Python 直譯器產生的快取（docker/cascade 的補丁測試會產生）
 __pycache__/
 *.pyc
 
 # msi_cubi staging 的私有憑證（管理者初始密碼等，不進版控）
 .staging-credentials
 
-# 本機 AI agent 設定與自行安裝的 skills（各人自理，不進版控）
 .claude/
 skills-lock.json
 
-# 設計工具（impeccable）的本機工作檔
 .impeccable/

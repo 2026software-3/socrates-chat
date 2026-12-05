@@ -1,12 +1,3 @@
-//! AI 回覆串流（F-06.2、F-06.4、F-07；規格見 S-03.2、S-03.5、S-08.1、S-08.4）。
-//!
-//! `POST /api/conversations/{id}/messages` 保存學生訊息後，直接以 SSE 串流 AI 回覆
-//! （`chat::send_message` 呼叫 `begin_stream`）。`GET /api/conversations/{id}/stream` 用於：
-//! - 重試：最後一則是學生訊息、還沒有 AI 回覆時，再開一次串流；
-//! - 接回：回覆還在產生（例如學生離開對話頁又回來），接上同一個回覆，先補上已產生的文字。
-//!
-//! 即使前端中途斷線，後端仍會把完整回覆存下來。
-//!
 //! 同一場對話同時間只允許一條回覆串流：開始前在資料庫原子 claim（`generating_since`），
 //! 結束時釋放；服務異常中斷造成的殘留 claim 會在逾時上限後視為過期。
 
@@ -36,8 +27,9 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, rules_version,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
+        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
+        language_instruction, language_retry_instruction, rules_version,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, heard_only, load_messages},
@@ -46,54 +38,38 @@ use crate::{
     mutex::lock,
 };
 
-/// 教室沒有可用的教師 key 時，學生端與語音通知的錯誤代碼（F-40.5）
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/conversations/{id}/stream", get(stream))
 }
 
-/// 事件通道不設上限：一則回覆很小，且這樣慢速客戶端不會拖住 AI 的逾時計時。
 type EventTx = mpsc::UnboundedSender<Event>;
 
-/// 語音對話收到的回覆：文字片段，最後若沒有存成回覆再加一個 `Failed`。
 pub(crate) enum ReplyText {
     Delta(String),
-    /// 沒有存成回覆；附上學生端要顯示的原因代碼（目前只有教室的 AI 不可用，其餘為 `None`）
     Failed(Option<&'static str>),
 }
 
-/// 這個服務程序內正在產生的回覆：已送出的文字與正在收看的連線。
-/// 學生離開對話頁再回來時，`GET /stream` 從這裡接上同一個回覆，而不是被擋下或重新產生。
-///
-/// 每次產生各有自己的紀錄（`LiveReply`），這裡只指向每場對話目前的那一個：舊回覆釋放 claim 後、
-/// 送出最後事件前，新回覆可能已經開始並取代它，舊回覆結束時不能動到新回覆的紀錄。
 /// 鎖的順序一律先這裡再 `Live`。
 #[derive(Default)]
 pub struct LiveReplies(Mutex<HashMap<Uuid, Arc<Mutex<Live>>>>);
 
 struct Live {
-    /// 已送出的回覆文字；新接上的連線先收到這一段
     text: String,
     watchers: Vec<EventTx>,
-    /// 語音對話收回覆文字的通道；回覆結束時關閉。
     tap: Option<mpsc::UnboundedSender<ReplyText>>,
-    /// 產生途中被打斷時學生聽到的字元數，等回覆存好才寫入
     heard: Option<usize>,
-    /// 回覆已存好或已失敗，之後的打斷直接寫資料庫
     sealed: bool,
-    /// 失敗原因代碼，語音對話的通知用
     failure: Option<&'static str>,
 }
 
-/// 一次回覆產生的紀錄，由產生回覆的工作持有。
 pub(crate) struct LiveReply {
     id: Uuid,
     live: Arc<Mutex<Live>>,
 }
 
 impl LiveReply {
-    /// 送出一段回覆給這次回覆的所有連線；已斷線的連線順便移除。
     fn delta(&self, text: &str) {
         let mut live = lock(&self.live);
         live.text.push_str(text);
@@ -104,17 +80,14 @@ impl LiveReply {
         live.watchers.retain(|w| w.send(ev.clone()).is_ok());
     }
 
-    /// 語音對話的回覆（有收回覆文字的通道）：可能有暫存的打斷位置要在釋放 claim 前寫入。
     fn is_voice(&self) -> bool {
         lock(&self.live).tap.is_some()
     }
 
-    /// 記下這次失敗的原因代碼，語音對話的通知會帶上。
     fn fail_with(&self, code: &'static str) {
         lock(&self.live).failure = Some(code);
     }
 
-    /// 收尾：之後的 `cut` 不再暫存，回傳已暫存的聽到字元數。
     fn seal(&self) -> Option<usize> {
         let mut live = lock(&self.live);
         live.sealed = true;
@@ -123,7 +96,6 @@ impl LiveReply {
 }
 
 impl LiveReplies {
-    /// 目前進行中的串流回覆數（供指標使用）。
     pub(crate) fn active_count(&self) -> usize {
         lock(&self.0).len()
     }
@@ -151,8 +123,6 @@ impl LiveReplies {
         LiveReply { id, live }
     }
 
-    /// 送出最後一個事件（done／error）並結束；之後的 `join` 不會再接上這次回覆。
-    /// 只移除自己的紀錄：已被同一場對話的新回覆取代時，新回覆照常進行。
     fn finish(&self, reply: LiveReply, last: Event, failed: bool) {
         let mut replies = lock(&self.0);
         if replies
@@ -172,7 +142,6 @@ impl LiveReplies {
         }
     }
 
-    /// 回覆還在產生時暫存打斷的位置；已收尾或沒有回覆時回傳 `false`。
     pub(crate) fn cut(&self, id: Uuid, chars: usize) -> bool {
         let replies = lock(&self.0);
         let Some(live) = replies.get(&id) else {
@@ -186,7 +155,6 @@ impl LiveReplies {
         true
     }
 
-    /// 接上進行中的回覆：先收到已產生的文字（一個 delta），之後與其他連線收到相同的事件。
     fn join(&self, id: Uuid) -> Option<mpsc::UnboundedReceiver<Event>> {
         let replies = lock(&self.0);
         let mut live = lock(replies.get(&id)?);
@@ -213,7 +181,7 @@ pub async fn claim_generation(state: &AppState, id: Uuid) -> Result<bool, sqlx::
     Ok(r.rows_affected() > 0)
 }
 
-async fn release_generation(state: &AppState, id: Uuid) {
+pub(crate) async fn release_generation(state: &AppState, id: Uuid) {
     if let Err(e) = sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
@@ -223,7 +191,6 @@ async fn release_generation(state: &AppState, id: Uuid) {
     }
 }
 
-/// 記下學生聽到最後一則 AI 回覆的多少；最後一則不是 AI 訊息時（回覆沒有存成）不做事。
 pub(crate) async fn save_heard(state: &AppState, id: Uuid, chars: usize) {
     if let Err(e) = sqlx::query(
         "UPDATE messages SET heard_chars = $2
@@ -265,16 +232,13 @@ pub(crate) async fn stream(
         return Err(ApiError::conversation_ended());
     }
     if !claim_generation(&state, id).await? {
-        // 回覆正在產生：接上同一個回覆
         if let Some(rx) = state.live.join(id) {
             return Ok(event_stream(rx));
         }
-        // 回覆可能剛好在 claim 與 join 之間結束：再 claim 一次，由下面決定重新產生或 nothing_to_reply
         if !claim_generation(&state, id).await? {
             return Err(ApiError::reply_in_progress());
         }
     }
-    // claim 之後再檢查，確保檢查與產生之間不會有另一條串流插入
     let messages = match load_messages(&state, id).await {
         Ok(m) => m,
         Err(e) => {
@@ -282,7 +246,6 @@ pub(crate) async fn stream(
             return Err(e);
         }
     };
-    // 只有在最後一則是學生訊息、還沒有 AI 回覆時才需要產生
     if messages.last().is_none_or(|m| m.role != "student") {
         release_generation(&state, id).await;
         return Err(ApiError::conflict("nothing_to_reply", "沒有待回覆的訊息"));
@@ -324,12 +287,8 @@ pub async fn begin_stream(
     }
 }
 
-/// 語音回覆被收聽方放棄（打斷）的信號：收聽方在一個字都沒收到就放棄時通知，產生回覆的工作隨即中止，
-/// 才不會讓接著說的下一句等這一輪的 AI 回覆。
 pub(crate) type Abandoned = Arc<Notify>;
 
-/// 與 `begin_stream` 相同，但回覆文字走回傳的通道（語音對話用）；通道關閉表示回覆結束，
-/// 沒有存成回覆時最後一個是 `ReplyText::Failed`。
 pub(crate) async fn begin_text_stream(
     state: AppState,
     user: Uuid,
@@ -381,10 +340,8 @@ fn spawn_stream(
     tokio::spawn(diagnostics::inherit_request(
         crate::telemetry::in_component_span("background_job", "reply", async move {
             let job_metric = state.metrics.track_background_job("reply");
-            // 每位使用者的 AI 用量上限：用完時學生訊息已保存，但不呼叫 AI，以 error 事件結束（之後可重試）
             let mut failed = true;
             let mut job_outcome = "failed";
-            // 保存回覆的語句已一併釋放 claim
             let mut released = false;
             let last = match state.charge_ai(user) {
                 Err(_) => event("error", json!({"code": crate::ai_usage::EXCEEDED_CODE})),
@@ -417,7 +374,6 @@ fn spawn_stream(
                             tracing::error!(conversation_id = %id, "reply generation task panicked");
                             event("error", json!({"code": "internal"}))
                         }
-                        // 收聽方在一個字都沒收到時放棄：學生已經接著說了，不必再等這次的回覆
                         None => {
                             state.refund_ai(user, slot);
                             job_outcome = "abandoned";
@@ -426,12 +382,9 @@ fn spawn_stream(
                     }
                 }
             };
-            // 釋放前寫入：下一輪一開始載入的歷史就要是學生聽到的版本
             if let Some(chars) = reply.seal() {
                 save_heard(&state, id, chars).await;
             }
-            // 先釋放再送出最後一個事件：收到 done 後立刻送下一則訊息時，不會撞上還沒釋放的 claim。
-            // 回覆已保存且同一個語句已釋放時不必再釋放（少一次往返）
             if !released {
                 release_generation(&state, id).await;
             }
@@ -450,7 +403,6 @@ pub fn event(name: &str, data: serde_json::Value) -> Event {
     Event::default().event(name).data(data.to_string())
 }
 
-/// 每個片段都會送一次：直接序列化進事件，不經過 `serde_json::Value`。
 fn delta_event(text: &str) -> Event {
     #[derive(Serialize)]
     struct Delta<'a> {
@@ -462,13 +414,11 @@ fn delta_event(text: &str) -> Event {
         .expect("a string always serializes")
 }
 
-/// 回覆已保存：`event` 是 done 事件，`released` 表示保存的語句已釋放 claim。
 struct Done {
     event: Event,
     released: bool,
 }
 
-/// 產生並保存回覆，片段經 `reply` 送給所有連線；回傳最後一個事件（done／error）。
 async fn generate(
     state: &AppState,
     user: Uuid,
@@ -485,10 +435,6 @@ async fn generate(
     } else {
         None
     };
-    // 維度規則：每回合在模型最後讀到的地方提醒 META 格式（歷史裡的 AI 訊息都沒有 META，模型會跟著
-    // 不寫）；已收斂但覆蓋未完成時再列出缺少的維度並要求改問（否則模型直接收尾而被擋下）。
-    // 提醒包在這次請求的隨機標籤裡，系統提示只信任這個標籤，學生無法在自己的訊息裡假冒；
-    // 只在請求裡，不寫進紀錄
     let turn_note = dimension_context.as_ref().map(|(dimensions, covered, _)| {
         (
             crate::dimension_dialogue::new_note_tag(),
@@ -500,6 +446,21 @@ async fn generate(
             ),
         )
     });
+    // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
+    let settings = state.config.language_guard;
+    let foreign = |m: &Message| {
+        crate::lang_check::foreign_share(&conv.language, &m.content)
+            .exceeds(settings.max_foreign_share)
+    };
+    let risky = messages
+        .last()
+        .filter(|m| m.role == "student")
+        .is_some_and(foreign)
+        || messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "ai")
+            .is_some_and(foreign);
     let mut req = AiRequest {
         system: if let Some((dimensions, covered, asked)) = &dimension_context {
             crate::dimension_dialogue::prompt_with_note(
@@ -542,11 +503,17 @@ async fn generate(
         last.content
             .push_str(&crate::dimension_dialogue::wrap_note(tag, reminder));
     }
+    if risky && let Some(last) = req.messages.last_mut() {
+        last.content.push_str("\n\n");
+        last.content.push_str(language_instruction(&conv.language));
+    }
+    let guard = Guard {
+        language: &conv.language,
+        settings,
+    };
 
-    // 自動重試 1 次，但只在尚未串流出任何內容給學生時（S-03.5）
     let mut outcome = None;
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
-    // 教室內的對話只用教室建立者的 key，不退回系統 key（F-40.5）
     let route = match state
         .ai_for_conversation(conv.classroom_id, Some(conv.id))
         .await
@@ -564,7 +531,14 @@ async fn generate(
         let (result, trace) = crate::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(route.ai.as_ref(), state, reply, &req)),
+            diagnostics::traced(attempt(
+                route.ai.as_ref(),
+                state,
+                reply,
+                &req,
+                guard,
+                conv.dimension_rules,
+            )),
         )
         .await;
         activity.record(
@@ -607,8 +581,12 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
-    // 語音對話可能有暫存的打斷位置，要等寫入後才釋放，所以不在保存時釋放
-    match save_reply(state, conv, &text, &meta, !reply.is_voice()).await {
+    let claim = if reply.is_voice() {
+        GenerationClaim::ReleaseAfterHeardSaved
+    } else {
+        GenerationClaim::ReleaseWithReply
+    };
+    match save_reply(state, conv, &text, &meta, claim).await {
         Ok(Some(saved)) => Ok(Done {
             event: event(
                 "done",
@@ -622,7 +600,6 @@ async fn generate(
             ),
             released: saved.released,
         }),
-        // 對話在串流期間已結束或已有回覆
         Ok(None) => Err(event("error", json!({"code": "conflict"}))),
         Err(e) => {
             tracing::error!(class = %crate::error::db_error_class(&e), "failed to save AI reply");
@@ -631,64 +608,155 @@ async fn generate(
     }
 }
 
+#[derive(Clone, Copy)]
+struct Guard<'a> {
+    language: &'a str,
+    settings: crate::lang_check::GuardSettings,
+}
+
+fn continuation_request(req: &AiRequest, sent: &str, language: &str) -> AiRequest {
+    let mut next = req.clone();
+    if sent.trim().is_empty() {
+        if let Some(last) = next.messages.last_mut() {
+            last.content.push_str("\n\n");
+            last.content.push_str(language_retry_instruction(language));
+        }
+    } else {
+        next.messages.push(ChatTurn {
+            role: ChatRole::Assistant,
+            content: sent.to_string(),
+        });
+        next.messages.push(ChatTurn {
+            role: ChatRole::User,
+            content: continuation_instruction(language).to_string(),
+        });
+    }
+    next
+}
+
+fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
+    if !piece.is_empty() {
+        *emitted = true;
+        sent.push_str(piece);
+        reply.delta(piece);
+    }
+}
+
 /// 一次 AI 呼叫。失敗時回傳「是否已經送出內容給學生」（決定能不能自動重試）與失敗的階段：
 /// `request`（還沒開始串流）、`first_chunk`（等第一段時）、`mid_stream`（收到片段之後）、
 /// `empty_reply`（串流正常結束但沒有文字）。
+/// 語言檢驗攔下時從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
 async fn attempt(
     ai: &dyn AiProvider,
     state: &AppState,
     reply: &LiveReply,
     req: &AiRequest,
+    guard: Guard<'_>,
+    scrub: bool,
 ) -> Result<(String, TurnMeta), (AiError, bool, Stage)> {
     let start = Instant::now();
-    // 建立連線與等待第一個片段共用同一個首 token 期限（S-03.5）
-    let first_token_deadline = start + state.config.ai_first_token_timeout;
     let total_deadline = start + state.config.ai_total_timeout;
-
-    let mut stream = match timeout_at(first_token_deadline, ai.stream_chat(req.clone())).await {
-        Ok(Ok(s)) => s,
-        Ok(Err(error)) => return Err((error, false, Stage::Request)),
-        Err(_) => return Err((deadline(), false, Stage::Request)),
-    };
-    let mut got_chunk = false;
+    let mut monitor = crate::lang_check::Monitor::new(guard.language, guard.settings);
+    let mut request = req.clone();
+    let mut sent = String::new();
     let mut emitted = false;
-    let mut splitter = MetaSplitter::default();
-    let mut text = String::new();
+    let mut continuations = 0u32;
     loop {
-        let limit = if got_chunk {
-            total_deadline
-        } else {
-            first_token_deadline.min(total_deadline)
-        };
-        match timeout_at(limit, stream.next()).await {
-            Err(_) => return Err((deadline(), emitted, stream_stage(got_chunk))),
-            Ok(Some(Err(error))) => return Err((error, emitted, stream_stage(got_chunk))),
-            Ok(None) => break,
-            Ok(Some(Ok(chunk))) => {
-                // 空片段（模型開始推理）也算首個 token，但沒有文字可送
-                got_chunk = true;
-                let out = splitter.push(&chunk);
-                if !out.is_empty() {
-                    emitted = true;
-                    text.push_str(&out);
-                    reply.delta(&out);
+        let first_token_deadline =
+            (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
+        let mut stream =
+            match timeout_at(first_token_deadline, ai.stream_chat(request.clone())).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(error)) => return Err((error, emitted, Stage::Request)),
+                Err(_) => return Err((deadline(), emitted, Stage::Request)),
+            };
+        let mut got_chunk = false;
+        let mut splitter = MetaSplitter::default();
+        // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
+        let mut filter = scrub.then(crate::dimension_dialogue::ReplyFilter::default);
+        let mut rejected = None;
+        loop {
+            let limit = if got_chunk {
+                total_deadline
+            } else {
+                first_token_deadline
+            };
+            match timeout_at(limit, stream.next()).await {
+                Err(_) => return Err((deadline(), emitted, stream_stage(got_chunk))),
+                Ok(Some(Err(error))) => return Err((error, emitted, stream_stage(got_chunk))),
+                Ok(None) => break,
+                Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+                Ok(Some(Ok(AiChunk::Text(chunk)))) => {
+                    got_chunk = true;
+                    let mut out = splitter.push(&chunk);
+                    if let Some(filter) = filter.as_mut() {
+                        out = filter.push(&out);
+                    }
+                    if out.is_empty() {
+                        continue;
+                    }
+                    let pushed = monitor.push(&out);
+                    emit(reply, &mut sent, &mut emitted, &pushed.passed);
+                    if pushed.rejected.is_some() {
+                        rejected = pushed.rejected;
+                        break;
+                    }
                 }
             }
         }
+        if rejected.is_none() {
+            let delimited = splitter.has_meta();
+            let (mut rest, meta_raw) = splitter.finish();
+            if let Some(mut filter) = filter {
+                rest = filter.push(&rest);
+                rest.push_str(&filter.finish());
+            }
+            let pushed = monitor.push(&rest);
+            emit(reply, &mut sent, &mut emitted, &pushed.passed);
+            let tail = match pushed.rejected {
+                Some(r) => Err(r),
+                None => {
+                    let last = monitor.finish();
+                    last.rejected.map_or(Ok(last.passed), Err)
+                }
+            };
+            match tail {
+                Ok(tail) => {
+                    emit(reply, &mut sent, &mut emitted, &tail);
+                    if monitor.gave_up() {
+                        tracing::warn!(
+                            language = guard.language,
+                            continuations,
+                            "AI reply kept switching language; passed through after the retry limit"
+                        );
+                    }
+                    if sent.trim().is_empty() {
+                        return Err((AiError::invalid_output(), emitted, Stage::EmptyReply));
+                    }
+                    let text = sent.trim().to_string();
+                    let meta =
+                        crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+                    return Ok((text, meta));
+                }
+                Err(r) => rejected = Some(r),
+            }
+        }
+        // 丟掉串流就會關閉上游連線，不再等它或花 token
+        drop(stream);
+        let Some(r) = rejected else {
+            unreachable!("only the language monitor rejects a reply");
+        };
+        continuations += 1;
+        tracing::warn!(
+            language = guard.language,
+            foreign_share = r.share.ratio(),
+            continuation = continuations,
+            sent_chars = sent.chars().count(),
+            "AI reply switched language; continuing from what was sent"
+        );
+        request = continuation_request(req, &sent, guard.language);
+        monitor.begin_continuation(&sent);
     }
-    let delimited = splitter.has_meta();
-    let (rest, meta_raw) = splitter.finish();
-    if !rest.is_empty() {
-        emitted = true;
-        text.push_str(&rest);
-        reply.delta(&rest);
-    }
-    if text.trim().is_empty() {
-        return Err((AiError::invalid_output(), emitted, Stage::EmptyReply));
-    }
-    let text = text.trim().to_string();
-    let meta = crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
-    Ok((text, meta))
 }
 
 /// 我們自己的期限到了（首 token 或總時間，S-03.5），不是供應商回報的逾時。
@@ -754,17 +822,9 @@ struct Saved {
     stage: i16,
     converge_ready: bool,
     ended: bool,
-    /// 保存的語句已釋放 claim
     released: bool,
 }
 
-/// 保存 AI 回覆並更新階段；對話已結束或最後一則已不是學生訊息時不保存。
-/// 模型判斷可以收尾、且確實符合收斂條件或到了收尾回合時，這則回覆就是結束語：直接結束討論
-/// 並產生總結，不再等學生回應（S-03.3）。封存教室中的對話一律不收尾（S-14）。
-///
-/// `release` 時（且不是收尾），保存回覆的同一個語句一併釋放 claim。收尾的路徑不變：可寫入時先
-/// 釋放再結束對話，否則由呼叫端釋放。
-/// 資料庫往返（不收尾）：`BEGIN`、鎖對話列、保存（一個語句）、`COMMIT`。
 async fn dimension_context(
     pool: &sqlx::PgPool,
     id: Uuid,
@@ -783,12 +843,42 @@ async fn dimension_context(
     ))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenerationClaim {
+    ReleaseWithReply,
+    ReleaseAfterHeardSaved,
+}
+
+async fn dimension_coverage(
+    tx: &mut sqlx::PgConnection,
+    conv: &Conversation,
+    meta: &TurnMeta,
+) -> Result<(Vec<String>, bool), sqlx::Error> {
+    if !conv.dimension_rules {
+        return Ok((Vec::new(), true));
+    }
+    // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
+    let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
+        "SELECT t.dimensions, c.covered_dimensions,
+            COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
+                          THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
+                      AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
+         FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
+        .bind(conv.id).fetch_one(&mut *tx).await?;
+    let covered = meta.dimensions.covered(&previous, &asked);
+    let complete = dimensions.is_none()
+        || crate::dimension_dialogue::IDS
+            .iter()
+            .all(|id| covered.iter().any(|c| c == id));
+    Ok((covered, complete))
+}
+
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
     text: &str,
     meta: &TurnMeta,
-    release: bool,
+    claim: GenerationClaim,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
@@ -800,38 +890,19 @@ async fn save_reply(
     if status != "active" {
         return Ok(None);
     }
-    // 階段只進不退；第 3 階段達成條件即符合收斂條件（S-03.2、S-03.3）
     let new_stage = if meta.advance && stage < 3 {
         stage + 1
     } else {
         stage
     };
     let converge_ready = ready || (stage == 3 && meta.advance);
-    let (covered, coverage_ready) = if conv.dimension_rules {
-        // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
-        let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
-            "SELECT t.dimensions, c.covered_dimensions,
-                COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
-                              THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
-                          AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
-             FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
-            .bind(conv.id).fetch_one(&mut *tx).await?;
-        let covered = meta.dimensions.covered(&previous, &asked);
-        let complete = dimensions.is_none()
-            || crate::dimension_dialogue::IDS
-                .iter()
-                .all(|id| covered.iter().any(|c| c == id));
-        (covered, complete)
-    } else {
-        (Vec::new(), true)
-    };
+    let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
     let closing = meta.question_type.as_deref() == Some("wrap_up")
         && coverage_ready
         && (converge_ready
             || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
-    let release = release && !closing;
-    // 保存回覆、更新階段（與釋放 claim）合成一個語句。最後一則（聽到的）訊息必須是學生的：
-    // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。沒有寫入時不更新對話
+    let release = claim == GenerationClaim::ReleaseWithReply && !closing;
+    // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (
              INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
@@ -871,7 +942,6 @@ async fn save_reply(
         _ => true,
     };
     let ended = if closing && writable {
-        // 這次產生已完成：先放掉自己的 claim，否則會被當成 AI 還在回覆
         sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
             .bind(conv.id)
             .execute(&mut *tx)
@@ -906,14 +976,11 @@ mod tests {
         let (old_tx, mut old_rx) = mpsc::unbounded_channel();
         let (new_tx, mut new_rx) = mpsc::unbounded_channel();
         let old = replies.start(id, old_tx, None);
-        // 舊回覆釋放 claim 之後、送出最後事件之前，新回覆已開始
         let new = replies.start(id, new_tx, None);
 
         replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
-        // 舊回覆的連線收到自己的最後事件後結束
         assert!(old_rx.try_recv().is_ok());
         assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
-        // 新回覆不受影響：仍可接上，自己的連線也還開著
         assert!(replies.is_live(id));
         assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
 

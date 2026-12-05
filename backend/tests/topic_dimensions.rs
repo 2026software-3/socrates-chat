@@ -10,8 +10,6 @@ const GENERATED: &str = r#"[{"name":"Conservation","description":"How a decision
 const EN: &str = r#"["Conservation","Conserve water","Fairness","Share fairly","Urgency","Act now","Consultation","Ask affected people","Planning","Plan ahead","Transparency","Explain decisions"]"#;
 const ES: &str = r#"["Conservación","Conservar agua","Equidad","Distribuir con equidad","Urgencia","Actuar ya","Consulta","Escuchar a los afectados","Planificación","Planificar a largo plazo","Transparencia","Explicar las decisiones"]"#;
 
-/// Creation generates in the background: wait until the scripted AI calls were
-/// consumed, then until the background task has finished writing its result.
 async fn settle(ai: &FakeAi, requests: usize) {
     wait_until_ai_called(ai, requests).await;
     wait_until_background_idle().await;
@@ -69,7 +67,6 @@ async fn retry_persists_a_complete_translated_set_and_cannot_replace_it(pool: Pg
     settle(&ai, 2).await;
     let path = format!("/api/topics/{id}/dimensions");
     let retry = format!("{path}/retry");
-    // 重試是背景工作（S-20）：202 後等工作結束，再讀目前的維度
     let accepted = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
     assert_eq!(accepted.status(), StatusCode::ACCEPTED);
     let job = json_body(accepted).await;
@@ -150,14 +147,12 @@ async fn edits_are_localized_and_a_conversation_permanently_locks_the_rubric(poo
     );
     assert_eq!(updated["pending_languages"], json!(["es"]));
 
-    // The rubric exists in the source language only: another language cannot rewrite it.
     let mut foreign = edits.clone();
     foreign[0]["rubric"][0] = json!("Mentions reducing waste");
     assert_eq!(
         send(&app, patch(&foreign)).await.status(),
         StatusCode::BAD_REQUEST
     );
-    // Saving a language without changing its text does not mark it as reviewed.
     let unchanged = updated["dimensions"].as_array().unwrap().iter().map(|item| json!({
         "id": item["id"], "name": item["name"]["es"], "description": item["description"]["es"],
     })).collect::<Vec<_>>();
@@ -345,8 +340,6 @@ async fn generation_reads_the_guiding_questions_not_the_old_description(pool: Pg
 
 #[sqlx::test]
 async fn changing_guiding_questions_discards_unlocked_dimensions_and_regenerates(pool: PgPool) {
-    // 第一次產生成功（其後的翻譯請求用完腳本而失敗，與上一個測試相同），改題目後的重新產生一律失敗，
-    // 這樣只需看「舊維度被丟掉」與「重新產生的請求帶新的引導問題」。
     let ai = FakeAi::with(vec![
         Script::Reply(vec![GENERATED]),
         Script::Fail,
@@ -391,9 +384,9 @@ async fn changing_guiding_questions_discards_unlocked_dimensions_and_regenerates
 async fn a_failed_generation_marks_the_job_failed_and_a_running_one_is_joined(pool: PgPool) {
     let ai = FakeAi::with(vec![
         Script::Fail,
-        Script::Fail, // 建立題目時的自動產生（兩次嘗試）
         Script::Fail,
-        Script::Fail, // 重試（兩次嘗試）
+        Script::Fail,
+        Script::Fail,
         Script::Hang,
     ]);
     let app = test_app_with_ai(pool, ai.clone());
@@ -409,7 +402,6 @@ async fn a_failed_generation_marks_the_job_failed_and_a_running_one_is_joined(po
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["error_code"], "ai_unavailable");
 
-    // 失敗後可以再試；進行中時再按回同一筆工作（200）
     let first = send(&app, json_req("POST", &retry, Some(&actors.teacher), None)).await;
     assert_eq!(first.status(), StatusCode::ACCEPTED);
     let first = json_body(first).await;

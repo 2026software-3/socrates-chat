@@ -2529,6 +2529,15 @@
             }
           },
           {
+            "name": "trace_id",
+            "in": "query",
+            "description": "W3C trace ID：32 位小寫十六進位，不可全為 0",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "description": "1–200，預設 50",
@@ -2554,6 +2563,82 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_DiagnosticEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/error-fingerprints": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Period"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依期間內次數由多到少，最多 50 筆",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFingerprintList"
                 }
               }
             }
@@ -3745,7 +3830,7 @@
         "tags": [
           "admin"
         ],
-        "summary": "設定系統用途的供應商與模型（儲存前驗證）",
+        "summary": "設定系統用途的主模型與備援（儲存前驗證）",
         "operationId": "set_model",
         "requestBody": {
           "content": {
@@ -3768,7 +3853,7 @@
             }
           },
           "400": {
-            "description": "供應商不支援、模型格式不正確、沒有該供應商的 key 或模型驗證失敗"
+            "description": "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_streaming_unsupported、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -4614,6 +4699,222 @@
         }
       }
     },
+    "/api/admin/traces": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AdminTraceStatus"
+            }
+          },
+          {
+            "name": "route",
+            "in": "query",
+            "description": "路由模板，例如 /api/chat/{id}",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_duration_ms",
+            "in": "query",
+            "description": "只列耗時不少於這個毫秒數的請求",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–200，預設 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前一頁的 next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依耗時由長到短",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminTraceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/traces/{trace_id}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "trace_id",
+            "in": "path",
+            "description": "W3C trace ID：32 位小寫十六進位",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminTraceDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/users/reset-password": {
       "post": {
         "tags": [
@@ -5126,6 +5427,301 @@
           },
           "404": {
             "description": "節點不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voice-service-nodes": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "列出語音服務節點（含環境節點）",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceNodeView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "新增語音服務節點",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceNode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceNodeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "voice_service_node_name_taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voice-service-nodes/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "移除語音服務節點；進行中的請求照常完成，之後不再選到它",
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已移除"
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "節點不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "修改語音服務節點的名稱、網址或狀態（種類不能改）",
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceNodePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceNodeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "不是管理者",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "節點不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "voice_service_node_name_taken",
             "content": {
               "application/json": {
                 "schema": {
@@ -10481,7 +11077,7 @@
             }
           },
           "400": {
-            "description": "invalid_message / invalid_source",
+            "description": "invalid_message / invalid_source / invalid_language",
             "content": {
               "application/json": {
                 "schema": {
@@ -11011,6 +11607,7 @@
           "conversations"
         ],
         "summary": "語音對話 WebSocket（實驗，預設關閉）",
+        "description": "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，會中斷整個語音會話）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`（`GET /api/admin/metrics`）。",
         "operationId": "socket",
         "parameters": [
           {
@@ -11022,11 +11619,30 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "學生目前的介面語言（`zh-TW`／`en`／`es`）。伺服器直接協調的語音以它辨識、合成，這場語音送出的每則訊息也以它為這一回合的對話語言；省略時沿用對話目前的語言",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "101": {
             "description": "升級為 WebSocket"
+          },
+          "400": {
+            "description": "invalid_language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -12048,6 +12664,138 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{id}/student-number": {
+      "put": {
+        "tags": [
+          "roster"
+        ],
+        "summary": "更正學生學號（不接受電子郵件變更）",
+        "operationId": "correct_student_number",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "學生帳號內部 UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectStudentNumberBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "已更正；相同學號不重複稽核與通知"
+          },
+          "400": {
+            "description": "invalid_body / invalid_student_number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "student_number_in_use / not_a_student / classroom_archived：教師只在自己已封存的教室名單內看得到此學生",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
                 }
               }
             }
@@ -15009,6 +15757,152 @@
           }
         }
       },
+      "AdminTraceDetail": {
+        "type": "object",
+        "required": [
+          "trace_id",
+          "spans"
+        ],
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminTraceSpan"
+            }
+          },
+          "trace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminTraceSpan": {
+        "type": "object",
+        "required": [
+          "span_id",
+          "kind",
+          "name",
+          "status",
+          "started_at",
+          "duration_ms",
+          "truncated"
+        ],
+        "properties": {
+          "component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failure_class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "http_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`request`（整個請求）或 `component`（請求內的元件，例如 AI、資料庫探測）"
+          },
+          "name": {
+            "type": "string"
+          },
+          "operation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parent_span_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "請求根 span 的上層是上游服務的 span，不一定存在於這張表"
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "span_id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AdminTraceSummary": {
+        "type": "object",
+        "required": [
+          "trace_id",
+          "started_at",
+          "route",
+          "http_status",
+          "duration_ms",
+          "status",
+          "span_count",
+          "truncated"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "http_status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "route": {
+            "type": "string"
+          },
+          "span_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "這個請求保存了幾個 span（含請求本身）"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`ok` 或 `error`（回應 5xx，或請求內發生過失敗的診斷事件，為 `error`）"
+          },
+          "trace_id": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "因超過每條 trace 的 span 上限而截斷"
+          }
+        }
+      },
       "AiJob": {
         "type": "object",
         "required": [
@@ -16125,6 +17019,18 @@
           }
         }
       },
+      "CorrectStudentNumberBody": {
+        "type": "object",
+        "required": [
+          "student_number"
+        ],
+        "properties": {
+          "student_number": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "Credential": {
         "type": "object",
         "required": [
@@ -16438,6 +17344,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`"
+          },
           "user_id": {
             "type": [
               "string",
@@ -16626,12 +17539,139 @@
           }
         }
       },
+      "ErrorFingerprintItem": {
+        "type": "object",
+        "required": [
+          "fingerprint",
+          "level",
+          "target",
+          "location",
+          "first_seen",
+          "last_seen",
+          "total",
+          "trend"
+        ],
+        "properties": {
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期間內最近一次出現時所在請求的 trace；該 trace 不一定仍有保存的 span"
+          },
+          "level": {
+            "type": "string",
+            "description": "`warn` 或 `error`"
+          },
+          "location": {
+            "type": "string",
+            "description": "來源檔案與行號"
+          },
+          "target": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "所選期間內的次數"
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorFingerprintPoint"
+            }
+          }
+        }
+      },
+      "ErrorFingerprintList": {
+        "type": "object",
+        "required": [
+          "period",
+          "bucket",
+          "items"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "`trend` 的時間粒度：24 小時與 7 天為 `hour`，30 天為 `day`"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ErrorFingerprintItem"
+            }
+          },
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          }
+        }
+      },
+      "ErrorFingerprintPoint": {
+        "type": "object",
+        "required": [
+          "bucket",
+          "count"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "format": "date-time",
+            "description": "該小時（或該日，視 `bucket`）的開始時間"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "EventStatus": {
         "type": "string",
         "enum": [
           "healthy",
           "unhealthy"
         ]
+      },
+      "FallbackBody": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "example": "deepseek-chat",
+            "maxLength": 200
+          },
+          "provider": {
+            "type": "string",
+            "example": "deepseek"
+          }
+        },
+        "additionalProperties": false
       },
       "Health": {
         "type": "object",
@@ -17166,6 +18206,13 @@
           "model"
         ],
         "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FallbackBody"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商；整組取代，不給就是沒有備援"
+          },
           "model": {
             "type": "string",
             "example": "gpt-4o-mini",
@@ -17193,6 +18240,25 @@
           "provider": {
             "type": "string",
             "example": "openai"
+          }
+        }
+      },
+      "ModelChoiceItem": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
           }
         }
       },
@@ -17225,9 +18291,17 @@
         "required": [
           "provider",
           "provider_name",
-          "model"
+          "model",
+          "fallbacks"
         ],
         "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelChoiceItem"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商"
+          },
           "model": {
             "type": "string"
           },
@@ -17590,6 +18664,13 @@
           "content": {
             "type": "string"
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "這一回合的對話語言（`zh-TW`／`en`／`es`），通常是學生目前的介面語言；AI 從這一回合起改用它回覆，\n前面的訊息不翻譯。省略時沿用對話目前的語言。"
+          },
           "source": {
             "type": [
               "string",
@@ -17617,6 +18698,27 @@
           "realtime_url": {
             "type": "string",
             "description": "`ws://` 或 `wss://` 的 `/v1/realtime`"
+          }
+        }
+      },
+      "NewServiceNode": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`asr` 或 `tts`"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網"
           }
         }
       },
@@ -17751,6 +18853,69 @@
           }
         }
       },
+      "Page_AdminTraceSummary": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "trace_id",
+                "started_at",
+                "route",
+                "http_status",
+                "duration_ms",
+                "status",
+                "span_count",
+                "truncated"
+              ],
+              "properties": {
+                "duration_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "http_status": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "route": {
+                  "type": "string"
+                },
+                "span_count": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "這個請求保存了幾個 span（含請求本身）"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`ok` 或 `error`（回應 5xx，或請求內發生過失敗的診斷事件，為 `error`）"
+                },
+                "trace_id": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean",
+                  "description": "因超過每條 trace 的 span 上限而截斷"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Page_DiagnosticEvent": {
         "type": "object",
         "required": [
@@ -17825,6 +18990,13 @@
                 "status": {
                   "type": "integer",
                   "format": "int32"
+                },
+                "trace_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "W3C Trace Context 的 trace ID（32 位小寫十六進位）；舊事件為 `null`"
                 },
                 "user_id": {
                   "type": [
@@ -17943,6 +19115,10 @@
           "total_conversations",
           "total_turns",
           "completed",
+          "in_progress",
+          "conversations_30d",
+          "conversations_7d",
+          "points_earned",
           "recent"
         ],
         "properties": {
@@ -17950,6 +19126,26 @@
             "type": "integer",
             "format": "int64",
             "description": "已產生總結的對話數"
+          },
+          "conversations_30d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "近 30 天建立的對話場數（含個人練習與教室活動）"
+          },
+          "conversations_7d": {
+            "type": "integer",
+            "format": "int64",
+            "description": "近 7 天建立的對話場數（含個人練習與教室活動）"
+          },
+          "in_progress": {
+            "type": "integer",
+            "format": "int64",
+            "description": "進行中的對話數（status = 'active'）"
+          },
+          "points_earned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "累積獲得點數（只加總正數 delta，不含管理者調整）"
           },
           "recent": {
             "type": "array",
@@ -18476,6 +19672,76 @@
           "non_2xx"
         ]
       },
+      "ServiceNodePatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`active`／`draining`／`disabled`"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ServiceNodeView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "url",
+          "status",
+          "healthy",
+          "in_flight",
+          "read_only"
+        ],
+        "properties": {
+          "healthy": {
+            "type": "boolean",
+            "description": "最近的探測結果"
+          },
+          "id": {
+            "type": "string",
+            "description": "環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID"
+          },
+          "in_flight": {
+            "type": "integer",
+            "description": "目前進行中的請求數（這個程序的記憶體，重啟歸零）",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`asr`／`tts`"
+          },
+          "name": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "環境節點由環境變數決定，不能改也不能刪"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`／`draining`／`disabled`"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
       "ServiceSummary": {
         "type": "object",
         "description": "周邊服務的狀態摘要（不含資料庫）。",
@@ -18610,13 +19876,64 @@
         ],
         "description": "即時語音節點（S-19）：監控資料與周邊服務相同（狀態、回應時間、可用率、歷史），另加節點自己的欄位。"
       },
+      "ServiceVoiceServiceNode": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ServiceView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "url",
+              "node_status",
+              "healthy",
+              "in_flight",
+              "read_only"
+            ],
+            "properties": {
+              "healthy": {
+                "type": "boolean",
+                "description": "是否接新請求的路由判斷（連續 3 次探測失敗為 false）"
+              },
+              "id": {
+                "type": "string",
+                "description": "環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID"
+              },
+              "in_flight": {
+                "type": "integer",
+                "description": "目前進行中的請求數",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "description": "`asr` 或 `tts`"
+              },
+              "node_status": {
+                "type": "string",
+                "description": "`active`、`draining` 或 `disabled`"
+              },
+              "read_only": {
+                "type": "boolean",
+                "description": "環境節點由環境變數決定，不能改也不能刪"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "語音服務節點（S-19.1，即時語音用的 ASR／TTS）：監控資料同上，另加節點自己的欄位，管理頁可編輯。"
+      },
       "ServicesView": {
         "type": "object",
         "required": [
           "services",
           "history_available",
           "period_days",
-          "voice_nodes"
+          "voice_nodes",
+          "voice_service_nodes"
         ],
         "properties": {
           "history_available": {
@@ -18636,6 +19953,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ServiceVoiceNode"
+            }
+          },
+          "voice_service_nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceVoiceServiceNode"
             }
           }
         }

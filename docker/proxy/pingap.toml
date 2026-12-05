@@ -1,11 +1,6 @@
-# 反向代理（S-16）：把請求轉給 compose 內的 app:3000；後端連不上時回靜態停機說明頁。
-# 代理只講 HTTP：HTTPS 由前面的 Funnel／Tunnel 處理。代理不做登入、不快取、不改內容。
-# 代理程式是 Pingap（Rust、Cloudflare Pingora），理由與已知差異見 docs/specs/decisions.md 的 S-16。
-
 [basic]
 name = "socrates-proxy"
 # 只採用來自這些網段的 X-Forwarded-For／X-Forwarded-Proto（Funnel、Tunnel 經 Docker 閘道進來，都在私有網段）。
-# 後端的 TRUSTED_PROXIES 也要包含 compose 網段，登入限流才看得到真實來源 IP（S-01.4、S-09.2.1）。
 trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 # 上游：compose 內的 app。Pingap 用 DNS 發現位址，並沿用 DNS 記錄的 TTL（Docker 內建 DNS 的 TTL 是 600 秒），
@@ -16,13 +11,11 @@ addrs = ["app:3000"]
 discovery = "dns"
 update_frequency = "5s"
 ipv4_only = true
-# 連不上就快點放棄，改回停機頁
 connection_timeout = "5s"
 # 一般請求最多等多久才算後端沒反應；比 AI 回覆的產生時間（AI_TOTAL_TIMEOUT_SECS 預設 60 秒）長很多
 read_timeout = "600s"
 write_timeout = "600s"
 
-# 代理自己的存活檢查：不依賴後端
 [plugins.proxyHealth]
 category = "mock"
 path = "/proxy-health"

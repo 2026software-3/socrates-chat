@@ -34,14 +34,12 @@ const sentMessage = (auto_ended = false) => ({
 
 const messageFrame = (auto_ended = false) =>
   `event: message\ndata: ${JSON.stringify(sentMessage(auto_ended))}\n\n`
-/** `POST …/messages` 的成功回應：先是保存好的學生訊息，其後是 AI 回覆事件。 */
 const postSse = (...frames: string[]) => sse(messageFrame(), ...frames)
 
 function mockDetail(detail: ConversationDetail | ReturnType<typeof apiError>) {
   server.use(http.get('/api/conversations/c1', () => ('messages' in detail ? HttpResponse.json(detail) : detail)))
 }
 
-/** 依序回傳 summary；最後一個會一直重複。 */
 function mockSummaries(...list: SummaryView[]) {
   let i = 0
   const calls = { count: 0 }
@@ -70,33 +68,59 @@ async function send(text: string) {
   await userEvent.click(screen.getByRole('button', { name: '送出' }))
 }
 
-describe('ConversationPage: guiding question', () => {
+describe('ConversationPage: opening line', () => {
   const questions = ['問題一：你的前提是什麼？', '問題二：有沒有反例？', '問題三：誰該負責？']
 
-  it('shows exactly one of the topic guiding questions under the title', async () => {
-    mockDetail(makeDetail({ guiding_questions: questions }))
-    renderPage()
+  async function opening() {
     await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    const shown = questions.filter((q) => screen.queryByText(q))
-    expect(shown).toHaveLength(1)
+    return screen.getByTestId('opening')
+  }
+
+  it('has Socrates say exactly one guiding question as the first message, not under the title', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
+    renderPage()
+    const bubble = await opening()
+    expect(within(bubble).getByText('蘇格拉底')).toBeInTheDocument()
+    expect(questions.filter((q) => within(bubble).queryByText(q))).toHaveLength(1)
+    expect(questions.filter((q) => screen.queryAllByText(q).length > 0)).toHaveLength(1)
+    expect(screen.queryAllByText(questions.find((q) => within(bubble).queryByText(q))!)).toHaveLength(1)
+    expect(screen.queryByTestId('guiding-question')).not.toBeInTheDocument()
   })
 
-  it('shows the same question every time the same conversation is opened', async () => {
-    mockDetail(makeDetail({ guiding_questions: questions }))
+  it('opens with the same question every time the same conversation is opened', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
     const first = renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    const before = questions.find((q) => screen.queryByText(q))
+    const before = (await opening()).textContent
     first.unmount()
     renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    expect(questions.find((q) => screen.queryByText(q))).toBe(before)
+    expect((await opening()).textContent).toBe(before)
   })
 
-  it('shows nothing when the topic has no guiding questions', async () => {
-    mockDetail(makeDetail({ guiding_questions: [] }))
+  it('falls back to a general opening when the topic has no guiding questions', async () => {
+    mockDetail(makeDetail({ guiding_questions: [] }, []))
     renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    expect(screen.queryByTestId('guiding-question')).not.toBeInTheDocument()
+    expect(within(await opening()).getByText('說說你對這個題目的第一個想法吧。')).toBeInTheDocument()
+  })
+
+  it('uses the conversation language, not the interface language', async () => {
+    mockDetail(makeDetail({ language: 'en', guiding_questions: [] }, []))
+    renderPage({ lang: 'es' })
+    expect(within(await screen.findByTestId('opening')).getByText('Share your first thought about this topic.')).toBeInTheDocument()
+  })
+
+  it('does not count as a round', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
+    renderPage()
+    await opening()
+    expect(screen.getByText('回合：0')).toBeInTheDocument()
+  })
+
+  it('stays above the conversation once the student has replied', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, [makeMessage({ id: 'm1', content: '我的想法' })]))
+    renderPage()
+    const bubble = await opening()
+    const student = await screen.findByText('我的想法')
+    expect(bubble.compareDocumentPosition(student) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 
@@ -115,7 +139,6 @@ describe('ConversationPage: loading', () => {
     mockDetail(makeDetail({ stage: 2 }))
     renderPage()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
-    // 舊的題目內容不再顯示（S-04.8 修訂：引導問題取代題目內容）
     expect(screen.queryByText('合成描述：該不該扳動拉桿？')).not.toBeInTheDocument()
     expect(screen.getByText('進行中')).toBeInTheDocument()
     const stage = screen.getByTestId('stage-indicator')
@@ -129,7 +152,6 @@ describe('ConversationPage: loading', () => {
   })
 
   it('counts a follow-up the server did not count as a turn only once, as the server does after a refresh', async () => {
-    // 被打斷、沒聽到回覆的接話是獨立一則學生訊息，但後端只算一回合
     mockDetail(
       makeDetail({ turn_count: 1 }, [
         makeMessage({ id: 'm1', role: 'student', content: '甲' }),
@@ -219,14 +241,13 @@ describe('ConversationPage: sending', () => {
     await send('新的想法')
     expect(await screen.findByText('那你為什麼這樣想？')).toBeInTheDocument()
     expect(screen.getByText('新的想法')).toBeInTheDocument()
-    expect(posts).toEqual([{ content: '新的想法', source: 'text' }])
+    expect(posts).toEqual([{ content: '新的想法', source: 'text', language: 'zh-TW' }])
     await waitFor(() =>
       expect(within(screen.getByTestId('stage-indicator')).getByText('論證').closest('li')).toHaveAttribute(
         'aria-current',
         'step',
       ),
     )
-    // 只顯示 AI 回覆文字，不顯示 question_type
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
   })
@@ -371,7 +392,6 @@ describe('ConversationPage: sending', () => {
     expect(posts).toBe(1)
     expect(streams).toBe(1)
     expect(screen.queryByText('AI 暫時無法回覆。')).not.toBeInTheDocument()
-    // 學生訊息只出現一次
     expect(screen.getAllByText('新的想法')).toHaveLength(1)
   })
 
@@ -386,7 +406,6 @@ describe('ConversationPage: sending', () => {
   it('shows the network error text when the connection drops mid-stream', async () => {
     mockDetail(makeDetail())
     server.use(
-      // 學生訊息已保存（收到 message 事件）後連線中斷
       http.post(
         '/api/conversations/c1/messages',
         () =>
@@ -433,7 +452,6 @@ describe('ConversationPage: coming back mid-reply', () => {
     server.use(
       http.get('/api/conversations/c1/stream', () => {
         streams += 1
-        // 第一個 delta 是離開前已產生的全部文字
         return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame({ stage: 2 }))
       }),
     )
@@ -506,7 +524,6 @@ describe('ConversationPage: ending', () => {
   it('auto_ended: goes straight to the summary without opening a stream', async () => {
     mockDetail(makeDetail())
     server.use(http.post('/api/conversations/c1/messages', () => sse(messageFrame(true))))
-    // /stream 沒有 handler：若有請求會因未處理而讓測試失敗
     mockSummaries(makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null }), makeSummary())
     renderPage()
     await send('最後一個想法')
@@ -541,7 +558,6 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByText('思考轉折')).not.toBeInTheDocument()
     expect(ends).toBe(1)
     expect(calls.count).toBe(3)
-    // 結束後唯讀，沒有編輯控制
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.getByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
@@ -589,7 +605,7 @@ describe('ConversationPage: ending', () => {
     const confirm = within(dialog).getByRole('button', { name: '結束並產生總結' })
     await userEvent.click(confirm)
     await waitFor(() => expect(confirm).toBeDisabled())
-    // 結束中輸入框也停用（對話框開啟時背景是 aria-hidden）
+    // 對話框開啟時背景是 aria-hidden
     expect(screen.getByRole('textbox', { name: '訊息輸入', hidden: true })).toBeDisabled()
     await userEvent.click(confirm)
     release()

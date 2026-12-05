@@ -1,5 +1,3 @@
-//! F-28.2 修課名單與成員歸屬教室（S-14、S-01.4）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -13,7 +11,7 @@ async fn import(
     classroom: &str,
     text: &str,
 ) -> (StatusCode, Value) {
-    let res = import_roster_as(app, cookie, classroom, text).await;
+    let res = import_roster_linking_emails_as(app, cookie, classroom, text).await;
     (res.status(), json_body(res).await)
 }
 
@@ -82,7 +80,6 @@ async fn roster_import_belongs_to_one_classroom_and_never_removes(pool: PgPool) 
         json!([{"line": 3, "reason": "missing_fields"}])
     );
 
-    // 另一個教室不受影響
     let (_, other) = roster(&app, Some(&a.teacher), &room_b).await;
     assert_eq!(other["items"], json!([]));
     let (_, mine) = roster(&app, Some(&a.teacher), &a.classroom).await;
@@ -97,7 +94,6 @@ async fn roster_import_belongs_to_one_classroom_and_never_removes(pool: PgPool) 
         std::collections::BTreeSet::from(["new@example.com", "student@example.com"])
     );
 
-    // 只新增：再匯入一份不含舊人的名單，舊的仍在
     let (_, body) = import(&app, Some(&a.teacher), &a.classroom, "third@example.com").await;
     assert_eq!(body["added"], 1);
     let (_, mine) = roster(&app, Some(&a.teacher), &a.classroom).await;
@@ -122,7 +118,6 @@ async fn same_email_in_several_classrooms_is_one_account_with_student_access(poo
     assert_eq!(accounts, 1);
     assert!(student_flag(&app, &a.student).await);
 
-    // 兩個教室的學生列表都有這個帳號，且是同一個 id
     let ids: Vec<Value> = futures_util::future::join_all([&a.classroom, &room_b].map(|room| {
         let app = app.clone();
         let cookie = a.teacher.clone();
@@ -147,21 +142,17 @@ async fn removal_only_affects_that_classroom_and_keeps_data_until_re_added(pool:
     let app = test_app(pool);
     let a = seed_actors(&app).await;
     let room_b = create_classroom(&app, &a.teacher, "B 班").await;
-    // 已用 Google 登入但不在任何名單的帳號仍不是學生：匯入不處理電子郵件，
-    // 所以不會把這個帳號加進名單（由學生自己填寫電子郵件的流程待規格化）
     assert!(!student_flag(&app, &a.outsider).await);
 
     import(&app, Some(&a.teacher), &room_b, "student@example.com").await;
     let conv = start_conversation(&app, &a).await;
 
-    // 移出 A：仍在 B，保有學生權限與資料
     assert_eq!(
         remove(&app, Some(&a.teacher), &a.classroom, "student@example.com").await,
         StatusCode::NO_CONTENT
     );
     assert!(student_flag(&app, &a.student).await);
 
-    // 兩邊都移出：立即失去學生權限，看到尚未開通
     assert_eq!(
         remove(&app, Some(&a.teacher), &room_b, "student@example.com").await,
         StatusCode::NO_CONTENT
@@ -171,13 +162,11 @@ async fn removal_only_affects_that_classroom_and_keeps_data_until_re_added(pool:
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert_eq!(json_body(res).await["error"]["code"], "not_enrolled");
 
-    // 再移一次：不在名單內
     assert_eq!(
         remove(&app, Some(&a.teacher), &room_b, "student@example.com").await,
         StatusCode::NOT_FOUND
     );
 
-    // 重新加回：恢復存取，資料照舊
     import(&app, Some(&a.teacher), &a.classroom, "student@example.com").await;
     assert!(student_flag(&app, &a.student).await);
     let list = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
@@ -191,7 +180,6 @@ async fn other_teachers_cannot_touch_someone_elses_classroom_roster(pool: PgPool
     let intruder = add_teacher(&app, &a.admin, "sub-t2", "teacher2@example.com").await;
     let fake = "00000000-0000-4000-8000-000000000000";
 
-    // 他人的教室與不存在的教室一律相同的 404，不外露是否存在
     let mut seen = vec![];
     for room in [a.classroom.as_str(), fake, "not-a-uuid"] {
         let (s1, b1) = roster(&app, Some(&intruder), room).await;
@@ -216,7 +204,6 @@ async fn other_teachers_cannot_touch_someone_elses_classroom_roster(pool: PgPool
         "responses must not reveal existence"
     );
 
-    // 沒有任何副作用
     let (_, mine) = roster(&app, Some(&a.teacher), &a.classroom).await;
     assert_eq!(mine["items"].as_array().unwrap().len(), 1);
     assert_eq!(mine["items"][0]["email"], "student@example.com");

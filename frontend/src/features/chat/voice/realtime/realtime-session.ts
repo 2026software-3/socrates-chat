@@ -1,24 +1,20 @@
-/**
- * 伺服器端語音對話的一場連線：麥克風 → 分幀 → 16 kHz PCM → WebSocket，以及 AI 語音的播放。
- *
- * 開口、斷句與取消回覆都由伺服器的 cascade 決定，這裡只照事件做事，不碰畫面與對話串。
- * 音訊只轉送，不保存（S-05.4）；這裡不記錄逐字稿、回覆文字或音訊內容。
- */
 import { startFrameCapture, type FrameCapture } from '@/features/chat/voice/audio/frame-capture'
 import { MicrophoneError, openMicrophone, type Microphone, type MicrophoneDiagnostics } from '@/features/chat/voice/audio/microphone'
 import { createDownsampler, decodePcm16, encodePcm16 } from '@/features/chat/voice/realtime/pcm'
 import { createPcmPlayer, type PcmPlayer } from '@/features/chat/voice/realtime/pcm-player'
 
-/** cascade 收 16 kHz、送 24 kHz，都是 16 位元單聲道。 */
 const INPUT_RATE = 16_000
 const OUTPUT_RATE = 24_000
 const FRAME_MS = 100
 /** 瀏覽器讀不到 WebSocket 升級失敗的原因，也可能連上後端但 cascade 沒回應。 */
 const CONNECT_TIMEOUT_MS = 10_000
-/** 字幕出現後多久回覆還沒開（沒有 response.created），就視為這一輪沒送出去（cascade 放棄回覆時不會通知）。回覆一開就停表。 */
 const REPLY_TIMEOUT_MS = 10_000
+/**
+ * 連上之前失敗（被拒絕、升級失敗、剛好撞上上一場還沒釋放）就換一個新的 socket 再試，麥克風不放掉。
+ * 瀏覽器讀不到 WebSocket 升級被拒絕的原因（例如 409 上一場還在收尾），重試比一次失敗就停用即時語音更合理。
+ */
+const CONNECT_RETRY_DELAYS_MS = [1000, 2000]
 
-/** 診斷用：只記事件類型、回覆狀態與時間，不記逐字稿或回覆內容（S-05.4）。 */
 const TRACED_EVENTS = new Set([
   'input_audio_buffer.speech_started',
   'input_audio_buffer.speech_stopped',
@@ -30,13 +26,6 @@ const TRACED_EVENTS = new Set([
 
 export type RealtimePhase = 'connecting' | 'listening' | 'transcribing' | 'waiting' | 'speaking'
 
-/**
- * - `unreachable`：連不上（服務沒開、另一個分頁在用、權限不符），可改用其他語音方式
- * - `lost`：對話中斷線
- * - `replyFailed`：這一輪沒有存成回覆，要先重試才能繼續
- * - `classroomUnavailable`：教室的 AI 服務暫時無法使用（教師沒有可用的 key），也要先重試才能繼續
- * - `permission`／`device`／`unavailable`：麥克風或瀏覽器問題
- */
 export type RealtimeCloseReason = 'unreachable' | 'lost' | 'replyFailed' | 'classroomUnavailable' | 'permission' | 'device' | 'unavailable'
 
 export type RealtimeCallbacks = {
@@ -45,20 +34,14 @@ export type RealtimeCallbacks = {
   onTranscript: (text: string) => void
   onReplyDelta: (text: string) => void
   onReplyEnd: () => void
-  /** 伺服器說這一輪失敗；在 `onReplyEnd` 之前呼叫，接著以 `replyFailed` 關閉。 */
   onReplyFailed: () => void
-  /** 這一輪結束且已唸完（或被打斷）：可以同步對話狀態。 */
   onSettled: () => void
-  /** 非 `close()` 造成的結束；之後不會再有任何回呼。 */
   onClosed: (reason: RealtimeCloseReason) => void
 }
 
 export type RealtimeSession = {
-  /** 停止 AI 說話並把回合交給學生。 */
   interrupt: () => void
-  /** 關閉時，回覆期間上傳靜音：AI 的聲音不會打斷自己。 */
   setInterruptible: (on: boolean) => void
-  /** 釋放所有資源；可重複呼叫，不觸發 `onClosed`。 */
   close: () => void
 }
 
@@ -68,7 +51,6 @@ type Reply = {
   interrupted: boolean
   serverDone: boolean
   textEnded: boolean
-  /** 已收到這則回覆的文字或聲音；沒有就不算一則回覆。 */
   hasOutput: boolean
 }
 
@@ -81,13 +63,17 @@ type ServerEvent = {
   response?: { id?: string; status?: string }
   sglang?: { fatal?: boolean }
   error?: { code?: string }
-  /** `socrates.turn.failed` 帶的失敗原因（目前只有 `classroom_ai_unavailable`） */
   code?: string
 }
 
-export function realtimeUrl(conversationId: string, location: Pick<Location, 'protocol' | 'host'> = window.location): string {
+/** `language` 是學生目前的介面語言：伺服器以它辨識、合成，這場語音送出的訊息也以它回覆。 */
+export function realtimeUrl(
+  conversationId: string,
+  language: string,
+  location: Pick<Location, 'protocol' | 'host'> = window.location,
+): string {
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${scheme}//${location.host}/api/conversations/${conversationId}/voice`
+  return `${scheme}//${location.host}/api/conversations/${conversationId}/voice?language=${encodeURIComponent(language)}`
 }
 
 const microphoneReason = (e: unknown): RealtimeCloseReason => {
@@ -102,11 +88,15 @@ const microphoneReason = (e: unknown): RealtimeCloseReason => {
   }
 }
 
-/** 伺服器給的錯誤碼要進 console：只放行短的英數底線字串，其餘（換行、控制字元、過長）一律不照印。 */
 const loggableCode = (code: unknown): string => (typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) ? code : 'unknown')
 
 /** 必須在使用者手勢內呼叫：AudioContext 要在這裡喚醒，之後才能沒有手勢地播放。 */
-export function createRealtimeSession(conversationId: string, cb: RealtimeCallbacks, interruptible: boolean): RealtimeSession {
+export function createRealtimeSession(
+  conversationId: string,
+  language: string,
+  cb: RealtimeCallbacks,
+  interruptible: boolean,
+): RealtimeSession {
   const ctrl = new AbortController()
   const ctx = new AudioContext({ latencyHint: 'interactive' })
   const player: PcmPlayer = createPcmPlayer(ctx, OUTPUT_RATE, () => settle())
@@ -121,6 +111,8 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
   let reply: Reply | undefined
   let lastPhase: RealtimePhase | undefined
   let allowInterrupt = interruptible
+  let attempts = 0
+  let retryTimer: number | undefined
 
   ctx.resume().catch((e: unknown) => console.warn('[voice] audio context did not resume:', e))
 
@@ -135,6 +127,7 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
     ctrl.abort()
     window.clearTimeout(watchdog)
     window.clearTimeout(replyWatchdog)
+    window.clearTimeout(retryTimer)
     capture?.stop()
     capture = undefined
     mic?.close()
@@ -151,7 +144,6 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
     ctx.close().catch((e: unknown) => console.warn('[voice] audio context did not close:', e))
   }
 
-  /** 沒有回覆開著時才計時；回覆一開（response.created）就停表，之後慢不慢由後端的首字逾時處理。 */
   const armReplyWatchdog = () => {
     window.clearTimeout(replyWatchdog)
     replyWatchdog = window.setTimeout(() => {
@@ -182,20 +174,17 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
   function settle() {
     if (closed || !reply || !reply.serverDone || player.busy()) return
     reply = undefined
-    // 同一個播放器跨回合使用，打斷時回報的時間只能算當前這則回覆
     player.clear()
     phase('listening')
     cb.onSettled()
   }
 
-  /** 清掉本機還沒唸的部分，並告訴伺服器學生實際聽到哪裡；回到聆聽。 */
   const cutOff = (r: Reply) => {
     r.interrupted = true
     if (r.item) send({ type: 'conversation.item.truncate', item_id: r.item, content_index: 0, audio_end_ms: player.playedMs() })
     player.clear()
     endText(r)
     phase('listening')
-    // 伺服器已先結束這則回覆時，不會再有 `response.done`
     settle()
   }
 
@@ -218,7 +207,6 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
       case 'conversation.item.input_audio_transcription.completed': {
         const text = event.transcript?.trim()
         if (text) {
-          // 學生接著說了：還開著的回覆不必再等，直接打斷，這句話緊接著回覆
           if (reply && !reply.interrupted) {
             send({ type: 'response.cancel' })
             cutOff(reply)
@@ -251,8 +239,6 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
         break
       case 'response.done':
         if (reply && event.response?.id === reply.id && event.response.status === 'cancelled' && !reply.hasOutput) {
-          // 伺服器在開口前就取消（學生還在說話）：這一輪沒有回覆。回合留著不收尾，後面若沒有新的回覆，
-          // 逾時會把它標成失敗而出現重試；有新的發言則照常接手。
           reply = undefined
           phase('transcribing')
           armReplyWatchdog()
@@ -263,6 +249,7 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
         }
         break
       case 'socrates.turn.failed':
+        console.warn('[voice] turn failed:', loggableCode(event.code))
         cb.onReplyFailed()
         fail(event.code === 'classroom_ai_unavailable' ? 'classroomUnavailable' : 'replyFailed')
         break
@@ -274,39 +261,75 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
     }
   }
 
-  const startCapture = async (microphone: Microphone) => {
+  const upload = (pcm: Int16Array) => {
+    send({ type: 'input_audio_buffer.append', audio: encodePcm16(pcm), sglang: { seq } })
+    seq += 1
+  }
+
+  const startCapture = async (microphone: Microphone, ws: WebSocket) => {
     const down = createDownsampler(ctx.sampleRate, INPUT_RATE)
     const started = await startFrameCapture(ctx, microphone.stream, {
       frameMs: FRAME_MS,
       signal: ctrl.signal,
       onFrame({ samples }) {
-        if (closed) return
+        if (closed || socket !== ws) return
         const pcm = down(samples)
         if (pcm.length === 0) return
         // 伺服器的開口偵測只看收到的音訊，停送會卡住這一輪；序號也必須連續，所以靜音照送
         if (!allowInterrupt && reply && !reply.interrupted) pcm.fill(0)
-        send({ type: 'input_audio_buffer.append', audio: encodePcm16(pcm), sglang: { seq } })
-        seq += 1
+        upload(pcm)
       },
       onError: () => fail('unavailable'),
     })
-    if (closed) started.stop()
+    if (closed || socket !== ws) started.stop()
     else capture = started
   }
 
+  const detach = (ws: WebSocket) => {
+    ws.onopen = null
+    ws.onmessage = null
+    ws.onerror = null
+    ws.onclose = null
+    ws.close()
+  }
+
+  /** 連上之前就失敗：換新的 socket 重試；用完重試次數才當作無法使用。 */
+  const retryConnect = (microphone: Microphone, failed: WebSocket) => {
+    const delay = CONNECT_RETRY_DELAYS_MS[attempts]
+    if (delay === undefined) {
+      fail('unreachable')
+      return
+    }
+    attempts += 1
+    detach(failed)
+    socket = undefined
+    capture?.stop()
+    capture = undefined
+    seq = 0
+    window.clearTimeout(watchdog)
+    retryTimer = window.setTimeout(() => {
+      if (!closed) connect(microphone)
+    }, delay)
+  }
+
   const connect = (microphone: Microphone) => {
-    const ws = new WebSocket(realtimeUrl(conversationId))
+    const ws = new WebSocket(realtimeUrl(conversationId, language))
     socket = ws
+    window.clearTimeout(watchdog)
     watchdog = window.setTimeout(() => fail('unreachable'), CONNECT_TIMEOUT_MS)
     ws.onopen = () => {
-      startCapture(microphone).catch((e: unknown) => {
-        if (closed) return
+      startCapture(microphone, ws).catch((e: unknown) => {
+        if (closed || socket !== ws) return
         console.warn('[voice] capture failed:', e)
         fail('unavailable')
       })
     }
     ws.onmessage = (e: MessageEvent<string>) => onEvent(JSON.parse(e.data) as ServerEvent)
-    const dropped = () => fail(answered ? 'lost' : 'unreachable')
+    const dropped = () => {
+      if (closed || socket !== ws) return
+      if (answered) fail('lost')
+      else retryConnect(microphone, ws)
+    }
     ws.onerror = dropped
     ws.onclose = dropped
   }

@@ -44,7 +44,6 @@ const status = (overrides: Partial<SystemStatus> = {}): SystemStatus => ({
   ...overrides,
 })
 
-/** 記錄每次狀態請求用的期間。 */
 function mockStatus(build: (period: string) => SystemStatus | Response = () => status()) {
   const periods: string[] = []
   server.use(
@@ -139,7 +138,6 @@ describe('system overview', () => {
 
     expect(await screen.findByText('尚無資料')).toBeInTheDocument()
     expect(screen.getByText('這段期間沒有錯誤。')).toBeInTheDocument()
-    // 沒有失敗就沒有詳情連結
     expect(screen.queryByRole('link', { name: /查看詳情/ })).not.toBeInTheDocument()
   })
 
@@ -201,7 +199,6 @@ describe('system overview', () => {
     const fallback = screen.getByText('無法讀取系統狀態；以下是公開健康檢查的結果。').closest('[data-slot="card"]')
     expect(within(fallback as HTMLElement).getByText('異常')).toBeInTheDocument()
     expect(within(fallback as HTMLElement).getByText('正常')).toBeInTheDocument()
-    // 其餘維運入口仍可用
     expect(screen.getByText('啟用中的題目')).toBeInTheDocument()
   })
 
