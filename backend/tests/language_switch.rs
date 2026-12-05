@@ -382,6 +382,48 @@ async fn a_continuation_that_repeats_what_was_sent_is_not_shown_twice(pool: PgPo
 }
 
 #[sqlx::test]
+async fn a_continuation_repeating_the_last_clause_in_small_pieces_is_not_shown_twice(pool: PgPool) {
+    let s = switched_setup(
+        pool,
+        vec![
+            Reply(vec![EN_THEN_ZH]),
+            Reply(vec!["and that", " is an important point.", EN_CONTINUATION]),
+        ],
+        test_config(),
+    )
+    .await;
+    let (_, events) = say(&s, "Because five is more than one.", Some("en")).await;
+    assert_eq!(
+        deltas(&events).trim_end(),
+        "You said justice matters most here, and that is an important point. But have you considered whether it would still be fair if those five people were criminals?"
+    );
+}
+
+#[sqlx::test]
+async fn a_short_closing_sentence_in_simplified_chinese_is_rewritten(pool: PgPool) {
+    let s = setup(
+        pool,
+        vec![
+            Reply(vec![
+                "你說的「正義」是什麼意思？可以再多說一點你心裡的標準嗎？",
+                "谢谢。\n<<<META>>>\n{\"question_type\":\"clarify\",\"advance\":false}",
+            ]),
+            Reply(vec![
+                "謝謝你。\n<<<META>>>\n{\"question_type\":\"clarify\",\"advance\":false}",
+            ]),
+        ],
+        test_config(),
+    )
+    .await;
+    let (_, events) = say(&s, "我認為應該拉桿。", None).await;
+    assert_eq!(
+        deltas(&events).trim_end(),
+        "你說的「正義」是什麼意思？可以再多說一點你心裡的標準嗎？謝謝你。"
+    );
+    assert_eq!(s.ai.request_count(), 2);
+}
+
+#[sqlx::test]
 async fn a_rejected_stream_is_cut_off_instead_of_waiting_for_it_to_finish(pool: PgPool) {
     // 後面的片段跑完會超過測試設定的 1 秒完整回覆期限：沒有中斷上游就會逾時失敗
     let s = switched_setup(

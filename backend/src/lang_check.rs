@@ -212,7 +212,7 @@ impl Monitor {
         }
         while let Some(cut) = self.next_window() {
             let window: String = self.pending.drain(..cut).collect();
-            match self.judge(window) {
+            match self.judge(window, false) {
                 Ok(window) => out.passed.push_str(&window),
                 Err(rejected) => {
                     out.rejected = Some(rejected);
@@ -239,7 +239,7 @@ impl Monitor {
                 rejected: None,
             };
         }
-        match self.judge(window) {
+        match self.judge(window, true) {
             Ok(passed) => Pushed {
                 passed,
                 rejected: None,
@@ -260,9 +260,18 @@ impl Monitor {
         });
     }
 
-    fn judge(&mut self, window: String) -> Result<String, Rejected> {
-        let share = foreign_share(&self.target, &window);
-        if !share.exceeds(self.settings.max_foreign_share) {
+    /// 回覆最後一段可能不足 [`MIN_UNITS`]（例如結尾的「谢谢。」）：漢字逐字判斷、不靠統計偵測，
+    /// 所以最後一段只要有漢字就照樣判斷；拼音文字的短句仍不判斷。
+    fn judge(&mut self, window: String, last: bool) -> Result<String, Rejected> {
+        let max = self.settings.max_foreign_share;
+        let mut share = foreign_share(&self.target, &window);
+        if last && share.judged < MIN_UNITS {
+            let hanzi: String = window.chars().filter(|&c| is_cjk(c)).collect();
+            share = foreign_share(&self.target, &hanzi);
+            if share.judged == 0 || share.ratio() <= max {
+                return Ok(window);
+            }
+        } else if !share.exceeds(max) {
             return Ok(window);
         }
         if self.retries_left == 0 {
@@ -281,39 +290,58 @@ impl Monitor {
     }
 
     /// 新串流還在逐字重複前文時先不放行：要看到不同的內容才知道重複到哪裡。
+    /// 重複可能從前文開頭或後段任一個詞、子句的開頭開始，只要還可能是其中之一就繼續等。
     fn take_lead(&mut self, text: &str) -> Option<String> {
         let Some(lead) = self.lead.as_mut() else {
             return Some(text.to_string());
         };
         lead.buffer.push_str(text);
         let buffered = lead.buffer.trim_start();
-        let sent = lead.sent.as_str();
-        if !sent.is_empty() && sent.starts_with(buffered) && buffered.len() < sent.len() {
+        let tail = lead.sent.trim_end();
+        if !buffered.is_empty()
+            && repeat_starts(tail).any(|p| {
+                let candidate = &tail[p..];
+                candidate.starts_with(buffered) && buffered.len() <= candidate.len()
+            })
+        {
             return None;
         }
-        let rest = strip_repeat(sent, &lead.buffer);
+        let rest = strip_repeat(&lead.sent, &lead.buffer);
         self.lead = None;
         Some(rest)
     }
 }
 
+/// 前文中重複可能開始的位置：開頭，以及空白或標點之後。漢字詞沒有分隔，
+/// 只從子句開頭算，避免把「想想」「看看」這類疊字當成重複。
+fn repeat_starts(tail: &str) -> impl Iterator<Item = usize> + '_ {
+    tail.char_indices().filter_map(move |(i, c)| {
+        let starts = !c.is_whitespace()
+            && tail[..i].chars().next_back().is_none_or(|prev| {
+                prev.is_whitespace() || !(prev.is_alphanumeric() || is_cjk(prev))
+            });
+        starts.then_some(i)
+    })
+}
+
+/// 去掉接續開頭重複的前文：重複的部分必須是前文從開頭或某個詞、子句開頭起的整段結尾，
+/// 而且在接續裡停在詞的邊界上（`is` 不會吃掉 `isn't` 的前半）。
 fn strip_repeat(sent: &str, continuation: &str) -> String {
     let trimmed = continuation.trim_start();
-    let rest = if !sent.is_empty() && trimmed.starts_with(sent.trim_end()) {
-        &trimmed[sent.trim_end().len()..]
-    } else {
-        // 模型也可能從前文的最後幾個字接起
-        let tail = sent.trim_end();
-        let overlap = trimmed
-            .char_indices()
-            .map(|(i, c)| i + c.len_utf8())
-            .take_while(|&end| end <= tail.len())
-            .filter(|&end| trimmed[..end].chars().count() >= 2 && tail.ends_with(&trimmed[..end]))
-            .last()
-            .unwrap_or(0);
-        &trimmed[overlap..]
-    };
-    let rest = rest.trim_start();
+    let tail = sent.trim_end();
+    let overlap = repeat_starts(tail)
+        .map(|p| &tail[p..])
+        .find(|repeated| {
+            let in_word = |c: char| c.is_alphanumeric() && !is_cjk(c);
+            trimmed.starts_with(repeated)
+                && !(repeated.chars().next_back().is_some_and(in_word)
+                    && trimmed[repeated.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(in_word))
+        })
+        .map_or(0, str::len);
+    let rest = trimmed[overlap..].trim_start();
     let needs_space = sent
         .chars()
         .last()
@@ -329,14 +357,15 @@ fn strip_repeat(sent: &str, continuation: &str) -> String {
     }
 }
 
-/// `.` 後面緊接字母或數字時不算句尾（3.5、e.g.）。
+/// `.` 後面緊接字母或數字時不算句尾（3.5、e.g.）；串流片段剛好停在 `.` 時還看不到下一個字，
+/// 要等下一個字到了才知道是不是句尾。
 fn is_sentence_end(text: &str, i: usize, c: char) -> bool {
     match c {
         '。' | '！' | '？' | '!' | '?' | '\n' => true,
-        '.' => !text[i + 1..]
+        '.' => text[i + 1..]
             .chars()
             .next()
-            .is_some_and(char::is_alphanumeric),
+            .is_some_and(|next| !next.is_alphanumeric()),
         _ => false,
     }
 }
@@ -614,6 +643,66 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_repeated_clause_streamed_in_small_pieces_is_shown_once() {
+        let sent = "You said justice matters most here, and that is an important point. ";
+        let mut m = Monitor::new("en", settings());
+        m.begin_continuation(sent);
+        let mut out = String::new();
+        for piece in [
+            "and that",
+            " is an important point.",
+            " But what if they were criminals?",
+        ] {
+            out += &m.push(piece).passed;
+        }
+        out += &m.finish().passed;
+        assert_eq!(out, "But what if they were criminals?");
+    }
+
+    #[test]
+    fn new_text_that_happens_to_match_the_last_characters_is_kept() {
+        assert_eq!(
+            strip_repeat("我們可以想想", "想想看別的例子"),
+            "想想看別的例子"
+        );
+        assert_eq!(strip_repeat("The answer is", "isn't it?"), " isn't it?");
+        assert_eq!(
+            strip_repeat("你說得很清楚，我們可以想想", "我們可以想想看別的例子"),
+            "看別的例子"
+        );
+    }
+
+    #[test]
+    fn a_period_at_the_end_of_a_piece_waits_for_the_next_character() {
+        let mut m = Monitor::new("en", settings());
+        assert_eq!(m.push("The price is about 3.").passed, "");
+        assert_eq!(
+            m.push("5 dollars. Is that fair?").passed,
+            "The price is about 3.5 dollars. "
+        );
+        assert_eq!(m.finish().passed, "Is that fair?");
+    }
+
+    #[test]
+    fn a_short_last_sentence_in_another_script_is_still_checked() {
+        let mut m = Monitor::new("zh-TW", settings());
+        assert!(m.push(ZH).rejected.is_none());
+        assert!(m.push("谢谢。").rejected.is_none());
+        assert!(m.finish().rejected.is_some());
+
+        let mut m = Monitor::new("zh-TW", settings());
+        m.push(ZH);
+        m.push("謝謝。");
+        assert_eq!(m.finish().passed, "謝謝。");
+
+        // 拼音文字的短句偵測不可靠，仍然不判斷
+        let mut m = Monitor::new("en", settings());
+        m.push(EN);
+        m.push(" ¿No?");
+        assert!(m.finish().rejected.is_none());
     }
 
     impl Monitor {
