@@ -78,9 +78,14 @@ type ServerEvent = {
   code?: string
 }
 
-export function realtimeUrl(conversationId: string, location: Pick<Location, 'protocol' | 'host'> = window.location): string {
+/** `language` 是學生目前的介面語言：伺服器以它辨識、合成，這場語音送出的訊息也以它回覆。 */
+export function realtimeUrl(
+  conversationId: string,
+  language: string,
+  location: Pick<Location, 'protocol' | 'host'> = window.location,
+): string {
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${scheme}//${location.host}/api/conversations/${conversationId}/voice`
+  return `${scheme}//${location.host}/api/conversations/${conversationId}/voice?language=${encodeURIComponent(language)}`
 }
 
 const microphoneReason = (e: unknown): RealtimeCloseReason => {
@@ -98,7 +103,12 @@ const microphoneReason = (e: unknown): RealtimeCloseReason => {
 const loggableCode = (code: unknown): string => (typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) ? code : 'unknown')
 
 /** 必須在使用者手勢內呼叫：AudioContext 要在這裡喚醒，之後才能沒有手勢地播放。 */
-export function createRealtimeSession(conversationId: string, cb: RealtimeCallbacks, interruptible: boolean): RealtimeSession {
+export function createRealtimeSession(
+  conversationId: string,
+  language: string,
+  cb: RealtimeCallbacks,
+  interruptible: boolean,
+): RealtimeSession {
   const ctrl = new AbortController()
   const ctx = new AudioContext({ latencyHint: 'interactive' })
   const player: PcmPlayer = createPcmPlayer(ctx, OUTPUT_RATE, () => settle(true))
@@ -358,7 +368,7 @@ export function createRealtimeSession(conversationId: string, cb: RealtimeCallba
   }
 
   const connect = (microphone: Microphone) => {
-    const ws = new WebSocket(realtimeUrl(conversationId))
+    const ws = new WebSocket(realtimeUrl(conversationId, language))
     socket = ws
     window.clearTimeout(watchdog)
     watchdog = window.setTimeout(() => fail('unreachable'), CONNECT_TIMEOUT_MS)

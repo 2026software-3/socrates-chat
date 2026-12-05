@@ -1,13 +1,36 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { EmptyBlock, ErrorBlock, LoadingBlock } from '@/components/page'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { ArrowLeft, Calendar, CalendarClock, Eye, Play } from 'lucide-react'
+import { EmptyBlock, Page } from '@/components/page'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { StatusChip } from '@/components/vedute/status-chip'
+import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
-import type { Available, Conversation } from '@/lib/types'
+import type { Available, Conversation, StudentActivity } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
+function activityStatusInfo(activity: StudentActivity) {
+  if (activity.completed) {
+    return { tone: 'inactive' as const, labelKey: 'student.available.completed' as const, ended: true }
+  }
+  if (activity.status === 'closed') {
+    return { tone: 'inactive' as const, labelKey: 'student.detail.statusClosed' as const, ended: true }
+  }
+  if (activity.status === 'draft') {
+    return { tone: 'draft' as const, labelKey: 'student.detail.statusDraft' as const, ended: false }
+  }
+  return { tone: 'active' as const, labelKey: 'student.detail.statusOpen' as const, ended: false }
+}
+
+/**
+ * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17 R02）：
+ * - 從教室活動進來時帶 `?activity=<id>`：依 DESIGN.md「教室活動・活動詳細」在白色內容區排版。
+ * - 從個人練習題庫進來時（不帶 `activity`）：顯示題目標題、引導問題與開始討論按鈕。
+ */
 export function TopicDetailPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -35,79 +58,172 @@ export function TopicDetailPage() {
     }
   }
 
-  if (!data) return loading ? <LoadingBlock /> : <ErrorBlock error={error} onRetry={reload} />
-
-  const topic = data.topics.find((x) => x.id === topicId)
-  const back = (
-    <Link to="/" className="text-muted-foreground text-sm underline">
-      {t('student.detail.back')}
-    </Link>
-  )
-  if (!topic) {
+  if (!data && loading) {
     return (
-      <div className="flex flex-col gap-4">
-        {back}
-        <EmptyBlock>{t('student.detail.notFound')}</EmptyBlock>
-      </div>
+      <Page title={t('student.available.title')}>
+        <SkeletonRegion loadingLabel={t('student.detail.loading')} className="max-w-3xl space-y-5">
+          <Skeleton className="h-5 w-48" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-32 w-full" />
+        </SkeletonRegion>
+      </Page>
     )
   }
+
+  if (!data) {
+    return (
+      <Page title={t('student.available.title')}>
+        <Alert kind="error" className="flex flex-wrap items-center justify-between gap-3">
+          <span>{errorText(t, error)}</span>
+          <Button variant="quiet" onClick={reload}>
+            {t('common.retry')}
+          </Button>
+        </Alert>
+      </Page>
+    )
+  }
+
+  const topic = data.topics.find((x) => x.id === topicId)
+  const activity = activityId ? data.activities.find((a) => a.id === activityId) : undefined
+
+  if (!topic) {
+    return (
+      <Page
+        title={t('student.available.title')}
+        crumbs={[{ label: t('student.detail.back'), to: '/' }]}
+      >
+        <div className="max-w-3xl space-y-4">
+          <Link to="/" className="type-body inline-flex min-h-11 items-center gap-1.5 text-ink-soft underline hover:text-chalk">
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            {t('student.detail.back')}
+          </Link>
+          <EmptyBlock>{t('student.detail.notFound')}</EmptyBlock>
+        </div>
+      </Page>
+    )
+  }
+
   const questions = topic.guiding_questions ?? []
-  const progress = activityId
-    ? data.activities.find((a) => a.id === activityId)?.topics.find((p) => p.topic_id === topicId)
+  const progress = activity?.topics.find((p) => p.topic_id === topicId)
+  const existing = progress?.conversation_id
+    ? {
+        conversation_id: progress.conversation_id,
+        ended: progress.conversation_status === 'ended',
+      }
     : undefined
-  const existing =
-    progress?.conversation_id
-      ? {
-          conversation_id: progress.conversation_id,
-          ended: progress.conversation_status === 'ended',
-        }
-      : undefined
+  const statusInfo = activity ? activityStatusInfo(activity) : null
+  const isActivityClosed = statusInfo?.ended ?? false
 
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
-      {back}
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl leading-8 font-medium break-words">{topic.title}</h1>
-        {topic.title_pending && <span role="status">{t('admin.dimensions.translationPending')}</span>}
-      </div>
-      {questions.length > 0 ? (
-        <section aria-labelledby="topic-guiding-heading" className="flex flex-col gap-3">
-          <h2 id="topic-guiding-heading" className="text-lg leading-7 font-medium">
-            {t('student.detail.guiding')}
-          </h2>
-          <ol className="flex list-decimal flex-col gap-2 pl-5">
-            {questions.map((q, i) => (
-              <li key={i} className="break-words whitespace-pre-line">
-                {q}
-                {topic.pending_questions?.includes(i) && <span role="status"> {t('admin.dimensions.translationPending')}</span>}
-              </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
-      {startError ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{errorText(t, startError)}</AlertTitle>
-        </Alert>
-      ) : null}
-      <div>
-        {existing ? (
-          <Button
-            variant="outline"
-            onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
-            aria-label={t(
-              existing.ended ? 'student.available.viewSummaryNamed' : 'student.available.continueNamed',
-              { title: topic.title },
-            )}
-          >
-            {t(existing.ended ? 'chat.list.viewSummary' : 'student.available.continue')}
-          </Button>
-        ) : (
-          <Button onClick={() => void start()} disabled={starting}>
-            {starting ? t('student.available.starting') : t('student.available.start')}
-          </Button>
+    <Page
+      title={topic.title}
+      description={activity ? activity.title : undefined}
+      crumbs={[
+        { label: activity ? activity.classroom_name : t('student.detail.back'), to: '/' },
+        ...(activity ? [{ label: activity.title }] : []),
+      ]}
+      actions={statusInfo ? <StatusChip tone={statusInfo.tone}>{t(statusInfo.labelKey)}</StatusChip> : undefined}
+    >
+      <div className="flex max-w-3xl flex-col gap-6">
+        {/* 翻譯中狀態提示（題目或活動標題待翻譯） */}
+        {(topic.title_pending || activity?.title_pending) && (
+          <div>
+            <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
+          </div>
         )}
+
+        {/* R02 活動 Meta 資訊列（教室名稱、發布時間、截止時間；發布人與書單待後端欄位） */}
+        {activity && (
+          <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
+            <span>{activity.classroom_name}</span>
+            {activity.opens_at && (
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {t('student.detail.opensAt', { date: formatDate(activity.opens_at, lang) })}
+              </span>
+            )}
+            {activity.closes_at && (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarClock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {t('student.detail.closesAt', { date: formatDate(activity.closes_at, lang) })}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* 教師填寫的活動說明（DESIGN.md：不用底色大卡，直接在白色內容區排） */}
+        {activity?.description && (
+          <section aria-labelledby="activity-description-heading" className="space-y-2">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 id="activity-description-heading" className="type-h3 text-ink">
+                {t('student.detail.activityDescription')}
+              </h2>
+              {activity.description_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
+            </div>
+            <p className="type-body break-words whitespace-pre-line text-ink">{activity.description}</p>
+          </section>
+        )}
+
+        {/* 本題引導問題 */}
+        {questions.length > 0 && (
+          <section
+            aria-labelledby="topic-guiding-heading"
+            className="space-y-3 border-t border-ink-faint pt-5"
+          >
+            <h2 id="topic-guiding-heading" className="type-h3 text-ink">
+              {t('student.detail.guiding')}
+            </h2>
+            <ol className="type-body flex list-decimal flex-col gap-2.5 pl-5 text-ink">
+              {questions.map((q, i) => (
+                <li key={i} className="break-words whitespace-pre-line">
+                  {q}
+                  {topic.pending_questions?.includes(i) && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        {startError ? <Alert kind="error">{errorText(t, startError)}</Alert> : null}
+
+        {/* 動作列：桌機「返回活動列表」（Quiet）在左、主要動作靠右；手機主要動作在上、滿寬 */}
+        <div className="flex flex-col-reverse gap-3 border-t border-ink-faint pt-4 md:flex-row md:items-center md:justify-end">
+          <Button variant="quiet" className="w-full md:w-auto" asChild>
+            <Link to="/">
+              <ArrowLeft aria-hidden="true" />
+              {activity ? t('student.detail.backToActivities') : t('student.detail.back')}
+            </Link>
+          </Button>
+
+          {existing ? (
+            <Button
+              variant={existing.ended || isActivityClosed ? 'quiet' : 'primary'}
+              className="w-full md:w-auto"
+              onClick={() => navigate(`/conversations/${existing.conversation_id}`)}
+              aria-label={t(
+                existing.ended || isActivityClosed
+                  ? 'student.available.viewSummaryNamed'
+                  : 'student.available.continueNamed',
+                { title: topic.title },
+              )}
+            >
+              <Eye aria-hidden="true" />
+              {t(
+                isActivityClosed
+                  ? 'student.detail.viewMyConversation'
+                  : existing.ended
+                    ? 'chat.list.viewSummary'
+                    : 'student.available.continue',
+              )}
+            </Button>
+          ) : !isActivityClosed ? (
+            <Button className="w-full md:w-auto" onClick={() => void start()} disabled={starting}>
+              {starting ? t('student.available.starting') : t('student.available.start')}
+              <Play aria-hidden="true" />
+            </Button>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </Page>
   )
 }

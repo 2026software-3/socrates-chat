@@ -1,0 +1,48 @@
+import { Info, TriangleAlert } from 'lucide-react'
+import { Tooltip } from 'radix-ui'
+import { useState, type ReactNode } from 'react'
+import { cn } from 'cn'
+
+export type InfoHintProps = {
+  /** info：一般說明；warn：需要留意的狀態（例如翻譯尚待完成）。 */
+  kind?: 'info' | 'warn'
+  /** 圖示按鈕的可及名稱，例如「說明」。 */
+  label: string
+  children: ReactNode
+  className?: string
+}
+
+/**
+ * 把補充說明收成一個圖示：滑過、聚焦或點一下時顯示內容。
+ * 觸控範圍 44×44，用負邊距讓圖示在文字旁不撐開版面。
+ */
+export function InfoHint({ kind = 'info', label, children, className }: InfoHintProps) {
+  const [open, setOpen] = useState(false)
+  const Icon = kind === 'warn' ? TriangleAlert : Info
+  return (
+    <Tooltip.Provider delayDuration={150}>
+      <Tooltip.Root open={open} onOpenChange={setOpen}>
+        <Tooltip.Trigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            data-vedute-info-hint={kind}
+            onClick={(event) => {
+              // Radix 預設點擊就關閉；這裡改成打開，觸控裝置才看得到。點別處、失焦或按 Esc 會關閉。
+              event.preventDefault()
+              setOpen(true)
+            }}
+            className={cn('vedute-info-hint', kind === 'warn' ? 'text-ochra' : 'text-ink-soft', className)}
+          >
+            <Icon aria-hidden className="size-4" />
+          </button>
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content side="top" align="start" sideOffset={2} collisionPadding={8} className="vedute-info-hint-content">
+            {children}
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  )
+}
