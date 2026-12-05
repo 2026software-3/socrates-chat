@@ -20,7 +20,7 @@ use crate::{
 };
 
 pub const MAX_MESSAGE_CHARS: usize = 4000;
-/// 還沒有回覆的學生訊息最多疊幾則（語音發言沒能開始這一輪、先存下來的那種）。
+/// 還沒有回覆的學生訊息最多疊幾則（語音併句或沒能開始這一輪、先存下來的那種）。
 const MAX_UNANSWERED_STACK: i64 = 5;
 
 pub fn routes() -> Router<AppState> {
@@ -738,6 +738,22 @@ pub(crate) async fn rejoin_message(
     if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
         return Ok(None);
     }
+    // 疊在未回覆訊息後面的學生訊息要有上限，避免靠反覆失敗無限累積
+    let unanswered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages
+         WHERE conversation_id = $1 AND role = 'student'
+           AND seq > COALESCE((SELECT max(seq) FROM messages
+                               WHERE conversation_id = $1 AND role <> 'student'), 0)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unanswered >= MAX_UNANSWERED_STACK {
+        return Err(ApiError::conflict(
+            "unanswered_message",
+            "上一則訊息還沒有回覆",
+        ));
+    }
     // 回合數不變：接著說的這則與上一則同一回合
     let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
     tx.commit().await?;
@@ -775,19 +791,6 @@ pub(crate) async fn save_unsent_message(
     }
     let saved = match submit_message(state, user, id, content, source, language, true).await {
         Err(e) if e.code == "unanswered_message" => {
-            // 疊在後面的沒有回合數、也不呼叫 AI，但列數要有上限，不能靠反覆失敗無限累積
-            let unanswered: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM messages
-                 WHERE conversation_id = $1 AND role = 'student'
-                   AND seq > COALESCE((SELECT max(seq) FROM messages
-                                       WHERE conversation_id = $1 AND role <> 'student'), 0)",
-            )
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
-            if unanswered >= MAX_UNANSWERED_STACK {
-                return Err(e);
-            }
             rejoin_message(state, user, id, content, source).await?
         }
         other => Some(other?),

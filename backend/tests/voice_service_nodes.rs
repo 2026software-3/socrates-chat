@@ -608,6 +608,47 @@ async fn when_every_node_fails_the_request_fails_after_one_retry(pool: PgPool) {
     assert_eq!(x.hits() + y.hits() + z.hits(), 2, "one try plus one retry");
 }
 
+/// 上層（辨識重試）靠錯誤類別決定要不要再試：暫時性的（5xx、連不上、沒有節點）值得再試，
+/// 請求本身被拒的再試也沒用。
+#[sqlx::test]
+async fn the_error_class_survives_so_callers_can_tell_transient_from_final(pool: PgPool) {
+    use socrates_chat_backend::voice_orchestrator::VoiceBackendError;
+    let (sick, picky) = (fake().await, fake().await);
+    sick.set_status(503);
+    picky.set_status(400);
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+    let client = asr(&r);
+
+    assert_eq!(
+        client.transcribe(vec![0; 4], "en").await,
+        Err(VoiceBackendError::Unreachable),
+        "no node at all is worth retrying: a probe may bring one back"
+    );
+
+    let sick_node = add(&r, &a.admin, "sick", "asr", &sick.url).await;
+    assert_eq!(
+        client.transcribe(vec![0; 4], "en").await,
+        Err(VoiceBackendError::ServerError)
+    );
+    assert_eq!(
+        patch(
+            &r,
+            &a.admin,
+            sick_node["id"].as_str().unwrap(),
+            json!({"status": "disabled"})
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    add(&r, &a.admin, "picky", "asr", &picky.url).await;
+    assert_eq!(
+        client.transcribe(vec![0; 4], "en").await,
+        Err(VoiceBackendError::Failed)
+    );
+}
+
 #[sqlx::test]
 async fn no_node_means_failure_without_any_request(pool: PgPool) {
     let r = rig(pool, test_config());
