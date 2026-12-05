@@ -20,6 +20,8 @@ use crate::{
 };
 
 pub const MAX_MESSAGE_CHARS: usize = 4000;
+/// 還沒有回覆的學生訊息最多疊幾則（語音發言沒能開始這一輪、先存下來的那種）。
+const MAX_UNANSWERED_STACK: i64 = 5;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -766,8 +768,26 @@ pub(crate) async fn save_unsent_message(
     source: &str,
     language: Option<&str>,
 ) -> Result<(), ApiError> {
+    // 與送出訊息同樣的長度規則；呼叫端不必各自檢查
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError::invalid_message());
+    }
     let saved = match submit_message(state, user, id, content, source, language, true).await {
         Err(e) if e.code == "unanswered_message" => {
+            // 疊在後面的沒有回合數、也不呼叫 AI，但列數要有上限，不能靠反覆失敗無限累積
+            let unanswered: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM messages
+                 WHERE conversation_id = $1 AND role = 'student'
+                   AND seq > COALESCE((SELECT max(seq) FROM messages
+                                       WHERE conversation_id = $1 AND role <> 'student'), 0)",
+            )
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+            if unanswered >= MAX_UNANSWERED_STACK {
+                return Err(e);
+            }
             rejoin_message(state, user, id, content, source).await?
         }
         other => Some(other?),

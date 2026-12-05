@@ -1509,3 +1509,103 @@ async fn an_utterance_still_waiting_for_the_student_to_finish_is_saved_when_the_
     assert_eq!(saved, vec!["第一句"]);
     assert_eq!(r.ai.request_count(), 0, "saving must not start a reply");
 }
+
+/// 連上、說一句、等到這一輪失敗、等伺服器收掉會話。
+async fn speak_until_the_turn_fails(r: &Rig, port: u16, conv: &str, cookie: &str) {
+    let (mut tx, mut rx) = connect_voice(port, conv, cookie).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "socrates.turn.failed" {
+            break;
+        }
+    }
+    timeout(Duration::from_secs(5), async {
+        while rx.next().await.is_some() {}
+    })
+    .await
+    .expect("the server should close the failed session");
+}
+
+#[sqlx::test]
+async fn unsent_utterances_do_not_pile_up_without_a_limit(pool: PgPool) {
+    let r = direct_rig(
+        pool.clone(),
+        vec![Fail, Fail],
+        FakeAsr::new(["一", "二", "三", "四", "五", "六", "七"]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+
+    for _ in 0..7 {
+        speak_until_the_turn_fails(&r, port, &conv, &a.student).await;
+    }
+
+    assert_eq!(
+        student_messages(&pool, &conv).await,
+        vec!["一", "二", "三", "四", "五"],
+        "at most five unanswered student messages are kept"
+    );
+}
+
+#[sqlx::test]
+async fn an_oversized_pending_utterance_is_not_saved(pool: PgPool) {
+    let asr_gate = Arc::new(Notify::new());
+    let too_long: &'static str = Box::leak("字".repeat(4001).into_boxed_str());
+    let r = direct_rig(
+        pool.clone(),
+        vec![],
+        FakeAsr::gated(asr_gate.clone(), [too_long]),
+        FakeTts::new(vec![1u8; 4800]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice(port, &conv, &a.student).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_stopped" {
+            break;
+        }
+    }
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 8).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "input_audio_buffer.speech_started" {
+            break;
+        }
+    }
+    asr_gate.notify_one();
+    loop {
+        if next_event(&mut rx).await["type"]
+            == "conversation.item.input_audio_transcription.completed"
+        {
+            break;
+        }
+    }
+    tx.close().await.unwrap();
+    // 伺服器存完（或決定不存）才會送出結束的 Close
+    timeout(Duration::from_secs(5), async {
+        while rx.next().await.is_some() {}
+    })
+    .await
+    .expect("the server should close the session");
+
+    assert!(student_messages(&pool, &conv).await.is_empty());
+}
