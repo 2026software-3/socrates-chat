@@ -436,6 +436,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       {s.id && s.has_account ? (
         <RosterActionButton
           classroomDetail={classroomDetail}
+          disabled={classroom.is_archived}
           aria-label={t('teacher.roster.correctLabel', { number: s.student_number })}
           onClick={() => setToCorrect(s)}
         >
@@ -493,7 +494,12 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       <MoreMenu
         label={t('common.moreActions', { name: s.display_name ?? who })}
         items={[
-          !!s.id && s.has_account && { label: t('teacher.roster.correctNumber'), icon: IdCard, onSelect: () => setToCorrect(s) },
+          !!s.id && s.has_account && {
+            label: t('teacher.roster.correctNumber'),
+            icon: IdCard,
+            disabled: classroom.is_archived,
+            onSelect: () => setToCorrect(s),
+          },
           reset && { label: t('admin.reset.resetConfirm'), icon: KeyRound, onSelect: () => setToReset(reset) },
           isAdmin && s.has_account && (s.disabled
             ? { label: t('teacher.roster.enable'), icon: CircleCheck, disabled: pending, onSelect: () => void enable(s.id!) }

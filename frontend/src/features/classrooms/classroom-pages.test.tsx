@@ -321,6 +321,17 @@ describe('Vedute classroom detail and student roster', () => {
     expect(body).toEqual({ student_number: '87654321b' })
   })
 
+  it('disables student number correction in an archived classroom', async () => {
+    mockApi()
+    server.use(
+      http.get('/api/classrooms', () => HttpResponse.json([{ ...classroom(ROOM_A, '合成封存教室'), is_archived: true }])),
+      http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
+    )
+    renderAt(`${detail}/students`)
+    await userEvent.click(await screen.findByRole('button', { name: /的更多操作$/ }))
+    expect(await screen.findByRole('menuitem', { name: '更正學號' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('searches from a placeholder-labelled field and imports the roster from an E04 dialog', async () => {
     mockApi()
     const bodies: unknown[] = []

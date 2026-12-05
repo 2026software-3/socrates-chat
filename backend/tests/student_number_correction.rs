@@ -453,3 +453,66 @@ async fn audit_migration_preserves_existing_records_and_can_be_run_twice(pool: P
     sqlx::query("INSERT INTO audit_logs (action, target_email) VALUES ('student_number_corrected', 'another-synthetic-user-id')")
         .execute(&pool).await.unwrap();
 }
+
+// 封存教室的名單唯讀：教師只能透過自己未封存的教室更正學號；管理者不受此限（S-01.4）。
+#[sqlx::test]
+async fn archived_classrooms_do_not_let_teachers_correct_numbers(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let id = student_id(&pool).await;
+    sqlx::query("UPDATE classrooms SET is_archived = true WHERE id = $1::uuid")
+        .bind(&a.classroom)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for body in [
+        json!({"student_number":"12345678B"}),
+        json!({"student_number":"bad"}),
+    ] {
+        assert_json_error(
+            correct(&app, id, Some(&a.teacher), body).await,
+            StatusCode::CONFLICT,
+            "classroom_archived",
+        )
+        .await;
+    }
+    assert_number(&pool, id, "10000000A").await;
+    assert_no_effects(&pool).await;
+
+    let active = create_classroom(&app, &a.teacher, "未封存的教室").await;
+    assert!(
+        import_roster_linking_emails(&app, &a.teacher, &active, "學生,10000000A")
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        correct(
+            &app,
+            id,
+            Some(&a.teacher),
+            json!({"student_number":"12345678B"})
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_number(&pool, id, "12345678B").await;
+
+    sqlx::query("UPDATE classrooms SET is_archived = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        correct(
+            &app,
+            id,
+            Some(&a.admin),
+            json!({"student_number":"12345678C"})
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_number(&pool, id, "12345678C").await;
+}

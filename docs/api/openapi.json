@@ -12753,7 +12753,7 @@
             }
           },
           "409": {
-            "description": "student_number_in_use / not_a_student",
+            "description": "student_number_in_use / not_a_student / classroom_archived：教師只在自己已封存的教室名單內看得到此學生",
             "content": {
               "application/json": {
                 "schema": {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { RosterPage } from './roster-page'
-import { mockClassrooms, renderTeacherPage, ROOM_A, student } from './test-helpers'
+import { classroom, mockClassrooms, renderTeacherPage, ROOM_A, student } from './test-helpers'
 import { apiError, pageOf } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -99,5 +99,14 @@ describe('student number correction', () => {
     await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('系統發生錯誤，請稍後再試。'))
     expect(calls).toBe(1)
     expect(input).toHaveValue('87654321B')
+  })
+
+  it('disables correction in an archived classroom', async () => {
+    mockClassrooms([{ ...classroom(ROOM_A, '合成封存教室'), is_archived: true }])
+    server.use(http.get(`/api/classrooms/${ROOM_A}/students`, () => pageOf([
+      student(null, { id, student_number: '11234567A', display_name: '測試學生' }),
+    ], null, { total: 1 })))
+    renderTeacherPage(<RosterPage />)
+    expect(await screen.findByRole('button', { name: '更正 11234567A 的學號' })).toBeDisabled()
   })
 })

@@ -112,7 +112,7 @@ pub(crate) struct CorrectStudentNumberBody {
     responses(
         (status = 204, description = "已更正；相同學號不重複稽核與通知"),
         (status = 400, description = "invalid_body / invalid_student_number", body = crate::error::ErrorBody),
-        (status = 409, description = "student_number_in_use / not_a_student", body = crate::error::ErrorBody),
+        (status = 409, description = "student_number_in_use / not_a_student / classroom_archived：教師只在自己已封存的教室名單內看得到此學生", body = crate::error::ErrorBody),
         crate::error::CommonErrors
     )
 )]
@@ -129,8 +129,12 @@ pub(crate) async fn correct_student_number(
         .bind(crate::roster::IMPORT_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
-    let account: Option<(Option<String>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT u.email, u.student_id, u.is_admin FROM users u
+    // in_active_classroom：學生是否在操作者自己某間未封存教室的名單內；封存教室的名單唯讀（S-01.4、S-14）。
+    let account: Option<(Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT u.email, u.student_id, u.is_admin, EXISTS (
+             SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
+             WHERE e.user_id = u.id AND c.created_by = $3 AND NOT c.is_archived
+         ) FROM users u
          WHERE u.id = $1 AND ($2 OR EXISTS (
              SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
              WHERE e.user_id = u.id AND c.created_by = $3
@@ -141,7 +145,8 @@ pub(crate) async fn correct_student_number(
     .bind(cu.user.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (email, old_number, is_admin) = account.ok_or_else(ApiError::not_found)?;
+    let (email, old_number, is_admin, in_active_classroom) =
+        account.ok_or_else(ApiError::not_found)?;
     if old_number.is_none()
         || is_admin
         || if let Some(email) = &email {
@@ -151,6 +156,9 @@ pub(crate) async fn correct_student_number(
         }
     {
         return Err(ApiError::conflict("not_a_student", "只能更正學生學號"));
+    }
+    if !cu.roles.admin && !in_active_classroom {
+        return Err(ApiError::classroom_archived());
     }
     let Json(body) =
         body.map_err(|_| ApiError::bad_request("invalid_body", "請求內容不符合格式"))?;
