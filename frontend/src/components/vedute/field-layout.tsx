@@ -3,6 +3,8 @@ import { Label } from '@/components/ui/label'
 
 export type FieldLabels = {
   label: ReactNode
+  /** 標籤只給輔助技術讀；畫面上靠 placeholder 說明（例如搜尋欄）。 */
+  hideLabel?: boolean
   description?: string
   error?: string
 }
@@ -14,7 +16,7 @@ type ControlAttributes = {
 }
 
 export function FieldLayout({
-  id, label, description, error, describedBy, children,
+  id, label, hideLabel = false, description, error, describedBy, children,
 }: FieldLabels & {
   id?: string
   describedBy?: string
@@ -28,7 +30,7 @@ export function FieldLayout({
 
   return (
     <div className="grid min-w-0 gap-1">
-      <Label htmlFor={controlId} className="vedute-label type-note text-ink-soft">{label}</Label>
+      <Label htmlFor={controlId} className={hideLabel ? 'sr-only' : 'vedute-label type-note text-ink-soft'}>{label}</Label>
       {children({
         id: controlId,
         'aria-describedby': descriptionIds || undefined,

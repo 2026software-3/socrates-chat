@@ -198,7 +198,18 @@ pub fn in_component_span_with_target<'a, F: Future>(
             request_id = request_id.as_deref(),
             route = route.as_deref(),
         );
-        scope_trace(child, future).instrument(span).await
+        let span_id = child.span_id.clone();
+        let parent_span_id = child.parent_span_id.clone();
+        let traced = scope_trace(child, future).instrument(span);
+        crate::trace_spans::timed(
+            span_id,
+            parent_span_id,
+            component,
+            operation,
+            target.map(str::to_owned),
+            traced,
+        )
+        .await
     }
 }
 

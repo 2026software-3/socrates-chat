@@ -18,6 +18,7 @@ export type FailureClass =
 export type DiagnosticEvent = {
   occurred_at: string
   request_id: string
+  trace_id?: string | null
   kind: DiagnosticKind
   failure_class: FailureClass
   function: string
@@ -134,6 +135,7 @@ export type Filters = {
   kind: '' | DiagnosticKind
   failure_class: '' | FailureClass
   request_id: string
+  trace_id: string
   user_id: string
   classroom_id: string
 }
@@ -144,6 +146,7 @@ export const EMPTY_FILTERS: Filters = {
   kind: '',
   failure_class: '',
   request_id: '',
+  trace_id: '',
   user_id: '',
   classroom_id: '',
 }
