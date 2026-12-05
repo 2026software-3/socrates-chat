@@ -1,7 +1,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{get, import_roster_linking_emails, json_body, json_req, login_as, seed_actors, send, test_app, Actors};
+use common::{
+    Actors, get, import_roster_linking_emails, json_body, json_req, login_as, seed_actors, send,
+    test_app,
+};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -199,7 +202,10 @@ async fn student_reads_active_activity_topic_books_with_scoped_fields(pool: PgPo
     assert_eq!(book["isbn"], "9789570841527");
     assert_eq!(book["source_url"], "https://example.test/republic");
     assert_eq!(book["description"], "探討正義與城邦制度的經典對話錄。");
-    assert_eq!(book["recommendation_note"], "建議先讀第一卷角色對正義的辯論。");
+    assert_eq!(
+        book["recommendation_note"],
+        "建議先讀第一卷角色對正義的辯論。"
+    );
     assert!(book.get("is_active").is_none());
     assert!(book.get("created_by").is_none());
     assert!(book.get("updated_at").is_none());

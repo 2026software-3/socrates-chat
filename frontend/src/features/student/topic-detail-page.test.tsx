@@ -181,12 +181,12 @@ describe('student topic detail page', () => {
     expect(screen.getByRole('link', { name: /返回活動列表/ })).toHaveAttribute('href', '/')
   })
 
-  it('shows deleted account fallback when publisher_name is null', async () => {
+  it('hides publisher item when publisher_name is null', async () => {
     mockCatalog([topic()], [makeActivity({ publisher_name: null })])
     renderDetail('/topics/top-1?activity=act-1')
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
-    expect(screen.getByText('發布人：已刪除帳號')).toBeInTheDocument()
+    expect(screen.queryByText(/發布人/)).toBeNull()
   })
 
   it('shows teacher recommended books for an activity topic and filters unsafe URLs', async () => {

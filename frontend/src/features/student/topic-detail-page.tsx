@@ -118,11 +118,8 @@ export function TopicDetailPage() {
     : undefined
   const statusInfo = activity ? activityStatusInfo(activity) : null
   const isActivityClosed = statusInfo?.ended ?? false
-  const publisherLabel = activity
-    ? t('student.detail.publisher', {
-        name: activity.publisher_name?.trim() || t('student.detail.publisherDeleted'),
-      })
-    : null
+  const publisherName = activity?.publisher_name?.trim()
+  const publisherLabel = publisherName ? t('student.detail.publisher', { name: publisherName }) : null
   const showBooksSection = Boolean(activity) && (books.loading || Boolean(books.error) || (books.data?.length ?? 0) > 0)
 
   return (
