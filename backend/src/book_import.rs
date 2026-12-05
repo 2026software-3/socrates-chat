@@ -1,4 +1,3 @@
-//! Developer-only CSV import; no upload endpoint and no implicit topic associations.
 #[derive(Debug, PartialEq)]
 pub struct CsvRow {
     pub line: usize,
@@ -246,7 +245,6 @@ pub async fn import_csv(
                 } else if data.isbn.is_some() && candidate.isbn.is_none() {
                     pending = Some("version_unconfirmed".into());
                 } else {
-                    // Preserve original values; each supplied field is independently validated.
                     let mut adopted = false;
                     macro_rules! fill {
                         ($field:ident) => {

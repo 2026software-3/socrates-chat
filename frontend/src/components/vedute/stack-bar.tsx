@@ -12,7 +12,6 @@ export type StackBarSegment = {
   tone?: StackBarTone
 }
 
-/** DESIGN.md The No Right-or-Wrong Rule：龐貝藍 → 赭金 → 銅綠 → 淡墨未表態 */
 const DEFAULT_TONES: readonly StackBarTone[] = ['caeruleum', 'ochra', 'aerugo', 'neutral']
 
 function toneClass(tone: StackBarTone, onPaper: boolean): string {
@@ -70,7 +69,8 @@ export function StackBar({
     >
       <div
         aria-hidden="true"
-        className={cn('flex w-full overflow-hidden', barHeight, !hasData && emptyTrack)}
+        // Figma E12：各段之間留 2px 紙色空隙；用 flex-grow 依比例分配，扣掉空隙後仍剛好填滿
+        className={cn('flex w-full gap-0.5 overflow-hidden', barHeight, !hasData && emptyTrack)}
       >
         {hasData &&
           resolved.map((segment, index) =>
@@ -79,8 +79,8 @@ export function StackBar({
                 key={`${segment.label}-${index}`}
                 data-vedute-segment=""
                 data-tone={segment.tone}
-                style={{ width: `${segment.percent}%` }}
-                className={cn('h-full shrink-0', toneClass(segment.tone, onPaper))}
+                style={{ flexGrow: segment.percent }}
+                className={cn('h-full min-w-px basis-0', toneClass(segment.tone, onPaper))}
               />
             ) : null,
           )}
@@ -95,14 +95,15 @@ export function StackBar({
           {resolved.map((segment, index) => (
             <li
               key={`${segment.label}-${index}`}
-              className="type-note inline-flex items-center gap-1.5 text-ink-soft"
+              // 長標籤換行時，色塊與數字對齊第一行
+              className="type-note inline-flex min-w-0 items-baseline gap-1.5 text-ink-soft"
             >
               <span
                 aria-hidden="true"
                 className={cn('size-2.5 shrink-0', toneClass(segment.tone, onPaper))}
               />
-              <span>{segment.label}</span>
-              <span>{segment.valueLabel ?? segment.value}</span>
+              <span className="min-w-0 wrap-anywhere">{segment.label}</span>
+              <span className="shrink-0">{segment.valueLabel ?? segment.value}</span>
             </li>
           ))}
         </ul>

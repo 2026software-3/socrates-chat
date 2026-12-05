@@ -1,5 +1,3 @@
-//! 示範模式（DEMO_MODE）：啟動時建立固定密碼的示範教師與學生，登入頁列出來給發表時一鍵填入。
-
 mod common;
 use axum::{Router, body::Body, http::Response, http::StatusCode};
 use common::*;

@@ -18,14 +18,14 @@ import { StageIndicator } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
-import { useT } from '@/i18n'
+import { translate, useI18n, useT } from '@/i18n'
+import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
-/** 後端訊息 → assistant-ui 的初始訊息（只取文字；question_type 等中繼資料不進畫面）。 */
 function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
   return detail.messages.map((m) => ({
     id: m.id,
@@ -36,32 +36,33 @@ function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
   }))
 }
 
-/** 單一對話：標題與階段、對話串、結束討論與總結。`detail` 只在載入時使用，之後狀態由本元件維護。 */
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
+  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
+  const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [stage, setStage] = useState(detail.stage)
   const [suggestEnd, setSuggestEnd] = useState(detail.converge_ready)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
-  // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
     Math.max(0, detail.messages.filter((m) => m.role === 'student').length - detail.turn_count),
   )
 
-  // 下一則學生訊息的輸入來源：語音輸入後送出時記錄為語音（S-05.4），送出後回到文字
   const messageSource = useMessageSource()
+  const { lang } = useI18n()
+  const language = useLatestLanguage(lang)
 
   const voiceTurns = useMemo(() => createVoiceTurns(), [])
 
   const adapter = useMemo(
     () =>
       createChatAdapter({
-        conversationId: detail.id,
+        conversationId: loaded.id,
         takeSource: messageSource.take,
+        takeLanguage: language.take,
         takeVoiceTurn: voiceTurns.take,
-        persistedIds: detail.messages.filter((m) => m.role === 'student').map((m) => m.id),
-        // 達回合上限：對話已自動結束、總結產生中，不會有串流
+        persistedIds: loaded.messages.filter((m) => m.role === 'student').map((m) => m.id),
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
@@ -69,29 +70,28 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         onDone: (done) => {
           setStage(done.stage)
           setSuggestEnd(done.suggest_end)
-          // AI 的結束語：討論已結束、總結產生中
           if (done.ended) setStatus('ended')
         },
       }),
-    [detail, messageSource, voiceTurns],
+    [loaded, messageSource, language, voiceTurns],
   )
-  const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
+  const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
 
-  // 離開對話頁時回覆還在產生：回來後直接接上（只重開串流），不必按重試
   const resumed = useRef(false)
   useEffect(() => {
-    const last = detail.messages.at(-1)
-    if (resumed.current || !detail.generating || last?.role !== 'student') return
+    const last = loaded.messages.at(-1)
+    if (resumed.current || !loaded.generating || last?.role !== 'student') return
     resumed.current = true
     runtime.thread.startRun({ parentId: last.id })
-  }, [detail, runtime])
+  }, [loaded, runtime])
 
-  // 伺服器端語音的辨識與聲音目前只有中文（見 docs/specs/cascade-voice-spike.md）
+  // 伺服器端即時語音支援繁中、英文與西文三語（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
-    if (!detail.voice_realtime || detail.language !== 'zh-TW') return undefined
+    if (!loaded.voice_realtime || !['zh-TW', 'en', 'es'].includes(loaded.language)) return undefined
     return {
-      conversationId: detail.id,
+      conversationId: loaded.id,
+      language: lang,
       turns: voiceTurns,
       appendStudent(text, { followUp }) {
         if (followUp) setUncounted((n) => n + 1)
@@ -99,28 +99,25 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       },
       onSettled() {
         markAiUsageStale()
-        // 語音回合沒有 SSE 的 done 事件；達回合上限而結束時也靠這裡切成唯讀
         api
-          .get<ConversationDetail>(`/api/conversations/${detail.id}`)
+          .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
             setStage(d.stage)
             setSuggestEnd(d.converge_ready)
             setStatus(d.status)
-            // 回合數以後端為準：多出來的學生訊息是後端沒算回合的接話
             const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
             setUncounted(Math.max(0, students - d.turn_count))
           })
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [detail, runtime, voiceTurns])
+  }, [loaded, lang, runtime, voiceTurns])
 
   const ended = status === 'ended'
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
   )
-  // 單場雷達圖依賴總結：總結成功後才顯示它的計算狀態
   const [summaryReady, setSummaryReady] = useState(false)
 
   async function endDiscussion() {
@@ -128,7 +125,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     setEnding(true)
     setEndError(undefined)
     try {
-      // 202 開始產生總結；已結束時為 200
       await api.post(`/api/conversations/${detail.id}/end`)
       wakeAiJobs()
       setStatus('ended')
@@ -150,11 +146,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
               <Badge variant={ended ? 'secondary' : 'default'}>{t(`chat.status.${status}`)}</Badge>
             </div>
-            {guidingQuestion ? (
-              <p data-testid="guiding-question" className="text-muted-foreground text-sm break-words whitespace-pre-line">
-                {guidingQuestion}
-              </p>
-            ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <RoundCount uncounted={uncounted} />
               <StageIndicator stage={stage} />
@@ -176,10 +167,11 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         </header>
 
         <ChatThread
+          opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
           showComposer={!ended}
           composerDisabled={ending}
-          language={detail.language}
           topicId={detail.topic_id}
+          language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
         />
@@ -196,7 +188,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   )
 }
 
-/** 把對話題名與即時回合數同步到專注殼層的 BackHeader（F-41.4）。 */
 function FocusHeaderSync({ title, uncounted }: { title: string; uncounted: number }) {
   const t = useT()
   const count = Math.max(0, useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted)
@@ -204,7 +195,6 @@ function FocusHeaderSync({ title, uncounted }: { title: string; uncounted: numbe
   return null
 }
 
-/** 回合數：學生送出幾則訊息就是第幾回合（扣掉後端不算回合的接話）；跟著對話串即時更新。 */
 function RoundCount({ uncounted }: { uncounted: number }) {
   const t = useT()
   const count = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
@@ -220,7 +210,6 @@ type EndProps = {
   onConfirm: () => Promise<void>
 }
 
-/** 結束討論：按鈕（AI 回覆中停用）＋確認對話框＋建議收斂的提示。 */
 function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConfirm }: EndProps) {
   const t = useT()
   const running = useAuiState((s) => s.thread.isRunning)
@@ -262,9 +251,17 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
         confirmLabel={t('chat.end.confirm')}
         pending={pending}
         error={error}
-        // 成功後對話變成 ended，整個元件卸載；失敗則保持開啟並顯示錯誤
         onConfirm={() => void onConfirm()}
       />
     </>
   )
+}
+
+/** 切換介面語言時不必重建 adapter。 */
+function useLatestLanguage(lang: string) {
+  const ref = useRef(lang)
+  useEffect(() => {
+    ref.current = lang
+  }, [lang])
+  return useMemo(() => ({ take: () => ref.current }), [])
 }

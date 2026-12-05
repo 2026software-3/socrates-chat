@@ -1,10 +1,6 @@
-//! OpenAPI 契約測試：各功能的路徑、請求與回應格式（原本分散在四個測試檔，合併以減少編譯與連結單位）。
-
 mod common;
 
 mod classroom {
-    //! F-28.1 classroom API contract coverage.
-
     use serde_json::Value;
     use socrates_chat_backend::openapi;
 
@@ -59,8 +55,6 @@ mod classroom {
 }
 
 mod classroom_scope {
-    //! F-28.3 活動與對話歸屬教室的 API 契約：請求與回應格式（教室以明確的參數傳遞）。
-
     use serde_json::Value;
     use socrates_chat_backend::openapi;
 
@@ -88,7 +82,6 @@ mod classroom_scope {
             activity.get("classroom_id").is_some(),
             "Activity.classroom_id"
         );
-        // 教室建立後不可更改：PATCH 沒有這個欄位
         let patch = &doc["components"]["schemas"]["ActivityPatch"]["properties"];
         assert!(patch.get("classroom_id").is_none());
 
@@ -121,7 +114,6 @@ mod classroom_scope {
         let conversation = &doc["components"]["schemas"]["Conversation"]["properties"];
         let field = &conversation["classroom_id"];
         assert!(field.is_object(), "Conversation.classroom_id");
-        // 個人練習為 null
         let nullable = field["type"]
             .as_array()
             .is_some_and(|t| t.iter().any(|t| t == "null"))
@@ -187,7 +179,6 @@ mod classroom_scope {
         assert!(row.get("classroom_id").is_some(), "SummaryRow.classroom_id");
     }
 
-    /// F-29.3：總結列帶有活動完成狀態與題目、活動 ID。
     #[test]
     fn summary_rows_contract_supports_activity_completion() {
         let doc = document();
@@ -202,8 +193,6 @@ mod classroom_scope {
 }
 
 mod roster {
-    //! F-28.2 修課名單 API 契約：路徑、方法與回應格式（教室為路徑的一部分）。
-
     use socrates_chat_backend::openapi;
 
     #[test]
@@ -300,7 +289,6 @@ mod roster {
         }
     }
 
-    /// #446：學號叫 `student_number`，學生的使用者 UUID 叫 `student_user_id`，API 不再有 `student_id`。
     #[test]
     fn student_identifiers_are_named_apart() {
         let document = serde_json::to_value(openapi::document()).unwrap();
@@ -325,7 +313,6 @@ mod roster {
         assert!(!text.contains("confirm_student_id"));
     }
 
-    /// F-30.2：名單、教師總結列表與 `/api/me` 都帶學號。
     #[test]
     fn roster_summaries_and_me_carry_the_student_number() {
         let document = serde_json::to_value(openapi::document()).unwrap();
@@ -345,8 +332,6 @@ mod roster {
 }
 
 mod voice {
-    //! S-05.4 語音辨識 API 契約。
-
     use socrates_chat_backend::openapi;
 
     #[test]
@@ -486,16 +471,12 @@ fn radar_contract_exposes_status_retry_and_scores_without_the_rubric() {
     assert!(dimension.get("rubric").is_none());
 }
 
-/// utoipa 以型別名稱註冊 schema；兩個同名的 `ToSchema` 型別在 OpenAPI 裡會互相覆蓋
-/// （曾讓 `/api/admin/users/{id}/status` 的請求格式變成客訴的 `StatusBody`），所以名稱不可重複。
+/// utoipa 以型別名稱註冊 schema；兩個同名的 `ToSchema` 型別在 OpenAPI 裡會互相覆蓋，所以名稱不可重複。
 mod schema_names {
     use std::{collections::BTreeMap, fs, path::Path};
 
-    /// 形狀完全相同、覆蓋也無妨的同名型別。
     const IDENTICAL: &[&str] = &["Localized"];
 
-    /// 一段原始碼裡，`ToSchema` 型別在 OpenAPI 裡註冊的名稱（`#[schema(as = path::Name)]` 會改名）。
-    /// 逐行掃描：認得多行 `#[derive(…)]`、`pub(crate)`／`pub(super)`／`pub(in …)`，不需要額外的解析套件。
     fn schema_names_in(text: &str) -> Vec<String> {
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         let mut names = Vec::new();
@@ -520,7 +501,6 @@ mod schema_names {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
-            // 往回收集緊鄰的屬性與註解，直到上一個項目結束
             let mut attributes = String::new();
             for previous in lines[..i].iter().rev() {
                 if previous.ends_with('}') || previous.ends_with(';') || previous.ends_with('{') {
@@ -592,10 +572,6 @@ pub(in crate::x) enum D { One }
     }
 }
 
-/// 整份 OpenAPI 與進版控的快照（`docs/api/openapi.json`）逐項比對。
-/// 前端的契約測試（`frontend/src/test/contract.test.ts`）用同一份快照驗證 MSW 假後端的回應，
-/// 所以 API 有任何變動，都要明確更新快照，前端才會發現假後端落後。
-/// 更新方式：`UPDATE_OPENAPI_SNAPSHOT=1 cargo test --test openapi_contract snapshot`。
 mod snapshot {
     use socrates_chat_backend::openapi;
     use std::path::PathBuf;

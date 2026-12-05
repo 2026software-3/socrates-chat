@@ -110,7 +110,7 @@ describe('realtime session', () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve()
   }
   async function connected(interruptible = true) {
-    const session = createRealtimeSession('conv1', cb, interruptible)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, interruptible)
     await flush()
     FakeSocket.last.open()
     await flush()
@@ -149,12 +149,12 @@ describe('realtime session', () => {
   })
 
   it('builds a same-origin websocket url', () => {
-    expect(realtimeUrl('c1', { protocol: 'https:', host: 'a.example' })).toBe('wss://a.example/api/conversations/c1/voice')
-    expect(realtimeUrl('c1', { protocol: 'http:', host: 'localhost:5173' })).toBe('ws://localhost:5173/api/conversations/c1/voice')
+    expect(realtimeUrl('c1', 'en', { protocol: 'https:', host: 'a.example' })).toBe('wss://a.example/api/conversations/c1/voice?language=en')
+    expect(realtimeUrl('c1', 'zh-TW', { protocol: 'http:', host: 'localhost:5173' })).toBe('ws://localhost:5173/api/conversations/c1/voice?language=zh-TW')
   })
 
   it('reports listening only after the server answered', async () => {
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(cb.onPhase).toHaveBeenLastCalledWith('connecting')
     FakeSocket.last.open()
@@ -178,7 +178,7 @@ describe('realtime session', () => {
   })
 
   it('does not send audio before the socket is open', async () => {
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(startFrameCapture).not.toHaveBeenCalled()
     session.close()
@@ -193,14 +193,12 @@ describe('realtime session', () => {
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '第一次' })
     expect(cb.onReplyEnd).not.toHaveBeenCalled()
 
-    // 第二句辨識完成時第一次回覆還開著：直接打斷它，第二句接著回覆
     transcript('乙')
     expect(ws.ofType('response.cancel')).toHaveLength(1)
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
     expect(cb.onTranscript).toHaveBeenLastCalledWith('乙')
     expect(cb.onReplyEnd.mock.invocationCallOrder[0]).toBeLessThan(cb.onTranscript.mock.invocationCallOrder[1]!)
 
-    // 被打斷的回覆之後到的文字不能顯示；伺服器取消後馬上開第二次回覆
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '遲到' })
     ws.event(done('resp_1', 'cancelled'))
     ws.event(created('resp_2'))
@@ -224,7 +222,6 @@ describe('realtime session', () => {
     expect(cb.onPhase).toHaveBeenLastCalledWith('speaking')
     ws.event(done('resp_1'))
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
-    // 伺服器比播放早：還在唸就不能回到聆聽
     expect(cb.onPhase).toHaveBeenLastCalledWith('speaking')
     expect(cb.onSettled).not.toHaveBeenCalled()
     audio.sources[0].onended?.()
@@ -256,7 +253,6 @@ describe('realtime session', () => {
     const [truncate] = ws.ofType('conversation.item.truncate')
     expect(truncate).toMatchObject({ item_id: 'item_1', content_index: 0, audio_end_ms: 0 })
     expect(truncate.event_id).toEqual(expect.any(String))
-    // 伺服器取消前已送出的片段與文字都是過期的
     ws.event(audioDelta('resp_1'))
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '遲到' })
     expect(audio.sources).toHaveLength(2)
@@ -336,7 +332,6 @@ describe('realtime session', () => {
     ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成的發言' })
     ws.event(created('resp_1'))
     ws.event(done('resp_1', 'cancelled'))
-    // 空的取消不是一則回覆：不能把這一輪收成「正常結束」，否則逾時時沒有可標記失敗的回合、也就沒有重試按鈕
     expect(cb.onReplyEnd).not.toHaveBeenCalled()
     vi.advanceTimersByTime(25_000)
     expect(cb.onReplyFailed).toHaveBeenCalledTimes(1)
@@ -348,7 +343,6 @@ describe('realtime session', () => {
     const ws = FakeSocket.last
     ws.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成的發言' })
     ws.event(created('resp_1'))
-    // 回覆已開：AI 慢是正常的（後端另有首字逾時），不能因為還沒出字就判定沒送出
     vi.advanceTimersByTime(120_000)
     expect(cb.onReplyFailed).not.toHaveBeenCalled()
     expect(cb.onClosed).not.toHaveBeenCalled()
@@ -541,22 +535,96 @@ describe('realtime session', () => {
     })
   })
 
-  it.each([
-    ['closes before any event', (ws: FakeSocket) => ws.drop()],
-    ['fails to open', (ws: FakeSocket) => ws.onerror?.()],
-  ])('reports the service as unreachable when it %s', async (_name, fail) => {
-    createRealtimeSession('conv1', cb, true)
-    await flush()
-    FakeSocket.last.open()
-    await flush()
-    fail(FakeSocket.last)
-    expect(cb.onClosed).toHaveBeenCalledWith('unreachable')
-    expect(cb.onClosed).toHaveBeenCalledTimes(1)
-    expect(micClose).toHaveBeenCalled()
+  describe('a connection that fails before the server answered', () => {
+    const attempt = async (fail: (ws: FakeSocket) => void) => {
+      FakeSocket.last.open()
+      await flush()
+      fail(FakeSocket.last)
+    }
+    const ways: [string, (ws: FakeSocket) => void][] = [
+      ['closes', (ws) => ws.drop()],
+      ['errors', (ws) => ws.onerror?.()],
+    ]
+
+    it.each(ways)('is retried with a new socket when it %s, keeping the microphone', async (_name, fail) => {
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await flush()
+      const first = FakeSocket.last
+      await attempt(fail)
+      expect(cb.onClosed).not.toHaveBeenCalled()
+      expect(micClose).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1500)
+      expect(FakeSocket.last).not.toBe(first)
+      FakeSocket.last.open()
+      await flush()
+      FakeSocket.last.event({ type: 'sglang.input_audio.accepted', seq: 0 })
+      expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
+      expect(cb.onClosed).not.toHaveBeenCalled()
+      expect(captureStop).toHaveBeenCalledTimes(1)
+    })
+
+    it('starts the new socket’s audio from seq 0', async () => {
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await flush()
+      await attempt((ws) => ws.drop())
+      sendFrame()
+      vi.advanceTimersByTime(1500)
+      FakeSocket.last.open()
+      await flush()
+      sendFrame()
+      expect(FakeSocket.last.ofType('input_audio_buffer.append').map((e) => (e.sglang as { seq: number }).seq)).toEqual([0])
+    })
+
+    it.each(ways)('reports the service as unreachable after the last retry when it %s', async (_name, fail) => {
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await flush()
+      for (let tries = 0; tries < 3; tries += 1) {
+        expect(cb.onClosed).not.toHaveBeenCalled()
+        await attempt(fail)
+        vi.advanceTimersByTime(3000)
+      }
+      expect(cb.onClosed).toHaveBeenCalledWith('unreachable')
+      expect(cb.onClosed).toHaveBeenCalledTimes(1)
+      expect(micClose).toHaveBeenCalled()
+    })
+
+    it('is not retried once the server answered: that is a lost connection', async () => {
+      await connected()
+      const first = FakeSocket.last
+      first.drop()
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(first)
+      expect(cb.onClosed).toHaveBeenCalledWith('lost')
+    })
+
+    it('counts one failure once even when the browser reports both an error and a close', async () => {
+      createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await flush()
+      FakeSocket.last.open()
+      await flush()
+      const first = FakeSocket.last
+      first.onerror?.()
+      first.drop()
+      vi.advanceTimersByTime(1500)
+      const second = FakeSocket.last
+      expect(second).not.toBe(first)
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(second)
+    })
+
+    it('is not retried after the session was closed', async () => {
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await flush()
+      const first = FakeSocket.last
+      await attempt((ws) => ws.drop())
+      session.close()
+      vi.advanceTimersByTime(5000)
+      expect(FakeSocket.last).toBe(first)
+    })
   })
 
   it('gives up when the server stays silent', async () => {
-    createRealtimeSession('conv1', cb, true)
+    createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     FakeSocket.last.open()
     await flush()
@@ -629,7 +697,7 @@ describe('realtime session', () => {
   ] as const)('maps microphone failure %s without opening a socket', async (kind, reason) => {
     vi.mocked(openMicrophone).mockRejectedValueOnce(new MicrophoneError(kind))
     const before = FakeSocket.last
-    createRealtimeSession('conv1', cb, true)
+    createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     expect(cb.onClosed).toHaveBeenCalledWith(reason)
     expect(FakeSocket.last).toBe(before)
@@ -664,7 +732,7 @@ describe('realtime session', () => {
         }),
     )
     const before = FakeSocket.last
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     session.close()
     await flush()
     finish({} as never)
@@ -676,7 +744,7 @@ describe('realtime session', () => {
   it('stops the capture when it finishes starting after close', async () => {
     let finish: (c: { stop: () => void }) => void = () => {}
     vi.mocked(startFrameCapture).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
-    const session = createRealtimeSession('conv1', cb, true)
+    const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
     await flush()
     FakeSocket.last.open()
     await flush()

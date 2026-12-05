@@ -1,5 +1,3 @@
-//! 教室建立、檢視與編輯（F-28.1；S-14）。
-
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -132,7 +130,6 @@ fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
 }
 
-/// 教師端清單的 `?classroom_id=` 篩選；沒帶代表操作者可管理的所有教室。
 #[derive(Deserialize)]
 pub(crate) struct ClassroomFilter {
     classroom_id: Option<String>,

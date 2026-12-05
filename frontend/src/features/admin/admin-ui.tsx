@@ -17,9 +17,6 @@ const PERIOD_LABEL: Record<Period, MessageKey> = {
 
 export type AdminTone = 'active' | 'draft' | 'inactive' | 'error'
 
-/**
- * 管理者頁面的狀態標籤：正常／啟用用銅綠、降級／草稿用赭金、未確認／關閉用淡墨、異常／失敗用錯誤色（DESIGN.md 狀態標籤）。
- */
 export function AdminStatusBadge({
   tone,
   children,
@@ -60,7 +57,6 @@ export function AdminStatusBadge({
   )
 }
 
-/** Vedute 白底墨框卡片（The Pressed Not Lifted Rule：無投影、1px 墨框、2px 圓角）。 */
 export function AdminCard({
   children,
   className,
@@ -78,7 +74,6 @@ export function AdminCard({
   )
 }
 
-/** 管理者頁面的讀取錯誤列（DESIGN.md Alerts：左側錯誤線、附 request ID 與可重試按鈕）。 */
 export function AdminErrorAlert({
   error,
   onRetry,
@@ -112,7 +107,6 @@ export function AdminErrorAlert({
   )
 }
 
-/** 統計期間切換（24 小時／7 天／30 天）：44 高框線按鈕，選中為墨底紙字（DESIGN.md）。 */
 export function PeriodSelector({
   value,
   onChange,
@@ -138,7 +132,6 @@ export function PeriodSelector({
   )
 }
 
-/** 空資料狀態（DESIGN.md：細線框、紙色微底、正文文字）。 */
 export function AdminEmptyState({ children }: { children: ReactNode }) {
   return (
     <p className="type-body rounded-sm border border-dashed border-ink-faint bg-paper/30 p-6 text-center text-ink-soft">
@@ -147,7 +140,6 @@ export function AdminEmptyState({ children }: { children: ReactNode }) {
   )
 }
 
-/** 卡片型區塊的 Vedute Skeleton 載入佔位（DESIGN.md 載入中一律用 skeleton）。 */
 export function AdminSectionSkeleton({ rows = 3 }: { rows?: number }) {
   const t = useT()
   return (

@@ -1,5 +1,3 @@
-//! F-28.1 classroom data access integration tests (synthetic accounts only).
-
 use socrates_chat_backend::classroom_store::{self, ClassroomStoreError};
 use sqlx::PgPool;
 

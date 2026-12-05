@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
@@ -8,6 +8,7 @@ import { makeDetail, makeMessage } from '@/features/chat/test-data'
 import { createRealtimeSession, type RealtimeCallbacks } from '@/features/chat/voice/realtime/realtime-session'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
 import type { ConversationDetail } from '@/lib/types'
+import { useI18n } from '@/i18n'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -37,7 +38,7 @@ function renderPage(detail: ConversationDetail) {
 }
 
 const startButton = () => screen.findByRole('button', { name: '語音對話' })
-const callbacks = (): RealtimeCallbacks => vi.mocked(createRealtimeSession).mock.calls.at(-1)![1]
+const callbacks = (): RealtimeCallbacks => vi.mocked(createRealtimeSession).mock.calls.at(-1)![2]
 
 async function startLive() {
   const user = userEvent.setup()
@@ -64,16 +65,61 @@ describe('server voice conversation', () => {
     expect(createRealtimeSession).not.toHaveBeenCalled()
   })
 
-  it('is not used for languages it cannot handle yet', async () => {
+  it('is enabled for all supported trilingual languages (zh-TW, en, es) and skipped for others', async () => {
+    for (const language of ['en', 'es']) {
+      vi.mocked(createRealtimeSession).mockClear()
+      const user = userEvent.setup()
+      renderPage(makeDetail({ voice_realtime: true, language }))
+      await user.click(await startButton())
+      expect(createRealtimeSession).toHaveBeenCalledWith('c1', 'zh-TW', expect.anything(), true)
+      cleanup()
+    }
+    vi.mocked(createRealtimeSession).mockClear()
     const user = userEvent.setup()
-    renderPage(makeDetail({ voice_realtime: true, language: 'en' }))
+    renderPage(makeDetail({ voice_realtime: true, language: 'fr' }))
     await user.click(await startButton())
     expect(createRealtimeSession).not.toHaveBeenCalled()
   })
 
+  it('ends the voice session when the interface language changes and restarts in the new language', async () => {
+    function SwitchToEnglish() {
+      const { setLang } = useI18n()
+      return (
+        <button type="button" onClick={() => setLang('en')}>
+          switch-to-en
+        </button>
+      )
+    }
+    server.use(http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ voice_realtime: true }))))
+    mockMe(makeMe({ student: true }, { language: 'zh-TW' }))
+    renderApp(
+      <Routes>
+        <Route
+          path="/conversations/:id"
+          element={
+            <>
+              <SwitchToEnglish />
+              <ConversationPage />
+            </>
+          }
+        />
+      </Routes>,
+      { route: '/conversations/c1' },
+    )
+    const user = userEvent.setup()
+    await user.click(await startButton())
+    expect(createRealtimeSession).toHaveBeenLastCalledWith('c1', 'zh-TW', expect.anything(), true)
+
+    await user.click(screen.getByRole('button', { name: 'switch-to-en' }))
+    await waitFor(() => expect(session.close).toHaveBeenCalled())
+
+    await user.click(await screen.findByRole('button', { name: 'Voice conversation' }))
+    expect(createRealtimeSession).toHaveBeenLastCalledWith('c1', 'en', expect.anything(), true)
+  })
+
   it('tells the student where the voice goes and locks typing while connected', async () => {
     await startLive()
-    expect(createRealtimeSession).toHaveBeenCalledWith('c1', expect.anything(), true)
+    expect(createRealtimeSession).toHaveBeenCalledWith('c1', 'zh-TW', expect.anything(), true)
     expect(screen.getByText(/即時傳到本系統的伺服器/)).toBeInTheDocument()
     expect(screen.getByRole('textbox')).toBeDisabled()
     expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
@@ -103,7 +149,6 @@ describe('server voice conversation', () => {
     })
     expect(await screen.findByText('甲')).toBeInTheDocument()
 
-    // 第二句辨識完成時 session 先打斷還開著的回覆（收尾），第二句馬上出現，回覆接在它下面
     act(() => {
       cb.onReplyEnd()
       cb.onTranscript('乙')
@@ -115,7 +160,6 @@ describe('server voice conversation', () => {
     const second = screen.getByText('乙')
     expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(second.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // 被打斷、沒有任何文字的那一輪不留空的 AI 泡泡
     expect(screen.getAllByText('蘇格拉底')).toHaveLength(aiBubbles + 1)
     act(() => cb.onReplyEnd())
   })
@@ -129,7 +173,6 @@ describe('server voice conversation', () => {
     })
     expect(await screen.findByText('回合：2')).toBeInTheDocument()
 
-    // 甲的回覆一個字都還沒有就被乙打斷：後端把乙存成獨立訊息但不加回合
     act(() => {
       cb.onReplyEnd()
       cb.onTranscript('乙')
@@ -148,7 +191,6 @@ describe('server voice conversation', () => {
       cb.onPhase('listening')
       cb.onTranscript('甲')
     })
-    // 甲的回覆已有文字，但學生還沒聽到就被乙打斷：畫面無從得知，後端不為乙加回合
     act(() => cb.onReplyDelta('回'))
     act(() => {
       cb.onReplyEnd()

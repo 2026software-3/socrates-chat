@@ -1,7 +1,3 @@
-//! S-09.3 就緒檢查 `GET /ready`：以 `SELECT 1` 確認資料庫連得上，成功 200、失敗 503。
-//! 與 `/health`（只表示程序存活）不同；探針不需登入，失敗時只回固定的錯誤代碼。
-//! 使用 `sqlx::test` 與合成資料，需要 `DATABASE_URL`（見 docker-compose.yml）。
-
 mod common;
 
 use std::{
@@ -18,15 +14,12 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{AppState, app, openapi};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-/// 連不上的資料庫：連線字串刻意帶有可辨識的帳密、主機與資料庫名稱，
-/// 用來確認回應與日誌不會把它們帶出去。
 const SECRET_URL: &str = "postgres://leaky_user:leaky_pass@127.0.0.1:1/leaky_db";
 
 fn unreachable_pool() -> PgPool {
     PgPoolOptions::new().connect_lazy(SECRET_URL).unwrap()
 }
 
-/// 掛上前端建置產物的 app，用來確認 `/ready` 走的是 API 路由，而不是 SPA fallback。
 fn app_with_frontend(pool: PgPool) -> (Router, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("socrates-ready-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -41,7 +34,6 @@ fn app_with_frontend(pool: PgPool) -> (Router, std::path::PathBuf) {
 async fn ready_returns_200_when_database_is_reachable(pool: PgPool) {
     let app = test_app(pool);
 
-    // 不帶任何 cookie：探針不需登入
     let res = send(&app, get("/ready", None)).await;
 
     assert_eq!(res.status(), StatusCode::OK);
@@ -112,7 +104,6 @@ async fn ready_failure_body_leaks_nothing_internal() {
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = text_body(res).await;
     let parsed: Value = serde_json::from_str(&body).unwrap();
-    // 與其他錯誤相同的格式：只有固定的 code 與 request_id
     let error = parsed["error"].as_object().unwrap();
     let mut keys: Vec<_> = error.keys().map(String::as_str).collect();
     keys.sort_unstable();
@@ -137,7 +128,6 @@ async fn ready_failure_body_leaks_nothing_internal() {
     }
 }
 
-/// 資料庫卡住（連線都被占住、取不到新連線）時，探針要在合理時間內回 503，不能跟著卡住。
 /// 單一連線的 pool 被測試自己占住；沒有逾時的話會等到 pool 預設的 30 秒。
 #[sqlx::test]
 async fn ready_returns_503_in_bounded_time_when_database_hangs(pool: PgPool) {
@@ -170,7 +160,6 @@ fn ready_is_documented_in_openapi() {
         ready.is_object(),
         "missing get /ready from the API contract"
     );
-    // 公開端點：不要求登入
     assert_eq!(ready["security"], json!([{}]));
     assert!(ready["responses"]["200"].is_object());
     assert!(

@@ -1,6 +1,3 @@
-//! OpenAPI 文件（機器可讀的 API 契約），由各 handler 的 `#[utoipa::path]` 與型別的 `ToSchema` 產生。
-//! 公開在 `GET /api/openapi.json`；新增或修改端點時，註解要跟著改（測試會檢查每條路由都有收錄）。
-
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, SecurityScheme},
@@ -15,9 +12,6 @@ use crate::{
 
 struct SessionCookie;
 
-/// 幾乎所有端點共有的錯誤回應，統一補上並以 `$ref` 指向 `ErrorBody`，避免每個端點重複展開：
-/// 401／403 只加在需要登入或會改變狀態的端點；404 只加在有路徑參數的端點；500 一律加。
-/// 端點自己宣告的同狀態碼（例如登入的 401 `invalid_credentials`）不會被覆蓋。
 struct CommonErrorResponses;
 
 impl Modify for CommonErrorResponses {
@@ -124,7 +118,7 @@ impl Modify for SessionCookie {
         roster::list_admins, roster::add_admin, roster::list_teachers, roster::add_teacher, roster::remove_teacher, roster::list_roster,
         roster::import_roster, roster::remove_from_roster,
         accounts::list_students, accounts::set_status,
-        accounts::delete_student,
+        accounts::delete_student, accounts::correct_student_number,
         crate::book_works::rename, crate::book_works::list, crate::book_works::impact, crate::book_works::edition_work_impact,
         crate::book_works::merge, crate::book_works::move_edition, crate::book_works::set_status, crate::book_works::remove,
         crate::book_editions::related, crate::book_editions::import,
@@ -145,6 +139,9 @@ impl Modify for SessionCookie {
         reply::stream,
         crate::diagnostics::status,
         crate::diagnostics::list,
+        crate::trace_spans::list,
+        crate::trace_spans::detail,
+        crate::error_fingerprints::list,
         crate::service_monitor::list,
         crate::service_monitor::check,
         crate::admin_health::health,
@@ -162,6 +159,8 @@ impl Modify for SessionCookie {
         crate::admin_teacher_keys::list_keys, crate::admin_teacher_keys::delete_key,
         crate::admin_voice_nodes::list, crate::admin_voice_nodes::create, crate::admin_voice_nodes::update,
         crate::admin_voice_nodes::rotate_token, crate::admin_voice_nodes::remove,
+        crate::admin_voice_service_nodes::list, crate::admin_voice_service_nodes::create,
+        crate::admin_voice_service_nodes::update, crate::admin_voice_service_nodes::remove,
         crate::system_ai::overview, crate::system_ai::list_models, crate::system_ai::usage, crate::system_ai::set_model, crate::system_ai::clear_model,
         crate::system_ai::add_key, crate::system_ai::replace_key, crate::system_ai::delete_key,
         crate::system_ai::test_key,
@@ -176,7 +175,6 @@ impl Modify for SessionCookie {
 )]
 pub struct ApiDoc;
 
-/// 目前所有 handler 註解組成的文件。
 pub fn document() -> utoipa::openapi::OpenApi {
     ApiDoc::openapi()
 }

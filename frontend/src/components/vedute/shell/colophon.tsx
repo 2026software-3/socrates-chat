@@ -5,7 +5,6 @@ import { LANG_LABELS } from '@/i18n/define'
 import { useI18n } from '@/i18n'
 
 export type ColophonProps = {
-  /** Shows the 「回報問題」 (`/complaint`) link for roles with reporter access (student & teacher). */
   showReportLink?: boolean
   className?: string
 }
@@ -13,11 +12,6 @@ export type ColophonProps = {
 const COLOPHON_ACTION_CLASS =
   'type-note inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-ink no-underline hover:text-chalk hover:underline hover:decoration-chalk hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
 
-/**
- * Work-shell footer across the full content column (Figma Shell/Colophon 2027:380):
- * Desktop (≥1024): horizontal row with 40px padding; Tablet & Mobile (<1024): 2-row stack with 16px padding.
- * Omitted in Focus shell (conversation, transcript, summary).
- */
 export function Colophon({ showReportLink = false, className }: ColophonProps) {
   const { lang, t } = useI18n()
 

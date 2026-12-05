@@ -1,5 +1,3 @@
-//! 封存教室的寫入防護：檢查與寫入在同一個交易內，且不多餘的往返（#367 審查）。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -42,7 +40,6 @@ async fn publishing_checks_visibility_then_classroom_then_activity_in_one_statem
         )
     };
 
-    // 正常：200；他人與不存在：同樣 404
     assert_eq!(
         send(&app, post("close", &a.teacher, &id)).await.status(),
         StatusCode::OK
@@ -64,14 +61,12 @@ async fn publishing_checks_visibility_then_classroom_then_activity_in_one_statem
         );
     }
 
-    // 活動已封存：409 activity_archived，狀態不變
     send(&app, post("archive", &a.teacher, &id)).await;
     let res = send(&app, post("close", &a.teacher, &id)).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(code(res).await, "activity_archived");
     send(&app, post("unarchive", &a.teacher, &id)).await;
 
-    // 教室已封存：409 classroom_archived，狀態不變
     archive_room(&app, &a).await;
     for action in ["publish", "close"] {
         let res = send(&app, post(action, &a.teacher, &id)).await;
@@ -126,8 +121,7 @@ async fn an_archived_classroom_rejects_every_conversation_write_without_side_eff
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!((turns, status.as_str()), (1, "active")); // 只有種子訊息那一輪
-    // 別人的對話與不存在的對話仍是 404，不因封存而外露
+    assert_eq!((turns, status.as_str()), (1, "active"));
     let res = send(
         &app,
         json_req(
@@ -145,7 +139,6 @@ async fn an_archived_classroom_rejects_every_conversation_write_without_side_eff
 async fn roster_writes_wait_for_an_in_flight_archive_and_then_refuse(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 另一個交易正在封存教室（尚未提交，持有該列的排他鎖）
     let mut archiving = pool.begin().await.unwrap();
     sqlx::query("UPDATE classrooms SET is_archived = true")
         .execute(&mut *archiving)
@@ -169,7 +162,6 @@ async fn roster_writes_wait_for_an_in_flight_archive_and_then_refuse(pool: PgPoo
             (res.status(), code(res).await)
         }
     });
-    // 確認匯入真的卡在封存交易的鎖上再提交，才是在測「等它再拒絕」
     wait_until_blocked_on_lock(&pool).await;
     archiving.commit().await.unwrap();
     let (status, error) = importing.await.unwrap();

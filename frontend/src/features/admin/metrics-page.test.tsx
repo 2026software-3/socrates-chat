@@ -57,6 +57,12 @@ const SAMPLE_METRICS = [
   'socrates_background_jobs_total{job="summary",outcome="ok"} 7',
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
+  '# TYPE socrates_voice_service_requests_total counter',
+  'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
+  'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
+  'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
+  '# TYPE socrates_voice_turn_failures_total counter',
+  'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
   '# TYPE socrates_complaint_mails_total counter',
   'socrates_complaint_mails_total{outcome="sent"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
@@ -108,24 +114,35 @@ describe('MetricsPage', () => {
     expect(screen.getByText('asr: 正常')).toBeInTheDocument()
     expect(screen.getByText('tts: 異常')).toBeInTheDocument()
 
-    // Route table on desktop
     const table = screen.getByRole('table', { name: '各路由請求統計' })
     const rows = within(table).getAllByRole('row')
     expect(rows).toHaveLength(3)
     expect(within(rows[1]).getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
     expect(within(rows[2]).getByText('/api/catalog')).toBeInTheDocument()
     expect(within(rows[2]).getByText('50 毫秒')).toBeInTheDocument()
+    expect(within(rows[1]).getByRole('link', { name: /^最慢請求/ })).toHaveAttribute(
+      'href',
+      '/admin/traces?route=%2Fapi%2Fconversations%2F%7Bid%7D%2Fmessages',
+    )
+    expect(within(rows[2]).getByRole('link', { name: /^最慢請求/ })).toHaveAttribute(
+      'href',
+      '/admin/traces?route=%2Fapi%2Fcatalog',
+    )
 
-    // Top error codes & per-route aborted badge/note
     expect(screen.getByText('ai_unavailable: 2')).toBeInTheDocument()
     expect(within(rows[1]).getByText(/中途取消 1/)).toBeInTheDocument()
 
-    // Localized AI function names (including argument_tree)
     expect(screen.getByText('對話回覆')).toBeInTheDocument()
     expect(screen.getByText('思考脈絡分析')).toBeInTheDocument()
     expect(screen.getByText('summary')).toBeInTheDocument()
 
-    // Privacy: no emails or raw chat content
+    // 語音辨識／合成節點請求與回合失敗原因（後台可觀測）
+    expect(screen.getByText('語音辨識／合成節點請求')).toBeInTheDocument()
+    expect(screen.getByText('成功 40／失敗 2')).toBeInTheDocument()
+    expect(screen.getByText('成功 120／失敗 0')).toBeInTheDocument()
+    expect(screen.getByText('語音回合失敗原因')).toBeInTheDocument()
+    expect(screen.getByText('asr_failed')).toBeInTheDocument()
+
     expect(container.textContent).not.toContain('@')
   })
 
@@ -140,6 +157,7 @@ describe('MetricsPage', () => {
     expect(screen.queryByRole('table', { name: '各路由請求統計' })).not.toBeInTheDocument()
     expect(within(list).getByText('/api/catalog')).toBeInTheDocument()
     expect(within(list).getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
+    expect(within(list).getAllByRole('link', { name: /^最慢請求/ })).toHaveLength(2)
   })
 
   it('toggles raw Prometheus exposition text and refreshes on demand', async () => {
@@ -223,7 +241,6 @@ describe('MetricsPage', () => {
 
     renderApp(<MetricsPage />, { route: '/admin/metrics' })
     const table = await screen.findByRole('table', { name: '各路由請求統計' })
-    // 1 header + 20 data rows
     expect(within(table).getAllByRole('row')).toHaveLength(21)
 
     await user.click(screen.getByRole('button', { name: '顯示全部 25 條路由' }))

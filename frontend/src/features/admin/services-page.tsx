@@ -7,9 +7,13 @@ import {
   Clock,
   Gauge,
   Globe,
+  Mic,
+  Pencil,
+  Plus,
   RotateCw,
   Server,
   Timer,
+  Trash2,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -29,6 +33,8 @@ import {
 } from '@/features/admin/admin-ui'
 import type { Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
+import { VoiceServiceNodeDialog, type NodeDialogTarget } from '@/features/admin/voice-service-node-dialog'
+import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import {
   PERIOD_DAYS,
   serviceText,
@@ -36,6 +42,7 @@ import {
   type ServicesView,
   type ServiceStatus,
   type VoiceNodeRow,
+  type VoiceServiceNodeRow,
 } from '@/features/admin/service-health-model'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -92,27 +99,30 @@ const matches = (filter: Filter, status: ServiceStatus) =>
 
 const EMPTY_CHECKED: Record<string, ServiceRow> = {}
 
-/** 後台「服務」分頁（F-39.3）：各容器服務的狀態、可用率與最近的狀態變化，可立即檢查。 */
 export function ServicesPage() {
   const t = useT()
   const [period, setPeriod] = useState<Period>('24h')
   const [filter, setFilter] = useState<Filter>('all')
   const view = useFetch<ServicesView>(`/api/admin/services?period_days=${PERIOD_DAYS[period]}`)
-  // 「立即檢查」的結果：只有目前狀態，可用率與歷史仍用列表的
   const [checked, setChecked] = useState<{ source: ServicesView | undefined; rows: Record<string, ServiceRow> }>({
     source: undefined,
     rows: {},
   })
-  // 列表重新載入後，舊的立即檢查結果就不再適用
   const fresh = checked.source === view.data ? checked.rows : EMPTY_CHECKED
+  const [dialog, setDialog] = useState<NodeDialogTarget>()
+  const [removing, setRemoving] = useState<VoiceServiceNodeRow>()
+  const [removePending, setRemovePending] = useState(false)
+  const [removeError, setRemoveError] = useState<unknown>()
 
   const rows = useMemo(() => {
-    // 語音節點與其他服務同列：節點多帶 node_status 與場次，卡片再顯示出來
-    const merged = [...(view.data?.services ?? []), ...(view.data?.voice_nodes ?? [])].map((row) => {
+    const merged = [
+      ...(view.data?.services ?? []),
+      ...(view.data?.voice_nodes ?? []),
+      ...(view.data?.voice_service_nodes ?? []),
+    ].map((row) => {
       const latest = fresh[row.name]
       return latest ? { ...row, ...latest, availability: row.availability, recent_events: row.recent_events } : row
     })
-    // 異常的排在前面；其餘維持後端的順序
     return [...merged].sort((a, b) => Number(b.status === 'unhealthy') - Number(a.status === 'unhealthy'))
   }, [view.data, fresh])
 
@@ -120,12 +130,31 @@ export function ServicesPage() {
   const onlyDatabase = view.data !== undefined && rows.every((row) => row.target === null)
   const shown = rows.filter((row) => matches(filter, row.status))
 
+  async function confirmRemove() {
+    if (!removing || removePending) return
+    setRemovePending(true)
+    setRemoveError(undefined)
+    try {
+      await api.delete(`/api/admin/voice-service-nodes/${removing.id}`)
+      setRemoving(undefined)
+      view.reload()
+    } catch (err) {
+      setRemoveError(err)
+    } finally {
+      setRemovePending(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader title={t('admin.services.title')} description={t('admin.services.intro')} />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-faint pb-4">
         <PeriodSelector value={period} onChange={setPeriod} />
+        <Button type="button" variant="quiet" onClick={() => setDialog({ mode: 'create' })}>
+          <Plus className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          {t('admin.services.nodes.add')}
+        </Button>
         <div role="group" aria-label={t('admin.services.filter')} className="flex flex-wrap gap-2">
           {FILTERS.map((f) => (
             <Button
@@ -162,6 +191,11 @@ export function ServicesPage() {
                     row={row}
                     period={period}
                     historyAvailable={view.data?.history_available ?? false}
+                    onEdit={(node) => setDialog({ mode: 'edit', node })}
+                    onRemove={(node) => {
+                      setRemoveError(undefined)
+                      setRemoving(node)
+                    }}
                     onChecked={(next) =>
                       setChecked((current) => ({
                         source: view.data,
@@ -174,6 +208,23 @@ export function ServicesPage() {
             </ul>
           )}
         </div>
+      ) : null}
+
+      <VoiceServiceNodeDialog target={dialog} onClose={() => setDialog(undefined)} onSaved={view.reload} />
+      {removing ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setRemoving(undefined)}
+          title={t('admin.services.nodes.deleteTitle')}
+          description={t('admin.services.nodes.deleteBody')}
+          confirmLabel={t('admin.services.nodes.deleteConfirm')}
+          destructive
+          pending={removePending}
+          error={removeError}
+          onConfirm={() => void confirmRemove()}
+        >
+          <ConfirmFact label={t('admin.services.nodes.name') + '：'}>{serviceText(removing.label, 'zh-TW')}</ConfirmFact>
+        </ConfirmDialog>
       ) : null}
     </div>
   )
@@ -205,7 +256,6 @@ function ServiceFact({
   )
 }
 
-/** 語音節點才有的欄位：節點狀態與目前場次。 */
 function VoiceNodeFacts({ row }: { row: VoiceNodeRow }) {
   const t = useT()
   return (
@@ -222,16 +272,37 @@ function VoiceNodeFacts({ row }: { row: VoiceNodeRow }) {
   )
 }
 
+function VoiceServiceNodeFacts({ row }: { row: VoiceServiceNodeRow }) {
+  const t = useT()
+  return (
+    <>
+      <ServiceFact icon={Server} label={t('admin.services.voiceNodes.nodeStatus')}>
+        {t(NODE_STATUS_LABEL[row.node_status])}
+      </ServiceFact>
+      <ServiceFact icon={Mic} label={t('admin.services.nodes.kindFact')}>
+        {t(row.kind === 'asr' ? 'admin.services.nodes.kind.asr' : 'admin.services.nodes.kind.tts')}
+      </ServiceFact>
+      <ServiceFact icon={Users} label={t('admin.services.nodes.inFlight')}>
+        {row.in_flight}
+      </ServiceFact>
+    </>
+  )
+}
+
 function ServiceCard({
   row,
   period,
   historyAvailable,
   onChecked,
+  onEdit,
+  onRemove,
 }: {
-  row: ServiceRow | VoiceNodeRow
+  row: ServiceRow | VoiceNodeRow | VoiceServiceNodeRow
   period: Period
   historyAvailable: boolean
   onChecked: (row: ServiceRow) => void
+  onEdit: (node: VoiceServiceNodeRow) => void
+  onRemove: (node: VoiceServiceNodeRow) => void
 }) {
   const t = useT()
   const { lang } = useI18n()
@@ -309,11 +380,36 @@ function ServiceCard({
             <RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />
             {checking ? t('admin.services.checking') : t('admin.services.checkNow')}
           </Button>
+          {'in_flight' in row && !row.read_only ? (
+            <>
+              <Button
+                type="button"
+                variant="quiet"
+                aria-label={t('admin.services.nodes.editFor', { name })}
+                onClick={() => onEdit(row)}
+              >
+                <Pencil className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                {t('admin.services.nodes.edit')}
+              </Button>
+              <Button
+                type="button"
+                variant="quiet"
+                aria-label={t('admin.services.nodes.deleteFor', { name })}
+                onClick={() => onRemove(row)}
+              >
+                <Trash2 className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                {t('admin.services.nodes.delete')}
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
 
       <div className="space-y-4 px-5 py-4">
         {message ? <Alert kind="error">{message}</Alert> : null}
+        {'in_flight' in row && row.read_only ? (
+          <p className="type-note text-ink-soft">{t('admin.services.nodes.envNote')}</p>
+        ) : null}
 
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {row.target ? (
@@ -353,7 +449,11 @@ function ServiceCard({
             ) : null}
           </ServiceFact>
 
-          {'node_status' in row ? <VoiceNodeFacts row={row} /> : null}
+          {'in_flight' in row ? (
+            <VoiceServiceNodeFacts row={row} />
+          ) : 'node_status' in row ? (
+            <VoiceNodeFacts row={row} />
+          ) : null}
 
           {since ? (
             <div className="space-y-1">

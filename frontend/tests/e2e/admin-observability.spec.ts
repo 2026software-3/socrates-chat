@@ -25,7 +25,6 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'admin-diagnostics.png')
 
-    // Interactive filter + details expand
     await page.getByLabel('類型').selectOption('ai')
     await page.getByRole('button', { name: '查詢' }).click()
     await expect(page.getByText('對話回覆')).toBeVisible()
@@ -34,12 +33,10 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
     await page.getByRole('button', { name: '詳情' }).first().click()
     await expect(page.getByText('synthetic-model')).toBeVisible()
 
-    // Empty filtered state
     await page.getByLabel('Request ID').fill('99999999-9999-4999-8999-999999999999')
     await page.getByRole('button', { name: '查詢' }).click()
     await expect(page.getByText('沒有符合條件的失敗紀錄。')).toBeVisible()
 
-    // Error state with request ID + traceparent and retry recovery
     const diagTraceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
     await page.evaluate(() => localStorage.setItem('socrates:e2e-fail-once', '/api/admin/diagnostics'))
     await page.getByRole('button', { name: '清除篩選' }).click()
@@ -64,7 +61,6 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'admin-services.png')
 
-    // Filter + expand history + check now
     await page.getByRole('button', { name: '異常' }).click()
     await expect(page.getByText('語音合成')).toBeVisible()
     await expect(page.getByText('PostgreSQL')).toHaveCount(0)
@@ -96,13 +92,14 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
       await expect(page.getByRole('table', { name: '各路由請求統計' })).toHaveCount(0)
     }
 
+    await expect(page.getByText('語音回合失敗原因')).toBeVisible()
+    await expect(page.getByText('asr_failed')).toBeVisible()
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'admin-metrics.png')
 
     await page.getByRole('button', { name: '檢視原始 Prometheus 文字' }).click()
     await expect(page.getByText(/socrates_http_requests_total/)).toBeVisible()
 
-    // Error state with request ID + traceparent and retry recovery
     const metricsTraceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
     await page.evaluate(() => localStorage.setItem('socrates:e2e-fail-once', '/api/admin/metrics'))
     await page.getByRole('button', { name: '重新整理' }).click()

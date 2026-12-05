@@ -1,5 +1,3 @@
-//! 供應商名單與驗證探測（F-40.3，#595）對本機假 HTTP 服務的測試；全部使用合成資料。
-
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -18,8 +16,6 @@ use super::*;
 const KEY: &str = "sk-test-KEYSENTINEL";
 const MODEL: &str = "the-model";
 const SHORT: Duration = Duration::from_millis(300);
-
-// ---- 名單 ----
 
 #[test]
 fn list_is_pinned_and_excludes_unsafe_or_unsupported_adapters() {
@@ -51,7 +47,6 @@ fn list_is_pinned_and_excludes_unsafe_or_unsupported_adapters() {
     ] {
         assert!(find(excluded).is_none(), "{excluded}");
     }
-    // openai_resp 併入 OpenAI：名單只有 Chat Completions 的 OpenAI adapter
     assert_eq!(find("openai").unwrap().adapter, AdapterKind::OpenAI);
 }
 
@@ -91,7 +86,6 @@ fn every_endpoint_is_a_public_https_host_ending_with_a_slash() {
             p.id
         );
         let host = url.host_str().unwrap();
-        // 一律是網域名稱，不接受 IP 字面值，也不接受本機或內網用的網域
         assert!(host.parse::<std::net::IpAddr>().is_err(), "{host}");
         assert!(host.contains('.'), "{host}");
         for bad in [
@@ -117,8 +111,6 @@ fn find_is_exact_and_case_sensitive() {
     assert!(find("").is_none());
     assert!(find("openai ").is_none());
 }
-
-// ---- 假 HTTP 服務 ----
 
 #[derive(Clone)]
 struct Seen {
@@ -177,7 +169,6 @@ fn fixed(status: u16) -> Handler {
     Arc::new(move |_| reply(status, "application/json", r#"{"data":[]}"#))
 }
 
-/// 接受連線但永遠不回應的服務。
 async fn hanging() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -189,8 +180,6 @@ async fn hanging() -> String {
     });
     format!("http://{addr}/api/v1/")
 }
-
-// ---- verify_key ----
 
 const FAMILIES: [AdapterKind; 3] = [
     AdapterKind::OpenAI,
@@ -228,7 +217,6 @@ async fn verify_key_only_lists_models_and_sends_no_conversation_content() {
         assert_eq!(seen[0].method, Method::GET);
         assert!(seen[0].uri.starts_with("/api/v1/models"), "{}", seen[0].uri);
         assert!(seen[0].body.is_empty());
-        // key 只放在標頭，不放在網址
         assert!(!seen[0].uri.contains(KEY));
     }
 }
@@ -261,7 +249,6 @@ async fn verify_key_counts_quota_and_rate_limit_as_usable() {
 
 #[tokio::test]
 async fn verify_key_unreachable_or_hanging_service_is_connection_failed() {
-    // 沒有人在聽的埠
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = format!("http://{}/v1/", listener.local_addr().unwrap());
     drop(listener);
@@ -269,7 +256,6 @@ async fn verify_key_unreachable_or_hanging_service_is_connection_failed() {
         verify_key_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
         KeyCheck::ConnectionFailed
     );
-    // 一直不回應：必須在逾時內回來
     let endpoint = hanging().await;
     let started = std::time::Instant::now();
     assert_eq!(
@@ -278,8 +264,6 @@ async fn verify_key_unreachable_or_hanging_service_is_connection_failed() {
     );
     assert!(started.elapsed() < Duration::from_millis(1200));
 }
-
-// ---- list_models ----
 
 fn openai_models(ids: &[&str]) -> String {
     json!({"object":"list","data": ids.iter().map(|id| json!({"id": id, "object": "model"})).collect::<Vec<_>>()})
@@ -325,7 +309,6 @@ async fn list_models_returns_sorted_deduplicated_chat_models_and_hides_non_chat_
     assert_eq!(seen[0].method, Method::GET);
     assert!(seen[0].uri.starts_with("/api/v1/models"), "{}", seen[0].uri);
     assert!(seen[0].body.is_empty());
-    // key 只放在標頭，不放在網址
     assert!(!seen[0].uri.contains(KEY));
 }
 
@@ -414,13 +397,11 @@ async fn list_models_is_unavailable_for_rejections_bad_bodies_and_a_silent_servi
             "{body:?}"
         );
     }
-    // 200 但沒有預期的欄位：視為空清單，不是錯誤
     let (endpoint, _) = spawn(Arc::new(|_| reply(200, "application/json", "{}"))).await;
     assert_eq!(
         list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
         Ok(Vec::new())
     );
-    // 沒有人在聽的埠
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = format!("http://{}/v1/", listener.local_addr().unwrap());
     drop(listener);
@@ -428,7 +409,6 @@ async fn list_models_is_unavailable_for_rejections_bad_bodies_and_a_silent_servi
         list_models_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
         Err(ListUnavailable)
     );
-    // 一直不回應：必須在逾時內回來
     let endpoint = hanging().await;
     let started = std::time::Instant::now();
     assert_eq!(
@@ -460,8 +440,6 @@ async fn list_models_does_not_follow_redirects() {
     assert!(target_seen.lock().unwrap().is_empty());
 }
 
-// ---- verify_model ----
-
 fn sse(data: Value) -> String {
     format!("data: {data}\n\n")
 }
@@ -488,7 +466,6 @@ fn openai_json(text: &str) -> String {
     .to_string()
 }
 
-/// 一般的健康供應商：串流與 JSON 結構化輸出都正常。
 fn healthy() -> Handler {
     Arc::new(|s| {
         let body: Value = serde_json::from_str(&s.body).unwrap_or_default();
@@ -517,7 +494,6 @@ async fn verify_model_passes_after_one_stream_and_one_structured_request() {
         bodies.iter().filter(|b| b["stream"] == json!(true)).count(),
         1
     );
-    // 結構化輸出請求帶了 JSON schema
     assert!(bodies.iter().any(|b| b.get("response_format").is_some()));
     for s in seen.iter() {
         assert!(s.uri.ends_with("/chat/completions"));
@@ -534,7 +510,6 @@ async fn verify_model_passes_after_one_stream_and_one_structured_request() {
 #[tokio::test]
 async fn verify_model_reports_a_recognizable_reason_per_failure() {
     use ModelCheckError::*;
-    // 認證失敗
     for status in [401, 403] {
         let (e, _) = spawn(fixed(status)).await;
         assert_eq!(
@@ -543,13 +518,11 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
             "{status}"
         );
     }
-    // 模型不存在
     let (e, _) = spawn(fixed(404)).await;
     assert_eq!(
         verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
         Err(ModelNotFound)
     );
-    // 串流不支援：回的是一般 JSON 而不是事件串流
     let (e, _) = spawn(Arc::new(|_| {
         reply(200, "application/json", openai_json("hi"))
     }))
@@ -558,7 +531,6 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
         verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
         Err(StreamingUnsupported)
     );
-    // 結構化輸出不支援：串流正常，但結構化請求被供應商以 400 拒絕
     let (e, _) = spawn(Arc::new(|s| {
         let body: Value = serde_json::from_str(&s.body).unwrap_or_default();
         if body["stream"] == json!(true) {
@@ -576,7 +548,6 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
         verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
         Err(StructuredOutputUnsupported)
     );
-    // 結構化輸出內容不是 JSON 也算不支援
     let (e, _) = spawn(Arc::new(|s| {
         let body: Value = serde_json::from_str(&s.body).unwrap_or_default();
         if body["stream"] == json!(true) {
@@ -590,7 +561,6 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
         verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
         Err(StructuredOutputUnsupported)
     );
-    // 其他：5xx、限流、連線失敗、逾時
     for status in [429, 500, 503] {
         let (e, _) = spawn(fixed(status)).await;
         assert_eq!(
@@ -606,7 +576,6 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
     );
 }
 
-/// 前 `n` 次請求回 `status`，之後交給健康的供應商（模擬 Google 偶發的 503）。
 fn flaky(status: u16, n: usize) -> Handler {
     let count = Arc::new(Mutex::new(0usize));
     let ok = healthy();
@@ -628,7 +597,6 @@ fn flaky(status: u16, n: usize) -> Handler {
 #[tokio::test]
 async fn verify_model_retries_transient_provider_errors() {
     for status in [429, 500, 503] {
-        // 串流步驟第一次失敗
         let (e, seen) = spawn(flaky(status, 1)).await;
         assert_eq!(
             verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
@@ -636,7 +604,6 @@ async fn verify_model_retries_transient_provider_errors() {
             "stream {status}"
         );
         assert_eq!(seen.lock().unwrap().len(), 3);
-        // 連續失敗兩次仍在重試額度內
         let (e, _) = spawn(flaky(status, 2)).await;
         assert_eq!(
             verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
@@ -644,7 +611,6 @@ async fn verify_model_retries_transient_provider_errors() {
             "twice {status}"
         );
     }
-    // 結構化輸出步驟第一次失敗（串流已成功）
     let count = Arc::new(Mutex::new(0usize));
     let ok = healthy();
     let (e, _) = spawn(Arc::new(move |s| {

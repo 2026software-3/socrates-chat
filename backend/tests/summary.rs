@@ -1,5 +1,3 @@
-//! F-08 結束與總結、F-26 教師檢視：行為、失敗處理與授權（假 AI、合成資料）。
-
 mod common;
 
 use std::time::Duration;
@@ -68,7 +66,6 @@ async fn ending_generates_a_saved_summary(pool: PgPool) {
         vec![("achievement".into(), 10), ("conversation".into(), 10)]
     );
 
-    // 對話已結束，不能再送訊息；AI 收到的是完整逐字稿
     let (st, _) = student_says(&app, &a, &conv, "還想補充").await;
     assert_eq!(st, StatusCode::CONFLICT);
     let reqs = ai.requests.lock().unwrap();
@@ -122,7 +119,6 @@ async fn spanish_conversation_uses_spanish_summary_prompt_transcript_and_version
                 .content
                 .contains("Estudiante: Accionaría la palanca.")
         );
-        // 群組名稱給教室擁有者（這裡是預設的繁體中文教師）看，不跟著學生的對話語言
         assert!(requests[1].system.contains("只使用繁體中文"));
         assert!(!requests[1].system.contains("Agrupa la afirmación"));
     }
@@ -154,7 +150,6 @@ async fn cannot_end_an_empty_conversation_and_ending_twice_is_idempotent(pool: P
 
 #[sqlx::test]
 async fn failed_summary_is_marked_and_can_be_retried(pool: PgPool) {
-    // 第一輪（含自動重試）兩次都失敗，之後手動重試成功
     let ai = FakeAi::with(vec![Fail, Fail, Reply(vec![GOOD])]);
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
@@ -195,7 +190,6 @@ async fn failed_summary_is_marked_and_can_be_retried(pool: PgPool) {
         "ready"
     );
 
-    // 完成後不能再重試
     let res = send(
         &app,
         json_req(
@@ -270,8 +264,6 @@ async fn stale_pending_summary_can_be_retried_but_fresh_one_cannot(pool: PgPool)
 
 #[sqlx::test]
 async fn reaching_turn_limit_ends_conversation_and_summarises(pool: PgPool) {
-    // 測試設定的 max_turns = 5
-    // 前 4 則各觸發一次 AI 回覆，第 5 則直接結束並產生總結
     let reply = || Reply(vec!["然後呢？"]);
     let ai = FakeAi::with(vec![reply(), reply(), reply(), reply(), Reply(vec![GOOD])]);
     let app = test_app_with_ai(pool.clone(), ai);
@@ -358,7 +350,6 @@ async fn summary_endpoints_are_owner_only_and_read_only(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
-    // 學生不能修改總結：沒有任何寫入端點
     let res = send(
         &app,
         json_req(
@@ -391,7 +382,6 @@ async fn teacher_sees_identified_summaries_but_never_message_text(pool: PgPool) 
     let a = seed_actors(&app).await;
     let conv = start_conversation(&app, &a).await;
     seed_student_message(&pool, &conv, "這句是私密的對話原文").await;
-    // 另一場尚未結束、以及一場失敗的，都不該出現
     let _active = start_conversation(&app, &a).await;
     end(&app, &a.student, &conv).await;
     settled_summary(&app, &a.student, &conv).await;
@@ -713,7 +703,6 @@ async fn admin_who_is_also_teacher_still_sees_masked_summaries(pool: PgPool) {
     let ai = FakeAi::with(vec![Reply(vec![GOOD])]);
     let app = test_app_with_ai(pool.clone(), ai);
     let a = seed_actors(&app).await;
-    // 管理者同時被加為教師
     send(
         &app,
         json_req(
@@ -739,7 +728,6 @@ async fn teacher_list_only_contains_student_conversations(pool: PgPool) {
     let ai = FakeAi::with(vec![Reply(vec![GOOD])]);
     let app = test_app_with_ai(pool.clone(), ai);
     let a = seed_actors(&app).await;
-    // 教師不參與討論：不能開對話
     let act = published_activity_with_topic(&app, &a, "試用").await;
     let res = send(
         &app,
@@ -753,7 +741,6 @@ async fn teacher_list_only_contains_student_conversations(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-    // 學生的對話才會出現
     let conv = start_conversation(&app, &a).await;
     seed_student_message(&pool, &conv, "想法").await;
     end(&app, &a.student, &conv).await;
@@ -794,7 +781,6 @@ async fn ending_waits_for_an_in_flight_ai_reply(pool: PgPool) {
     .await;
     assert_eq!(d["status"], "active");
 
-    // 回覆完成（claim 釋放）後即可結束
     sqlx::query("UPDATE conversations SET generating_since = NULL")
         .execute(&pool)
         .await
@@ -804,9 +790,6 @@ async fn ending_waits_for_an_in_flight_ai_reply(pool: PgPool) {
 
 #[sqlx::test]
 async fn superseded_generation_cannot_overwrite_the_newer_one(pool: PgPool) {
-    // 第一代卡住（Hang）；在它逾時前手動重試，第二代很快成功。
-    // 第一代之後失敗收尾時，不能把已完成的結果改成 failed。
-    // 總結只受完整回覆上限限制；這個上限要遠大於手動重試的等待，否則第一代的自動重試會先拿走第二個腳本
     let config = Config {
         ai_total_timeout: Duration::from_millis(1500),
         ..test_config()
@@ -817,7 +800,6 @@ async fn superseded_generation_cannot_overwrite_the_newer_one(pool: PgPool) {
     let conv = start_conversation(&app, &a).await;
     seed_student_message(&pool, &conv, "想法").await;
     end(&app, &a.student, &conv).await;
-    // 等第一代真的拿到 Hang 腳本，重試的第二代才會拿到 Reply
     wait_until_ai_called(&ai, 1).await;
     sqlx::query("UPDATE summaries SET started_at = now() - interval '1 hour'")
         .execute(&pool)
@@ -839,7 +821,6 @@ async fn superseded_generation_cannot_overwrite_the_newer_one(pool: PgPool) {
         "ready"
     );
 
-    // 等第一代的逾時與自動重試都結束（等背景工作真的結束，不賭睡眠時間）
     wait_until_background_idle().await;
     let s = settled_summary(&app, &a.student, &conv).await;
     assert_eq!(s["status"], "ready");
@@ -871,7 +852,6 @@ async fn orphaned_pending_summaries_are_failed_on_startup(pool: PgPool) {
     );
 }
 
-/// 學生結束一場繁體中文對話並等總結完成，回傳 (app, actors, 對話 id)。
 async fn translation_fixture(
     pool: PgPool,
     ai: std::sync::Arc<FakeAi>,
@@ -880,8 +860,6 @@ async fn translation_fixture(
     translation_fixture_with_config(pool, ai, limit, test_config()).await
 }
 
-/// 同上，但用指定的設定建立 app。前置步驟（登入、建立對話、等總結）也用這份設定，
-/// 所以不要放短的請求逾時（`short_timeout()`）：機器忙碌時前置步驟會回 408（#427）。
 async fn translation_fixture_with_config(
     pool: PgPool,
     ai: std::sync::Arc<FakeAi>,
@@ -925,8 +903,6 @@ async fn translate(app: &Router, a: &Actors, conv: &str) -> (StatusCode, Value) 
     post_translation(app, Some(&a.teacher), conv).await
 }
 
-/// 翻譯是背景工作（S-20）：202 時等工作結束，成功就再呼叫一次拿保存的譯文（200）；
-/// 失敗則換回當初同步版本的狀態碼，讓各測試維持原本的斷言。
 async fn post_translation(app: &Router, cookie: Option<&str>, conv: &str) -> (StatusCode, Value) {
     let path = format!("/api/summaries/{conv}/translation");
     let res = send(app, json_req("POST", &path, cookie, None)).await;
@@ -952,7 +928,6 @@ async fn post_translation(app: &Router, cookie: Option<&str>, conv: &str) -> (St
     }
 }
 
-/// 已保存的譯文會直接回覆、不再呼叫 AI（S-20）；要重複測「每次都翻譯」的額度行為時，先清掉它。
 async fn forget_translations(pool: &PgPool) {
     sqlx::query("DELETE FROM summary_translations")
         .execute(pool)
@@ -967,13 +942,10 @@ fn translation_reply(reasons_chars: usize) -> &'static str {
 
 #[sqlx::test]
 async fn translation_is_not_cut_off_by_the_general_request_timeout(pool: PgPool) {
-    // 翻譯同步等一次 AI 呼叫，推理模型常常比一般請求逾時慢得多；要用長逾時，不能回 408
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
         Paced(vec![translation_reply(10)], Duration::from_millis(500)),
     ]);
-    // 登入、建立資料等前置步驟用一般設定完成（300ms 的逾時在機器忙碌時會讓前置步驟回 408），
-    // 只有被測的翻譯請求換成短逾時的 app。session 存在資料庫，cookie 兩個 app 通用；兩個 app 共用同一個 AI 佇列
     let (app, a, conv) = translation_fixture(pool.clone(), ai.clone(), None).await;
     set_teacher_language(&app, &a, "en").await;
     let short_app = socrates_chat_backend::app(socrates_chat_backend::AppState::new(
@@ -1002,9 +974,7 @@ async fn translation_counts_against_the_ai_usage_limit_and_failures_are_refunded
         translation_fixture_with_config(pool.clone(), ai.clone(), None, config).await;
     set_teacher_language(&app, &a, "en").await;
 
-    // AI 失敗：不扣額度
     assert_eq!(translate(&app, &a, &conv).await.0, StatusCode::BAD_GATEWAY);
-    // 成功一次後用完；再按被擋，而且不碰 AI
     assert_eq!(translate(&app, &a, &conv).await.0, StatusCode::OK);
     forget_translations(&pool).await;
     let before = ai.request_count();
@@ -1016,7 +986,6 @@ async fn translation_counts_against_the_ai_usage_limit_and_failures_are_refunded
 
 #[sqlx::test]
 async fn translation_that_grows_past_the_summary_limit_is_not_silently_truncated(pool: PgPool) {
-    // 2000 字的中文理由翻成拉丁字母常常超過 2000 字元；不能被總結欄位的上限悄悄截斷
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
         Reply(vec![translation_reply(3000)]),
@@ -1056,7 +1025,6 @@ async fn translation_requests_are_rate_limited_per_teacher(pool: PgPool) {
     )
     .await;
 
-    // 語言相同不會呼叫 AI，不吃額度
     for _ in 0..5 {
         assert_eq!(translate(&app, &a, &conv).await.0, StatusCode::OK);
     }
@@ -1077,22 +1045,20 @@ async fn translation_requests_are_rate_limited_per_teacher(pool: PgPool) {
 async fn a_failed_translation_does_not_use_up_the_teachers_quota(pool: PgPool) {
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
-        Fail,                                 // AI 逾時
-        Reply(vec!["{\"stance\":\"x\"}"]),    // 格式不完整
-        Reply(vec![translation_reply(9000)]), // 譯文過長
+        Fail,
+        Reply(vec!["{\"stance\":\"x\"}"]),
+        Reply(vec![translation_reply(9000)]),
         Reply(vec![translation_reply(10)]),
     ]);
     let (app, a, conv) =
         translation_fixture(pool.clone(), ai, Some((1, Duration::from_secs(600)))).await;
     set_teacher_language(&app, &a, "en").await;
 
-    // 額度只有 1：三次失敗都不能吃掉它，之後的成功請求仍然可以通過
     for _ in 0..3 {
         assert_eq!(translate(&app, &a, &conv).await.0, StatusCode::BAD_GATEWAY);
     }
     assert_eq!(translate(&app, &a, &conv).await.0, StatusCode::OK);
     forget_translations(&pool).await;
-    // 成功的那次才算數
     assert_eq!(
         translate(&app, &a, &conv).await.0,
         StatusCode::TOO_MANY_REQUESTS
@@ -1114,7 +1080,6 @@ async fn translation_is_a_background_job_and_the_saved_result_is_returned_withou
     let job = wait_for_job(&app, &a.teacher, body["job_id"].as_str().unwrap()).await;
     assert_eq!(job["status"], "ready");
 
-    // 之後同一個請求直接拿保存的譯文：200、不再呼叫 AI
     let res = send(&app, json_req("POST", &path, Some(&a.teacher), None)).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["stance"], "Would pull");
@@ -1137,7 +1102,6 @@ async fn a_second_translation_request_while_running_joins_the_same_job(pool: PgP
     assert_eq!(json_body(second).await["job_id"], first["job_id"]);
     assert_eq!(ai.request_count(), 2, "加入進行中的工作不會再呼叫 AI");
 
-    // 進行中的翻譯會出現在彙總裡，且只有識別碼
     let active = json_body(send(&app, get("/api/ai-jobs/active", Some(&a.teacher))).await).await;
     let jobs = active["jobs"].as_array().unwrap();
     assert!(jobs.iter().any(|j| j["kind"] == "summary_translation_view"

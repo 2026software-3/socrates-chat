@@ -1,7 +1,7 @@
-# Intel 版 cascade（沒有 NVIDIA 的主機，例如 msi_cubi：Core Ultra，iGPU＋NPU）。疊在 docker-compose.yml 上：
+# Intel 版語音服務（沒有 NVIDIA 的主機，例如 msi_cubi：Core Ultra，iGPU＋NPU）。疊在 docker-compose.yml 上：
 #   docker compose -f docker-compose.yml -f docker-compose.intel.yml --profile cascade build
 #   docker compose -f docker-compose.yml -f docker-compose.intel.yml --profile app --profile cascade up -d
-# 分工：Whisper 在 NPU（最省 CPU），Kokoro 在 iGPU（torch XPU），cascade 本體與轉接層在 CPU。
+# 分工：Whisper 在 NPU（最省 CPU），Kokoro 在 iGPU（torch XPU），app 的 Rust 協調器在 CPU 直接串接。
 # 映像用獨立的 tag，不會覆蓋 NVIDIA 版的 socrates-cascade:latest；換版時改 CASCADE_INTEL_TAG。
 # 主機需求：核心已載入 xe（iGPU）與 intel_vpu（NPU），/dev/dri/renderD128 與 /dev/accel/accel0 存在；
 # 容器內的使用者要能存取這兩個裝置，RENDER_GID 填主機 render 群組的 gid（`getent group render`，msi_cubi 是 991）。
@@ -42,12 +42,3 @@ services:
       WHISPER_PORT: "8101"
     healthcheck:
       start_period: 180s
-
-  cascade-adapter:
-    image: socrates-cascade-core:${CASCADE_INTEL_TAG:-intel}
-
-  cascade:
-    build:
-      context: .
-      dockerfile: docker/cascade-intel/core.Dockerfile
-    image: socrates-cascade-core:${CASCADE_INTEL_TAG:-intel}

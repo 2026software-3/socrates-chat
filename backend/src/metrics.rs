@@ -1,10 +1,3 @@
-//! 聚合指標登錄與 Prometheus 文字格式匯出（Counter、Gauge、Histogram）。
-//!
-//! 指標全數放在程序記憶體，以原子操作累加，不引入額外基礎設施（S-09.3），也不含任何
-//! 使用者識別、電子郵件、學號、原始 URL 或對話原文（S-02.2）。
-//! 透過 `GET /api/admin/metrics` 匯出：支援管理者 session cookie，或由部署環境設定
-//! `METRICS_TOKEN` 以 `Authorization: Bearer <token>` 供監控系統抓取。
-
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
@@ -33,8 +26,6 @@ use crate::{
 
 pub const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
-/// 單一指標族允許的最大標籤組合數，防止異常呼叫導致記憶體無限成長。
-/// 達上限後，新增的未知標籤組合會彙總至保留的 `<overflow>` 序列，確保總量與告警訊號不遺失。
 const MAX_SERIES: usize = 512;
 const OVERFLOW_LABEL: &str = "<overflow>";
 
@@ -74,7 +65,6 @@ fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 單調遞增計數器集合（Counter）。
 struct CounterVec {
     label_names: &'static [&'static str],
     series: RwLock<BTreeMap<Vec<String>, Arc<AtomicU64>>>,
@@ -123,7 +113,6 @@ impl CounterVec {
     }
 }
 
-/// 可增減量表集合（Gauge）。
 struct GaugeVec {
     label_names: &'static [&'static str],
     series: RwLock<BTreeMap<Vec<String>, Arc<AtomicI64>>>,
@@ -272,7 +261,6 @@ impl HistogramVec {
     }
 }
 
-/// 進行中請求的 RAII 守衛：不論正常結束、SSE 串流中止或 panic 都會自動減一。
 pub(crate) struct InFlightGuard {
     gauge: Arc<AtomicI64>,
 }
@@ -283,7 +271,6 @@ impl Drop for InFlightGuard {
     }
 }
 
-/// 背景工作的 RAII 守衛：自動維護進行中數量、執行耗時與最終結果（包含未預期 panic／取消）。
 pub(crate) struct BackgroundJobGuard {
     metrics: Arc<Metrics>,
     job: &'static str,
@@ -320,7 +307,6 @@ impl Drop for BackgroundJobGuard {
     }
 }
 
-/// 應用程式的記憶體聚合指標登錄。
 pub struct Metrics {
     http_requests_in_flight: Arc<AtomicI64>,
     http_requests_total: CounterVec,
@@ -342,6 +328,8 @@ pub struct Metrics {
     complaint_mails_total: CounterVec,
     auth_events_total: CounterVec,
     diagnostic_writes_dropped_total: CounterVec,
+    voice_service_requests_total: CounterVec,
+    voice_turn_failures_total: CounterVec,
 }
 
 impl Default for Metrics {
@@ -376,6 +364,8 @@ impl Metrics {
             complaint_mails_total: CounterVec::new(&["outcome"]),
             auth_events_total: CounterVec::new(&["method", "outcome"]),
             diagnostic_writes_dropped_total: CounterVec::new(&["anonymous"]),
+            voice_service_requests_total: CounterVec::new(&["kind", "outcome"]),
+            voice_turn_failures_total: CounterVec::new(&["reason"]),
         }
     }
 
@@ -464,6 +454,18 @@ impl Metrics {
         self.auth_events_total.inc(&[method, outcome]);
     }
 
+    /// 語音辨識／合成節點的每一次嘗試（重試算一次）。`kind` 是 `asr`／`tts`；
+    /// `outcome` 是 `ok`、`client_error`（4xx 等請求本身被拒）、`server_error`（5xx 或逾時）、
+    /// `unreachable`（連不上）、`no_node`（沒有可用節點，一個請求都沒送出）。
+    pub(crate) fn record_voice_service_request(&self, kind: &str, outcome: &str) {
+        self.voice_service_requests_total.inc(&[kind, outcome]);
+    }
+
+    /// 一輪語音回合失敗，`reason` 就是送給瀏覽器的 `socrates.turn.failed` 原因碼。
+    pub(crate) fn record_voice_turn_failure(&self, reason: &str) {
+        self.voice_turn_failures_total.inc(&[reason]);
+    }
+
     pub(crate) fn record_diagnostic_write_dropped(&self, anonymous: bool) {
         self.diagnostic_writes_dropped_total
             .inc(&[if anonymous { "true" } else { "false" }]);
@@ -473,7 +475,6 @@ impl Metrics {
     pub fn render(&self, state: &AppState) -> String {
         let mut out = String::with_capacity(4096);
 
-        // Process & build gauges (sampled live at scrape time)
         let _ = writeln!(out, "# HELP socrates_build_info Build version information.");
         let _ = writeln!(out, "# TYPE socrates_build_info gauge");
         write_metric_line(
@@ -506,7 +507,6 @@ impl Metrics {
             state.last_cleanup.load(Ordering::Relaxed),
         );
 
-        // Live database pool gauges
         let pool_size = i64::from(state.pool.size());
         let pool_idle = i64::try_from(state.pool.num_idle()).unwrap_or(i64::MAX);
         let pool_active = (pool_size - pool_idle).max(0);
@@ -531,7 +531,6 @@ impl Metrics {
             );
         }
 
-        // Live session gauges
         write_scalar_gauge(
             &mut out,
             "socrates_live_replies_active",
@@ -545,7 +544,6 @@ impl Metrics {
             i64::try_from(state.voice_sessions.active_count()).unwrap_or(i64::MAX),
         );
 
-        // Live monitored service status gauges
         let _ = writeln!(
             out,
             "# HELP socrates_service_up Current monitored service health status (1=healthy, 0=not healthy)."
@@ -561,7 +559,6 @@ impl Metrics {
             );
         }
 
-        // HTTP metrics
         write_scalar_gauge(
             &mut out,
             "socrates_http_requests_in_flight",
@@ -594,7 +591,6 @@ impl Metrics {
             "HTTP request latency distribution in seconds by method and route template.",
         );
 
-        // AI metrics
         self.ai_requests_total.render(
             &mut out,
             "socrates_ai_requests_total",
@@ -611,7 +607,6 @@ impl Metrics {
             "AI provider call latency distribution in seconds by function.",
         );
 
-        // Background job metrics
         self.background_jobs_in_flight.render(
             &mut out,
             "socrates_background_jobs_in_flight",
@@ -628,7 +623,6 @@ impl Metrics {
             "Background job execution duration in seconds by job type.",
         );
 
-        // Service probe & external dependency metrics
         self.service_probes_total.render(
             &mut out,
             "socrates_service_probes_total",
@@ -668,6 +662,16 @@ impl Metrics {
             &mut out,
             "socrates_diagnostic_writes_dropped_total",
             "Total diagnostic writes dropped due to write backlog.",
+        );
+        self.voice_service_requests_total.render(
+            &mut out,
+            "socrates_voice_service_requests_total",
+            "Total realtime voice ASR/TTS node attempts by kind and outcome.",
+        );
+        self.voice_turn_failures_total.render(
+            &mut out,
+            "socrates_voice_turn_failures_total",
+            "Total failed realtime voice turns by the reason code sent to the browser.",
         );
 
         out
@@ -886,7 +890,6 @@ mod tests {
         assert!(out.contains(
             "socrates_http_requests_total{method=\"GET\",route=\"/api/topics\",status_class=\"5xx\"} 1"
         ));
-        // Label values are escaped cleanly per Prometheus text format
         assert!(out.contains(r#"route="/api/weird\"path\\line\nbreak""#));
 
         let mut hist_out = String::new();
@@ -895,7 +898,6 @@ mod tests {
             "socrates_http_request_duration_seconds",
             "help",
         );
-        // 42ms falls in <= 0.05s bucket; 1200ms falls in <= 2.5s bucket
         assert!(hist_out.contains(
             "socrates_http_request_duration_seconds_bucket{method=\"GET\",route=\"/api/topics\",le=\"0.025\"} 0"
         ));
@@ -917,7 +919,6 @@ mod tests {
         assert!(hist_out.contains(
             "socrates_http_request_duration_seconds_sum{method=\"GET\",route=\"/api/topics\"} 1.242"
         ));
-        // 45s exceeds max bucket (30s) and lands only in +Inf
         assert!(hist_out.contains(
             "socrates_http_request_duration_seconds_bucket{method=\"POST\",route=\"/api/weird\\\"path\\\\line\\nbreak\",le=\"30\"} 0"
         ));
@@ -936,11 +937,9 @@ mod tests {
         }
         assert_eq!(m.http_requests_in_flight.load(Ordering::Relaxed), 0);
 
-        // Background job explicit finish
         let job = m.track_background_job("summary");
         job.finish("ok");
 
-        // Background job dropped unexpectedly (simulating panic/cancellation)
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _job = m.track_background_job("reply");
             panic!("boom");
@@ -973,7 +972,6 @@ mod tests {
         assert_eq!(read_lock(&vec.series).len(), MAX_SERIES);
         let mut out = String::new();
         vec.render(&mut out, "test_requests_total", "help");
-        // MAX_SERIES - 1 distinct routes + 51 overflowed into <overflow>
         assert!(
             out.contains("test_requests_total{route=\"<overflow>\"} 51"),
             "expected overflow bucket with exact aggregated count: {out}"

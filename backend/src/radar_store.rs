@@ -1,7 +1,5 @@
-//! F-24.1-DB (#524): single-conversation radar persistence, independent of AI and HTTP.
-//!
 //! Callers must authorize the conversation, check its classroom lifecycle and obtain
-//! completed topic dimensions before claiming work. No endpoint is exposed by this module.
+//! completed topic dimensions before claiming work.
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
@@ -50,7 +48,7 @@ impl Rubric {
         }
     }
 
-    /// S-04.2 / S-04.6: six dimensions `d1`–`d6`, integer scores 0 to 5.
+    /// Six dimensions `d1`–`d6`, integer scores 0 to 5.
     pub fn standard() -> Self {
         Self::new((1..=6).map(|n| format!("d{n}")).collect(), 5)
     }
@@ -118,8 +116,7 @@ pub async fn claim<'e>(
 
 /// Like `claim`, but also restarts a `ready` result (for example after a scoring-rules change).
 /// The previous scores are discarded when the new attempt starts, so the conversation has no
-/// radar until it completes. Who may trigger this and when is not decided by the specs yet;
-/// callers own that authorization.
+/// radar until it completes. Callers own the authorization.
 pub async fn recompute(
     pool: &PgPool,
     id: Uuid,
@@ -199,9 +196,8 @@ pub async fn fail(pool: &PgPool, id: Uuid, attempt: i32) -> Result<bool, sqlx::E
     Ok(result.rows_affected() == 1)
 }
 
-/// Startup recovery hook for future BE wiring: marks only pending attempts older than
-/// `stale_secs` as failed, so fresh in-flight work (e.g. another instance during a rolling
-/// restart) is left alone. Use the same threshold as `claim`.
+/// Marks only pending attempts older than `stale_secs` as failed, so fresh in-flight work
+/// (e.g. another instance during a rolling restart) is left alone. Use the same threshold as `claim`.
 pub async fn recover_orphaned(pool: &PgPool, stale_secs: f64) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE conversation_radar_results SET status='failed', completed_at=now()

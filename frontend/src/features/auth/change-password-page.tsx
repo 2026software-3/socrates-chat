@@ -8,7 +8,6 @@ import { Label } from '@/components/ui/label'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 
-/** 用臨時密碼登入後必須先改密碼（S-08.2）；成功後重新讀取登入者，外框就會放行。 */
 export function ChangePasswordPage() {
   const t = useT()
   const { refresh } = useAuth()

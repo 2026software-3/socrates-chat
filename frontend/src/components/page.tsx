@@ -8,16 +8,10 @@ import { PageHeader as VedutePageHeader, useShellHeaderBridge } from '@/componen
 import { errorText, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 
-/** 教師／管理者工作區的名稱；學生外框沒有工作區，值為 null。由 Layout 提供。 */
 export const WorkspaceContext = createContext<string | null>(null)
 
 export type Crumb = { label: string; to?: string }
 
-/**
- * 頁面標題列。
- * 在 Vedute 工作情境內以 portal 渲染進殼層頂端的滿版版畫頁首（PageHeader），避免重複標題；
- * 在專注情境或獨立渲染時則就地呈現標題列。
- */
 export function PageHeader({
   title,
   description,
@@ -80,7 +74,6 @@ export function PageHeader({
   )
 }
 
-/** 頁面標題＋內容的共用外框。 */
 export function Page({
   title,
   description,
@@ -102,7 +95,6 @@ export function Page({
   )
 }
 
-/** 等待狀態。 */
 export function LoadingBlock() {
   const t = useT()
   return (
@@ -114,7 +106,6 @@ export function LoadingBlock() {
   )
 }
 
-/** 錯誤狀態：顯示翻譯後的訊息與 request ID，並可重試。 */
 export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const t = useT()
   return (
@@ -132,7 +123,6 @@ export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () =>
   )
 }
 
-/** 空狀態。 */
 export function EmptyBlock({ children }: { children?: ReactNode }) {
   const t = useT()
   return <p className="text-muted-foreground rounded-md border border-dashed p-6 text-center text-sm">{children ?? t('common.empty')}</p>

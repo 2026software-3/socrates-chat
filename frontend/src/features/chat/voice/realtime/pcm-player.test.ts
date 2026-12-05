@@ -87,7 +87,7 @@ describe('createPcmPlayer', () => {
     const start = t.sources[0].start.mock.calls[0][0] as number
     t.raw.currentTime = start + 0.05
     expect(player.playedMs()).toBeCloseTo(50)
-    t.raw.currentTime = start + 5 // 第一段早已播完，第二段還沒開始
+    t.raw.currentTime = start + 5
     t.sources[0].onended?.()
     player.push(chunk(100))
     expect(player.playedMs()).toBeCloseTo(100)
