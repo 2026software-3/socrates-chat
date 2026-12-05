@@ -513,6 +513,50 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 - Kokoro 遇到新長度的句子首次會多 0.1 到 0.7 秒（SYCL 核心編譯，`SYCL_CACHE_PERSISTENT=1`，快取在 `cascade_cache` volume）。
 - cascade 日誌有 mooncake、nixl 的 ERROR：可選的傳輸層沒裝，不影響功能。
 
+### 新語音引擎上線到正式環境（Rust 直接協調，一次性，root）
+
+staging 已跑新引擎（§12）；把它帶進正式環境的「預覽版 → 正式版」PR 合併前後，有兩件事不會自動發生，要由 root 在 msi_cubi 做一次：
+
+1. 舊的包裝腳本不認識新版：它仍會建 `socrates-cascade-core` 映像，但 `core.Dockerfile` 已刪除，建置失敗而中止（在 `compose up` 之前，正式環境維持舊版）。包裝腳本不隨 commit 更新（§4），所以要重新安裝。
+2. 正式環境的 `voice_models` 卷一開始是空的，後端載入不到 `VOICE_VAD_MODEL` 會直接結束。`docker-compose.msi-prod.yml` 的一次性服務 `voice-models`（和 staging 的 `staging-voice-models` 用同一支腳本與 SHA256）會在部署時補上，並讓 `app` 等它成功才啟動；但**第一次**最好先手動跑一次，這樣部署當下不依賴對外連線（compose 會先把 `app` 換成新容器再檢查相依，下載失敗會讓正式環境停擺到修好為止）。
+
+**順序**（本節的 compose 與腳本變更先合進 `deploy/msi-cubi-staging`，再由「預覽版 → 正式版」的 PR 帶到 `deploy/msi-cubi-intel`）：
+
+1. 合併 staging 到正式的 PR（push 到 `deploy/msi-cubi-intel`）。`prod-deploy` 要人工核准，**先不要核准**那次執行；若已有別人核准，等它跑完或取消。
+2. 在 msi_cubi 以 root 取得新檔案並重新安裝包裝腳本。sudoers 沒有變，不必重裝。
+
+   ```bash
+   cd /var/lib/socrates-prod
+   git fetch origin deploy/msi-cubi-intel
+   git reset --hard origin/deploy/msi-cubi-intel   # 與部署時做的事相同；.env 與 npu-debs 被 .gitignore，不受影響；執行中的容器不會因此改變
+   git diff --quiet origin/deploy/msi-cubi-intel -- scripts/host/socrates-prod-deploy && echo "腳本與分支一致"
+   install -o root -g root -m 0755 scripts/host/socrates-prod-deploy /usr/local/sbin/socrates-prod-deploy
+   bash -n /usr/local/sbin/socrates-prod-deploy
+   runuser -u gha-runner-prod -- docker ps                       # 應該失敗（不在 docker 群組）
+   runuser -u gha-runner-prod -- sudo -n /usr/local/sbin/socrates-prod-deploy 0000000000000000000000000000000000000000   # 應該被拒絕
+   ```
+3. 先把兩個模型檔放進卷（要對外連線；已存在且雜湊相符就略過）。用部署時同一組 `-f` 與 profile，專案名稱 `socrates-ntnu` 由疊加檔決定：
+
+   ```bash
+   cd /var/lib/socrates-prod
+   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
+   docker compose $F --profile app run --rm voice-models
+   docker compose $F --profile app run --rm --entrypoint ls voice-models -l /models   # 應有 silero_vad.onnx、smart-turn-v3.2-cpu.onnx
+   ```
+4. 確認映像建置條件：磁碟可用空間 50 GB 以上（`df -h /var/lib/docker`），而且 `docker/cascade-intel/npu-debs/` 有三個 `.deb`（見上方）。這次 TTS 與 Whisper 的輸入檔都有變，新腳本會重建兩個映像，冷建約 30 分鐘以上；少了 `.deb` 時 whisper 不重建，會沿用舊映像並印警告。
+5. 到 GitHub Actions 核准 `Production deploy (msi_cubi)`。腳本會先備份資料庫，再建映像、更新服務。
+6. 部署後驗證：
+   - `docker ps --filter name=socrates-ntnu --format '{{.Names}} | {{.Image}} | {{.Status}}'`：`app`、`cascade-tts`、`cascade-whisper`、`proxy`、`cloudflared` 都是 Up，後兩個語音服務 healthy。
+   - `docker logs socrates-ntnu-app-1 2>&1 | grep -i -E "panic|voice orchestrator"` 沒有輸出（有 `invalid voice orchestrator configuration` 代表模型檔載入失敗，見下方）。
+   - 後台「服務」頁的語音合成、語音辨識兩張卡是「正常」；學生端開一場即時語音對話，能說、能聽到回覆。
+7. 確認新引擎正常後，才清掉不再使用的舊容器（compose 不會自動移除它們，會一直佔著記憶體）：`docker rm -f socrates-ntnu-cascade-1 socrates-ntnu-cascade-adapter-1`。
+
+**失敗時**
+
+- `voice-models` 失敗（下載失敗、SHA256 不符）：`docker logs socrates-ntnu-voice-models-1`，修好原因後重跑步驟 3，再重跑部署。上游檔案變了（雜湊不符）不要硬用，先確認新檔案再改 `docker/staging/fetch-voice-models.sh`。
+- `app` 起不來或 `/ready` 不通：`docker logs socrates-ntnu-app-1`。模型檔缺或壞，重跑步驟 3 後 `docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build`。
+- 要回到舊版：root 用 `PROD_ALLOW_ROLLBACK=1 /usr/local/sbin/socrates-prod-deploy <舊 commit>`。migration 只往前（§4），回滾前先確認舊映像能跑新 schema；另外舊 commit 的 cascade 映像要靠現有 tag，沒有就得重建（30 分鐘以上）。
+
 ## 14. 瀏覽器測試堆疊（msi_cubi，空資料庫）
 
 `docker/cascade-intel/browser-test/compose.yml` 疊在 §13 的兩個檔案之上，專案名稱 `socrates-intel-test`（獨立 volume 與網路）。平常沒有在跑。設定範本是 `browser-test/env.example`；AI key 不放檔案，堆疊起來後在「系統 AI」頁設定。
