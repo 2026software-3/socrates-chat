@@ -3,6 +3,7 @@
 #   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
 #   docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build
 # .env 不進版控；.env 要有 CASCADE_INTEL_TAG、APP_IMAGE_TAG、CLOUDFLARE_TUNNEL_TOKEN。
+# 新語音引擎的模型檔由一次性服務 voice-models 放進 voice_models 卷（見下方；第一次上線前的手動步驟在 docs/ntnu-ops.md §13）。
 # 沒有 DEMO_MODE（測試堆疊的 browser-test/compose.yml 才有，不可對公網開放）。
 # 資料庫放命名 volume pgdata_v2；舊的 socrates-ntnu_pgdata 留作退路，不要 down -v。
 name: socrates-ntnu
@@ -42,6 +43,27 @@ services:
     # 3002 是 staging 的內部埠，不要重複
     ports:
       - "${PROXY_TAILNET_IP:-100.71.164.60}:3001:3001"
+    depends_on:
+      # 模型沒放好（下載失敗、SHA256 不符）就不啟動 app：後端載入不到 VOICE_VAD_MODEL 會直接結束，起來也只是反覆重啟。
+      # 注意：compose 會先把 app 換成新容器再檢查相依，所以失敗的部署會讓正式環境停擺到修好為止（docs/ntnu-ops.md §13）。
+      # 第一次上線新引擎前，root 先手動跑一次 voice-models，讓部署時模型已在卷裡（步驟見 §13）。
+      voice-models:
+        condition: service_completed_successfully
+
+  # 一次性：把語音引擎要讀的兩個 ONNX 模型放進 voice_models 卷（docker-compose.yml 的 app 唯讀掛在 /models）。
+  # 與 staging 共用同一支腳本與雜湊（docker/staging/fetch-voice-models.sh）：固定版本、SHA256 驗證，已就緒就略過，
+  # 所以檔案已在卷裡時之後的部署不需要網路。映像固定到 digest：app 映像為了縮小已清掉 curl，所以用這個只有 curl 的小映像。
+  voice-models:
+    profiles: ["app"]
+    image: curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+    restart: "no"
+    mem_limit: 64m
+    # 寫入命名卷需要 root（映像預設是 curl_user）
+    user: "0:0"
+    entrypoint: ["sh", "/fetch-voice-models.sh"]
+    volumes:
+      - voice_models:/models
+      - ./docker/staging/fetch-voice-models.sh:/fetch-voice-models.sh:ro
 
   proxy:
     restart: unless-stopped
