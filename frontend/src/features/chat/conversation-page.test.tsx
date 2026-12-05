@@ -68,33 +68,59 @@ async function send(text: string) {
   await userEvent.click(screen.getByRole('button', { name: '送出' }))
 }
 
-describe('ConversationPage: guiding question', () => {
+describe('ConversationPage: opening line', () => {
   const questions = ['問題一：你的前提是什麼？', '問題二：有沒有反例？', '問題三：誰該負責？']
 
-  it('shows exactly one of the topic guiding questions under the title', async () => {
-    mockDetail(makeDetail({ guiding_questions: questions }))
-    renderPage()
+  async function opening() {
     await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    const shown = questions.filter((q) => screen.queryByText(q))
-    expect(shown).toHaveLength(1)
+    return screen.getByTestId('opening')
+  }
+
+  it('has Socrates say exactly one guiding question as the first message, not under the title', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
+    renderPage()
+    const bubble = await opening()
+    expect(within(bubble).getByText('蘇格拉底')).toBeInTheDocument()
+    expect(questions.filter((q) => within(bubble).queryByText(q))).toHaveLength(1)
+    expect(questions.filter((q) => screen.queryAllByText(q).length > 0)).toHaveLength(1)
+    expect(screen.queryAllByText(questions.find((q) => within(bubble).queryByText(q))!)).toHaveLength(1)
+    expect(screen.queryByTestId('guiding-question')).not.toBeInTheDocument()
   })
 
-  it('shows the same question every time the same conversation is opened', async () => {
-    mockDetail(makeDetail({ guiding_questions: questions }))
+  it('opens with the same question every time the same conversation is opened', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
     const first = renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    const before = questions.find((q) => screen.queryByText(q))
+    const before = (await opening()).textContent
     first.unmount()
     renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    expect(questions.find((q) => screen.queryByText(q))).toBe(before)
+    expect((await opening()).textContent).toBe(before)
   })
 
-  it('shows nothing when the topic has no guiding questions', async () => {
-    mockDetail(makeDetail({ guiding_questions: [] }))
+  it('falls back to a general opening when the topic has no guiding questions', async () => {
+    mockDetail(makeDetail({ guiding_questions: [] }, []))
     renderPage()
-    await screen.findByRole('heading', { name: '合成題目：電車難題' })
-    expect(screen.queryByTestId('guiding-question')).not.toBeInTheDocument()
+    expect(within(await opening()).getByText('說說你對這個題目的第一個想法吧。')).toBeInTheDocument()
+  })
+
+  it('uses the conversation language, not the interface language', async () => {
+    mockDetail(makeDetail({ language: 'en', guiding_questions: [] }, []))
+    renderPage({ lang: 'es' })
+    expect(within(await screen.findByTestId('opening')).getByText('Share your first thought about this topic.')).toBeInTheDocument()
+  })
+
+  it('does not count as a round', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, []))
+    renderPage()
+    await opening()
+    expect(screen.getByText('回合：0')).toBeInTheDocument()
+  })
+
+  it('stays above the conversation once the student has replied', async () => {
+    mockDetail(makeDetail({ guiding_questions: questions }, [makeMessage({ id: 'm1', content: '我的想法' })]))
+    renderPage()
+    const bubble = await opening()
+    const student = await screen.findByText('我的想法')
+    expect(bubble.compareDocumentPosition(student) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 

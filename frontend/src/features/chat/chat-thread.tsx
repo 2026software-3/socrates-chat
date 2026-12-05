@@ -1,6 +1,5 @@
 import {
   ActionBarPrimitive,
-  AuiIf,
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
@@ -20,12 +19,15 @@ import { ApiError } from '@/lib/api'
 const MAX_LENGTH = 4000
 
 export function ChatThread({
+  opening,
   showComposer,
   composerDisabled,
   language,
   onVoiceSource,
   realtime,
 }: {
+  /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
+  opening: string
   showComposer: boolean
   composerDisabled: boolean
   language: string
@@ -43,10 +45,13 @@ export function ChatThread({
         aria-label={t('chat.thread.label')}
         className="flex min-h-40 flex-1 flex-col overflow-y-auto px-4 py-6 md:px-8"
       >
-        <AuiIf condition={(s) => s.thread.messages.length === 0}>
-          <p className="text-muted-foreground m-auto py-8 text-center text-sm">{t('chat.thread.start')}</p>
-        </AuiIf>
         <div className="flex flex-col gap-5">
+          <div data-testid="opening" data-role="ai" className="flex flex-col items-start gap-1">
+            <span className="text-muted-foreground text-xs">{t('chat.thread.ai')}</span>
+            <div className="bg-background max-w-[85%] rounded-2xl border px-5 py-3 text-sm break-words whitespace-pre-line md:max-w-[640px]">
+              {opening}
+            </div>
+          </div>
           <ThreadPrimitive.Messages>{() => <ChatMessage />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>

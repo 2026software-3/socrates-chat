@@ -18,7 +18,8 @@ import { StageIndicator } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
-import { useT } from '@/i18n'
+import { translate, useT } from '@/i18n'
+import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
@@ -139,11 +140,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
               <Badge variant={ended ? 'secondary' : 'default'}>{t(`chat.status.${status}`)}</Badge>
             </div>
-            {guidingQuestion ? (
-              <p data-testid="guiding-question" className="text-muted-foreground text-sm break-words whitespace-pre-line">
-                {guidingQuestion}
-              </p>
-            ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <RoundCount uncounted={uncounted} />
               <StageIndicator stage={stage} />
@@ -165,6 +161,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         </header>
 
         <ChatThread
+          opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
           showComposer={!ended}
           composerDisabled={ending}
           language={detail.language}
