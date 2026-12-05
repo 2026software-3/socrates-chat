@@ -375,6 +375,70 @@ async fn usage_stays_unreported_when_the_provider_gives_none() {
     }
 }
 
+fn reply_schema() -> ReplySchema {
+    ReplySchema {
+        name: "zz_reply".into(),
+        schema: json!({"type":"object",
+            "properties":{"zz_marker_field":{"type":"string"}},
+            "required":["zz_marker_field"],"additionalProperties":false}),
+    }
+}
+
+#[tokio::test]
+async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_providers_that_support_it()
+ {
+    for family in [Family::OpenAi, Family::Gemini] {
+        let (endpoint, seen) = spawn(Reply::stream(family.stream_body(false))).await;
+        let p = provider(family, &endpoint);
+        assert!(p.supports_structured_chat(), "{family:?}");
+        let mut stream = p
+            .stream_chat_structured(chat_request(), reply_schema())
+            .await
+            .unwrap_or_else(|e| panic!("{family:?}: {e:?}"));
+        let mut text = String::new();
+        while let Some(item) = stream.next().await {
+            if let AiChunk::Text(t) = item.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text, "你好", "{family:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            body.contains("zz_marker_field"),
+            "{family:?}: schema sent: {body}"
+        );
+        assert!(body.contains(SYSTEM_TEXT), "{family:?}");
+        let marker = match family {
+            Family::OpenAi => "json_schema",
+            _ => "responseJsonSchema",
+        };
+        assert!(body.contains(marker), "{family:?}: {body}");
+
+        // 沒要求結構化時，請求裡不帶 schema
+        let (endpoint, seen) = spawn(Reply::stream(family.stream_body(false))).await;
+        let (_, error) = drain(&provider(family, &endpoint)).await;
+        assert!(error.is_none(), "{family:?}: {error:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            !body.contains(marker) && !body.contains("zz_marker_field"),
+            "{family:?}"
+        );
+    }
+    // 其他供應商的結構化輸出行為各異，維持分隔標記格式
+    let (endpoint, _) = spawn(Reply::stream(Family::Anthropic.stream_body(false))).await;
+    assert!(!provider(Family::Anthropic, &endpoint).supports_structured_chat());
+    for adapter in [
+        AdapterKind::Groq,
+        AdapterKind::DeepSeek,
+        AdapterKind::Xai,
+        AdapterKind::Mistral,
+        AdapterKind::Together,
+        AdapterKind::Fireworks,
+    ] {
+        assert!(!adapter_supports_structured_chat(adapter), "{adapter:?}");
+    }
+}
+
 #[tokio::test]
 async fn complete_json_sends_the_schema_and_returns_text_model_and_usage() {
     for family in FAMILIES {
