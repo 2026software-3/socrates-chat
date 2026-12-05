@@ -223,7 +223,10 @@ async fn gives_up_after_one_retry_and_keeps_student_message(pool: PgPool) {
 async fn mid_stream_failure_is_not_retried_and_discards_partial(pool: PgPool) {
     let s = setup(
         pool,
-        vec![FailAfter(vec!["講到一半"]), Reply(REPLY.to_vec())],
+        vec![
+            FailAfter(vec!["講到一半，我想先問你一件事。"]),
+            Reply(REPLY.to_vec()),
+        ],
     )
     .await;
     let events = say(&s, "嗨").await;

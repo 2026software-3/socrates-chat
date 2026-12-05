@@ -5,6 +5,8 @@ import {
   ThreadPrimitive,
   useAui,
   useAuiState,
+  useSmooth,
+  type SmoothOptions,
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
 import { ArrowUp, RefreshCw } from 'lucide-react'
@@ -68,6 +70,17 @@ export function ChatThread({
 
 const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-words whitespace-pre-wrap">{text}</p>
 
+/**
+ * 後端每通過一段語言檢查才整段送出；逐字顯示讓這段在畫面上慢慢出現，同時後端在檢查下一段。
+ * drainMs 約等於模型寫出下一段的時間，字多時會自動加速追上。
+ */
+const AI_TEXT_REVEAL: SmoothOptions = { drainMs: 1200, maxCharIntervalMs: 40 }
+
+const AiText: TextMessagePartComponent = (part) => {
+  const { text } = useSmooth(part, AI_TEXT_REVEAL)
+  return <p className="break-words whitespace-pre-wrap">{text}</p>
+}
+
 function ChatMessage() {
   const role = useAuiState((s) => s.message.role)
   return role === 'user' ? <StudentMessage /> : <AiMessage />
@@ -107,7 +120,7 @@ function AiMessage() {
       <span className="text-muted-foreground text-xs">{t('chat.thread.ai')}</span>
       {hasText && failure === undefined ? (
         <div className="bg-background max-w-[85%] rounded-2xl border px-5 py-3 text-sm md:max-w-[640px]">
-          <MessagePrimitive.Parts components={{ Text: PlainText }} />
+          <MessagePrimitive.Parts components={{ Text: AiText }} />
         </div>
       ) : null}
       {running && !hasText ? (

@@ -269,7 +269,31 @@ async fn connect_voice(
         >,
     >,
 ) {
-    let url = format!("ws://127.0.0.1:{port}/api/conversations/{conv}/voice");
+    connect_voice_in(port, conv, cookie, None).await
+}
+
+async fn connect_voice_in(
+    port: u16,
+    conv: &str,
+    cookie: &str,
+    language: Option<&str>,
+) -> (
+    futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        WsMsg,
+    >,
+    futures_util::stream::SplitStream<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    >,
+) {
+    let mut url = format!("ws://127.0.0.1:{port}/api/conversations/{conv}/voice");
+    if let Some(language) = language {
+        url.push_str(&format!("?language={language}"));
+    }
     let mut req = url.into_client_request().unwrap();
     req.headers_mut()
         .insert(header::COOKIE, cookie.parse().unwrap());
@@ -1267,4 +1291,77 @@ async fn direct_voice_never_writes_raw_audio_to_logs_or_db(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(msg_count, 0);
+}
+
+#[sqlx::test]
+async fn voice_follows_the_interface_language_sent_when_it_starts(pool: PgPool) {
+    let asr = FakeAsr::new(["I think we should pull the lever."]);
+    let tts = FakeTts::new(vec![1u8; 4800]);
+    let r = direct_rig(
+        pool.clone(),
+        vec![Reply(vec![
+            "Why do numbers decide moral value? ",
+            "What if one were family?<<<META>>>{\"question_type\":\"counter\"}",
+        ])],
+        asr.clone(),
+        tts.clone(),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let port = spawn_server(r.app.clone()).await;
+    let (mut tx, mut rx) = connect_voice_in(port, &conv, &a.student, Some("en")).await;
+    assert_eq!(
+        next_event(&mut rx).await["type"],
+        "sglang.input_audio.accepted"
+    );
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 39).await;
+    loop {
+        if next_event(&mut rx).await["type"] == "response.done" {
+            break;
+        }
+    }
+
+    let language: String = sqlx::query_scalar("SELECT language FROM conversations WHERE id = $1")
+        .bind(conv.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(language, "en");
+    assert_eq!(asr.calls.lock().unwrap()[0].1, "en");
+    assert!(
+        tts.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, lang)| lang == "en")
+    );
+    let prompt = r.ai.requests.lock().unwrap()[0].system.clone();
+    assert!(prompt.starts_with("You are Socrates"), "{prompt}");
+}
+
+#[sqlx::test]
+async fn voice_rejects_an_unsupported_language(pool: PgPool) {
+    let r = direct_rig(
+        pool,
+        vec![],
+        FakeAsr::new([]),
+        FakeTts::new(vec![]),
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let res = send(
+        &r.app,
+        get(
+            &format!("/api/conversations/{conv}/voice?language=fr"),
+            Some(&a.student),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(res).await["error"]["code"], "invalid_language");
 }
