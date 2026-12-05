@@ -88,6 +88,20 @@ const microphoneReason = (e: unknown): RealtimeCloseReason => {
   }
 }
 
+/**
+ * 麥克風已授權：getUserMedia 不會停在權限提示上，可以和 WebSocket 同時開，連線時間取兩者較長的而不是相加。
+ * 第一次授權要等學生按「允許」，伺服器的場次（一位學生一場、有閒置逾時）不能先空等，所以那種情況照舊先開麥克風。
+ * 查不到（舊瀏覽器沒有 `permissions` 或不認得 `microphone`）一律當作未授權。
+ */
+async function microphoneGranted(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions?.query({ name: 'microphone' as PermissionName })
+    return status?.state === 'granted'
+  } catch {
+    return false
+  }
+}
+
 const loggableCode = (code: unknown): string => (typeof code === 'string' && /^[\w.-]{1,64}$/.test(code) ? code : 'unknown')
 
 /** 必須在使用者手勢內呼叫：AudioContext 要在這裡喚醒，之後才能沒有手勢地播放。 */
@@ -113,6 +127,8 @@ export function createRealtimeSession(
   let allowInterrupt = interruptible
   let attempts = 0
   let retryTimer: number | undefined
+  /** 已經為哪一條 socket 啟動過擷取，避免 onopen 與麥克風就緒兩邊各啟動一次 */
+  let captureFor: WebSocket | undefined
 
   ctx.resume().catch((e: unknown) => console.warn('[voice] audio context did not resume:', e))
 
@@ -120,6 +136,11 @@ export function createRealtimeSession(
     if (next === lastPhase) return
     lastPhase = next
     cb.onPhase(next)
+  }
+
+  /** 伺服器回了第一個事件、麥克風也開好才算就緒；兩邊並行時誰先到都要等另一邊。 */
+  const markListening = () => {
+    if (answered && mic && lastPhase === 'connecting') phase('listening')
   }
 
   const release = () => {
@@ -195,7 +216,7 @@ export function createRealtimeSession(
     if (!answered) {
       answered = true
       window.clearTimeout(watchdog)
-      phase('listening')
+      markListening()
     }
     switch (event.type) {
       case 'input_audio_buffer.speech_started':
@@ -292,8 +313,20 @@ export function createRealtimeSession(
     ws.close()
   }
 
+  /** socket 已開、麥克風也到位才開始擷取；兩邊並行時由後到的那一邊觸發，每條 socket 只啟動一次。 */
+  const beginCapture = () => {
+    const ws = socket
+    if (closed || !mic || !ws || ws.readyState !== WebSocket.OPEN || captureFor === ws) return
+    captureFor = ws
+    startCapture(mic, ws).catch((e: unknown) => {
+      if (closed || socket !== ws) return
+      console.warn('[voice] capture failed:', e)
+      fail('unavailable')
+    })
+  }
+
   /** 連上之前就失敗：換新的 socket 重試；用完重試次數才當作無法使用。 */
-  const retryConnect = (microphone: Microphone, failed: WebSocket) => {
+  const retryConnect = (failed: WebSocket) => {
     const delay = CONNECT_RETRY_DELAYS_MS[attempts]
     if (delay === undefined) {
       fail('unreachable')
@@ -302,32 +335,30 @@ export function createRealtimeSession(
     attempts += 1
     detach(failed)
     socket = undefined
+    captureFor = undefined
     capture?.stop()
     capture = undefined
     seq = 0
     window.clearTimeout(watchdog)
     retryTimer = window.setTimeout(() => {
-      if (!closed) connect(microphone)
+      retryTimer = undefined
+      connect()
     }, delay)
   }
 
-  const connect = (microphone: Microphone) => {
+  /** 沒有 socket、也不在等重試時才開新的；麥克風先到或後到都會呼叫，不會開兩條。 */
+  const connect = () => {
+    if (closed || socket || retryTimer !== undefined) return
     const ws = new WebSocket(realtimeUrl(conversationId, language))
     socket = ws
     window.clearTimeout(watchdog)
     watchdog = window.setTimeout(() => fail('unreachable'), CONNECT_TIMEOUT_MS)
-    ws.onopen = () => {
-      startCapture(microphone, ws).catch((e: unknown) => {
-        if (closed || socket !== ws) return
-        console.warn('[voice] capture failed:', e)
-        fail('unavailable')
-      })
-    }
+    ws.onopen = beginCapture
     ws.onmessage = (e: MessageEvent<string>) => onEvent(JSON.parse(e.data) as ServerEvent)
     const dropped = () => {
       if (closed || socket !== ws) return
       if (answered) fail('lost')
-      else retryConnect(microphone, ws)
+      else retryConnect(ws)
     }
     ws.onerror = dropped
     ws.onclose = dropped
@@ -346,9 +377,18 @@ export function createRealtimeSession(
       }
       mic = microphone
       cb.onMicrophone(microphone.diagnostics)
-      connect(microphone)
+      // 未授權（或查不到）時 socket 還沒開：現在才開，行為和以前一樣
+      connect()
+      beginCapture()
+      markListening()
     },
     (e: unknown) => fail(microphoneReason(e)),
+  )
+  microphoneGranted().then(
+    (granted) => {
+      if (granted) connect()
+    },
+    () => undefined,
   )
 
   return {
