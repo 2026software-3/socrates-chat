@@ -347,10 +347,8 @@ impl Default for TurnDetectorConfig {
             vad_neg_threshold: 0.35,
             pre_speech_chunks: 6,
             min_speech_chunks: 5,
-            // 機率要到 0.7 才算講完（原本 0.5），而且先等滿約 600 ms 的靜音才第一次問 Smart Turn：
-            // 新引擎一度 288 ms 就問、機率 0.5 就收尾，學生停頓思考就被切成新的一句。
             smart_turn_threshold: 0.7,
-            smart_check_chunks: 19,   // ~600 ms
+            smart_check_chunks: 31,   // ~1000 ms
             smart_recheck_chunks: 9,  // ~288 ms
             max_silence_chunks: 75,   // ~2400 ms，Smart Turn 一直說還沒講完也收尾
             fixed_silence_chunks: 31, // ~1000 ms（沒載入 Smart Turn 時）
@@ -630,8 +628,8 @@ mod tests {
     async fn smart_turn_commits_on_a_recheck_and_falls_back_to_max_silence() {
         let mut probs = vec![0.0; 8];
         probs.extend(vec![0.9; 6]); // speech
-        probs.extend(vec![0.1; 19]); // ~600 ms silence -> smart_check #1 (incomplete 0.2)
-        probs.extend(vec![0.1; 9]); // ~900 ms silence -> smart_check #2 (complete 0.85)
+        probs.extend(vec![0.1; 31]); // ~1000 ms silence -> smart_check #1 (incomplete 0.2)
+        probs.extend(vec![0.1; 9]); // ~1280 ms silence -> smart_check #2 (complete 0.85)
         let turn = ScriptedTurn::new([0.2, 0.85]);
         let mut det = TurnDetector::new(
             Box::new(ScriptedVad::new(probs)),
@@ -639,25 +637,25 @@ mod tests {
             TurnDetectorConfig::default(),
         );
 
-        let chunk = vec![0.1f32; VAD_CHUNK * 42];
+        let chunk = vec![0.1f32; VAD_CHUNK * 54];
         let evs = det.feed_samples(&chunk).await.unwrap();
         assert!(matches!(evs.first(), Some(TurnEvent::SpeechStarted { .. })));
         let stopped = stopped(evs).expect("turn should stop");
         assert!(stopped.0);
-        // 5 塊 pre-roll + 6 塊語音 + 28 塊靜音 = 39 * 512 樣本
-        assert_eq!(stopped.1.len(), 39 * VAD_CHUNK);
+        // 5 塊 pre-roll + 6 塊語音 + 40 塊靜音 = 51 * 512 樣本
+        assert_eq!(stopped.1.len(), 51 * VAD_CHUNK);
         assert_eq!(turn.calls.load(Ordering::Relaxed), 2);
         assert!(!det.is_speaking());
     }
 
     /// 學生停頓想一下就被當成講完，是最常見的抱怨（原本 288 ms 就問）。
-    /// Smart Turn 再有把握，也要先等滿約 600 ms 的靜音才問它。
+    /// Smart Turn 再有把握，也要先等滿約 1000 ms 的靜音才問它。
     #[tokio::test]
-    async fn does_not_even_ask_whether_the_turn_ended_before_600_ms_of_silence() {
+    async fn does_not_even_ask_whether_the_turn_ended_before_1000_ms_of_silence() {
         let turn = ScriptedTurn::new([]); // 一律回答「講完了」
-        assert_eq!(silence_chunks_until_stop(turn.clone(), 18).await, None);
+        assert_eq!(silence_chunks_until_stop(turn.clone(), 30).await, None);
         assert_eq!(turn.calls.load(Ordering::Relaxed), 0);
-        assert_eq!(silence_chunks_until_stop(turn.clone(), 19).await, Some(19));
+        assert_eq!(silence_chunks_until_stop(turn.clone(), 31).await, Some(31));
         assert_eq!(turn.calls.load(Ordering::Relaxed), 1);
     }
 
@@ -665,11 +663,11 @@ mod tests {
     #[tokio::test]
     async fn only_commits_when_smart_turn_is_at_least_70_percent_sure() {
         assert_eq!(
-            silence_chunks_until_stop(ScriptedTurn::new([0.65, 0.75]), 28).await,
-            Some(28)
+            silence_chunks_until_stop(ScriptedTurn::new([0.65, 0.75]), 40).await,
+            Some(40)
         );
         assert_eq!(
-            silence_chunks_until_stop(ScriptedTurn::new([0.65, 0.65, 0.65]), 37).await,
+            silence_chunks_until_stop(ScriptedTurn::new([0.65, 0.65, 0.65]), 49).await,
             None
         );
     }
