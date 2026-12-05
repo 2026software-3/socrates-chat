@@ -10,7 +10,18 @@ function mockProfileApi(initial: string | null, language: Lang = 'zh-TW') {
   let name = initial
   const patches: unknown[] = []
   server.use(
-    http.get('/api/dashboard/me', () => HttpResponse.json({ total_conversations: 0, completed: 0, total_turns: 0, recent: [] })),
+    http.get('/api/dashboard/me', () =>
+      HttpResponse.json({
+        total_conversations: 0,
+        completed: 0,
+        total_turns: 0,
+        in_progress: 0,
+        conversations_30d: 0,
+        conversations_7d: 0,
+        points_earned: 0,
+        recent: [],
+      }),
+    ),
     http.get('/api/me', () => HttpResponse.json(makeMe({ teacher: true }, { display_name: name, language }))),
     http.patch('/api/me', async ({ request }) => {
       const body = (await request.json()) as { display_name: string | null }

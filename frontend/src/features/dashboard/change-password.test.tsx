@@ -9,7 +9,16 @@ import { server } from '@/test/server'
 function mockDashboard() {
   server.use(
     http.get('/api/dashboard/me', () =>
-      HttpResponse.json({ total_conversations: 0, completed: 0, total_turns: 0, recent: [] }),
+      HttpResponse.json({
+        total_conversations: 0,
+        completed: 0,
+        total_turns: 0,
+        in_progress: 0,
+        conversations_30d: 0,
+        conversations_7d: 0,
+        points_earned: 0,
+        recent: [],
+      }),
     ),
   )
 }
