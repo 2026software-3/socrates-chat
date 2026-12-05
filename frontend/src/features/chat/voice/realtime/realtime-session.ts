@@ -1,7 +1,5 @@
-import { BARGE_IN_DETECTOR } from '@/features/chat/voice/config'
 import { startFrameCapture, type FrameCapture } from '@/features/chat/voice/audio/frame-capture'
 import { MicrophoneError, openMicrophone, type Microphone, type MicrophoneDiagnostics } from '@/features/chat/voice/audio/microphone'
-import { createSpeechDetector, type SpeechDetector } from '@/features/chat/voice/audio/speech-detector'
 import { createDownsampler, decodePcm16, encodePcm16 } from '@/features/chat/voice/realtime/pcm'
 import { createPcmPlayer, type PcmPlayer } from '@/features/chat/voice/realtime/pcm-player'
 
@@ -16,12 +14,6 @@ const REPLY_TIMEOUT_MS = 10_000
  * 瀏覽器讀不到 WebSocket 升級被拒絕的原因（例如 409 上一場還在收尾），重試比一次失敗就停用即時語音更合理。
  */
 const CONNECT_RETRY_DELAYS_MS = [1000, 2000]
-/**
- * 播放時喇叭的聲音會被麥克風收回去。喇叭聲停止後房間的殘響還會再留一下，這段時間照樣把關。
- */
-const ECHO_TAIL_MS = 500
-/** 判定開口前的音訊先留著，確認是學生開口後補送，句首才不會被吃掉。 */
-const HELD_FRAMES = 6
 
 const TRACED_EVENTS = new Set([
   'input_audio_buffer.speech_started',
@@ -60,11 +52,7 @@ type Reply = {
   serverDone: boolean
   textEnded: boolean
   hasOutput: boolean
-  /** 已經收到聲音：從這一刻起喇叭才會出聲，麥克風才可能收到回音。 */
-  audible: boolean
 }
-
-type EchoGate = { detector: SpeechDetector; confirmed: boolean }
 
 type ServerEvent = {
   type: string
@@ -111,7 +99,7 @@ export function createRealtimeSession(
 ): RealtimeSession {
   const ctrl = new AbortController()
   const ctx = new AudioContext({ latencyHint: 'interactive' })
-  const player: PcmPlayer = createPcmPlayer(ctx, OUTPUT_RATE, () => settle(true))
+  const player: PcmPlayer = createPcmPlayer(ctx, OUTPUT_RATE, () => settle())
   let mic: Microphone | undefined
   let capture: FrameCapture | undefined
   let socket: WebSocket | undefined
@@ -125,9 +113,6 @@ export function createRealtimeSession(
   let allowInterrupt = interruptible
   let attempts = 0
   let retryTimer: number | undefined
-  let gate: EchoGate | undefined
-  let held: Int16Array[] = []
-  let tailUntil = 0
 
   ctx.resume().catch((e: unknown) => console.warn('[voice] audio context did not resume:', e))
 
@@ -186,11 +171,9 @@ export function createRealtimeSession(
     }
   }
 
-  function settle(playedOut = false) {
+  function settle() {
     if (closed || !reply || !reply.serverDone || player.busy()) return
     reply = undefined
-    // 自然唸完才有殘響；被打斷時學生正在說話，不能再壓住他的聲音
-    if (playedOut) tailUntil = Date.now() + ECHO_TAIL_MS
     player.clear()
     phase('listening')
     cb.onSettled()
@@ -235,8 +218,7 @@ export function createRealtimeSession(
       }
       case 'response.created':
         window.clearTimeout(replyWatchdog)
-        reply = { id: event.response?.id ?? '', interrupted: false, serverDone: false, textEnded: false, hasOutput: false, audible: false }
-        resetEchoGate()
+        reply = { id: event.response?.id ?? '', interrupted: false, serverDone: false, textEnded: false, hasOutput: false }
         phase('waiting')
         break
       case 'response.output_text.delta':
@@ -251,11 +233,6 @@ export function createRealtimeSession(
         if (reply && !reply.interrupted && event.response_id === reply.id && event.delta) {
           reply.hasOutput = true
           reply.item = event.item_id
-          // 校準要從聲音開始的那一刻算起；先開始校準的話，會把還沒出聲的安靜當成環境音量
-          if (!reply.audible) {
-            reply.audible = true
-            resetEchoGate()
-          }
           player.push(decodePcm16(event.delta))
           phase('speaking')
         }
@@ -283,35 +260,6 @@ export function createRealtimeSession(
     }
   }
 
-  function resetEchoGate() {
-    gate = undefined
-    held = []
-  }
-
-  /**
-   * 回覆出聲期間（以及剛唸完的殘響期間）喇叭聲會被麥克風收回去，伺服器的語音偵測分不出那是不是學生。
-   * 這段時間先用 S-05.5 的開口偵測器（要比回音大聲、而且持續夠久）把關：沒確認是學生開口之前上傳靜音，
-   * 確認後補送先前留下的音訊，再照常上傳。沒有回覆在出聲時完全不動。
-   */
-  function guardEcho(samples: Float32Array, pcm: Int16Array): Int16Array[] {
-    const echoPossible = (reply !== undefined && !reply.interrupted && reply.audible) || Date.now() < tailUntil
-    if (!echoPossible) {
-      resetEchoGate()
-      return [pcm]
-    }
-    gate ??= { detector: createSpeechDetector(BARGE_IN_DETECTOR.high), confirmed: false }
-    if (!gate.confirmed && gate.detector.push({ samples, sampleRate: ctx.sampleRate })) {
-      gate.confirmed = true
-      const replay = [...held, pcm]
-      held = []
-      return replay
-    }
-    if (gate.confirmed) return [pcm]
-    held.push(pcm.slice())
-    if (held.length > HELD_FRAMES) held.shift()
-    return [new Int16Array(pcm.length)]
-  }
-
   const upload = (pcm: Int16Array) => {
     send({ type: 'input_audio_buffer.append', audio: encodePcm16(pcm), sglang: { seq } })
     seq += 1
@@ -327,12 +275,8 @@ export function createRealtimeSession(
         const pcm = down(samples)
         if (pcm.length === 0) return
         // 伺服器的開口偵測只看收到的音訊，停送會卡住這一輪；序號也必須連續，所以靜音照送
-        if (allowInterrupt) {
-          for (const out of guardEcho(samples, pcm)) upload(out)
-        } else {
-          if (reply && !reply.interrupted) pcm.fill(0)
-          upload(pcm)
-        }
+        if (!allowInterrupt && reply && !reply.interrupted) pcm.fill(0)
+        upload(pcm)
       },
       onError: () => fail('unavailable'),
     })
