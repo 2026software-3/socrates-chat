@@ -57,6 +57,14 @@ const SAMPLE_METRICS = [
   'socrates_background_jobs_total{job="summary",outcome="ok"} 7',
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.05"} 10',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.1"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="+Inf"} 12',
+  '# TYPE socrates_translations_total counter',
+  'socrates_translations_total{provider="google",outcome="ok"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.2"} 5',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.4"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="+Inf"} 6',
   '# TYPE socrates_voice_service_requests_total counter',
   'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
   'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
@@ -74,6 +82,10 @@ const SAMPLE_METRICS = [
   'socrates_complaint_mails_total{outcome="sent"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
+  '# TYPE socrates_trace_spans_dropped_total counter',
+  'socrates_trace_spans_dropped_total{reason="hourly_cap"} 4',
+  '# TYPE socrates_error_fingerprints_dropped_total counter',
+  'socrates_error_fingerprints_dropped_total{reason="bucket_cap"} 5',
 ].join('\n')
 
 function mockMetrics(respond: () => Response = () => new HttpResponse(SAMPLE_METRICS, { status: 200, headers: { 'content-type': PROM_CONTENT_TYPE } })) {
@@ -310,5 +322,54 @@ describe('MetricsPage', () => {
 
     await user.click(screen.getByRole('button', { name: '複製原始文字' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('無法複製到剪貼簿，請手動選取內容。')
+  })
+
+  it('filters and sorts routes and shows probe p95, dropped counters, and persisted trend chart', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockMetrics()
+    server.use(
+      http.get('/api/admin/health/timeseries', () =>
+        HttpResponse.json({
+          period_days: 1,
+          bucket: 'hour',
+          requests_available: true,
+          requests: [
+            {
+              bucket: '2026-12-03T01:00:00Z',
+              total: 30,
+              status_2xx: 28,
+              status_3xx: 0,
+              status_4xx: 1,
+              status_5xx: 1,
+              p95_ms: 250,
+            },
+          ],
+          diagnostics_available: true,
+          diagnostic_breakdown: [],
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<MetricsPage />, { route: '/admin/metrics' })
+    const table = await screen.findByRole('table', { name: '各路由請求統計' })
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+
+    expect(screen.getByText(/p95 85 毫秒/)).toBeInTheDocument()
+    expect(screen.getByText(/p95 340 毫秒/)).toBeInTheDocument()
+    expect(screen.getByText('追蹤寫入捨棄次數')).toBeInTheDocument()
+    const traceDrop = screen.getByText('追蹤寫入捨棄次數').closest('div')!
+    expect(within(traceDrop).getByText('4')).toBeInTheDocument()
+    expect(screen.getByText('錯誤指紋捨棄次數')).toBeInTheDocument()
+    const fpDrop = screen.getByText('錯誤指紋捨棄次數').closest('div')!
+    expect(within(fpDrop).getByText('5')).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: '請求與延遲趨勢' })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('搜尋路由'), 'catalog')
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+    await user.clear(screen.getByLabelText('搜尋路由'))
+    await user.selectOptions(screen.getByLabelText('排序'), 'requests')
+    const rowsAfterSort = within(table).getAllByRole('row')
+    expect(within(rowsAfterSort[1]).getByText('/api/catalog')).toBeInTheDocument()
   })
 })

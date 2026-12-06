@@ -97,12 +97,12 @@ pub(crate) fn inherit_request<F: Future>(future: F) -> impl Future<Output = F::O
     // 先放到堆上，避免 `match` 分支內嵌多份 future 而在未最佳化的建置裡撐爆堆疊。
     let future = Box::pin(future);
     let context = CONTEXT.try_with(Clone::clone).ok();
-    crate::telemetry::inherit_trace(async move {
+    crate::telemetry::inherit_trace(crate::trace_spans::inherit_span_collector(async move {
         match context {
             Some(context) => CONTEXT.scope(context, future).await,
             None => future.await,
         }
-    })
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]

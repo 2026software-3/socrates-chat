@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { TraceDetail, TraceSpan } from '@/features/admin/trace-model'
@@ -38,7 +39,12 @@ const detail: TraceDetail = {
       http_status: 500,
       status: 'error',
     }),
-    span('0000000000000002', '0000000000000001', 100, 500, { name: 'ai.chat', component: 'ai', operation: 'chat' }),
+    span('0000000000000002', '0000000000000001', 100, 500, {
+      name: 'ai.chat',
+      component: 'ai',
+      operation: 'chat',
+      target: 'socrates_chat_backend::openai_client',
+    }),
     span('0000000000000003', '0000000000000001', 300, 400, {
       name: 'ai.moderation',
       component: 'ai',
@@ -62,9 +68,10 @@ function mockDetail(respond: () => Response) {
 }
 
 describe('TraceDetailPage', () => {
-  it('draws one bar per span, indented under its caller, with errors and parallel calls marked', async () => {
+  it('draws aligned bars on a shared timeline, indents span headers, and expands metadata details', async () => {
     mockMe(makeMe({ admin: true }))
     mockDetail(() => HttpResponse.json(detail))
+    const user = userEvent.setup()
 
     renderApp(null, { route: `/admin/traces/${TRACE_ID}` })
 
@@ -78,6 +85,8 @@ describe('TraceDetailPage', () => {
     ])
 
     expect(screen.getByText('總耗時 1.20 s，共 4 個 span')).toBeInTheDocument()
+    expect(screen.getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '複製 Trace ID' })).toBeInTheDocument()
     expect(within(items[2]).getByText('錯誤')).toBeInTheDocument()
     expect(within(items[2]).getByText('ai · moderate · timeout')).toBeInTheDocument()
     expect(within(items[1]).getByText('並行')).toBeInTheDocument()
@@ -85,8 +94,15 @@ describe('TraceDetailPage', () => {
     expect(within(items[3]).queryByText('並行')).not.toBeInTheDocument()
 
     expect(within(items[1]).getByRole('img', { name: '從 100 ms 開始，耗時 500 ms' })).toBeInTheDocument()
-    expect(items[1].style.paddingLeft).toBe('2.25rem')
-    expect(items[0].style.paddingLeft).toBe('1rem')
+    // Indentation is only on the label header so every SVG bar aligns on the 0%–100% ruler.
+    expect(items[0].style.paddingLeft).toBe('')
+    expect(items[1].style.paddingLeft).toBe('')
+    expect(within(items[0]).getByTestId('span-header').style.paddingLeft).toBe('0rem')
+    expect(within(items[1]).getByTestId('span-header').style.paddingLeft).toBe('1.25rem')
+
+    await user.click(within(items[1]).getByRole('button', { name: '詳情' }))
+    expect(within(items[1]).getByText('socrates_chat_backend::openai_client')).toBeInTheDocument()
+    expect(within(items[1]).getByText('0000000000000002')).toBeInTheDocument()
   })
 
   it('links back to the list and to the diagnostic events of the same trace', async () => {

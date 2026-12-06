@@ -293,3 +293,82 @@ async fn spans_older_than_30_days_are_hidden_and_purged(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[sqlx::test]
+async fn sort_newest_orders_most_recent_traces_first_and_paginates(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let actors = seed_actors(&app).await;
+    let older = "6bf92f3577b34da6a3ce929d0e0e4739";
+    let newer = "7bf92f3577b34da6a3ce929d0e0e4740";
+    for (trace_id, mins_ago, duration_ms) in [(older, 10, 5000), (newer, 1, 100)] {
+        sqlx::query(
+            "INSERT INTO trace_spans
+                (trace_id, span_id, kind, name, route, http_status, status, started_at, duration_ms, span_count)
+             VALUES ($1, '00f067aa0ba902b9', 'request', 'http_request', '/api/sort-test', 500, 'error',
+                     now() - make_interval(mins => $2), $3, 1)",
+        )
+        .bind(trace_id)
+        .bind(mins_ago)
+        .bind(duration_ms)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, first) =
+        admin_get(&app, &actors.admin, "/api/admin/traces?sort=newest&limit=1").await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["items"][0]["trace_id"], newer);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (status, second) = admin_get(
+        &app,
+        &actors.admin,
+        &format!("/api/admin/traces?sort=newest&limit=1&cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["items"][0]["trace_id"], older);
+}
+
+#[sqlx::test]
+async fn sse_stream_error_and_background_ai_task_keep_trace_spans(pool: PgPool) {
+    let ai = FakeAi::with(vec![Script::Fail, Script::Fail, Script::Fail]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conv = start_conversation(&app, &actors).await;
+    wait_until_background_idle().await;
+
+    let sse_trace = "8bf92f3577b34da6a3ce929d0e0e4741";
+    let res = send(
+        &app,
+        with_traceparent(
+            json_req(
+                "POST",
+                &format!("/api/conversations/{conv}/messages"),
+                Some(&actors.student),
+                Some(json!({"content": "Hello Socrates"})),
+            ),
+            sse_trace,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = text_body(res).await;
+    assert!(body.contains("event: error"), "{body}");
+    wait_until_background_idle().await;
+
+    let (status, detail) = admin_get(
+        &app,
+        &actors.admin,
+        &format!("/api/admin/traces/{sse_trace}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let spans = detail["spans"].as_array().unwrap();
+    let root = spans.iter().find(|s| s["kind"] == "request").unwrap();
+    assert_eq!(root["status"], "error");
+    assert!(
+        spans.iter().any(|s| s["kind"] == "component"),
+        "SSE 內的背景 AI 工作應附上 component span：{detail}"
+    );
+}

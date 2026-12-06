@@ -6,9 +6,16 @@ import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import {
+  HorizontalBreakdownChart,
+  TimeSeriesBarChart,
+  type BreakdownBarItem,
+  type TimeSeriesPoint,
+} from '@/features/admin/admin-charts'
+import {
   AdminCard,
   AdminErrorAlert,
   AdminStatusBadge,
+  AutoRefreshControl,
   PeriodSelector,
   type AdminTone,
 } from '@/features/admin/admin-ui'
@@ -23,6 +30,7 @@ import {
 } from '@/features/admin/diagnostics-model'
 import { HealthItem, healthOf, useBasicHealth } from '@/features/admin/basic-health'
 import { ServiceHealth } from '@/features/admin/service-health'
+import { PERIOD_DAYS, type HealthTimeseriesView } from '@/features/admin/service-health-model'
 import { useI18n, useT, type MessageKey } from '@/i18n'
 import { useFetch } from '@/lib/use-fetch'
 
@@ -44,8 +52,16 @@ export function SystemOverview() {
   const t = useT()
   const [period, setPeriod] = useState<Period>('24h')
   const status = useFetch<SystemStatus>(`/api/admin/status?period=${period}`)
+  const timeseries = useFetch<HealthTimeseriesView>(
+    `/api/admin/health/timeseries?period_days=${PERIOD_DAYS[period]}`,
+  )
   const failed = status.error !== undefined && status.data === undefined
   const basic = useBasicHealth(failed)
+
+  const reloadAll = () => {
+    status.reload()
+    timeseries.reload()
+  }
 
   return (
     <section aria-labelledby="overview-heading" className="space-y-5">
@@ -53,7 +69,10 @@ export function SystemOverview() {
         <h2 id="overview-heading" className="type-h2 text-ink">
           {t('admin.overview.title')}
         </h2>
-        <PeriodSelector value={period} onChange={setPeriod} />
+        <div className="flex flex-wrap items-center gap-3">
+          <AutoRefreshControl loading={status.loading || timeseries.loading} onRefresh={reloadAll} />
+          <PeriodSelector value={period} onChange={setPeriod} />
+        </div>
       </div>
 
       <ServiceHealth period={period} />
@@ -62,7 +81,7 @@ export function SystemOverview() {
 
       {failed ? (
         <div className="space-y-3">
-          <AdminErrorAlert error={status.error} onRetry={status.reload} />
+          <AdminErrorAlert error={status.error} onRetry={reloadAll} />
           {basic ? (
             <AdminCard className="p-5">
               <p className="type-note text-ink-soft">{t('admin.overview.fallbackNote')}</p>
@@ -75,7 +94,9 @@ export function SystemOverview() {
         </div>
       ) : null}
 
-      {status.data ? <Overview data={status.data} period={period} /> : null}
+      {status.data ? (
+        <Overview data={status.data} period={period} timeseries={timeseries.data} />
+      ) : null}
     </section>
   )
 }
@@ -86,7 +107,6 @@ function OverviewSkeleton() {
     <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-4">
       <div className="rounded-sm border border-ink-faint bg-surface p-4">
         <div className="flex flex-wrap gap-6">
-          <Skeleton className="h-5 w-24" />
           <Skeleton className="h-5 w-24" />
           <Skeleton className="h-5 w-28" />
         </div>
@@ -104,7 +124,15 @@ function OverviewSkeleton() {
   )
 }
 
-function Overview({ data, period }: { data: SystemStatus; period: Period }) {
+function Overview({
+  data,
+  period,
+  timeseries,
+}: {
+  data: SystemStatus
+  period: Period
+  timeseries?: HealthTimeseriesView
+}) {
   const t = useT()
   const stats = data.statistics
   const since = useMemo(
@@ -116,12 +144,47 @@ function Overview({ data, period }: { data: SystemStatus; period: Period }) {
     return `/admin/diagnostics?${params.toString()}`
   }
 
+  const requestPoints = useMemo<TimeSeriesPoint[]>(
+    () =>
+      (timeseries?.requests ?? []).map((pt) => ({
+        bucket: pt.bucket,
+        total: pt.total,
+        overlayValue: pt.p95_ms,
+        segments: [
+          { key: '2xx', label: '2xx', value: pt.status_2xx, tone: 'aerugo' },
+          { key: '3xx', label: '3xx', value: pt.status_3xx, tone: 'caeruleum' },
+          { key: '4xx', label: '4xx', value: pt.status_4xx, tone: 'ochra' },
+          { key: '5xx', label: '5xx', value: pt.status_5xx, tone: 'error' },
+        ],
+      })),
+    [timeseries],
+  )
+
+  const breakdownItems = useMemo<BreakdownBarItem[]>(
+    () =>
+      (timeseries?.diagnostic_breakdown ?? []).map((item) => {
+        const params = new URLSearchParams({
+          from: since,
+          kind: item.kind,
+          failure_class: item.failure_class,
+        })
+        return {
+          key: `${item.kind}-${item.failure_class}`,
+          label: t(CLASS_LABEL[item.failure_class] ?? 'admin.overview.unavailable'),
+          sublabel: t(KIND_LABEL[item.kind]),
+          count: item.count,
+          tone: item.failure_class === 'invalid_output' ? 'ochra' : 'error',
+          to: `/admin/diagnostics?${params.toString()}`,
+        }
+      }),
+    [timeseries, t, since],
+  )
+
   return (
     <div className="space-y-5">
       <AdminCard className="px-5 py-4">
         <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
           <HealthItem label={t('admin.overview.service')} state={healthOf(data.service)} />
-          <HealthItem label={t('admin.overview.database')} state={healthOf(data.database)} />
           {stats ? (
             <div className="flex items-center gap-2">
               <span className="type-note text-ink-soft">{t('admin.overview.ai')}</span>
@@ -130,6 +193,45 @@ function Overview({ data, period }: { data: SystemStatus; period: Period }) {
           ) : null}
         </div>
       </AdminCard>
+
+      {timeseries ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <AdminCard className="space-y-3 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="type-h3 text-ink">{t('admin.charts.requestTrendTitle')}</h3>
+              <Button asChild variant="link" className="px-0">
+                <Link to="/admin/metrics">{t('admin.health.metricsLink')}</Link>
+              </Button>
+            </div>
+            {timeseries.requests_available ? (
+              <TimeSeriesBarChart
+                points={requestPoints}
+                bucket={timeseries.bucket}
+                ariaLabel={t('admin.charts.requestTrendTitle')}
+                emptyLabel={t('admin.charts.noRequestData')}
+                overlayLabel={t('admin.health.p95')}
+                overlayUnit="ms"
+              />
+            ) : (
+              <p className="type-note text-ink-soft">{t('admin.health.statsUnavailable')}</p>
+            )}
+          </AdminCard>
+
+          <AdminCard className="space-y-3 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="type-h3 text-ink">{t('admin.charts.breakdownTitle')}</h3>
+              <Button asChild variant="link" className="px-0">
+                <Link to="/admin/diagnostics">{t('admin.charts.viewDiagnostics')}</Link>
+              </Button>
+            </div>
+            {timeseries.diagnostics_available ? (
+              <HorizontalBreakdownChart items={breakdownItems} emptyLabel={t('admin.charts.noFailureData')} />
+            ) : (
+              <p className="type-note text-ink-soft">{t('admin.overview.unavailable')}</p>
+            )}
+          </AdminCard>
+        </div>
+      ) : null}
 
       {!data.diagnostics_available || !stats ? (
         <Alert kind="info">{t('admin.overview.unavailable')}</Alert>

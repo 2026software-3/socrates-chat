@@ -328,6 +328,8 @@ pub struct Metrics {
     complaint_mails_total: CounterVec,
     auth_events_total: CounterVec,
     diagnostic_writes_dropped_total: CounterVec,
+    trace_spans_dropped_total: CounterVec,
+    error_fingerprints_dropped_total: CounterVec,
     voice_service_requests_total: CounterVec,
     voice_turn_failures_total: CounterVec,
     voice_turn_funnel_total: CounterVec,
@@ -365,6 +367,8 @@ impl Metrics {
             complaint_mails_total: CounterVec::new(&["outcome"]),
             auth_events_total: CounterVec::new(&["method", "outcome"]),
             diagnostic_writes_dropped_total: CounterVec::new(&["anonymous"]),
+            trace_spans_dropped_total: CounterVec::new(&["reason"]),
+            error_fingerprints_dropped_total: CounterVec::new(&["reason"]),
             voice_service_requests_total: CounterVec::new(&["kind", "outcome"]),
             voice_turn_failures_total: CounterVec::new(&["reason"]),
             voice_turn_funnel_total: CounterVec::new(&["stage"]),
@@ -476,6 +480,15 @@ impl Metrics {
     pub(crate) fn record_diagnostic_write_dropped(&self, anonymous: bool) {
         self.diagnostic_writes_dropped_total
             .inc(&[if anonymous { "true" } else { "false" }]);
+    }
+
+    pub(crate) fn record_trace_span_dropped(&self, reason: &str) {
+        self.trace_spans_dropped_total.inc(&[reason]);
+    }
+
+    pub(crate) fn record_error_fingerprint_dropped(&self, reason: &str, count: u64) {
+        self.error_fingerprints_dropped_total
+            .inc_by(&[reason], count);
     }
 
     /// 匯出符合 Prometheus Text Exposition Format 0.0.4 的所有指標。
@@ -669,6 +682,16 @@ impl Metrics {
             &mut out,
             "socrates_diagnostic_writes_dropped_total",
             "Total diagnostic writes dropped due to write backlog.",
+        );
+        self.trace_spans_dropped_total.render(
+            &mut out,
+            "socrates_trace_spans_dropped_total",
+            "Total trace span batches dropped due to hourly cap or write backlog.",
+        );
+        self.error_fingerprints_dropped_total.render(
+            &mut out,
+            "socrates_error_fingerprints_dropped_total",
+            "Total error fingerprint buckets dropped due to in-memory capacity limits.",
         );
         self.voice_service_requests_total.render(
             &mut out,
