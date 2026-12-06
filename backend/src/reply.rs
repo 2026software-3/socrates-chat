@@ -478,7 +478,7 @@ async fn generate(
     let build_request = |structured: bool| -> AiRequest {
         let turn_note = dimension_context
             .as_ref()
-            .and_then(|(dimensions, covered, _)| {
+            .and_then(|(dimensions, covered, _, _)| {
                 crate::dimension_dialogue::turn_note_for(
                     &conv.language,
                     dimensions,
@@ -489,12 +489,14 @@ async fn generate(
                 .map(|note| (crate::dimension_dialogue::new_note_tag(), note))
             });
         let mut req = AiRequest {
-            system: if let Some((dimensions, covered, asked)) = &dimension_context {
+            system: if let Some((dimensions, covered, asked, counterexamples)) = &dimension_context
+            {
                 crate::dimension_dialogue::prompt_for(
                     conv,
                     dimensions,
                     covered,
                     asked,
+                    counterexamples,
                     turn_note.as_ref().map(|(tag, _)| tag.as_str()),
                     structured,
                 )
@@ -822,20 +824,43 @@ const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
                   WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}')
      FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
 
-async fn dimension_context(
-    pool: &sqlx::PgPool,
-    id: Uuid,
-) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
+type DimensionContext = (
+    serde_json::Value,
+    Vec<String>,
+    Vec<String>,
+    Vec<crate::dimension_dialogue::AngleStatus>,
+);
+
+async fn dimension_context(pool: &sqlx::PgPool, id: Uuid) -> Result<DimensionContext, sqlx::Error> {
     let (dimensions, covered, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
         sqlx::query_as(DIMENSION_STATE_SQL)
             .bind(id)
             .fetch_one(pool)
             .await?;
+    let turns = counter_turns(pool, id).await?;
     Ok((
         dimensions.unwrap_or(serde_json::Value::Null),
         covered,
         asked,
+        crate::dimension_dialogue::angle_statuses(&turns),
     ))
+}
+
+/// 學生聽到的 AI 回覆依序在反例計數上的紀錄。沒被聽到（`heard_chars` 為 0）的回覆不存在於歷史，
+/// 學生不可能回應它，所以不算；舊訊息與舊規則對話的欄位是空值，不算任何反例。
+async fn counter_turns<'e, E: sqlx::PgExecutor<'e>>(
+    executor: E,
+    id: Uuid,
+) -> Result<Vec<crate::dimension_dialogue::CounterTurn>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT counterexample_angle AS angle, COALESCE(counterexample_answered, false) AS answered
+         FROM messages WHERE conversation_id = $1 AND role = 'ai' AND ",
+        heard_only!(),
+        " ORDER BY seq",
+    ))
+    .bind(id)
+    .fetch_all(executor)
+    .await
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -889,7 +914,28 @@ async fn save_reply(
     } else {
         stage
     };
-    let converge_ready = ready || (stage == 3 && meta.advance);
+    // 維度對話：這則回覆的反例角度與「學生是否實質回應了上一個反例」，存在這則 AI 訊息上
+    let (angle, answered) = if conv.dimension_rules {
+        (
+            meta.dimensions
+                .counterexample_angle(meta.question_type.as_deref(), new_stage),
+            Some(meta.dimensions.answers_counterexample()),
+        )
+    } else {
+        (None, None)
+    };
+    let converge_ready = if conv.dimension_rules {
+        // 第 3 階段的收斂由後端從訊息序列推導（加上這則回覆），模型的 advance 不參與；
+        // 不另存計數，回退刪掉訊息後重算就是當時的結果。對話列已鎖住，期間不會有別的回覆寫入。
+        let mut turns = counter_turns(&mut *tx, conv.id).await?;
+        turns.push(crate::dimension_dialogue::CounterTurn {
+            angle: angle.clone(),
+            answered: answered.unwrap_or(false),
+        });
+        crate::dimension_dialogue::converged(&turns)
+    } else {
+        ready || (stage == 3 && meta.advance)
+    };
     let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
     let closing = meta.question_type.as_deref() == Some("wrap_up")
         && coverage_ready
@@ -900,8 +946,9 @@ async fn save_reply(
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (
              INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
-                                   advance_reason, question_dimensions)
-             SELECT $1, 'ai', $2, $3, $4, $5, $9
+                                   advance_reason, question_dimensions, counterexample_angle,
+                                   counterexample_answered)
+             SELECT $1, 'ai', $2, $3, $4, $5, $9, $11, $12
              WHERE (SELECT role FROM messages WHERE conversation_id = $1 AND ",
         heard_only!(),
         "       ORDER BY seq DESC LIMIT 1) = 'student'
@@ -924,6 +971,8 @@ async fn save_reply(
     .bind(release)
     .bind(meta.dimensions.question())
     .bind(covered)
+    .bind(angle)
+    .bind(answered)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((message_id,)) = saved else {

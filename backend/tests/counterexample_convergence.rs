@@ -15,7 +15,9 @@ fn leak(s: String) -> &'static str {
 
 /// 一則分隔標記格式的 AI 回覆。
 fn reply(meta: Value) -> Script {
-    Reply(vec![leak(format!("我們再想想這個情境，你怎麼看？<<<META>>>{meta}"))])
+    Reply(vec![leak(format!(
+        "我們再想想這個情境，你怎麼看？<<<META>>>{meta}"
+    ))])
 }
 
 /// 提出一個角度為 `angle` 的反例；`answered` 是學生上一則是否實質回應了上一個反例。
@@ -252,9 +254,15 @@ async fn only_counterexamples_asked_in_stage_three_count(pool: PgPool) {
     )
     .await;
     let done = s.say("合成回答一").await;
-    assert_eq!((done["stage"].clone(), done["suggest_end"].clone()), (json!(2), json!(false)));
+    assert_eq!(
+        (done["stage"].clone(), done["suggest_end"].clone()),
+        (json!(2), json!(false))
+    );
     let done = s.say("合成回答二").await;
-    assert_eq!((done["stage"].clone(), done["suggest_end"].clone()), (json!(3), json!(false)));
+    assert_eq!(
+        (done["stage"].clone(), done["suggest_end"].clone()),
+        (json!(3), json!(false))
+    );
     let done = s.say("合成回答三").await;
     assert_eq!(done["suggest_end"], false, "只有角度乙算：{done}");
     let done = s.say("合成回答四").await;
@@ -362,7 +370,10 @@ async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
     for field in ["counterexample_angle", "counterexample_answered"] {
         assert!(schema["properties"].get(field).is_some(), "{field}");
         assert!(
-            schema["required"].as_array().unwrap().contains(&json!(field)),
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field)),
             "{field}"
         );
     }
@@ -396,7 +407,10 @@ async fn conversations_without_dimension_rules_keep_the_advance_rule(pool: PgPoo
     let ai = FakeAi::with(vec![ask("角度一", false, "answered"), wrap_up(false)]);
     let s = setup_with(pool, ai, 3, false).await;
     let advance = s.say("合成回答").await;
-    assert_eq!(advance["suggest_end"], false, "ask() 的 advance 是 false：{advance}");
+    assert_eq!(
+        advance["suggest_end"], false,
+        "ask() 的 advance 是 false：{advance}"
+    );
     let (angle, answered): (Option<String>, Option<bool>) = sqlx::query_as(
         "SELECT counterexample_angle, counterexample_answered FROM messages
          WHERE conversation_id=$1 AND role='ai'",
