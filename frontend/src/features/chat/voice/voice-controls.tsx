@@ -67,7 +67,7 @@ const MONITOR_STATE: Record<BargeInStatus['state'], MessageKey> = {
 
 type ShownNotice = VoiceNotice | RealtimeNotice | 'realtimeFallback'
 
-const INFO_NOTICES: ShownNotice[] = ['hint', 'bargeIn', 'queuedSend', 'realtimeFallback']
+const INFO_NOTICES: ShownNotice[] = ['hint', 'bargeIn', 'queuedSend', 'realtimeFallback', 'noSpeech', 'recognitionFailed', 'reconnected']
 
 function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   const t = useT()
