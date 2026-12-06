@@ -3,7 +3,7 @@ import { cn } from 'cn'
 import { stackBarProportions } from './scales'
 import { Skeleton } from './skeleton'
 
-export type StackBarTone = 'caeruleum' | 'ochra' | 'aerugo' | 'neutral' | 'track'
+export type StackBarTone = 'caeruleum' | 'ochra' | 'aerugo' | 'error' | 'neutral' | 'track'
 
 export type StackBarSegment = {
   label: string
@@ -22,6 +22,8 @@ function toneClass(tone: StackBarTone, onPaper: boolean): string {
       return onPaper ? 'bg-ochra-graphic-deep' : 'bg-ochra-graphic'
     case 'aerugo':
       return 'bg-aerugo'
+    case 'error':
+      return 'bg-error'
     case 'neutral':
       return 'bg-ink-faint'
     case 'track':

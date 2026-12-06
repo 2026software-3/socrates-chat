@@ -156,8 +156,12 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
       building: 'rostra',
       subTabs: [
         { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics' },
+        { to: '/admin/diagnostics/fingerprints', labelKey: 'admin.fp.link' },
+        { to: '/admin/traces', labelKey: 'admin.trace.link' },
         { to: '/admin/services', labelKey: 'admin.nav.services' },
         { to: '/admin/metrics', labelKey: 'admin.nav.metrics' },
+        { to: '/admin/ai-jobs', labelKey: 'admin.nav.aiJobs' },
+        { to: '/admin/audit-logs', labelKey: 'admin.nav.auditLogs' },
         { to: '/admin/complaints', labelKey: 'complaints.admin.nav' },
       ],
     },
@@ -232,8 +236,11 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
   }
   if (
     matchesPrefix(pathname, '/admin/diagnostics') ||
+    matchesPrefix(pathname, '/admin/traces') ||
     matchesPrefix(pathname, '/admin/services') ||
     matchesPrefix(pathname, '/admin/metrics') ||
+    matchesPrefix(pathname, '/admin/ai-jobs') ||
+    matchesPrefix(pathname, '/admin/audit-logs') ||
     matchesPrefix(pathname, '/admin/complaints')
   ) {
     return byId('logs')
@@ -243,7 +250,7 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
 
 export function resolveAreaSubTabs(area: ShellArea | undefined, pathname: string): AreaSubTab[] | undefined {
   if (!area?.subTabs?.length) return undefined
-  return area.subTabs.some((tab) => pathname === tab.to) ? area.subTabs : undefined
+  return area.subTabs.some((tab) => matchesPrefix(pathname, tab.to)) ? area.subTabs : undefined
 }
 
 export type FocusConfig = {

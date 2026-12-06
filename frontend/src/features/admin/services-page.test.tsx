@@ -469,4 +469,13 @@ describe('voice service nodes on the services page', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByText('gpu-tts')).toBeInTheDocument()
   })
+
+  it('shows the uptime timeline strip and auto-refresh control', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE, TTS]))
+    renderApp(<ServicesPage />)
+    expect(await screen.findByLabelText('自動更新頻率')).toBeInTheDocument()
+    const timelines = await screen.findAllByRole('group', { name: '狀態時間軸' })
+    expect(timelines).toHaveLength(2)
+  })
 })

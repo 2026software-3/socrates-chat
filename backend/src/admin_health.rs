@@ -8,6 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
 use utoipa::ToSchema;
 
 use crate::{
@@ -81,6 +82,39 @@ struct HealthView {
     stats_available: bool,
     /// 期間內沒有請求，或統計讀取失敗時為 `null`
     requests: Option<RequestHealth>,
+    /// 尚未處理的客訴數（讀取失敗或資料庫不可用時為 `null`）
+    open_complaints: Option<i64>,
+    /// 期間內出現過 `error` 級別的錯誤指紋數（讀取失敗或資料庫不可用時為 `null`）
+    active_error_fingerprints: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct HourlyRequestPoint {
+    bucket: DateTime<Utc>,
+    total: i64,
+    status_2xx: i64,
+    status_3xx: i64,
+    status_4xx: i64,
+    status_5xx: i64,
+    p95_ms: u64,
+}
+
+#[derive(FromRow, Serialize, ToSchema)]
+struct DiagnosticBreakdownItem {
+    kind: String,
+    failure_class: String,
+    count: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+struct HealthTimeseriesView {
+    period_days: i64,
+    /// `hour`（1 天、7 天）或 `day`（30 天）
+    bucket: &'static str,
+    requests_available: bool,
+    requests: Vec<HourlyRequestPoint>,
+    diagnostics_available: bool,
+    diagnostic_breakdown: Vec<DiagnosticBreakdownItem>,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +147,7 @@ pub(crate) fn overall(input: &Inputs) -> Overall {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/admin/health", get(health))
+        .route("/api/admin/health/timeseries", get(timeseries))
         .route_layer(axum::middleware::map_response(
             |mut response: axum::response::Response| async move {
                 response
@@ -121,6 +156,14 @@ pub(crate) fn routes() -> Router<AppState> {
                 response
             },
         ))
+}
+
+fn parse_period_days(query: Result<Query<HealthQuery>, QueryRejection>) -> Result<i64, ApiError> {
+    query
+        .ok()
+        .map(|Query(query)| query.period_days.unwrap_or(DEFAULT_PERIOD_DAYS))
+        .filter(|days| (1..=MAX_PERIOD_DAYS).contains(days))
+        .ok_or_else(|| ApiError::bad_request("invalid_health_period", "期間須介於 1 至 30 天"))
 }
 
 #[utoipa::path(get, path = "/api/admin/health", tag = "admin",
@@ -132,11 +175,7 @@ async fn health(
     State(state): State<AppState>,
     query: Result<Query<HealthQuery>, QueryRejection>,
 ) -> Result<Json<HealthView>, ApiError> {
-    let period_days = query
-        .ok()
-        .map(|Query(query)| query.period_days.unwrap_or(DEFAULT_PERIOD_DAYS))
-        .filter(|days| (1..=MAX_PERIOD_DAYS).contains(days))
-        .ok_or_else(|| ApiError::bad_request("invalid_health_period", "期間須介於 1 至 30 天"))?;
+    let period_days = parse_period_days(query)?;
 
     let started = Instant::now();
     let database_up = matches!(crate::probe_database(&state.pool).await, Ok(Ok(_)));
@@ -146,7 +185,7 @@ async fn health(
             .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
     };
 
-    let (stats, maintenance) = tokio::join!(
+    let (stats, maintenance, open_complaints, active_error_fingerprints, _) = tokio::join!(
         async {
             if !database_up {
                 return Err(());
@@ -169,6 +208,51 @@ async fn health(
             }
         },
         async { database_up && state.maintenance.is_on(&state.pool).await },
+        async {
+            if !database_up {
+                return None;
+            }
+            tokio::time::timeout(
+                STATS_TIMEOUT,
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*)::bigint FROM complaints WHERE status = 'open'",
+                )
+                .fetch_one(&state.pool),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        },
+        async {
+            if !database_up {
+                return None;
+            }
+            tokio::time::timeout(
+                STATS_TIMEOUT,
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(DISTINCT h.fingerprint)::bigint
+                     FROM error_fingerprint_hourly h
+                     JOIN error_fingerprints f USING (fingerprint)
+                     WHERE f.level = 'error'
+                       AND h.hour >= date_trunc('hour', now() - make_interval(days => $1::int))
+                       AND h.hour >= now() - interval '720 hours'",
+                )
+                .bind(period_days)
+                .fetch_one(&state.pool),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        },
+        async {
+            if database_up {
+                let (nodes, service_nodes) = tokio::join!(
+                    state.voice_nodes.all(&state),
+                    state.voice_service_nodes.all(&state.pool),
+                );
+                state.service_monitor.sync_voice(&nodes, &service_nodes);
+            }
+        },
     );
     let stats_available = stats.is_ok();
     let summary = stats.ok().flatten();
@@ -216,6 +300,86 @@ async fn health(
             error_5xx_ratio: s.server_errors as f64 / s.total as f64,
             p95_ms: s.p95_ms,
         }),
+        open_complaints,
+        active_error_fingerprints,
+    }))
+}
+
+#[utoipa::path(get, path = "/api/admin/health/timeseries", tag = "admin",
+    params(("period_days" = Option<i64>, Query, description = "1–30 days, defaults to 1")),
+    responses((status = 200, body = HealthTimeseriesView), (status = 400, body = ErrorBody),
+              (status = 401, body = ErrorBody), (status = 403, body = ErrorBody)))]
+async fn timeseries(
+    _: RequireAdmin,
+    State(state): State<AppState>,
+    query: Result<Query<HealthQuery>, QueryRejection>,
+) -> Result<Json<HealthTimeseriesView>, ApiError> {
+    let period_days = parse_period_days(query)?;
+    let default_bucket = if period_days > 7 { "day" } else { "hour" };
+    let (req_res, diag_res) = tokio::join!(
+        tokio::time::timeout(
+            STATS_TIMEOUT,
+            request_stats::timeseries(&state.pool, period_days)
+        ),
+        tokio::time::timeout(
+            STATS_TIMEOUT,
+            sqlx::query_as::<_, DiagnosticBreakdownItem>(
+                "SELECT kind, failure_class, count(*)::bigint AS count
+                 FROM diagnostic_events
+                 WHERE failure_class IS NOT NULL
+                   AND occurred_at >= now() - make_interval(days => $1::int)
+                   AND occurred_at >= now() - interval '720 hours'
+                 GROUP BY kind, failure_class
+                 ORDER BY count DESC, kind, failure_class",
+            )
+            .bind(period_days)
+            .fetch_all(&state.pool),
+        ),
+    );
+    let (requests_available, bucket, requests) = match req_res {
+        Ok(Ok((bucket, points))) => (
+            true,
+            bucket,
+            points
+                .into_iter()
+                .map(|p| HourlyRequestPoint {
+                    bucket: p.bucket,
+                    total: p.total,
+                    status_2xx: p.status_2xx,
+                    status_3xx: p.status_3xx,
+                    status_4xx: p.status_4xx,
+                    status_5xx: p.status_5xx,
+                    p95_ms: p.p95_ms,
+                })
+                .collect(),
+        ),
+        Ok(Err(error)) => {
+            tracing::warn!(class = %crate::error::db_error_class(&error), "request timeseries read failed");
+            (false, default_bucket, Vec::new())
+        }
+        Err(_) => {
+            tracing::warn!("request timeseries read timed out");
+            (false, default_bucket, Vec::new())
+        }
+    };
+    let (diagnostics_available, diagnostic_breakdown) = match diag_res {
+        Ok(Ok(rows)) => (true, rows),
+        Ok(Err(error)) => {
+            tracing::warn!(class = %crate::error::db_error_class(&error), "diagnostic breakdown read failed");
+            (false, Vec::new())
+        }
+        Err(_) => {
+            tracing::warn!("diagnostic breakdown read timed out");
+            (false, Vec::new())
+        }
+    };
+    Ok(Json(HealthTimeseriesView {
+        period_days,
+        bucket,
+        requests_available,
+        requests,
+        diagnostics_available,
+        diagnostic_breakdown,
     }))
 }
 

@@ -18,6 +18,8 @@ const health = (overrides: Partial<HealthView> = {}): HealthView => ({
   cleanup: { last_success_at: '2026-11-22T01:00:00Z' },
   stats_available: true,
   requests: { total: 12345, error_5xx_ratio: 0.0123, p95_ms: 480 },
+  open_complaints: 3,
+  active_error_fingerprints: 2,
   ...overrides,
 })
 
@@ -70,6 +72,9 @@ describe('service health block on the admin home page', () => {
     expect(b.getByText('12,345')).toBeInTheDocument()
     expect(b.getByText('1.23%')).toBeInTheDocument()
     expect(b.getByText('480 毫秒')).toBeInTheDocument()
+    expect(b.getByRole('link', { name: '3' })).toHaveAttribute('href', '/admin/complaints?status=open')
+    expect(b.getByRole('link', { name: '2' })).toHaveAttribute('href', '/admin/diagnostics/fingerprints')
+    expect(b.getByRole('link', { name: /關閉/ })).toHaveAttribute('href', '/admin/announcements')
   })
 
   it.each([

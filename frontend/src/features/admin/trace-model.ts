@@ -40,7 +40,7 @@ export type ErrorFingerprintPoint = { bucket: string; count: number }
 
 export type ErrorFingerprintItem = {
   fingerprint: string
-  level: 'WARN' | 'ERROR'
+  level: 'warn' | 'error'
   target: string
   location: string
   class: string | null
@@ -51,6 +51,9 @@ export type ErrorFingerprintItem = {
   last_trace_id: string | null
   trend: ErrorFingerprintPoint[]
 }
+
+export type FingerprintLevelFilter = '' | 'error' | 'warn'
+export const FINGERPRINT_LEVELS: FingerprintLevelFilter[] = ['', 'error', 'warn']
 
 export type ErrorFingerprintList = {
   period: Period
@@ -64,30 +67,52 @@ export function isTraceId(value: string): boolean {
   return TRACE_ID.test(value) && value !== '0'.repeat(32)
 }
 
+export type TraceSort = 'slowest' | 'newest'
+export const TRACE_SORTS: TraceSort[] = ['slowest', 'newest']
+
 export type TraceFilters = {
+  from: string
+  to: string
   route: string
   status: '' | TraceStatus
   min_duration_ms: string
+  sort: '' | TraceSort
 }
 
-export const TRACE_FILTERS_EMPTY: TraceFilters = { route: '', status: '', min_duration_ms: '' }
+export const TRACE_FILTERS_EMPTY: TraceFilters = {
+  from: '',
+  to: '',
+  route: '',
+  status: '',
+  min_duration_ms: '',
+  sort: '',
+}
 
 export function traceFiltersFromParams(params: URLSearchParams): TraceFilters {
+  const from = params.get('from') ?? ''
+  const to = params.get('to') ?? ''
   const route = params.get('route') ?? ''
   const status = params.get('status')
   const min = params.get('min_duration_ms') ?? ''
+  const sort = params.get('sort')
   return {
+    from,
+    to,
     route,
     status: status === 'ok' || status === 'error' ? status : '',
     min_duration_ms: /^\d+$/.test(min) ? min : '',
+    sort: sort === 'slowest' || sort === 'newest' ? sort : '',
   }
 }
 
 export function traceFiltersToParams(filters: TraceFilters): URLSearchParams {
   const params = new URLSearchParams()
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
   if (filters.route) params.set('route', filters.route)
   if (filters.status) params.set('status', filters.status)
   if (filters.min_duration_ms) params.set('min_duration_ms', filters.min_duration_ms)
+  if (filters.sort) params.set('sort', filters.sort)
   return params
 }
 

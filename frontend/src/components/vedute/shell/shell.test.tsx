@@ -21,6 +21,7 @@ import {
   Sidebar,
   TabBar,
   Topbar,
+  resolveAreaSubTabs,
   resolveCurrentArea,
   resolveFocusConfig,
   resolveShellRole,
@@ -133,7 +134,14 @@ describe('shell area definitions and route resolution', () => {
     expect(resolveCurrentArea('admin', '/admin/parts', '')?.id).toBe('settings')
     expect(resolveCurrentArea('admin', '/admin/services', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/metrics', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/diagnostics/fingerprints', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/traces', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/traces/4bf92f3577b34da6a3ce929d0e0e4736', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/ai-jobs', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/audit-logs', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/complaints', '')?.id).toBe('logs')
+    expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/traces/abc', ''), '/admin/traces/abc')).toBeDefined()
+    expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/diagnostics/fingerprints', ''), '/admin/diagnostics/fingerprints')).toBeDefined()
   })
 
   it('identifies focus routes (conversation, transcript, student summary)', () => {

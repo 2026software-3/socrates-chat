@@ -44,6 +44,7 @@ pub mod accounts;
 pub mod achievement_admin;
 pub mod achievements;
 pub mod activity_store;
+pub mod admin_audit;
 pub mod admin_health;
 pub mod admin_teacher_keys;
 pub(crate) mod admin_voice_nodes;
@@ -912,6 +913,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(error_fingerprints::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
+        .merge(admin_audit::routes())
         .merge(metrics::routes())
         .merge(admin_voice_nodes::routes())
         .merge(admin_voice_service_nodes::routes())
@@ -1119,17 +1121,26 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     );
     let spans = Arc::new(trace_spans::Collector::default());
     let root_trace = trace.clone();
+    let anchor = Arc::new(trace_spans::AsyncTraceAnchor::new(
+        &state,
+        root_trace.clone(),
+        route.clone(),
+        spans.clone(),
+    ));
     let mut res = error::REQUEST_ID
         .scope(
             id,
             telemetry::scope_trace(
                 trace,
-                trace_spans::scope(
-                    spans.clone(),
-                    diagnostics::scope_request(
-                        request_uuid,
-                        &route,
-                        next.run(req).instrument(span.clone()),
+                trace_spans::scope_anchor(
+                    anchor.clone(),
+                    trace_spans::scope(
+                        spans.clone(),
+                        diagnostics::scope_request(
+                            request_uuid,
+                            &route,
+                            next.run(req).instrument(span.clone()),
+                        ),
                     ),
                 ),
             ),
@@ -1145,8 +1156,6 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
-    state.request_stats.record(status, duration_ms);
-    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()
@@ -1157,7 +1166,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     if is_event_stream(&res) {
         let (parts, body) = res.into_parts();
         let mut log =
-            access_log::StreamLog::new(span, started, entry, state.metrics.clone(), in_flight);
+            access_log::StreamLog::new(span, started, entry, state.clone(), anchor, in_flight);
         let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
             if let Ok(bytes) = &chunk {
                 log.observe(bytes);
@@ -1166,6 +1175,8 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         }));
         return Response::from_parts(parts, body);
     }
+    state.request_stats.record(status, duration_ms);
+    trace_spans::finish_with_anchor(&state, &anchor, status, elapsed, false);
     state.metrics.record_http_request(
         &entry.method,
         &entry.route,
