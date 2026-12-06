@@ -12,21 +12,24 @@ import type {
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const row = (overrides: Partial<ServiceRow>): ServiceRow => ({
-  name: 'asr',
-  label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
-  impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
-  target: 'cascade-whisper:8101/openapi.json',
-  status: 'healthy',
-  failure: null,
-  response_time_ms: 42,
-  checked_at: new Date().toISOString(),
-  last_healthy_at: '2026-11-22T01:00:00Z',
-  status_since: new Date(Date.now() - 2 * 3600_000).toISOString(),
-  availability: 0.9987,
-  recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
-  ...overrides,
-})
+const row = (overrides: Partial<ServiceRow>): ServiceRow => {
+  const now = Date.now()
+  return {
+    name: 'asr',
+    label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
+    impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
+    target: 'cascade-whisper:8101/openapi.json',
+    status: 'healthy',
+    failure: null,
+    response_time_ms: 42,
+    checked_at: new Date(now).toISOString(),
+    last_healthy_at: '2026-11-22T01:00:00Z',
+    status_since: new Date(now - 2 * 3600_000).toISOString(),
+    availability: 0.9987,
+    recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
+    ...overrides,
+  }
+}
 
 const DATABASE = row({
   name: 'database',
@@ -468,5 +471,14 @@ describe('voice service nodes on the services page', () => {
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByText('gpu-tts')).toBeInTheDocument()
+  })
+
+  it('shows the uptime timeline strip and auto-refresh control', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE, TTS]))
+    renderApp(<ServicesPage />)
+    expect(await screen.findByLabelText('自動更新頻率')).toBeInTheDocument()
+    const timelines = await screen.findAllByRole('img', { name: '狀態時間軸' })
+    expect(timelines).toHaveLength(2)
   })
 })

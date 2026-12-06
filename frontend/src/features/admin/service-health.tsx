@@ -7,8 +7,10 @@ import {
   CalendarClock,
   Clock,
   Database,
+  Fingerprint,
   Gauge,
   Layers,
+  MessageSquareWarning,
   Server,
   ShieldAlert,
   type LucideIcon,
@@ -21,6 +23,7 @@ import {
   AdminErrorAlert,
   AdminSectionSkeleton,
   AdminStatusBadge,
+  AutoRefreshControl,
   type AdminTone,
 } from '@/features/admin/admin-ui'
 import { HealthItem, useBasicHealth } from '@/features/admin/basic-health'
@@ -74,7 +77,8 @@ export function ServiceHealth({ period }: { period: Period }) {
         <h3 id="service-health-heading" className="type-h3 text-ink">
           {t('admin.health.title')}
         </h3>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <AutoRefreshControl loading={health.loading} onRefresh={health.reload} />
           <Button asChild variant="link">
             <Link to="/admin/metrics">
               {t('admin.health.metricsLink')}
@@ -116,6 +120,8 @@ function HealthCard({ data }: { data: HealthView }) {
   const requests = data.requests
   const poolUsed = Math.max(0, data.pool.size - data.pool.idle)
   const poolFree = Math.max(0, data.pool.max - data.pool.size)
+  const openComplaints = data.open_complaints ?? null
+  const activeFingerprints = data.active_error_fingerprints ?? null
 
   return (
     <AdminCard className="overflow-hidden">
@@ -185,9 +191,15 @@ function HealthCard({ data }: { data: HealthView }) {
           </Item>
 
           <Item icon={ShieldAlert} label={t('admin.health.maintenance')}>
-            <AdminStatusBadge tone={data.maintenance ? 'draft' : 'inactive'}>
-              {data.maintenance ? t('admin.health.maintenance.on') : t('admin.health.maintenance.off')}
-            </AdminStatusBadge>
+            <Link
+              to="/admin/announcements"
+              className="inline-flex items-center gap-2 no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk"
+            >
+              <AdminStatusBadge tone={data.maintenance ? 'draft' : 'inactive'}>
+                {data.maintenance ? t('admin.health.maintenance.on') : t('admin.health.maintenance.off')}
+              </AdminStatusBadge>
+              <span className="type-note text-chalk underline">{t('admin.health.maintenanceManage')}</span>
+            </Link>
           </Item>
 
           <Item icon={CalendarClock} label={t('admin.health.cleanup')}>
@@ -203,7 +215,7 @@ function HealthCard({ data }: { data: HealthView }) {
           {!data.stats_available ? (
             <Alert kind="info">{t('admin.health.statsUnavailable')}</Alert>
           ) : (
-            <dl className="grid gap-5 sm:grid-cols-3">
+            <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
               <Item icon={Activity} label={t('admin.health.requests')}>
                 {requests ? number.format(requests.total) : t('admin.health.noData')}
               </Item>
@@ -224,6 +236,38 @@ function HealthCard({ data }: { data: HealthView }) {
                 <span className={requests && requests.p95_ms >= 3000 ? 'text-ochra' : undefined}>
                   {requests ? t('admin.health.p95Value', { ms: number.format(requests.p95_ms) }) : t('admin.health.noData')}
                 </span>
+              </Item>
+              <Item icon={MessageSquareWarning} label={t('admin.health.openComplaints')}>
+                {openComplaints !== null ? (
+                  <Link
+                    to="/admin/complaints?status=open"
+                    className={
+                      openComplaints > 0
+                        ? 'text-error underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
+                        : 'text-ink underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
+                    }
+                  >
+                    {number.format(openComplaints)}
+                  </Link>
+                ) : (
+                  <span className="text-ink-soft">—</span>
+                )}
+              </Item>
+              <Item icon={Fingerprint} label={t('admin.health.activeFingerprints')}>
+                {activeFingerprints !== null ? (
+                  <Link
+                    to="/admin/diagnostics/fingerprints"
+                    className={
+                      activeFingerprints > 0
+                        ? 'text-ochra underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
+                        : 'text-ink underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
+                    }
+                  >
+                    {number.format(activeFingerprints)}
+                  </Link>
+                ) : (
+                  <span className="text-ink-soft">—</span>
+                )}
               </Item>
             </dl>
           )}

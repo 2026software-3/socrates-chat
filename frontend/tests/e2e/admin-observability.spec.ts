@@ -33,7 +33,7 @@ test.describe('admin observability screens (#464, #581, metrics)', () => {
     await page.getByRole('button', { name: '詳情' }).first().click()
     await expect(page.getByText('synthetic-model')).toBeVisible()
 
-    await page.getByLabel('Request ID').fill('99999999-9999-4999-8999-999999999999')
+    await page.getByRole('textbox', { name: 'Request ID' }).fill('99999999-9999-4999-8999-999999999999')
     await page.getByRole('button', { name: '查詢' }).click()
     await expect(page.getByText('沒有符合條件的失敗紀錄。')).toBeVisible()
 

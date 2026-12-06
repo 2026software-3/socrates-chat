@@ -8,7 +8,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -18,7 +21,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     routing::get,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
@@ -107,6 +110,8 @@ impl Entry {
 #[derive(Default)]
 pub struct ErrorFingerprints {
     pending: Mutex<HashMap<(Key, i64), Entry>>,
+    dropped_pending: AtomicU64,
+    dropped_unwritten: AtomicU64,
 }
 
 #[derive(Default)]
@@ -153,6 +158,7 @@ impl ErrorFingerprints {
         let hour = now.timestamp().div_euclid(3600);
         let mut pending = lock(&self.pending);
         if pending.len() >= MAX_PENDING_ENTRIES && !pending.contains_key(&(key, hour)) {
+            self.dropped_pending.fetch_add(1, Ordering::Relaxed);
             return;
         }
         let entry = pending.entry((key, hour)).or_insert_with(|| Entry {
@@ -172,6 +178,20 @@ impl ErrorFingerprints {
 
     /// 把暫存的計數寫進資料庫；寫入失敗的留在記憶體，下次再寫。全部成功回 `true`。
     pub async fn flush(&self, pool: &PgPool) -> bool {
+        self.flush_with_metrics(pool, None).await
+    }
+
+    pub(crate) async fn flush_with_metrics(
+        &self,
+        pool: &PgPool,
+        metrics: Option<&crate::metrics::Metrics>,
+    ) -> bool {
+        if let Some(metrics) = metrics {
+            let pending_drops = self.dropped_pending.swap(0, Ordering::Relaxed);
+            if pending_drops > 0 {
+                metrics.record_error_fingerprint_dropped("pending_overflow", pending_drops);
+            }
+        }
         let taken = std::mem::take(&mut *lock(&self.pending));
         let mut failed = Vec::new();
         for ((key, hour), entry) in taken {
@@ -197,7 +217,15 @@ impl ErrorFingerprints {
                 }
                 if pending.len() < MAX_UNWRITTEN_ENTRIES_KEPT {
                     pending.insert(slot, entry);
+                } else {
+                    self.dropped_unwritten.fetch_add(1, Ordering::Relaxed);
                 }
+            }
+        }
+        if let Some(metrics) = metrics {
+            let unwritten_drops = self.dropped_unwritten.swap(0, Ordering::Relaxed);
+            if unwritten_drops > 0 {
+                metrics.record_error_fingerprint_dropped("unwritten_overflow", unwritten_drops);
             }
         }
         all_ok
@@ -297,7 +325,9 @@ pub(crate) fn spawn(state: &AppState) {
                     let job_metric = state
                         .metrics
                         .track_background_job("error_fingerprint_flush");
-                    let ok = global().flush(&state.pool).await;
+                    let ok = global()
+                        .flush_with_metrics(&state.pool, Some(&state.metrics))
+                        .await;
                     job_metric.finish(if ok { "ok" } else { "failed" });
                 },
             )
@@ -334,11 +364,29 @@ pub fn routes() -> Router<AppState> {
         ))
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FingerprintLevel {
+    Warn,
+    Error,
+}
+
+impl FingerprintLevel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ListQuery {
     #[serde(default)]
     period: Period,
+    /// 可選的嚴重度篩選：`warn` 或 `error`
+    level: Option<FingerprintLevel>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -391,6 +439,45 @@ fn unavailable() -> ApiError {
     )
 }
 
+fn zero_fill_trend(
+    sparse: &[TrendRow],
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+    daily: bool,
+) -> Vec<ErrorFingerprintPoint> {
+    let trunc = |dt: DateTime<Utc>| -> DateTime<Utc> {
+        if daily {
+            dt.date_naive()
+                .and_hms_opt(0, 0, 0)
+                .map_or(dt, |naive| naive.and_utc())
+        } else {
+            dt.duration_trunc(TimeDelta::hours(1)).unwrap_or(dt)
+        }
+    };
+    let step = if daily {
+        TimeDelta::days(1)
+    } else {
+        TimeDelta::hours(1)
+    };
+    let start = trunc(from.duration_trunc(TimeDelta::hours(1)).unwrap_or(from));
+    let end = trunc(now);
+    let counts: HashMap<i64, i64> = sparse
+        .iter()
+        .map(|row| (trunc(row.bucket).timestamp(), row.count))
+        .collect();
+    let mut out = Vec::new();
+    let mut cursor = start;
+    while cursor <= end {
+        let ts = cursor.timestamp();
+        out.push(ErrorFingerprintPoint {
+            bucket: cursor,
+            count: counts.get(&ts).copied().unwrap_or(0),
+        });
+        cursor += step;
+    }
+    out
+}
+
 #[utoipa::path(get, path = "/api/admin/error-fingerprints", tag = "admin",
     params(ListQuery),
     responses((status = 200, description = "依期間內次數由多到少，最多 50 筆", body = ErrorFingerprintList),
@@ -403,23 +490,24 @@ pub(crate) async fn list(
 ) -> Result<Json<ErrorFingerprintList>, ApiError> {
     let Query(query) = query.map_err(|_| ApiError::invalid_filter())?;
     let period = query.period;
-    let bucket = if matches!(period, Period::Days30) {
-        "day"
-    } else {
-        "hour"
-    };
-    let from = Utc::now() - chrono::Duration::hours(i64::from(period.hours()));
+    let level = query.level.map(FingerprintLevel::as_str);
+    let daily = matches!(period, Period::Days30);
+    let bucket = if daily { "day" } else { "hour" };
+    let now = Utc::now();
+    let from = now - chrono::Duration::hours(i64::from(period.hours()));
     let load = async {
         let mut items = sqlx::query_as::<_, ErrorFingerprintItem>(
             "WITH agg AS (
-                SELECT fingerprint, sum(count)::bigint AS total,
-                       (array_agg(last_trace_id ORDER BY hour DESC)
-                            FILTER (WHERE last_trace_id IS NOT NULL))[1] AS last_trace_id
-                FROM error_fingerprint_hourly
-                WHERE hour >= date_trunc('hour', $1::timestamptz)
-                  AND hour >= now() - interval '720 hours'
-                GROUP BY fingerprint
-                ORDER BY total DESC, fingerprint
+                SELECT h.fingerprint, sum(h.count)::bigint AS total,
+                       (array_agg(h.last_trace_id ORDER BY h.hour DESC)
+                            FILTER (WHERE h.last_trace_id IS NOT NULL))[1] AS last_trace_id
+                FROM error_fingerprint_hourly h
+                JOIN error_fingerprints f ON f.fingerprint = h.fingerprint
+                WHERE h.hour >= date_trunc('hour', $1::timestamptz)
+                  AND h.hour >= now() - interval '720 hours'
+                  AND ($3::text IS NULL OR f.level = $3)
+                GROUP BY h.fingerprint
+                ORDER BY total DESC, h.fingerprint
                 LIMIT $2)
              SELECT f.fingerprint, f.level, f.target, f.location, f.class, f.error_code,
                     f.first_seen, f.last_seen, a.total, a.last_trace_id
@@ -428,6 +516,7 @@ pub(crate) async fn list(
         )
         .bind(from)
         .bind(ITEM_LIMIT)
+        .bind(level)
         .fetch_all(&state.pool)
         .await?;
         let ids: Vec<String> = items.iter().map(|item| item.fingerprint.clone()).collect();
@@ -444,18 +533,16 @@ pub(crate) async fn list(
         .bind(from)
         .fetch_all(&state.pool)
         .await?;
-        let mut by_fingerprint: HashMap<String, Vec<ErrorFingerprintPoint>> = HashMap::new();
+        let mut by_fingerprint: HashMap<String, Vec<TrendRow>> = HashMap::new();
         for row in trend {
             by_fingerprint
-                .entry(row.fingerprint)
+                .entry(row.fingerprint.clone())
                 .or_default()
-                .push(ErrorFingerprintPoint {
-                    bucket: row.bucket,
-                    count: row.count,
-                });
+                .push(row);
         }
         for item in &mut items {
-            item.trend = by_fingerprint.remove(&item.fingerprint).unwrap_or_default();
+            let sparse = by_fingerprint.remove(&item.fingerprint).unwrap_or_default();
+            item.trend = zero_fill_trend(&sparse, from, now, daily);
         }
         Ok::<_, sqlx::Error>(items)
     };
@@ -589,5 +676,29 @@ mod tests {
         })
         .await;
         assert!(seen.failure_seen());
+    }
+
+    #[test]
+    fn zero_fill_trend_produces_dense_hourly_and_daily_buckets() {
+        let now = DateTime::parse_from_rfc3339("2026-12-06T12:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let from_24h = now - TimeDelta::hours(24);
+        let sparse = vec![TrendRow {
+            fingerprint: "fp".into(),
+            bucket: DateTime::parse_from_rfc3339("2026-12-05T12:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            count: 5,
+        }];
+        let hourly = zero_fill_trend(&sparse, from_24h, now, false);
+        assert_eq!(hourly.len(), 25);
+        assert_eq!(hourly[0].count, 5);
+        assert!(hourly[1..].iter().all(|p| p.count == 0));
+
+        let from_30d = now - TimeDelta::hours(720);
+        let daily = zero_fill_trend(&sparse, from_30d, now, true);
+        assert_eq!(daily.len(), 31);
+        assert_eq!(daily.iter().map(|p| p.count).sum::<i64>(), 5);
     }
 }

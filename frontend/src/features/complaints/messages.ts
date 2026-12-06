@@ -42,6 +42,8 @@ export const complaintMessages = defineMessages({
     'complaints.admin.mail.sent': '已寄出',
     'complaints.admin.mail.failed': '寄信失敗',
     'complaints.admin.mail.skipped': '未寄信（尚未設定 SMTP）',
+    'complaints.admin.diagUser': '查看帳號診斷',
+    'complaints.admin.diagClassroom': '查看教室診斷',
   },
   en: {
     'complaints.nav': 'Report a problem',
@@ -84,6 +86,8 @@ export const complaintMessages = defineMessages({
     'complaints.admin.mail.sent': 'Email sent',
     'complaints.admin.mail.failed': 'Email failed',
     'complaints.admin.mail.skipped': 'Not emailed (SMTP not configured)',
+    'complaints.admin.diagUser': 'View account diagnostics',
+    'complaints.admin.diagClassroom': 'View classroom diagnostics',
   },
   es: {
     'complaints.nav': 'Informar de un problema',
@@ -126,5 +130,7 @@ export const complaintMessages = defineMessages({
     'complaints.admin.mail.sent': 'Correo enviado',
     'complaints.admin.mail.failed': 'Falló el correo',
     'complaints.admin.mail.skipped': 'Sin correo (SMTP no configurado)',
+    'complaints.admin.diagUser': 'Ver diagnóstico de la cuenta',
+    'complaints.admin.diagClassroom': 'Ver diagnóstico del aula',
   },
 })
