@@ -20,11 +20,31 @@ use genai::{
 
 use crate::{
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, AiStream, ChatRole, StructuredCompletion,
-        StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ChatRole, ReplySchema,
+        StructuredCompletion, StructuredRequest,
     },
     diagnostics::Failure,
 };
+
+/// 串流時能用 JSON schema 強制回覆格式的供應商（依各家文件）：
+/// OpenAI、xAI、Mistral 走 Chat Completions 的 `response_format: json_schema`；
+/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。
+///
+/// 不納入：Groq（文件寫明結構化輸出不支援串流）、DeepSeek（`response_format` 只有 `json_object`，
+/// 不是 schema）、Together 與 Fireworks（文件沒說明串流下的行為）。這些維持分隔標記格式。
+///
+/// 支援與否有的看模型（Anthropic、Mistral 的少數模型）。模型不接受時請求會被 400／422 拒絕，
+/// 或收下了卻沒照格式回；兩種情況 `reply::generate` 都會改用分隔標記格式重送。
+pub fn adapter_supports_structured_chat(adapter: AdapterKind) -> bool {
+    matches!(
+        adapter,
+        AdapterKind::OpenAI
+            | AdapterKind::Gemini
+            | AdapterKind::Anthropic
+            | AdapterKind::Xai
+            | AdapterKind::Mistral
+    )
+}
 
 #[derive(Clone)]
 pub struct AiTarget {
@@ -47,6 +67,11 @@ impl AiTarget {
             model: model.into(),
             api_key: api_key.into(),
         }
+    }
+
+    /// 這個目標的供應商串流時能不能用 JSON schema 強制格式，見 [`adapter_supports_structured_chat`]。
+    pub fn supports_structured_chat(&self) -> bool {
+        adapter_supports_structured_chat(self.adapter)
     }
 
     fn service_target(&self) -> ServiceTarget {
@@ -125,9 +150,12 @@ impl GenaiProvider {
     }
 }
 
-#[async_trait]
-impl AiProvider for GenaiProvider {
-    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+impl GenaiProvider {
+    async fn stream(
+        &self,
+        req: AiRequest,
+        schema: Option<ReplySchema>,
+    ) -> Result<AiStream, AiError> {
         let messages = req
             .messages
             .into_iter()
@@ -137,7 +165,10 @@ impl AiProvider for GenaiProvider {
             })
             .collect();
         let chat_req = ChatRequest::new(messages).with_system(req.system);
-        let options = ChatOptions::default().with_capture_usage(true);
+        let mut options = ChatOptions::default().with_capture_usage(true);
+        if let Some(schema) = schema {
+            options = options.with_response_format(JsonSpec::new(schema.name, schema.schema));
+        }
         let model = self.target.model.clone();
 
         let response = self
@@ -170,6 +201,25 @@ impl AiProvider for GenaiProvider {
             }
         });
         Ok(stream.boxed())
+    }
+}
+
+#[async_trait]
+impl AiProvider for GenaiProvider {
+    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+        self.stream(req, None).await
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.target.supports_structured_chat()
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.stream(req, Some(schema)).await
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
