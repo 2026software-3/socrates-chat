@@ -452,3 +452,50 @@ async fn counterexample_columns_are_only_on_ai_messages(pool: PgPool) {
     assert!(insert("student", None, Some(false)).await.is_err());
     assert!(insert("ai", Some(""), Some(false)).await.is_err());
 }
+
+/// 已經 `converge_ready=true` 的維度對話（包含規則改版前就收斂的進行中對話）不會因為舊訊息沒有角度標籤而
+/// 倒退回 false；回退時 `converge_ready` 由學生訊息上的 `rewind_converge_ready` 還原。
+#[sqlx::test]
+async fn an_already_converged_conversation_does_not_fall_back_to_unconverged(pool: PgPool) {
+    let s = setup(pool, vec![ask("", false, "answered")], 3).await;
+    sqlx::query("UPDATE conversations SET converge_ready = true WHERE id = $1")
+        .bind(s.id)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+
+    let done = s.say("合成回答，因為這樣比較公平。").await;
+    assert_eq!(done["suggest_end"], true, "{done}");
+    assert_eq!(s.state().await, (3, true, "active".into()));
+}
+
+/// 語音沒聽到的 AI 回覆（`heard_chars = 0`）一樣算問過：前端文字完整顯示、學生看得到問題
+/// （同維度覆蓋，07261d70）。把它從序列抽掉會讓角度少算一個而收斂不了。
+#[sqlx::test]
+async fn an_unheard_ai_reply_still_counts_for_convergence(pool: PgPool) {
+    let s = setup(
+        pool,
+        vec![
+            ask("對旁觀者的代價", false, "answered"),
+            ask("規則被濫用的風險", true, "answered"),
+            ask("", true, "answered"),
+        ],
+        3,
+    )
+    .await;
+    s.say("合成回答 0，因為代價太大。").await;
+    s.say("合成回答 1，因為規則會被濫用。").await;
+    sqlx::query(
+        "UPDATE messages SET heard_chars = 0
+         WHERE id = (SELECT id FROM messages WHERE conversation_id = $1 AND role = 'ai'
+                     ORDER BY seq LIMIT 1)",
+    )
+    .bind(s.id)
+    .execute(&s.pool)
+    .await
+    .unwrap();
+
+    let done = s.say("合成回答 2，因為我想清楚了。").await;
+    assert_eq!(done["suggest_end"], true, "{done}");
+    assert_eq!(s.state().await, (3, true, "active".into()));
+}

@@ -846,18 +846,16 @@ async fn dimension_context(pool: &sqlx::PgPool, id: Uuid) -> Result<DimensionCon
     ))
 }
 
-/// 學生聽到的 AI 回覆依序在反例計數上的紀錄。沒被聽到（`heard_chars` 為 0）的回覆不存在於歷史，
-/// 學生不可能回應它，所以不算；舊訊息與舊規則對話的欄位是空值，不算任何反例。
+/// AI 回覆依序在反例計數上的紀錄。不看語音聽了多少：前端文字已完整顯示，學生看得到問題，
+/// 被打斷不該讓回答作廢（同 [`DIMENSION_STATE_SQL`]，07261d70）。舊訊息與舊規則對話的欄位是空值，不算任何反例。
 async fn counter_turns<'e, E: sqlx::PgExecutor<'e>>(
     executor: E,
     id: Uuid,
 ) -> Result<Vec<crate::dimension_dialogue::CounterTurn>, sqlx::Error> {
-    sqlx::query_as(concat!(
+    sqlx::query_as(
         "SELECT counterexample_angle AS angle, COALESCE(counterexample_answered, false) AS answered
-         FROM messages WHERE conversation_id = $1 AND role = 'ai' AND ",
-        heard_only!(),
-        " ORDER BY seq",
-    ))
+         FROM messages WHERE conversation_id = $1 AND role = 'ai' ORDER BY seq",
+    )
     .bind(id)
     .fetch_all(executor)
     .await
@@ -927,12 +925,14 @@ async fn save_reply(
     let converge_ready = if conv.dimension_rules {
         // 第 3 階段的收斂由後端從訊息序列推導（加上這則回覆），模型的 advance 不參與；
         // 不另存計數，回退刪掉訊息後重算就是當時的結果。對話列已鎖住，期間不會有別的回覆寫入。
+        // `ready ||`：已經收斂的對話（含上線前就收斂的進行中對話）不倒退；回退時 `ready` 由學生訊息上
+        // 的 `rewind_converge_ready` 還原，所以不會殘留。
         let mut turns = counter_turns(&mut *tx, conv.id).await?;
         turns.push(crate::dimension_dialogue::CounterTurn {
             angle: angle.clone(),
             answered: answered.unwrap_or(false),
         });
-        crate::dimension_dialogue::converged(&turns)
+        ready || crate::dimension_dialogue::converged(&turns)
     } else {
         ready || (stage == 3 && meta.advance)
     };
