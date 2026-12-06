@@ -111,10 +111,7 @@ async fn convergence_waits_for_all_six_responses_and_then_ends(pool: PgPool) {
                 "advance": true,
                 "answered_dimensions": if n == 0 { vec![] } else { vec![format!("d{n}")] },
                 "question_dimensions": if n == 6 { vec![] } else { vec![format!("d{}", n+1)] },
-                "response_kind":"answered",
-                // 收斂由後端計數：前兩個角度不同的觀點在第 1、2 回合被實質回應
-                "counterexample_angle": if n < 2 { format!("角度{n}") } else { String::new() },
-                "counterexample_answered": n > 0,
+                "response_kind":"answered"
             });
             &*Box::leak(format!("我們看看這個角度。<<<META>>>{meta}").into_boxed_str())
         })
@@ -240,13 +237,7 @@ async fn missing_topic_dimensions_waive_coverage_but_coverage_alone_does_not_end
             r#"再看看？<<<META>>>{"question_type":"wrap_up","advance":false}"#,
         ]),
         Reply(vec![
-            r#"那這個情境呢？<<<META>>>{"question_type":"counterexample","advance":false,"response_kind":"answered","counterexample_angle":"角度一"}"#,
-        ]),
-        Reply(vec![
-            r#"換個角度呢？<<<META>>>{"question_type":"counterexample","advance":false,"response_kind":"answered","counterexample_angle":"角度二","counterexample_answered":true}"#,
-        ]),
-        Reply(vec![
-            r#"討論結束。<<<META>>>{"question_type":"wrap_up","advance":true,"response_kind":"answered","counterexample_answered":true}"#,
+            r#"討論結束。<<<META>>>{"question_type":"wrap_up","advance":true}"#,
         ]),
     ]);
     let app = test_app_with_ai(pool.clone(), ai);
@@ -259,11 +250,8 @@ async fn missing_topic_dimensions_waive_coverage_but_coverage_alone_does_not_end
     assert_eq!(events.last().unwrap().1["ended"], false);
     sqlx::query("UPDATE topics SET dimensions=NULL, dimensions_prompt_version=NULL, dimensions_language=NULL WHERE id=(SELECT topic_id FROM conversations WHERE id=$1)")
         .bind(conversation.parse::<Uuid>().unwrap()).execute(&pool).await.unwrap();
-    // 兩個角度不同的反例被實質回應後，題目沒有維度就不必覆蓋，wrap_up 即收尾
-    for ended in [false, false, true] {
-        let events = say(&app, &actors, &conversation).await;
-        assert_eq!(events.last().unwrap().1["ended"], ended);
-    }
+    let events = say(&app, &actors, &conversation).await;
+    assert_eq!(events.last().unwrap().1["ended"], true);
 }
 
 #[sqlx::test]
@@ -469,7 +457,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v10");
+    assert_eq!(version, "dialogue-dimensions-v8");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -550,7 +538,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v9");
+    assert_eq!(version, "dialogue-dimensions-v7");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -595,7 +583,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v9");
+    assert_eq!(version, "dialogue-dimensions-v7");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
