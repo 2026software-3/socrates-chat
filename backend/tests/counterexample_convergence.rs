@@ -383,7 +383,9 @@ async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
     );
     // 「學生是否實質回應了反例」不再讓模型自報：真實模型一直回 false，收斂因此永遠達不到
     assert!(
-        schema["properties"].get("counterexample_answered").is_none(),
+        schema["properties"]
+            .get("counterexample_answered")
+            .is_none(),
         "schema 不該再要求 counterexample_answered"
     );
     let requests = ai.requests.lock().unwrap();
@@ -539,7 +541,10 @@ async fn convergence_is_reached_without_the_model_reporting_that_the_counterexam
         seen.push(s.say(&format!("合成回答 {n}，因為這樣比較公平。")).await["suggest_end"].clone());
     }
     // 第 1 則是追問理由、沒有反例；角度一被第 3 則回應、角度二被第 4 則回應
-    assert_eq!(seen, [json!(false), json!(false), json!(false), json!(true)]);
+    assert_eq!(
+        seen,
+        [json!(false), json!(false), json!(false), json!(true)]
+    );
 }
 
 /// 模型殘留的舊欄位 `counterexample_answered` 不再有任何作用：它宣稱「已回應」，但學生離題，

@@ -912,29 +912,31 @@ async fn save_reply(
     } else {
         stage
     };
-    // 維度對話：這則回覆的反例角度與「學生是否實質回應了上一個反例」，存在這則 AI 訊息上
-    let (angle, answered) = if conv.dimension_rules {
-        (
-            meta.dimensions
-                .counterexample_angle(meta.question_type.as_deref(), new_stage),
-            Some(meta.dimensions.answers_counterexample()),
-        )
-    } else {
-        (None, None)
-    };
-    let converge_ready = if conv.dimension_rules {
-        // 第 3 階段的收斂由後端從訊息序列推導（加上這則回覆），模型的 advance 不參與；
-        // 不另存計數，回退刪掉訊息後重算就是當時的結果。對話列已鎖住，期間不會有別的回覆寫入。
-        // `ready ||`：已經收斂的對話（含上線前就收斂的進行中對話）不倒退；回退時 `ready` 由學生訊息上
-        // 的 `rewind_converge_ready` 還原，所以不會殘留。
+    // 維度對話：這則回覆的反例角度與「學生是否回應了上一個反例」，存在這則 AI 訊息上。
+    // 兩者都由後端判定：角度是模型標的標籤；「已回應」不讓模型自報（真實模型從不照報，收斂永遠達不到），
+    // 改成上一則 AI 回覆提出了反例（記了角度）且這則的 `response_kind` 是 `answered`。
+    // 第 3 階段的收斂由後端從訊息序列推導（加上這則回覆），模型的 advance 不參與；
+    // 不另存計數，回退刪掉訊息後重算就是當時的結果。對話列已鎖住，期間不會有別的回覆寫入。
+    // `ready ||`：已經收斂的對話（含上線前就收斂的進行中對話）不倒退；回退時 `ready` 由學生訊息上
+    // 的 `rewind_converge_ready` 還原，所以不會殘留。
+    let (angle, answered, converge_ready) = if conv.dimension_rules {
         let mut turns = counter_turns(&mut *tx, conv.id).await?;
+        let previous_posed = turns.last().is_some_and(|turn| turn.angle.is_some());
+        let angle = meta
+            .dimensions
+            .counterexample_angle(meta.question_type.as_deref(), new_stage);
+        let answered = meta.dimensions.answers_counterexample(previous_posed);
         turns.push(crate::dimension_dialogue::CounterTurn {
             angle: angle.clone(),
-            answered: answered.unwrap_or(false),
+            answered,
         });
-        ready || crate::dimension_dialogue::converged(&turns)
+        (
+            angle,
+            Some(answered),
+            ready || crate::dimension_dialogue::converged(&turns),
+        )
     } else {
-        ready || (stage == 3 && meta.advance)
+        (None, None, ready || (stage == 3 && meta.advance))
     };
     let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
     let closing = meta.question_type.as_deref() == Some("wrap_up")
