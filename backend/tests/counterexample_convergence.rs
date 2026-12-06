@@ -20,8 +20,10 @@ fn reply(meta: Value) -> Script {
     ))])
 }
 
-/// 提出一個角度為 `angle` 的反例；`answered` 是學生上一則是否實質回應了上一個反例。
-fn ask(angle: &str, answered: bool, kind: &str) -> Script {
+/// 提出一個角度為 `angle` 的反例；`kind` 是模型對學生上一則訊息的回應類型（`response_kind`）。
+/// 模型不回報「是否實質回應了上一個反例」：真實模型（2026-12-07 staging）從來不照這個欄位回報，
+/// 收斂只能靠後端用 `response_kind` 與上一則回覆是否提出反例自己推導。
+fn ask(angle: &str, kind: &str) -> Script {
     reply(json!({
         "question_type": "counterexample",
         "advance": false,
@@ -30,11 +32,23 @@ fn ask(angle: &str, answered: bool, kind: &str) -> Script {
         "question_dimensions": [],
         "response_kind": kind,
         "counterexample_angle": angle,
-        "counterexample_answered": answered,
     }))
 }
 
-fn wrap_up(answered: bool) -> Script {
+/// 一則不是反例的追問（沒有角度標籤），例如釐清或追問理由。
+fn ask_plain(question_type: &str, kind: &str) -> Script {
+    reply(json!({
+        "question_type": question_type,
+        "advance": false,
+        "reason": "r",
+        "answered_dimensions": [],
+        "question_dimensions": [],
+        "response_kind": kind,
+        "counterexample_angle": "",
+    }))
+}
+
+fn wrap_up() -> Script {
     Reply(vec![leak(format!(
         "謝謝你的思考，今天就到這裡。<<<META>>>{}",
         json!({
@@ -45,7 +59,6 @@ fn wrap_up(answered: bool) -> Script {
             "question_dimensions": [],
             "response_kind": "answered",
             "counterexample_angle": "",
-            "counterexample_answered": answered,
         })
     ))])
 }
@@ -148,7 +161,7 @@ async fn advance_alone_in_stage_three_neither_converges_nor_lets_wrap_up_end_the
         "question_dimensions": [],
         "response_kind": "answered",
     }));
-    let s = setup(pool, vec![claims_done, wrap_up(false)], 3).await;
+    let s = setup(pool, vec![claims_done, wrap_up()], 3).await;
 
     let done = s.say("我覺得還是應該拉桿。").await;
     assert_eq!(done["suggest_end"], false, "{done}");
@@ -165,10 +178,10 @@ async fn two_substantively_answered_counterexamples_from_different_angles_conver
     let s = setup(
         pool,
         vec![
-            ask("對旁觀者的代價", false, "answered"),
-            ask("規則被濫用的風險", true, "answered"),
-            ask("", true, "answered"),
-            wrap_up(false),
+            ask("對旁觀者的代價", "answered"),
+            ask("規則被濫用的風險", "answered"),
+            ask("", "answered"),
+            wrap_up(),
         ],
         3,
     )
@@ -190,9 +203,9 @@ async fn the_same_angle_asked_again_counts_once(pool: PgPool) {
     let s = setup(
         pool,
         vec![
-            ask("Cost to bystanders", false, "answered"),
-            ask("  cost   TO bystanders ", true, "answered"),
-            ask("", true, "answered"),
+            ask("Cost to bystanders", "answered"),
+            ask("  cost   TO bystanders ", "answered"),
+            ask("", "answered"),
         ],
         3,
     )
@@ -204,18 +217,18 @@ async fn the_same_angle_asked_again_counts_once(pool: PgPool) {
     assert_eq!(s.state().await, (3, false, "active".into()));
 }
 
-/// 冒犯、不在乎、離題、不清楚都不算實質回應，即使模型同時標了 `counterexample_answered`。
+/// 冒犯、不在乎、離題、不清楚都不算實質回應。
 #[sqlx::test]
 async fn refusal_indifference_and_off_topic_answers_do_not_count(pool: PgPool) {
     let s = setup(
         pool,
         vec![
-            ask("角度一", false, "answered"),
-            ask("角度二", true, "offended"),
-            ask("角度三", true, "indifferent"),
-            ask("角度四", true, "off_topic"),
-            ask("角度五", true, "unclear"),
-            ask("", true, "answered"),
+            ask("角度一", "answered"),
+            ask("角度二", "offended"),
+            ask("角度三", "indifferent"),
+            ask("角度四", "off_topic"),
+            ask("角度五", "unclear"),
+            ask("", "answered"),
         ],
         3,
     )
@@ -240,15 +253,14 @@ async fn only_counterexamples_asked_in_stage_three_count(pool: PgPool) {
         "question_dimensions": [],
         "response_kind": "answered",
         "counterexample_angle": "角度乙",
-        "counterexample_answered": true,
     }));
     let s = setup(
         pool,
         vec![
-            ask("角度甲", false, "answered"),
+            ask("角度甲", "answered"),
             advance_and_ask,
-            ask("角度丙", true, "answered"),
-            ask("", true, "answered"),
+            ask("角度丙", "answered"),
+            ask("", "answered"),
         ],
         2,
     )
@@ -288,11 +300,11 @@ async fn rewinding_and_replaying_reaches_the_same_convergence(pool: PgPool) {
     let s = setup(
         pool,
         vec![
-            ask("角度一", false, "answered"),
-            ask("角度二", true, "answered"),
-            ask("", true, "answered"),
+            ask("角度一", "answered"),
+            ask("角度二", "answered"),
+            ask("", "answered"),
             // 重放回退掉的那一輪
-            ask("", true, "answered"),
+            ask("", "answered"),
         ],
         3,
     )
@@ -339,7 +351,7 @@ async fn rewinding_and_replaying_reaches_the_same_convergence(pool: PgPool) {
 /// 結構化輸出（JSON schema）走同一套計數。
 #[sqlx::test]
 async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
-    fn object(angle: &str, answered: bool) -> Script {
+    fn object(angle: &str) -> Script {
         Reply(vec![leak(
             json!({
                 "reply": "我們再想想這個情境，你怎麼看？",
@@ -350,16 +362,11 @@ async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
                 "question_dimensions": [],
                 "response_kind": "answered",
                 "counterexample_angle": angle,
-                "counterexample_answered": answered,
             })
             .to_string(),
         )])
     }
-    let ai = FakeAi::structured(vec![
-        object("角度一", false),
-        object("角度二", true),
-        object("", true),
-    ]);
+    let ai = FakeAi::structured(vec![object("角度一"), object("角度二"), object("")]);
     let s = setup_with(pool, ai.clone(), 3, true).await;
     let mut seen = Vec::new();
     for n in 0..3 {
@@ -367,14 +374,24 @@ async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
     }
     assert_eq!(seen, [json!(false), json!(false), json!(true)]);
     let schema = &ai.schemas.lock().unwrap()[0].schema;
-    for field in ["counterexample_angle", "counterexample_answered"] {
-        assert!(schema["properties"].get(field).is_some(), "{field}");
+    assert!(schema["properties"].get("counterexample_angle").is_some());
+    assert!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("counterexample_angle"))
+    );
+    // 「學生是否實質回應了反例」不再讓模型自報：真實模型一直回 false，收斂因此永遠達不到
+    assert!(
+        schema["properties"].get("counterexample_answered").is_none(),
+        "schema 不該再要求 counterexample_answered"
+    );
+    let requests = ai.requests.lock().unwrap();
+    for request in requests.iter() {
         assert!(
-            schema["required"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(field)),
-            "{field}"
+            !request.system.contains("counterexample_answered"),
+            "提示不該再提 counterexample_answered：{}",
+            request.system
         );
     }
 }
@@ -383,9 +400,9 @@ async fn structured_replies_are_counted_the_same_way(pool: PgPool) {
 #[sqlx::test]
 async fn the_prompt_lists_the_angles_already_asked(pool: PgPool) {
     let ai = FakeAi::with(vec![
-        ask("角度一", false, "answered"),
-        ask("角度二", true, "answered"),
-        ask("", true, "answered"),
+        ask("角度一", "answered"),
+        ask("角度二", "answered"),
+        ask("", "answered"),
     ]);
     let s = setup_with(pool, ai.clone(), 3, true).await;
     for n in 0..3 {
@@ -404,7 +421,7 @@ async fn the_prompt_lists_the_angles_already_asked(pool: PgPool) {
 /// 舊規則（非維度）對話不受影響：仍由第 3 階段的 `advance` 設定收斂，也不存反例欄位。
 #[sqlx::test]
 async fn conversations_without_dimension_rules_keep_the_advance_rule(pool: PgPool) {
-    let ai = FakeAi::with(vec![ask("角度一", false, "answered"), wrap_up(false)]);
+    let ai = FakeAi::with(vec![ask("角度一", "answered"), wrap_up()]);
     let s = setup_with(pool, ai, 3, false).await;
     let advance = s.say("合成回答").await;
     assert_eq!(
@@ -457,7 +474,7 @@ async fn counterexample_columns_are_only_on_ai_messages(pool: PgPool) {
 /// 倒退回 false；回退時 `converge_ready` 由學生訊息上的 `rewind_converge_ready` 還原。
 #[sqlx::test]
 async fn an_already_converged_conversation_does_not_fall_back_to_unconverged(pool: PgPool) {
-    let s = setup(pool, vec![ask("", false, "answered")], 3).await;
+    let s = setup(pool, vec![ask("", "answered")], 3).await;
     sqlx::query("UPDATE conversations SET converge_ready = true WHERE id = $1")
         .bind(s.id)
         .execute(&s.pool)
@@ -476,9 +493,9 @@ async fn an_unheard_ai_reply_still_counts_for_convergence(pool: PgPool) {
     let s = setup(
         pool,
         vec![
-            ask("對旁觀者的代價", false, "answered"),
-            ask("規則被濫用的風險", true, "answered"),
-            ask("", true, "answered"),
+            ask("對旁觀者的代價", "answered"),
+            ask("規則被濫用的風險", "answered"),
+            ask("", "answered"),
         ],
         3,
     )
@@ -498,4 +515,60 @@ async fn an_unheard_ai_reply_still_counts_for_convergence(pool: PgPool) {
     let done = s.say("合成回答 2，因為我想清楚了。").await;
     assert_eq!(done["suggest_end"], true, "{done}");
     assert_eq!(s.state().await, (3, true, "active".into()));
+}
+
+/// 回歸（2026-12-07 staging 真實對話）：模型從不回報「學生是否實質回應了反例」，收斂卻必須達得到。
+/// 學生每次都有針對性地回答（`response_kind=answered`），上一則回覆提出了反例，後端自己判定已回應。
+#[sqlx::test]
+async fn convergence_is_reached_without_the_model_reporting_that_the_counterexample_was_answered(
+    pool: PgPool,
+) {
+    let s = setup(
+        pool,
+        vec![
+            ask_plain("reason", "answered"),
+            ask("角度一", "answered"),
+            ask("角度二", "answered"),
+            ask("", "answered"),
+        ],
+        3,
+    )
+    .await;
+    let mut seen = Vec::new();
+    for n in 0..4 {
+        seen.push(s.say(&format!("合成回答 {n}，因為這樣比較公平。")).await["suggest_end"].clone());
+    }
+    // 第 1 則是追問理由、沒有反例；角度一被第 3 則回應、角度二被第 4 則回應
+    assert_eq!(seen, [json!(false), json!(false), json!(false), json!(true)]);
+}
+
+/// 模型殘留的舊欄位 `counterexample_answered` 不再有任何作用：它宣稱「已回應」，但學生離題，
+/// 後端以 `response_kind` 為準，不算。
+#[sqlx::test]
+async fn a_legacy_answered_claim_from_the_model_is_ignored(pool: PgPool) {
+    let off_topic_but_claims_answered = reply(json!({
+        "question_type": "counterexample",
+        "advance": false,
+        "reason": "r",
+        "answered_dimensions": [],
+        "question_dimensions": [],
+        "response_kind": "off_topic",
+        "counterexample_angle": "角度二",
+        "counterexample_answered": true,
+    }));
+    let s = setup(
+        pool,
+        vec![
+            ask("角度一", "answered"),
+            off_topic_but_claims_answered,
+            ask("", "answered"),
+        ],
+        3,
+    )
+    .await;
+    for n in 0..3 {
+        let done = s.say(&format!("合成回答 {n}，因為這樣比較公平。")).await;
+        assert_eq!(done["suggest_end"], false, "turn {n}: {done}");
+    }
+    assert_eq!(s.state().await, (3, false, "active".into()));
 }
