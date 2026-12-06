@@ -88,6 +88,9 @@ pub fn test_config() -> Config {
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
         google_books_api_key: None,
+        brave_book_search_key: None,
+        book_recommendation_diagnostics_dir: None,
+        book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
         cookie_secure: true,
@@ -171,6 +174,9 @@ impl FakeAi {
 #[async_trait]
 impl AiProvider for FakeAi {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendations" {
+            return Err(AiError::unclassified());
+        }
         let content = socrates_chat_backend::ai::collect_background(
             self,
             AiRequest {

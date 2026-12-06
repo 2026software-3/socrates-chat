@@ -1,0 +1,270 @@
+//! Opt-in, local-only JSONL diagnostics. Never serialize requests or raw AI responses.
+use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    fs::{self, File, OpenOptions},
+    future::Future,
+    io::{self, Write},
+    path::Path,
+    time::Instant,
+};
+use uuid::Uuid;
+
+use super::{Edition, Recommendation, store};
+
+tokio::task_local! { static ACTIVE: RefCell<Option<Recorder>>; }
+struct Recorder {
+    file: Option<File>,
+    start: Instant,
+    sequence: u64,
+}
+
+fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    let metadata = fs::symlink_metadata(dir)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(io::Error::other("not a private directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let path = dir.join(format!(
+        "{conversation}-attempt-{attempt}-{}.jsonl",
+        Uuid::new_v4()
+    ));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    Ok(Recorder {
+        file: Some(options.open(path)?),
+        start: Instant::now(),
+        sequence: 0,
+    })
+}
+
+/// Only allowlisted metadata is passed here; additionally mask recognized PII and bound strings.
+fn sanitize(value: &mut Value) {
+    match value {
+        Value::String(s) => *s = crate::pii::mask(s.chars().take(600).collect()),
+        Value::Array(a) => {
+            for v in a {
+                sanitize(v);
+            }
+        }
+        Value::Object(o) => {
+            for v in o.values_mut() {
+                sanitize(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn enabled() -> bool {
+    ACTIVE
+        .try_with(|r| r.borrow().as_ref().is_some_and(|r| r.file.is_some()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn record(event: &'static str, mut data: Value) {
+    let _ = ACTIVE.try_with(|active| {
+        let mut active = active.borrow_mut();
+        let Some(recorder) = active.as_mut() else {return;};
+        let Some(file) = recorder.file.as_mut() else {return;};
+        sanitize(&mut data);
+        recorder.sequence += 1;
+        let entry = json!({"sequence":recorder.sequence,"at":chrono::Utc::now(),"elapsed_ms":recorder.start.elapsed().as_millis(),"event":event,"data":data});
+        let result = serde_json::to_vec(&entry).map_err(io::Error::other).and_then(|mut bytes| {
+            bytes.push(b'\n'); file.write_all(&bytes)?; file.flush()
+        });
+        if result.is_err() {
+            recorder.file = None;
+            tracing::warn!("local recommendation diagnostics write failed; recording disabled for this run");
+        }
+    });
+}
+
+pub(super) async fn scope(
+    dir: Option<&Path>,
+    id: Uuid,
+    attempt: i64,
+    future: impl Future<Output = ()>,
+) {
+    let recorder = dir.and_then(|dir| match open(dir, id, attempt) {
+        Ok(r) => Some(r),
+        Err(_) => {
+            tracing::warn!("local recommendation diagnostics unavailable");
+            None
+        }
+    });
+    ACTIVE.scope(RefCell::new(recorder), async {
+        record("run_start",json!({"schema_version":1,"conversation_id":id,"attempt":attempt,"rules_version":super::RULES_VERSION}));
+        future.await;
+        record("run_end",json!({}));
+    }).await;
+}
+
+pub(super) fn edition(e: &Edition) -> Value {
+    json!({"book_id":e.book_id,"title":e.title,"authors":e.authors,"language":e.language,"external_sources":e.external_sources})
+}
+pub(super) fn books(books: &[Recommendation]) -> Value {
+    json!(books.iter().map(|b|json!({"work_id":b.work_id,"source":b.source,"teacher_recommended":b.teacher_recommended,"editions":b.editions.iter().map(edition).collect::<Vec<_>>()})).collect::<Vec<_>>())
+}
+
+pub(super) async fn persisted(pool: &sqlx::PgPool, id: Uuid, attempt: i64) {
+    if !enabled() {
+        return;
+    }
+    // Read only this attempt: a concurrent retry must not be attributed to this run.
+    type StoredResult = (
+        String,
+        Option<String>,
+        Option<sqlx::types::Json<store::Snapshot>>,
+    );
+    let row: Result<Option<StoredResult>, _> = sqlx::query_as(
+        "SELECT status,error_code,snapshot FROM book_recommendations WHERE conversation_id=$1 AND attempt=$2"
+    ).bind(id).bind(attempt).fetch_optional(pool).await;
+    match row {
+        Ok(Some((status, error, snapshot))) => record(
+            "result",
+            json!({"status":status,"error_code":error,"books":snapshot.map(|s|books(&s.0.recommendations))}),
+        ),
+        Ok(None) => record("result", json!({"status":"missing_or_superseded"})),
+        Err(_) => record(
+            "result",
+            json!({"status":"unavailable","error_code":"database_error"}),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn provider_usage_is_recorded_without_request_or_response_content() {
+        use crate::ai::{AiProvider, StructuredRequest};
+        use crate::genai_provider::{AdapterKind, AiTarget, GenaiClient};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = axum::Router::new().fallback(|| async {
+            axum::Json(json!({"id":"synthetic", "object":"chat.completion", "created":0,
+                "model":"gpt-test", "choices":[{"index":0,"message":{"role":"assistant","content":"PRIVATE_RESPONSE"},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":17,"completion_tokens":23,"total_tokens":40,
+                    "prompt_tokens_details":{"cached_tokens":3},
+                    "completion_tokens_details":{"reasoning_tokens":9}}}))
+        });
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!("recommendation-usage-{}", Uuid::new_v4()));
+        let provider = GenaiClient::new().unwrap().provider(AiTarget::new(
+            AdapterKind::OpenAI,
+            format!("http://{addr}/"),
+            "gpt-test",
+            "PRIVATE_KEY",
+        ));
+        scope(Some(&dir), Uuid::new_v4(), 1, async {
+            provider
+                .complete_json(StructuredRequest {
+                    system: "PRIVATE_SYSTEM".into(),
+                    input: json!({"context":"PRIVATE_CONTEXT"}),
+                    schema: json!({"type":"object","properties":{}}),
+                    name: "synthetic".into(),
+                })
+                .await
+                .unwrap();
+        })
+        .await;
+        server.abort();
+        let path = fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let content = fs::read_to_string(path).unwrap();
+        assert!(!content.contains("PRIVATE_"));
+        let usage: Value = content
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|event| event["event"] == "ai_usage")
+            .unwrap();
+        assert_eq!(usage["data"]["input_tokens"], 17);
+        assert_eq!(usage["data"]["output_tokens"], 23);
+        assert_eq!(usage["data"]["cached_input_tokens"], 3);
+        assert_eq!(usage["data"]["reasoning_tokens"], 9);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabled_scope_has_no_recorder() {
+        scope(None, Uuid::new_v4(), 1, async {
+            assert!(!enabled());
+            record("synthetic", json!({"title":"test"}));
+        })
+        .await;
+        assert!(!enabled());
+    }
+
+    #[tokio::test]
+    async fn concurrent_scopes_are_private_and_cancelled_runs_remain_partial() {
+        let dir = std::env::temp_dir().join(format!("recommendation-trace-{}", Uuid::new_v4()));
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        tokio::join!(
+            scope(Some(&dir), first, 1, async {
+                tokio::task::yield_now().await;
+                record("marker", json!({"owner":first}));
+            }),
+            async {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(10),
+                    scope(Some(&dir), second, 1, async {
+                        record("marker", json!({"owner":second}));
+                        std::future::pending::<()>().await;
+                    }),
+                )
+                .await;
+            }
+        );
+        let files: Vec<_> = fs::read_dir(&dir).unwrap().map(Result::unwrap).collect();
+        assert_eq!(files.len(), 2);
+        for entry in files {
+            let content = fs::read_to_string(entry.path()).unwrap();
+            let is_first = entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&first.to_string());
+            let (owner, other) = if is_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert!(content.contains(&owner.to_string()));
+            assert!(!content.contains(&other.to_string()));
+            assert_eq!(content.contains("run_end"), is_first);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    entry.metadata().unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+                assert_eq!(
+                    fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                    0o700
+                );
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

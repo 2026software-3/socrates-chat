@@ -7,6 +7,7 @@ import { keysMessages } from '@/features/keys/messages'
 import { notificationMessages } from '@/features/notifications/messages'
 import { authMessages } from '@/features/auth/messages'
 import { chatMessages } from '@/features/chat/messages'
+import { recommendationMessages } from '@/features/chat/recommendation-messages'
 import { classroomsMessages } from '@/features/classrooms/messages'
 import { complaintMessages } from '@/features/complaints/messages'
 import { voiceMessages } from '@/features/chat/voice/messages'
@@ -27,6 +28,7 @@ const bundles = [
   taskMessages,
   purchaseMessages,
   chatMessages,
+  recommendationMessages,
   classroomsMessages,
   voiceMessages,
   dashboardMessages,

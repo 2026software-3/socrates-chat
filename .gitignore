@@ -23,6 +23,9 @@ cascade-refs/
 __pycache__/
 *.pyc
 
+# Local diagnostics and scratch files; never commit real conversation metadata.
+/tmp/
+
 .claude/
 skills-lock.json
 
