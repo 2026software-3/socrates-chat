@@ -96,22 +96,24 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(menu).toBeFocused()
 
     const mobile = info.project.name === 'mobile'
+    const desktop = info.project.name === 'desktop'
     const correctionShortcut = page.getByRole('button', { name: `更正 ${ACCOUNT_NUMBER} 的學號` })
-    if (mobile) {
+    if (desktop) {
+      await expect44(correctionShortcut)
+      await correctionShortcut.press('Enter')
+    } else {
       await expect(correctionShortcut).toBeHidden()
       await menu.press('Enter')
       const correctionItem = page.getByRole('menuitem', { name: '更正學號' })
+      await expect44(correctionItem)
       await correctionItem.focus()
       await page.keyboard.press('Enter')
-    } else {
-      await expect44(correctionShortcut)
-      await correctionShortcut.press('Enter')
     }
     const correctionDialog = page.getByRole('alertdialog', { name: '更正學生學號' })
     await expect(correctionDialog.getByRole('textbox', { name: '新學號' })).toHaveValue(ACCOUNT_NUMBER)
     await page.keyboard.press('Escape')
     await expect(correctionDialog).toBeHidden()
-    await expect(mobile ? menu : correctionShortcut).toBeFocused()
+    await expect(desktop ? correctionShortcut : menu).toBeFocused()
 
     if (mobile) {
       await expect(page.getByText(/查看學生帳號、所屬教室與帳號狀態/)).toBeHidden()
@@ -136,7 +138,7 @@ for (const role of ['teacher', 'admin'] as const) {
       expect(Math.abs(select.y - field.y)).toBeLessThan(2)
     }
     await page.mouse.move(0, 0)
-    await (mobile ? menu : correctionShortcut).evaluate((element) => { element.blur(); window.scrollTo(0, 0) })
+    await (desktop ? correctionShortcut : menu).evaluate((element) => { element.blur(); window.scrollTo(0, 0) })
     await expectNoA11yViolations(page)
     await expectScreenshot(page, `student-accounts-${role}.png`)
   })

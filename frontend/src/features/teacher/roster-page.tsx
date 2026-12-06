@@ -429,7 +429,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     return (
       <div className="hidden items-center md:flex">
         {s.id && s.has_account ? (
-          <VeduteButton variant="icon" aria-label={correctLabel} title={correctLabel}
+          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel} title={correctLabel}
             disabled={classroom.is_archived} onClick={() => openNumberCorrection(s)}>
             <IdCard aria-hidden="true" />
           </VeduteButton>
