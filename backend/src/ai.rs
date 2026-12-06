@@ -45,9 +45,11 @@ fn extract_json<T: DeserializeOwned>(raw: &str) -> Option<T> {
 }
 
 /// META 欄位名稱；只有這些名稱會出現在解析失敗的日誌裡，其他鍵只計數。
-const META_KEYS: [&str; 6] = [
+const META_KEYS: [&str; 8] = [
     "advance",
     "answered_dimensions",
+    "counterexample_angle",
+    "counterexample_answered",
     "question_dimensions",
     "question_type",
     "reason",
