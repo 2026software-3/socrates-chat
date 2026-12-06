@@ -72,8 +72,16 @@ const SAMPLE_EXPOSITION = [
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
   'socrates_service_probes_total{service="tts",outcome="timeout"} 3',
+  '# TYPE socrates_service_probe_duration_seconds histogram',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.05"} 10',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.1"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="+Inf"} 12',
   '# TYPE socrates_translations_total counter',
   'socrates_translations_total{provider="google",outcome="ok"} 6',
+  '# TYPE socrates_translation_duration_seconds histogram',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.2"} 5',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.4"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="+Inf"} 6',
   '# TYPE socrates_book_source_lookups_total counter',
   'socrates_book_source_lookups_total{provider="open_library",outcome="ok"} 4',
   '# TYPE socrates_complaint_mails_total counter',
@@ -99,6 +107,10 @@ const SAMPLE_EXPOSITION = [
   'socrates_voice_turn_funnel_total{stage="delivered"} 34',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
+  '# TYPE socrates_trace_spans_dropped_total counter',
+  'socrates_trace_spans_dropped_total{reason="hourly_cap"} 4',
+  '# TYPE socrates_error_fingerprints_dropped_total counter',
+  'socrates_error_fingerprints_dropped_total{reason="bucket_cap"} 5',
 ].join('\n')
 
 describe('parsePrometheusText', () => {
@@ -251,6 +263,10 @@ describe('summarizeMetrics', () => {
 
     expect(summary.dependencies.complaintMails).toEqual({ ok: 2, skipped: 0, failures: 1, total: 3 })
     expect(summary.dependencies.diagnosticWritesDropped).toBe(2)
+    expect(summary.dependencies.traceSpansDropped).toBe(4)
+    expect(summary.dependencies.errorFingerprintsDropped).toBe(5)
+    expect(summary.dependencies.serviceProbes.find((p) => p.name === 'asr')?.p95Ms).toBe(85)
+    expect(summary.dependencies.translations.find((p) => p.name === 'google')?.p95Ms).toBe(340)
     expect(summary.dependencies.authEvents[0]).toEqual({ name: 'password_login', total: 18, ok: 15, failures: 3 })
     // 語音辨識／合成節點：非 ok 的結果（含沒有可用節點）全算失敗
     expect(summary.dependencies.voiceService).toEqual([

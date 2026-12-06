@@ -11,7 +11,7 @@ const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 const hot: ErrorFingerprintItem = {
   fingerprint: '0123456789abcdef',
-  level: 'ERROR',
+  level: 'error',
   target: 'socrates_chat_backend::ai',
   location: 'src/ai.rs:412',
   class: 'timeout',
@@ -29,7 +29,7 @@ const hot: ErrorFingerprintItem = {
 
 const quiet: ErrorFingerprintItem = {
   fingerprint: 'fedcba9876543210',
-  level: 'WARN',
+  level: 'warn',
   target: 'socrates_chat_backend::mail',
   location: 'src/mail.rs:88',
   class: null,
@@ -41,16 +41,18 @@ const quiet: ErrorFingerprintItem = {
   trend: [],
 }
 
-function mockFingerprints(respond: (period: string) => Response) {
-  const periods: string[] = []
+function mockFingerprints(respond: (period: string, level: string | null) => Response) {
+  const requests: { period: string; level: string | null }[] = []
   server.use(
     http.get('/api/admin/error-fingerprints', ({ request }) => {
-      const period = new URL(request.url).searchParams.get('period') ?? ''
-      periods.push(period)
-      return respond(period)
+      const sp = new URL(request.url).searchParams
+      const period = sp.get('period') ?? ''
+      const level = sp.get('level')
+      requests.push({ period, level })
+      return respond(period, level)
     }),
   )
-  return periods
+  return requests
 }
 
 const body = (period: ErrorFingerprintList['period'], items: ErrorFingerprintItem[], bucket: 'hour' | 'day' = 'hour') =>
@@ -67,7 +69,9 @@ describe('ErrorFingerprintsPage', () => {
     const list = await screen.findByRole('list', { name: '錯誤指紋' })
     const [first, second] = within(list).getAllByRole('listitem')
     expect(within(first).getByText('src/ai.rs:412')).toBeInTheDocument()
-    expect(within(first).getByText('ERROR')).toBeInTheDocument()
+    const errorBadge = within(first).getByText('ERROR')
+    expect(errorBadge).toBeInTheDocument()
+    expect(errorBadge.className).toContain('text-error')
     expect(within(first).getByText('12 次')).toBeInTheDocument()
     expect(within(first).getByText('timeout · ai_unavailable')).toBeInTheDocument()
     expect(within(first).getByRole('img', { name: '逐小時趨勢，單小時最高 7 次' })).toBeInTheDocument()
@@ -76,41 +80,53 @@ describe('ErrorFingerprintsPage', () => {
       `/admin/traces/${TRACE_ID}`,
     )
 
-    expect(within(second).getByText('WARN')).toBeInTheDocument()
+    const warnBadge = within(second).getByText('WARN')
+    expect(warnBadge).toBeInTheDocument()
+    expect(warnBadge.className).toContain('text-ochra')
     expect(within(second).getByText('1,234 次')).toBeInTheDocument()
     expect(within(second).queryByRole('link', { name: '查看最近一次追蹤' })).not.toBeInTheDocument()
     expect(within(second).queryByRole('img')).not.toBeInTheDocument()
   })
 
-  it('describes a daily trend for the 30-day view and refetches when the period changes', async () => {
+  it('describes a daily trend for the 30-day view and refetches when the period or level changes', async () => {
     mockMe(makeMe({ admin: true }))
-    const periods = mockFingerprints((period) =>
-      period === '30d' ? body('30d', [hot], 'day') : body(period as '24h', [hot]),
-    )
+    const requests = mockFingerprints((period, level) => {
+      const items = level === 'warn' ? [quiet] : [hot]
+      return period === '30d' ? body('30d', items, 'day') : body(period as '24h', items)
+    })
     const user = userEvent.setup()
 
     renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints' })
     await screen.findByRole('list', { name: '錯誤指紋' })
-    expect(periods).toEqual(['24h'])
+    expect(requests.map((r) => r.period)).toEqual(['24h'])
 
     await user.click(screen.getByRole('button', { name: '最近 7 天' }))
-    await waitFor(() => expect(periods).toContain('7d'))
+    await waitFor(() => expect(requests.map((r) => r.period)).toContain('7d'))
 
     await user.click(screen.getByRole('button', { name: '最近 30 天' }))
     expect(await screen.findByRole('img', { name: '逐日趨勢，單日最高 7 次' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '僅 WARN' }))
+    await waitFor(() => expect(requests[requests.length - 1]).toEqual({ period: '30d', level: 'warn' }))
+    expect(await screen.findByText('src/mail.rs:88')).toBeInTheDocument()
   })
 
   it('restores the period from the URL and ignores unknown values', async () => {
     mockMe(makeMe({ admin: true }))
-    const periods = mockFingerprints((period) => body(period as '7d', [hot]))
+    const requests = mockFingerprints((period) => body(period as '7d', [hot]))
 
-    const first = renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints?period=7d' })
+    const first = renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints?period=7d&level=error' })
     await screen.findByRole('list', { name: '錯誤指紋' })
-    expect(periods).toEqual(['7d'])
+    expect(requests).toEqual([{ period: '7d', level: 'error' }])
     first.unmount()
 
-    renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints?period=forever' })
-    await waitFor(() => expect(periods).toEqual(['7d', '24h']))
+    renderApp(<ErrorFingerprintsPage />, { route: '/admin/diagnostics/fingerprints?period=forever&level=debug' })
+    await waitFor(() =>
+      expect(requests).toEqual([
+        { period: '7d', level: 'error' },
+        { period: '24h', level: null },
+      ]),
+    )
   })
 
   it('shows an empty state, and states that message text is never stored', async () => {

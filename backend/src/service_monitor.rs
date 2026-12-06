@@ -441,8 +441,23 @@ impl Monitor {
     }
 
     pub(crate) fn summary(&self) -> ServiceSummary {
+        let voice = self.voice_services();
+        let voice_targets: Vec<&str> = voice
+            .iter()
+            .filter_map(|service| service.target.as_deref())
+            .collect();
         let mut summary = ServiceSummary::default();
-        for service in self.services.iter().filter(|s| s.name != DATABASE) {
+        for service in self
+            .services
+            .iter()
+            .filter(|s| {
+                s.name != DATABASE
+                    && s.target
+                        .as_deref()
+                        .is_none_or(|target| !voice_targets.contains(&target))
+            })
+            .chain(voice.iter().map(|service| &**service))
+        {
             summary.total += 1;
             match lock(&service.state).current.status {
                 Status::Healthy => summary.healthy += 1,
@@ -1410,5 +1425,52 @@ mod tests {
         assert!(prom.contains(
             "socrates_service_probes_total{service=\"database\",outcome=\"connection_failed\"} 1"
         ));
+    }
+
+    #[test]
+    fn summary_includes_voice_nodes_and_deduplicates_matching_targets() {
+        let config = MonitoredService::parse(
+            r#"[{"name":"asr","label":"ASR","impact":"Voice","url":"http://100.64.0.1:8101/openapi.json"}]"#,
+        )
+        .unwrap();
+        let monitor = Monitor::new(&config);
+        let now = Utc::now();
+        let node_id = uuid::Uuid::new_v4();
+        let service_id = uuid::Uuid::new_v4();
+        monitor.sync_voice(
+            &[crate::voice_nodes::Node {
+                id: crate::voice_nodes::NodeId::Db(node_id),
+                name: "Voice A".into(),
+                realtime_url: "ws://100.64.0.2:8110/v1/realtime".into(),
+                max_sessions: Some(4),
+                status: crate::voice_nodes::NodeStatus::Active,
+            }],
+            &[crate::voice_service_nodes::ServiceNode {
+                id: crate::voice_nodes::NodeId::Db(service_id),
+                kind: crate::voice_service_nodes::Kind::Asr,
+                name: "ASR 1".into(),
+                url: "http://100.64.0.1:8101/v1".into(),
+                status: crate::voice_nodes::NodeStatus::Active,
+            }],
+        );
+        // 兩個語音節點都在檢查中；原本設定的 asr 與 voice-service 同目標，應被去重。
+        let initial = monitor.summary();
+        assert_eq!(initial.total, 2);
+        assert_eq!(initial.unknown, 2);
+        assert_eq!(initial.unhealthy, 0);
+
+        // 讓 voice-node 連續失敗 2 次 -> unhealthy
+        let voice = monitor.voice_services();
+        let voice_node = voice
+            .iter()
+            .find(|s| s.name == voice_service_name(crate::voice_nodes::NodeId::Db(node_id)))
+            .unwrap();
+        lock(&voice_node.state).observe(failed(), now, Trigger::Scheduled);
+        lock(&voice_node.state).observe(failed(), now + TimeDelta::seconds(10), Trigger::Scheduled);
+
+        let after = monitor.summary();
+        assert_eq!(after.total, 2);
+        assert_eq!(after.unhealthy, 1);
+        assert_eq!(after.unknown, 1);
     }
 }

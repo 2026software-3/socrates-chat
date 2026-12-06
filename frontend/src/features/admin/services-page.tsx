@@ -28,9 +28,11 @@ import {
   AdminErrorAlert,
   AdminSectionSkeleton,
   AdminStatusBadge,
+  AutoRefreshControl,
   PeriodSelector,
   type AdminTone,
 } from '@/features/admin/admin-ui'
+import { UptimeTimelineStrip } from '@/features/admin/admin-charts'
 import type { Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
 import { VoiceServiceNodeDialog, type NodeDialogTarget } from '@/features/admin/voice-service-node-dialog'
@@ -101,6 +103,7 @@ const EMPTY_CHECKED: Record<string, ServiceRow> = {}
 
 export function ServicesPage() {
   const t = useT()
+  const { lang } = useI18n()
   const [period, setPeriod] = useState<Period>('24h')
   const [filter, setFilter] = useState<Filter>('all')
   const view = useFetch<ServicesView>(`/api/admin/services?period_days=${PERIOD_DAYS[period]}`)
@@ -147,7 +150,11 @@ export function ServicesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.services.title')} description={t('admin.services.intro')} />
+      <PageHeader
+        title={t('admin.services.title')}
+        description={t('admin.services.intro')}
+        actions={<AutoRefreshControl loading={view.loading} onRefresh={view.reload} />}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-faint pb-4">
         <PeriodSelector value={period} onChange={setPeriod} />
@@ -223,7 +230,7 @@ export function ServicesPage() {
           error={removeError}
           onConfirm={() => void confirmRemove()}
         >
-          <ConfirmFact label={t('admin.services.nodes.name') + '：'}>{serviceText(removing.label, 'zh-TW')}</ConfirmFact>
+          <ConfirmFact label={t('admin.services.nodes.name') + '：'}>{serviceText(removing.label, lang)}</ConfirmFact>
         </ConfirmDialog>
       ) : null}
     </div>
@@ -443,7 +450,7 @@ function ServiceCard({
                 ariaLabel={t('admin.services.availability', { period: t(PERIOD_LABEL[period]) })}
                 segments={[
                   { label: t('admin.services.state.healthy'), value: row.availability, tone: 'aerugo' },
-                  { label: t('admin.services.state.unhealthy'), value: Math.max(0, 1 - row.availability), tone: 'neutral' },
+                  { label: t('admin.services.state.unhealthy'), value: Math.max(0, 1 - row.availability), tone: 'error' },
                 ]}
               />
             ) : null}
@@ -465,6 +472,14 @@ function ServiceCard({
             </div>
           ) : null}
         </dl>
+
+        <UptimeTimelineStrip
+          period={period}
+          status={row.status}
+          statusSince={row.status_since}
+          events={row.recent_events}
+          historyAvailable={historyAvailable}
+        />
 
         <div className="border-t border-ink-faint pt-2">
           <Button

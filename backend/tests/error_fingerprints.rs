@@ -66,15 +66,35 @@ async fn events_are_aggregated_listed_and_never_store_message_text(pool: PgPool)
             .contains("error_fingerprints.rs:")
     );
     assert!(top["last_trace_id"].is_null());
-    let trend_total: i64 = top["trend"]
-        .as_array()
-        .unwrap()
+    let trend_points = top["trend"].as_array().unwrap();
+    assert!(trend_points.len() >= 24, "24h trend should be zero-filled");
+    let trend_total: i64 = trend_points
         .iter()
         .map(|point| point["count"].as_i64().unwrap())
         .sum();
     assert_eq!(trend_total, 1000);
     assert_eq!(items[1]["level"], "warn");
     assert_eq!(items[1]["total"], 1);
+
+    let (_, only_errors) = admin_json(
+        &app,
+        &actors.admin,
+        "/api/admin/error-fingerprints?level=error",
+    )
+    .await;
+    let error_items = only_errors["items"].as_array().unwrap();
+    assert_eq!(error_items.len(), 1);
+    assert_eq!(error_items[0]["level"], "error");
+
+    let (_, only_warns) = admin_json(
+        &app,
+        &actors.admin,
+        "/api/admin/error-fingerprints?level=warn",
+    )
+    .await;
+    let warn_items = only_warns["items"].as_array().unwrap();
+    assert_eq!(warn_items.len(), 1);
+    assert_eq!(warn_items[0]["level"], "warn");
 
     let (_, monthly) = admin_json(
         &app,

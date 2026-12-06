@@ -1,5 +1,5 @@
 import type { Lang } from '@/i18n/define'
-import type { Period } from '@/features/admin/diagnostics-model'
+import type { DiagnosticKind, FailureClass, Period } from '@/features/admin/diagnostics-model'
 
 export const PERIOD_DAYS: Record<Period, number> = { '24h': 1, '7d': 7, '30d': 30 }
 
@@ -25,6 +25,33 @@ export type HealthView = {
   cleanup: { last_success_at: string | null }
   stats_available: boolean
   requests: RequestHealth | null
+  open_complaints?: number | null
+  active_error_fingerprints?: number | null
+}
+
+export type HourlyRequestPoint = {
+  bucket: string
+  total: number
+  status_2xx: number
+  status_3xx: number
+  status_4xx: number
+  status_5xx: number
+  p95_ms: number
+}
+
+export type DiagnosticBreakdownItem = {
+  kind: DiagnosticKind
+  failure_class: FailureClass
+  count: number
+}
+
+export type HealthTimeseriesView = {
+  period_days: number
+  bucket: 'hour' | 'day'
+  requests_available: boolean
+  requests: HourlyRequestPoint[]
+  diagnostics_available: boolean
+  diagnostic_breakdown: DiagnosticBreakdownItem[]
 }
 
 export type ServiceStatus = 'checking' | 'no_data' | 'healthy' | 'unhealthy'

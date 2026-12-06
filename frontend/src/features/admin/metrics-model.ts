@@ -54,6 +54,7 @@ export type OutcomeGroupRow = {
   total: number
   ok: number
   failures: number
+  p95Ms?: number | null
 }
 
 export type MetricsSummary = {
@@ -111,6 +112,8 @@ export type MetricsSummary = {
      */
     voiceTurnFunnel: VoiceTurnFunnel
     diagnosticWritesDropped: number
+    traceSpansDropped: number
+    errorFingerprintsDropped: number
   }
 }
 
@@ -574,6 +577,38 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (acc, s) => acc + finiteOrZero(s.value),
     0,
   )
+  const traceSpansDropped = samplesOf('socrates_trace_spans_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+  const errorFingerprintsDropped = samplesOf('socrates_error_fingerprints_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+
+  const attachDurationP95 = (
+    rows: OutcomeGroupRow[],
+    metricBase: string,
+    labelKey: string,
+  ): OutcomeGroupRow[] => {
+    const hists = collectHistograms(samplesOf(metricBase), metricBase, (l) => l[labelKey] ?? 'unknown')
+    return rows.map((row) => {
+      const hist = hists.get(row.name)
+      const p95Sec = hist ? estimateHistogramQuantile(hist.buckets, 0.95) : null
+      return p95Sec === null ? row : { ...row, p95Ms: Math.round(p95Sec * 1000) }
+    })
+  }
+
+  const serviceProbes = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
+    'socrates_service_probe_duration_seconds',
+    'service',
+  )
+  const translations = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+    'socrates_translation_duration_seconds',
+    'provider',
+  )
 
   return {
     familyCount: families.length,
@@ -615,8 +650,8 @@ export function summarizeMetrics(input: string): MetricsSummary {
       items: jobItems,
     },
     dependencies: {
-      serviceProbes: summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
-      translations: summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+      serviceProbes,
+      translations,
       bookSourceLookups: summarizeOutcomes(samplesOf('socrates_book_source_lookups_total'), 'provider'),
       complaintMails,
       authEvents: summarizeOutcomes(samplesOf('socrates_auth_events_total'), 'method'),
@@ -627,6 +662,8 @@ export function summarizeMetrics(input: string): MetricsSummary {
         .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
       voiceTurnFunnel: summarizeVoiceFunnel(samplesOf('socrates_voice_turn_funnel_total')),
       diagnosticWritesDropped,
+      traceSpansDropped,
+      errorFingerprintsDropped,
     },
   }
 }
