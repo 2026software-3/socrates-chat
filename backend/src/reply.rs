@@ -27,14 +27,16 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
-        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
-        language_instruction, language_retry_instruction, rules_version,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta,
+        build_system_prompt, closing_instruction, continuation_instruction,
+        continuation_instruction_structured, language_instruction, language_retry_instruction,
+        rules_version,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, heard_only, load_messages},
     diagnostics::{self, AiActivity, Failure},
     error::ApiError,
+    json_reply::ReplySplitter,
     mutex::lock,
 };
 
@@ -435,17 +437,21 @@ async fn generate(
     } else {
         None
     };
-    let turn_note = dimension_context.as_ref().map(|(dimensions, covered, _)| {
-        (
-            crate::dimension_dialogue::new_note_tag(),
-            crate::dimension_dialogue::turn_note(
-                &conv.language,
-                dimensions,
-                covered,
-                conv.converge_ready,
-            ),
-        )
-    });
+    let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
+    let route = match state
+        .ai_for_conversation(conv.classroom_id, Some(conv.id))
+        .await
+    {
+        Ok(route) => route,
+        Err(error) => {
+            activity.record_unreached(state, &error);
+            reply.fail_with(CLASSROOM_UNAVAILABLE);
+            return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
+        }
+    };
+    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
+    // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
+    let mut structured = conv.dimension_rules && route.ai.supports_structured_chat();
     // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
     let settings = state.config.language_guard;
     let foreign = |m: &Message| {
@@ -461,72 +467,80 @@ async fn generate(
             .rev()
             .find(|m| m.role == "ai")
             .is_some_and(foreign);
-    let mut req = AiRequest {
-        system: if let Some((dimensions, covered, asked)) = &dimension_context {
-            crate::dimension_dialogue::prompt_with_note(
-                conv,
-                dimensions,
-                covered,
-                asked,
-                turn_note.as_ref().map(|(tag, _)| tag.as_str()),
-            )
-        } else {
-            build_system_prompt(&PromptContext {
-                title: &conv.title,
-                guiding_questions: &conv.guiding_questions,
-                stage: conv.stage,
-                turn: conv.turn_count,
-                wrap_up_turn: state.config.wrap_up_turn,
-                language: &conv.language,
-            })
-        },
-        messages: messages
-            .into_iter()
-            .map(|m| ChatTurn {
-                role: ChatRole::from_db_role(&m.role),
-                content: m.content,
-            })
-            .collect(),
+    let history: Vec<ChatTurn> = messages
+        .into_iter()
+        .map(|m| ChatTurn {
+            role: ChatRole::from_db_role(&m.role),
+            content: m.content,
+        })
+        .collect();
+    // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
+    let build_request = |structured: bool| -> AiRequest {
+        let turn_note = dimension_context
+            .as_ref()
+            .and_then(|(dimensions, covered, _)| {
+                crate::dimension_dialogue::turn_note_for(
+                    &conv.language,
+                    dimensions,
+                    covered,
+                    conv.converge_ready,
+                    structured,
+                )
+                .map(|note| (crate::dimension_dialogue::new_note_tag(), note))
+            });
+        let mut req = AiRequest {
+            system: if let Some((dimensions, covered, asked)) = &dimension_context {
+                crate::dimension_dialogue::prompt_for(
+                    conv,
+                    dimensions,
+                    covered,
+                    asked,
+                    turn_note.as_ref().map(|(tag, _)| tag.as_str()),
+                    structured,
+                )
+            } else {
+                build_system_prompt(&PromptContext {
+                    title: &conv.title,
+                    guiding_questions: &conv.guiding_questions,
+                    stage: conv.stage,
+                    turn: conv.turn_count,
+                    wrap_up_turn: state.config.wrap_up_turn,
+                    language: &conv.language,
+                })
+            },
+            messages: history.clone(),
+        };
+        // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
+        if !conv.dimension_rules
+            && conv.turn_count >= state.config.wrap_up_turn as i32
+            && let Some(last) = req.messages.last_mut()
+        {
+            last.content.push_str("\n\n");
+            last.content.push_str(closing_instruction(&conv.language));
+        }
+        if let Some((tag, reminder)) = &turn_note
+            && let Some(last) = req.messages.last_mut()
+        {
+            last.content.push_str("\n\n");
+            last.content
+                .push_str(&crate::dimension_dialogue::wrap_note(tag, reminder));
+        }
+        if risky && let Some(last) = req.messages.last_mut() {
+            last.content.push_str("\n\n");
+            last.content.push_str(language_instruction(&conv.language));
+        }
+        req
     };
-    // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
-    if !conv.dimension_rules
-        && conv.turn_count >= state.config.wrap_up_turn as i32
-        && let Some(last) = req.messages.last_mut()
-    {
-        last.content.push_str("\n\n");
-        last.content.push_str(closing_instruction(&conv.language));
-    }
-    if let Some((tag, reminder)) = &turn_note
-        && let Some(last) = req.messages.last_mut()
-    {
-        last.content.push_str("\n\n");
-        last.content
-            .push_str(&crate::dimension_dialogue::wrap_note(tag, reminder));
-    }
-    if risky && let Some(last) = req.messages.last_mut() {
-        last.content.push_str("\n\n");
-        last.content.push_str(language_instruction(&conv.language));
-    }
+    let mut req = build_request(structured);
     let guard = Guard {
         language: &conv.language,
         settings,
     };
 
     let mut outcome = None;
-    let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
-    let route = match state
-        .ai_for_conversation(conv.classroom_id, Some(conv.id))
-        .await
-    {
-        Ok(route) => route,
-        Err(error) => {
-            activity.record_unreached(state, &error);
-            reply.fail_with(CLASSROOM_UNAVAILABLE);
-            return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
-        }
-    };
     let mut classroom_unavailable = false;
-    for retry in 0..2 {
+    let mut retry = 0;
+    while retry < 2 {
         let started = Instant::now();
         let (result, trace) = crate::telemetry::in_component_span(
             "ai",
@@ -538,6 +552,7 @@ async fn generate(
                 &req,
                 guard,
                 conv.dimension_rules,
+                structured,
             )),
         )
         .await;
@@ -569,8 +584,18 @@ async fn generate(
                 classroom_unavailable = true;
                 break;
             }
+            // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
+            Err((error, false, _)) if structured && schema_rejected(&error) => {
+                tracing::warn!(
+                    http_status = ?error.http_status,
+                    schema_ignored = error.is_schema_ignored(),
+                    "provider rejected the structured reply schema; falling back to the delimited format"
+                );
+                structured = false;
+                req = build_request(false);
+            }
             Err((_, true, _)) => break,
-            Err(_) => {}
+            Err(_) => retry += 1,
         }
     }
     let Some((text, meta)) = outcome else {
@@ -586,7 +611,7 @@ async fn generate(
     } else {
         GenerationClaim::ReleaseWithReply
     };
-    match save_reply(state, conv, &text, &meta, claim).await {
+    match save_reply(state, conv, &text, &meta, claim, structured).await {
         Ok(Some(saved)) => Ok(Done {
             event: event(
                 "done",
@@ -614,7 +639,18 @@ struct Guard<'a> {
     settings: crate::lang_check::GuardSettings,
 }
 
-fn continuation_request(req: &AiRequest, sent: &str, language: &str) -> AiRequest {
+/// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
+/// 其他 4xx 是金鑰、額度或限流，不是格式問題。
+fn schema_rejected(error: &AiError) -> bool {
+    matches!(error.http_status, Some(400 | 422)) || error.is_schema_ignored()
+}
+
+fn continuation_request(
+    req: &AiRequest,
+    sent: &str,
+    language: &str,
+    structured: bool,
+) -> AiRequest {
     let mut next = req.clone();
     if sent.trim().is_empty() {
         if let Some(last) = next.messages.last_mut() {
@@ -628,7 +664,12 @@ fn continuation_request(req: &AiRequest, sent: &str, language: &str) -> AiReques
         });
         next.messages.push(ChatTurn {
             role: ChatRole::User,
-            content: continuation_instruction(language).to_string(),
+            content: if structured {
+                continuation_instruction_structured(language)
+            } else {
+                continuation_instruction(language)
+            }
+            .to_string(),
         });
     }
     next
@@ -653,6 +694,7 @@ async fn attempt(
     req: &AiRequest,
     guard: Guard<'_>,
     scrub: bool,
+    structured: bool,
 ) -> Result<(String, TurnMeta), (AiError, bool, Stage)> {
     let start = Instant::now();
     let total_deadline = start + state.config.ai_total_timeout;
@@ -664,14 +706,26 @@ async fn attempt(
     loop {
         let first_token_deadline =
             (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
-        let mut stream =
-            match timeout_at(first_token_deadline, ai.stream_chat(request.clone())).await {
-                Ok(Ok(s)) => s,
-                Ok(Err(error)) => return Err((error, emitted, Stage::Request)),
-                Err(_) => return Err((deadline(), emitted, Stage::Request)),
-            };
+        let opened = timeout_at(first_token_deadline, async {
+            if structured {
+                ai.stream_chat_structured(
+                    request.clone(),
+                    crate::dimension_dialogue::reply_schema(),
+                )
+                .await
+            } else {
+                ai.stream_chat(request.clone()).await
+            }
+        })
+        .await;
+        let mut stream = match opened {
+            Ok(Ok(s)) => s,
+            Ok(Err(error)) => return Err((error, emitted, Stage::Request)),
+            Err(_) => return Err((deadline(), emitted, Stage::Request)),
+        };
         let mut got_chunk = false;
-        let mut splitter = MetaSplitter::default();
+        let mut got_text = false;
+        let mut splitter = ReplySplitter::new(structured);
         // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
         let mut filter = scrub.then(crate::dimension_dialogue::ReplyFilter::default);
         let mut rejected = None;
@@ -688,6 +742,7 @@ async fn attempt(
                 Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
                 Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                     got_chunk = true;
+                    got_text |= !chunk.is_empty();
                     let mut out = splitter.push(&chunk);
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
@@ -731,7 +786,13 @@ async fn attempt(
                         );
                     }
                     if sent.trim().is_empty() {
-                        return Err((AiError::invalid_output(), emitted, Stage::EmptyReply));
+                        // 結構化模式下收到了文字卻解不出回覆：供應商沒照 schema 回，不是模型沒產出
+                        let error = if structured && got_text {
+                            AiError::schema_ignored()
+                        } else {
+                            AiError::invalid_output()
+                        };
+                        return Err((error, emitted, Stage::EmptyReply));
                     }
                     let text = sent.trim().to_string();
                     let meta =
@@ -754,7 +815,7 @@ async fn attempt(
             sent_chars = sent.chars().count(),
             "AI reply switched language; continuing from what was sent"
         );
-        request = continuation_request(req, &sent, guard.language);
+        request = continuation_request(req, &sent, guard.language, structured);
         monitor.begin_continuation(&sent);
     }
 }
@@ -825,17 +886,22 @@ struct Saved {
     released: bool,
 }
 
+/// 題目維度、已覆蓋維度，以及上一則 AI 回覆問過的維度。上一則 AI 回覆一律算問過，不看語音聽了多少：
+/// 前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
+const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
+        COALESCE((SELECT question_dimensions FROM messages
+                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}')
+     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
+
 async fn dimension_context(
     pool: &sqlx::PgPool,
     id: Uuid,
 ) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
-    let (dimensions, covered, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
-        "SELECT t.dimensions, c.covered_dimensions,
-            COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
-                          THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
-                      AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
-         FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
-        .bind(id).fetch_one(pool).await?;
+    let (dimensions, covered, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
+        sqlx::query_as(DIMENSION_STATE_SQL)
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
     Ok((
         dimensions.unwrap_or(serde_json::Value::Null),
         covered,
@@ -858,13 +924,11 @@ async fn dimension_coverage(
         return Ok((Vec::new(), true));
     }
     // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
-    let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) = sqlx::query_as(
-        "SELECT t.dimensions, c.covered_dimensions,
-            COALESCE((SELECT CASE WHEN heard_chars IS NULL OR heard_chars >= char_length(content)
-                          THEN question_dimensions ELSE '{}'::text[] END FROM messages WHERE conversation_id=c.id
-                      AND role='ai' AND heard_chars IS DISTINCT FROM 0 ORDER BY seq DESC LIMIT 1), '{}')
-         FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1")
-        .bind(conv.id).fetch_one(&mut *tx).await?;
+    let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
+        sqlx::query_as(DIMENSION_STATE_SQL)
+            .bind(conv.id)
+            .fetch_one(&mut *tx)
+            .await?;
     let covered = meta.dimensions.covered(&previous, &asked);
     let complete = dimensions.is_none()
         || crate::dimension_dialogue::IDS
@@ -879,6 +943,7 @@ async fn save_reply(
     text: &str,
     meta: &TurnMeta,
     claim: GenerationClaim,
+    structured: bool,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
@@ -922,7 +987,7 @@ async fn save_reply(
     ))
     .bind(conv.id)
     .bind(text)
-    .bind(if conv.dimension_rules { crate::dimension_dialogue::VERSION } else { rules_version(&conv.language) })
+    .bind(if conv.dimension_rules { crate::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
     .bind(&meta.question_type)
     .bind(&meta.reason)
     .bind(new_stage)

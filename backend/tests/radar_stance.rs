@@ -293,7 +293,21 @@ async fn only_new_topic_creation_enables_the_new_rules(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn hearing_only_the_intro_does_not_count_as_hearing_the_dimension_question(pool: PgPool) {
+async fn answering_an_interrupted_voice_question_still_counts_as_covering_its_dimension(
+    pool: PgPool,
+) {
+    answer_after_voice_reply_heard(pool, 1).await;
+}
+
+#[sqlx::test]
+async fn answering_a_voice_question_that_was_never_heard_still_counts_as_covering_its_dimension(
+    pool: PgPool,
+) {
+    answer_after_voice_reply_heard(pool, 0).await;
+}
+
+/// 前端文字已完整顯示，學生看得到問題；語音被打斷（或一個字都沒聽到）不能讓學生的回答作廢。
+async fn answer_after_voice_reply_heard(pool: PgPool, heard_chars: i32) {
     let ai = FakeAi::with(vec![
         Reply(vec![
             r#"我明白你的理由，那你贊成公開理由嗎？<<<META>>>{"question_type":"perspective","question_dimensions":["d1"]}"#,
@@ -307,8 +321,9 @@ async fn hearing_only_the_intro_does_not_count_as_hearing_the_dimension_question
     let conversation = start_conversation(&app, &actors).await;
     enable(&pool, &conversation).await;
     say(&app, &actors, &conversation).await;
-    sqlx::query("UPDATE messages SET heard_chars=1 WHERE conversation_id=$1 AND role='ai'")
+    sqlx::query("UPDATE messages SET heard_chars=$2 WHERE conversation_id=$1 AND role='ai'")
         .bind(conversation.parse::<Uuid>().unwrap())
+        .bind(heard_chars)
         .execute(&pool)
         .await
         .unwrap();
@@ -319,7 +334,289 @@ async fn hearing_only_the_intro_does_not_count_as_hearing_the_dimension_question
             .fetch_one(&pool)
             .await
             .unwrap();
+    assert_eq!(covered, vec!["d1".to_string()]);
+}
+
+/// 2026-12-05 staging 實測（gpt-5.4-mini）：約四分之一的回覆只有正文、完全沒寫分隔標記（日誌 shape=no_delimiter），
+/// 歷史裡的 AI 訊息都不含 META，模型會照著歷史不寫。這個測試固定「漏寫時」的現況：學生仍看到完整正文，
+/// 回覆照常存檔，但這一回合不留題型與提問維度，階段與覆蓋也不動。
+#[sqlx::test]
+async fn a_reply_without_meta_streams_in_full_and_records_no_question_dimensions(pool: PgPool) {
+    let ai = FakeAi::with(vec![Reply(vec![
+        "你把標準說得很務實，",
+        "那只是潤飾文字呢？",
+    ])]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+
+    let shown: String = events
+        .iter()
+        .filter(|(name, _)| name == "delta")
+        .map(|(_, data)| data["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(shown, "你把標準說得很務實，那只是潤飾文字呢？");
+    assert!(events.iter().any(|(name, _)| name == "done"));
+    assert!(!events.iter().any(|(name, _)| name == "error"));
+
+    let (content, question_type, dimensions): (String, Option<String>, Vec<String>) = sqlx::query_as(
+        "SELECT content, question_type, question_dimensions FROM messages WHERE conversation_id=$1 AND role='ai'",
+    )
+    .bind(conversation.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(content, "你把標準說得很務實，那只是潤飾文字呢？");
+    assert_eq!(question_type, None);
+    assert!(dimensions.is_empty());
+    let (stage, covered): (i16, Vec<String>) =
+        sqlx::query_as("SELECT stage, covered_dimensions FROM conversations WHERE id=$1")
+            .bind(conversation.parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stage, 1);
     assert!(covered.is_empty());
+}
+
+/// 接上一個測試的後果，也是 2026-12-05 那場對話鬼打牆的另一條路：漏寫 META 的那題沒有記錄問了哪個維度，
+/// 學生下一則就算答得很好，模型標了 answered 也補不進覆蓋；而且給模型的 previous_question_dimensions 是空的，
+/// 模型沒有依據。目前的行為先固定下來，補救（例如缺 META 時補要一次）做了之後這個測試要跟著改。
+#[sqlx::test]
+async fn an_answer_to_a_question_whose_reply_lacked_meta_cannot_cover_a_dimension(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Reply(vec!["那你贊成公開理由嗎？"]),
+        Reply(vec![
+            r#"你怎麼看？<<<META>>>{"question_type":"perspective","question_dimensions":["d2"],"answered_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    say(&app, &actors, &conversation).await;
+    say(&app, &actors, &conversation).await;
+
+    let covered: Vec<String> =
+        sqlx::query_scalar("SELECT covered_dimensions FROM conversations WHERE id=$1")
+            .bind(conversation.parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(covered.is_empty());
+    let requests = ai.requests.lock().unwrap();
+    assert!(
+        requests[1]
+            .system
+            .contains(r#""previous_question_dimensions":[]"#),
+        "{}",
+        requests[1].system
+    );
+    let last = requests[1].messages.last().unwrap();
+    assert!(
+        last.content.contains("<<<META>>>"),
+        "每回合都要在最後一則學生訊息後重複 META 格式要求：{}",
+        last.content
+    );
+}
+
+/// 供應商支援結構化輸出時，格式由 API 保證：每一回合都帶題型與提問維度，不會像上面那樣漏掉。
+const STRUCTURED_ASKING_D1: [&str; 2] = [
+    r#"{"reply":"你把標準"#,
+    r#"說得很務實，那只是潤飾呢？","question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+];
+
+#[sqlx::test]
+async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_field(pool: PgPool) {
+    let ai = FakeAi::structured(vec![Reply(STRUCTURED_ASKING_D1.to_vec())]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+
+    let shown: String = events
+        .iter()
+        .filter(|(name, _)| name == "delta")
+        .map(|(_, data)| data["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(shown, "你把標準說得很務實，那只是潤飾呢？");
+    assert!(!shown.contains('{') && !shown.contains("question_type"));
+    assert!(events.iter().any(|(name, _)| name == "done"));
+
+    let (content, question_type, dimensions, version): (String, Option<String>, Vec<String>, String) =
+        sqlx::query_as(
+            "SELECT content, question_type, question_dimensions, rules_version FROM messages WHERE conversation_id=$1 AND role='ai'",
+        )
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
+    assert_eq!(question_type.as_deref(), Some("clarify"));
+    assert_eq!(dimensions, vec!["d1".to_string()]);
+    assert_eq!(version, "dialogue-dimensions-v6");
+
+    let schemas = ai.schemas.lock().unwrap();
+    assert_eq!(schemas.len(), 1);
+    assert_eq!(schemas[0].name, "socrates_turn");
+    assert_eq!(schemas[0].schema["properties"]["reply"]["type"], "string");
+    let requests = ai.requests.lock().unwrap();
+    assert!(
+        !requests[0].system.contains("<<<META>>>"),
+        "結構化輸出的提示不該再要求分隔標記"
+    );
+    assert!(
+        !requests[0]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("Format reminder"),
+        "格式由 schema 保證，不必每回合提醒"
+    );
+}
+
+#[sqlx::test]
+async fn an_answer_to_a_structured_question_covers_its_dimension_on_the_next_turn(pool: PgPool) {
+    let ai = FakeAi::structured(vec![
+        Reply(STRUCTURED_ASKING_D1.to_vec()),
+        Reply(vec![
+            r#"{"reply":"你怎麼看另一個情境？","question_type":"perspective","advance":false,"reason":"r","answered_dimensions":["d1"],"question_dimensions":["d2"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    say(&app, &actors, &conversation).await;
+    say(&app, &actors, &conversation).await;
+
+    let covered: Vec<String> =
+        sqlx::query_scalar("SELECT covered_dimensions FROM conversations WHERE id=$1")
+            .bind(conversation.parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(covered, vec!["d1".to_string()]);
+    let requests = ai.requests.lock().unwrap();
+    assert!(
+        requests[1]
+            .system
+            .contains(r#""previous_question_dimensions":["d1"]"#),
+        "{}",
+        requests[1].system
+    );
+}
+
+#[sqlx::test]
+async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_without_losing_the_turn(
+    pool: PgPool,
+) {
+    let ai = FakeAi::structured(vec![
+        Script::FailStatus(400),
+        Reply(vec![
+            r#"那只是潤飾呢？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+    assert!(events.iter().any(|(name, _)| name == "done"), "{events:?}");
+
+    let (question_type, dimensions, version): (Option<String>, Vec<String>, String) =
+        sqlx::query_as(
+            "SELECT question_type, question_dimensions, rules_version FROM messages WHERE conversation_id=$1 AND role='ai'",
+        )
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(question_type.as_deref(), Some("clarify"));
+    assert_eq!(dimensions, vec!["d1".to_string()]);
+    assert_eq!(version, "dialogue-dimensions-v5");
+
+    assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0].system.contains("<<<META>>>"));
+    assert!(requests[1].system.contains("<<<META>>>"));
+}
+
+/// 供應商收下 schema 卻回純文字（沒有 `reply` 欄位可取）：沒有任何內容送給學生，
+/// 與被 400 拒絕同樣退回分隔標記格式，而不是把整則回覆當成沒產出而失敗。
+#[sqlx::test]
+async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(pool: PgPool) {
+    let ai = FakeAi::structured(vec![
+        Reply(vec!["那只是潤飾呢？"]),
+        Reply(vec![
+            r#"那只是潤飾呢？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+    assert!(events.iter().any(|(name, _)| name == "done"), "{events:?}");
+    let shown: String = events
+        .iter()
+        .filter(|(name, _)| name == "delta")
+        .map(|(_, data)| data["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        shown, "那只是潤飾呢？",
+        "第一次沒有內容送出，學生只看到一份回覆"
+    );
+
+    let (question_type, dimensions, version): (Option<String>, Vec<String>, String) =
+        sqlx::query_as(
+            "SELECT question_type, question_dimensions, rules_version FROM messages WHERE conversation_id=$1 AND role='ai'",
+        )
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(question_type.as_deref(), Some("clarify"));
+    assert_eq!(dimensions, vec!["d1".to_string()]);
+    assert_eq!(version, "dialogue-dimensions-v5");
+
+    assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].system.contains("<<<META>>>"));
+}
+
+async fn a_retry_after_failure_keeps_the_structured_format(pool: PgPool, failure: Script) {
+    let ai = FakeAi::structured(vec![failure, Reply(STRUCTURED_ASKING_D1.to_vec())]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+    assert!(events.iter().any(|(name, _)| name == "done"), "{events:?}");
+    assert_eq!(ai.schemas.lock().unwrap().len(), 2, "重試仍用結構化輸出");
+    assert!(!ai.requests.lock().unwrap()[1].system.contains("<<<META>>>"));
+}
+
+/// 只有請求本身被拒絕（400／422）才退回分隔標記格式；連線失敗、限流、伺服器錯誤都不是格式問題。
+#[sqlx::test]
+async fn a_connection_style_failure_keeps_the_structured_format(pool: PgPool) {
+    a_retry_after_failure_keeps_the_structured_format(pool, Script::Fail).await;
+}
+
+#[sqlx::test]
+async fn a_rate_limit_keeps_the_structured_format(pool: PgPool) {
+    a_retry_after_failure_keeps_the_structured_format(pool, Script::FailStatus(429)).await;
+}
+
+#[sqlx::test]
+async fn a_server_error_keeps_the_structured_format(pool: PgPool) {
+    a_retry_after_failure_keeps_the_structured_format(pool, Script::FailStatus(500)).await;
 }
 
 #[sqlx::test(migrations = false)]

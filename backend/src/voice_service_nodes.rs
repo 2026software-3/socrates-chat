@@ -391,8 +391,11 @@ pub fn spawn(state: &AppState) {
     });
 }
 
-/// 對池子裡的節點發請求：挑節點、呼叫；節點出錯就排除它重試一次，請求本身被拒（4xx）則直接回錯。
+/// 對池子裡的節點發請求：挑節點、呼叫；節點出錯就排除它、換另一個重試一次，請求本身被拒（4xx）則直接回錯。
 /// 成功重置節點的連續失敗數；怎樣才計入失敗見下方（避免使用者輸入汙染共用的健康狀態）。
+///
+/// 兩次都失敗時回傳**最後一次的錯誤類別**（`ServerError` 或 `Unreachable`，沒有任何節點可用算 `Unreachable`），
+/// 讓上層分得出「值得再試」（暫時性）與「再試也沒用」（`Failed`，請求本身被拒）。
 async fn with_node<T, F, Fut>(
     nodes: &Arc<VoiceServiceNodes>,
     pool: &PgPool,
@@ -404,6 +407,7 @@ where
     Fut: Future<Output = Result<T, VoiceBackendError>>,
 {
     let mut tried: Vec<NodeId> = Vec::new();
+    let mut last = VoiceBackendError::Unreachable;
     for _ in 0..2 {
         let Some((node, _in_flight)) = nodes.claim(pool, kind, &tried).await else {
             // 第一次就沒有節點才算 no_node；重試時沒有別的節點可換只是沒得重試
@@ -438,11 +442,12 @@ where
                     nodes.record_probe(node.key(), false);
                 }
                 tracing::warn!(node = %node.id, kind = kind.as_str(), "voice service node request failed");
+                last = err;
                 tried.push(node.id);
             }
         }
     }
-    Err(VoiceBackendError::Failed)
+    Err(last)
 }
 
 pub struct PooledAsr {

@@ -375,6 +375,92 @@ async fn usage_stays_unreported_when_the_provider_gives_none() {
     }
 }
 
+fn reply_schema() -> ReplySchema {
+    ReplySchema {
+        name: "zz_reply".into(),
+        schema: json!({"type":"object",
+            "properties":{"zz_marker_field":{"type":"string"}},
+            "required":["zz_marker_field"],"additionalProperties":false}),
+    }
+}
+
+#[tokio::test]
+async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_providers_that_support_it()
+ {
+    for family in [Family::OpenAi, Family::Gemini, Family::Anthropic] {
+        let (endpoint, seen) = spawn(Reply::stream(family.stream_body(false))).await;
+        let p = provider(family, &endpoint);
+        assert!(p.supports_structured_chat(), "{family:?}");
+        let mut stream = p
+            .stream_chat_structured(chat_request(), reply_schema())
+            .await
+            .unwrap_or_else(|e| panic!("{family:?}: {e:?}"));
+        let mut text = String::new();
+        while let Some(item) = stream.next().await {
+            if let AiChunk::Text(t) = item.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text, "你好", "{family:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            body.contains("zz_marker_field"),
+            "{family:?}: schema sent: {body}"
+        );
+        assert!(body.contains(SYSTEM_TEXT), "{family:?}");
+        let marker = match family {
+            Family::OpenAi => "json_schema",
+            Family::Gemini => "responseJsonSchema",
+            Family::Anthropic => "output_config",
+        };
+        assert!(body.contains(marker), "{family:?}: {body}");
+
+        // 沒要求結構化時，請求裡不帶 schema
+        let (endpoint, seen) = spawn(Reply::stream(family.stream_body(false))).await;
+        let (_, error) = drain(&provider(family, &endpoint)).await;
+        assert!(error.is_none(), "{family:?}: {error:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            !body.contains(marker) && !body.contains("zz_marker_field"),
+            "{family:?}"
+        );
+    }
+    // xAI 與 Mistral 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
+    for adapter in [AdapterKind::Xai, AdapterKind::Mistral] {
+        let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
+        let p = GenaiClient::new()
+            .unwrap()
+            .provider(AiTarget::new(adapter, &endpoint, MODEL, KEY));
+        assert!(p.supports_structured_chat(), "{adapter:?}");
+        let mut stream = p
+            .stream_chat_structured(chat_request(), reply_schema())
+            .await
+            .unwrap_or_else(|e| panic!("{adapter:?}: {e:?}"));
+        let mut text = String::new();
+        while let Some(item) = stream.next().await {
+            if let AiChunk::Text(t) = item.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text, "你好", "{adapter:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            body.contains("json_schema") && body.contains("zz_marker_field"),
+            "{adapter:?}: {body}"
+        );
+    }
+    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks（文件沒說明串流）
+    // 維持分隔標記格式
+    for adapter in [
+        AdapterKind::Groq,
+        AdapterKind::DeepSeek,
+        AdapterKind::Together,
+        AdapterKind::Fireworks,
+    ] {
+        assert!(!adapter_supports_structured_chat(adapter), "{adapter:?}");
+    }
+}
+
 #[tokio::test]
 async fn complete_json_sends_the_schema_and_returns_text_model_and_usage() {
     for family in FAMILIES {

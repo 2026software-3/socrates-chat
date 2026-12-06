@@ -63,6 +63,13 @@ const SAMPLE_METRICS = [
   'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
   '# TYPE socrates_voice_turn_failures_total counter',
   'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
+  '# TYPE socrates_voice_turn_funnel_total counter',
+  'socrates_voice_turn_funnel_total{stage="speech_detected"} 40',
+  'socrates_voice_turn_funnel_total{stage="too_short"} 2',
+  'socrates_voice_turn_funnel_total{stage="asr_requested"} 38',
+  'socrates_voice_turn_funnel_total{stage="empty_transcript"} 3',
+  'socrates_voice_turn_funnel_total{stage="transcribed"} 35',
+  'socrates_voice_turn_funnel_total{stage="delivered"} 34',
   '# TYPE socrates_complaint_mails_total counter',
   'socrates_complaint_mails_total{outcome="sent"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
@@ -143,7 +150,35 @@ describe('MetricsPage', () => {
     expect(screen.getByText('語音回合失敗原因')).toBeInTheDocument()
     expect(screen.getByText('asr_failed')).toBeInTheDocument()
 
+    // 語音漏斗：送到 AI 的比率（34 ÷ 40）與每一關的次數，依漏斗順序
+    expect(screen.getByText('語音回合漏斗')).toBeInTheDocument()
+    expect(screen.getByTestId('voice-delivery-rate')).toHaveTextContent('85%')
+    const funnel = screen.getByText('語音回合漏斗').closest('div')!
+    const labels = ['偵測到開口', '太短，沒送辨識', '送去辨識', '辨識無內容', '辨識出文字', '已交給 AI']
+    expect(within(funnel).getAllByText(/^(偵測到開口|太短，沒送辨識|送去辨識|辨識無內容|辨識出文字|已交給 AI)$/).map((el) => el.textContent)).toEqual(labels)
+    expect(within(funnel).getByText('偵測到開口').nextSibling).toHaveTextContent('40')
+    expect(within(funnel).getByText('已交給 AI').nextSibling).toHaveTextContent('34')
+
     expect(container.textContent).not.toContain('@')
+  })
+
+  it('shows a dash instead of a funnel before any voice turn happened', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockMetrics(
+      () =>
+        new HttpResponse(
+          SAMPLE_METRICS.split('\n')
+            .filter((line) => !line.includes('socrates_voice_turn_funnel_total'))
+            .join('\n'),
+          { status: 200, headers: { 'content-type': PROM_CONTENT_TYPE } },
+        ),
+    )
+
+    renderApp(<MetricsPage />, { route: '/admin/metrics' })
+
+    const title = await screen.findByText('語音回合漏斗')
+    expect(within(title.closest('div')!).getByText('—')).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-delivery-rate')).not.toBeInTheDocument()
   })
 
   it('switches the HTTP route table to cards on mobile/tablet viewports (< 1024px)', async () => {
