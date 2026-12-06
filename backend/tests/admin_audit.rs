@@ -31,7 +31,7 @@ async fn audit_logs_require_admin_and_support_filters_and_pagination(pool: PgPoo
         ),
     )
     .await;
-    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
     let res = send(
         &app,

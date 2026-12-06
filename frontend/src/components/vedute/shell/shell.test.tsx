@@ -140,6 +140,7 @@ describe('shell area definitions and route resolution', () => {
     expect(resolveCurrentArea('admin', '/admin/ai-jobs', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/audit-logs', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/complaints', '')?.id).toBe('logs')
+    expect(resolveAreaSubTabs(resolveCurrentArea('teacher', '/teacher/classrooms/r1', ''), '/teacher/classrooms/r1')).toBeUndefined()
     expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/traces/abc', ''), '/admin/traces/abc')).toBeDefined()
     expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/diagnostics/fingerprints', ''), '/admin/diagnostics/fingerprints')).toBeDefined()
   })

@@ -478,7 +478,7 @@ describe('voice service nodes on the services page', () => {
     mockServices(() => view([DATABASE, TTS]))
     renderApp(<ServicesPage />)
     expect(await screen.findByLabelText('自動更新頻率')).toBeInTheDocument()
-    const timelines = await screen.findAllByRole('group', { name: '狀態時間軸' })
+    const timelines = await screen.findAllByRole('img', { name: '狀態時間軸' })
     expect(timelines).toHaveLength(2)
   })
 })

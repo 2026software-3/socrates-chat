@@ -206,12 +206,11 @@ export function TimeSeriesBarChart({
             return (
               <g
                 key={point.bucket}
-                tabIndex={0}
+                data-testid={`ts-bar-${index}`}
                 onMouseEnter={() => setSelectedIndex(index)}
-                onFocus={() => setSelectedIndex(index)}
-                aria-label={`${axisFmt.format(new Date(point.bucket))}: ${number.format(point.total)}`}
-                className="cursor-pointer outline-none"
+                className="cursor-pointer"
               >
+                <title>{`${axisFmt.format(new Date(point.bucket))}: ${number.format(point.total)}`}</title>
                 <rect
                   x={x}
                   y={0}
@@ -283,11 +282,11 @@ const PERIOD_MS: Record<Period, number> = {
   '30d': 30 * 24 * 3_600_000,
 }
 
-const SLOT_BG: Record<SlotStatus, string> = {
-  healthy: 'bg-aerugo',
-  degraded: 'bg-ochra-graphic',
-  unhealthy: 'bg-error',
-  unknown: 'bg-paper-deep',
+const SLOT_FILL: Record<SlotStatus, string> = {
+  healthy: 'fill-aerugo',
+  degraded: 'fill-ochra-graphic',
+  unhealthy: 'fill-error',
+  unknown: 'fill-paper-deep',
 }
 
 export function UptimeTimelineStrip({
@@ -393,25 +392,35 @@ export function UptimeTimelineStrip({
           </span>
         ) : null}
       </div>
-      <div
-        role="group"
+      <svg
+        viewBox={`0 0 ${slots.length * 10} 12`}
+        preserveAspectRatio="none"
+        className="block h-3 w-full"
+        role="img"
+        focusable="false"
         aria-label={t('admin.services.timeline')}
-        className="flex h-3 w-full gap-0.5"
       >
         {slots.map((slot) => (
-          <button
+          <g
             key={slot.index}
-            type="button"
+            data-testid={`uptime-slot-${slot.index}`}
             onMouseEnter={() => setSelectedSlot(slot.index)}
-            onFocus={() => setSelectedSlot(slot.index)}
-            aria-label={`${dateFmt.format(new Date(slot.start))} – ${dateFmt.format(new Date(slot.end))}: ${slotLabel(slot.status)}`}
-            className={cn(
-              'h-full flex-1 border-0 p-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-chalk',
-              SLOT_BG[slot.status],
-            )}
-          />
+            className="cursor-pointer"
+          >
+            <title>
+              {`${dateFmt.format(new Date(slot.start))} – ${dateFmt.format(new Date(slot.end))}: ${slotLabel(slot.status)}`}
+            </title>
+            <rect
+              x={slot.index * 10}
+              y="0"
+              width="8.5"
+              height="12"
+              rx="1"
+              className={SLOT_FILL[slot.status]}
+            />
+          </g>
         ))}
-      </div>
+      </svg>
       <div aria-hidden="true" className="type-note flex justify-between text-ink-soft tabular-nums">
         <span>{slots[0] ? dateFmt.format(new Date(slots[0].start)) : ''}</span>
         <span>{slots[slots.length - 1] ? dateFmt.format(new Date(slots[slots.length - 1].end)) : ''}</span>

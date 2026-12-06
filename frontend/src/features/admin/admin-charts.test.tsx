@@ -42,7 +42,7 @@ describe('admin-charts', () => {
     expect(screen.getByRole('img', { name: '請求趨勢' })).toBeInTheDocument()
     expect(screen.getByText(/最高 10/)).toBeInTheDocument()
 
-    const firstBar = screen.getByLabelText(/10$/)
+    const firstBar = screen.getByTestId('ts-bar-0')
     await user.hover(firstBar)
     expect(screen.getByRole('status')).toHaveTextContent('2xx 8 / 5xx 2')
 
@@ -74,10 +74,10 @@ describe('admin-charts', () => {
       />,
     )
 
-    const group = screen.getByRole('group', { name: '狀態時間軸' })
-    const buttons = group.querySelectorAll('button')
-    expect(buttons.length).toBe(24)
-    await user.hover(buttons[23]!)
+    const timeline = screen.getByRole('img', { name: '狀態時間軸' })
+    const slots = timeline.querySelectorAll('g[data-testid^="uptime-slot-"]')
+    expect(slots.length).toBe(24)
+    await user.hover(slots[23]!)
     expect(screen.getByRole('status')).toHaveTextContent('正常')
   })
 
