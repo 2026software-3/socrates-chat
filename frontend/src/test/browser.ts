@@ -35,6 +35,7 @@ function me(role: E2eRole): Me {
     must_change_password: false,
     can_change_password: true,
     roles: ROLES[role],
+    classrooms: role === 'student' ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
   }
 }
 
