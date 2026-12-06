@@ -133,6 +133,50 @@ async fn convergence_waits_for_all_six_responses_and_then_ends(pool: PgPool) {
     }
 }
 
+/// 回歸（staging d05d6e43）：模型把仍以問句結尾的訊息標成 `wrap_up`，程式只看標籤就結束對話，
+/// 前端跳轉到結論。收尾訊息不得是問句：以問號結尾的 `wrap_up` 不結束對話，下一則真正的收尾才結束。
+#[sqlx::test]
+async fn a_wrap_up_that_still_asks_a_question_does_not_end_the_conversation(pool: PgPool) {
+    let replies: Vec<&'static str> = (0..=7)
+        .map(|n| {
+            let meta = json!({
+                "question_type": if n >= 6 { "wrap_up" } else { "perspective" },
+                "advance": true,
+                "answered_dimensions": if n == 0 { vec![] } else { vec![format!("d{}", n.min(6))] },
+                "question_dimensions": if n >= 6 { vec![] } else { vec![format!("d{}", n+1)] },
+                "response_kind":"answered"
+            });
+            let text = match n {
+                6 => "謝謝你的思考。你覺得這樣的立場還有需要補充的地方嗎？",
+                7 => "謝謝你的思考，討論到此結束。",
+                _ => "我們看看這個角度。",
+            };
+            &*Box::leak(format!("{text}<<<META>>>{meta}").into_boxed_str())
+        })
+        .collect();
+    let ai = FakeAi::with(replies.into_iter().map(|s| Reply(vec![s])).collect());
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    sqlx::query("UPDATE conversations SET stage=3 WHERE id=$1")
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut ended = Vec::new();
+    for _ in 0..=7 {
+        let events = say(&app, &actors, &conversation).await;
+        let done = events.iter().find(|(event, _)| event == "done").unwrap();
+        ended.push(done.1["ended"].clone());
+    }
+    assert_eq!(
+        ended,
+        [false, false, false, false, false, false, false, true],
+        "第 7 則（以問號結尾的 wrap_up）不能結束，第 8 則真正的收尾才結束"
+    );
+}
+
 #[test]
 fn signed_partial_scores_distinguish_unknown_from_indifference_and_preserve_legacy() {
     use socrates_chat_backend::{

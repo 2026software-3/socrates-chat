@@ -469,8 +469,63 @@ mod tests {
 
     #[test]
     fn version_is_bumped_for_the_stage_advance_rules() {
-        assert_eq!(VERSION, "dialogue-dimensions-v7");
-        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v8");
+        assert_eq!(VERSION, "dialogue-dimensions-v11");
+        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v12");
+    }
+
+    /// 回歸（staging d05d6e43）：精簡提示把原本第 3 階段的判定標準、計數方式整段壓成一句，模型在學生只回
+    /// 一兩個字時就回 `advance=true`，下一回合把仍是問句的訊息標成 `wrap_up`，對話被提前結束。
+    /// 比照第 1、2 階段（18ff5b08）：把收斂的判定標準寫回提示，三種語言、兩種輸出格式都一樣。
+    #[test]
+    fn stage_three_convergence_criteria_are_hard_rules_so_one_answer_cannot_end_the_conversation() {
+        let wording = [
+            (
+                "zh-TW",
+                [
+                    "只實質回應一個不算收斂",
+                    "不算實質回應",
+                    "分別在不同回合提出",
+                    "不得標 wrap_up",
+                ],
+            ),
+            (
+                "en",
+                [
+                    "Answering only one is not convergence",
+                    "does not count as a substantive answer",
+                    "in separate turns",
+                    "never wrap_up",
+                ],
+            ),
+            (
+                "es",
+                [
+                    "Responder solo uno no es convergencia",
+                    "no cuenta como respuesta sustancial",
+                    "en turnos distintos",
+                    "nunca wrap_up",
+                ],
+            ),
+        ];
+        for structured in [false, true] {
+            for (language, needed) in wording {
+                let p = super::prompt_for(
+                    &conversation(language),
+                    &six_dimensions(),
+                    &[],
+                    &[],
+                    None,
+                    structured,
+                );
+                let rules = p.split("OUTPUT FORMAT").next().unwrap();
+                for phrase in needed {
+                    assert!(
+                        rules.contains(phrase),
+                        "{language} structured={structured}: 提示缺少第 3 階段用語「{phrase}」"
+                    );
+                }
+            }
+        }
     }
 
     /// 回歸：staging 上維度對話停在階段 1 長達 12 輪以上（只有 `advance` 為 true 時後端才進階，
