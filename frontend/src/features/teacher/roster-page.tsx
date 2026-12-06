@@ -33,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
+import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -359,6 +360,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   const auth = useAuth()
   const isAdmin = auth.status === 'authed' && auth.me.roles.admin
   const [toReset, setToReset] = useState<ResetTarget>()
+  const [toCorrect, setToCorrect] = useState<StudentRow>()
   const [action, setAction] = useState<AccountAction | null>(null)
   const [reason, setReason] = useState('')
   const [confirmText, setConfirmText] = useState('')
@@ -412,6 +414,10 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     await run(() => api.put(`/api/admin/users/${encodeURIComponent(id)}/status`, { disabled: false }), 'teacher.roster.enabledToast')
   }
 
+  function openNumberCorrection(student: StudentRow) {
+    if (student.id && student.has_account && !classroom.is_archived) setToCorrect(student)
+  }
+
   function accountShortcuts(s: StudentRow) {
     const target = isAdmin ? resetTargetOf(s, classroom.name) : undefined
     const who = s.email ?? s.student_number
@@ -419,8 +425,15 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
       ? t('admin.reset.resetPassword', { email: target.email })
       : t('admin.reset.resetStudent', { studentNumber: s.student_number })
     const removeLabel = t('teacher.roster.removeLabel', { email: who })
+    const correctLabel = t('teacher.roster.correctLabel', { number: s.student_number })
     return (
       <div className="hidden items-center md:flex">
+        {s.id && s.has_account ? (
+          <VeduteButton variant="icon" aria-label={correctLabel} title={correctLabel}
+            disabled={classroom.is_archived} onClick={() => openNumberCorrection(s)}>
+            <IdCard aria-hidden="true" />
+          </VeduteButton>
+        ) : null}
         {target ? (
           <VeduteButton variant="icon" aria-label={resetLabel} title={resetLabel} onClick={() => setToReset(target)}>
             <KeyRound aria-hidden="true" />
@@ -450,6 +463,12 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
             icon: UserMinus,
             disabled: classroom.is_archived,
             onSelect: () => open({ kind: 'remove', email: who, id: s.id }),
+          },
+          !!s.id && s.has_account && {
+            label: t('teacher.roster.correctNumber'),
+            icon: IdCard,
+            disabled: classroom.is_archived,
+            onSelect: () => openNumberCorrection(s),
           },
           {
             label: t('teacher.roster.deleteAccount'),
@@ -658,6 +677,16 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
         setToReset(undefined)
         if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
       }} />
+      {toCorrect ? (
+        <CorrectStudentNumberDialog
+          student={toCorrect}
+          onClose={() => {
+            setToCorrect(undefined)
+            if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
+          }}
+          onCorrected={roster.reload}
+        />
+      ) : null}
 
       <AccountDialog
         open={!classroom.is_archived && action?.kind === 'remove'}

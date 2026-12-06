@@ -7,6 +7,8 @@ export type ChatAdapterOptions = {
   conversationId: string
   persistedIds?: Iterable<string>
   takeSource?: () => MessageSource
+  /** 送出時才讀，對話中切換介面語言後下一則就用新語言。 */
+  takeLanguage?: () => string
   takeVoiceTurn?: () => AsyncIterable<string> | undefined
   onSent?: (sent: SentMessage) => void
   onDone?: (done: StreamDone) => void
@@ -60,6 +62,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
               {
                 content: lastText(last),
                 source: options.takeSource?.() ?? 'text',
+                ...(options.takeLanguage ? { language: options.takeLanguage() } : {}),
               },
               abortSignal,
             )

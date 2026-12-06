@@ -1,12 +1,13 @@
-import type { ReactNode } from 'react'
-import { RotateCw } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Copy, RotateCw } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { PERIODS, type Period } from '@/features/admin/diagnostics-model'
-import { errorText, useT, type MessageKey } from '@/i18n'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { isApiError } from '@/lib/api'
 
 const PERIOD_LABEL: Record<Period, MessageKey> = {
@@ -159,5 +160,95 @@ export function AdminSectionSkeleton({ rows = 3 }: { rows?: number }) {
         </div>
       </div>
     </SkeletonRegion>
+  )
+}
+
+export type RefreshInterval = 0 | 30 | 60
+
+export function AutoRefreshControl({
+  loading,
+  onRefresh,
+  defaultInterval = 0,
+}: {
+  loading?: boolean
+  onRefresh: () => void
+  defaultInterval?: RefreshInterval
+}) {
+  const t = useT()
+  const { lang } = useI18n()
+  const [intervalSec, setIntervalSec] = useState<RefreshInterval>(defaultInterval)
+  const [updatedAt, setUpdatedAt] = useState<Date>(() => new Date())
+  const timeFmt = useMemo(
+    () => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    [lang],
+  )
+
+  const trigger = () => {
+    setUpdatedAt(new Date())
+    onRefresh()
+  }
+
+  useEffect(() => {
+    if (intervalSec === 0) return
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      setUpdatedAt(new Date())
+      onRefresh()
+    }, intervalSec * 1000)
+    return () => window.clearInterval(id)
+  }, [intervalSec, onRefresh])
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="type-note text-ink-soft tabular-nums">
+        {t('admin.refresh.updatedAt', { time: timeFmt.format(updatedAt) })}
+      </span>
+      <div className="relative">
+        <select
+          aria-label={t('admin.refresh.autoLabel')}
+          className="vedute-input appearance-none pr-7 py-1 text-ink"
+          value={String(intervalSec)}
+          onChange={(e) => setIntervalSec(Number(e.target.value) as RefreshInterval)}
+        >
+          <option value="0">{t('admin.refresh.off')}</option>
+          <option value="30">{t('admin.refresh.30s')}</option>
+          <option value="60">{t('admin.refresh.60s')}</option>
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute right-0 top-1/2 size-4 -translate-y-1/2 text-ink-soft"
+          strokeWidth={1.5}
+          aria-hidden="true"
+        />
+      </div>
+      <Button type="button" variant="quiet" disabled={loading} onClick={trigger}>
+        <RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />
+        {loading ? t('admin.metrics.refreshing') : t('admin.metrics.refresh')}
+      </Button>
+    </div>
+  )
+}
+
+export function CopyIdButton({
+  value,
+  label,
+}: {
+  value: string
+  label: string
+}) {
+  const t = useT()
+  const { isCopied, copyToClipboard } = useCopyToClipboard({ copiedDuration: 2000 })
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      aria-label={isCopied ? t('admin.copy.copied') : label}
+      onClick={() => copyToClipboard(value)}
+    >
+      {isCopied ? (
+        <Check className="size-4 text-aerugo" strokeWidth={1.5} aria-hidden="true" />
+      ) : (
+        <Copy className="size-4" strokeWidth={1.5} aria-hidden="true" />
+      )}
+    </Button>
   )
 }

@@ -5,6 +5,7 @@ import { Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
 import { makeDetail } from '@/features/chat/test-data'
+import type { Lang } from '@/i18n/define'
 import {
   createBrowserRecognizer,
   pickRecognitionSource,
@@ -574,13 +575,13 @@ function mockStreamingChat() {
   }
 }
 
-function renderChat() {
-  mockMe(makeMe({ student: true }))
+function renderChat(lang: Lang = 'zh-TW') {
+  mockMe(makeMe({ student: true }, { language: lang }))
   return renderApp(
     <Routes>
       <Route path="/conversations/:id" element={<ConversationPage />} />
     </Routes>,
-    { route: '/conversations/c1' },
+    { route: '/conversations/c1', lang },
   )
 }
 
@@ -600,20 +601,19 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     expect(posted).toEqual([])
     await userEvent.type(screen.getByRole('textbox', { name: '訊息輸入' }), '，因為救五個人')
     await userEvent.click(screen.getByRole('button', { name: '送出' }))
-    await waitFor(() => expect(posted).toEqual([{ content: '我支持拉桿，因為救五個人', source: 'speech-browser' }]))
+    await waitFor(() => expect(posted).toEqual([{ content: '我支持拉桿，因為救五個人', source: 'speech-browser', language: 'zh-TW' }]))
     expect(await screen.findByText('AI 的追問')).toBeInTheDocument()
 
     await userEvent.type(screen.getByRole('textbox', { name: '訊息輸入' }), '再想想')
     await userEvent.click(screen.getByRole('button', { name: '送出' }))
-    await waitFor(() => expect(posted[1]).toEqual({ content: '再想想', source: 'text' }))
+    await waitFor(() => expect(posted[1]).toEqual({ content: '再想想', source: 'text', language: 'zh-TW' }))
   })
 
-  it('recognizes in the conversation language, not a fixed one', async () => {
+  it('recognizes in the current interface language, not a fixed one (S-12.1 per-turn language)', async () => {
     installRecognition()
-    mockChat('es')
-    renderChat()
-    await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    mockChat('zh-TW')
+    renderChat('es')
+    await userEvent.click(await screen.findByRole('button', { name: 'Entrada de voz' }))
     expect(FakeRecognition.last.lang).toBe('es-ES')
   })
 
@@ -667,7 +667,7 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     expect(tracks[0].stop).toHaveBeenCalled()
     expect(getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
     await userEvent.click(screen.getByRole('button', { name: '送出' }))
-    await waitFor(() => expect(posted).toEqual([{ content: '備援辨識的文字', source: 'speech-openai' }]))
+    await waitFor(() => expect(posted).toEqual([{ content: '備援辨識的文字', source: 'speech-openai', language: 'zh-TW' }]))
     vi.unstubAllGlobals()
     removeMediaDevices()
   })
@@ -714,7 +714,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     const first = FakeRecognition.last
     first.say('我支持拉桿', true)
 
-    await waitFor(() => expect(posted).toEqual([{ content: '我支持拉桿', source: 'speech-browser' }]))
+    await waitFor(() => expect(posted).toEqual([{ content: '我支持拉桿', source: 'speech-browser', language: 'zh-TW' }]))
     await waitFor(() => expect(spoken).toEqual([{ text: 'AI 的追問', lang: 'zh-TW' }]))
     await waitFor(() => expect(FakeRecognition.instances.length).toBeGreaterThan(1))
     expect(await screen.findByText('聆聽中…請說話')).toBeInTheDocument()
@@ -745,7 +745,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     await new Promise((r) => setTimeout(r, 100))
     expect(posted).toEqual([])
     await userEvent.click(screen.getByRole('button', { name: '立即送出' }))
-    await waitFor(() => expect(posted).toEqual([{ content: '不要自動送出', source: 'speech-browser' }]))
+    await waitFor(() => expect(posted).toEqual([{ content: '不要自動送出', source: 'speech-browser', language: 'zh-TW' }]))
   })
 
   it('stopping the playback hands the turn to the student', async () => {

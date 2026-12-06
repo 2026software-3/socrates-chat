@@ -18,7 +18,8 @@ use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
+        StructuredRequest,
     },
     app,
     config::Config,
@@ -88,6 +89,9 @@ pub fn test_config() -> Config {
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
         google_books_api_key: None,
+        brave_book_search_key: None,
+        book_recommendation_diagnostics_dir: None,
+        book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
         cookie_secure: true,
@@ -116,6 +120,7 @@ pub fn test_config() -> Config {
         voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
+        language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
         ai_first_token_timeout: Duration::from_millis(200),
         ai_total_timeout: Duration::from_millis(1000),
         argument_tree_timeout: Duration::from_millis(1000),
@@ -152,12 +157,25 @@ pub struct FakeAi {
     pub topic_translation_scripts: Mutex<VecDeque<Script>>,
     pub topic_translation_requests: Mutex<Vec<AiRequest>>,
     pub requests: Mutex<Vec<AiRequest>>,
+    /// 宣告支援結構化輸出（像 OpenAI、Gemini）；沒開的話對話走分隔標記格式
+    structured: bool,
+    /// 每次結構化串流收到的 schema
+    pub schemas: Mutex<Vec<ReplySchema>>,
 }
 
 impl FakeAi {
     pub fn with(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
+            ..Self::default()
+        })
+    }
+
+    /// 像 OpenAI 與 Gemini 一樣支援結構化輸出：腳本回的是 JSON 物件文字（`reply` 是正文）。
+    pub fn structured(scripts: Vec<Script>) -> Arc<Self> {
+        Arc::new(Self {
+            scripts: Mutex::new(scripts.into()),
+            structured: true,
             ..Self::default()
         })
     }
@@ -170,6 +188,9 @@ impl FakeAi {
 #[async_trait]
 impl AiProvider for FakeAi {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendations" {
+            return Err(AiError::unclassified());
+        }
         let content = socrates_chat_backend::ai::collect_background(
             self,
             AiRequest {
@@ -187,6 +208,19 @@ impl AiProvider for FakeAi {
             content,
             model: "test-model".into(),
         })
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.structured
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.schemas.lock().unwrap().push(schema);
+        self.stream_chat(req).await
     }
 
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
