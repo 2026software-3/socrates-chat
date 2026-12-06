@@ -299,6 +299,39 @@ describe('Vedute classroom detail and student roster', () => {
     )
   })
 
+  it('corrects a student number from the roster row menu', async () => {
+    mockApi()
+    let body: unknown
+    server.use(
+      http.get(rosterPath, () => pageOf([{ ...enrolled, student_number: '11234567A' }], null, { total: 1 })),
+      http.put(`/api/students/${enrolled.id}/student-number`, async ({ request }) => {
+        body = await request.json()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderAt(`${detail}/students`)
+    await userEvent.click(await screen.findByRole('button', { name: /的更多操作$/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '更正學號' }))
+    const dialog = await screen.findByRole('alertdialog')
+    const input = within(dialog).getByRole('textbox', { name: '新學號' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '87654321b')
+    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(body).toEqual({ student_number: '87654321b' })
+  })
+
+  it('disables student number correction in an archived classroom', async () => {
+    mockApi()
+    server.use(
+      http.get('/api/classrooms', () => HttpResponse.json([{ ...classroom(ROOM_A, '合成封存教室'), is_archived: true }])),
+      http.get(rosterPath, () => pageOf([enrolled], null, { total: 1 })),
+    )
+    renderAt(`${detail}/students`)
+    await userEvent.click(await screen.findByRole('button', { name: /的更多操作$/ }))
+    expect(await screen.findByRole('menuitem', { name: '更正學號' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('searches from a placeholder-labelled field and imports the roster from an E04 dialog', async () => {
     mockApi()
     const bodies: unknown[] = []

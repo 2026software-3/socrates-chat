@@ -38,10 +38,16 @@ import {
 } from '@/features/admin/admin-ui'
 import { FUNCTION_LABEL, type Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
-import { summarizeMetrics, type MetricsSummary, type OutcomeGroupRow } from '@/features/admin/metrics-model'
+import {
+  summarizeMetrics,
+  type MetricsSummary,
+  type OutcomeGroupRow,
+  type VoiceFunnelStage,
+  type VoiceTurnFunnel,
+} from '@/features/admin/metrics-model'
 import { PERIOD_DAYS, type HealthTimeseriesView } from '@/features/admin/service-health-model'
 import { useMediaQuery } from '@/hooks/use-media-query'
-import { useI18n, useT } from '@/i18n'
+import { useI18n, useT, type MessageKey } from '@/i18n'
 import { useFetch, useTextFetch } from '@/lib/use-fetch'
 
 const DEFAULT_ROUTE_LIMIT = 20
@@ -701,6 +707,7 @@ function DependenciesSection({ summary, number }: { summary: MetricsSummary; num
               )}
             </dd>
           </div>
+          <VoiceFunnel funnel={dep.voiceTurnFunnel} number={number} />
           <div className="space-y-1">
             <dt className="type-note flex items-center gap-1.5 text-ink-soft">
               <Mail className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
@@ -810,6 +817,54 @@ function HistoryTrendSection({
         )}
       </AdminCard>
     </section>
+  )
+}
+
+const VOICE_STAGE_KEYS: Record<VoiceFunnelStage, MessageKey> & Record<string, MessageKey | undefined> = {
+  speech_detected: 'admin.metrics.voiceStage.speech_detected',
+  too_short: 'admin.metrics.voiceStage.too_short',
+  asr_requested: 'admin.metrics.voiceStage.asr_requested',
+  empty_transcript: 'admin.metrics.voiceStage.empty_transcript',
+  transcribed: 'admin.metrics.voiceStage.transcribed',
+  delivered: 'admin.metrics.voiceStage.delivered',
+}
+
+/** 語音漏斗：每句話走到哪一關，以及「每次講話成功傳到 LLM 的比率」（delivered ÷ speech_detected）。 */
+function VoiceFunnel({ funnel, number }: { funnel: VoiceTurnFunnel; number: Intl.NumberFormat }) {
+  const t = useT()
+  const stageLabel = (stage: string) => {
+    const key = VOICE_STAGE_KEYS[stage]
+    return key ? t(key) : stage
+  }
+  const percent = useMemo(
+    () => new Intl.NumberFormat(number.resolvedOptions().locale, { style: 'percent', maximumFractionDigits: 1 }),
+    [number],
+  )
+  return (
+    <div className="space-y-1.5">
+      <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+        <Gauge className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+        <span>{t('admin.metrics.voiceFunnel')}</span>
+      </dt>
+      <dd className="space-y-1">
+        {funnel.stages.length === 0 ? (
+          <span className="type-body text-ink-soft">—</span>
+        ) : (
+          <>
+            <div className="type-note flex items-center justify-between gap-2 text-ink tabular-nums">
+              <span className="type-body-strong">{t('admin.metrics.voiceDeliveryRate')}</span>
+              <span data-testid="voice-delivery-rate">{funnel.deliveryRate === null ? '—' : percent.format(funnel.deliveryRate)}</span>
+            </div>
+            {funnel.stages.map((s) => (
+              <div key={s.stage} className="type-note flex items-center justify-between gap-2 text-ink-soft tabular-nums">
+                <span>{stageLabel(s.stage)}</span>
+                <span>{number.format(s.count)}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </dd>
+    </div>
   )
 }
 

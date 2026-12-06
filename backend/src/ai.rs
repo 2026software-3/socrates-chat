@@ -118,6 +118,8 @@ pub struct AiRequest {
     pub messages: Vec<ChatTurn>,
 }
 
+const SCHEMA_IGNORED: &str = "schema_ignored";
+
 /// 外部 AI 服務錯誤。不帶內部細節，避免被帶到回應或日誌（S-08.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiError {
@@ -142,6 +144,18 @@ impl AiError {
 
     pub const fn invalid_output() -> Self {
         Self::classified(crate::diagnostics::Failure::InvalidOutput)
+    }
+
+    /// 結構化輸出：供應商收下請求，卻沒照 JSON schema 回（純文字，或沒有 `reply` 欄位）。
+    /// 跟請求被 400 拒絕同樣處理：改用分隔標記格式重送。
+    pub(crate) fn schema_ignored() -> Self {
+        let mut error = Self::invalid_output();
+        error.provider_code = Some(SCHEMA_IGNORED.to_string());
+        error
+    }
+
+    pub(crate) fn is_schema_ignored(&self) -> bool {
+        self.provider_code.as_deref() == Some(SCHEMA_IGNORED)
     }
 
     pub const fn classified(class: crate::diagnostics::Failure) -> Self {
@@ -300,9 +314,34 @@ pub struct StructuredCompletion {
     pub model: String,
 }
 
+/// 要求供應商把串流回覆限制成這個 JSON schema（結構化輸出）。
+#[derive(Debug, Clone)]
+pub struct ReplySchema {
+    /// OpenAI 只允許英數、`-` 與 `_`
+    pub name: String,
+    pub schema: serde_json::Value,
+}
+
 #[async_trait]
 pub trait AiProvider: Send + Sync {
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError>;
+
+    /// 能否用 [`AiProvider::stream_chat_structured`] 強制回覆格式。不支援的供應商（或測試用的假 AI）維持預設的 `false`，
+    /// 呼叫端改用分隔標記格式。
+    fn supports_structured_chat(&self) -> bool {
+        false
+    }
+
+    /// 同 [`AiProvider::stream_chat`]，但供應商必須依 `schema` 回一個 JSON 物件，格式由 API 保證，模型不會漏寫。
+    /// 只能在 `supports_structured_chat()` 為真時呼叫；預設實作忽略 schema，只是為了不讓不支援的供應商當掉。
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        _schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.stream_chat(req).await
+    }
+
     /// Providers without structured-output support fail explicitly.
     async fn complete_json(
         &self,
@@ -375,7 +414,7 @@ pub struct TurnMeta {
 
 const MAX_REASON_CHARS: usize = 500;
 
-const QUESTION_TYPES: [&str; 6] = [
+pub(crate) const QUESTION_TYPES: [&str; 6] = [
     "clarify",
     "reason",
     "assumption",
@@ -447,6 +486,64 @@ pub fn closing_instruction(language: &str) -> &'static str {
         }
         _ => {
             "本次例外（優先於上面所有規則）：討論回合已足夠，這次請直接收尾，不要再提問，也不要請學生總結。第一部分改為一兩句結束語：感謝學生並說明討論到此結束，全文不得出現問句。question_type 必須標 wrap_up。"
+        }
+    }
+}
+
+/// 歷史或學生這一則是另一種語言時，模型會跟著那種語言回覆，所以在最後一則學生訊息後面再指定一次。
+/// 只用在請求裡，不寫進對話紀錄。
+pub fn language_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Language for this response: the student is now using English. Reply ONLY in English from this response on, even if the student writes in another language or earlier turns in this conversation are in another language. Keep the same output format."
+        }
+        "es" => {
+            "Idioma de esta respuesta: el estudiante ahora usa español. Responde SOLO en español a partir de esta respuesta, aunque el estudiante escriba en otro idioma o los turnos anteriores de la conversación estén en otro idioma. Mantén el mismo formato de salida."
+        }
+        _ => {
+            "本次回覆語言：學生現在使用繁體中文。從這次回覆起只用繁體中文（台灣用字，不用簡體字）回覆，即使學生用其他語言書寫，或前面的對話是其他語言。輸出格式不變。"
+        }
+    }
+}
+
+pub fn language_retry_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your previous attempt was not in English. Write the whole visible reply in English."
+        }
+        "es" => {
+            "Tu intento anterior no estaba en español. Escribe toda la respuesta visible en español."
+        }
+        _ => "上一次的回覆不是繁體中文。整段正文都必須用繁體中文書寫。",
+    }
+}
+
+/// 結構化輸出時的接續指示：回覆是一個 JSON 物件，已送出的文字不能再寫進 `reply`，其餘欄位仍描述整個回合。
+pub fn continuation_instruction_structured(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your reply above was cut off because part of it was not in English. Return the same JSON object again, but the `reply` field must contain ONLY the rest of the visible reply, continuing exactly where the text above stops, written ONLY in English. Do not repeat what is already written and do not start over. The other fields describe the whole turn as usual."
+        }
+        "es" => {
+            "Tu respuesta de arriba se interrumpió porque una parte no estaba en español. Devuelve de nuevo el mismo objeto JSON, pero el campo `reply` debe contener SOLO el resto de la respuesta visible, continuando exactamente donde se detiene el texto de arriba, escrito SOLO en español. No repitas lo ya escrito ni empieces de nuevo. Los demás campos describen todo el turno como siempre."
+        }
+        _ => {
+            "你上面的回覆因為有一部分不是繁體中文而被中斷。請再回一次同樣的 JSON 物件，但 `reply` 欄位只能放「剩下的」可見回覆，從上面文字停下的地方直接接著寫，只用繁體中文（台灣用字，不用簡體字）。不要重複已經寫過的內容，也不要重新開始。其他欄位照常描述整個回合。"
+        }
+    }
+}
+
+/// 已送出的文字放在它前面的 assistant 訊息。
+pub fn continuation_instruction(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your reply above was cut off because part of it was not in English. Continue it from exactly where it stops, writing ONLY in English. Do not repeat what is already written and do not start over. Then finish with the same output format: the rest of the visible reply, then the META line and its JSON."
+        }
+        "es" => {
+            "Tu respuesta de arriba se interrumpió porque una parte no estaba en español. Continúala exactamente desde donde se detiene, escribiendo SOLO en español. No repitas lo que ya está escrito ni empieces de nuevo. Luego termina con el mismo formato de salida: el resto de la respuesta visible, después la línea META y su JSON."
+        }
+        _ => {
+            "你上面的回覆因為有一部分不是繁體中文而被中斷。請從它停下的地方直接接著寫，只用繁體中文（台灣用字，不用簡體字）。不要重複已經寫過的內容，也不要重新開始。最後照原本的輸出格式結束：先寫完給學生看的回覆，再輸出 META 那一行與 JSON。"
         }
     }
 }
@@ -1517,6 +1614,10 @@ impl AiProvider for OpenAiProvider {
                     .with_model(&target.model)
                     .add_attempts(attempts)
             })?;
+            crate::book_recommendations::trace::record(
+                "ai_usage",
+                serde_json::json!({"model":target.model,"input_tokens":answer["usage"]["input_tokens"].as_u64(),"output_tokens":answer["usage"]["output_tokens"].as_u64(),"cached_input_tokens":answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"reasoning_tokens":answer["usage"]["output_tokens_details"]["reasoning_tokens"].as_u64()}),
+            );
             let result = crate::main_argument_tree::parse_response(&answer, &target.model, None)
                 .map_err(|_| {
                     AiError::invalid_output()

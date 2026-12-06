@@ -15,7 +15,7 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{
-        Path, State,
+        Path, Query, State,
         rejection::JsonRejection,
         ws::{
             Message as ClientFrame, WebSocket, WebSocketUpgrade,
@@ -479,16 +479,25 @@ impl Drop for VoiceSession {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct VoiceQuery {
+    language: Option<String>,
+}
+
 /// 建立語音對話的 WebSocket；訊息格式是 cascade 的 realtime 事件，只放行音訊相關事件。
 #[utoipa::path(
     get,
     path = "/api/conversations/{id}/voice",
     tag = "conversations",
     summary = "語音對話 WebSocket（實驗，預設關閉）",
-    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，會中斷整個語音會話）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`（`GET /api/admin/metrics`）。",
-    params(("id" = Uuid, Path, description = "對話 ID")),
+    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，已重試仍失敗）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。`vad_failed`、`asr_failed`、`ai_failed`、`tts_failed` 帶 `\"recoverable\": true`：只是這一輪失敗，會話還在，可以直接再說一次（連續多次語音活動偵測失敗仍會結束會話）；其餘原因結束會話。辨識結果沒有內容時伺服器送 `socrates.turn.discarded`（`reason: empty_transcript`），不結束會話。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`，每句話走到漏斗的哪一關計入 `socrates_voice_turn_funnel_total{stage}`（`GET /api/admin/metrics`）。",
+    params(
+        ("id" = Uuid, Path, description = "對話 ID"),
+        ("language" = Option<String>, Query, description = "學生目前的介面語言（`zh-TW`／`en`／`es`）。伺服器直接協調的語音以它辨識、合成，這場語音送出的每則訊息也以它為這一回合的對話語言；省略時沿用對話目前的語言")
+    ),
     responses(
         (status = 101, description = "升級為 WebSocket"),
+        (status = 400, description = "invalid_language", body = crate::error::ErrorBody),
         (status = 403, description = "csrf：Origin 不是本站", body = crate::error::ErrorBody),
         (status = 409, description = "conversation_ended / voice_session_active：已有進行中的語音對話", body = crate::error::ErrorBody),
         (status = 503, description = "voice_unavailable", body = crate::error::ErrorBody)
@@ -498,9 +507,15 @@ pub(crate) async fn socket(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(query): Query<VoiceQuery>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
+    let language = match query.language {
+        None => None,
+        Some(l) if matches!(l.as_str(), "zh-TW" | "en" | "es") => Some(l),
+        Some(_) => return Err(ApiError::invalid_language()),
+    };
     let direct_engine = state.voice_engine.clone();
     if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
         && !state.voice_service_nodes.available(&state.pool).await
@@ -543,11 +558,14 @@ pub(crate) async fn socket(
                 ),
                 OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
             })?;
-        let lang = conversation.language;
+        let language = match language {
+            Some(l) => crate::voice_orchestrator::SessionLanguage::Requested(l),
+            None => crate::voice_orchestrator::SessionLanguage::Conversation(conversation.language),
+        };
         return Ok(upgrade
             .max_message_size(MAX_FRAME_BYTES)
             .on_upgrade(move |client| {
-                crate::voice_orchestrator::run_session(client, session, lang, engine, state)
+                crate::voice_orchestrator::run_session(client, session, language, engine, state)
             }));
     }
     let session = state
@@ -924,7 +942,7 @@ async fn spoken_turn(
         };
         let result = match rejoined {
             Ok(Some(submitted)) => Ok(submitted),
-            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, true).await,
+            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, None, true).await,
             Err(e) => Err(e),
         };
         match result {

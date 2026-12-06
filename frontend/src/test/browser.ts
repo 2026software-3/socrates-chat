@@ -179,8 +179,12 @@ const e2eHandlers = [
   http.get('/api/dashboard/me', () =>
     HttpResponse.json({
       total_conversations: 4,
-      completed: 2,
-      total_turns: 18,
+      completed: 1,
+      total_turns: 12,
+      in_progress: 1,
+      conversations_30d: 3,
+      conversations_7d: 2,
+      points_earned: 150,
       recent: [
         {
           conversation_id: 'e2e-conv-1',

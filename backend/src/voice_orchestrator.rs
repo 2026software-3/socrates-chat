@@ -3,6 +3,7 @@
 //! 音訊僅在記憶體中處理與轉送，不寫入資料庫、磁碟或日誌（S-05.4）。
 
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     cascade::{HeardTracker, VoiceSession, record_heard},
-    chat::{MAX_MESSAGE_CHARS, Submitted, rejoin_message, submit_message},
+    chat::{MAX_MESSAGE_CHARS, Submitted, rejoin_message, save_unsent_message, submit_message},
     config::ConfigError,
     reply::{Abandoned, ReplyText, begin_text_stream},
     voice_sentence::SentenceSplitter,
@@ -43,6 +44,13 @@ const REPLY_WAIT_STEP: Duration = Duration::from_millis(25);
 /// 學生重新連線只會收到 409 `voice_session_active`。
 const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
+/// 辨識遇到暫時性錯誤（節點逾時、5xx、連不上）時，同一段音訊再試的間隔；用完還失敗才放棄這一句。
+/// 學生說的話不能因為一次網路抖動就丟掉。
+const ASR_RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(800)];
+/// 一段音訊從送出辨識到放棄的總時限（含重試）。逾時就放棄這一句，不能讓後面的句子無限期排在它後面。
+const ASR_TOTAL_BUDGET: Duration = Duration::from_secs(45);
+/// 連續幾次語音活動偵測出錯就放棄整個會話（單次出錯只重建偵測器、讓學生再說一次）。
+const MAX_CONSECUTIVE_VAD_FAILURES: u32 = 3;
 
 /// 語音端點錯誤；只帶內部狀態類別，不含原文或 URL。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +98,32 @@ pub trait RealtimeTts: Send + Sync {
         text: &str,
         iso_lang: &str,
     ) -> Result<Vec<u8>, VoiceBackendError>;
+}
+
+/// 辨識一段音訊：暫時性錯誤（`ServerError`、`Unreachable`）依 [`ASR_RETRY_DELAYS`] 重試，
+/// 請求本身被拒（`Failed`）不重試；整體受 [`ASR_TOTAL_BUDGET`] 限制。
+pub(crate) async fn transcribe_with_retry(
+    asr: &dyn RealtimeAsr,
+    wav_16k: Vec<u8>,
+    iso_lang: &str,
+) -> Result<String, VoiceBackendError> {
+    let attempts = async {
+        let mut delays = ASR_RETRY_DELAYS.iter();
+        loop {
+            match asr.transcribe(wav_16k.clone(), iso_lang).await {
+                Err(err @ (VoiceBackendError::ServerError | VoiceBackendError::Unreachable)) => {
+                    match delays.next() {
+                        Some(delay) => tokio::time::sleep(*delay).await,
+                        None => return Err(err),
+                    }
+                }
+                other => return other,
+            }
+        }
+    };
+    tokio::time::timeout(ASR_TOTAL_BUDGET, attempts)
+        .await
+        .unwrap_or(Err(VoiceBackendError::ServerError))
 }
 
 pub struct HttpRealtimeAsr {
@@ -393,6 +427,7 @@ enum ReplyOut {
         response_id: String,
     },
     TurnFailed {
+        response_id: String,
         code: &'static str,
     },
 }
@@ -407,10 +442,33 @@ struct ActiveReply {
     _guard: AbortOnDrop<()>,
 }
 
+/// 語音會話的語言。學生開始語音時帶了介面語言，這場語音就用它辨識、合成，
+/// 送出的每則訊息也把對話語言換成它；沒帶（舊版前端）就沿用對話目前的語言、不改動。
+pub enum SessionLanguage {
+    Requested(String),
+    Conversation(String),
+}
+
+impl SessionLanguage {
+    fn code(&self) -> &str {
+        match self {
+            Self::Requested(l) | Self::Conversation(l) => l,
+        }
+    }
+
+    fn for_turn(&self) -> Option<&str> {
+        match self {
+            Self::Requested(l) => Some(l),
+            Self::Conversation(_) => None,
+        }
+    }
+}
+
 struct SessionState<'a> {
     user: Uuid,
     conv_id: Uuid,
     conversation_lang: &'a str,
+    turn_lang: Option<&'a str>,
     iso_lang: &'static str,
     engine: &'a Arc<VoiceEngine>,
     state: &'a AppState,
@@ -442,6 +500,23 @@ impl SessionState<'_> {
         self.last_reply_unheard = false;
         true
     }
+
+    /// 已經送到瀏覽器畫面上、卻沒能開始這一輪的發言：存下來，重整後還在，學生可以按「重試」。
+    /// 存不起來也不影響結束流程；日誌只記錯誤碼，不記內容。
+    async fn save_unsent(&self, text: &str) {
+        if let Err(e) = save_unsent_message(
+            self.state,
+            self.user,
+            self.conv_id,
+            text,
+            SOURCE,
+            self.turn_lang,
+        )
+        .await
+        {
+            tracing::warn!(code = e.code, "could not save an unsent voice utterance");
+        }
+    }
 }
 
 async fn send_json<S>(tx: &mut S, value: Value) -> Result<(), ()>
@@ -456,7 +531,7 @@ where
 // `socrates.turn.failed` 的原因碼：瀏覽器與後台指標（`socrates_voice_turn_failures_total{reason}`）共用。
 /// 語音活動偵測（VAD）模型推論出錯。
 pub const VAD_FAILED: &str = "vad_failed";
-/// 辨識（ASR）失敗；這一類會中斷整個語音會話。
+/// 辨識（ASR）失敗：已重試仍失敗，這一句丟掉，會話繼續（`recoverable`）。
 pub const ASR_FAILED: &str = "asr_failed";
 /// 辨識完成後送出訊息失敗：維護模式、字數不合、同場對話已有進行中的回覆等。
 pub const SUBMIT_FAILED: &str = "submit_failed";
@@ -474,6 +549,54 @@ where
     let _ = send_json(tx, json!({"type": "socrates.turn.failed", "code": code})).await;
 }
 
+/// 通知瀏覽器這一輪失敗，但會話還在、可以直接再說一次（`recoverable: true`），並計入指標。
+/// 舊版瀏覽器不認得 `recoverable`，會當成一般失敗而結束語音，行為與以前相同。
+async fn send_turn_failed_recoverable<S>(tx: &mut S, state: &AppState, code: &str) -> bool
+where
+    S: SinkExt<ClientFrame> + Unpin,
+{
+    state.metrics.record_voice_turn_failure(code);
+    send_json(
+        tx,
+        json!({"type": "socrates.turn.failed", "code": code, "recoverable": true}),
+    )
+    .await
+    .is_ok()
+}
+
+/// 語音回合漏斗的階段（`socrates_voice_turn_funnel_total{stage}`）：每次說話走到哪一關。
+/// 失敗的原因另見 `socrates_voice_turn_failures_total{reason}`。
+pub mod funnel {
+    /// 偵測到開口。
+    pub const SPEECH_DETECTED: &str = "speech_detected";
+    /// 說話太短（不到最短語音長度），沒有送辨識。
+    pub const TOO_SHORT: &str = "too_short";
+    /// 送去辨識。
+    pub const ASR_REQUESTED: &str = "asr_requested";
+    /// 辨識完成但沒有內容（雜音、被幻聽過濾掉）。
+    pub const EMPTY_TRANSCRIPT: &str = "empty_transcript";
+    /// 辨識出文字。
+    pub const TRANSCRIBED: &str = "transcribed";
+    /// 文字已存成學生訊息並交給 AI（這句話確實傳到 LLM）。
+    pub const DELIVERED: &str = "delivered";
+}
+
+/// 這一句沒有可用的內容（辨識結果為空），通知瀏覽器回到聆聽並提示再說一次。
+async fn send_turn_discarded<S>(tx: &mut S, state: &AppState, reason: &str) -> bool
+where
+    S: SinkExt<ClientFrame> + Unpin,
+{
+    state
+        .metrics
+        .record_voice_turn_stage(funnel::EMPTY_TRANSCRIPT);
+    send_json(
+        tx,
+        json!({"type": "socrates.turn.discarded", "reason": reason}),
+    )
+    .await
+    .is_ok()
+}
+
 fn new_id() -> String {
     Uuid::new_v4().simple().to_string()
 }
@@ -482,13 +605,14 @@ fn new_id() -> String {
 pub async fn run_session(
     client: WebSocket,
     session: VoiceSession,
-    conversation_lang: String,
+    language: SessionLanguage,
     engine: Arc<VoiceEngine>,
     state: AppState,
 ) {
     let user = session.user_id();
     let conv_id = session.conversation_id();
-    let iso_lang = iso_language(&conversation_lang);
+    let conversation_lang = language.code();
+    let iso_lang = iso_language(conversation_lang);
     let mut detector = engine.detector();
     let (mut to_client, mut from_client) = client.split();
 
@@ -503,20 +627,30 @@ pub async fn run_session(
         return;
     }
 
-    let (asr_tx, mut asr_rx) = mpsc::unbounded_channel::<Result<String, VoiceBackendError>>();
+    // 每段音訊一個遞增序號：辨識是各自並行的，短句可能比前面的長句先回來，
+    // 但學生說話的順序必須保留，所以結果依序號排好才處理。
+    let (asr_tx, mut asr_rx) =
+        mpsc::unbounded_channel::<(u64, Result<String, VoiceBackendError>)>();
+    let mut next_asr_seq: u64 = 0;
+    let mut next_asr_release: u64 = 0;
+    let mut asr_ready: BTreeMap<u64, Result<String, VoiceBackendError>> = BTreeMap::new();
+    let mut vad_failures: u32 = 0;
     let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<ReplyOut>();
 
     let mut ctx = SessionState {
         user,
         conv_id,
-        conversation_lang: &conversation_lang,
+        conversation_lang,
+        turn_lang: language.for_turn(),
         iso_lang,
         engine: &engine,
         state: &state,
-        heard_tracker: HeardTracker::for_language(&conversation_lang),
+        heard_tracker: HeardTracker::for_language(conversation_lang),
         active_reply: None,
         last_item_id: None,
-        last_reply_unheard: false,
+        // 重連（或上一場在回覆失敗後結束）時，對話最後一則可能是還沒有回覆的學生訊息：
+        // 下一句要併進去（回合數不變），不能疊在它後面（會被 `unanswered_message` 擋下）。
+        last_reply_unheard: ends_with_unanswered_student(&state.pool, conv_id).await,
         pending_utterances: Vec::new(),
         asr_in_flight: 0,
         reply_tx,
@@ -547,13 +681,24 @@ pub async fn run_session(
                                     continue;
                                 };
                                 let Ok(vad_events) = detector.feed_pcm16_le(&pcm_bytes).await else {
-                                    send_turn_failed(&mut to_client, &state, VAD_FAILED).await;
-                                    break;
+                                    vad_failures += 1;
+                                    if vad_failures >= MAX_CONSECUTIVE_VAD_FAILURES {
+                                        send_turn_failed(&mut to_client, &state, VAD_FAILED).await;
+                                        break;
+                                    }
+                                    // 偵測器的內部狀態已不可信：換一個全新的，這一句請學生再說一次
+                                    detector = engine.detector();
+                                    if !send_turn_failed_recoverable(&mut to_client, &state, VAD_FAILED).await {
+                                        break;
+                                    }
+                                    continue;
                                 };
+                                vad_failures = 0;
                                 let mut keep_going = true;
                                 for ev in vad_events {
                                     match ev {
                                         TurnEvent::SpeechStarted { .. } => {
+                                            state.metrics.record_voice_turn_stage(funnel::SPEECH_DETECTED);
                                             if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_started"})).await.is_err() {
                                                 keep_going = false;
                                                 break;
@@ -575,17 +720,24 @@ pub async fn run_session(
                                                     keep_going = false;
                                                     break;
                                                 }
+                                                state.metrics.record_voice_turn_stage(funnel::ASR_REQUESTED);
                                                 let wav = encode_wav_16k_mono(&audio);
                                                 ctx.asr_in_flight += 1;
                                                 let asr = ctx.engine.asr.clone();
                                                 let tx = asr_tx.clone();
                                                 let lang_iso = ctx.iso_lang;
+                                                let seq = next_asr_seq;
+                                                next_asr_seq += 1;
                                                 tokio::spawn(crate::diagnostics::inherit_request(async move {
-                                                    let _ = tx.send(asr.transcribe(wav, lang_iso).await);
+                                                    let result = transcribe_with_retry(asr.as_ref(), wav, lang_iso).await;
+                                                    let _ = tx.send((seq, result));
                                                 }));
-                                            } else if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
-                                                keep_going = false;
-                                                break;
+                                            } else {
+                                                state.metrics.record_voice_turn_stage(funnel::TOO_SHORT);
+                                                if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
+                                                    keep_going = false;
+                                                    break;
+                                                }
                                             }
                                         }
                                     }
@@ -631,49 +783,19 @@ pub async fn run_session(
                     Some(Ok(_)) => {}
                 }
             },
-            Some(asr_res) = asr_rx.recv() => {
-                ctx.asr_in_flight = ctx.asr_in_flight.saturating_sub(1);
-                match asr_res {
-                    Err(_) => {
-                        send_turn_failed(&mut to_client, &state, ASR_FAILED).await;
+            Some((seq, asr_res)) = asr_rx.recv() => {
+                asr_ready.insert(seq, asr_res);
+                // 依序號處理：前面的句子還沒回來時，後面先回來的要等
+                let mut keep_going = true;
+                while let Some(res) = asr_ready.remove(&next_asr_release) {
+                    next_asr_release += 1;
+                    if !handle_asr_result(res, detector.is_speaking(), &mut ctx, &mut to_client).await {
+                        keep_going = false;
                         break;
                     }
-                    Ok(transcript) => {
-                        let trimmed = transcript.trim().to_string();
-                        if trimmed.is_empty() {
-                            if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
-                                break;
-                            }
-                            continue;
-                        }
-                        let item_id = new_id();
-                        if send_json(
-                            &mut to_client,
-                            json!({
-                                "type": "conversation.item.input_audio_transcription.completed",
-                                "item_id": item_id,
-                                "transcript": trimmed,
-                            }),
-                        ).await.is_err() {
-                            break;
-                        }
-                        // 若瀏覽器已在等上一則未被取消的回覆，先打斷（對應前端對齊契約）。
-                        if let Some(reply) = ctx.active_reply.take() {
-                            cancel_active_reply(
-                                reply,
-                                ctx.state,
-                                ctx.conv_id,
-                                &ctx.heard_tracker,
-                                &mut ctx.last_reply_unheard,
-                                &mut to_client,
-                            ).await;
-                        }
-                        ctx.pending_utterances.push(trimmed);
-                        // patch_dialog 不變條件：使用者仍在說話（或有更晚的 ASR 進行中）時先累積，說完再開回覆。
-                        if !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await {
-                            break;
-                        }
-                    }
+                }
+                if !keep_going {
+                    break;
                 }
             }
             Some(out) = reply_rx.recv() => {
@@ -720,19 +842,127 @@ pub async fn run_session(
                             ).await;
                         }
                     }
-                    ReplyOut::TurnFailed { code } => {
-                        ctx.active_reply = None;
-                        send_turn_failed(&mut to_client, ctx.state, code).await;
-                        break;
+                    ReplyOut::TurnFailed { response_id, code } => {
+                        // 已被取消或換成新回覆的舊回覆晚到的失敗，與現在這一輪無關
+                        if !ctx.active_reply.as_ref().is_some_and(|r| r.response_id == response_id) {
+                            continue;
+                        }
+                        // AI 或語音合成這一輪失敗：學生訊息已保存，會話還能用，請他再說一次（或按重試）。
+                        // 其餘原因（教室 AI 不可用等）再說一次也不會好，仍結束會話。
+                        let recoverable = matches!(code, AI_FAILED | TTS_FAILED);
+                        if let Some(reply) = ctx.active_reply.take() {
+                            // 沒說完的回覆照取消處理：記下聽到多少、退回沒用到的額度，下一句併進同一回合
+                            settle_unfinished_reply(
+                                reply,
+                                ctx.state,
+                                ctx.conv_id,
+                                &ctx.heard_tracker,
+                                &mut ctx.last_reply_unheard,
+                            ).await;
+                        }
+                        if recoverable {
+                            if !send_turn_failed_recoverable(&mut to_client, ctx.state, code).await
+                                || !ctx.flush_pending_turn(detector.is_speaking(), &mut to_client).await
+                            {
+                                break;
+                            }
+                        } else {
+                            send_turn_failed(&mut to_client, ctx.state, code).await;
+                            break;
+                        }
                     }
                 }
             }
         }
     }
 
+    // 離開時還在等學生說完的發言：畫面上已經有了，不存的話重整後就不見
+    if !ctx.pending_utterances.is_empty() {
+        let text = std::mem::take(&mut ctx.pending_utterances).join(" ");
+        ctx.save_unsent(&text).await;
+    }
+
     drop(ctx.active_reply);
     drop(session);
     let _ = to_client.send(ClientFrame::Close(None)).await;
+}
+
+/// 對話最後一則是還沒有回覆的學生訊息（上一輪 AI 失敗、或連線在回覆前中斷）。
+/// 查不到就當作沒有：多一次併句嘗試不會壞事，少一次才會被 `unanswered_message` 擋下，
+/// 但查詢本身失敗時不該讓會話開不起來。
+async fn ends_with_unanswered_student(pool: &PgPool, conv_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, String>(
+        "SELECT role FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(conv_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .is_some_and(|role| role == "student")
+}
+
+/// 處理一段辨識的結果（已依說話順序排好）。回傳 `false` 表示連線已斷、該結束會話。
+async fn handle_asr_result<S>(
+    result: Result<String, VoiceBackendError>,
+    is_speaking: bool,
+    ctx: &mut SessionState<'_>,
+    to_client: &mut S,
+) -> bool
+where
+    S: SinkExt<ClientFrame> + Unpin,
+{
+    ctx.asr_in_flight = ctx.asr_in_flight.saturating_sub(1);
+    let transcript = match result {
+        Ok(transcript) => transcript,
+        Err(_) => {
+            // 已重試仍失敗：這一句丟掉，請學生再說一次，會話與其他句子不受影響
+            if !send_turn_failed_recoverable(to_client, ctx.state, ASR_FAILED).await {
+                return false;
+            }
+            return ctx.flush_pending_turn(is_speaking, to_client).await;
+        }
+    };
+    let trimmed = transcript.trim().to_string();
+    if trimmed.is_empty() {
+        // 雜音或被幻聽過濾掉：明確告訴瀏覽器這一句沒有內容，否則畫面會一直停在「辨識中」
+        if !send_turn_discarded(to_client, ctx.state, "empty_transcript").await {
+            return false;
+        }
+        return ctx.flush_pending_turn(is_speaking, to_client).await;
+    }
+    ctx.state
+        .metrics
+        .record_voice_turn_stage(funnel::TRANSCRIBED);
+    let item_id = new_id();
+    if send_json(
+        to_client,
+        json!({
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": item_id,
+            "transcript": trimmed,
+        }),
+    )
+    .await
+    .is_err()
+    {
+        return false;
+    }
+    // 若瀏覽器已在等上一則未被取消的回覆，先打斷（對應前端對齊契約）。
+    if let Some(reply) = ctx.active_reply.take() {
+        cancel_active_reply(
+            reply,
+            ctx.state,
+            ctx.conv_id,
+            &ctx.heard_tracker,
+            &mut ctx.last_reply_unheard,
+            to_client,
+        )
+        .await;
+    }
+    ctx.pending_utterances.push(trimmed);
+    // patch_dialog 不變條件：使用者仍在說話（或有更晚的 ASR 進行中）時先累積，說完再開回覆。
+    ctx.flush_pending_turn(is_speaking, to_client).await
 }
 
 async fn cancel_active_reply<S>(
@@ -745,8 +975,28 @@ async fn cancel_active_reply<S>(
 ) where
     S: SinkExt<ClientFrame> + Unpin,
 {
-    let had_output = reply.had_output.load(Ordering::Acquire);
     let response_id = reply.response_id.clone();
+    settle_unfinished_reply(reply, state, conv_id, heard_tracker, last_reply_unheard).await;
+    let _ = send_json(
+        to_client,
+        json!({
+            "type": "response.done",
+            "response": {"id": response_id, "status": "cancelled"},
+        }),
+    )
+    .await;
+}
+
+/// 沒說完的回覆（被打斷或失敗）的收尾：停掉產生與合成、退回沒用到的額度、記下學生聽到多少，
+/// 並標記「上一則沒被聽到」，讓學生接著說的話併進同一回合。
+async fn settle_unfinished_reply(
+    reply: ActiveReply,
+    state: &AppState,
+    conv_id: Uuid,
+    heard_tracker: &HeardTracker,
+    last_reply_unheard: &mut bool,
+) {
+    let had_output = reply.had_output.load(Ordering::Acquire);
     let started = reply.started;
     let has_audio = reply.has_audio;
     let abandoned = reply.abandoned;
@@ -771,15 +1021,6 @@ async fn cancel_active_reply<S>(
         *last_reply_unheard = chars == 0;
         record_heard(state, conv_id, chars).await;
     }
-
-    let _ = send_json(
-        to_client,
-        json!({
-            "type": "response.done",
-            "response": {"id": response_id, "status": "cancelled"},
-        }),
-    )
-    .await;
 }
 
 async fn try_open_turn<S>(utterance: &str, ctx: &mut SessionState<'_>, to_client: &mut S) -> bool
@@ -809,7 +1050,16 @@ where
         let result = match rejoined {
             Ok(Some(submitted)) => Ok(submitted),
             Ok(None) => {
-                submit_message(ctx.state, ctx.user, ctx.conv_id, content, SOURCE, true).await
+                submit_message(
+                    ctx.state,
+                    ctx.user,
+                    ctx.conv_id,
+                    content,
+                    SOURCE,
+                    ctx.turn_lang,
+                    true,
+                )
+                .await
             }
             Err(e) => Err(e),
         };
@@ -820,12 +1070,16 @@ where
                 tokio::time::sleep(REPLY_WAIT_STEP).await;
             }
             Err(_) => {
+                // 這句已經顯示在畫面上（例如上一則還沒有回覆）：存成學生訊息，重整後還在
+                ctx.save_unsent(content).await;
                 send_turn_failed(to_client, ctx.state, SUBMIT_FAILED).await;
                 return false;
             }
         }
     };
 
+    // 學生訊息已保存、產生權利已取得：這句話確實傳到 LLM 這一關了
+    ctx.state.metrics.record_voice_turn_stage(funnel::DELIVERED);
     let response_id = new_id();
     let item_id = new_id();
     ctx.last_item_id = Some(item_id.clone());
@@ -868,7 +1122,10 @@ where
                         });
                     }
                     Err(_) => {
-                        let _ = tx.send(ReplyOut::TurnFailed { code: TTS_FAILED });
+                        let _ = tx.send(ReplyOut::TurnFailed {
+                            response_id: resp_id,
+                            code: TTS_FAILED,
+                        });
                     }
                 }
             }));
@@ -970,6 +1227,7 @@ where
 
                 if let Some(code) = failed {
                     let _ = tx.send(ReplyOut::TurnFailed {
+                        response_id: resp_id,
                         code: code.unwrap_or(AI_FAILED),
                     });
                     return;
@@ -988,7 +1246,10 @@ where
                             });
                         }
                         _ => {
-                            let _ = tx.send(ReplyOut::TurnFailed { code: TTS_FAILED });
+                            let _ = tx.send(ReplyOut::TurnFailed {
+                                response_id: resp_id,
+                                code: TTS_FAILED,
+                            });
                         }
                     }
                 }
@@ -1038,6 +1299,73 @@ mod tests {
             let err = VoiceEngine::from_config(&cfg, &pool, &nodes).err().unwrap();
             assert!(err.0.contains("VOICE_VAD_MODEL"), "{}", err.0);
         }
+    }
+
+    /// 依序回傳預先排好的結果的辨識，並記下被呼叫幾次。
+    struct SequenceAsr {
+        results: std::sync::Mutex<std::collections::VecDeque<Result<String, VoiceBackendError>>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SequenceAsr {
+        fn new(results: Vec<Result<String, VoiceBackendError>>) -> Self {
+            Self {
+                results: std::sync::Mutex::new(results.into()),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl RealtimeAsr for SequenceAsr {
+        async fn transcribe(
+            &self,
+            _wav: Vec<u8>,
+            _lang: &str,
+        ) -> Result<String, VoiceBackendError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.results
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Err(VoiceBackendError::ServerError))
+        }
+    }
+
+    #[tokio::test]
+    async fn transcribe_retries_transient_errors_until_one_succeeds() {
+        let asr = SequenceAsr::new(vec![
+            Err(VoiceBackendError::ServerError),
+            Err(VoiceBackendError::Unreachable),
+            Ok("好了".into()),
+        ]);
+        let text = transcribe_with_retry(&asr, vec![0], "zh").await;
+        assert_eq!(text, Ok("好了".to_string()));
+        assert_eq!(asr.calls(), 3);
+    }
+
+    #[tokio::test]
+    async fn transcribe_gives_up_after_the_retries_and_reports_the_last_error() {
+        let asr = SequenceAsr::new(vec![
+            Err(VoiceBackendError::ServerError),
+            Err(VoiceBackendError::ServerError),
+            Err(VoiceBackendError::Unreachable),
+        ]);
+        let result = transcribe_with_retry(&asr, vec![0], "zh").await;
+        assert_eq!(result, Err(VoiceBackendError::Unreachable));
+        assert_eq!(asr.calls(), 1 + ASR_RETRY_DELAYS.len());
+    }
+
+    #[tokio::test]
+    async fn transcribe_does_not_retry_a_request_the_asr_rejected() {
+        let asr = SequenceAsr::new(vec![Err(VoiceBackendError::Failed), Ok("不該用到".into())]);
+        let result = transcribe_with_retry(&asr, vec![0], "zh").await;
+        assert_eq!(result, Err(VoiceBackendError::Failed));
+        assert_eq!(asr.calls(), 1);
     }
 
     #[test]

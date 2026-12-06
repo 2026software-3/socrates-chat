@@ -332,6 +332,7 @@ pub struct Metrics {
     error_fingerprints_dropped_total: CounterVec,
     voice_service_requests_total: CounterVec,
     voice_turn_failures_total: CounterVec,
+    voice_turn_funnel_total: CounterVec,
 }
 
 impl Default for Metrics {
@@ -370,6 +371,7 @@ impl Metrics {
             error_fingerprints_dropped_total: CounterVec::new(&["reason"]),
             voice_service_requests_total: CounterVec::new(&["kind", "outcome"]),
             voice_turn_failures_total: CounterVec::new(&["reason"]),
+            voice_turn_funnel_total: CounterVec::new(&["stage"]),
         }
     }
 
@@ -468,6 +470,11 @@ impl Metrics {
     /// 一輪語音回合失敗，`reason` 就是送給瀏覽器的 `socrates.turn.failed` 原因碼。
     pub(crate) fn record_voice_turn_failure(&self, reason: &str) {
         self.voice_turn_failures_total.inc(&[reason]);
+    }
+
+    /// 語音回合漏斗的一個階段（`stage` 見 `voice_orchestrator::funnel`）：每次說話走到哪一關。
+    pub(crate) fn record_voice_turn_stage(&self, stage: &str) {
+        self.voice_turn_funnel_total.inc(&[stage]);
     }
 
     pub(crate) fn record_diagnostic_write_dropped(&self, anonymous: bool) {
@@ -695,6 +702,11 @@ impl Metrics {
             &mut out,
             "socrates_voice_turn_failures_total",
             "Total failed realtime voice turns by the reason code sent to the browser.",
+        );
+        self.voice_turn_funnel_total.render(
+            &mut out,
+            "socrates_voice_turn_funnel_total",
+            "Total realtime voice utterances reaching each stage: speech_detected, too_short, asr_requested, empty_transcript, transcribed, delivered.",
         );
 
         out
