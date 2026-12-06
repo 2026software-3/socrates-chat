@@ -387,7 +387,7 @@ fn reply_schema() -> ReplySchema {
 #[tokio::test]
 async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_providers_that_support_it()
  {
-    for family in [Family::OpenAi, Family::Gemini] {
+    for family in [Family::OpenAi, Family::Gemini, Family::Anthropic] {
         let (endpoint, seen) = spawn(Reply::stream(family.stream_body(false))).await;
         let p = provider(family, &endpoint);
         assert!(p.supports_structured_chat(), "{family:?}");
@@ -410,7 +410,8 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
         assert!(body.contains(SYSTEM_TEXT), "{family:?}");
         let marker = match family {
             Family::OpenAi => "json_schema",
-            _ => "responseJsonSchema",
+            Family::Gemini => "responseJsonSchema",
+            Family::Anthropic => "output_config",
         };
         assert!(body.contains(marker), "{family:?}: {body}");
 
@@ -424,14 +425,35 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{family:?}"
         );
     }
-    // 其他供應商的結構化輸出行為各異，維持分隔標記格式
-    let (endpoint, _) = spawn(Reply::stream(Family::Anthropic.stream_body(false))).await;
-    assert!(!provider(Family::Anthropic, &endpoint).supports_structured_chat());
+    // xAI 與 Mistral 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
+    for adapter in [AdapterKind::Xai, AdapterKind::Mistral] {
+        let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
+        let p = GenaiClient::new()
+            .unwrap()
+            .provider(AiTarget::new(adapter, &endpoint, MODEL, KEY));
+        assert!(p.supports_structured_chat(), "{adapter:?}");
+        let mut stream = p
+            .stream_chat_structured(chat_request(), reply_schema())
+            .await
+            .unwrap_or_else(|e| panic!("{adapter:?}: {e:?}"));
+        let mut text = String::new();
+        while let Some(item) = stream.next().await {
+            if let AiChunk::Text(t) = item.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text, "你好", "{adapter:?}");
+        let body = seen.lock().unwrap()[0].body.clone();
+        assert!(
+            body.contains("json_schema") && body.contains("zz_marker_field"),
+            "{adapter:?}: {body}"
+        );
+    }
+    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks（文件沒說明串流）
+    // 維持分隔標記格式
     for adapter in [
         AdapterKind::Groq,
         AdapterKind::DeepSeek,
-        AdapterKind::Xai,
-        AdapterKind::Mistral,
         AdapterKind::Together,
         AdapterKind::Fireworks,
     ] {

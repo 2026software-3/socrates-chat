@@ -547,6 +547,50 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
     assert!(requests[1].system.contains("<<<META>>>"));
 }
 
+/// 供應商收下 schema 卻回純文字（沒有 `reply` 欄位可取）：沒有任何內容送給學生，
+/// 與被 400 拒絕同樣退回分隔標記格式，而不是把整則回覆當成沒產出而失敗。
+#[sqlx::test]
+async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(pool: PgPool) {
+    let ai = FakeAi::structured(vec![
+        Reply(vec!["那只是潤飾呢？"]),
+        Reply(vec![
+            r#"那只是潤飾呢？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let events = say(&app, &actors, &conversation).await;
+    assert!(events.iter().any(|(name, _)| name == "done"), "{events:?}");
+    let shown: String = events
+        .iter()
+        .filter(|(name, _)| name == "delta")
+        .map(|(_, data)| data["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        shown, "那只是潤飾呢？",
+        "第一次沒有內容送出，學生只看到一份回覆"
+    );
+
+    let (question_type, dimensions, version): (Option<String>, Vec<String>, String) =
+        sqlx::query_as(
+            "SELECT question_type, question_dimensions, rules_version FROM messages WHERE conversation_id=$1 AND role='ai'",
+        )
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(question_type.as_deref(), Some("clarify"));
+    assert_eq!(dimensions, vec!["d1".to_string()]);
+    assert_eq!(version, "dialogue-dimensions-v5");
+
+    assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].system.contains("<<<META>>>"));
+}
+
 async fn a_retry_after_failure_keeps_the_structured_format(pool: PgPool, failure: Script) {
     let ai = FakeAi::structured(vec![failure, Reply(STRUCTURED_ASKING_D1.to_vec())]);
     let app = test_app_with_ai(pool.clone(), ai.clone());

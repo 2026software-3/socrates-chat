@@ -118,6 +118,8 @@ pub struct AiRequest {
     pub messages: Vec<ChatTurn>,
 }
 
+const SCHEMA_IGNORED: &str = "schema_ignored";
+
 /// 外部 AI 服務錯誤。不帶內部細節，避免被帶到回應或日誌（S-08.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiError {
@@ -142,6 +144,18 @@ impl AiError {
 
     pub const fn invalid_output() -> Self {
         Self::classified(crate::diagnostics::Failure::InvalidOutput)
+    }
+
+    /// 結構化輸出：供應商收下請求，卻沒照 JSON schema 回（純文字，或沒有 `reply` 欄位）。
+    /// 跟請求被 400 拒絕同樣處理：改用分隔標記格式重送。
+    pub(crate) fn schema_ignored() -> Self {
+        let mut error = Self::invalid_output();
+        error.provider_code = Some(SCHEMA_IGNORED.to_string());
+        error
+    }
+
+    pub(crate) fn is_schema_ignored(&self) -> bool {
+        self.provider_code.as_deref() == Some(SCHEMA_IGNORED)
     }
 
     pub const fn classified(class: crate::diagnostics::Failure) -> Self {

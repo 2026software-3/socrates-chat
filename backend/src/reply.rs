@@ -573,10 +573,11 @@ async fn generate(
                 classroom_unavailable = true;
                 break;
             }
-            // 供應商（或這個模型）不接受 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
+            // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
             Err((error, false)) if structured && schema_rejected(&error) => {
                 tracing::warn!(
                     http_status = ?error.http_status,
+                    schema_ignored = error.is_schema_ignored(),
                     "provider rejected the structured reply schema; falling back to the delimited format"
                 );
                 structured = false;
@@ -627,9 +628,10 @@ struct Guard<'a> {
     settings: crate::lang_check::GuardSettings,
 }
 
-/// 供應商不接受 JSON schema（請求本身被拒絕）。其他 4xx 是金鑰、額度或限流，不是格式問題。
+/// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
+/// 其他 4xx 是金鑰、額度或限流，不是格式問題。
 fn schema_rejected(error: &AiError) -> bool {
-    matches!(error.http_status, Some(400 | 422))
+    matches!(error.http_status, Some(400 | 422)) || error.is_schema_ignored()
 }
 
 fn continuation_request(
@@ -709,6 +711,7 @@ async fn attempt(
             Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
         };
         let mut got_chunk = false;
+        let mut got_text = false;
         let mut splitter = ReplySplitter::new(structured);
         // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
         let mut filter = scrub.then(crate::dimension_dialogue::ReplyFilter::default);
@@ -726,6 +729,7 @@ async fn attempt(
                 Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
                 Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                     got_chunk = true;
+                    got_text |= !chunk.is_empty();
                     let mut out = splitter.push(&chunk);
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
@@ -769,7 +773,13 @@ async fn attempt(
                         );
                     }
                     if sent.trim().is_empty() {
-                        return Err((AiError::invalid_output(), emitted));
+                        // 結構化模式下收到了文字卻解不出回覆：供應商沒照 schema 回，不是模型沒產出
+                        let error = if structured && got_text {
+                            AiError::schema_ignored()
+                        } else {
+                            AiError::invalid_output()
+                        };
+                        return Err((error, emitted));
                     }
                     let text = sent.trim().to_string();
                     let meta =
