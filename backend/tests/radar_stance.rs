@@ -501,7 +501,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v8");
+    assert_eq!(version, "dialogue-dimensions-v12");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -582,7 +582,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v7");
+    assert_eq!(version, "dialogue-dimensions-v11");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -627,7 +627,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v7");
+    assert_eq!(version, "dialogue-dimensions-v11");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();

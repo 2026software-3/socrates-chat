@@ -866,6 +866,14 @@ async fn dimension_coverage(
     Ok((covered, complete))
 }
 
+/// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
+fn ends_with_question(text: &str) -> bool {
+    text.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '」' | '』' | ')' | '）' | '”' | '’')
+    })
+    .ends_with(['?', '？'])
+}
+
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
@@ -891,7 +899,9 @@ async fn save_reply(
     };
     let converge_ready = ready || (stage == 3 && meta.advance);
     let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
+    // 收尾是結束語，不是問句：模型把仍以問號結尾的訊息標成 `wrap_up` 時不結束對話（staging d05d6e43）。
     let closing = meta.question_type.as_deref() == Some("wrap_up")
+        && !ends_with_question(text)
         && coverage_ready
         && (converge_ready
             || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
@@ -962,6 +972,28 @@ async fn save_reply(
 mod tests {
     use super::*;
     use tokio::sync::mpsc::error::TryRecvError;
+
+    #[test]
+    fn a_reply_ending_in_a_question_mark_is_not_a_closing() {
+        for question in [
+            "你還有什麼想補充的嗎？",
+            "Anything to add?",
+            "你覺得呢？\n",
+            "你怎麼看「這個立場」？」",
+            "（你同意嗎？）",
+            "She asked: \"really?\"",
+        ] {
+            assert!(ends_with_question(question), "{question}");
+        }
+        for closing in [
+            "謝謝你的思考，討論到此結束。",
+            "Thank you; we are done.",
+            "你問「為什麼？」，我們整理了答案，到此結束。",
+            "",
+        ] {
+            assert!(!ends_with_question(closing), "{closing}");
+        }
+    }
 
     #[test]
     fn a_replaced_reply_finishes_only_itself() {
