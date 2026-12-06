@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { estimateHistogramQuantile, parsePrometheusText, summarizeMetrics } from '@/features/admin/metrics-model'
+import {
+  VOICE_FUNNEL_STAGES,
+  estimateHistogramQuantile,
+  parsePrometheusText,
+  summarizeMetrics,
+  summarizeVoiceFunnel,
+} from '@/features/admin/metrics-model'
 
 const SAMPLE_EXPOSITION = [
   '# HELP socrates_build_info Build version information.',
@@ -84,6 +90,13 @@ const SAMPLE_EXPOSITION = [
   '# TYPE socrates_voice_turn_failures_total counter',
   'socrates_voice_turn_failures_total{reason="tts_failed"} 1',
   'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
+  '# TYPE socrates_voice_turn_funnel_total counter',
+  'socrates_voice_turn_funnel_total{stage="speech_detected"} 40',
+  'socrates_voice_turn_funnel_total{stage="too_short"} 2',
+  'socrates_voice_turn_funnel_total{stage="asr_requested"} 38',
+  'socrates_voice_turn_funnel_total{stage="empty_transcript"} 3',
+  'socrates_voice_turn_funnel_total{stage="transcribed"} 35',
+  'socrates_voice_turn_funnel_total{stage="delivered"} 34',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
 ].join('\n')
@@ -154,6 +167,47 @@ describe('estimateHistogramQuantile', () => {
   })
 })
 
+describe('summarizeVoiceFunnel', () => {
+  const sample = (stage: string | undefined, value: number): { labels: Record<string, string>; value: number } => ({
+    labels: stage === undefined ? {} : { stage },
+    value,
+  })
+
+  it('is empty, with no rate, before any voice turn happened', () => {
+    expect(summarizeVoiceFunnel([])).toEqual({ stages: [], deliveryRate: null })
+    expect(summarizeVoiceFunnel([sample('speech_detected', 0), sample('delivered', 0)])).toEqual({ stages: [], deliveryRate: null })
+  })
+
+  it('lists every known stage in funnel order, zeros included, whatever order the samples come in', () => {
+    const funnel = summarizeVoiceFunnel([sample('delivered', 3), sample('speech_detected', 4)])
+    expect(funnel.stages.map((s) => s.stage)).toEqual([...VOICE_FUNNEL_STAGES])
+    expect(funnel.stages.find((s) => s.stage === 'too_short')?.count).toBe(0)
+    expect(funnel.deliveryRate).toBe(0.75)
+  })
+
+  it('has no rate when nothing reached later stages without an opening being detected', () => {
+    expect(summarizeVoiceFunnel([sample('delivered', 2)]).deliveryRate).toBeNull()
+  })
+
+  it('reports a rate of zero when speech was detected but none of it reached the AI', () => {
+    expect(summarizeVoiceFunnel([sample('speech_detected', 5), sample('empty_transcript', 5)]).deliveryRate).toBe(0)
+  })
+
+  it('keeps stages the backend adds later after the known ones, and labels a missing stage unknown', () => {
+    const funnel = summarizeVoiceFunnel([sample('speech_detected', 1), sample('zeta', 2), sample('alpha', 3), sample(undefined, 4)])
+    expect(funnel.stages.slice(VOICE_FUNNEL_STAGES.length)).toEqual([
+      { stage: 'alpha', count: 3 },
+      { stage: 'unknown', count: 4 },
+      { stage: 'zeta', count: 2 },
+    ])
+  })
+
+  it('treats non-finite values as zero', () => {
+    const funnel = summarizeVoiceFunnel([sample('speech_detected', 2), sample('delivered', Number.NaN)])
+    expect(funnel.deliveryRate).toBe(0)
+  })
+})
+
 describe('summarizeMetrics', () => {
   it('summarizes process, live gauges, HTTP routes, AI, jobs, and dependencies', () => {
     const summary = summarizeMetrics(SAMPLE_EXPOSITION)
@@ -208,6 +262,18 @@ describe('summarizeMetrics', () => {
       { reason: 'asr_failed', count: 3 },
       { reason: 'tts_failed', count: 1 },
     ])
+    // 語音漏斗：依漏斗順序，送到 AI 的比率 = delivered ÷ speech_detected
+    expect(summary.dependencies.voiceTurnFunnel).toEqual({
+      stages: [
+        { stage: 'speech_detected', count: 40 },
+        { stage: 'too_short', count: 2 },
+        { stage: 'asr_requested', count: 38 },
+        { stage: 'empty_transcript', count: 3 },
+        { stage: 'transcribed', count: 35 },
+        { stage: 'delivered', count: 34 },
+      ],
+      deliveryRate: 34 / 40,
+    })
   })
 
   it('separates invalid_output, skipped, abandoned, degraded, and 1xx/<overflow> outcomes from failures', () => {
