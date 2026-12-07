@@ -469,8 +469,8 @@ mod tests {
 
     #[test]
     fn version_is_bumped_for_the_stage_advance_rules() {
-        assert_eq!(VERSION, "dialogue-dimensions-v13");
-        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v14");
+        assert_eq!(VERSION, "dialogue-dimensions-v15");
+        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v16");
     }
 
     /// 第 3 階段只用一句規則。#895 加的嚴格條件（只回應一個不算收斂等）讓 `gpt-5.4-mini` 在該收斂時
@@ -514,6 +514,60 @@ mod tests {
                     assert!(
                         !rules.contains(phrase),
                         "{language} structured={structured}: 不該再有「{phrase}」"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 回歸（staging 6da507dd）：學生一直只回「嗯」「對」，AI 後段反覆問同一件事，第 19、20 回合回覆一字不差。
+    /// S-03.2 與非維度提示都有「連續兩次含糊才換情境」，精簡的維度提示漏掉了。三種語言、兩種輸出格式都一樣。
+    #[test]
+    fn vague_replies_get_a_new_scenario_instead_of_the_same_question_again() {
+        let wording = [
+            (
+                "zh-TW",
+                [
+                    "連續兩次只回附和",
+                    "換一個不同角度的具體情境",
+                    "不要重複你已經問過的問題",
+                    "順著他剛提到的那一點追問",
+                ],
+            ),
+            (
+                "en",
+                [
+                    "two replies in a row only agree",
+                    "switch to a concrete scenario from a different angle",
+                    "Never repeat a question you have already asked",
+                    "follow up on the point they just raised",
+                ],
+            ),
+            (
+                "es",
+                [
+                    "dos respuestas seguidas solo asienten",
+                    "cambia a una situación concreta desde otro ángulo",
+                    "Nunca repitas una pregunta que ya hiciste",
+                    "profundiza en el punto que acaba de plantear",
+                ],
+            ),
+        ];
+        for structured in [false, true] {
+            for (language, needed) in wording {
+                let p = super::prompt_for(
+                    &conversation(language),
+                    &six_dimensions(),
+                    &[],
+                    &[],
+                    None,
+                    structured,
+                );
+                let rules = p.split("OUTPUT FORMAT").next().unwrap();
+                for phrase in needed {
+                    assert!(
+                        rules.contains(phrase),
+                        "{language} structured={structured}: 提示缺少「{phrase}」"
                     );
                 }
             }
