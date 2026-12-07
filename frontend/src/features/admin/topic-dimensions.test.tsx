@@ -1,0 +1,87 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it } from 'vitest'
+import { TopicDimensionsDialog } from './topic-dimensions'
+import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { server } from '@/test/server'
+
+const topic = { id: 't1', title: 'Water', description: '', is_active: true }
+const path = '/api/topics/t1/dimensions'
+const ready = () => ({
+  scale: 'legacy',
+  dimensions: Array.from({ length: 6 }, (_, index) => ({
+    id: `d${index + 1}`,
+    name: { zh_tw: `維度${index + 1}`, en: `Dimension ${index + 1}`, es: `Dimensión ${index + 1}` },
+    description: { zh_tw: '衡量取捨', en: 'Consider tradeoffs', es: 'Considera las alternativas' },
+    rubric: ['1', '2', '3', '4', '5'],
+  })),
+  locked: false, prompt_version: 'topic-dimensions-v1', rubric_language: 'zh-TW', pending_languages: [],
+})
+const render = () => {
+  mockMe(makeMe({ teacher: true }))
+  return renderApp(<TopicDimensionsDialog topic={topic} close={() => {}} />)
+}
+
+describe('topic dimension editing', () => {
+  it('uses the saved server values for the next edit without losing the saved notice', async () => {
+    const view = ready()
+    const submissions: unknown[] = []
+    server.use(
+      http.get(path, () => HttpResponse.json(view)),
+      http.patch(path, async ({ request }) => {
+        submissions.push(await request.json())
+        return HttpResponse.json(view)
+      }),
+    )
+    render()
+    const name = (await screen.findAllByLabelText('維度名稱'))[0]
+    await userEvent.clear(name)
+    await userEvent.type(name, '  維度1  ')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
+    expect(screen.getAllByLabelText('維度名稱')[0]).toHaveValue('維度1')
+    await userEvent.type(screen.getAllByLabelText('給學生的說明')[0], '。')
+    expect(screen.queryByText('已儲存維度。')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(submissions).toHaveLength(2))
+    expect(submissions[1]).toMatchObject({ dimensions: [{ id: 'd1', name: '維度1' }, {}, {}, {}, {}, {}] })
+  })
+
+  it('preserves drafts after a save error and permits retry', async () => {
+    server.use(
+      http.get(path, () => HttpResponse.json(ready())),
+      http.patch(path, () => apiError(500, 'internal')),
+    )
+    render()
+    const name = (await screen.findAllByLabelText('維度名稱'))[0]
+    await userEvent.clear(name)
+    await userEvent.type(name, '珍惜資源')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('系統發生錯誤')
+    expect(name).toHaveValue('珍惜資源')
+    server.use(http.patch(path, () => HttpResponse.json(ready())))
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    expect(await screen.findByText('已儲存維度。')).toBeInTheDocument()
+  })
+
+  it('reloads the permanent lock if a conversation starts during editing', async () => {
+    let view = ready()
+    server.use(
+      http.get(path, () => HttpResponse.json(view)),
+      http.patch(path, () => {
+        view = { ...view, locked: true }
+        return apiError(409, 'dimensions_locked')
+      }),
+    )
+    render()
+    await screen.findAllByLabelText('維度名稱')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    expect(await screen.findByText('已有對話，評分準則已鎖定。')).toBeInTheDocument()
+    expect(screen.getAllByLabelText('維度名稱')[0]).not.toHaveAttribute('readonly')
+    const rubrics = screen.getAllByRole('textbox', { hidden: true })
+      .filter((input) => input.id.startsWith('dimension-rubric-'))
+    expect(rubrics).toHaveLength(30)
+    for (const input of rubrics) expect(input).toHaveAttribute('readonly')
+  })
+})
