@@ -469,46 +469,34 @@ mod tests {
 
     #[test]
     fn version_is_bumped_for_the_stage_advance_rules() {
-        assert_eq!(VERSION, "dialogue-dimensions-v11");
-        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v12");
+        assert_eq!(VERSION, "dialogue-dimensions-v13");
+        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v14");
     }
 
-    /// 回歸（staging d05d6e43）：精簡提示把原本第 3 階段的判定標準、計數方式整段壓成一句，模型在學生只回
-    /// 一兩個字時就回 `advance=true`，下一回合把仍是問句的訊息標成 `wrap_up`，對話被提前結束。
-    /// 比照第 1、2 階段（18ff5b08）：把收斂的判定標準寫回提示，三種語言、兩種輸出格式都一樣。
+    /// 第 3 階段只用一句規則。#895 加的嚴格條件（只回應一個不算收斂等）讓 `gpt-5.4-mini` 在該收斂時
+    /// 幾乎不回 `advance=true`：同一段歷史重放，應收斂點從 75–85% 掉到 10%。代價是敷衍回答也可能被判收斂
+    /// （同一重放 30–50%）；問句式的 `wrap_up` 仍由後端擋下。
     #[test]
-    fn stage_three_convergence_criteria_are_hard_rules_so_one_answer_cannot_end_the_conversation() {
+    fn stage_three_is_one_rule_so_the_model_can_still_converge() {
         let wording = [
             (
                 "zh-TW",
-                [
-                    "只實質回應一個不算收斂",
-                    "不算實質回應",
-                    "分別在不同回合提出",
-                    "不得標 wrap_up",
-                ],
+                "第 3 階段：實質回應兩個不同角度的反例或對立觀點，每回合一個，完成後不再追加第三個。依學生回答追問",
+                ["只實質回應一個不算收斂", "不得標 wrap_up"],
             ),
             (
                 "en",
-                [
-                    "Answering only one is not convergence",
-                    "does not count as a substantive answer",
-                    "in separate turns",
-                    "never wrap_up",
-                ],
+                "Stage 3: substantively answer two counterexamples from DIFFERENT angles, one per turn. Once those two have been answered, do not invent a third. Base questions",
+                ["Answering only one is not convergence", "never wrap_up"],
             ),
             (
                 "es",
-                [
-                    "Responder solo uno no es convergencia",
-                    "No cuenta como respuesta sustancial",
-                    "en turnos distintos",
-                    "nunca wrap_up",
-                ],
+                "Etapa 3: respuesta sustancial a dos contraejemplos de ángulos DIFERENTES, uno por turno. No inventes un tercero. Sigue",
+                ["Responder solo uno no es convergencia", "nunca wrap_up"],
             ),
         ];
         for structured in [false, true] {
-            for (language, needed) in wording {
+            for (language, rule, gone) in wording {
                 let p = super::prompt_for(
                     &conversation(language),
                     &six_dimensions(),
@@ -518,10 +506,14 @@ mod tests {
                     structured,
                 );
                 let rules = p.split("OUTPUT FORMAT").next().unwrap();
-                for phrase in needed {
+                assert!(
+                    rules.contains(rule),
+                    "{language} structured={structured}: 第 3 階段應是一句規則"
+                );
+                for phrase in gone {
                     assert!(
-                        rules.contains(phrase),
-                        "{language} structured={structured}: 提示缺少第 3 階段用語「{phrase}」"
+                        !rules.contains(phrase),
+                        "{language} structured={structured}: 不該再有「{phrase}」"
                     );
                 }
             }
