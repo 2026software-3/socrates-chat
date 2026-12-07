@@ -348,6 +348,11 @@ pub fn turn_note_for(
         .flatten()
 }
 
+/// 學生敷衍回覆時附在這一回合請求裡的提醒（不寫進紀錄）。
+pub fn vague_reply_note(_language: &str, _student: &str, _previous_ai: &str) -> Option<String> {
+    None
+}
+
 pub fn new_note_tag() -> String {
     format!("system-note-{}", uuid::Uuid::new_v4().simple())
 }
@@ -469,8 +474,8 @@ mod tests {
 
     #[test]
     fn version_is_bumped_for_the_stage_advance_rules() {
-        assert_eq!(VERSION, "dialogue-dimensions-v13");
-        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v14");
+        assert_eq!(VERSION, "dialogue-dimensions-v17");
+        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v18");
     }
 
     /// 第 3 階段只用一句規則。#895 加的嚴格條件（只回應一個不算收斂等）讓 `gpt-5.4-mini` 在該收斂時
@@ -518,6 +523,80 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 回歸（staging 6da507dd）：學生一直只回「嗯」「對」，AI 反覆問同一件事。只改系統提示無效（重放照抄上一則），
+    /// 要在學生訊息後附提醒並引出上一個問題。
+    #[test]
+    fn a_perfunctory_reply_asks_for_a_new_scenario_and_quotes_the_question_to_drop() {
+        let previous = "你把界線收在輔助工作這一側；那如果有人把 AI 用到核心內容上，你會覺得主要的問題是什麼？";
+        for reply in [
+            "嗯",
+            "對",
+            "看情況",
+            "嗯，可能吧。",
+            "因為方便啊",
+            "沒差",
+            "  嗯嗯  ",
+        ] {
+            let note = super::vague_reply_note("zh-TW", reply, previous)
+                .unwrap_or_else(|| panic!("「{reply}」應該算敷衍"));
+            assert!(note.contains("不要重複或改寫你問過的問題"), "{note}");
+            assert!(note.contains("換一個全新的、生活化的具體情境"), "{note}");
+            assert!(
+                note.contains("「如果有人把 AI 用到核心內容上，你會覺得主要的問題是什麼」"),
+                "{note}"
+            );
+            assert!(!note.contains("輔助工作這一側"), "只引問句：{note}");
+        }
+    }
+
+    #[test]
+    fn substantive_replies_and_the_students_own_questions_get_no_note() {
+        let previous = "那如果只是潤飾呢？";
+        for reply in [
+            "我不接受，因為那是別人的判斷。",
+            "看作業要練什麼能力",
+            "什麼意思？",
+            "例如呢?",
+        ] {
+            assert_eq!(
+                super::vague_reply_note("zh-TW", reply, previous),
+                None,
+                "{reply}"
+            );
+        }
+    }
+
+    #[test]
+    fn english_and_spanish_count_words_not_characters() {
+        let en = "Fair point. What if the tool only polished your wording?";
+        for reply in ["yes", "I guess so.", "it depends"] {
+            let note = super::vague_reply_note("en", reply, en).expect(reply);
+            assert!(
+                note.contains("\"What if the tool only polished your wording\""),
+                "{note}"
+            );
+        }
+        assert_eq!(super::vague_reply_note("en", "I don't think so", en), None);
+        let es = "Entiendo. ¿Y si solo corrigiera la ortografía?";
+        for reply in ["sí", "tal vez", "no sé"] {
+            let note = super::vague_reply_note("es", reply, es).expect(reply);
+            assert!(
+                note.contains("¿Y si solo corrigiera la ortografía"),
+                "{note}"
+            );
+        }
+        assert_eq!(
+            super::vague_reply_note("es", "no, porque no aprendo", es),
+            None
+        );
+    }
+
+    #[test]
+    fn a_previous_reply_that_asked_nothing_is_not_quoted() {
+        let note = super::vague_reply_note("zh-TW", "嗯", "這句話很有力。").unwrap();
+        assert!(!note.contains("你上一則問的是"), "{note}");
     }
 
     /// 回歸：staging 上維度對話停在階段 1 長達 12 輪以上（只有 `advance` 為 true 時後端才進階，
