@@ -521,7 +521,9 @@ pub(crate) async fn submit_message(
     else {
         return Err(ApiError::reply_in_progress());
     };
+    let detection = crate::off_topic_runtime::advance_context(&mut tx, id, turn, m.id).await?;
     tx.commit().await?;
+    crate::off_topic_runtime::spawn(state, detection);
     // 第一個事件是保存好的學生訊息；之後才是 AI 回覆的 delta／done／error
     let first = reply::event(
         "message",
@@ -756,7 +758,10 @@ pub(crate) async fn rejoin_message(
     }
     // 回合數不變：接著說的這則與上一則同一回合
     let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
+    let detection =
+        crate::off_topic_runtime::advance_context(&mut tx, id, turn.turn_count, m.id).await?;
     tx.commit().await?;
+    crate::off_topic_runtime::spawn(state, detection);
     let first = reply::event(
         "message",
         serde_json::to_value(SentMessage {
