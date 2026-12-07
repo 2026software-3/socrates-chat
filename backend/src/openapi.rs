@@ -172,7 +172,7 @@ impl Modify for SessionCookie {
         argument_tree::read,
         argument_tree::create,
     ),
-    components(schemas(ErrorBody, classroom_store::Classroom, roster_store::StudentRow)),
+    components(schemas(ErrorBody, classroom_store::Classroom, roster_store::StudentRow, crate::auth_store::EnrolledClassroom)),
     modifiers(&SessionCookie, &CommonErrorResponses),
     security(("session" = []))
 )]
