@@ -418,3 +418,134 @@ async fn a_failed_generation_marks_the_job_failed_and_a_running_one_is_joined(po
             && j["scope"]["topic_id"] == id.as_str()
     }));
 }
+
+#[sqlx::test]
+async fn database_rejects_incomplete_localizations_and_rubrics(pool: PgPool) {
+    // sqlx::test migrates a fresh database; running again must be harmless.
+    sqlx::migrate!().run(&pool).await.unwrap();
+    let drafts: Vec<Value> = serde_json::from_str(GENERATED).unwrap();
+    let original = json!(drafts.iter().enumerate().map(|(index, draft)| json!({
+        "id": format!("d{}", index + 1),
+        "name": { "zh_tw": draft["name"], "en": draft["name"], "es": draft["name"] },
+        "description": { "zh_tw": draft["description"], "en": draft["description"], "es": draft["description"] },
+        "rubric": draft["rubric"],
+    })).collect::<Vec<_>>());
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO topics (title, dimensions, dimensions_prompt_version, dimensions_language) VALUES ('Synthetic test', $1, 'test', 'en') RETURNING id"
+    ).bind(&original).fetch_one(&pool).await.unwrap();
+    let mut invalid = Vec::new();
+    for field in ["name", "description"] {
+        for language in ["zh_tw", "en", "es"] {
+            for value in [
+                Value::Null,
+                json!(""),
+                json!("   "),
+                json!("\t\n"),
+                json!(42),
+                json!("x".repeat(501)),
+            ] {
+                let mut dimensions = original.clone();
+                dimensions[0][field][language] = value;
+                invalid.push(dimensions);
+            }
+            let mut dimensions = original.clone();
+            dimensions[0][field]
+                .as_object_mut()
+                .unwrap()
+                .remove(language);
+            invalid.push(dimensions);
+        }
+    }
+    for rubric in [
+        Value::Null,
+        json!([]),
+        json!(["1", "2", "3", "4"]),
+        json!(["1", "2", "3", "4", "5", "6"]),
+        json!(["1", "2", "3", "4", ""]),
+        json!([1, 2, 3, 4, 5]),
+    ] {
+        let mut dimensions = original.clone();
+        dimensions[0]["rubric"] = rubric;
+        invalid.push(dimensions);
+    }
+    for dimensions in invalid {
+        let error = sqlx::query("UPDATE topics SET dimensions = $2 WHERE id = $1")
+            .bind(id)
+            .bind(&dimensions)
+            .execute(&pool)
+            .await
+            .expect_err("incomplete dimension data must violate a CHECK constraint");
+        assert_eq!(
+            error.as_database_error().unwrap().code().as_deref(),
+            Some("23514")
+        );
+    }
+    let persisted: Value = sqlx::query_scalar("SELECT dimensions FROM topics WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(persisted, original);
+}
+
+#[sqlx::test]
+async fn invalid_edit_contracts_leave_the_stored_dimensions_unchanged(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Script::Reply(vec![GENERATED]),
+        Script::Reply(vec![EN]),
+        Script::Reply(vec![ES]),
+    ]);
+    let app = test_app_with_ai(pool, ai);
+    let actors = seed_actors(&app).await;
+    let id = create(&app, &actors.teacher).await;
+    wait_until_background_idle().await;
+    let path = format!("/api/topics/{id}/dimensions");
+    let original = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
+    let edits: Vec<Value> = original["dimensions"].as_array().unwrap().iter().map(|item| json!({
+        "id": item["id"], "name": item["name"]["en"], "description": item["description"]["en"],
+    })).collect();
+    let valid = json!({"language": "en", "dimensions": edits});
+    let mut invalid = vec![json!({}), json!({"language": "fr", "dimensions": edits})];
+    for dimensions in [
+        json!(&edits[..5]),
+        json!([edits.clone(), vec![edits[0].clone()]].concat()),
+    ] {
+        invalid.push(json!({"language": "en", "dimensions": dimensions}));
+    }
+    for (field, value) in [
+        ("id", json!("d2")),
+        ("name", json!(" ")),
+        ("description", json!("x".repeat(501))),
+        ("rubric", json!(["one"])),
+        ("extra", json!(true)),
+    ] {
+        let mut body = valid.clone();
+        body["dimensions"][0][field] = value;
+        invalid.push(body);
+    }
+    for body in invalid {
+        assert_json_error(
+            send(
+                &app,
+                json_req("PATCH", &path, Some(&actors.teacher), Some(body)),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "invalid_dimensions",
+        )
+        .await;
+    }
+    let current = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
+    assert_eq!(current, original);
+    let absent = format!("/api/topics/{}/dimensions", Uuid::new_v4());
+    assert_json_error(
+        send(
+            &app,
+            json_req("PATCH", &absent, Some(&actors.teacher), Some(valid)),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found",
+    )
+    .await;
+}

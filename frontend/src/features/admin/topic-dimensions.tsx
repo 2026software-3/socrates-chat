@@ -108,15 +108,16 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
                 setPending(true)
                 setActionError(undefined)
                 try {
-                  setLatest(await api.patch<Dimensions>(path, { language, dimensions }))
-                  return true
+                  const updated = await api.patch<Dimensions>(path, { language, dimensions })
+                  setLatest(updated)
+                  return updated.dimensions ?? undefined
                 } catch (err) {
                   setActionError(err)
                   if (isApiError(err) && err.code === 'dimensions_locked') {
                     setLatest(undefined)
                     reload()
                   }
-                  return false
+                  return undefined
                 } finally {
                   setPending(false)
                 }
@@ -140,15 +141,16 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pe
   scoreStart: number
   rubricEditable: boolean
   pending: boolean
-  onSave: (dimensions: Edit[]) => Promise<boolean>
+  onSave: (dimensions: Edit[]) => Promise<Dimension[] | undefined>
 }) {
   const t = useT()
-  const [drafts, setDrafts] = useState(() => dimensions.map((dimension) => ({
+  const toDrafts = (values: Dimension[]) => values.map((dimension) => ({
     id: dimension.id,
     name: dimension.name[keys[language]],
     description: dimension.description[keys[language]],
     rubric: dimension.rubric,
-  })))
+  }))
+  const [drafts, setDrafts] = useState(() => toDrafts(dimensions))
   const [saved, setSaved] = useState(false)
   const valid = drafts.every((draft) => draft.name.trim() && draft.description.trim() &&
     (!rubricEditable || draft.rubric.every((value) => value.trim())))
@@ -164,7 +166,9 @@ function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pe
     const body = drafts.map(({ id, name, description, rubric }) => ({
       id, name, description, ...(rubricEditable ? { rubric } : {}),
     }))
-    setSaved(await onSave(body))
+    const updated = await onSave(body)
+    if (updated) setDrafts(toDrafts(updated))
+    setSaved(!!updated)
   }
 
   return (
