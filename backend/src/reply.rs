@@ -467,6 +467,15 @@ async fn generate(
             .rev()
             .find(|m| m.role == "ai")
             .is_some_and(foreign);
+    let vague_note = conv.dimension_rules.then_some(()).and_then(|()| {
+        let student = messages.last().filter(|m| m.role == "student")?;
+        let previous = messages.iter().rev().find(|m| m.role == "ai")?;
+        crate::dimension_dialogue::vague_reply_note(
+            &conv.language,
+            &student.content,
+            &previous.content,
+        )
+    });
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -479,14 +488,25 @@ async fn generate(
         let turn_note = dimension_context
             .as_ref()
             .and_then(|(dimensions, covered, _)| {
-                crate::dimension_dialogue::turn_note_for(
-                    &conv.language,
-                    dimensions,
-                    covered,
-                    conv.converge_ready,
-                    structured,
-                )
-                .map(|note| (crate::dimension_dialogue::new_note_tag(), note))
+                let reminders: Vec<String> = [
+                    crate::dimension_dialogue::turn_note_for(
+                        &conv.language,
+                        dimensions,
+                        covered,
+                        conv.converge_ready,
+                        structured,
+                    ),
+                    vague_note.clone(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                (!reminders.is_empty()).then(|| {
+                    (
+                        crate::dimension_dialogue::new_note_tag(),
+                        reminders.join("\n"),
+                    )
+                })
             });
         let mut req = AiRequest {
             system: if let Some((dimensions, covered, asked)) = &dimension_context {

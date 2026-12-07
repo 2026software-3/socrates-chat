@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ai::META_DELIM;
 
-pub const VERSION: &str = "dialogue-dimensions-v13";
+pub const VERSION: &str = "dialogue-dimensions-v17";
 pub const IDS: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
 
 /// 模型常把「沒有」寫成 null；當成空值，不讓單一欄位讓整段 META 解析失敗。
@@ -195,7 +195,7 @@ Closing: brief closing, no question, no request for a summary. Otherwise ask one
 }
 
 /// 結構化輸出的規則版本。
-pub const STRUCTURED_VERSION: &str = "dialogue-dimensions-v14";
+pub const STRUCTURED_VERSION: &str = "dialogue-dimensions-v18";
 
 /// 結構化輸出：格式由 API 的 JSON schema 保證，提示只要說明每個欄位的意思；正文放在 `reply` 欄位。
 const STRUCTURED_OUTPUT_FORMAT: &str = "OUTPUT FORMAT (mandatory on every turn): respond with ONE JSON object that follows the \
@@ -348,9 +348,89 @@ pub fn turn_note_for(
         .flatten()
 }
 
-/// 學生敷衍回覆時附在這一回合請求裡的提醒（不寫進紀錄）。
-pub fn vague_reply_note(_language: &str, _student: &str, _previous_ai: &str) -> Option<String> {
-    None
+/// 敷衍回覆的上限：含漢字時算去掉標點後的字數，其他語言算詞數。學生自己在提問時不算。
+fn is_perfunctory(reply: &str) -> bool {
+    const MAX_HAN_CHARS: usize = 6;
+    const MAX_WORDS: usize = 3;
+    let reply = reply.trim();
+    if reply.ends_with(['?', '？']) {
+        return false;
+    }
+    if reply
+        .chars()
+        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+    {
+        reply.chars().filter(|c| c.is_alphanumeric()).count() <= MAX_HAN_CHARS
+    } else {
+        reply
+            .split_whitespace()
+            .filter(|word| word.chars().any(char::is_alphanumeric))
+            .count()
+            <= MAX_WORDS
+    }
+}
+
+/// 回覆結尾的那一個問句（不含問號）；沒有以問句結尾時回 `None`。限長且併成一行，因為它會放進系統提醒。
+fn last_question(reply: &str) -> Option<String> {
+    const MAX_CHARS: usize = 200;
+    let reply = reply.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '」' | '』' | ')' | '）' | '”' | '’')
+    });
+    let body = reply
+        .strip_suffix(['?', '？'])?
+        .trim_end_matches(['?', '？']);
+    let sentence = body
+        .rsplit(['。', '；', ';', '！', '!', '？', '?'])
+        .next()
+        .and_then(|s| s.rsplit(". ").next())?
+        .trim_start_matches(['那', ' ', '，', ',']);
+    let line = sentence.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then(|| line.chars().take(MAX_CHARS).collect())
+}
+
+/// 學生敷衍回覆時附在這一回合請求裡的提醒（不寫進紀錄）。只寫在系統提示裡沒有作用：模型照抄自己的上一則，
+/// 所以放在學生訊息後，並引出上一個問題要它丟掉。
+pub fn vague_reply_note(language: &str, student: &str, previous_ai: &str) -> Option<String> {
+    if !is_perfunctory(student) {
+        return None;
+    }
+    let question = last_question(previous_ai);
+    Some(match language {
+        "en" => {
+            let quoted = question.map_or_else(String::new, |q| {
+                format!(" Your last question was \"{q}\": do not ask it again, not even reworded.")
+            });
+            format!(
+                "(System reminder, not from the student) The student replied with only a few words and gave no \
+thought of their own. Do not repeat or reword a question you have already asked; switch to a brand new, \
+concrete everyday scenario, or to a phrasing that is easier to answer (for example offer two concrete options \
+and ask which one they would pick and why). Still ask only one question.{quoted}"
+            )
+        }
+        "es" => {
+            let quoted = question.map_or_else(String::new, |q| {
+                format!(
+                    " Tu última pregunta fue \"{q}\": no la vuelvas a hacer, ni con otras palabras."
+                )
+            });
+            format!(
+                "(Recordatorio del sistema, no lo dijo el estudiante) El estudiante respondió con muy pocas \
+palabras y no expuso ninguna idea propia. No repitas ni reformules una pregunta que ya hiciste; cambia a una \
+situación cotidiana, concreta y totalmente nueva, o a una forma más fácil de contestar (por ejemplo, ofrece dos \
+opciones concretas y pregunta cuál elegiría y por qué). Sigue haciendo una sola pregunta.{quoted}"
+            )
+        }
+        _ => {
+            let quoted = question.map_or_else(String::new, |q| {
+                format!("你上一則問的是「{q}」，這次不要再問它，也不要換句話問同一件事。")
+            });
+            format!(
+                "（系統提醒，不是學生說的話）學生這次只回了幾個字，沒有說出自己的想法。不要重複或改寫你問過的問題；\
+換一個全新的、生活化的具體情境，或換一種更好回答的講法（例如給兩個具體的做法請他選一個並說為什麼），\
+仍然只問一個問題。{quoted}"
+            )
+        }
+    })
 }
 
 pub fn new_note_tag() -> String {
