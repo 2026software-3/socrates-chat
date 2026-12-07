@@ -13,7 +13,7 @@ import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-v
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { StageIndicator } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'

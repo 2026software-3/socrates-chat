@@ -50,6 +50,18 @@ it('groups by classroom ID, orders duplicate names by ID, and uses the nearest a
   expect(within(links[2].closest('li')!).queryByText('最近截止')).not.toBeInTheDocument()
 })
 
+it('orders classrooms by name even when the newest activity is in a later classroom', async () => {
+  mockCatalog([
+    activity('newer', 'room-b', { classroom_name: 'B 班', created_at: '2026-01-02T00:00:00Z' }),
+    activity('older', 'room-a', { classroom_name: 'A 班', created_at: '2026-01-01T00:00:00Z' }),
+  ])
+  renderStudent()
+  const list = await screen.findByRole('list', { name: '目前有可選活動的教室' })
+  expect(within(list).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    '/classrooms/room-a/activities', '/classrooms/room-b/activities',
+  ])
+})
+
 it('opens only the chosen classroom and returns to the classroom directory', async () => {
   mockCatalog()
   renderStudent()

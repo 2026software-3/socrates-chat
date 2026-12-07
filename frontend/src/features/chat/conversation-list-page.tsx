@@ -12,7 +12,7 @@ import { StageScale } from '@/components/vedute/stage-scale'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { formatRelativeDay } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError, isInvalidCursor } from '@/lib/api'
@@ -168,7 +168,6 @@ function ConversationList({ archived, cursor, offset, onViewChange, onNext, onPr
         </TabsContent>
       </Tabs>
       <ConfirmDialog
-        vedute
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           const trigger = deleteButton.current

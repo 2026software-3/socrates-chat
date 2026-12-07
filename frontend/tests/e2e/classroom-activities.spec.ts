@@ -14,6 +14,13 @@ test('shows the next activity, progress and a locked upcoming activity', async (
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'classroom-activities.png')
 
+  const privacy = page.getByRole('button', { name: '說明', exact: true })
+  await privacy.click()
+  await expect(page.getByRole('tooltip')).toContainText('對話會送往教師為該教室選定的 AI 供應商，詳見教室資訊。')
+  await expectNoA11yViolations(page)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+
   const active = page.getByRole('tab', { name: /^進行中/ })
   await active.focus()
   await page.keyboard.press('ArrowRight')

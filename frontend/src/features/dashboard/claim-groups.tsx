@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { api } from '@/lib/api'

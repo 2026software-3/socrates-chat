@@ -144,10 +144,9 @@ export const pages = [
       {
         name: 'S01 我的教室',
         match: /^S01 /,
-        route: null,
-        routeNote: '目前 `/` 依教室分組列出活動',
-        feature: 'features/student',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/',
+        feature: 'features/student/my-classrooms-page.tsx',
+        tests: ['features/student/my-classrooms-page.test.tsx'],
         issue: 681,
       },
       {
@@ -236,9 +235,9 @@ export const pages = [
       {
         name: 'R01 教室活動列表',
         match: /^R01 /,
-        route: '/',
-        feature: 'features/student/available-page.tsx',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/classrooms/:classroomId/activities',
+        feature: 'features/student/classroom-activities.tsx',
+        tests: ['features/student/classroom-activities.test.tsx'],
         issue: 681,
         unclear: '與 [03] S02 教室活動重疊；#685 沒有點名 R01，暫歸 #681，需確認以哪一份為準。',
       },

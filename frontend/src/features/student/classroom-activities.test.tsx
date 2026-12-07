@@ -1,9 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { expect, it, vi } from 'vitest'
+import { useLocation } from 'react-router'
+import { describe, expect, it, vi } from 'vitest'
+import { AppRoutes } from '@/app/routes'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { StudentActivity } from '@/lib/types'
+import type { StudentActivity, Topic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 import { ClassroomActivityList } from './classroom-activities'
@@ -19,21 +21,231 @@ function activity(title: string, overrides: Partial<StudentActivity> = {}): Stud
   }
 }
 
-function setup(activities: StudentActivity[]) {
+const route = '/classrooms/room/activities'
+
+function setup(activities: StudentActivity[], topics: Topic[] = []) {
   mockMe(makeMe({ student: true }))
-  server.use(http.get('/api/catalog', () => HttpResponse.json({ activities, topics: [] })))
-  renderApp(null, { route: '/classrooms/room/activities' })
+  server.use(http.get('/api/catalog', () => HttpResponse.json({ activities, topics })))
+  renderApp(null, { route })
 }
+
+describe('classroom AI provider', () => {
+  const privacy = '對話會送往教師為該教室選定的 AI 供應商，詳見教室資訊。'
+
+  it('shows the classroom provider name and opens the privacy explanation from InfoHint', async () => {
+    server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
+      provider: { id: 'openai', name: 'OpenAI' },
+    })))
+    setup([activity('合成活動')])
+
+    expect(await screen.findByText('本教室的 AI 由 OpenAI 提供')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/sk-|gpt/)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    const hint = screen.getByRole('button', { name: '說明' })
+    await userEvent.click(hint)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('keeps the general privacy explanation when no provider is configured', async () => {
+    const providerRequest = vi.fn(() => HttpResponse.json({ provider: null }))
+    server.use(http.get('/api/classrooms/room/ai-provider', providerRequest))
+    setup([activity('合成活動')])
+
+    await userEvent.click(await screen.findByRole('button', { name: '說明' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
+    expect(providerRequest).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/本教室的 AI 由/)).not.toBeInTheDocument()
+  })
+})
+
+it('shows only the selected classroom’s activities and excludes practice topics', async () => {
+  setup([
+    activity('本班第一個活動'),
+    activity('別班活動', { classroom_id: 'other' }),
+    activity('本班第二個活動'),
+  ], [{ id: 'practice', title: '獨立題庫題目', description: '', is_active: true, title_pending: false, pending_questions: [] }])
+
+  const directory = await screen.findByRole('tabpanel', { name: /^進行中/ })
+  expect(within(directory).getByRole('link', { name: '本班第一個活動' })).toBeInTheDocument()
+  expect(within(directory).getByRole('link', { name: '本班第二個活動' })).toBeInTheDocument()
+  expect(screen.queryByText('別班活動')).not.toBeInTheDocument()
+  expect(screen.queryByText('獨立題庫題目')).not.toBeInTheDocument()
+})
+
+describe('starting a classroom activity', () => {
+  const item = activity('合成活動', { id: 'act-1' })
+  const startLabel = '開始討論：合成活動'
+
+  it.each(['empty', 'failed'] as const)('stays on the activity page when the archived lookup is %s', async (lookup) => {
+    const archivedLookup = vi.fn(() => lookup === 'empty'
+      ? HttpResponse.json({ items: [], next_cursor: null })
+      : apiError(500, 'internal'))
+    server.use(
+      http.post('/api/conversations', () => apiError(409, 'activity_already_started')),
+      http.get('/api/conversations', archivedLookup),
+    )
+    setup([item])
+
+    await userEvent.click(await screen.findByRole('button', { name: startLabel }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '你已經開始過這個活動，請從你的對話紀錄繼續，或刪除該場對話後重新開始。',
+    )
+    expect(archivedLookup).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('activity_already_started')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '教室活動', level: 1 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: startLabel })).toBeEnabled()
+  })
+
+  it('opens /conversations?archived=true after finding the archived activity conversation', async () => {
+    function CurrentLocation() {
+      const { pathname, search } = useLocation()
+      return <output aria-label="目前網址">{pathname}{search}</output>
+    }
+    const queries: string[] = []
+    const archived = makeConversation({ activity_id: item.id, is_archived: true, title: '已封存的合成對話' })
+    mockMe(makeMe({ student: true }))
+    server.use(
+      http.get('/api/catalog', () => HttpResponse.json({ activities: [item], topics: [] })),
+      http.post('/api/conversations', () => apiError(409, 'activity_already_started')),
+      http.get('/api/conversations', ({ request }) => {
+        queries.push(new URL(request.url).search)
+        return HttpResponse.json({ items: [archived], next_cursor: null })
+      }),
+    )
+    renderApp(<><AppRoutes /><CurrentLocation /></>, { route })
+
+    await userEvent.click(await screen.findByRole('button', { name: startLabel }))
+    expect(await screen.findByRole('link', { name: /已封存的合成對話/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('目前網址')).toHaveTextContent(/^\/conversations\?archived=true$/)
+    expect(screen.getByRole('tab', { name: '已封存' })).toHaveAttribute('aria-selected', 'true')
+    expect(queries).toEqual(['?archived=true&activity_id=act-1&limit=1', '?language=zh-TW&archived=true'])
+  })
+
+  it('announces and scrolls to a network error and re-enables the start actions', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+    try {
+      server.use(http.post('/api/conversations', () => HttpResponse.error()))
+      setup([item, activity('另一個合成活動')])
+
+      const start = await screen.findByRole('button', { name: startLabel })
+      expect(start).toHaveTextContent('開始討論')
+      await userEvent.click(start)
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(screen.getByRole('button', { name: startLabel })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '開始討論：另一個合成活動' })).toBeEnabled()
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
+  it.each(['unavailable', 'error'] as const)('reloads the catalog after invalid_conversation_source and shows %s', async (result) => {
+    let loads = 0
+    mockMe(makeMe({ student: true }))
+    server.use(
+      http.get('/api/catalog', () => {
+        loads += 1
+        if (loads === 1) return HttpResponse.json({ activities: [item], topics: [] })
+        return result === 'error' ? apiError(500, 'internal') : HttpResponse.json({ activities: [], topics: [] })
+      }),
+      http.post('/api/conversations', () => apiError(400, 'invalid_conversation_source')),
+    )
+    renderApp(null, { route })
+
+    await userEvent.click(await screen.findByRole('button', { name: startLabel }))
+    expect(await screen.findByText('請選擇可用的活動或題目。')).toBeInTheDocument()
+    if (result === 'error') {
+      expect(await screen.findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
+      expect(screen.getAllByRole('alert')).toHaveLength(2)
+    } else {
+      expect(await screen.findByText('目前無法查看這間教室的可選活動。')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: startLabel })).not.toBeInTheDocument()
+    }
+    expect(loads).toBe(2)
+  })
+})
+
+describe('multi-topic activities', () => {
+  function multiTopic(done: number, active = false) {
+    const titles = ['題目甲', '題目乙', '題目丙']
+    const topics = titles.map((title, index) => ({
+      ...activity(title).topics[0],
+      conversation_id: index < done || index === 0 ? `c-${index}` : null,
+      conversation_status: index === 0 && active ? 'active' as const : index < done || index === 0 ? 'ended' as const : null,
+      summary_ready: index < done,
+    }))
+    return activity('多題活動', { topics, topic_ids: titles, completed: done === titles.length })
+  }
+
+  it('shows progress and starts only the selected remaining topic', async () => {
+    const item = multiTopic(2)
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
+      http.post('/api/conversations', async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json(makeConversation({ id: 'c1' }), { status: 201 })
+      }),
+      http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail())),
+    )
+    setup([item])
+
+    expect(await screen.findByText('已完成 2／3 題')).toBeInTheDocument()
+    const topics = screen.getByRole('list', { name: item.title })
+    expect(within(topics).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(topics).queryByRole('button', { name: '開始討論：題目甲' })).not.toBeInTheDocument()
+    await userEvent.click(within(topics).getByRole('button', { name: '開始討論：題目丙' }))
+    expect(await screen.findByRole('link', { name: '返回我的對話' })).toBeInTheDocument()
+    expect(bodies).toEqual([{ activity_id: item.id, topic_id: '題目丙' }])
+  })
+
+  it.each([
+    { done: 0, active: true, action: '繼續對話' },
+    { done: 1, active: false, action: '查看總結' },
+    { done: 0, active: false, action: '查看總結' },
+  ])('opens an existing conversation via $action with $done summaries ready', async ({ done, active, action }) => {
+    const post = vi.fn(() => apiError(409, 'activity_already_started'))
+    server.use(
+      http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
+      http.get('/api/conversations/c-0', () => HttpResponse.json(makeDetail())),
+      http.post('/api/conversations', post),
+    )
+    setup([multiTopic(done, active)])
+
+    expect(await screen.findByText(`已完成 ${done}／3 題`)).toBeInTheDocument()
+    expect(screen.queryByText('活動已完成')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '開始討論：題目甲' })).not.toBeInTheDocument()
+    const link = screen.getByRole('link', { name: `${action}：題目甲` })
+    expect(link).toHaveAttribute('href', '/conversations/c-0')
+    if (!active) expect(screen.queryByRole('link', { name: '繼續對話：題目甲' })).not.toBeInTheDocument()
+    await userEvent.click(link)
+    expect(await screen.findByRole('link', { name: '返回我的對話' })).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('marks the activity complete and only offers summaries once every topic is done', async () => {
+    server.use(http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })))
+    setup([multiTopic(3)])
+
+    expect(await screen.findByText('已完成 3／3 題')).toBeInTheDocument()
+    expect(screen.getByText('活動已完成')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /開始討論/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^查看總結：/ })).toHaveLength(3)
+  })
+})
 
 it('recommends the nearest unfinished deadline and distinguishes unavailable history', async () => {
   setup([
     activity('較晚的任務', { closes_at: '2099-02-01T00:00:00Z' }),
-    activity('最近的任務', { closes_at: '2099-01-02T00:00:00Z' }),
+    activity('最近的任務', { closes_at: '2099-01-02T00:00:00Z', description: '合成活動說明' }),
     activity('已完成任務', { closes_at: '2099-01-01T00:00:00Z', completed: true }),
     activity('異班任務', { classroom_id: 'other' }),
   ])
   const next = await screen.findByRole('region', { name: '下一步' })
   expect(within(next).getByRole('heading', { name: '最近的任務' })).toBeInTheDocument()
+  expect(within(next).getByText('合成活動說明')).toBeInTheDocument()
   expect(screen.queryByText('異班任務')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('tab', { name: /^已結束/ }))
   await userEvent.click(screen.getByRole('button', { name: '注意' }))
@@ -41,6 +253,7 @@ it('recommends the nearest unfinished deadline and distinguishes unavailable his
 })
 
 it('shows a locked upcoming activity, hides drafts and individually archived activities, and protects ended actions', async () => {
+  server.use(http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })))
   const ended = activity('已截止的討論', { status: 'closed' })
   ended.topics.push({
     topic_id: 'existing', title: '已有對話的題目', title_pending: false,
@@ -71,6 +284,7 @@ it('only exposes review actions when an explicitly authorized archived classroom
     conversation_id: 'read-only-conversation', conversation_status: 'ended', summary_ready: true,
   })
   const onStart = vi.fn()
+  mockMe(makeMe({ student: true }))
   renderApp(<ClassroomActivityList archived activities={[item, activity('單獨封存', { is_archived: true })]} onStart={onStart} />)
   expect(screen.getByText('這間教室已封存，活動與對話只能查看。')).toBeInTheDocument()
   expect(screen.queryByRole('tablist')).not.toBeInTheDocument()

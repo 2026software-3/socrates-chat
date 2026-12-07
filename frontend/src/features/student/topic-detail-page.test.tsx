@@ -5,7 +5,6 @@ import { Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { TopicDetailPage } from '@/features/student/topic-detail-page'
-import { AvailablePage } from '@/features/student/available-page'
 import { makeConversation } from '@/features/chat/test-data'
 import { api } from '@/lib/api'
 import type { Available, StudentActivity, Topic } from '@/lib/types'
@@ -31,7 +30,6 @@ function renderDetail(route = '/topics/top-1') {
   mockMe(makeMe({ student: true }))
   return renderApp(
     <Routes>
-      <Route path="/" element={<AvailablePage />} />
       <Route path="/topics/:topicId" element={<TopicDetailPage />} />
       <Route path="/conversations/:id" element={<p>chat page</p>} />
     </Routes>,
@@ -140,11 +138,12 @@ describe('student topic detail page', () => {
     expect(screen.getByRole('button', { name: '開始討論' })).toBeEnabled()
   })
 
-  it('is reachable from the practice card on the available page', async () => {
+  it('is reachable from the personal practice directory', async () => {
     mockCatalog([topic()])
-    renderDetail('/')
-    const bank = await screen.findByRole('region', { name: '個人練習' })
-    await userEvent.click(within(bank).getByRole('link', { name: '查看題目：Trolley problem' }))
+    mockMe(makeMe({ student: true }))
+    renderApp(null, { route: '/practice' })
+    const bank = await screen.findByRole('list', { name: '個人練習' })
+    await userEvent.click(within(bank).getByRole('link', { name: 'Trolley problem' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '引導問題' })).toBeInTheDocument()
   })
@@ -158,9 +157,13 @@ describe('student topic detail page', () => {
         topics: [{ topic_id: 'top-1', title: 'Trolley problem', conversation_id: null, conversation_status: null, summary_ready: false, title_pending: false }],
       },
     ])
-    renderDetail('/')
-    const act = await screen.findByRole('region', { name: '教室活動' })
-    expect(within(act).getByRole('link', { name: '查看題目：Trolley problem' })).toHaveAttribute('href', '/topics/top-1?activity=act-1')
+    mockMe(makeMe({ student: true }))
+    renderApp(null, { route: '/classrooms/room-a/activities' })
+    const link = await screen.findByRole('link', { name: 'Activity One' })
+    expect(link).toHaveAttribute('href', '/topics/top-1?activity=act-1&from=classroom')
+    await userEvent.click(link)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回教室活動' })).toHaveAttribute('href', '/classrooms/room-a/activities')
   })
 
   it('offers to continue instead of starting again when this activity topic already has a conversation', async () => {
