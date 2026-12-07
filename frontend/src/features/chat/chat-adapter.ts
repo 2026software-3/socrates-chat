@@ -17,8 +17,14 @@ export type ChatAdapterOptions = {
 
 
 export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter {
-  const persisted = new Set<string>(options.persistedIds ?? [])
-  const unconfirmed = new Map<string, string>()
+  const savedOnServer = new Set<string>(options.persistedIds ?? [])
+  const unconfirmedVoiceText = new Map<string, string>()
+  const confirmIfSpoken = async (messageId: string, signal: AbortSignal) => {
+    const spoken = unconfirmedVoiceText.get(messageId)
+    if (spoken === undefined) return
+    unconfirmedVoiceText.delete(messageId)
+    if (await serverHasStudentMessage(options.conversationId, spoken, signal)) savedOnServer.add(messageId)
+  }
   const notifyDone = (done: StreamDone) => {
     try {
       options.onDone?.(done)
@@ -31,7 +37,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
       if (!last || last.role !== 'user') return
       const voiceTurn = options.takeVoiceTurn?.()
       if (voiceTurn) {
-        persisted.add(last.id)
+        savedOnServer.add(last.id)
         let text = ''
         try {
           for await (const delta of voiceTurn) {
@@ -40,22 +46,18 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
             yield { content: [{ type: 'text', text }] }
           }
         } catch {
-          persisted.delete(last.id)
-          unconfirmed.set(last.id, lastText(last))
+          savedOnServer.delete(last.id)
+          unconfirmedVoiceText.set(last.id, lastText(last))
           yield { status: { type: 'incomplete', reason: 'error', error: 'ai_unavailable' } }
         }
         return
       }
-      let onlyStream = persisted.has(last.id)
+      let alreadySaved = savedOnServer.has(last.id)
       try {
-        const spoken = unconfirmed.get(last.id)
-        if (spoken !== undefined) {
-          unconfirmed.delete(last.id)
-          if (await serverHasStudentMessage(options.conversationId, spoken, abortSignal)) persisted.add(last.id)
-        }
-        onlyStream = persisted.has(last.id)
+        await confirmIfSpoken(last.id, abortSignal)
+        alreadySaved = savedOnServer.has(last.id)
         let text = ''
-        const events: AsyncGenerator<ReplyEvent | { type: 'sent'; sent: SentMessage }> = onlyStream
+        const events: AsyncGenerator<ReplyEvent | { type: 'sent'; sent: SentMessage }> = alreadySaved
           ? streamReply(options.conversationId, abortSignal)
           : sendMessage(
               options.conversationId,
@@ -68,7 +70,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
             )
         for await (const ev of events) {
           if (ev.type === 'sent') {
-            persisted.add(last.id)
+            savedOnServer.add(last.id)
             options.onSent?.(ev.sent)
           } else if (ev.type === 'delta') {
             text += ev.text
@@ -79,7 +81,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
         }
       } catch (e) {
         if (abortSignal.aborted || isAbortError(e)) return
-        if (onlyStream && isApiError(e) && e.code === 'nothing_to_reply') {
+        if (alreadySaved && isApiError(e) && e.code === 'nothing_to_reply') {
           const saved = await savedReply(options.conversationId, abortSignal).catch(() => undefined)
           if (saved) {
             notifyDone(saved.done)
