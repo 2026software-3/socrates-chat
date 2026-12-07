@@ -493,6 +493,75 @@ export function startWorker() {
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
     mockClassroomRoster(worker, rosterScenario)
   }
+  const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
+  if (summaryScenario) {
+    worker.use(
+      http.get('/api/conversations/e2e-summary-conv', () =>
+        HttpResponse.json({
+          id: 'e2e-summary-conv',
+          activity_id: 'act-1',
+          activity_title: '什麼是正義？',
+          topic_id: 'topic-justice',
+          title: '正義是強者的利益嗎？',
+          description: '',
+          language: 'zh-TW',
+          status: 'ended',
+          stage: 3,
+          turn_count: 6,
+          converge_ready: true,
+          created_at: CREATED,
+          updated_at: CREATED,
+          ended_at: '2026-03-05T09:00:00Z',
+          is_archived: false,
+          classroom_name: '合成 A 班',
+          classroom_archived: false,
+          messages: [
+            {
+              id: 'e2e-sum-m1',
+              role: 'student',
+              content: '正義不只是強者的利益，而應該保障每個公民的基本權利。',
+              source: 'text',
+              question_type: null,
+              created_at: CREATED,
+            },
+          ],
+          generating: false,
+          voice_realtime: false,
+          guiding_questions: [],
+        }),
+      ),
+      http.get('/api/conversations/e2e-summary-conv/summary', () => {
+        if (summaryScenario === 'pending') {
+          return HttpResponse.json({
+            status: 'pending',
+            claim: null,
+            stance: null,
+            reasons: null,
+            completed_at: null,
+            translation_pending: false,
+          })
+        }
+        if (summaryScenario === 'failed') {
+          return HttpResponse.json({
+            status: 'failed',
+            claim: null,
+            stance: null,
+            reasons: null,
+            completed_at: null,
+            translation_pending: false,
+          })
+        }
+        return HttpResponse.json({
+          status: 'ready',
+          claim: '合成主張：正義應兼顧社群全體福祉，而非僅服務掌權者',
+          stance: '合成立場：反對色拉敘馬霍斯的強權即正義論',
+          reasons: '1. 統治者也可能誤判自身利益\n2. 法律的正當性來自對全體成員的公平保障',
+          completed_at: '2026-03-05T09:00:00Z',
+          translation_pending: false,
+        })
+      }),
+    )
+  }
   return worker.start({
     quiet: true,
     onUnhandledRequest(request, print) {

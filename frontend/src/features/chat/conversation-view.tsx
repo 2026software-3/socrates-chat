@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Lock } from 'lucide-react'
 import { useFocusHeader } from '@/components/vedute/shell'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
@@ -177,8 +178,20 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         />
         {ended ? (
           <div className="space-y-4 px-4 pb-6 md:px-8">
-            <p className="text-muted-foreground text-sm">{t('chat.ended.readonly')}</p>
-            <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
+            <p className="type-note flex items-center gap-2 border border-ink-faint bg-paper px-3.5 py-2.5 text-ink">
+              <Lock aria-hidden="true" className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} />
+              <span>{t('chat.ended.readonly')}</span>
+            </p>
+            <SummaryPanel
+              conversationId={detail.id}
+              topicTitle={detail.title}
+              turnCount={detail.turn_count}
+              classroomName={detail.classroom_name}
+              endedAt={detail.ended_at}
+              pollMs={pollMs}
+              maxPollMs={maxPollMs}
+              onReadyChange={setSummaryReady}
+            />
             {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} />
