@@ -478,7 +478,7 @@ async fn generate(
     let build_request = |structured: bool| -> AiRequest {
         let turn_note = dimension_context
             .as_ref()
-            .and_then(|(dimensions, covered, _, _)| {
+            .and_then(|(dimensions, covered, _)| {
                 crate::dimension_dialogue::turn_note_for(
                     &conv.language,
                     dimensions,
@@ -489,14 +489,12 @@ async fn generate(
                 .map(|note| (crate::dimension_dialogue::new_note_tag(), note))
             });
         let mut req = AiRequest {
-            system: if let Some((dimensions, covered, asked, counterexamples)) = &dimension_context
-            {
+            system: if let Some((dimensions, covered, asked)) = &dimension_context {
                 crate::dimension_dialogue::prompt_for(
                     conv,
                     dimensions,
                     covered,
                     asked,
-                    counterexamples,
                     turn_note.as_ref().map(|(tag, _)| tag.as_str()),
                     structured,
                 )
@@ -895,41 +893,20 @@ const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
                   WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}')
      FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
 
-type DimensionContext = (
-    serde_json::Value,
-    Vec<String>,
-    Vec<String>,
-    Vec<crate::dimension_dialogue::AngleStatus>,
-);
-
-async fn dimension_context(pool: &sqlx::PgPool, id: Uuid) -> Result<DimensionContext, sqlx::Error> {
+async fn dimension_context(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
     let (dimensions, covered, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
         sqlx::query_as(DIMENSION_STATE_SQL)
             .bind(id)
             .fetch_one(pool)
             .await?;
-    let turns = counter_turns(pool, id).await?;
     Ok((
         dimensions.unwrap_or(serde_json::Value::Null),
         covered,
         asked,
-        crate::dimension_dialogue::angle_statuses(&turns),
     ))
-}
-
-/// AI 回覆依序在反例計數上的紀錄。不看語音聽了多少：前端文字已完整顯示，學生看得到問題，
-/// 被打斷不該讓回答作廢（同 [`DIMENSION_STATE_SQL`]，07261d70）。舊訊息與舊規則對話的欄位是空值，不算任何反例。
-async fn counter_turns<'e, E: sqlx::PgExecutor<'e>>(
-    executor: E,
-    id: Uuid,
-) -> Result<Vec<crate::dimension_dialogue::CounterTurn>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT counterexample_angle AS angle, COALESCE(counterexample_answered, false) AS answered
-         FROM messages WHERE conversation_id = $1 AND role = 'ai' ORDER BY seq",
-    )
-    .bind(id)
-    .fetch_all(executor)
-    .await
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -960,6 +937,14 @@ async fn dimension_coverage(
     Ok((covered, complete))
 }
 
+/// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
+fn ends_with_question(text: &str) -> bool {
+    text.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '」' | '』' | ')' | '）' | '”' | '’')
+    })
+    .ends_with(['?', '？'])
+}
+
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
@@ -983,32 +968,11 @@ async fn save_reply(
     } else {
         stage
     };
-    // 維度對話：這則回覆的反例角度與「學生是否實質回應了上一個反例」，存在這則 AI 訊息上
-    let (angle, answered) = if conv.dimension_rules {
-        (
-            meta.dimensions
-                .counterexample_angle(meta.question_type.as_deref(), new_stage),
-            Some(meta.dimensions.answers_counterexample()),
-        )
-    } else {
-        (None, None)
-    };
-    let converge_ready = if conv.dimension_rules {
-        // 第 3 階段的收斂由後端從訊息序列推導（加上這則回覆），模型的 advance 不參與；
-        // 不另存計數，回退刪掉訊息後重算就是當時的結果。對話列已鎖住，期間不會有別的回覆寫入。
-        // `ready ||`：已經收斂的對話（含上線前就收斂的進行中對話）不倒退；回退時 `ready` 由學生訊息上
-        // 的 `rewind_converge_ready` 還原，所以不會殘留。
-        let mut turns = counter_turns(&mut *tx, conv.id).await?;
-        turns.push(crate::dimension_dialogue::CounterTurn {
-            angle: angle.clone(),
-            answered: answered.unwrap_or(false),
-        });
-        ready || crate::dimension_dialogue::converged(&turns)
-    } else {
-        ready || (stage == 3 && meta.advance)
-    };
+    let converge_ready = ready || (stage == 3 && meta.advance);
     let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
+    // 收尾是結束語，不是問句：模型把仍以問號結尾的訊息標成 `wrap_up` 時不結束對話（staging d05d6e43）。
     let closing = meta.question_type.as_deref() == Some("wrap_up")
+        && !ends_with_question(text)
         && coverage_ready
         && (converge_ready
             || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
@@ -1017,9 +981,8 @@ async fn save_reply(
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (
              INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
-                                   advance_reason, question_dimensions, counterexample_angle,
-                                   counterexample_answered)
-             SELECT $1, 'ai', $2, $3, $4, $5, $9, $11, $12
+                                   advance_reason, question_dimensions)
+             SELECT $1, 'ai', $2, $3, $4, $5, $9
              WHERE (SELECT role FROM messages WHERE conversation_id = $1 AND ",
         heard_only!(),
         "       ORDER BY seq DESC LIMIT 1) = 'student'
@@ -1042,8 +1005,6 @@ async fn save_reply(
     .bind(release)
     .bind(meta.dimensions.question())
     .bind(covered)
-    .bind(angle)
-    .bind(answered)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((message_id,)) = saved else {
@@ -1082,6 +1043,28 @@ async fn save_reply(
 mod tests {
     use super::*;
     use tokio::sync::mpsc::error::TryRecvError;
+
+    #[test]
+    fn a_reply_ending_in_a_question_mark_is_not_a_closing() {
+        for question in [
+            "你還有什麼想補充的嗎？",
+            "Anything to add?",
+            "你覺得呢？\n",
+            "你怎麼看「這個立場」？」",
+            "（你同意嗎？）",
+            "She asked: \"really?\"",
+        ] {
+            assert!(ends_with_question(question), "{question}");
+        }
+        for closing in [
+            "謝謝你的思考，討論到此結束。",
+            "Thank you; we are done.",
+            "你問「為什麼？」，我們整理了答案，到此結束。",
+            "",
+        ] {
+            assert!(!ends_with_question(closing), "{closing}");
+        }
+    }
 
     #[test]
     fn a_replaced_reply_finishes_only_itself() {
