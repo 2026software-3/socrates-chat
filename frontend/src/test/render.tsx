@@ -25,6 +25,7 @@ export function makeMe(roles: Partial<Roles> = {}, overrides: Partial<Me> = {}):
     must_change_password: false,
     can_change_password: true,
     roles: r,
+    classrooms: [],
     ...overrides,
   }
 }

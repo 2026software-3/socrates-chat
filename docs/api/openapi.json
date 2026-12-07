@@ -18318,6 +18318,26 @@
           }
         }
       },
+      "EnrolledClassroom": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_archived"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_archived": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
@@ -19016,12 +19036,19 @@
           "is_admin",
           "must_change_password",
           "can_change_password",
-          "roles"
+          "roles",
+          "classrooms"
         ],
         "properties": {
           "can_change_password": {
             "type": "boolean",
             "description": "能否在個人設定更改密碼（S-18）：有內建密碼，且不是示範模式的示範帳號。\n只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。"
+          },
+          "classrooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrolledClassroom"
+            }
           },
           "display_name": {
             "type": [
