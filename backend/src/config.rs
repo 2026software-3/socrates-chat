@@ -14,6 +14,9 @@ pub struct Config {
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
     pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
+    /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
+    /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
+    pub exploration_active_classrooms: Vec<uuid::Uuid>,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -436,13 +439,17 @@ impl Config {
             ));
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
+        let exploration_active_classrooms =
+            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         Ok(Self {
             exploration_shadow,
             exploration_local_active,
             exploration_view_enabled: exploration_local_active
+                || !exploration_active_classrooms.is_empty()
                 || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
             exploration_parameters,
             exploration_strategy,
+            exploration_active_classrooms,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -614,6 +621,32 @@ impl Config {
             app_base_url,
         })
     }
+}
+
+impl Config {
+    /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
+    pub fn exploration_dynamic_available(&self) -> bool {
+        self.exploration_local_active || !self.exploration_active_classrooms.is_empty()
+    }
+
+    /// 在這間教室新建立的對話是否走動態維度模式。
+    pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
+        self.exploration_local_active
+            || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
+    }
+}
+
+/// `EXPLORATION_ACTIVE_CLASSROOMS`：逗號分隔的教室 UUID，空白與空項目略過。
+pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse().map_err(|_| {
+                ConfigError("EXPLORATION_ACTIVE_CLASSROOMS must list classroom UUIDs".into())
+            })
+        })
+        .collect()
 }
 
 /// Local autonomous experiment cannot be enabled in release builds or on public listeners/origins.

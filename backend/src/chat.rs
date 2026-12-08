@@ -259,12 +259,13 @@ pub(crate) async fn create(
         }
         Err(e) => return Err(e.into()),
     };
-    if state.config.exploration_shadow || state.config.exploration_local_active {
+    let dynamic = state.config.exploration_dynamic_for(classroom_id);
+    if state.config.exploration_shadow || dynamic {
         crate::exploration_store::initialize_with_strategy(
             &mut tx,
             c.id,
             &state.config.exploration_parameters,
-            state.config.exploration_local_active,
+            dynamic,
             state.config.exploration_strategy.clone(),
         )
         .await?;

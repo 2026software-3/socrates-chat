@@ -301,6 +301,47 @@ pub fn prompt(context: &Context, language: &str) -> String {
     )
 }
 
+/// 結構化串流傳輸：把提示裡寫給分隔標記格式的輸出說明換成「依 schema 回一個 JSON 物件」，並拿掉 META 範例
+/// （欄位形狀由 schema 強制），同一份提示裡不會有兩種互相矛盾的格式要求。語意規則不動。
+pub fn structured_transport(prompt: &str) -> String {
+    const REWRITES: [(&str, &str); 5] = [
+        (
+            "Append <<<META>>> followed by JSON with question_type (clarify/reason/counterexample/assumption/perspective/wrap_up), advance:false, and exploration.",
+            "Respond with exactly one JSON object as the response schema requires: reply (the visible text) first, then question_type (clarify/reason/counterexample/assumption/perspective/wrap_up) and exploration.",
+        ),
+        (
+            "Add exploration INSIDE the existing META JSON.",
+            "Put exploration in the exploration field of that JSON object.",
+        ),
+        (
+            "Append exactly one <<<META>>> JSON object after the visible reply. This complete example shows SHAPE ONLY for a turn with no new evidence: replace question text with the exact visible question in the conversation language, or set next_question=null when no question is asked.",
+            "The response schema fixes the field shape. next_question.text must be the exact visible question in the conversation language, or set next_question=null when no question is asked.",
+        ),
+        (
+            "Before emitting META check every reference",
+            "Before emitting the JSON object check every reference",
+        ),
+        (
+            "Your same existing META must include exploration.strategy with the full shape below.",
+            "exploration.strategy must follow the full shape below.",
+        ),
+    ];
+    const EXAMPLE_START: &str = "\nMETA_OBJECT_EXAMPLE\n";
+    const EXAMPLE_END: &str = "\nEND_META_OBJECT_EXAMPLE";
+    let mut out = prompt.to_owned();
+    for (from, to) in REWRITES {
+        out = out.replace(from, to);
+    }
+    while let Some(start) = out.find(EXAMPLE_START)
+        && let Some(end) = out[start..].find(EXAMPLE_END)
+    {
+        out.replace_range(start..start + end + EXAMPLE_END.len(), "");
+    }
+    out.push_str("\nTransport: ");
+    out.push_str(crate::exploration_structured::STREAM_SCHEMA_NAME);
+    out
+}
+
 pub fn context_complete(r: &Registry) -> bool {
     if r.local_autonomy {
         return true;

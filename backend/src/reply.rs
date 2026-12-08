@@ -438,7 +438,7 @@ async fn generate(
         .as_ref()
         .and_then(|c| c.registry.strategy.as_ref())
         .is_some_and(|s| s.policy.structured_output);
-    if local && !state.config.exploration_local_active {
+    if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
     }
     let dimension_context = if conv.dimension_rules && !local {
@@ -464,8 +464,13 @@ async fn generate(
     };
     // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
     // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
-    let mut structured =
-        exploration.is_none() && conv.dimension_rules && route.ai.supports_structured_chat();
+    // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示（策略模式另有自己的緩衝結構化輸出，不在此列）。
+    let mut structured = route.ai.supports_structured_chat()
+        && if exploration.is_some() {
+            local && !exploration_structured
+        } else {
+            conv.dimension_rules
+        };
     // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
     let settings = state.config.language_guard;
     let foreign = |m: &Message| {
@@ -574,13 +579,16 @@ async fn generate(
             if local {
                 req.system =
                     crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+                if structured {
+                    req.system = crate::exploration_store::structured_transport(&req.system);
+                }
             } else {
                 req.system
                     .push_str(&crate::exploration_store::prompt(context, &conv.language));
             }
             if context.registry.strategy.is_some() {
                 crate::exploration_strategy::bound_messages(&mut req.messages);
-                if !exploration_structured {
+                if !exploration_structured && !structured {
                     crate::exploration_strategy::append_protocol_note(&mut req);
                 }
             }
@@ -604,7 +612,7 @@ async fn generate(
             "chat_reply",
             diagnostics::traced_usage(
                 async {
-                    if exploration.is_some() {
+                    if exploration.is_some() && !structured {
                         attempt_exploration(
                             route.ai.as_ref(),
                             state,
@@ -620,8 +628,18 @@ async fn generate(
                             reply,
                             &req,
                             guard,
-                            conv.dimension_rules,
-                            structured,
+                            conv.dimension_rules && !local,
+                            structured.then(|| {
+                                if local {
+                                    crate::exploration_structured::reply_schema(
+                                        exploration
+                                            .as_ref()
+                                            .is_some_and(|c| c.registry.strategy.is_some()),
+                                    )
+                                } else {
+                                    crate::dimension_dialogue::reply_schema()
+                                }
+                            }),
                         )
                         .await
                     }
@@ -655,6 +673,7 @@ async fn generate(
                     "message_characters":req.messages.iter().map(|m|m.content.chars().count()).sum::<usize>(),
                     "system_characters":req.system.chars().count(),"semantic_analysis":"shared_chat_call"});
                 m["structured_output"] = json!(exploration_structured);
+                m["streamed_structured"] = json!(structured);
                 if exploration_structured {
                     m["structured_schema_version"] = json!(crate::exploration_structured::VERSION);
                     m["response_delivery"] = json!("buffered_after_shape_validation");
@@ -880,8 +899,9 @@ async fn attempt(
     req: &AiRequest,
     guard: Guard<'_>,
     scrub: bool,
-    structured: bool,
+    schema: Option<crate::ai::ReplySchema>,
 ) -> Result<(String, TurnMeta), (AiError, bool)> {
+    let structured = schema.is_some();
     let start = Instant::now();
     let total_deadline = start + state.config.ai_total_timeout;
     let mut monitor = crate::lang_check::Monitor::new(guard.language, guard.settings);
@@ -893,12 +913,9 @@ async fn attempt(
         let first_token_deadline =
             (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
         let opened = timeout_at(first_token_deadline, async {
-            if structured {
-                ai.stream_chat_structured(
-                    request.clone(),
-                    crate::dimension_dialogue::reply_schema(),
-                )
-                .await
+            if let Some(schema) = &schema {
+                ai.stream_chat_structured(request.clone(), schema.clone())
+                    .await
             } else {
                 ai.stream_chat(request.clone()).await
             }
@@ -1182,7 +1199,11 @@ async fn save_reply(
     ))
     .bind(conv.id)
     .bind(text)
-    .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) { crate::exploration_store::local_rule_version(&context.registry) } else if conv.dimension_rules { crate::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
+    .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
+        let version = crate::exploration_store::local_rule_version(&context.registry);
+        // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
+        if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
+    } else if conv.dimension_rules { crate::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
     .bind(&meta.question_type)
     .bind(&meta.reason)
     .bind(new_stage)

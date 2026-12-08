@@ -1,0 +1,193 @@
+//! 指定教室的動態維度模式（staging 體驗用，release build 也能開）與結構化串流回覆。合成資料。
+mod common;
+use axum::http::StatusCode;
+use common::*;
+use serde_json::{Value, json};
+use socrates_chat_backend::argument_registry::Registry;
+use sqlx::{PgPool, types::Json};
+use uuid::Uuid;
+
+/// 只開指定教室，不開 local-active：模擬 staging 的設定。
+fn config(classrooms: Vec<Uuid>) -> socrates_chat_backend::config::Config {
+    let mut c = test_config();
+    c.exploration_active_classrooms = classrooms;
+    c
+}
+
+fn batch() -> Value {
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":null})
+}
+
+fn first() -> Value {
+    let mut b = batch();
+    b["branch_operations"] = json!([{"op":"ADD","reference":"a","proposition":"Prefer pulling","label":"Preference","evidence":"prefer"}]);
+    b["events"] = json!([{"branch":"a","kind":"CORE_CLAIM","proposition":"Prefer pulling","evidence":"prefer","previous_question_id":null}]);
+    b["debt_operations"] = json!([{"op":"OPEN","branch":"a","kind":"REASON_MISSING","question":"Why prefer pulling?","evidence":"prefer","source_event":"event:0","critical":true}]);
+    b["next_question"] = json!({"text":"Why do you prefer it?","branch":"a","debt":"debt:0","opens_topic":false,"pending_label":null});
+    b["current_topic_status"] = json!("open");
+    b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    b
+}
+
+async fn state_row(pool: &PgPool, id: &str) -> Option<(String, Json<Registry>)> {
+    sqlx::query_as("SELECT mode, state FROM exploration_states WHERE conversation_id=$1")
+        .bind(id.parse::<Uuid>().unwrap())
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn actors(pool: &PgPool) -> Actors {
+    seed_actors(&test_app(pool.clone())).await
+}
+
+#[sqlx::test]
+async fn only_new_conversations_in_listed_classrooms_become_dynamic(pool: PgPool) {
+    let a = actors(&pool).await;
+    let listed = test_app_with_config(
+        pool.clone(),
+        FakeAi::with(vec![]),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&listed, &a).await;
+    let (mode, _) = state_row(&pool, &id)
+        .await
+        .expect("listed classroom is dynamic");
+    assert_eq!(mode, "local_active");
+
+    let other = test_app_with_config(
+        pool.clone(),
+        FakeAi::with(vec![]),
+        config(vec![Uuid::new_v4()]),
+    );
+    let id = start_conversation(&other, &a).await;
+    assert!(
+        state_row(&pool, &id).await.is_none(),
+        "other classrooms keep the legacy rules"
+    );
+}
+
+#[sqlx::test]
+async fn dynamic_reply_streams_reply_field_of_structured_json_and_updates_exploration(
+    pool: PgPool,
+) {
+    let a = actors(&pool).await;
+    let mut exploration = first();
+    // next_question.text 必須與學生看到的問句完全相同，否則伺服器拒收整批
+    exploration["next_question"]["text"] = json!("你為什麼比較偏好拉桿？");
+    let body = json!({"reply":"你為什麼比較偏好拉桿？","question_type":"reason","exploration":exploration}).to_string();
+    let (head, tail) = body.split_at(body.find("偏好").unwrap());
+    let ai = FakeAi::structured(vec![Script::Reply(vec![
+        Box::leak(head.to_string().into_boxed_str()),
+        Box::leak(tail.to_string().into_boxed_str()),
+    ])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    let shown: String = events
+        .iter()
+        .filter(|(name, _)| name == "delta")
+        .map(|(_, data)| data["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shown, "你為什麼比較偏好拉桿？",
+        "only the reply field reaches the student"
+    );
+
+    {
+        let schemas = ai.schemas.lock().unwrap();
+        assert_eq!(schemas.len(), 1, "dynamic turns use the structured stream");
+        let props = schemas[0].schema["properties"].as_object().unwrap();
+        assert_eq!(props.keys().next().unwrap(), "reply", "reply streams first");
+        assert!(props.contains_key("exploration"));
+        assert!(!props.contains_key("answered_dimensions"));
+        assert!(
+            !props.contains_key("advance"),
+            "constant fields stay out of the schema"
+        );
+        let exploration = schemas[0].schema["properties"]["exploration"]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(
+            !exploration.contains_key("strategy"),
+            "strategy only appears when strategy mode is on"
+        );
+        assert_eq!(
+            exploration["events"]["items"]["properties"]["previous_question_id"],
+            json!({"anyOf": [{"type": "string"}, {"type": "null"}]}),
+            "without strategy mode the model cites the question it answers"
+        );
+        let requests = ai.requests.lock().unwrap();
+        let system = &requests[0].system;
+        assert!(system.contains(socrates_chat_backend::exploration_store::LOCAL_PROMPT_VERSION));
+        assert!(
+            system.contains("Transport: addc_turn_stream_v2"),
+            "{system}"
+        );
+        assert!(
+            !system.contains("<<<META>>>")
+                && !system.contains("META_OBJECT_EXAMPLE")
+                && !system.contains("emitting META"),
+            "the prompt asks for one output format only: {system}"
+        );
+        assert!(
+            !system.contains("v1.24"),
+            "legacy two-counterexample prompt is not used"
+        );
+    }
+
+    let (_, Json(r)) = state_row(&pool, &id).await.unwrap();
+    assert_eq!(r.branches.len(), 1, "exploration metadata was applied");
+    let (saved, version): (String, String) = sqlx::query_as(
+        "SELECT content, rules_version FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, "你為什麼比較偏好拉桿？");
+    assert!(
+        version.ends_with("+addc_turn_stream_v2"),
+        "streamed replies record their transport: {version}"
+    );
+}
+
+#[sqlx::test]
+async fn provider_without_structured_output_still_runs_dynamic_mode_with_delimiters(pool: PgPool) {
+    let a = actors(&pool).await;
+    let ai = FakeAi::with(vec![Script::Reply(vec![Box::leak(
+        format!(
+            "Why do you prefer it?<<<META>>>{}",
+            json!({"question_type":"reason","advance":false,"exploration":first()})
+        )
+        .into_boxed_str(),
+    )])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    assert!(ai.schemas.lock().unwrap().is_empty());
+    let (_, Json(r)) = state_row(&pool, &id).await.unwrap();
+    assert_eq!(r.branches.len(), 1);
+}
+
+#[test]
+fn classroom_list_parses_uuids_and_rejects_garbage() {
+    use socrates_chat_backend::config::parse_classroom_list;
+    let id = Uuid::new_v4();
+    assert_eq!(parse_classroom_list("").unwrap(), Vec::<Uuid>::new());
+    assert_eq!(parse_classroom_list(&format!(" {id} ,")).unwrap(), vec![id]);
+    assert!(parse_classroom_list("not-a-uuid").is_err());
+}
