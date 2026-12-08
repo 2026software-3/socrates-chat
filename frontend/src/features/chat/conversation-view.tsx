@@ -43,7 +43,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [stage, setStage] = useState(detail.stage)
-  const [suggestEnd, setSuggestEnd] = useState(detail.converge_ready)
+  const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
   const [uncounted, setUncounted] = useState(() =>
@@ -104,7 +104,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
             setStage(d.stage)
-            setSuggestEnd(d.converge_ready)
+            setSuggestEnd(d.suggest_end)
             setStatus(d.status)
             const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
             setUncounted(Math.max(0, students - d.turn_count))

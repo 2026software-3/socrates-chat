@@ -1760,6 +1760,32 @@ pub struct Summary {
     pub claim: Option<String>,
 }
 
+/// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
+/// 不交給 AI：交給 AI 時它會被併進最接近的實質主張群（staging 2026-12-08：三位只回「都可以」或附和引導者的學生，
+/// 被歸進「先自己想，再讓 AI 修飾」）。
+const NO_CLEAR_CLAIM: [(&str, &str); 3] = [
+    ("zh-TW", "未明確表態"),
+    ("en", "No clear position"),
+    ("es", "Sin postura clara"),
+];
+
+pub fn no_clear_claim(language: &str) -> &'static str {
+    NO_CLEAR_CLAIM
+        .iter()
+        .find(|(lang, _)| *lang == language)
+        .map_or(NO_CLEAR_CLAIM[0].1, |(_, text)| text)
+}
+
+/// 主張是否為「未明確表態」（任一語言；忽略大小寫、前後空白、引號與句末標點）。
+pub fn is_no_clear_claim(claim: &str) -> bool {
+    let claim = claim.trim().trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '。' | '.' | '「' | '」' | '"' | '“' | '”' | '!' | '！')
+    });
+    NO_CLEAR_CLAIM
+        .iter()
+        .any(|(_, text)| claim.to_lowercase() == text.to_lowercase())
+}
+
 pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language: &str) -> String {
     let topic_extra = guiding_questions_inline(language, guiding_questions);
     match language {
@@ -1770,7 +1796,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Output one JSON object whose stance and reasons values are non-empty strings:\n\
              {{\"stance\":\"the student's main position\",\"reasons\":\"the student's core reasons\",\
              \"claim\":\"one short sentence stating the student's final claim\"}}\n\
-             claim must state only the final position, without reasons, in at most 30 words. Output JSON only."
+             claim must state only the final position, without reasons, in at most 30 words. \
+             Use only what the student said: the facilitator's wording that the student merely echoed or agreed to is not the student's position, \
+             and a position the student later withdrew does not count. If the student never stated a position of their own \
+             (only vague replies such as \"whatever\" or \"it depends\" without a reason, agreement with the facilitator, refusals or off-topic messages), \
+             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position. Output JSON only."
         ),
         "es" => format!(
             "Eres quien registra una discusión filosófica. Escribe el resumen únicamente en español. \
@@ -1779,7 +1809,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Devuelve un objeto JSON cuyos valores stance y reasons sean cadenas no vacías:\n\
              {{\"stance\":\"postura principal del estudiante\",\"reasons\":\"razones centrales del estudiante\",\
              \"claim\":\"una frase breve con la afirmación final del estudiante\"}}\n\
-             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. Devuelve únicamente JSON."
+             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. \
+             Usa solo lo que dijo el estudiante: las palabras del facilitador que solo repitió o aceptó no son su postura, \
+             y una postura que retiró después no cuenta. Si nunca expresó una postura propia \
+             (solo respuestas vagas como «da igual» o «depende» sin razón, acuerdo con el facilitador, rechazos o mensajes fuera de tema), \
+             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara. Devuelve únicamente JSON."
         ),
         _ => format!(
             "你是哲學討論的紀錄整理者，只使用繁體中文。以下是學生與引導者就「{title}」{topic_extra}\
@@ -1788,6 +1822,9 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              {{\"stance\":\"學生的主要立場\",\"reasons\":\"學生提出的核心理由\",\
              \"claim\":\"學生最終主張的一句短句\"}}\n\
              claim：學生最終主張的一句短句（30 字內，不含理由，例如「該拉桿」「不拉桿」「視情況而定」）。\n\
+             只依學生自己說的話：學生只是附和或照抄引導者的說法不算他的立場，學生後來收回的說法也不算。\
+             學生從頭到尾沒有說出自己的立場（只回「都可以」「看情況」這類沒有理由的話、附和引導者、拒答或離題）時，\
+             claim 一律寫「未明確表態」，stance 也要寫明學生沒有表明立場。\n\
              只輸出 JSON。"
         ),
     }
@@ -1993,6 +2030,32 @@ pub fn parse_regroup(raw: &str, claim_count: usize) -> Option<Vec<(String, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_without_a_position_is_recognized_in_every_language() {
+        for claim in [
+            "未明確表態",
+            "「未明確表態」。",
+            " No clear position. ",
+            "no clear position",
+            "Sin postura clara",
+        ] {
+            assert!(is_no_clear_claim(claim), "{claim}");
+        }
+        for claim in [
+            "先自己想，再讓 AI 修飾",
+            "視情況而定",
+            "No clear position on X",
+        ] {
+            assert!(!is_no_clear_claim(claim), "{claim}");
+        }
+        assert_eq!(no_clear_claim("en"), "No clear position");
+        assert_eq!(no_clear_claim("ja"), "未明確表態");
+        for language in ["zh-TW", "en", "es"] {
+            let prompt = build_summary_prompt("t", &[], language);
+            assert!(prompt.contains(no_clear_claim(language)), "{language}");
+        }
+    }
 
     #[test]
     fn parse_summary_requires_all_fields() {
