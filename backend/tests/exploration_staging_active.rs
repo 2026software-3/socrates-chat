@@ -191,3 +191,64 @@ fn classroom_list_parses_uuids_and_rejects_garbage() {
     assert_eq!(parse_classroom_list(&format!(" {id} ,")).unwrap(), vec![id]);
     assert!(parse_classroom_list("not-a-uuid").is_err());
 }
+
+/// staging 回報（2026-12-09）：預設參數下，以本回合事件支持的 RESOLVE 一律被拒（unsupported_evidence_link），
+/// 待釐清項目解不掉。開研究參數後同一批要被接受，提示也要帶上完整的證據更新規則。
+#[sqlx::test]
+async fn research_parameters_let_staging_classrooms_resolve_debts_with_evidence(pool: PgPool) {
+    let a = actors(&pool).await;
+    for validated in [false, true] {
+        let first_turn = format!(
+            "Why do you prefer it?<<<META>>>{}",
+            json!({"question_type":"reason","exploration":first()})
+        );
+        let mut second = batch();
+        second["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":"Saving more lives","evidence":"saves five lives","previous_question_id":null}]);
+        second["debt_operations"] = json!([{"op":"RESOLVE","debt":"D1","evidence":"saves five lives","supporting_event":"event:0","resolution_reason":"Gave a reason"}]);
+        second["progress_class"] = json!("NEW_REASON");
+        let second_turn = format!(
+            "I see, saving lives matters to you.<<<META>>>{}",
+            json!({"question_type":"reason","exploration":second})
+        );
+        let ai = FakeAi::with(vec![
+            Script::Reply(vec![Box::leak(first_turn.into_boxed_str())]),
+            Script::Reply(vec![Box::leak(second_turn.into_boxed_str())]),
+        ]);
+        let mut c = config(vec![a.classroom.parse().unwrap()]);
+        c.exploration_parameters.validated_evidence_updates = validated;
+        c.exploration_parameters.version = format!("synthetic-validated-{validated}");
+        let app = test_app_with_config(pool.clone(), ai.clone(), c);
+        let id = start_conversation(&app, &a).await;
+        let (status, _) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = student_says_events(&app, &a, &id, "Because it saves five lives").await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (accepted, reason): (bool, String) = sqlx::query_as(
+            "SELECT accepted, reason FROM exploration_evaluations WHERE conversation_id=$1 ORDER BY revision DESC LIMIT 1",
+        )
+        .bind(id.parse::<Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (_, Json(r)) = state_row(&pool, &id).await.unwrap();
+        let open = r.debts.iter().filter(|d| d.status == "open").count();
+        let system = ai.requests.lock().unwrap()[1].system.clone();
+        if validated {
+            assert!(accepted, "evidence-linked RESOLVE is accepted: {reason}");
+            assert_eq!(open, 0, "the reason debt is resolved");
+            assert!(system.contains("Evidence updates:"), "full local prompt");
+        } else {
+            assert!(!accepted);
+            assert_eq!(reason, "unsupported_evidence_link");
+            assert_eq!(open, 1);
+            assert!(!system.contains("Evidence updates:"));
+        }
+        // 每位學生在每個活動題目只能開一場，下一輪前刪掉這一場
+        sqlx::query("DELETE FROM conversations WHERE id=$1")
+            .bind(id.parse::<Uuid>().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+}
