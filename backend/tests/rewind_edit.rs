@@ -60,12 +60,24 @@ async fn edit(
     content: &str,
     last: Uuid,
 ) -> Sent {
+    edit_as(app, Some(cookie), conv, message, content, last).await
+}
+
+/// 同 [`edit`]，`cookie` 為 `None` 時以未登入身分送出。
+async fn edit_as(
+    app: &Router,
+    cookie: Option<&str>,
+    conv: &str,
+    message: Uuid,
+    content: &str,
+    last: Uuid,
+) -> Sent {
     let res = send(
         app,
         json_req(
             "POST",
             &format!("/api/conversations/{conv}/messages/{message}/edit"),
-            Some(cookie),
+            cookie,
             Some(json!({"content": content, "last_message_id": last})),
         ),
     )
@@ -559,4 +571,173 @@ impl Unchanged<'_> {
         );
         assert_eq!(rows(self.pool, self.conv).await, self.rows);
     }
+}
+
+// ── 授權（F-43.3）：每個被擋下的情境都不能刪到任何一則訊息 ──
+
+/// 建立一場有兩輪的對話，回傳（對話、要編輯的第二則學生訊息、最後一則、目前的列）。
+async fn two_rounds(pool: &PgPool, app: &Router, a: &Actors) -> (String, Uuid, Uuid, Vec<Row>) {
+    let conv = start_conversation(app, a).await;
+    says(app, a, &conv, "我會轉向。").await;
+    says(app, a, &conv, "因為五個人比一個人重要。").await;
+    let before = rows(pool, &conv).await;
+    (conv, before[2].0, last_id(&before), before)
+}
+
+#[sqlx::test]
+async fn editing_requires_signing_in(pool: PgPool) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(2)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+
+    let sent = edit_as(&app, None, &conv, selected, "我改變主意了。", last).await;
+    check
+        .rejected(sent, StatusCode::UNAUTHORIZED, "unauthorized")
+        .await;
+}
+
+#[sqlx::test]
+async fn teachers_and_admins_cannot_edit_a_students_message(pool: PgPool) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(2)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+
+    for cookie in [&a.teacher, &a.admin] {
+        let sent = edit(&app, cookie, &conv, selected, "我改變主意了。", last).await;
+        check
+            .rejected(sent, StatusCode::FORBIDDEN, "forbidden")
+            .await;
+    }
+}
+
+#[sqlx::test]
+async fn another_student_cannot_see_or_edit_the_conversation(pool: PgPool) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(2)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+    let other = add_student(&app, &a, "sub-other", "other@example.com").await;
+
+    // 回 404 而不是 403：不透露這場對話存在
+    let sent = edit(&app, &other, &conv, selected, "我改變主意了。", last).await;
+    check
+        .rejected(sent, StatusCode::NOT_FOUND, "not_found")
+        .await;
+}
+
+async fn set_archived(app: &Router, a: &Actors, archived: bool) {
+    let res = send(
+        app,
+        json_req(
+            "PATCH",
+            &format!("/api/classrooms/{}", a.classroom),
+            Some(&a.teacher),
+            Some(json!({"is_archived": archived})),
+        ),
+    )
+    .await;
+    assert!(res.status().is_success(), "{}", res.status());
+}
+
+#[sqlx::test]
+async fn an_archived_classroom_is_read_only_until_restored(pool: PgPool) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(3)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+
+    set_archived(&app, &a, true).await;
+    let sent = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    check
+        .rejected(sent, StatusCode::CONFLICT, "classroom_archived")
+        .await;
+
+    // 復原後同一個請求就能成功
+    set_archived(&app, &a, false).await;
+    let (status, _) = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rows(&pool, &conv).await.len(), 4);
+}
+
+async fn remove_from_roster(app: &Router, a: &Actors, classroom: &str) {
+    let res = send(
+        app,
+        json_req(
+            "DELETE",
+            &format!("/api/classrooms/{classroom}/roster/student@example.com"),
+            Some(&a.admin),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test]
+async fn a_student_removed_from_the_roster_cannot_edit(pool: PgPool) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(2)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+
+    remove_from_roster(&app, &a, &a.classroom).await;
+    let sent = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    check
+        .rejected(sent, StatusCode::FORBIDDEN, "not_enrolled")
+        .await;
+}
+
+#[sqlx::test]
+async fn removal_from_the_conversations_classroom_blocks_writing_even_if_enrolled_elsewhere(
+    pool: PgPool,
+) {
+    let app = test_app_with_ai(pool.clone(), FakeAi::with(replies(2)));
+    let a = seed_actors(&app).await;
+    let (conv, selected, last, before) = two_rounds(&pool, &app, &a).await;
+    let check = Unchanged {
+        pool: &pool,
+        conv: &conv,
+        rows: before,
+    };
+    let elsewhere = create_classroom(&app, &a.teacher, "另一班").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &elsewhere, "student@example.com").await;
+    assert!(res.status().is_success());
+
+    remove_from_roster(&app, &a, &a.classroom).await;
+    // 還在別班名單內，所以能通過「是學生」的檢查；但已失去這間教室的權限（S-01.4），
+    // 比照從不在名單內的教室開始對話，回 404
+    let sent = edit(&app, &a.student, &conv, selected, "我改變主意了。", last).await;
+    check
+        .rejected(sent, StatusCode::NOT_FOUND, "not_found")
+        .await;
+    // 共用同一個檢查的一般送出也一樣被擋下
+    let (status, body) = student_says(&app, &a, &conv, "我改變主意了。").await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("not_found"))
+    );
+    assert_eq!(rows(&pool, &conv).await, check.rows);
 }
