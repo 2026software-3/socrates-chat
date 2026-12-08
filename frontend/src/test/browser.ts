@@ -160,6 +160,7 @@ const e2eHandlers = [
       generating: false,
       voice_realtime: false,
       guiding_questions: [],
+      suggest_end: false,
     }),
   ),
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),

@@ -10,7 +10,8 @@ use crate::{
     AppState, activity_store,
     ai::{
         AiError, AiRequest, ChatRole, ChatTurn, build_group_assign_prompt, build_regroup_prompt,
-        collect_background, parse_group_name, parse_regroup, regroup_user_message,
+        collect_background, is_no_clear_claim, no_clear_claim, parse_group_name, parse_regroup,
+        regroup_user_message,
     },
     ai_job_store,
     auth::RequireTeacher,
@@ -86,7 +87,22 @@ async fn try_assign(
         Some(source) => (source.language, source.user_id, Some(source.classroom_id)),
         None => ("zh-TW".to_owned(), None, None),
     };
-    let existing: Vec<String> = existing.into_iter().map(|(n,)| n).collect();
+    // 沒有表態的學生不交給 AI 分：直接進「未明確表態」群，不混進實質主張
+    if is_no_clear_claim(claim) {
+        let group =
+            upsert_group(&state.pool, activity, topic_id, no_clear_claim(&language)).await?;
+        sqlx::query("UPDATE summaries SET claim_group_id = $2 WHERE conversation_id = $1")
+            .bind(conversation)
+            .bind(group)
+            .execute(&state.pool)
+            .await?;
+        return Ok(());
+    }
+    let existing: Vec<String> = existing
+        .into_iter()
+        .map(|(n,)| n)
+        .filter(|n| !is_no_clear_claim(n))
+        .collect();
     let req = AiRequest {
         system: build_group_assign_prompt(topic, &existing, &language),
         messages: vec![ChatTurn {
@@ -292,7 +308,45 @@ async fn run_regroup(state: AppState, task: RegroupTask) {
 
 async fn regroup_groups(state: &AppState, task: &RegroupTask) -> Result<usize, &'static str> {
     let language = task.language.as_str();
-    let claims: Vec<String> = task.rows.iter().map(|(_, c, _)| c.clone()).collect();
+    // 「未明確表態」的主張自成一群，不交給 AI；其餘主張的編號要對回 `task.rows`
+    let (unclear, stated): (Vec<usize>, Vec<usize>) =
+        (0..task.rows.len()).partition(|&i| is_no_clear_claim(&task.rows[i].1));
+    let mut groups = if stated.is_empty() {
+        // 沒有呼叫 AI：按下時扣的額度退回
+        state.refund_ai(task.user, task.usage_slot);
+        Vec::new()
+    } else {
+        ask_regroup(state, task, &stated).await?
+    };
+    if !unclear.is_empty() {
+        // 群組名稱有唯一約束：AI 自己也取了同名群組時併在一起
+        let name = no_clear_claim(language);
+        match groups.iter_mut().find(|(n, _)| n == name) {
+            Some((_, members)) => members.extend(unclear),
+            None => groups.push((name.to_owned(), unclear)),
+        }
+    }
+    let count = groups.len();
+    apply_groups(state, task, groups)
+        .await
+        .map_err(|e| match e {
+            ApplyError::Archived => "classroom_archived",
+            ApplyError::Db(e) => {
+                tracing::error!(class = %db_error_class(&e), "regroup write failed");
+                "internal"
+            }
+        })?;
+    Ok(count)
+}
+
+/// 請 AI 分組 `rows` 中這些索引的主張；回傳的成員是 `task.rows` 的索引。
+async fn ask_regroup(
+    state: &AppState,
+    task: &RegroupTask,
+    rows: &[usize],
+) -> Result<Vec<(String, Vec<usize>)>, &'static str> {
+    let language = task.language.as_str();
+    let claims: Vec<String> = rows.iter().map(|&i| task.rows[i].1.clone()).collect();
     let req = AiRequest {
         system: build_regroup_prompt(&task.title, &claims, language),
         messages: vec![ChatTurn {
@@ -310,17 +364,10 @@ async fn regroup_groups(state: &AppState, task: &RegroupTask) -> Result<usize, &
         })
         .await
         .map_err(|_| "ai_unavailable")?;
-    let count = groups.len();
-    apply_groups(state, task, groups)
-        .await
-        .map_err(|e| match e {
-            ApplyError::Archived => "classroom_archived",
-            ApplyError::Db(e) => {
-                tracing::error!(class = %db_error_class(&e), "regroup write failed");
-                "internal"
-            }
-        })?;
-    Ok(count)
+    Ok(groups
+        .into_iter()
+        .map(|(name, members)| (name, members.into_iter().map(|i| rows[i]).collect()))
+        .collect())
 }
 
 enum ApplyError {

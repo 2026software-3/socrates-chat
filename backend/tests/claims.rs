@@ -171,6 +171,57 @@ async fn similar_claims_share_a_group_and_the_second_call_sees_existing_names(po
     );
 }
 
+/// 回歸（staging 2026-12-08）：只回「都可以」或附和引導者的學生，主張被 AI 併進實質主張群，
+/// 教師看不出有多少人沒表態。「未明確表態」自成一群，不交給 AI，重新分組時也一樣。
+#[sqlx::test]
+async fn claims_without_a_position_get_their_own_group_without_asking_the_ai(pool: PgPool) {
+    let s1 = summary("未明確表態", "學生只回答都可以");
+    let s2 = summary("該拉桿", "救五人比救一人重要");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(s1.into_boxed_str())]),
+        Reply(vec![Box::leak(s2.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+        Reply(vec!["{\"groups\":[{\"name\":\"拉桿\",\"members\":[1]}]}"]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+    finish(&app, &a.student, &act, &ai, &pool, 1).await;
+    finish(&app, &student2, &act, &ai, &pool, 3).await;
+
+    let names = |d: &Value| -> Vec<(String, i64)> {
+        let mut names: Vec<(String, i64)> = d["activities"][0]["topics"][0]["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["name"].as_str().unwrap().to_owned(),
+                    c["count"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let expected = vec![("拉桿".to_owned(), 1), ("未明確表態".to_owned(), 1)];
+    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    {
+        let reqs = ai.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 3, "沒表態的主張不呼叫 AI 分組");
+        assert_eq!(reqs[2].messages[0].content, "該拉桿");
+        assert!(!reqs[2].system.contains("未明確表態"), "{}", reqs[2].system);
+    }
+
+    let (status, _) = regroup(&app, Some(&a.teacher), &act).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    let reqs = ai.requests.lock().unwrap();
+    assert!(reqs[3].system.contains("1. 該拉桿"), "{}", reqs[3].system);
+    assert!(!reqs[3].system.contains("未明確表態"), "{}", reqs[3].system);
+}
+
 #[sqlx::test]
 async fn failed_grouping_leaves_the_claim_ungrouped_until_regroup(pool: PgPool) {
     let s1 = summary("該拉桿", "理由甲");

@@ -104,6 +104,65 @@ async fn retry_persists_a_complete_translated_set_and_cannot_replace_it(pool: Pg
     sqlx::migrate!().run(&pool).await.unwrap();
 }
 
+/// 回歸（staging 2026-12-08）：產生時西文翻譯失敗，`pending_languages` 一直停在 `["es"]`，西文欄位是中文，
+/// 重試也不會補（維度已完成就直接返回）。重試時只補待完成語言的名稱與說明，評分準則不動。
+#[sqlx::test]
+async fn retry_backfills_translations_that_failed_during_generation(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Script::Reply(vec![GENERATED]),
+        Script::Fail,
+        Script::Fail,
+        Script::Reply(vec![EN]),
+        Script::Reply(vec![ES]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let id = create(&app, &actors.teacher).await;
+    settle(&ai, 3).await;
+    let path = format!("/api/topics/{id}/dimensions");
+    let before = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
+    assert_eq!(before["pending_languages"], json!(["en", "es"]));
+    assert_eq!(before["dimensions"][0]["name"]["es"], "Conservation");
+
+    let accepted = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("{path}/retry"),
+            Some(&actors.teacher),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    let job = json_body(accepted).await;
+    let done = wait_for_job(&app, &actors.teacher, job["job_id"].as_str().unwrap()).await;
+    assert_eq!(done["status"], "ready", "{done}");
+
+    let after = json_body(send(&app, get(&path, Some(&actors.teacher))).await).await;
+    assert_eq!(after["pending_languages"], json!([]));
+    assert_eq!(after["dimensions"][0]["name"]["en"], "Conservation");
+    assert_eq!(
+        after["dimensions"][0]["description"]["en"],
+        "Conserve water"
+    );
+    assert_eq!(after["dimensions"][0]["name"]["es"], "Conservación");
+    assert_eq!(
+        after["dimensions"][5]["description"]["es"],
+        "Explicar las decisiones"
+    );
+    for (a, b) in before["dimensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(after["dimensions"].as_array().unwrap())
+    {
+        assert_eq!(a["name"]["zh_tw"], b["name"]["zh_tw"]);
+        assert_eq!(a["rubric"], b["rubric"]);
+    }
+    assert_eq!(ai.requests.lock().unwrap().len(), 5);
+}
+
 #[sqlx::test]
 async fn edits_are_localized_and_a_conversation_permanently_locks_the_rubric(pool: PgPool) {
     let ai = FakeAi::with(vec![

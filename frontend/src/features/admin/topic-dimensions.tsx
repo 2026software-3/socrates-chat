@@ -95,10 +95,16 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
             </div>
             {view.locked ? <p className="text-sm">{t('admin.dimensions.locked')}</p> : null}
             {view.pending_languages.includes(language) ? (
-              <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
+                {/* 產生時翻譯失敗的語言要能補翻；重試同一個端點，後端只補待完成語言的名稱與說明 */}
+                <Button size="sm" variant="outline" disabled={pending || generating} onClick={() => void retry()}>
+                  {t(pending || generating ? 'admin.dimensions.translating' : 'admin.dimensions.retryTranslation')}
+                </Button>
+              </div>
             ) : null}
             <DimensionsEditor
-              key={`${language}:${view.locked}`}
+              key={`${language}:${view.locked}:${view.pending_languages.join()}`}
               language={language}
               scoreStart={view.scale === "stance" ? -2 : 1}
               dimensions={view.dimensions}
