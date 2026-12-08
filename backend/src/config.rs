@@ -373,12 +373,20 @@ impl Config {
         exploration_parameters
             .validate()
             .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
+        let exploration_active_classrooms =
+            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         if (exploration_parameters.uncapped_axes
             || exploration_parameters.validated_evidence_updates)
-            && !exploration_local_active
+            && !research_parameters_allowed(
+                exploration_local_active,
+                exploration_shadow,
+                !exploration_active_classrooms.is_empty(),
+            )
         {
             return Err(ConfigError(
-                "uncapped axes require local-active exploration".into(),
+                "uncapped axes and validated evidence updates require local-active exploration, \
+                 or EXPLORATION_ACTIVE_CLASSROOMS without shadow mode"
+                    .into(),
             ));
         }
         let monitored_services = match env::var("MONITORED_SERVICES") {
@@ -439,8 +447,6 @@ impl Config {
             ));
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
-        let exploration_active_classrooms =
-            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         Ok(Self {
             exploration_shadow,
             exploration_local_active,
@@ -636,6 +642,16 @@ impl Config {
     }
 }
 
+/// 研究參數（軸不設上限、驗證過的證據更新）只給自主模式的對話：本機 local-active，
+/// 或 staging 列出的動態教室（2026-12-09 需求方同意）。同時開 shadow 時其他教室的 shadow 對話也會套到，所以不允許。
+pub fn research_parameters_allowed(
+    local_active: bool,
+    shadow: bool,
+    classrooms_listed: bool,
+) -> bool {
+    local_active || (classrooms_listed && !shadow)
+}
+
 /// `EXPLORATION_ACTIVE_CLASSROOMS`：逗號分隔的教室 UUID，空白與空項目略過。
 pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
     raw.split(',')
@@ -674,6 +690,24 @@ pub fn validate_local_exploration(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_parameters_only_reach_autonomous_conversations() {
+        assert!(
+            research_parameters_allowed(true, false, false),
+            "local-active"
+        );
+        assert!(
+            research_parameters_allowed(false, false, true),
+            "staging dynamic classrooms"
+        );
+        assert!(!research_parameters_allowed(false, false, false), "legacy");
+        assert!(!research_parameters_allowed(false, true, false), "shadow");
+        assert!(
+            !research_parameters_allowed(false, true, true),
+            "shadow conversations in other classrooms would get them too"
+        );
+    }
 
     #[test]
     fn brave_is_optional_even_when_requested() {
