@@ -608,7 +608,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v20");
+    assert_eq!(version, "dialogue-dimensions-v22");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -689,7 +689,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v19");
+    assert_eq!(version, "dialogue-dimensions-v21");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -734,7 +734,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v19");
+    assert_eq!(version, "dialogue-dimensions-v21");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -856,11 +856,16 @@ async fn converged_but_uncovered_turn_reminds_the_model_which_dimensions_are_mis
     assert!(system.contains(&format!("[{tag}]")), "{system}");
 }
 
+/// 收斂且六維都覆蓋：請求裡附收尾提醒（staging 2026-12-08 語音實測，原本什麼都不附，AI 多問 21 回合）。
 #[sqlx::test]
-async fn fully_covered_turn_gets_no_coverage_reminder(pool: PgPool) {
+async fn a_converged_fully_covered_turn_is_told_to_close(pool: PgPool) {
     let (system, last) =
         last_message_sent(&pool, true, &["d1", "d2", "d3", "d4", "d5", "d6"]).await;
-    assert_format_only(&system, &last);
+    assert!(!last.contains("不要收尾"), "{last}");
+    assert!(last.contains("這回合直接收尾"), "{last}");
+    let tag = note_tag(&last);
+    assert!(last.trim_end().ends_with(&format!("[/{tag}]")), "{last}");
+    assert!(system.contains(&format!("[{tag}]")), "{system}");
 }
 
 #[sqlx::test]
@@ -871,6 +876,7 @@ async fn not_yet_converged_turn_gets_no_coverage_reminder(pool: PgPool) {
 
 fn assert_format_only(system: &str, last: &str) {
     assert!(!last.contains("不要收尾"), "{last}");
+    assert!(!last.contains("這回合直接收尾"), "{last}");
     assert!(last.contains("<<<META>>>"), "{last}");
     let tag = note_tag(last);
     assert!(last.trim_end().ends_with(&format!("[/{tag}]")), "{last}");
