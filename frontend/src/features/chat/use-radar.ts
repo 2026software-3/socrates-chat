@@ -26,7 +26,7 @@ export function useRadar(conversationId: string, { pollMs = RADAR_POLL_MS, maxPo
   const spec = useMemo<PollSpec<RadarView>>(
     () => ({
       fetch: (signal) => api.get<RadarView>(`/api/conversations/${conversationId}/radar`, signal),
-      next: (r) => (r.status === 'pending' && !r.retryable ? 'poll-limited' : 'done'),
+      next: (r) => (!r.exploration && r.status === 'pending' && !r.retryable ? 'poll-limited' : 'done'),
       intervalMs: pollMs,
       maxMs: maxPollMs,
     }),

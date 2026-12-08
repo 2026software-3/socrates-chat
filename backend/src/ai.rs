@@ -501,6 +501,7 @@ impl MetaSplitter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMeta {
+    pub exploration: Option<serde_json::Value>,
     pub question_type: Option<String>,
     pub advance: bool,
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
@@ -528,6 +529,8 @@ pub fn parse_meta(raw: &str) -> TurnMeta {
 pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMeta {
     #[derive(Deserialize)]
     struct Raw {
+        #[serde(default)]
+        exploration: Option<serde_json::Value>,
         question_type: Option<String>,
         #[serde(default)]
         advance: bool,
@@ -537,6 +540,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
     }
     match extract_json::<Raw>(raw) {
         Some(r) => TurnMeta {
+            exploration: r.exploration,
             question_type: r
                 .question_type
                 .filter(|q| QUESTION_TYPES.contains(&q.as_str())),
@@ -552,6 +556,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
                 "turn META could not be parsed"
             );
             TurnMeta {
+                exploration: None,
                 question_type: None,
                 advance: false,
                 reason: None,
@@ -1333,6 +1338,9 @@ impl OpenAiProvider {
             }
             tracing::debug!(key = lease.index + 1, "sending AI request");
             attempts += 1;
+            if let Some(t) = crate::diagnostics::current_trace() {
+                t.request_sent();
+            }
             let res = self
                 .http
                 .post(format!("{}/{}", self.base_url, endpoint))
@@ -1373,6 +1381,11 @@ pub enum SseItem {
     /// 推理模型的推理內容；文字不保留，只用來表示模型已開始回應
     Reasoning,
     Done,
+    FinishReason,
+    Usage {
+        input: Option<u64>,
+        output: Option<u64>,
+    },
     Ignore,
     /// 串流內的錯誤區塊（HTTP 已回 200，內容卻是 `error`）。`capacity` 表示容量或限流類的錯誤
     /// （429、gRPC 的 ResourceExhausted），換一個模型有機會成功；其他錯誤換模型沒有幫助。
@@ -1444,8 +1457,14 @@ pub fn parse_sse_line(line: &str) -> Result<SseItem, AiError> {
     {
         return Ok(SseItem::Reasoning);
     }
+    if v["usage"].is_object() {
+        return Ok(SseItem::Usage {
+            input: v["usage"]["prompt_tokens"].as_u64(),
+            output: v["usage"]["completion_tokens"].as_u64(),
+        });
+    }
     if v["choices"][0]["finish_reason"].is_string() {
-        return Ok(SseItem::Done);
+        return Ok(SseItem::FinishReason);
     }
     Ok(SseItem::Ignore)
 }
@@ -1464,7 +1483,26 @@ impl SseDecoder {
         while let Some(i) = self.buf[start..].iter().position(|&b| b == b'\n') {
             let line = std::str::from_utf8(&self.buf[start..start + i])
                 .map_err(|_| AiError::unclassified())?;
-            items.push(parse_sse_line(line.trim_end())?);
+            let item = parse_sse_line(line.trim_end())?;
+            let has_usage = matches!(&item, SseItem::Usage { .. });
+            let has_finish = matches!(&item, SseItem::FinishReason);
+            items.push(item);
+            // Some compatible providers combine the final text, finish reason and usage.
+            if line.contains("\"usage\"")
+                && let Some(data) = line
+                    .strip_prefix("data:")
+                    .and_then(|d| serde_json::from_str::<serde_json::Value>(d.trim()).ok())
+            {
+                if !has_usage && data["usage"].is_object() {
+                    items.push(SseItem::Usage {
+                        input: data["usage"]["prompt_tokens"].as_u64(),
+                        output: data["usage"]["completion_tokens"].as_u64(),
+                    });
+                }
+                if !has_finish && data["choices"][0]["finish_reason"].is_string() {
+                    items.push(SseItem::FinishReason);
+                }
+            }
             start += i + 1;
         }
         self.buf.drain(..start);
@@ -1479,6 +1517,8 @@ struct ChatBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -1512,6 +1552,9 @@ impl OpenAiProvider {
             model: &target.model,
             reasoning_effort: self.reasoning_effort.as_deref(),
             stream: true,
+            stream_options: crate::diagnostics::current_trace()
+                .filter(|t| t.capture_usage)
+                .map(|_| serde_json::json!({"include_usage":true})),
         };
         let is_last_model = index == self.targets.len() - 1;
         self.send_with_failover(&target.keys, "chat/completions", &body, is_last_model)
@@ -1567,49 +1610,51 @@ impl OpenAiProvider {
         trace: Option<std::sync::Arc<crate::diagnostics::AiTrace>>,
     ) -> AiStream {
         let (tx, rx) = mpsc::channel(32);
-        tokio::spawn(crate::telemetry::inherit_trace(async move {
-            let note = |attempts: i32, index: usize| {
-                if let Some(trace) = &trace {
-                    trace.note(attempts, &self.targets[index].model);
-                }
-            };
-            let mut current = res;
-            loop {
-                match pump(current, &tx).await {
-                    Pump::Finished => return,
-                    Pump::Failed(error) => {
-                        let _ = tx
-                            .send(Err(error
-                                .with_model(&self.targets[index].model)
-                                .add_attempts(attempts)))
-                            .await;
-                        return;
+        tokio::spawn(crate::diagnostics::inherit_ai_trace(
+            crate::telemetry::inherit_trace(async move {
+                let note = |attempts: i32, index: usize| {
+                    if let Some(trace) = &trace {
+                        trace.note(attempts, &self.targets[index].model);
                     }
-                    Pump::CapacityBeforeContent => {
-                        // 呼叫端已經放棄（例如首字逾時後重試）：不要再替沒人讀的回覆消耗備援額度
-                        if tx.is_closed() {
+                };
+                let mut current = res;
+                loop {
+                    match pump_with_usage(current, &tx, trace.as_deref()).await {
+                        Pump::Finished => return,
+                        Pump::Failed(error) => {
+                            let _ = tx
+                                .send(Err(error
+                                    .with_model(&self.targets[index].model)
+                                    .add_attempts(attempts)))
+                                .await;
                             return;
                         }
-                        tracing::warn!(
-                            model = %self.targets[index].model,
-                            "AI model reported a capacity error before any content, trying the next model"
-                        );
-                        match self.first_available(index + 1, &req).await {
-                            Ok((next, res, current_attempts)) => {
-                                current = res;
-                                index = next;
-                                attempts += current_attempts;
-                                note(attempts, index);
-                            }
-                            Err(error) => {
-                                let _ = tx.send(Err(error.add_attempts(attempts))).await;
+                        Pump::CapacityBeforeContent => {
+                            // 呼叫端已經放棄（例如首字逾時後重試）：不要再替沒人讀的回覆消耗備援額度
+                            if tx.is_closed() {
                                 return;
+                            }
+                            tracing::warn!(
+                                model = %self.targets[index].model,
+                                "AI model reported a capacity error before any content, trying the next model"
+                            );
+                            match self.first_available(index + 1, &req).await {
+                                Ok((next, res, current_attempts)) => {
+                                    current = res;
+                                    index = next;
+                                    attempts += current_attempts;
+                                    note(attempts, index);
+                                }
+                                Err(error) => {
+                                    let _ = tx.send(Err(error.add_attempts(attempts))).await;
+                                    return;
+                                }
                             }
                         }
                     }
                 }
-            }
-        }));
+            }),
+        ));
         ReceiverStream::new(rx).boxed()
     }
 }
@@ -1622,7 +1667,13 @@ enum Pump {
     CapacityBeforeContent,
 }
 
-async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>>) -> Pump {
+async fn pump_with_usage(
+    res: reqwest::Response,
+    tx: &mpsc::Sender<Result<AiChunk, AiError>>,
+    trace: Option<&crate::diagnostics::AiTrace>,
+) -> Pump {
+    let capture = trace.is_some_and(|t| t.capture_usage);
+    let mut finish_seen = false;
     let mut bytes = res.bytes_stream();
     let mut decoder = SseDecoder::default();
     let mut started = false;
@@ -1662,9 +1713,21 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>
                     });
                 }
                 SseItem::Done => return Pump::Finished,
+                SseItem::FinishReason if !capture => return Pump::Finished,
+                SseItem::FinishReason => {
+                    finish_seen = true;
+                }
+                SseItem::Usage { input, output } => {
+                    if let Some(t) = trace {
+                        t.usage(input, output);
+                    }
+                }
                 SseItem::Reasoning | SseItem::Ignore => {}
             }
         }
+    }
+    if capture && finish_seen {
+        return Pump::Finished;
     }
     // 連線在看到結束標記前就斷了：視為失敗，不能當作完整回覆
     Pump::Failed(AiError::classified(
@@ -2424,6 +2487,7 @@ mod tests {
         assert_eq!(
             m,
             TurnMeta {
+                exploration: None,
                 question_type: None,
                 advance: false,
                 reason: None,
@@ -2472,6 +2536,24 @@ mod tests {
     }
 
     #[test]
+    fn combined_final_chunk_keeps_text_usage_and_finish_signal() {
+        let mut decoder = SseDecoder::default();
+        let frame = serde_json::json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7}});
+        let items = decoder.push(format!("data: {frame}\n").as_bytes()).unwrap();
+        assert_eq!(
+            items,
+            vec![
+                SseItem::Delta("ok".into()),
+                SseItem::Usage {
+                    input: Some(11),
+                    output: Some(7)
+                },
+                SseItem::FinishReason
+            ]
+        );
+    }
+
+    #[test]
     fn sse_line_parsing() {
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{\"content\":\"嗨\"}}]}"),
@@ -2480,7 +2562,7 @@ mod tests {
         assert_eq!(parse_sse_line("data: [DONE]"), Ok(SseItem::Done));
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"),
-            Ok(SseItem::Done)
+            Ok(SseItem::FinishReason)
         );
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{}}]}"),
@@ -2787,6 +2869,7 @@ mod tests {
                 model: "m",
                 reasoning_effort,
                 stream: true,
+                stream_options: None,
             })
             .unwrap()
         };
@@ -3149,6 +3232,34 @@ mod tests {
         let text =
             collect_background(&ai, any_request(), std::time::Duration::from_millis(200)).await;
         assert!(text.is_err());
+    }
+
+    #[tokio::test]
+    async fn local_usage_is_read_after_finish_reason_and_scoped_to_each_request() {
+        use axum::{Json, Router, http::header, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app=Router::new().route("/chat/completions",post(|Json(body):Json<serde_json::Value>|async move {
+            assert_eq!(body["stream_options"]["include_usage"],true);
+            ([(header::CONTENT_TYPE,"text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7}}\ndata: [DONE]\n")
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let keys = Arc::new(KeyPool::new(vec!["synthetic-test-key".into()]).unwrap());
+        let mut ai = OpenAiProvider::new(&url, keys, "synthetic-model");
+        ai.http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (result, trace) = crate::diagnostics::traced_usage(
+            collect_background(&ai, any_request(), Duration::from_secs(5)),
+            true,
+        )
+        .await;
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(trace.requests, 1);
+        let usage = trace.usage.unwrap();
+        assert_eq!((usage.input, usage.output), (Some(11), Some(7)));
+        let (_, other) = crate::diagnostics::traced_usage(async {}, true).await;
+        assert!(other.usage.is_none());
+        assert_eq!(other.requests, 0);
+        server.abort();
     }
 
     #[tokio::test]

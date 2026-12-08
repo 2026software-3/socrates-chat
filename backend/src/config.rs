@@ -9,6 +9,14 @@ use crate::key_pool::{KeyPool, merge_keys, parse_key_lines};
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub exploration_shadow: bool,
+    pub exploration_local_active: bool,
+    pub exploration_view_enabled: bool,
+    pub exploration_parameters: crate::dialogue_scoring::Parameters,
+    pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
+    /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
+    /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
+    pub exploration_active_classrooms: Vec<uuid::Uuid>,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -324,6 +332,55 @@ impl Config {
     }
 
     pub fn from_env() -> Result<Self, ConfigError> {
+        let exploration_local_active =
+            env::var("EXPLORATION_MODE").as_deref() == Ok("local-active");
+        let exploration_strategy = match env::var("EXPLORATION_STRATEGY_MODE").as_deref() {
+            Err(env::VarError::NotPresent) | Ok("disabled") => None,
+            Ok("semantic") if exploration_local_active => {
+                let policy = crate::exploration_strategy::Policy {
+                    structured_output: parse_or("EXPLORATION_STRUCTURED_OUTPUT", false)?,
+                    max_candidates: parse_or("EXPLORATION_STRATEGY_MAX_CANDIDATES", 6)?,
+                    test_response_language: env::var("EXPLORATION_STRATEGY_TEST_LANGUAGE").ok(),
+                };
+                if !policy.valid() {
+                    return Err(ConfigError("strategy candidate limit must be 1..12".into()));
+                }
+                Some(policy)
+            }
+            _ => {
+                return Err(ConfigError(
+                    "semantic strategy requires local-active mode; Q control is not enabled".into(),
+                ));
+            }
+        };
+        let exploration_shadow = match env::var("EXPLORATION_MODE").as_deref() {
+            Err(env::VarError::NotPresent) | Ok("legacy") => false,
+            Ok("shadow") => true,
+            Ok("local-active") => false,
+            _ => {
+                return Err(ConfigError(
+                    "EXPLORATION_MODE must be legacy, shadow or local-active".into(),
+                ));
+            }
+        };
+        let exploration_parameters: crate::dialogue_scoring::Parameters =
+            match env::var("EXPLORATION_PARAMETERS_JSON") {
+                Ok(raw) => serde_json::from_str(&raw)
+                    .map_err(|_| ConfigError("invalid EXPLORATION_PARAMETERS_JSON".into()))?,
+                Err(env::VarError::NotPresent) => Default::default(),
+                Err(_) => return Err(ConfigError("invalid EXPLORATION_PARAMETERS_JSON".into())),
+            };
+        exploration_parameters
+            .validate()
+            .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
+        if (exploration_parameters.uncapped_axes
+            || exploration_parameters.validated_evidence_updates)
+            && !exploration_local_active
+        {
+            return Err(ConfigError(
+                "uncapped axes require local-active exploration".into(),
+            ));
+        }
         let monitored_services = match env::var("MONITORED_SERVICES") {
             Ok(value) => crate::service_monitor::MonitoredService::parse(&value)?,
             Err(env::VarError::NotPresent) => Vec::new(),
@@ -348,6 +405,8 @@ impl Config {
             }
         };
         let app_base_url = required("APP_BASE_URL")?.trim_end_matches('/').to_string();
+        let listen_addr = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+        validate_local_exploration(exploration_local_active, &listen_addr, &app_base_url)?;
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
@@ -380,7 +439,17 @@ impl Config {
             ));
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
+        let exploration_active_classrooms =
+            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         Ok(Self {
+            exploration_shadow,
+            exploration_local_active,
+            exploration_view_enabled: exploration_local_active
+                || !exploration_active_classrooms.is_empty()
+                || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
+            exploration_parameters,
+            exploration_strategy,
+            exploration_active_classrooms,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -439,7 +508,7 @@ impl Config {
             cookie_secure: env::var("COOKIE_SECURE")
                 .map(|v| v != "false")
                 .unwrap_or(true),
-            listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
+            listen_addr,
             trusted_proxies: crate::client_ip::parse_cidrs(
                 &env::var("TRUSTED_PROXIES").unwrap_or_default(),
             )
@@ -552,6 +621,54 @@ impl Config {
             app_base_url,
         })
     }
+}
+
+impl Config {
+    /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
+    pub fn exploration_dynamic_available(&self) -> bool {
+        self.exploration_local_active || !self.exploration_active_classrooms.is_empty()
+    }
+
+    /// 在這間教室新建立的對話是否走動態維度模式。
+    pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
+        self.exploration_local_active
+            || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
+    }
+}
+
+/// `EXPLORATION_ACTIVE_CLASSROOMS`：逗號分隔的教室 UUID，空白與空項目略過。
+pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse().map_err(|_| {
+                ConfigError("EXPLORATION_ACTIVE_CLASSROOMS must list classroom UUIDs".into())
+            })
+        })
+        .collect()
+}
+
+/// Local autonomous experiment cannot be enabled in release builds or on public listeners/origins.
+pub fn validate_local_exploration(
+    enabled: bool,
+    listen: &str,
+    origin: &str,
+) -> Result<(), ConfigError> {
+    let local_listener = listen
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback());
+    let local_origin = reqwest::Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1");
+    if enabled && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
+        return Err(ConfigError(
+            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
