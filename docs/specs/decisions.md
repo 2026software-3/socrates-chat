@@ -883,6 +883,8 @@ Given / When / Then：
 未解問題留在總結，不實作班級平均／跨學生動態軸比較。參數、去重與呈現保持實驗性。
 `local-active` 直接供本地親測，**正式部署不切換**；既有 shadow／legacy 與歷史資料保留。
 2026-12-09 起 staging 可用 `EXPLORATION_ACTIVE_CLASSROOMS` 對指定教室的新對話啟用同一套動態模式（release build 可用，回覆沿用維度對話的結構化串流：`reply` 排第一、邊收邊顯示，供應商不支援時退回分隔標記）；其他教室、個人練習與既有對話不變，正式環境不設定。
+
+**2026-12-09 需求方決定：staging 指定教室也可開研究參數。** `validated_evidence_updates`（驗證過的證據更新，含 `RESOLVE` 以本回合事件為依據）與 `uncapped_axes` 原本只限本機 local-active；現在也允許在設了 `EXPLORATION_ACTIVE_CLASSROOMS` 且未開 shadow 的環境使用，讓 staging 指定教室走 #910 本機測試的完整提示版本（參數同 `backend/eval/dialogue_scoring/local-research-parameters.json`）。同時開 shadow 時仍拒絕啟動，避免其他教室的 shadow 對話套到研究參數。起因：staging 用預設參數時，模型以事件支持的 `RESOLVE` 每次都被拒收（`unsupported_evidence_link`），9 回合只接受 3 回合，待釐清項目無法解決，對話停在釐清。參數只套用在設定後新建立的對話；語意策略（Phase A）仍限本機，正式環境不設定。
 高並行逾時及未完成驗證繼續列為待辦，不以較低並行度的通過視為修復。
 
 
