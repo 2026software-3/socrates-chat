@@ -100,6 +100,8 @@ export type ConversationDetail = Conversation & {
   generating: boolean
   voice_realtime: boolean
   guiding_questions: string[]
+  /** 請學生考慮結束：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束 */
+  suggest_end: boolean
 }
 
 export type SentMessage = Message & { auto_ended: boolean }

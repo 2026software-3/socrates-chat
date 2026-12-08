@@ -469,12 +469,13 @@ async fn generate(
             .is_some_and(foreign);
     let vague_note = conv.dimension_rules.then_some(()).and_then(|()| {
         let student = messages.last().filter(|m| m.role == "student")?;
-        let previous = messages.iter().rev().find(|m| m.role == "ai")?;
-        crate::dimension_dialogue::vague_reply_note(
-            &conv.language,
-            &student.content,
-            &previous.content,
-        )
+        // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
+        let previous = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "ai")
+            .map_or("", |m| m.content.as_str());
+        crate::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
     });
     let history: Vec<ChatTurn> = messages
         .into_iter()
@@ -639,7 +640,7 @@ async fn generate(
                     "message_id": saved.message_id,
                     "question_type": meta.question_type,
                     "stage": saved.stage,
-                    "suggest_end": saved.converge_ready,
+                    "suggest_end": saved.suggest_end,
                     "ended": saved.ended,
                 }),
             ),
@@ -901,27 +902,54 @@ fn log_attempt_failure(
 struct Saved {
     message_id: Uuid,
     stage: i16,
-    converge_ready: bool,
+    suggest_end: bool,
     ended: bool,
     released: bool,
 }
 
-/// 題目維度、已覆蓋維度，以及上一則 AI 回覆問過的維度。上一則 AI 回覆一律算問過，不看語音聽了多少：
-/// 前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
+/// 何時請學生考慮按「結束討論」：
+/// - 對話已達 AI 可以收尾的條件（收斂；維度對話還要六維都覆蓋），只是模型這回合還沒收尾；
+/// - 或 AI 已經道別（標 `wrap_up`、不以問號結尾），對話卻因條件未達而沒有結束，例如學生要求提早結束。
+///   學生隨時可主動結束（S-03.3），這時不給結束按鈕，畫面就卡在 AI 道別之後（staging 2026-12-08 敷衍 C）。
+///
+/// 維度對話只看收斂時，第 3、4 回合就跳出提示，AI 卻還要再問十回合的維度（同日認真組）。
+pub(crate) fn suggest_end(
+    converge_ready: bool,
+    coverage_ready: bool,
+    last_ai: Option<(&str, Option<&str>)>,
+) -> bool {
+    let farewell = last_ai.is_some_and(|(text, question_type)| {
+        question_type == Some("wrap_up") && !ends_with_question(text)
+    });
+    (converge_ready && coverage_ready) || farewell
+}
+
+/// 題目維度、已覆蓋維度、上一則 AI 回覆問過的維度，以及這場對話裡 AI 問過的所有維度。AI 回覆一律算問過，
+/// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
+/// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
+/// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
 const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
         COALESCE((SELECT question_dimensions FROM messages
-                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}')
+                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}'),
+        COALESCE((SELECT array_agg(DISTINCT d) FROM messages m, unnest(m.question_dimensions) d
+                  WHERE m.conversation_id=c.id AND m.role='ai'), '{}')
      FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
+
+type DimensionState = (
+    Option<serde_json::Value>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+);
 
 async fn dimension_context(
     pool: &sqlx::PgPool,
     id: Uuid,
 ) -> Result<(serde_json::Value, Vec<String>, Vec<String>), sqlx::Error> {
-    let (dimensions, covered, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
-        sqlx::query_as(DIMENSION_STATE_SQL)
-            .bind(id)
-            .fetch_one(pool)
-            .await?;
+    let (dimensions, covered, asked, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
     Ok((
         dimensions.unwrap_or(serde_json::Value::Null),
         covered,
@@ -944,21 +972,46 @@ async fn dimension_coverage(
         return Ok((Vec::new(), true));
     }
     // Same row lock as stage/closing, so a retry or concurrent request cannot overwrite progress.
-    let (dimensions, previous, asked): (Option<serde_json::Value>, Vec<String>, Vec<String>) =
-        sqlx::query_as(DIMENSION_STATE_SQL)
-            .bind(conv.id)
-            .fetch_one(&mut *tx)
-            .await?;
-    let covered = meta.dimensions.covered(&previous, &asked);
-    let complete = dimensions.is_none()
-        || crate::dimension_dialogue::IDS
-            .iter()
-            .all(|id| covered.iter().any(|c| c == id));
+    let (dimensions, previous, _, ever_asked): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
+        .bind(conv.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let covered = meta.dimensions.covered(&previous, &ever_asked);
+    let complete = coverage_complete(dimensions.as_ref(), &covered);
     Ok((covered, complete))
 }
 
+/// 題目沒有維度時免除覆蓋要求（S-03.3）。
+fn coverage_complete(dimensions: Option<&serde_json::Value>, covered: &[String]) -> bool {
+    dimensions.is_none()
+        || crate::dimension_dialogue::IDS
+            .iter()
+            .all(|id| covered.iter().any(|c| c == id))
+}
+
+/// 對話目前是否該顯示「可以結束了」：給重新載入的詳情用，判斷與 SSE `done` 的 `suggest_end` 相同。
+pub(crate) async fn current_suggest_end(
+    pool: &sqlx::PgPool,
+    conv: &Conversation,
+    last: Option<&Message>,
+) -> Result<bool, sqlx::Error> {
+    let coverage_ready = if conv.dimension_rules {
+        let (dimensions, covered, _, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
+            .bind(conv.id)
+            .fetch_one(pool)
+            .await?;
+        coverage_complete(dimensions.as_ref(), &covered)
+    } else {
+        true
+    };
+    let last_ai = last
+        .filter(|m| m.role == "ai")
+        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
+    Ok(suggest_end(conv.converge_ready, coverage_ready, last_ai))
+}
+
 /// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
-fn ends_with_question(text: &str) -> bool {
+pub(crate) fn ends_with_question(text: &str) -> bool {
     text.trim_end_matches(|c: char| {
         c.is_whitespace() || matches!(c, '"' | '\'' | '」' | '』' | ')' | '）' | '”' | '’')
     })
@@ -1053,7 +1106,11 @@ async fn save_reply(
     Ok(Some(Saved {
         message_id,
         stage: new_stage,
-        converge_ready,
+        suggest_end: suggest_end(
+            converge_ready,
+            coverage_ready,
+            Some((text, meta.question_type.as_deref())),
+        ),
         ended,
         released: release,
     }))
@@ -1084,6 +1141,25 @@ mod tests {
         ] {
             assert!(!ends_with_question(closing), "{closing}");
         }
+    }
+
+    #[test]
+    fn the_end_suggestion_waits_for_coverage_and_follows_a_farewell() {
+        let question = Some(("那如果只是潤飾呢？", Some("perspective")));
+        // 收斂但六維還沒問完：AI 還要繼續問，不催學生結束
+        assert!(!suggest_end(true, false, question));
+        assert!(suggest_end(true, true, question));
+        assert!(!suggest_end(false, true, question));
+        // AI 已道別但條件未達、對話沒結束：要給學生結束按鈕
+        let farewell = Some(("是的，對話就先到這裡，謝謝你。", Some("wrap_up")));
+        assert!(suggest_end(false, false, farewell));
+        // 標 wrap_up 卻仍在提問，不算道別
+        assert!(!suggest_end(
+            false,
+            false,
+            Some(("你還有什麼想補充的嗎？", Some("wrap_up")))
+        ));
+        assert!(!suggest_end(false, false, None));
     }
 
     #[test]

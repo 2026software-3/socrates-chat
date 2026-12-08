@@ -171,6 +171,8 @@ pub(crate) struct Detail {
     voice_realtime: bool,
     /// 該題目目前的引導問題（S-04.8）；題目已不存在或沒有引導問題時為空
     guiding_questions: Vec<String>,
+    /// 請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束
+    suggest_end: bool,
 }
 
 #[utoipa::path(
@@ -413,6 +415,8 @@ pub(crate) async fn detail(
     // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
     let generating = state.live.is_live(id);
     let messages = load_messages(&state, id).await?;
+    let suggest_end =
+        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,
@@ -426,6 +430,7 @@ pub(crate) async fn detail(
             None => state.voice_nodes.any_available(&state).await,
         },
         guiding_questions,
+        suggest_end,
     }))
 }
 
