@@ -486,6 +486,11 @@ async fn complete_json_sends_the_schema_and_returns_text_model_and_usage() {
         let req = &seen[0];
         assert!(family.authenticated(&req.headers), "{family:?}");
         assert!(req.body.contains("zz_marker_field"), "{family:?}: schema");
+        if matches!(family, Family::OpenAi) {
+            let body: Value = serde_json::from_str(&req.body).unwrap();
+            assert_eq!(body["response_format"]["type"], "json_schema");
+            assert_eq!(body["response_format"]["json_schema"]["strict"], true);
+        }
         assert!(req.body.contains(SYSTEM_TEXT), "{family:?}: system");
         assert!(req.body.contains(STUDENT_TEXT), "{family:?}: input");
     }
@@ -853,5 +858,18 @@ async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     for s in SENTINELS {
         assert!(!logs.contains(s), "logs leak {s}");
+    }
+}
+
+#[tokio::test]
+async fn local_request_trace_gets_provider_usage_without_reading_shared_last_usage() {
+    for family in FAMILIES {
+        let (endpoint, _) = spawn(Reply::stream(family.stream_body(true))).await;
+        let p = provider(family, &endpoint);
+        let ((_, error), trace) = crate::diagnostics::traced_usage(drain(&p), true).await;
+        assert!(error.is_none());
+        assert_eq!(trace.requests, 1);
+        let usage = trace.usage.unwrap();
+        assert_eq!((usage.input, usage.output), (Some(11), Some(7)));
     }
 }
