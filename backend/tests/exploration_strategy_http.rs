@@ -72,6 +72,75 @@ async fn structured_transport_uses_one_completion_per_turn_and_only_displays_rep
     );
 }
 
+/// staging 全開（2026-12-09）：語意策略模式搭配結構化串流（不開緩衝的 structured_output），
+/// schema 帶 strategy，學生只收到 reply，策略分析與分數照常記錄。
+#[sqlx::test]
+async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
+    let mut c = test_config();
+    c.exploration_local_active = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters.validated_evidence_updates = true;
+    c.exploration_strategy = Some(Policy::default());
+    let scripts = [true, false]
+        .into_iter()
+        .map(|first| {
+            let body = json!({"reply":"Why?","question_type":"reason","exploration":batch(first)})
+                .to_string();
+            let (head, tail) = body.split_at(4);
+            Script::Reply(vec![
+                Box::leak(head.to_string().into_boxed_str()),
+                Box::leak(tail.to_string().into_boxed_str()),
+            ])
+        })
+        .collect();
+    let ai = FakeAi::structured(scripts);
+    let app = test_app_with_config(pool.clone(), ai.clone(), c);
+    let a = seed_actors(&test_app(pool.clone())).await;
+    let id = start_conversation(&app, &a).await;
+    for text in ["I prefer pulling", "Because fairness matters"] {
+        let events = student_says_events(&app, &a, &id, text).await.1.unwrap();
+        let shown: String = events
+            .iter()
+            .filter(|(kind, _)| kind == "delta")
+            .map(|(_, data)| data["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, "Why?", "only the reply field reaches the student");
+    }
+    {
+        let schemas = ai.schemas.lock().unwrap();
+        assert_eq!(
+            schemas.len(),
+            2,
+            "every strategy turn streams structured output"
+        );
+        assert!(
+            schemas[0].schema["properties"]["exploration"]["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key("strategy")
+        );
+        let system = &ai.requests.lock().unwrap()[0].system;
+        assert!(!system.contains("<<<META>>>"), "one output format only");
+        assert!(system.contains("PHASE_A_SEMANTIC_STRATEGY"));
+    }
+    let report = json_body(
+        send(
+            &app,
+            get(
+                &format!("/api/conversations/{id}/exploration/debug"),
+                Some(&a.student),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["snapshot"]["scores"]["p"], 15.);
+    assert!(
+        !report["snapshot"]["strategy"]["analysis"].is_null(),
+        "{report}"
+    );
+}
+
 #[sqlx::test]
 async fn invalid_structured_output_never_leaks_partial_body_or_commits_scores(pool: PgPool) {
     let mut c = test_config();

@@ -197,11 +197,11 @@ async fn local_debug_is_owner_only_disabled_without_local_flag_and_records_faile
 #[test]
 fn local_config_rejects_public_listener_or_origin() {
     use socrates_chat_backend::config::validate_local_exploration as validate;
-    assert!(validate(true, "0.0.0.0:3000", "http://localhost:5173").is_err());
-    assert!(validate(true, "127.0.0.1:3000", "https://example.test").is_err());
-    assert!(validate(false, "0.0.0.0:3000", "https://example.test").is_ok());
+    assert!(validate(true, false, "0.0.0.0:3000", "http://localhost:5173").is_err());
+    assert!(validate(true, false, "127.0.0.1:3000", "https://example.test").is_err());
+    assert!(validate(false, false, "0.0.0.0:3000", "https://example.test").is_ok());
     assert_eq!(
-        validate(true, "127.0.0.1:3000", "http://localhost:5173").is_ok(),
+        validate(true, false, "127.0.0.1:3000", "http://localhost:5173").is_ok(),
         cfg!(debug_assertions)
     );
 }
