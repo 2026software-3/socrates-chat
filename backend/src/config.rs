@@ -414,7 +414,12 @@ impl Config {
         };
         let app_base_url = required("APP_BASE_URL")?.trim_end_matches('/').to_string();
         let listen_addr = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
-        validate_local_exploration(exploration_local_active, &listen_addr, &app_base_url)?;
+        validate_local_exploration(
+            exploration_local_active,
+            parse_or("EXPLORATION_STAGING_UNLOCK", false)?,
+            &listen_addr,
+            &app_base_url,
+        )?;
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
@@ -666,8 +671,11 @@ pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
 }
 
 /// Local autonomous experiment cannot be enabled in release builds or on public listeners/origins.
+/// local-active 預設只准本機 debug build。`staging_unlock`（`EXPLORATION_STAGING_UNLOCK=true`）解除這個限制，
+/// 讓 staging 的 release build 也能開 #910 全部功能（2026-12-09 需求方決定）；正式環境不設定。
 pub fn validate_local_exploration(
     enabled: bool,
+    staging_unlock: bool,
     listen: &str,
     origin: &str,
 ) -> Result<(), ConfigError> {
@@ -678,9 +686,10 @@ pub fn validate_local_exploration(
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
         .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1");
-    if enabled && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
+    if enabled && !staging_unlock && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
         return Err(ConfigError(
-            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL"
+            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL \
+             (or EXPLORATION_STAGING_UNLOCK=true on staging)"
                 .into(),
         ));
     }
@@ -690,6 +699,17 @@ pub fn validate_local_exploration(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_unlock_lets_local_active_run_on_a_public_host() {
+        let (listen, origin) = ("0.0.0.0:3000", "https://staging.example.test");
+        assert!(validate_local_exploration(true, false, listen, origin).is_err());
+        assert!(validate_local_exploration(true, true, listen, origin).is_ok());
+        assert!(
+            validate_local_exploration(false, false, listen, origin).is_ok(),
+            "legacy needs no unlock"
+        );
+    }
 
     #[test]
     fn research_parameters_only_reach_autonomous_conversations() {

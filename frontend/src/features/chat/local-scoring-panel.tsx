@@ -52,10 +52,13 @@ export function ScorePlot({ metric, label, rows, threshold }: {
 }
 
 export function LocalScoringLayout({ conversationId, children }: { conversationId: string; children: ReactNode }) {
-  const enabled = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
-    && new URLSearchParams(window.location.search).get('addcDebug') === '1'
+  // 明確加 ?addcDebug=1 才讀；真正的把關在後端（只有 local-active 才有這個端點，staging 可用 EXPLORATION_STAGING_UNLOCK 開啟）。
+  // 本機開發一律顯示面板；其他環境要讀到資料才顯示，端點不存在就靜默停止。
+  const enabled = new URLSearchParams(window.location.search).get('addcDebug') === '1'
+  const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
   const [data, setData] = useState<Inspection>()
   const [error, setError] = useState('')
+  const visible = enabled && (localDev || data !== undefined)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -65,17 +68,18 @@ export function LocalScoringLayout({ conversationId, children }: { conversationI
         const result = await api.get<Inspection>(`/api/conversations/${conversationId}/exploration/debug`, controller.signal)
         if (!controller.signal.aborted) { setData(result); setError('') }
       } catch (e) {
-        if (!controller.signal.aborted) setError(isApiError(e) && e.status === 404 ? '此對話未啟用本地探索模式。' : '讀取失敗；稍後自動重試。')
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => { void read() }, 3000)
+        const unavailable = isApiError(e) && e.status === 404
+        if (!controller.signal.aborted) setError(unavailable ? '此對話未啟用本地探索模式。' : '讀取失敗；稍後自動重試。')
+        if (unavailable && !localDev) return
       }
+      if (!controller.signal.aborted) timer = setTimeout(() => { void read() }, 3000)
     }
     void read()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [conversationId, enabled])
-  return <div className={enabled ? 'grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
+  }, [conversationId, enabled, localDev])
+  return <div className={visible ? 'grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-    {enabled && <aside aria-label="本地函式研究" className="space-y-3 self-start rounded border p-3 xl:sticky xl:top-4 xl:max-h-[90vh] xl:overflow-y-auto">
+    {visible && <aside aria-label="本地函式研究" className="space-y-3 self-start rounded border p-3 xl:sticky xl:top-4 xl:max-h-[90vh] xl:overflow-y-auto">
       <h2 className="font-semibold">本地函式研究</h2>
       <p className="text-muted-foreground text-xs">每 3 秒更新；只讀取紀錄，不呼叫 AI。缺值不補 0。</p>
       {error ? <p role="status">{error}{data ? ' 下方保留上次成功讀取的資料。' : ''}</p> : null}
