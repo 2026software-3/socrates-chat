@@ -156,6 +156,11 @@ impl GenaiProvider {
         req: AiRequest,
         schema: Option<ReplySchema>,
     ) -> Result<AiStream, AiError> {
+        let trace = crate::diagnostics::current_trace();
+        if let Some(t) = &trace {
+            t.note(1, &self.target.model);
+            t.request_sent();
+        }
         let messages = req
             .messages
             .into_iter()
@@ -185,13 +190,18 @@ impl GenaiProvider {
         let stream = response.stream.filter_map(move |event| {
             let usage = usage.clone();
             let model = model.clone();
+            let trace = trace.clone();
             async move {
                 match event {
                     Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(AiChunk::Text(chunk.content))),
                     Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(AiChunk::ReasoningStarted)),
                     Ok(ChatStreamEvent::End(end)) => {
                         if let Some(u) = end.captured_usage {
-                            *usage.lock().expect("usage lock poisoned") = TokenUsage::from(&u);
+                            let measured = TokenUsage::from(&u);
+                            if let Some(t) = &trace {
+                                t.usage(measured.input, measured.output);
+                            }
+                            *usage.lock().expect("usage lock poisoned") = measured;
                         }
                         None
                     }
@@ -223,6 +233,11 @@ impl AiProvider for GenaiProvider {
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        let trace = crate::diagnostics::current_trace();
+        if let Some(t) = &trace {
+            t.note(1, &self.target.model);
+            t.request_sent();
+        }
         let chat_req = ChatRequest::new(vec![ChatMessage::user(req.input.to_string())])
             .with_system(req.system);
         let options = ChatOptions::default()
@@ -241,6 +256,10 @@ impl AiProvider for GenaiProvider {
             .map_err(|e| classify(&e).with_model(&model))?;
 
         *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
+        if let Some(t) = &trace {
+            let usage = TokenUsage::from(&response.usage);
+            t.usage(usage.input, usage.output);
+        }
         let used_model = response.provider_model_iden.model_name.to_string();
         crate::book_recommendations::trace::record(
             "ai_usage",

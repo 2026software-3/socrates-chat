@@ -333,3 +333,28 @@ POST 無需傳送對話內容。200 為已成功，202 為背景產生中，之�
 401／403／404 沿用既有授權規則；進行中或空對話為 409，AI 額度不足為 429。失敗結果不包含模型原始輸出。完整規則見 [摘要論證樹](../specs/summary-argument-tree.md)。
 
 #635：題目維度 API 的回應新增 `scale`（`legacy`／`stance`），`rubric` 五個字串分別依舊刻度對應 1～5、新刻度對應 -2～2。新題目產生立場維度；新題目對話不設回合上限，AI 收斂由後端額外檢查六維覆蓋，學生仍可主動結束。
+
+## ADDC v0.2 實驗預覽
+
+`GET /api/conversations/{id}/exploration`：僅已開通學生本人；其他學生回 404，未登入回 401，角色不符回 403。管理者不取得分析原文。預覽開關未開或對話沒有 shadow 狀態時回 `status: unavailable` 與空 axes。
+
+回應：`schema_version`, `parameter_version`, `status`（complete/partial/unavailable）, `experimental`, `axes`（branch_id,label,score,debt,stance_summary,evidence_refs）, `remaining_questions`（id,branch_id,question,critical）, `termination_reason`。新增 `axis_cap`：數值表示該對話單軸上限（舊場100），null 表示本地未封頂。未封頂時 `score` 可超過100，為原始累積探索成果；舊伺服器缺欄位視為100。圖表刻度不是得分上限，與立場刻度無關；不提供 H 作雷達軸。未評估、拒絕的批次或尚在進行中標示 partial。人工結束仍可使用原 endpoint，不補造最後回合分數。
+
+獨立預覽啟用時，有 shadow 狀態的 `GET .../radar` 另附 `exploration` 欄位，前端以它取代立場圖；舊回應不增加此欄位。此預覽不接管現有評分、彙整或終止。剩餘問題可與既有總結並讀；總結及按需完整論點樹仍依實際逐字稿產生。
+
+
+### 本地 ADDC 自主收尾除錯（2026-12-02）
+
+`EXPLORATION_MODE=local-active` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
+規則見 [本地自主收尾決策](../specs/ADDC-v0.2-local-autonomy.md)。正式環境預設不變。
+
+`GET /api/conversations/{id}/exploration/debug`：僅啟用本地功能、且為該本地對話的學生擁有者可讀。
+回傳 `snapshot`、`evaluations[].debug`（P/D/H/F 輸入、輸出、delta、事件／債務、候選與 actual_ended）、
+`calls[].measurements`（聊天／總結分開、token、模型介面呼叫數、provider 請求數與實測延遲）。
+`conversation_status`／`actual_termination_reason` 區分實際結束與候選；缺少 provider usage 為 null。
+200 回應使用 `Cache-Control: no-store`；401 未登入、403 不符學生資格、404 非擁有者／功能關閉／非本地對話。
+敏感分析不得送進管理介面或日誌；除錯 GET 不呼叫 AI。
+
+
+
+本地 debug 的 score_series 支援分函式部分觀測：scoring_status=partial 時 P/D 可有數值，但 H/F 為 null、原因為 H_AND_F_UNOBSERVED。不得補0或把 snapshot 的參考值當成當輪量測。evaluations[].debug 另保留 progress_observed、實際 applied_gain、reason_codes、clarification_target_retained 及 resolved_operations；不對一般學生／教師／管理者新增除錯資訊。

@@ -27,8 +27,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, continuation_instruction,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
+        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
         continuation_instruction_structured, language_instruction, language_retry_instruction,
         rules_version,
     },
@@ -428,7 +428,20 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    let dimension_context = if conv.dimension_rules {
+    let exploration = crate::exploration_store::context(&state.pool, conv.id)
+        .await
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
+    let local = exploration
+        .as_ref()
+        .is_some_and(|c| c.registry.local_autonomy);
+    let exploration_structured = exploration
+        .as_ref()
+        .and_then(|c| c.registry.strategy.as_ref())
+        .is_some_and(|s| s.policy.structured_output);
+    if local && !state.config.exploration_local_active {
+        return Err(event("error", json!({"code":"local_experiment_disabled"})));
+    }
+    let dimension_context = if conv.dimension_rules && !local {
         Some(
             dimension_context(&state.pool, conv.id)
                 .await
@@ -451,7 +464,8 @@ async fn generate(
     };
     // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
     // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
-    let mut structured = conv.dimension_rules && route.ai.supports_structured_chat();
+    let mut structured =
+        exploration.is_none() && conv.dimension_rules && route.ai.supports_structured_chat();
     // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
     let settings = state.config.language_guard;
     let foreign = |m: &Message| {
@@ -467,16 +481,18 @@ async fn generate(
             .rev()
             .find(|m| m.role == "ai")
             .is_some_and(foreign);
-    let vague_note = conv.dimension_rules.then_some(()).and_then(|()| {
-        let student = messages.last().filter(|m| m.role == "student")?;
-        // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
-        let previous = messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "ai")
-            .map_or("", |m| m.content.as_str());
-        crate::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
-    });
+    let vague_note = (conv.dimension_rules && !local)
+        .then_some(())
+        .and_then(|()| {
+            let student = messages.last().filter(|m| m.role == "student")?;
+            // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
+            let previous = messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "ai")
+                .map_or("", |m| m.content.as_str());
+            crate::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
+        });
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -532,7 +548,8 @@ async fn generate(
             messages: history.clone(),
         };
         // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
-        if !conv.dimension_rules
+        if !local
+            && !conv.dimension_rules
             && conv.turn_count >= state.config.wrap_up_turn as i32
             && let Some(last) = req.messages.last_mut()
         {
@@ -546,9 +563,27 @@ async fn generate(
             last.content
                 .push_str(&crate::dimension_dialogue::wrap_note(tag, reminder));
         }
-        if risky && let Some(last) = req.messages.last_mut() {
+        if risky
+            && !local
+            && let Some(last) = req.messages.last_mut()
+        {
             last.content.push_str("\n\n");
             last.content.push_str(language_instruction(&conv.language));
+        }
+        if let Some(context) = &exploration {
+            if local {
+                req.system =
+                    crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+            } else {
+                req.system
+                    .push_str(&crate::exploration_store::prompt(context, &conv.language));
+            }
+            if context.registry.strategy.is_some() {
+                crate::exploration_strategy::bound_messages(&mut req.messages);
+                if !exploration_structured {
+                    crate::exploration_strategy::append_protocol_note(&mut req);
+                }
+            }
         }
         req
     };
@@ -558,6 +593,7 @@ async fn generate(
         settings,
     };
 
+    let mut measurements = Vec::new();
     let mut outcome = None;
     let mut classroom_unavailable = false;
     let mut retry = 0;
@@ -566,15 +602,32 @@ async fn generate(
         let (result, trace) = crate::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(
-                route.ai.as_ref(),
-                state,
-                reply,
-                &req,
-                guard,
-                conv.dimension_rules,
-                structured,
-            )),
+            diagnostics::traced_usage(
+                async {
+                    if exploration.is_some() {
+                        attempt_exploration(
+                            route.ai.as_ref(),
+                            state,
+                            reply,
+                            &req,
+                            exploration_structured,
+                        )
+                        .await
+                    } else {
+                        attempt(
+                            route.ai.as_ref(),
+                            state,
+                            reply,
+                            &req,
+                            guard,
+                            conv.dimension_rules,
+                            structured,
+                        )
+                        .await
+                    }
+                },
+                local,
+            ),
         )
         .await;
         activity.record(
@@ -585,6 +638,37 @@ async fn generate(
             result.as_ref().err().map(|(error, _)| error),
             &trace,
         );
+        if local {
+            measurements.push(crate::exploration_debug::measurement(
+                "chat_reply",
+                retry,
+                started.elapsed().as_secs_f64() * 1000.,
+                &trace,
+                result.is_ok(),
+            ));
+            if exploration
+                .as_ref()
+                .is_some_and(|c| c.registry.strategy.is_some())
+                && let Some(m) = measurements.last_mut()
+            {
+                m["prompt_window"] = json!({"messages":req.messages.len(),
+                    "message_characters":req.messages.iter().map(|m|m.content.chars().count()).sum::<usize>(),
+                    "system_characters":req.system.chars().count(),"semantic_analysis":"shared_chat_call"});
+                m["structured_output"] = json!(exploration_structured);
+                if exploration_structured {
+                    m["structured_schema_version"] = json!(crate::exploration_structured::VERSION);
+                    m["response_delivery"] = json!("buffered_after_shape_validation");
+                    m["schema_characters"] = json!(
+                        crate::exploration_structured::schema()
+                            .to_string()
+                            .chars()
+                            .count()
+                    );
+                    m["prompt_window"]["scope"] =
+                        json!("context_before_structured_transport_wrapper");
+                }
+            }
+        }
         match result {
             Ok(r) => {
                 outcome = Some(r);
@@ -608,6 +692,16 @@ async fn generate(
             Err(_) => retry += 1,
         }
     }
+    if local && let Some(context) = &exploration {
+        crate::exploration_debug::record_calls(
+            state,
+            conv.id,
+            context.student_id,
+            "chat_reply",
+            &measurements,
+        )
+        .await;
+    }
     let Some((text, meta)) = outcome else {
         if classroom_unavailable {
             reply.fail_with(CLASSROOM_UNAVAILABLE);
@@ -621,7 +715,17 @@ async fn generate(
     } else {
         GenerationClaim::ReleaseWithReply
     };
-    match save_reply(state, conv, &text, &meta, claim, structured).await {
+    match save_reply(
+        state,
+        conv,
+        &text,
+        &meta,
+        claim,
+        structured,
+        exploration.as_ref(),
+    )
+    .await
+    {
         Ok(Some(saved)) => Ok(Done {
             event: event(
                 "done",
@@ -695,6 +799,80 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
 
 /// 一次 AI 呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
 /// 語言檢驗攔下時從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
+async fn attempt_exploration(
+    ai: &dyn AiProvider,
+    state: &AppState,
+    reply: &LiveReply,
+    req: &AiRequest,
+    structured: bool,
+) -> Result<(String, TurnMeta), (AiError, bool)> {
+    if structured {
+        // Local experiment: one buffered structured completion, under the total
+        // response deadline. No JSON or unvalidated reply is streamed to students.
+        let completion = tokio::time::timeout(
+            state.config.ai_total_timeout,
+            ai.complete_json(crate::exploration_structured::request(req)),
+        )
+        .await
+        .map_err(|_| (AiError::classified(Failure::Timeout), false))?
+        .map_err(|e| (e, false))?;
+        let (text, meta) =
+            crate::exploration_structured::decode(&completion.content).map_err(|e| (e, false))?;
+        reply.delta(&text);
+        return Ok((text, meta));
+    }
+    let start = Instant::now();
+    // 建立連線與等待第一個片段共用同一個首 token 期限（S-03.5）
+    let first_token_deadline = start + state.config.ai_first_token_timeout;
+    let total_deadline = start + state.config.ai_total_timeout;
+
+    let mut stream = match timeout_at(first_token_deadline, ai.stream_chat(req.clone())).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(error)) => return Err((error, false)),
+        Err(_) => return Err((AiError::classified(Failure::Timeout), false)),
+    };
+    let mut got_chunk = false;
+    let mut emitted = false;
+    let mut splitter = MetaSplitter::default();
+    let mut text = String::new();
+    loop {
+        let limit = if got_chunk {
+            total_deadline
+        } else {
+            first_token_deadline.min(total_deadline)
+        };
+        match timeout_at(limit, stream.next()).await {
+            Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
+            Ok(Some(Err(error))) => return Err((error, emitted)),
+            Ok(None) => break,
+            Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+            Ok(Some(Ok(AiChunk::Text(chunk)))) => {
+                // 空片段（模型開始推理）也算首個 token，但沒有文字可送
+                got_chunk = true;
+                let out = splitter.push(&chunk);
+                if !out.is_empty() {
+                    emitted = true;
+                    text.push_str(&out);
+                    reply.delta(&out);
+                }
+            }
+        }
+    }
+    let delimited = splitter.has_meta();
+    let (rest, meta_raw) = splitter.finish();
+    if !rest.is_empty() {
+        emitted = true;
+        text.push_str(&rest);
+        reply.delta(&rest);
+    }
+    if text.trim().is_empty() {
+        return Err((AiError::invalid_output(), emitted));
+    }
+    let text = text.trim().to_string();
+    let meta = crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+    Ok((text, meta))
+}
+
 async fn attempt(
     ai: &dyn AiProvider,
     state: &AppState,
@@ -954,6 +1132,7 @@ async fn save_reply(
     meta: &TurnMeta,
     claim: GenerationClaim,
     structured: bool,
+    exploration: Option<&crate::exploration_store::Context>,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
@@ -970,16 +1149,20 @@ async fn save_reply(
     } else {
         stage
     };
-    let converge_ready = ready || (stage == 3 && meta.advance);
-    let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
-    // 收尾是結束語，不是問句：模型把仍以問號結尾的訊息標成 `wrap_up` 時不結束對話（staging d05d6e43）。
-    let closing = meta.question_type.as_deref() == Some("wrap_up")
+    let local = exploration.is_some_and(|c| c.registry.local_autonomy);
+    let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
+    let (covered, coverage_ready) = if local {
+        (Vec::new(), true)
+    } else {
+        dimension_coverage(&mut tx, conv, meta).await?
+    };
+    let mut closing = !local
+        && meta.question_type.as_deref() == Some("wrap_up")
         && !ends_with_question(text)
         && coverage_ready
         && (converge_ready
             || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
-    let release = claim == GenerationClaim::ReleaseWithReply && !closing;
-    // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。
+    let mut release = claim == GenerationClaim::ReleaseWithReply && !closing;
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (
              INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
@@ -999,7 +1182,7 @@ async fn save_reply(
     ))
     .bind(conv.id)
     .bind(text)
-    .bind(if conv.dimension_rules { crate::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
+    .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) { crate::exploration_store::local_rule_version(&context.registry) } else if conv.dimension_rules { crate::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
     .bind(&meta.question_type)
     .bind(&meta.reason)
     .bind(new_stage)
@@ -1012,6 +1195,33 @@ async fn save_reply(
     let Some((message_id,)) = saved else {
         return Ok(None);
     };
+    if let Some(context) = exploration {
+        let applied = crate::exploration_store::save(
+            &mut tx,
+            conv.id,
+            message_id,
+            context,
+            meta.exploration.as_ref(),
+            text,
+        )
+        .await?;
+        if local {
+            // The server's freshly evaluated scores decide, not legacy sticky readiness
+            // or the model's question_type/closing flag. Never end a rejected/replayed turn.
+            closing = applied
+                .as_ref()
+                .is_some_and(|r| r.candidate == crate::argument_registry::Candidate::WrappingUp);
+            converge_ready = applied
+                .as_ref()
+                .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
+            release = release && !closing;
+            sqlx::query("UPDATE conversations SET converge_ready=$2 WHERE id=$1")
+                .bind(conv.id)
+                .bind(converge_ready)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     let writable = match conv.classroom_id {
         Some(room) if closing => crate::classrooms::ensure_writable(&mut *tx, room)
             .await
@@ -1028,6 +1238,10 @@ async fn save_reply(
     } else {
         false
     };
+    if local && let Some(context) = exploration {
+        sqlx::query("UPDATE exploration_evaluations SET debug=jsonb_set(debug,'{actual_ended}',$3::jsonb) WHERE conversation_id=$1 AND student_message_id=$2 AND debug IS NOT NULL")
+            .bind(conv.id).bind(context.student_id).bind(json!(ended)).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     if ended {
         crate::summary::spawn_generation(state.clone(), conv.id, 1);

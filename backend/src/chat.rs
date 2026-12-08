@@ -259,6 +259,16 @@ pub(crate) async fn create(
         }
         Err(e) => return Err(e.into()),
     };
+    if state.config.exploration_shadow || state.config.exploration_local_active {
+        crate::exploration_store::initialize_with_strategy(
+            &mut tx,
+            c.id,
+            &state.config.exploration_parameters,
+            state.config.exploration_local_active,
+            state.config.exploration_strategy.clone(),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(c)))
 }
@@ -565,7 +575,7 @@ struct TurnState {
 /// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
 macro_rules! turn_state_columns {
     () => {
-        "turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language"
+        "turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language"
     };
 }
 
@@ -597,12 +607,12 @@ async fn claim_turn(
         "WITH c AS (
              UPDATE conversations SET turn_count = turn_count + 1,
                     language = COALESCE($6, language),
-                    generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
-                    status = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
-                    ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
+                    generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
+                    status = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
+                    ended_at = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language
+        "    RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
@@ -639,11 +649,10 @@ async fn claim_answered_turn(
     let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 language = COALESCE($4, language),
-                generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
+                generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING ",
-        turn_state_columns!(),
+        " RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
