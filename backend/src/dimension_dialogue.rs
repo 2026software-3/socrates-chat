@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ai::META_DELIM;
 
-pub const VERSION: &str = "dialogue-dimensions-v19";
+pub const VERSION: &str = "dialogue-dimensions-v21";
 pub const IDS: [&str; 6] = ["d1", "d2", "d3", "d4", "d5", "d6"];
 
 /// 模型常把「沒有」寫成 null；當成空值，不讓單一欄位讓整段 META 解析失敗。
@@ -195,7 +195,7 @@ Closing: brief closing, no question, no request for a summary. Otherwise ask one
 }
 
 /// 結構化輸出的規則版本。
-pub const STRUCTURED_VERSION: &str = "dialogue-dimensions-v20";
+pub const STRUCTURED_VERSION: &str = "dialogue-dimensions-v22";
 
 /// 結構化輸出：格式由 API 的 JSON schema 保證，提示只要說明每個欄位的意思；正文放在 `reply` 欄位。
 const STRUCTURED_OUTPUT_FORMAT: &str = "OUTPUT FORMAT (mandatory on every turn): respond with ONE JSON object that follows the \
@@ -283,7 +283,8 @@ pub fn coverage_reminder(
 responded to these dimensions: {}. Do not close and do not use wrap_up this turn; acknowledge the \
 student's answer, then naturally ask about one of them. Use perspective or clarify, never counterexample. If the student \
 already gave a view on one of them on their own, ask one short question to confirm that view instead of exploring it again; \
-do not ask again about dimensions not listed here.",
+build every question on a principle the student already stated (\"Going by what you said about …, would you also …?\") \
+instead of asking it as a brand new topic; do not ask again about dimensions not listed here.",
             missing
                 .iter()
                 .map(|(id, name)| format!("{id} \"{name}\""))
@@ -295,7 +296,8 @@ do not ask again about dimensions not listed here.",
 estudiante aún no ha respondido a estas dimensiones: {}. No cierres ni uses wrap_up en este turno; \
 reconoce la respuesta del estudiante y pregunta de forma natural por una de ellas. Usa perspective o clarify, nunca \
 counterexample. Si el estudiante ya opinó por su cuenta sobre una de ellas, haz una pregunta breve para confirmar esa opinión \
-en vez de explorarla de nuevo; no vuelvas a preguntar por dimensiones que no estén en esta lista.",
+en vez de explorarla de nuevo; apoya cada pregunta en un principio que el estudiante ya dijo («Según lo que dijiste sobre …, \
+¿también …?») en lugar de plantearla como un tema nuevo; no vuelvas a preguntar por dimensiones que no estén en esta lista.",
             missing
                 .iter()
                 .map(|(id, name)| format!("{id} \"{name}\""))
@@ -305,7 +307,8 @@ en vez de explorarla de nuevo; no vuelvas a preguntar por dimensiones que no est
         _ => format!(
             "（系統提醒，不是學生說的話）原收斂條件已達成，但學生尚未回應以下維度：{}。\
 這回合不要收尾、不要使用 wrap_up；先承接學生的回答，再自然地改問其中一個維度。題型用 perspective 或 clarify，\
-不要再用 counterexample。學生若已主動談過其中某個維度，就用一句短問題請他確認那個看法，不要重新展開；不在清單上的維度不要再問。",
+不要再用 counterexample。學生若已主動談過其中某個維度，就用一句短問題請他確認那個看法，不要重新展開；提問時先接學生自己說過的原則\
+（例如「照你前面說的…，那…你也這樣看嗎？」），不要當成全新的題目；不在清單上的維度不要再問。",
             missing
                 .iter()
                 .map(|(id, name)| format!("{id}「{name}」"))
@@ -329,11 +332,38 @@ pub fn turn_note(
 exactly as the system prompt requires, even though earlier assistant messages in the history do not show it. \
 Keep dimension IDs, JSON field names and bracketed annotations such as （關鍵詞：…） out of the visible reply."
     );
-    if converged && let Some(reminder) = coverage_reminder(language, dimensions, covered) {
+    if converged {
         note.push('\n');
-        note.push_str(&reminder);
+        note.push_str(
+            &coverage_reminder(language, dimensions, covered)
+                .unwrap_or_else(|| closing_note(language).to_string()),
+        );
     }
     note
+}
+
+/// 原收斂條件與六維都已完成（題目沒有維度時只看收斂）：要模型這回合就收尾。只寫在系統提示裡時，
+/// 長串一問一答的歷史會蓋過它（staging 2026-12-08 語音實測，完成後又追問 21 回合），所以放在學生訊息後。
+/// 收尾回覆會讓對話自動結束，因此不能再請學生按結束按鈕。
+pub fn closing_note(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "(System reminder, not from the student) Convergence and every dimension are complete. Close this \
+turn: in one or two sentences recall the position the student stated in their own words and thank them; ask no question \
+and raise no new counterexample; use wrap_up. The discussion then ends automatically, so do not ask the student to press \
+any button and do not say it can continue later."
+        }
+        "es" => {
+            "(Recordatorio del sistema, no lo dijo el estudiante) La convergencia y todas las dimensiones están \
+completas. Cierra en este turno: en una o dos frases recuerda la postura que el estudiante expresó con sus propias \
+palabras y agradécele; no hagas ninguna pregunta ni plantees nuevos contraejemplos; usa wrap_up. La discusión termina \
+sola, así que no le pidas que pulse ningún botón ni digas que puede continuar después."
+        }
+        _ => {
+            "（系統提醒，不是學生說的話）原收斂條件與所有維度都已完成。這回合直接收尾：用一兩句回顧學生自己說過的主張並道謝，\
+不提問、不再舉反例，題型用 wrap_up。對話會自動結束，不要請學生按任何按鈕，也不要說之後還能繼續。"
+        }
+    }
 }
 
 /// 同 [`turn_note`]，依回覆格式決定內容：分隔標記格式每回合都要重複 META 的格式要求；
@@ -348,9 +378,10 @@ pub fn turn_note_for(
     if !structured {
         return Some(turn_note(language, dimensions, covered, converged));
     }
-    converged
-        .then(|| coverage_reminder(language, dimensions, covered))
-        .flatten()
+    converged.then(|| {
+        coverage_reminder(language, dimensions, covered)
+            .unwrap_or_else(|| closing_note(language).to_string())
+    })
 }
 
 /// 敷衍回覆的上限：含漢字時算去掉標點後的字數，其他語言算詞數。學生自己在提問時不算。
@@ -624,8 +655,8 @@ mod tests {
 
     #[test]
     fn version_is_bumped_for_the_stage_advance_rules() {
-        assert_eq!(VERSION, "dialogue-dimensions-v19");
-        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v20");
+        assert_eq!(VERSION, "dialogue-dimensions-v21");
+        assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v22");
     }
 
     /// 第 3 階段只用一句規則。#895 加的嚴格條件（只回應一個不算收斂等）讓 `gpt-5.4-mini` 在該收斂時
@@ -1122,6 +1153,11 @@ mod tests {
                 "{note}"
             );
             assert_eq!(note.contains("不要收尾"), expect_coverage, "{note}");
+            assert_eq!(
+                note.contains("這回合直接收尾"),
+                converged && done.len() == 6,
+                "{note}"
+            );
         }
         assert!(turn_note("en", &serde_json::Value::Null, &[], true).contains(META_DELIM));
     }
@@ -1165,6 +1201,44 @@ mod tests {
             "{es}"
         );
         assert!(es.contains("No cierres") && es.contains("wrap_up"), "{es}");
+        assert!(zh.contains("照你前面說的"), "{zh}");
+        assert!(en.contains("Going by what you said"), "{en}");
+        assert!(es.contains("Según lo que dijiste"), "{es}");
+    }
+
+    /// 回歸（staging 2026-12-08 語音實測 6171ce29）：第 11 回合就已收斂且六維都覆蓋，但沒有任何提醒要模型收尾，
+    /// AI 又追問 21 回合、連用 15 次反例；學生抗議後 AI 收尾（對話自動結束）卻還叫學生按「結束討論」。
+    #[test]
+    fn a_finished_dialogue_is_told_to_close_now_in_every_language() {
+        for (language, phrases) in [
+            (
+                "zh-TW",
+                ["這回合直接收尾", "wrap_up", "不提問", "不要請學生按"],
+            ),
+            (
+                "en",
+                [
+                    "Close this turn",
+                    "wrap_up",
+                    "ask no question",
+                    "do not ask the student to press",
+                ],
+            ),
+            (
+                "es",
+                [
+                    "Cierra en este turno",
+                    "wrap_up",
+                    "no hagas ninguna pregunta",
+                    "no le pidas que pulse",
+                ],
+            ),
+        ] {
+            let note = closing_note(language);
+            for phrase in phrases {
+                assert!(note.contains(phrase), "{language}: {note}");
+            }
+        }
     }
 
     #[test]
@@ -1330,8 +1404,13 @@ mod tests {
             None
         );
         assert_eq!(
-            turn_note_for("zh-TW", &six_dimensions(), &all, true, true),
+            turn_note_for("zh-TW", &six_dimensions(), &all, false, true),
             None
+        );
+        let closing = turn_note_for("zh-TW", &six_dimensions(), &all, true, true).unwrap();
+        assert!(
+            closing.contains("這回合直接收尾") && !closing.contains(META_DELIM),
+            "{closing}"
         );
         let reminder = turn_note_for("zh-TW", &six_dimensions(), &partial, true, true).unwrap();
         assert!(
