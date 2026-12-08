@@ -17988,7 +17988,8 @@
               "messages",
               "generating",
               "voice_realtime",
-              "guiding_questions"
+              "guiding_questions",
+              "suggest_end"
             ],
             "properties": {
               "generating": {
@@ -18007,6 +18008,10 @@
                 "items": {
                   "$ref": "#/components/schemas/Message"
                 }
+              },
+              "suggest_end": {
+                "type": "boolean",
+                "description": "請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束"
               },
               "voice_realtime": {
                 "type": "boolean",
