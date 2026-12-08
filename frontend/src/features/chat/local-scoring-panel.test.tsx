@@ -31,13 +31,26 @@ it('does not fetch developer data without explicit opt-in', () => {
   expect(get).not.toHaveBeenCalled()
 })
 
-it('never enables developer data in a production build', () => {
+it('stays hidden in a production build when the server has no local exploration', async () => {
   vi.stubEnv('DEV', false)
   window.history.replaceState({}, '', '/?addcDebug=1')
-  const get = vi.spyOn(api, 'get')
+  const get = vi.spyOn(api, 'get').mockRejectedValue(new ApiError(404, 'not_found', ''))
   render(<LocalScoringLayout conversationId="test">對話</LocalScoringLayout>)
-  expect(get).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  expect(screen.getByText('對話')).toBeInTheDocument()
   expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+})
+
+it('shows debug scores in a production build when the server provides them (staging unlock)', async () => {
+  vi.stubEnv('DEV', false)
+  window.history.replaceState({}, '', '/?addcDebug=1')
+  vi.spyOn(api, 'get').mockResolvedValue({
+    prompt_version: 'test-version', score_series: [],
+    snapshot: { candidate: 'EXPLORING', scores: { p: 0, d: 0, h: 0, f: 0.12 }, parameters: { stagnation_threshold: 0.8, ready_threshold: 0.7 } },
+  })
+  render(<LocalScoringLayout conversationId="test">對話</LocalScoringLayout>)
+  expect(await screen.findByText('尚無評分回合。')).toBeInTheDocument()
+  expect(screen.getByRole('complementary')).toBeInTheDocument()
 })
 
 it('loads owner debug scores only when explicitly enabled locally', async () => {
