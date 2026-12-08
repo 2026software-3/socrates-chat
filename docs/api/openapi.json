@@ -11456,6 +11456,120 @@
         }
       }
     },
+    "/api/conversations/{id}/messages/{message_id}/edit": {
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
+        "description": "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+        "operationId": "edit_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "對話 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "所選的學生訊息 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditedMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_message / invalid_language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：對話或訊息不存在，或不屬於自己",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/conversations/{id}/radar": {
       "get": {
         "tags": [
@@ -18235,6 +18349,31 @@
           },
           "scale": {
             "type": "string"
+          }
+        }
+      },
+      "EditedMessage": {
+        "type": "object",
+        "required": [
+          "content",
+          "last_message_id"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "修改後的內容；限制與一般送出相同"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "同一般送出：這一回合的對話語言，省略時沿用對話目前的語言"
+          },
+          "last_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "前端畫面上最後一則訊息的 ID。與資料庫不同時拒絕：另一個分頁已經送出或編輯過，畫面已過期"
           }
         }
       },
