@@ -501,7 +501,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v12");
+    assert_eq!(version, "dialogue-dimensions-v18");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -582,7 +582,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v11");
+    assert_eq!(version, "dialogue-dimensions-v17");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -627,7 +627,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v11");
+    assert_eq!(version, "dialogue-dimensions-v17");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -773,4 +773,50 @@ fn assert_format_only(system: &str, last: &str) {
 fn note_tag(last: &str) -> String {
     let start = last.find("[system-note-").expect(last) + 1;
     last[start..start + last[start..].find(']').unwrap()].to_string()
+}
+
+#[sqlx::test]
+async fn a_perfunctory_reply_adds_the_note_to_the_request_only(pool: PgPool) {
+    let asking = r#"我懂了；那如果只是潤飾呢？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#;
+    let ai = FakeAi::with(vec![Reply(vec![asking]), Reply(vec![asking])]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    say(&app, &actors, &conversation).await;
+    let response = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conversation}/messages"),
+            Some(&actors.student),
+            Some(json!({"content":"嗯"})),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+
+    {
+        let requests = ai.requests.lock().unwrap();
+        let first = &requests[0].messages.last().unwrap().content;
+        assert!(!first.contains("只回了幾個字"), "{first}");
+        let second = &requests[1].messages.last().unwrap().content;
+        assert!(second.starts_with("嗯"), "{second}");
+        assert!(second.contains("只回了幾個字"), "{second}");
+        assert!(second.contains("「如果只是潤飾呢」"), "{second}");
+        assert!(
+            requests[1]
+                .system
+                .contains("Only a note wrapped exactly as")
+        );
+    }
+    let stored: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(conversation.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "嗯");
 }
