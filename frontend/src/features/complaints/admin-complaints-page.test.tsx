@@ -16,6 +16,8 @@ type Row = {
   submitter_name: string | null
   submitter_role: 'student' | 'teacher'
   classroom_name: string | null
+  user_id: string
+  classroom_id: string | null
 }
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -29,10 +31,11 @@ const row = (over: Partial<Row> = {}): Row => ({
   submitter_name: '王小明',
   submitter_role: 'student',
   classroom_name: null,
+  user_id: '33333333-3333-4333-8333-333333333333',
+  classroom_id: null,
   ...over,
 })
 
-/** 依 `?status=` 篩選的假後端，回傳目前所有資料。 */
 function mockList(rows: Row[], seen: string[] = []) {
   server.use(
     http.get('/api/admin/complaints', ({ request }) => {
@@ -79,6 +82,7 @@ describe('admin complaints', () => {
         submitter_role: 'teacher',
         conversation_id: '22222222-2222-4222-8222-222222222222',
         classroom_name: '哲學 A 班',
+        classroom_id: '44444444-4444-4444-8444-444444444444',
         mail_status: 'failed',
         status: 'resolved',
       }),
@@ -178,6 +182,36 @@ describe('admin complaints', () => {
     server.use(http.get('/api/admin/complaints', () => apiError(500, 'internal')))
     renderApp(null, { route: '/admin/complaints' })
     expect(await screen.findByRole('button', { name: '重試' })).toBeInTheDocument()
+  })
+
+  it('reads status filter from URL and links submitter/classroom to diagnostics', async () => {
+    const seen: string[] = []
+    mockList(
+      [
+        row({
+          id: 'k9',
+          status: 'open',
+          user_id: '55555555-5555-4555-8555-555555555555',
+          classroom_name: '哲學 A 班',
+          classroom_id: '66666666-6666-4666-8666-666666666666',
+        }),
+        row({ id: 'k10', description: '已結案', status: 'resolved' }),
+      ],
+      seen,
+    )
+    renderApp(null, { route: '/admin/complaints?status=open' })
+    expect(await screen.findByText('語音一直斷線')).toBeInTheDocument()
+    expect(screen.queryByText('已結案')).not.toBeInTheDocument()
+    expect(seen).toEqual(['open'])
+    expect(screen.getByRole('button', { name: '未處理' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('link', { name: '查看帳號診斷' })).toHaveAttribute(
+      'href',
+      '/admin/diagnostics?user_id=55555555-5555-4555-8555-555555555555',
+    )
+    expect(screen.getByRole('link', { name: '查看教室診斷' })).toHaveAttribute(
+      'href',
+      '/admin/diagnostics?classroom_id=66666666-6666-4666-8666-666666666666',
+    )
   })
 
   it('is closed to teachers', async () => {

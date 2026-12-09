@@ -7,10 +7,8 @@ import type { RadarView } from '@/lib/types'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 
 async function renderResult(radar: RadarView, lang: Lang = 'zh-TW') {
-  // 介面語言跟著帳號語言
   mockMe(makeMe({ student: true }, { language: lang }))
   renderApp(<RadarResult radar={radar} />)
-  // 等帳號語言套用完成
   const settled = { 'zh-TW': /單場分析|沒有可以顯示/, en: /Single-discussion|no radar chart data/, es: /Análisis de un solo|No hay datos/ }[lang]
   await screen.findByText(settled)
 }
@@ -25,7 +23,6 @@ describe('RadarResult', () => {
     expect(items).toHaveLength(6)
     expect(within(items[0]).getByText('合成傾向1')).toBeInTheDocument()
     expect(within(items[0]).getByText('5 / 5')).toBeInTheDocument()
-    // 0 分照樣列出，只顯示 0
     expect(within(items[1]).getByText('合成傾向2')).toBeInTheDocument()
     expect(within(items[1]).getByText('0 / 5')).toBeInTheDocument()
     expect(within(items[5]).getByText('2 / 5')).toBeInTheDocument()
@@ -35,10 +32,8 @@ describe('RadarResult', () => {
     await renderResult(makeRadar())
     const points = screen.getByTestId('radar-shape').getAttribute('points')!.split(' ')
     expect(points).toHaveLength(6)
-    // d1 = 5：正上方的最外圈；d2 = 0：圓心
     expect(points[0]).toBe('220.0,60.0')
     expect(points[1]).toBe('220.0,160.0')
-    // d4 = 1：正下方的第一圈
     expect(points[3]).toBe('220.0,180.0')
   })
 
@@ -154,4 +149,32 @@ it('keeps all unknown positions blank and does not invent a zero polygon', async
   expect(await screen.findAllByText('證據不足')).toHaveLength(6)
   expect(screen.queryByTestId('radar-shape')).not.toBeInTheDocument()
   expect(screen.queryByTestId('stance-point')).not.toBeInTheDocument()
+  // 空的蛛網要有說明（staging 2026-12-08：只回附和的學生拿到一張什麼都沒有的圖）
+  expect(screen.getByText(/這次討論沒有足夠的立場證據可以畫出圖形/)).toHaveAttribute('role', 'status')
+})
+
+it('says nothing about missing evidence when at least one position is known', async () => {
+  const radar = makeRadar({ scores: { d1: 1 } })
+  Object.assign(radar, { scale: 'stance' })
+  mockMe(makeMe({ student: true }))
+  renderApp(<RadarResult radar={radar} />)
+  expect(await screen.findByText('1：稍微贊成')).toBeInTheDocument()
+  expect(screen.queryByText(/沒有足夠的立場證據/)).not.toBeInTheDocument()
+})
+
+it('wraps long dimension names on the chart instead of cutting them to a shared prefix', async () => {
+  const names = ['允許AI協助發想大綱與結構', '允許AI生成核心論點但需標註來源與修改痕跡']
+  const radar = makeRadar({
+    scores: { d1: 1, d2: -1 },
+    dimensions: makeRadar().dimensions!.map((d, i) => (i < 2 ? { ...d, name: { ...d.name, zh_tw: names[i] } } : d)),
+  })
+  Object.assign(radar, { scale: 'stance' })
+  mockMe(makeMe({ student: true }))
+  renderApp(<RadarResult radar={radar} />)
+  await screen.findByText('1：稍微贊成')
+  const texts = Array.from(screen.getByTestId('radar-chart').querySelectorAll('text')).map((t) =>
+    Array.from(t.querySelectorAll('tspan')).map((s) => s.textContent),
+  )
+  expect(texts).toContainEqual(['允許AI協助發想', '大綱與結構'])
+  expect(texts).toContainEqual(['允許AI生成核心', '論點但需標註來…'])
 })

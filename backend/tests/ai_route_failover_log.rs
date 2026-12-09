@@ -1,6 +1,3 @@
-//! 教室 AI 路由換 key 的日誌（S-03.1、S-09.3）：供應商限流時，`API key failed; trying the next`
-//! 要帶 HTTP 狀態、Retry-After 秒數、供應商的固定錯誤代碼與剩餘額度，讓維運者分辨是哪一種限制；
-//! 但不能帶 key、供應商回應本文或對話內容。全部使用合成資料。
 //! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次。
 
 mod common;
@@ -53,7 +50,6 @@ const PROVIDER_BODY: &str = "SECRETPROVIDERBODY";
 const TEACHER_KEY: &str = "sk-synthetic-FAILOVER-1111-2222-kkkk";
 const KEY_ENCRYPTION_SECRET: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-/// 永遠回 429 的供應商：帶 Retry-After 與剩餘額度 header，本文含固定代碼與要擋掉的文字（回聲 key）。
 async fn rate_limiting_provider() -> String {
     let router = Router::new().fallback(|headers: axum::http::HeaderMap| async move {
         let echoed = headers

@@ -1,11 +1,3 @@
-//! F-18.1 / S-07.3 第 5 節：系統管理者維護成就。
-//!
-//! 只有管理者能新增與修改；成就只能停用，不提供刪除。新增、降低門檻與重新啟用會在同一個
-//! 交易內對所有學生做一次性追溯（冪等），並寫入稽核日誌（操作者、時間、項目、舊值、新值）。
-//!
-//! 管理者可輸入單語名稱與說明；翻譯失敗時保留原文並標示待完成。
-//! 管理者可新增多級成就，且同一成就各級門檻必須嚴格遞增。
-
 use std::collections::BTreeMap;
 
 use axum::{
@@ -187,7 +179,6 @@ struct Row {
     source_language: Option<String>,
 }
 
-/// 讀取成就資料列的 SQL；欄位集中在這裡，`tail` 是接在 `FROM achievements` 之後的條件。
 macro_rules! select_rows {
     ($tail:literal) => {
         concat!(
@@ -306,7 +297,6 @@ fn checked_points(value: i64) -> Result<i32, ApiError> {
     Ok(value as i32)
 }
 
-/// 稽核日誌：操作者、動作、項目與前後設定；沒有任何學生資料。
 async fn audit(
     tx: &mut Transaction<'_, Postgres>,
     actor: Uuid,
@@ -455,8 +445,6 @@ pub(crate) async fn create(
                         "瀏覽器譯文必須使用其他支援的語言",
                     ));
                 }
-                // 其他語言不在請求內等 AI：先存瀏覽器譯文或原文，沒有譯文的語言標為待補譯，
-                // 儲存後由背景工作補上（S-20）
                 let mut pending = Vec::new();
                 let texts: Vec<_> = ["zh-TW", "en", "es"]
                     .into_iter()
@@ -584,7 +572,6 @@ struct TranslationTask {
     languages: Vec<String>,
 }
 
-/// 登記並啟動背景補譯（S-20）。已存成就不會因此回滾；登記失敗時成就仍保留待補譯標記，由管理者手動補。
 async fn spawn_translation(
     state: &AppState,
     admin: Uuid,
@@ -610,69 +597,78 @@ async fn spawn_translation(
     Ok(Some(job))
 }
 
-/// 背景補譯：各待補語言同時翻譯；成功的語言寫入並移出待補清單，失敗的保留原文與待補標記。
 /// 只更新仍在待補清單的語言，管理者期間手動改過的譯文不會被覆蓋。
 async fn run_translation(state: AppState, admin: Uuid, job: Uuid, task: TranslationTask) {
-    let _ = ai_job_store::mark_running(&state.pool, job).await;
-    let results = futures_util::future::join_all(task.languages.iter().map(|language| {
-        let state = &state;
-        let task = &task;
-        async move {
-            let translated = translate_achievement(
-                state,
-                admin,
-                &task.source,
-                language,
-                &task.name,
-                &task.description,
+    crate::telemetry::in_component_span("background_job", "achievement_translation", async {
+        let job_metric = state
+            .metrics
+            .track_background_job("achievement_translation");
+        let _ = ai_job_store::mark_running(&state.pool, job).await;
+        let results = futures_util::future::join_all(task.languages.iter().map(|language| {
+            let state = &state;
+            let task = &task;
+            async move {
+                let translated = translate_achievement(
+                    state,
+                    admin,
+                    &task.source,
+                    language,
+                    &task.name,
+                    &task.description,
+                )
+                .await;
+                (language.as_str(), translated)
+            }
+        }))
+        .await;
+        let mut failed = false;
+        let mut internal = false;
+        for (language, translated) in results {
+            let Some((name, description)) = translated else {
+                failed = true;
+                continue;
+            };
+            if sqlx::query(
+                "UPDATE achievements SET
+                    name_zh_tw = CASE WHEN $4 = 'zh-TW' THEN $2 ELSE name_zh_tw END,
+                    name_en = CASE WHEN $4 = 'en' THEN $2 ELSE name_en END,
+                    name_es = CASE WHEN $4 = 'es' THEN $2 ELSE name_es END,
+                    description_zh_tw = CASE WHEN $4 = 'zh-TW' THEN $3 ELSE description_zh_tw END,
+                    description_en = CASE WHEN $4 = 'en' THEN $3 ELSE description_en END,
+                    description_es = CASE WHEN $4 = 'es' THEN $3 ELSE description_es END,
+                    pending_languages = array_remove(pending_languages, $4)
+                 WHERE id = $1 AND $4 = ANY(pending_languages)",
             )
-            .await;
-            (language.as_str(), translated)
+            .bind(&task.id)
+            .bind(name)
+            .bind(description)
+            .bind(language)
+            .execute(&state.pool)
+            .await
+            .is_err()
+            {
+                internal = true;
+            }
         }
-    }))
-    .await;
-    let mut failed = false;
-    let mut internal = false;
-    for (language, translated) in results {
-        let Some((name, description)) = translated else {
-            failed = true;
-            continue;
+        let outcome = if internal || failed { "failed" } else { "ok" };
+        let finished = if internal {
+            ai_job_store::finish_failed(&state.pool, job, "internal").await
+        } else if failed {
+            ai_job_store::finish_failed(&state.pool, job, "ai_unavailable").await
+        } else {
+            ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await
         };
-        if sqlx::query(
-            "UPDATE achievements SET
-                name_zh_tw = CASE WHEN $4 = 'zh-TW' THEN $2 ELSE name_zh_tw END,
-                name_en = CASE WHEN $4 = 'en' THEN $2 ELSE name_en END,
-                name_es = CASE WHEN $4 = 'es' THEN $2 ELSE name_es END,
-                description_zh_tw = CASE WHEN $4 = 'zh-TW' THEN $3 ELSE description_zh_tw END,
-                description_en = CASE WHEN $4 = 'en' THEN $3 ELSE description_en END,
-                description_es = CASE WHEN $4 = 'es' THEN $3 ELSE description_es END,
-                pending_languages = array_remove(pending_languages, $4)
-             WHERE id = $1 AND $4 = ANY(pending_languages)",
-        )
-        .bind(&task.id)
-        .bind(name)
-        .bind(description)
-        .bind(language)
-        .execute(&state.pool)
-        .await
-        .is_err()
-        {
-            internal = true;
+        if let Err(error) = finished {
+            tracing::error!(
+                class = %crate::error::db_error_class(&error),
+                "achievement translation job bookkeeping failed"
+            );
         }
-    }
-    let finished = if internal {
-        ai_job_store::finish_failed(&state.pool, job, "internal").await
-    } else if failed {
-        ai_job_store::finish_failed(&state.pool, job, "ai_unavailable").await
-    } else {
-        ai_job_store::finish_ready(&state.pool, job, &serde_json::json!({})).await
-    };
-    if let Err(error) = finished {
-        tracing::error!(?error, "achievement translation job bookkeeping failed");
-    }
+        job_metric.finish(outcome);
+    })
+    .await;
 }
 
-/// 翻譯成就名稱及說明；失敗時由呼叫端保留原文並標記待完成。
 async fn translate_achievement(
     state: &AppState,
     user: Uuid,
@@ -807,7 +803,6 @@ pub(crate) async fn update(
         .await?
         .ok_or(ApiError::not_found())?;
 
-    // Pending languages display the current source text until both fields are corrected.
     for (language, name, description) in [
         ("zh-TW", &mut name_zh_tw, &mut desc_zh_tw),
         ("en", &mut name_en, &mut desc_en),

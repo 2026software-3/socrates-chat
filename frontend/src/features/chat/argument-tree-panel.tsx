@@ -37,10 +37,6 @@ type ViewState =
 const POLL_MS = 1000
 const MAX_POLL_MS = 15 * 60 * 1000
 
-/**
- * 讀取論證樹；尚無結果（missing）時接著 POST 啟動，POST 本身對 pending／ready 結果是冪等的。
- * `postFirst` 用於失敗後的明確重試：第一次直接 POST，之後改用 GET 輪詢。
- */
 function treeSpec(conversationId: string, postFirst: boolean): PollSpec<TreeView> {
   const path = '/api/conversations/' + conversationId + '/argument-tree'
   let posted = !postFirst
@@ -66,10 +62,6 @@ function treeSpec(conversationId: string, postFirst: boolean): PollSpec<TreeView
   }
 }
 
-/**
- * Only explicit opening starts requests. 輪詢由全域登記處持有（S-20）：關閉視窗或離頁後，
- * 後端工作與輪詢都繼續，再打開時直接接上。
- */
 export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = true }: {
   conversationId: string
   topicTitle: string
@@ -91,7 +83,6 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
   const busy = open && (state.kind === 'loading' || state.kind === 'pending')
   return (
     <Dialog open={open} onOpenChange={(next) => {
-      // 再次打開時，已停止的工作重新讀一次已保存的結果；仍在輪詢的直接接上
       if (next && started && !poll.polling) restart({})
       if (next) setStarted(true)
       setOpen(next)

@@ -64,8 +64,6 @@ test('findings carry the line number and the trimmed source line', () => {
   assert.equal(finding.text, 'std::thread::sleep(d);')
 })
 
-// ---- 基準檔（只增不減）----
-
 function repo(files, baseline) {
   const dir = mkdtempSync(join(tmpdir(), 'flake-lint-'))
   mkdirSync(join(dir, 'backend/tests'), { recursive: true })

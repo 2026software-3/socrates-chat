@@ -41,11 +41,6 @@ function useStudentPoints(enabled: boolean): number | null {
   return data.balance
 }
 
-/**
- * Vedute 工作情境與專注情境殼層（F-41.4，取代舊 AppShell）。
- * - 工作情境：Topbar + 側欄（≥1024 常駐 / 768–1023 抽屜 / <768 底部分頁列＋平面圖面板）+ PageHeader + 白色內容區 + Colophon。
- * - 專注情境（對話、對話原文、學生總結）：BackHeader + 置中內容區，無側欄、分頁列與頁尾。
- */
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
@@ -72,7 +67,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const [focusActions, setFocusActions] = useState<HTMLDivElement | null>(null)
   const [conversationWorkspace, setConversationWorkspace] = useState<ConversationWorkspaceMode | null>(null)
 
-  // 跨斷點（如手機旋轉成平板、平板拉寬成桌機）時清除對應面板狀態，避免隱藏後的 focus trap 繼續攔截鍵盤
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
     const mqMobile = window.matchMedia('(max-width: 767px)')
@@ -226,7 +220,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           />
 
           <div className="flex min-h-0 flex-1">
-            {/* Desktop (≥1024): persistent 216px sidebar */}
             <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
               <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-y-auto">
                 <Sidebar
@@ -239,7 +232,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               </aside>
             </div>
 
-            {/* Tablet (768–1023): slide-in drawer */}
             <SidebarDrawer
               open={drawerOpen}
               onClose={handleCloseDrawer}
@@ -250,7 +242,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               footerExtra={sidebarExtra}
             />
 
-            {/* Work area (white surface + full-bleed PageHeader + optional area sub-tabs + content + Colophon) */}
             <div className="vedute-work-main flex min-w-0 flex-1 flex-col bg-surface">
               <main className="flex min-w-0 flex-1 flex-col">
                 <AiJobsIndicator />
@@ -279,7 +270,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             </div>
           </div>
 
-          {/* Mobile (<768): bottom TabBar + PlanSheet */}
           <TabBar
             role={role}
             areas={areas}

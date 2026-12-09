@@ -1,15 +1,8 @@
-//! 伺服器端語音對話：把 sglang-omni 的 Streaming Cascade 接到現有的對話流程。預設關閉。
-//!
-//! 瀏覽器只連 `GET /api/conversations/{id}/voice`，這裡檢查身分後轉送到 cascade 的
-//! `/v1/realtime`。cascade 辨識出學生的話後呼叫內部的 `/v1/chat/completions`，
-//! 由這裡走與文字相同的流程：存訊息、扣用量、組提示、遮蔽個資、呼叫 OpenAI、存回覆。
-//! cascade 自己的 system prompt 與歷史不會送給 OpenAI。
-//!
 //! cascade 沒有逐會話傳身分的管道，所以用 `instructions` 帶一次性代號：它會原樣成為
 //! system message 的開頭。這個值只有後端知道，瀏覽器不能送 `session.update`，
 //! 也看不到回傳的 `session.*`。
 //!
-//! 音訊只轉送、不保存，也不寫日誌（S-05.4）。音訊上傳已由需求方接受（S-05.5）。
+//! 音訊只轉送、不保存，也不寫日誌（S-05.4）。
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,7 +15,7 @@ use axum::{
     Json, Router,
     body::{Body, Bytes},
     extract::{
-        Path, State,
+        Path, Query, State,
         rejection::JsonRejection,
         ws::{
             Message as ClientFrame, WebSocket, WebSocketUpgrade,
@@ -67,7 +60,12 @@ const UNAVAILABLE: ApiError = ApiError::new(
     "語音服務尚未啟用",
 );
 
-/// 瀏覽器的入口。
+/// 升級前被拒絕時瀏覽器讀不到原因（只看到連線失敗），後端日誌是唯一的線索；不記使用者與對話。
+fn reject(error: ApiError, reason: &'static str) -> ApiError {
+    tracing::warn!(reason, "voice connection rejected");
+    error
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/conversations/{id}/voice", get(socket))
 }
@@ -83,7 +81,6 @@ pub fn internal_routes() -> Router<AppState> {
 /// 最慢約 2.5 秒內結束。
 const REVOKE_CHECK: Duration = Duration::from_millis(500);
 
-/// 放進 `instructions` 的文字，也是 system message 的開頭。
 pub fn voice_session_prompt(token: &str) -> String {
     format!("{SESSION_PREFIX}{token}")
 }
@@ -118,7 +115,6 @@ struct Live {
 struct Sessions {
     by_token: HashMap<String, Live>,
     users: HashSet<Uuid>,
-    /// 各節點進行中的場次數
     counts: HashMap<NodeId, usize>,
 }
 
@@ -142,10 +138,8 @@ impl Sessions {
     }
 }
 
-/// 開啟語音場次失敗的原因。
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {
-    /// 這位學生已有進行中的場次
     UserBusy,
     /// 沒有可用的節點（全部不健康、暫停或已滿）
     NoNode,
@@ -156,6 +150,10 @@ pub enum OpenError {
 pub struct VoiceSessions(Mutex<Sessions>);
 
 impl VoiceSessions {
+    pub(crate) fn active_count(&self) -> usize {
+        lock(&self.0).by_token.len()
+    }
+
     /// 一位學生同時一場；已有進行中的就回 `None`。綁在環境節點、不受場次上限限制。
     pub fn open(self: &Arc<Self>, user: Uuid, conversation: Uuid) -> Option<VoiceSession> {
         let mut sessions = lock(&self.0);
@@ -168,6 +166,30 @@ impl VoiceSessions {
                 String::new(),
             )
         })
+    }
+
+    /// 直接協調模式開啟場次（一位學生同時一場；受 `VOICE_MAX_SESSIONS` 限制）。
+    pub fn open_direct(
+        self: &Arc<Self>,
+        user: Uuid,
+        conversation: Uuid,
+        max_sessions: Option<usize>,
+    ) -> Result<VoiceSession, OpenError> {
+        let mut sessions = lock(&self.0);
+        if sessions.users.contains(&user) {
+            return Err(OpenError::UserBusy);
+        }
+        if max_sessions.is_some_and(|max| sessions.by_token.len() >= max) {
+            return Err(OpenError::NoNode);
+        }
+        sessions.users.insert(user);
+        Ok(self.insert(
+            &mut sessions,
+            user,
+            conversation,
+            NodeId::Env,
+            String::new(),
+        ))
     }
 
     /// 依 S-19 的規則選節點並開啟場次：選擇與場次加一在同一把鎖內完成，併發不會超過上限。
@@ -239,17 +261,14 @@ impl VoiceSessions {
         true
     }
 
-    /// 各節點進行中的場次數。
     pub fn counts(&self) -> HashMap<NodeId, usize> {
         lock(&self.0).counts.clone()
     }
 
-    /// 代號綁定的節點。
     pub fn node_of(&self, token: &str) -> Option<NodeId> {
         lock(&self.0).by_token.get(token).map(|live| live.node)
     }
 
-    /// 代號對應的（學生、對話）。
     pub fn lookup(&self, token: &str) -> Option<(Uuid, Uuid)> {
         lock(&self.0)
             .by_token
@@ -318,11 +337,18 @@ impl VoiceSession {
         &self.token
     }
 
+    pub fn user_id(&self) -> Uuid {
+        self.user
+    }
+
+    pub fn conversation_id(&self) -> Uuid {
+        self.conversation
+    }
+
     pub fn node(&self) -> NodeId {
         self.node
     }
 
-    /// 後端要主動告訴瀏覽器的事件；只能取走一次。
     pub fn take_notices(&mut self) -> Option<mpsc::UnboundedReceiver<String>> {
         self.notices.take()
     }
@@ -342,33 +368,67 @@ pub fn heard_chars(event: &serde_json::Value) -> Option<usize> {
 const CHARS_PER_SECOND: f64 = 3.5;
 /// 少於這個字數聽不出內容，算沒聽到。
 const MIN_HEARD_CHARS: usize = 4;
+const LATIN_CHARS_PER_SECOND: f64 = 14.0;
+const MIN_LATIN_HEARD_CHARS: usize = 12;
 
 /// 算出學生聽到幾個字。cascade 的 `heard` 只到整句，蘇格拉底式回覆常常整則就是一句，
 /// 所以用每句的進度與瀏覽器回報的播放位置，在句內按比例推算。
-#[derive(Default)]
 pub struct HeardTracker {
     /// 這則回覆到每句結尾的（字元數、音訊毫秒）
     progress: Vec<(usize, f64)>,
     played_ms: Option<f64>,
+    chars_per_second: f64,
+    min_heard_chars: usize,
+}
+
+impl Default for HeardTracker {
+    fn default() -> Self {
+        Self::for_language("zh-TW")
+    }
 }
 
 impl HeardTracker {
+    pub fn for_language(lang: &str) -> Self {
+        let (chars_per_second, min_heard_chars) = match lang {
+            "en" | "es" => (LATIN_CHARS_PER_SECOND, MIN_LATIN_HEARD_CHARS),
+            _ => (CHARS_PER_SECOND, MIN_HEARD_CHARS),
+        };
+        Self {
+            progress: Vec::new(),
+            played_ms: None,
+            chars_per_second,
+            min_heard_chars,
+        }
+    }
+
+    pub fn reset_turn(&mut self) {
+        self.progress.clear();
+        self.played_ms = None;
+    }
+
+    pub fn record_progress(&mut self, text_end: usize, audio_ms: f64) {
+        self.progress.push((text_end, audio_ms));
+    }
+
+    pub fn estimated_heard(&self) -> usize {
+        self.estimate()
+    }
+
     pub fn from_client(&mut self, event: &serde_json::Value) {
         if event_kind(event) == Some("conversation.item.truncate") {
             self.played_ms = event["audio_end_ms"].as_f64();
         }
     }
 
-    /// 這個事件代表學生聽到的字元數時回傳。
     pub fn from_cascade(&mut self, event: &serde_json::Value) -> Option<usize> {
         match event_kind(event)? {
             "response.created" => {
-                *self = Self::default();
+                self.reset_turn();
                 None
             }
             "sglang.response.progress" => {
                 let text_end = event["text_end"].as_u64()? as usize;
-                self.progress.push((text_end, event["audio_ms"].as_f64()?));
+                self.record_progress(text_end, event["audio_ms"].as_f64()?);
                 None
             }
             _ => heard_chars(event).map(|chars| match event_kind(event) {
@@ -393,9 +453,13 @@ impl HeardTracker {
             before = (text_end, audio_ms);
         }
         let chars = chars.unwrap_or_else(|| {
-            before.0 + ((played - before.1) / 1000.0 * CHARS_PER_SECOND) as usize
+            before.0 + ((played - before.1) / 1000.0 * self.chars_per_second) as usize
         });
-        if chars < MIN_HEARD_CHARS { 0 } else { chars }
+        if chars < self.min_heard_chars {
+            0
+        } else {
+            chars
+        }
     }
 }
 
@@ -415,15 +479,25 @@ impl Drop for VoiceSession {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct VoiceQuery {
+    language: Option<String>,
+}
+
 /// 建立語音對話的 WebSocket；訊息格式是 cascade 的 realtime 事件，只放行音訊相關事件。
 #[utoipa::path(
     get,
     path = "/api/conversations/{id}/voice",
     tag = "conversations",
     summary = "語音對話 WebSocket（實驗，預設關閉）",
-    params(("id" = Uuid, Path, description = "對話 ID")),
+    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，已重試仍失敗）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。`vad_failed`、`asr_failed`、`ai_failed`、`tts_failed` 帶 `\"recoverable\": true`：只是這一輪失敗，會話還在，可以直接再說一次（連續多次語音活動偵測失敗仍會結束會話）；其餘原因結束會話。辨識結果沒有內容時伺服器送 `socrates.turn.discarded`（`reason: empty_transcript`），不結束會話。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`，每句話走到漏斗的哪一關計入 `socrates_voice_turn_funnel_total{stage}`（`GET /api/admin/metrics`）。",
+    params(
+        ("id" = Uuid, Path, description = "對話 ID"),
+        ("language" = Option<String>, Query, description = "學生目前的介面語言（`zh-TW`／`en`／`es`）。伺服器直接協調的語音以它辨識、合成，這場語音送出的每則訊息也以它為這一回合的對話語言；省略時沿用對話目前的語言")
+    ),
     responses(
         (status = 101, description = "升級為 WebSocket"),
+        (status = 400, description = "invalid_language", body = crate::error::ErrorBody),
         (status = 403, description = "csrf：Origin 不是本站", body = crate::error::ErrorBody),
         (status = 409, description = "conversation_ended / voice_session_active：已有進行中的語音對話", body = crate::error::ErrorBody),
         (status = 503, description = "voice_unavailable", body = crate::error::ErrorBody)
@@ -433,13 +507,30 @@ pub(crate) async fn socket(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(query): Query<VoiceQuery>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    let candidates = state.voice_nodes.candidates(&state, &[]).await;
-    if candidates.is_empty() {
-        return Err(UNAVAILABLE);
+    let language = match query.language {
+        None => None,
+        Some(l) if matches!(l.as_str(), "zh-TW" | "en" | "es") => Some(l),
+        Some(_) => return Err(ApiError::invalid_language()),
+    };
+    let direct_engine = state.voice_engine.clone();
+    if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
+        && !state.voice_service_nodes.available(&state.pool).await
+    {
+        return Err(reject(UNAVAILABLE, "no_healthy_service_node"));
     }
+    let candidates = if direct_engine.is_some() {
+        Vec::new()
+    } else {
+        let c = state.voice_nodes.candidates(&state, &[]).await;
+        if c.is_empty() {
+            return Err(reject(UNAVAILABLE, "no_cascade_node"));
+        }
+        c
+    };
     let conversation = {
         let mut conn = state.pool.acquire().await?;
         crate::classrooms::writable_conversation(&mut conn, cu.user.id, id).await?
@@ -456,14 +547,36 @@ pub(crate) async fn socket(
         Ok(upgrade) => upgrade,
         Err(rejection) => return Ok(rejection.into_response()),
     };
+    if let Some(engine) = direct_engine {
+        let session = state
+            .voice_sessions
+            .open_direct(cu.user.id, id, engine.max_sessions)
+            .map_err(|e| match e {
+                OpenError::UserBusy => reject(
+                    ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                    "session_active",
+                ),
+                OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
+            })?;
+        let language = match language {
+            Some(l) => crate::voice_orchestrator::SessionLanguage::Requested(l),
+            None => crate::voice_orchestrator::SessionLanguage::Conversation(conversation.language),
+        };
+        return Ok(upgrade
+            .max_message_size(MAX_FRAME_BYTES)
+            .on_upgrade(move |client| {
+                crate::voice_orchestrator::run_session(client, session, language, engine, state)
+            }));
+    }
     let session = state
         .voice_sessions
         .open_balanced(cu.user.id, id, &candidates)
         .map_err(|e| match e {
-            OpenError::UserBusy => {
-                ApiError::conflict("voice_session_active", "已有進行中的語音對話")
-            }
-            OpenError::NoNode => UNAVAILABLE,
+            OpenError::UserBusy => reject(
+                ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                "session_active",
+            ),
+            OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
         })?;
     Ok(upgrade
         .max_message_size(MAX_FRAME_BYTES)
@@ -563,20 +676,49 @@ type CascadeSocket =
 /// 連上場次綁定的節點（每次最多等 `CONNECT_TIMEOUT`）。失敗就立即把該節點標為不健康，換下一個候選
 /// 重試一次；仍失敗才放棄。
 async fn connect(session: &mut VoiceSession, state: &AppState) -> Option<CascadeSocket> {
+    use tokio_tungstenite::tungstenite::{
+        client::IntoClientRequest,
+        http::{HeaderName, HeaderValue},
+    };
+
     let mut failed = Vec::new();
     for attempt in 0..2 {
         let node = session.node();
         let url = session.url.clone();
-        let connecting = tokio_tungstenite::connect_async(url.as_str());
-        match tokio::time::timeout(CONNECT_TIMEOUT, connecting).await {
-            Ok(Ok((socket, _))) => return Some(socket),
-            _ => {
-                // 日誌只記節點識別，不含網址
-                tracing::warn!(%node, "cannot reach the voice cascade");
-                state.voice_nodes.mark_unhealthy(node);
-                failed.push(node);
+        let connected = crate::telemetry::in_component_span("voice_cascade", "connect", async {
+            let Ok(mut req) = url.as_str().into_client_request() else {
+                return None;
+            };
+            if let Some(tp) = crate::telemetry::current_traceparent()
+                && let Ok(val) = HeaderValue::from_str(&tp)
+            {
+                req.headers_mut().insert(
+                    HeaderName::from_static(crate::telemetry::TRACEPARENT_HEADER),
+                    val,
+                );
             }
+            if let Ok(rid) = crate::error::REQUEST_ID.try_with(Clone::clone)
+                && let Ok(val) = HeaderValue::from_str(&rid)
+            {
+                req.headers_mut().insert(
+                    HeaderName::from_static(crate::telemetry::REQUEST_ID_HEADER),
+                    val,
+                );
+            }
+            match tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(req)).await
+            {
+                Ok(Ok((socket, _))) => Some(socket),
+                _ => None,
+            }
+        })
+        .await;
+        if let Some(socket) = connected {
+            return Some(socket);
         }
+        // 日誌只記節點識別，不含網址
+        tracing::warn!(%node, "cannot reach the voice cascade");
+        state.voice_nodes.mark_unhealthy(node);
+        failed.push(node);
         if attempt == 0 {
             let candidates = state.voice_nodes.candidates(state, &failed).await;
             if !state.voice_sessions.rebind(session, &candidates) {
@@ -734,7 +876,6 @@ impl Drop for ReplyWatch {
     }
 }
 
-/// cascade 的 LLM 節點：學生的一句話走與文字相同的回覆流程。
 async fn chat(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -768,7 +909,6 @@ async fn chat(
     turn
 }
 
-/// 保存學生這句話並開始回覆。
 async fn spoken_turn(
     state: &AppState,
     token: &str,
@@ -802,7 +942,7 @@ async fn spoken_turn(
         };
         let result = match rejoined {
             Ok(Some(submitted)) => Ok(submitted),
-            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, true).await,
+            Ok(None) => submit_message(state, user, id, &fresh, SOURCE, None, true).await,
             Err(e) => Err(e),
         };
         match result {

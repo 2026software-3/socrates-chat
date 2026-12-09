@@ -1,6 +1,5 @@
 import {
   ActionBarPrimitive,
-  AuiIf,
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
@@ -24,15 +23,10 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { errorText, useT } from '@/i18n'
 import { ApiError } from '@/lib/api'
 
-/** 後端單則訊息長度上限（invalid_message）。 */
 const MAX_LENGTH = 4000
 
-
-/**
- * 對話串。只用 assistant-ui 的 primitives（狀態、串流與重試由 runtime 處理），外觀與文字自己渲染：
- * 不顯示附件、推理、工具、編輯、分支與其他與後端契約無關的功能，也只顯示 AI 回覆文字本身。
- */
 export function ChatThread({
+  opening,
   showComposer,
   showUnanswered = true,
   composerDisabled,
@@ -43,14 +37,13 @@ export function ChatThread({
   toolbar,
   viewport,
 }: {
+  /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
+  opening: string
   showComposer: boolean
   showUnanswered?: boolean
   composerDisabled: boolean
-  /** 這場對話的語言；語音辨識與合成跟隨它（S-12.1） */
   language: string
-  /** 輸入框目前的文字是以哪種語音來源輸入的；送出時一起保存（S-05.4） */
   onVoiceSource: (source: RecognitionSource) => void
-  /** 伺服器端語音對話；這場對話不能用時不提供 */
   realtime?: RealtimeHost
   footer?: ReactNode
   toolbar?: ReactNode
@@ -97,10 +90,12 @@ export function ChatThread({
           ? 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-3 lg:px-6 lg:py-5'
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
-        <AuiIf condition={(s) => s.thread.messages.length === 0}>
-          <p className="type-body m-auto max-w-prose py-8 text-center text-ink-soft">{t('chat.thread.start')}</p>
-        </AuiIf>
         <div className="dialogue-thread-messages flex flex-col gap-2">
+          <div data-testid="opening" className="flex flex-col items-start">
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+              <p className="whitespace-pre-wrap">{opening}</p>
+            </DialogueBubble>
+          </div>
           <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id}
             presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
@@ -153,7 +148,6 @@ function StudentMessage() {
   )
 }
 
-/** 失敗訊息的錯誤碼 → 翻譯文字（錯誤碼由 adapter 放在 status.error）。 */
 function useStatusErrorText(): string | undefined {
   const t = useT()
   const code = useAuiState((s) => {
@@ -175,7 +169,6 @@ function AiMessage({ active, presentation, animateInk, showUnanswered }: {
   const failure = useStatusErrorText()
   const current = (active || showUnanswered) && last && status === 'complete' && !running && hasText
 
-  // 達回合上限而自動結束時沒有 AI 回覆：不顯示空泡泡
   if (!hasText && !running && failure === undefined) return null
 
   return (
@@ -223,7 +216,6 @@ function StreamingText({ presentation, running, animateInk }: {
   ))}{running && <span aria-hidden="true" className="dialogue-caret" />}</p>
 }
 
-/** 載入歷史時最後一則是學生訊息、AI 還沒回覆（例如上次串流失敗後重新整理）：只重開串流。 */
 function PendingReply() {
   const t = useT()
   const aui = useAui()
@@ -257,7 +249,6 @@ function ChatComposer({
   realtime?: RealtimeHost
 }) {
   const t = useT()
-  // 最後一則 AI 回覆失敗時鎖住輸入：先按重試，避免在未保存／未回覆的訊息後再疊新訊息
   const lastFailed = useAuiState((s) => {
     const last = s.thread.messages.at(-1)
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'

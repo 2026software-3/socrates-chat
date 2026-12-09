@@ -1,10 +1,3 @@
-//! 學生帳號管理（F-01.4、F-22.1、F-22.5；規格見 S-01.3、S-01.4、S-02.5）。
-//!
-//! - 教師或管理者：查看修課學生的帳號狀態、刪除學生帳號（需再次確認）。
-//! - 管理者：停用與復原帳號；停用時立即清除該帳號所有 session，資料全部保留。
-//!
-//! 每次停用、復原與刪除都寫入稽核日誌（操作者、時間、選填原因）。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -32,12 +25,10 @@ pub(crate) struct StudentPage {
     total: i64,
 }
 
-/// 分頁參數加上搜尋。
 #[derive(Deserialize)]
 pub(crate) struct StudentQuery {
     #[serde(flatten)]
     page: Pagination,
-    /// 搜尋電子郵件或顯示名稱（不分大小寫的子字串，最多 100 字元）
     q: Option<String>,
 }
 
@@ -45,6 +36,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/classrooms/{id}/students", get(list_students))
         .route("/api/students/{email}", delete(delete_student))
+        .route(
+            "/api/students/{id}/student-number",
+            put(correct_student_number),
+        )
         .route("/api/admin/users/{id}/status", put(set_status))
 }
 
@@ -72,7 +67,6 @@ pub(crate) async fn list_students(
     let q = pagination::search_term(query.q.as_deref())?;
     let fingerprint = pagination::fingerprint(&q.map(str::to_lowercase));
     let cursor: Option<(Uuid, String)> = query.page.cursor("students")?;
-    // 游標只對產生它時的搜尋條件有效；換條件要從第一頁開始
     if cursor.as_ref().is_some_and(|c| c.1 != fingerprint) {
         return Err(ApiError::invalid_cursor());
     }
@@ -101,6 +95,115 @@ fn email_or_400(raw: &str) -> Result<String, ApiError> {
     normalize_email(raw).ok_or(ApiError::invalid_email())
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CorrectStudentNumberBody {
+    student_number: String,
+}
+
+/// 學號、全教室名單、稽核與通知一起提交。先驗證對象可見性，再檢查輸入，避免洩漏帳號存在與否。
+#[utoipa::path(
+    put,
+    path = "/api/students/{id}/student-number",
+    tag = "roster",
+    summary = "更正學生學號（不接受電子郵件變更）",
+    params(("id" = Uuid, Path, description = "學生帳號內部 UUID")),
+    request_body = CorrectStudentNumberBody,
+    responses(
+        (status = 204, description = "已更正；相同學號不重複稽核與通知"),
+        (status = 400, description = "invalid_body / invalid_student_number", body = crate::error::ErrorBody),
+        (status = 409, description = "student_number_in_use / not_a_student / classroom_archived：教師只在自己已封存的教室名單內看得到此學生", body = crate::error::ErrorBody),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn correct_student_number(
+    RequireTeacher(cu): RequireTeacher,
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    body: Result<Json<CorrectStudentNumberBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let id = Uuid::parse_str(&raw_id).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
+    // 與匯入共用 advisory lock，避免匯入在更正期間依舊學號找到帳號。
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::roster::IMPORT_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+    // in_active_classroom：學生是否在操作者自己某間未封存教室的名單內；封存教室的名單唯讀（S-01.4、S-14）。
+    let account: Option<(Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT u.email, u.student_id, u.is_admin, EXISTS (
+             SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
+             WHERE e.user_id = u.id AND c.created_by = $3 AND NOT c.is_archived
+         ) FROM users u
+         WHERE u.id = $1 AND ($2 OR EXISTS (
+             SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
+             WHERE e.user_id = u.id AND c.created_by = $3
+         )) FOR UPDATE OF u",
+    )
+    .bind(id)
+    .bind(cu.roles.admin)
+    .bind(cu.user.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (email, old_number, is_admin, in_active_classroom) =
+        account.ok_or_else(ApiError::not_found)?;
+    if old_number.is_none()
+        || is_admin
+        || if let Some(email) = &email {
+            is_staff_email(&state, &mut tx, email).await?
+        } else {
+            false
+        }
+    {
+        return Err(ApiError::conflict("not_a_student", "只能更正學生學號"));
+    }
+    if !cu.roles.admin && !in_active_classroom {
+        return Err(ApiError::classroom_archived());
+    }
+    let Json(body) =
+        body.map_err(|_| ApiError::bad_request("invalid_body", "請求內容不符合格式"))?;
+    let number = body.student_number.to_ascii_uppercase();
+    if !crate::roster::is_valid_student_number(&number) {
+        return Err(ApiError::bad_request(
+            "invalid_student_number",
+            "學號格式不正確",
+        ));
+    }
+    if old_number.as_deref() == Some(number.as_str()) {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    // UNIQUE 約束也涵蓋並行寫入；錯誤只回固定代碼，不回顯學號或資料庫錯誤內容。
+    if let Err(error) =
+        sqlx::query("UPDATE users SET student_id = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(number)
+            .execute(&mut *tx)
+            .await
+    {
+        if error
+            .as_database_error()
+            .is_some_and(|e| e.is_unique_violation())
+        {
+            return Err(ApiError::conflict(
+                "student_number_in_use",
+                "學號已被其他帳號使用",
+            ));
+        }
+        return Err(error.into());
+    }
+    audit(
+        &mut *tx,
+        cu.user.id,
+        "student_number_corrected",
+        &id.to_string(),
+        None,
+    )
+    .await?;
+    crate::student_notifications::record_student_number_correction(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub(crate) async fn audit(
     conn: impl sqlx::PgExecutor<'_>,
     actor: Uuid,
@@ -111,7 +214,6 @@ pub(crate) async fn audit(
     audit_counted(conn, actor, action, target, reason, None).await
 }
 
-/// 稽核紀錄另帶數量；刪除教室或活動時記錄一併刪除的對話數（S-14）。
 pub(crate) async fn audit_counted(
     conn: impl sqlx::PgExecutor<'_>,
     actor: Uuid,
@@ -130,10 +232,11 @@ pub(crate) async fn audit_counted(
     .bind(item_count.map(|n| n as i32))
     .execute(conn)
     .await?;
+    // 結構化稽核日誌：只記操作者 UUID、固定動作代碼與數量，絕不記 target（可能含電子郵件）或 reason（S-02.2）
+    tracing::info!(actor_id = %actor, action, item_count, "audit event recorded");
     Ok(())
 }
 
-/// 刪除請求的 JSON body 缺少、格式錯誤或不是 JSON 時，與名稱不符同樣回 400，維持專案的錯誤格式。
 pub(crate) fn confirmation<T>(
     body: Result<Json<T>, axum::extract::rejection::JsonRejection>,
 ) -> Result<T, ApiError> {
@@ -141,7 +244,6 @@ pub(crate) fn confirmation<T>(
         .map_err(|_| ApiError::bad_request("confirmation_mismatch", "請提供要刪除對象的名稱以確認"))
 }
 
-/// 輸入的名稱必須與對象名稱相同（比對時去除前後空白）。
 pub(crate) fn ensure_confirmed(given: &str, expected: &str) -> Result<(), ApiError> {
     if given.trim() == expected.trim() {
         Ok(())
@@ -153,7 +255,6 @@ pub(crate) fn ensure_confirmed(given: &str, expected: &str) -> Result<(), ApiErr
     }
 }
 
-/// 教室與活動刪除共用的 SQL 與稽核動作。
 pub(crate) struct DeleteSpec {
     /// 鎖住要刪的列；開始對話會對同一列取 `FOR SHARE`，所以鎖住後再計數不會漏掉新對話
     pub lock: &'static str,
@@ -162,7 +263,6 @@ pub(crate) struct DeleteSpec {
     pub action: &'static str,
 }
 
-/// 在同一個交易中鎖列、計算一併刪除的對話數、刪除並寫入稽核日誌（S-14）。
 pub(crate) async fn delete_with_audit(
     pool: &sqlx::PgPool,
     spec: &DeleteSpec,
@@ -197,7 +297,6 @@ pub(crate) async fn delete_with_audit(
     Ok(())
 }
 
-/// 原因為選填；去空白後為空視為沒有，並限制長度。
 pub(crate) fn clean_reason(reason: Option<String>) -> Option<String> {
     reason
         .map(|r| r.trim().chars().take(500).collect::<String>())
@@ -335,8 +434,7 @@ pub(crate) async fn delete_student(
     {
         return Err(ApiError::conflict("not_a_student", "只能刪除學生帳號"));
     }
-    // 刪除會連同所有教室的資料一併刪除：教師只能刪除完全屬於自己教室的學生（範圍待確認，S-02.5）；
-    // 其他情況與不存在的帳號同樣回 404，不外露資源是否存在。
+    // 教師刪不到的學生與不存在的帳號同樣回 404，不外露資源是否存在。
     if !cu.roles.admin
         && !roster_store::user_belongs_only_to_owner(&mut tx, user_id, cu.user.id).await?
     {
@@ -354,7 +452,6 @@ pub(crate) async fn delete_student(
     }
     // 限流紀錄用學號與電子郵件的雜湊為鍵，要在帳號還在時清掉
     crate::auth_store::clear_login_failures_of_user(&mut tx, user_id).await?;
-    // 對話、訊息、總結與 session 由外鍵連動刪除
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(&mut *tx)

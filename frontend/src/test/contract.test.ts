@@ -6,7 +6,6 @@ describe('前後端契約：MSW 預設假端點符合後端 OpenAPI', () => {
   for (const handler of defaultHandlers) {
     const { method, path } = handler.info as { method: string; path: string }
     it(`${method} ${path}`, async () => {
-      // 依契約補上必填的查詢參數（這個端點的 handler 會原樣回傳 provider）
       const required = (findOperation(method, path)?.operation.parameters ?? []).filter((p) => p.in === 'query' && p.required)
       const query = required.map((p) => `${p.name}=openai`).join('&')
       const url = path.replace(/:[A-Za-z_]+/g, '1') + (query ? `?${query}` : '')
@@ -27,7 +26,6 @@ describe('前後端契約：MSW 預設假端點符合後端 OpenAPI', () => {
     expect(contractViolations('GET', '/api/me', 503, body)).toEqual([])
     expect(contractViolations('GET', '/api/me', 503, {})).not.toEqual([])
     expect(contractViolations('GET', '/api/announcements', 503, body)).not.toEqual([])
-    // 維護閘門只會回 maintenance；別的 code 沒記載就是違反
     expect(contractViolations('GET', '/api/me', 503, { error: { code: 'database_unavailable', request_id: 'r' } })).not.toEqual([])
   })
 
@@ -37,7 +35,6 @@ describe('前後端契約：MSW 預設假端點符合後端 OpenAPI', () => {
     expect(put({ disabled: 'yes' })).not.toEqual([])
     expect(put({})).not.toEqual([])
     expect(requestViolations('GET', '/api/points', { x: 1 })).not.toEqual([])
-    // 契約裡沒有的端點由回應檢查回報，請求檢查略過
     expect(requestViolations('POST', '/api/no-such-endpoint', { x: 1 })).toEqual([])
   })
 

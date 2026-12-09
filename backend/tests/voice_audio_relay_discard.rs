@@ -1,17 +1,3 @@
-//! S-05.4／F-10.5-SEC（Issue #210）：原始音訊不得留在資料庫、日誌或磁碟，只保存逐字稿。
-//!
-//! 涵蓋兩條會碰到音訊的路徑：
-//! - 語音備援上傳 `POST /api/voice/transcribe`（辨識成功、辨識失敗、被拒絕的上傳）；
-//! - cascade 語音對話的 WebSocket 轉送（瀏覽器 → 後端 → cascade，正常結束與對方突然斷線）。
-//!
-//! 每個測試用自己的獨特音訊內容（含隨機值），事後在三個地方找它的原文、十六進位與 base64 形式：
-//! (a) 資料庫每個資料表的每一列、(b) tracing 日誌、(c) 暫存目錄裡本次測試期間改過的檔案。
-//! 最後有「正向對照」測試，確認這三個掃描器放進音訊時確實會報告，避免掃描器壞掉卻一直通過。
-//! 全部使用合成資料。
-//!
-//! 已知限制：(c) 只能掃暫存目錄，無法證明程式沒有寫到磁碟上別的地方；
-//! 「程式從不寫檔」另由 `backend/src/voice.rs`、`cascade.rs` 沒有任何檔案寫入的程式碼審查佐證。
-
 mod common;
 
 use std::{
@@ -45,8 +31,6 @@ use tokio_tungstenite::tungstenite::{
 };
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
-
-// ---------------------------------------------------------------- 日誌擷取
 
 #[derive(Clone, Default)]
 struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
@@ -97,9 +81,6 @@ fn log_text() -> String {
     String::from_utf8_lossy(&logs().0.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
 }
 
-// ------------------------------------------------------------ 獨特音訊與掃描
-
-/// 這次測試的「原始音訊」：獨特且帶隨機值，不會與其他測試或殘留檔案混淆。
 fn audio_bytes() -> Vec<u8> {
     format!("RAW_AUDIO_SECRET_SENTINEL_{}", Uuid::new_v4().simple()).into_bytes()
 }
@@ -140,7 +121,6 @@ fn found_in(haystack: &[u8], needles: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// (a) 掃描 public schema 的每個資料表（整列轉成文字）；回傳「資料表: 形式」的命中清單。
 async fn scan_database(pool: &PgPool, needles: &[(String, String)]) -> Vec<String> {
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables
@@ -167,12 +147,10 @@ async fn scan_database(pool: &PgPool, needles: &[(String, String)]) -> Vec<Strin
     hits
 }
 
-/// (b) 掃描到目前為止擷取到的全部日誌。
 fn scan_logs(needles: &[(String, String)]) -> Vec<String> {
     found_in(log_text().as_bytes(), needles)
 }
 
-/// (c) 掃描暫存目錄裡 `since` 之後改過的檔案內容（最多往下 4 層，略過符號連結與讀不了的檔案）。
 fn scan_temp_files(since: SystemTime, needles: &[(String, String)]) -> Vec<String> {
     fn walk(
         dir: &Path,
@@ -211,15 +189,12 @@ fn test_started() -> SystemTime {
     SystemTime::now() - Duration::from_secs(2)
 }
 
-/// 三個地方都不得出現這段音訊。
 async fn assert_audio_nowhere(pool: &PgPool, audio: &[u8], since: SystemTime) {
     let needles = needles(audio);
     assert_eq!(scan_database(pool, &needles).await, Vec::<String>::new());
     assert_eq!(scan_logs(&needles), Vec::<String>::new());
     assert_eq!(scan_temp_files(since, &needles), Vec::<String>::new());
 }
-
-// ------------------------------------------------------- 假的 OpenAI（辨識）
 
 type CapturedRequests = Arc<Mutex<Vec<Vec<u8>>>>;
 
@@ -279,8 +254,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-// ------------------------------------------------------------ 語音備援上傳
-
 #[sqlx::test]
 async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool) {
     logs();
@@ -297,7 +270,6 @@ async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool)
     .await;
     assert_eq!(success.status(), StatusCode::OK);
     assert_eq!(json_body(success).await, json!({"text": "合成逐字稿"}));
-    // 對照：音訊確實有送到辨識服務，所以下面「找不到」才有意義
     assert!(contains(&success_requests.lock().unwrap()[0], &audio));
 
     let (failure_base, failure_requests) =
@@ -319,7 +291,6 @@ async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool)
     );
     assert!(contains(&failure_requests.lock().unwrap()[0], &audio));
 
-    // 對照：失敗路徑的日誌確實有被擷取到
     assert!(
         log_text().contains("speech-to-text returned an error status"),
         "expected to capture OpenAiVoice's failure log"
@@ -358,7 +329,6 @@ async fn rejected_uploads_never_reach_the_provider_or_storage(pool: PgPool) {
             "audio/webm",
             StatusCode::FORBIDDEN,
         ),
-        // 登入的學生但格式不對：不是音訊、語言不支援，一樣不得轉給辨識服務或留下
         (
             Some(&a.student),
             TRANSCRIBE,
@@ -389,10 +359,6 @@ async fn rejected_uploads_never_reach_the_provider_or_storage(pool: PgPool) {
     assert_audio_nowhere(&pool, &audio, since).await;
 }
 
-// ------------------------------------------------- cascade WebSocket 轉送
-
-/// 假的 cascade：收下一條連線，把收到的文字訊息記下來。
-/// `drop_after_audio` 為真時，收到音訊後不送 Close 就直接斷線（模擬辨識端失敗）。
 async fn spawn_fake_cascade(drop_after_audio: bool) -> (String, Arc<Mutex<Vec<String>>>) {
     let received = Arc::new(Mutex::new(Vec::<String>::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -407,7 +373,7 @@ async fn spawn_fake_cascade(drop_after_audio: bool) -> (String, Arc<Mutex<Vec<St
                     let is_audio = text.as_str().contains("input_audio_buffer.append");
                     seen.lock().unwrap().push(text.as_str().to_string());
                     if is_audio && drop_after_audio {
-                        return; // 直接丟掉連線，不送 Close
+                        return;
                     }
                 }
                 Message::Close(_) => break,
@@ -418,7 +384,6 @@ async fn spawn_fake_cascade(drop_after_audio: bool) -> (String, Arc<Mutex<Vec<St
     (format!("ws://{addr}/v1/realtime"), received)
 }
 
-/// 學生從瀏覽器串流一段音訊，cascade 正常結束或突然斷線；之後音訊不得留在任何地方。
 async fn relayed_audio_is_not_kept(pool: PgPool, drop_after_audio: bool) {
     logs();
     let since = test_started();
@@ -476,7 +441,6 @@ async fn relayed_audio_is_not_kept(pool: PgPool, drop_after_audio: bool) {
     .await
     .unwrap();
 
-    // 對照：音訊確實被轉給 cascade，所以下面「找不到」才有意義
     timeout(Duration::from_secs(10), async {
         loop {
             if received
@@ -496,7 +460,6 @@ async fn relayed_audio_is_not_kept(pool: PgPool, drop_after_audio: bool) {
     if !drop_after_audio {
         tx.send(Message::Close(None)).await.unwrap();
     }
-    // 等轉送結束（對方斷線或收到 Close 後，後端會關閉瀏覽器這一側）
     timeout(Duration::from_secs(10), async {
         while let Some(frame) = rx.next().await {
             if matches!(frame, Ok(Message::Close(_)) | Err(_)) {
@@ -519,8 +482,6 @@ async fn cascade_relay_keeps_no_audio_after_a_normal_close(pool: PgPool) {
 async fn cascade_relay_keeps_no_audio_when_the_cascade_drops_the_connection(pool: PgPool) {
     relayed_audio_is_not_kept(pool, true).await;
 }
-
-// ---------------------------------------------------- 掃描器的正向對照
 
 #[sqlx::test]
 async fn the_database_scanner_finds_planted_audio_in_every_form(pool: PgPool) {

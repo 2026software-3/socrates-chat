@@ -6,7 +6,6 @@ describe('createDownsampler', () => {
     const down = createDownsampler(44_100, 16_000)
     let total = 0
     for (let i = 0; i < 100; i += 1) total += down(new Float32Array(441)).length
-    // 1 秒的輸入；誤差不超過 1 個樣本，幀的邊界不能累積誤差
     expect(Math.abs(total - 16_000)).toBeLessThanOrEqual(1)
   })
 
@@ -29,7 +28,6 @@ describe('createDownsampler', () => {
 
   it('averages high frequencies away instead of aliasing them', () => {
     const down = createDownsampler(48_000, 16_000)
-    // 接近輸入奈奎斯特頻率的訊號不該以同樣音量留下來
     const tone = Float32Array.from({ length: 480 }, (_, i) => (i % 2 === 0 ? 0.5 : -0.5))
     const peak = Math.max(...[...down(tone)].map(Math.abs))
     expect(peak).toBeLessThan(0.2 * 32767)

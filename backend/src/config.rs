@@ -1,5 +1,3 @@
-//! 設定一律來自環境變數（S-08.3）；秘密不進版控、不進前端。
-
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -12,92 +10,95 @@ use crate::key_pool::{KeyPool, merge_keys, parse_key_lines};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
-    /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`（S-08.1）。
+    /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
     pub app_base_url: String,
     pub google_client_id: String,
     pub google_client_secret: String,
     pub google_redirect_url: String,
-    /// 選填的後端 Cloud Translation API 金鑰；預設讀 `GOOGLE_API_KEY`，可用 `GOOGLE_TRANSLATION_API_KEY` 個別覆寫（與 Google 登入憑證分開）。
     pub google_translation_api_key: Option<String>,
-    /// 選填的 Google Books API 金鑰；預設讀 `GOOGLE_API_KEY`，可用 `GOOGLE_BOOKS_API_KEY` 個別覆寫（與 Google 登入憑證分開）。
     pub google_books_api_key: Option<String>,
+    /// Opt-in recommendation name verification; enabled only with the explicit switch.
+    pub brave_book_search_key: Option<String>,
+    /// Opt-in local recommendation diagnostics; never served through the API.
+    pub book_recommendation_diagnostics_dir: Option<PathBuf>,
+    /// Shared public-book identity records; opt in only after source storage rights are confirmed.
+    pub book_verification_cache_ttl: Option<Duration>,
     /// 首次登入即成為管理者的信箱（小寫）。
     pub admin_emails: Vec<String>,
-    /// 首位管理者內建登入的初始密碼（S-01.3）；沒設定就不建立內建管理者帳號，只能用 Google 登入。
+    /// 首位管理者內建登入的初始密碼；沒設定就不建立內建管理者帳號，只能用 Google 登入。
     pub admin_initial_password: Option<String>,
-    /// session cookie 是否加 `Secure`；本機 http 開發可設為 `false`。
     pub cookie_secure: bool,
     pub listen_addr: String,
     /// 受信任的反向代理網段（`TRUSTED_PROXIES`，逗號分隔的 CIDR）。只有 TCP 對端落在這些網段時，
-    /// 才採用 `X-Forwarded-For` 作為來源 IP；預設為空，一律用 TCP 對端（S-08.2 登入限流）。
+    /// 才採用 `X-Forwarded-For` 作為來源 IP；預設為空，一律用 TCP 對端。
     pub trusted_proxies: Vec<crate::client_ip::Cidr>,
     /// 登入請求頻率限制（`LOGIN_RATE_BURST`、`LOGIN_RATE_REPLENISH_SECS`）：每個來源 IP 一次最多連續幾個，
-    /// 之後每隔多久回補一個。預設值見 `login_rate_limit`（暫定，待需求方確認）。
+    /// 之後每隔多久回補一個。
     pub login_rate_burst: u32,
     pub login_rate_replenish: Duration,
     /// 每位使用者在一個滑動時間窗內最多可觸發幾次 AI 呼叫（`AI_USAGE_MAX`、`AI_USAGE_WINDOW_SECS`）。
     /// 計入使用者按下去才發生的呼叫：對話回覆、語音辨識與合成、教師翻譯總結與重新分組。
-    /// 預設值見 `ai_usage`（暫定，待需求方確認）。
     pub ai_usage_max: usize,
     pub ai_usage_window: Duration,
-    /// 前端建置產物目錄（`frontend/dist`）；設定後由後端同網域提供（S-08.1）。
+    /// 前端建置產物目錄（`frontend/dist`）；設定後由後端同網域提供。
     pub frontend_dir: Option<std::path::PathBuf>,
-    /// 主機 key 池，已淘汰所以永遠是空的（`KeyPool::empty`）；只剩語音走 OpenAI 備援時會用到它，沒有 key 就失敗。
     pub openai_keys: Arc<KeyPool>,
-    /// 具體模型尚未決定（S-03.1），因此沒有預設值，必須明確設定。
     pub openai_model: String,
     /// 主模型被限流（429）時依序改用的模型；空表示不啟用備援
     pub openai_fallback_models: Vec<String>,
-    /// 推理強度（`OPENAI_REASONING_EFFORT`，例如 `high`）；沒設定就不送
     pub openai_reasoning_effort: Option<String>,
     pub openai_base_url: String,
     /// 語音辨識專用的 base URL（例如自架的 Whisper）；沒設定就用 `openai_base_url`
     pub openai_stt_base_url: Option<String>,
-    /// 語音合成專用的自架服務 base URL；有設定時不送 OpenAI 金鑰、不扣 AI 用量（S-05.5）。
+    /// 語音合成專用的自架服務 base URL；有設定時不送 OpenAI 金鑰、不扣 AI 用量。
     pub openai_tts_base_url: Option<String>,
-    /// 語音備援用的 OpenAI 模型（S-05.3）。具體模型尚未決定，沒設定就不啟用語音備援。
+    /// 語音備援用的 OpenAI 模型；沒設定就不啟用語音備援。
     pub openai_stt_model: Option<String>,
     pub openai_tts_model: Option<String>,
-    /// 語音合成的聲音名稱。
     pub openai_tts_voice: String,
-    /// 語音對話實驗：cascade 的 `/v1/realtime` 位址；沒設定就不開放（見 `cascade`）。
+    /// 自架 TTS 失敗時的 OpenAI 備援合成模型（選填）。
+    pub openai_tts_fallback_model: Option<String>,
+    /// Rust 直接協調語音對話的設定（`VOICE_*` 環境變數）。
+    pub voice_direct: crate::voice_orchestrator::DirectVoiceConfig,
+    /// cascade 的 `/v1/realtime` 位址；沒設定就不開放語音對話。
     pub cascade_realtime_url: Option<String>,
     /// cascade 呼叫內部 LLM 端點用的共用密鑰。
     pub cascade_llm_token: Option<String>,
-    /// 環境節點的場次上限（`CASCADE_MAX_SESSIONS`）；沒設就不限（S-19）。
+    /// 環境節點的場次上限（`CASCADE_MAX_SESSIONS`）；沒設就不限。
     pub cascade_max_sessions: Option<usize>,
     /// 內部端點（`/internal/cascade/*`）改由這個位址的獨立監聽器提供（`INTERNAL_LISTEN_ADDR`）；
-    /// 沒設時與公開端點同埠（S-19）。
+    /// 沒設時與公開端點同埠。
     pub internal_listen_addr: Option<std::net::SocketAddr>,
-    /// 第幾回合起 AI 引導學生收尾（S-03.3）。
+    /// 第幾回合起 AI 引導學生收尾。
     pub wrap_up_turn: u32,
-    /// 回合上限（S-03.3）：第幾回合時直接結束。
+    /// 回合上限：第幾回合時直接結束。
     pub max_turns: u32,
-    /// AI 首個 token 逾時（S-03.5）。
+    pub language_guard: crate::lang_check::GuardSettings,
     pub ai_first_token_timeout: Duration,
-    /// AI 完整回覆上限（S-03.5）。
     pub ai_total_timeout: Duration,
-    /// 摘要論證樹單次產生的上限：一次 high 推理的 Responses 呼叫可超過一般 AI 逾時，所以獨立設定。
     pub argument_tree_timeout: Duration,
-    /// 一般 API 請求的逾時（#325）：從收到請求到送出回應標頭為止，含讀取 request body。
+    /// 一般 API 請求的逾時：從收到請求到送出回應標頭為止，含讀取 request body。
     pub request_timeout: Duration,
     /// 示範模式（`DEMO_MODE=true`）：啟動時建立固定密碼的示範帳號，並開放 `GET /api/demo/accounts`
     /// 讓登入頁一鍵填入。密碼公開，只能用在展示環境；示範帳號不含管理者。
     pub demo_mode: bool,
-    /// 客訴通知信的 SMTP 設定（S-17.3）；沒設定（缺主機、寄件人或收件信箱）就是 `None`，客訴照常保存、寄信狀態為 `skipped`。
+    /// 客訴通知信的 SMTP 設定；沒設定（缺主機、寄件人或收件信箱）就是 `None`，客訴照常保存、寄信狀態為 `skipped`。
     pub smtp: Option<crate::mail::SmtpConfig>,
-    /// 教師 API key 的加密金鑰（`TEACHER_KEY_ENCRYPTION_KEYS`，S-03.1）；沒設定就是 `None`，教師 key 功能不可用。
+    /// 教師 API key 的加密金鑰（`TEACHER_KEY_ENCRYPTION_KEYS`）；沒設定就是 `None`，教師 key 功能不可用。
     /// 設定了但格式錯誤時啟動失敗（錯誤訊息不含設定內容）。
     pub teacher_key_cipher: Option<Arc<crate::teacher_key_crypto::KeyCipher>>,
-    /// 教室對話是否依教室設定走教師 key（F-40.5）。正式環境一律為 `true`，沒有對應的環境變數；
-    /// 只有既有測試把它設為 `false`，讓教室內的對話繼續用假的系統 AI。
     pub classroom_ai_routing: bool,
     pub monitored_services: Vec<crate::service_monitor::MonitoredService>,
-    /// 周邊服務背景探測間隔（`SERVICE_PROBE_INTERVAL_SECS`，10 至 300 秒，預設 30 秒，S-09.3）。
+    /// 周邊服務背景探測間隔（`SERVICE_PROBE_INTERVAL_SECS`，10 至 300 秒，預設 30 秒）。
     pub service_probe_interval: Duration,
-    /// 資料庫連線池上限（`DATABASE_MAX_CONNECTIONS`，1 至 100，預設 10，S-08.3）。
+    /// 資料庫連線池上限（`DATABASE_MAX_CONNECTIONS`，1 至 100，預設 10）。
     pub database_max_connections: u32,
+    /// Prometheus 指標端點（`GET /api/admin/metrics`）的選填 Bearer 密鑰（`METRICS_TOKEN`）；
+    /// 未設定時只能以系統管理者 session 存取。
+    pub metrics_token: Option<String>,
+    /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
+    pub trace_capture: crate::trace_spans::CaptureConfig,
 }
 
 #[derive(Debug)]
@@ -128,7 +129,6 @@ fn teacher_key_cipher_from_env()
     }
 }
 
-/// 選填的環境變數：沒設或空字串是 `None`；設了但 `parse` 不認得就是設定錯誤。
 fn optional_env<T>(
     name: &str,
     parse: impl Fn(&str) -> Option<T>,
@@ -162,10 +162,9 @@ pub fn resolve_google_api_key(specific: Option<&str>, shared: Option<&str>) -> O
         .map(str::to_owned)
 }
 
-/// 資料庫連線池上限的預設值與可設定範圍（`DATABASE_MAX_CONNECTIONS`，S-08.3）。
-/// 上限取 PostgreSQL 預設的 `max_connections`，避免單一後端就用盡資料庫的連線。
 pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
 const MIN_DATABASE_MAX_CONNECTIONS: u32 = 1;
+// PostgreSQL 預設的 `max_connections` 是 100；上限不超過它，避免單一後端就用盡資料庫的連線。
 const MAX_DATABASE_MAX_CONNECTIONS: u32 = 100;
 
 /// 解析 `DATABASE_MAX_CONNECTIONS`：未設定或空白用預設 10；
@@ -193,7 +192,7 @@ pub fn parse_database_max_connections_or(
         })
 }
 
-/// 回合設定必須是 `1 <= 引導收尾 <= 上限 <= 1000`（S-03.3）；資料庫以 `i32` 計數，
+/// 回合設定必須是 `1 <= 引導收尾 <= 上限 <= 1000`；資料庫以 `i32` 計數，
 /// 同時避免 `0` 或過大的值讓對話在第一則訊息就結束。
 pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigError> {
     if wrap_up_turn >= 1 && wrap_up_turn <= max_turns && max_turns <= 1000 {
@@ -205,6 +204,20 @@ pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigErr
     }
 }
 
+fn language_guard_settings() -> Result<crate::lang_check::GuardSettings, ConfigError> {
+    let default = crate::lang_check::GuardSettings::default();
+    let settings = crate::lang_check::GuardSettings {
+        window_units: parse_or("LANGUAGE_GUARD_WINDOW_UNITS", default.window_units)?,
+        max_foreign_share: parse_or(
+            "LANGUAGE_GUARD_MAX_FOREIGN_SHARE",
+            default.max_foreign_share,
+        )?,
+        max_retries: parse_or("LANGUAGE_GUARD_MAX_RETRIES", default.max_retries)?,
+    };
+    settings.validate().map_err(ConfigError)?;
+    Ok(settings)
+}
+
 /// 以逗號分隔的信箱清單，去空白並轉小寫。
 pub fn parse_admin_emails(raw: &str) -> Vec<String> {
     raw.split(',')
@@ -213,10 +226,8 @@ pub fn parse_admin_emails(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// 金鑰清單檔的預設位置：後端通常在 `backend/` 執行，所以也找上一層（專案根目錄）。
 const DEFAULT_KEY_FILES: [&str; 2] = [".apikeylist", "../.apikeylist"];
 
-/// 逗號分隔的模型清單：去掉空白與空項；順序就是備援的先後（重複的由 `with_fallbacks` 略過）。
 fn parse_model_list(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
@@ -292,13 +303,13 @@ impl Config {
         self.admin_emails.first().map(String::as_str)
     }
 
-    /// 回覆產生的 claim 超過多久視為殘留（秒）：兩次嘗試的上限再加一點餘裕。
+    /// 回覆產生的 claim 超過多久視為殘留（秒）。
     pub fn generation_stale_secs(&self) -> f64 {
         self.ai_total_timeout.as_secs_f64() * 2.0 + 10.0
     }
 
-    /// 較長的請求逾時（#325），給同步等待 AI／語音服務或處理較久的端點：AI 完整回覆上限再加 60 秒，
-    /// 容納上傳 10 MB 音訊、語音服務本身的 30 秒上限與資料庫操作；不會比一般請求逾時短。
+    /// 較長的請求逾時，給同步等待 AI／語音服務的端點：多出的 60 秒容納上傳 10 MB 音訊、
+    /// 語音服務本身的 30 秒上限與資料庫操作；不會比一般請求逾時短。
     pub fn long_request_timeout(&self) -> Duration {
         (self.ai_total_timeout + Duration::from_secs(60)).max(self.request_timeout)
     }
@@ -340,6 +351,7 @@ impl Config {
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
+        let language_guard = language_guard_settings()?;
         let request_timeout_secs: u64 = parse_or("REQUEST_TIMEOUT_SECS", 10)?;
         if request_timeout_secs == 0 {
             return Err(ConfigError(
@@ -369,11 +381,49 @@ impl Config {
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
+            book_verification_cache_ttl: if parse_or::<bool>(
+                "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
+                false,
+            )? {
+                let seconds = parse_or::<u64>("BOOK_VERIFICATION_CACHE_TTL_SECS", 86400)?;
+                if !(1..=2_592_000).contains(&seconds) {
+                    return Err(ConfigError(
+                        "BOOK_VERIFICATION_CACHE_TTL_SECS must be between 1 and 2592000".into(),
+                    ));
+                }
+                Some(Duration::from_secs(seconds))
+            } else {
+                None
+            },
+            book_recommendation_diagnostics_dir: parse_or::<bool>(
+                "BOOK_RECOMMENDATION_DIAGNOSTICS",
+                false,
+            )?
+            .then(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp/recommendation-diagnostics")
+            }),
             database_url: required("DATABASE_URL")?,
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
             google_redirect_url: env::var("GOOGLE_REDIRECT_URL")
                 .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback")),
+            brave_book_search_key: if parse_or::<bool>(
+                "BOOK_RECOMMENDATION_WEB_VERIFICATION",
+                false,
+            )? {
+                let key = env::var("BRAVE_SEARCH_API_KEY")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty());
+                if key.is_none() {
+                    tracing::warn!(
+                        "Brave book verification disabled: BRAVE_SEARCH_API_KEY is missing or blank"
+                    );
+                }
+                key
+            } else {
+                None
+            },
             google_books_api_key: resolve_google_api_key(
                 env::var("GOOGLE_BOOKS_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
@@ -402,7 +452,6 @@ impl Config {
                 .ok()
                 .filter(|v| !v.is_empty())
                 .map(Into::into),
-            // 主機上的 key 已淘汰（對話 key 在資料庫，由管理者與教師在介面管理）；這個池永遠是空的
             openai_keys: Arc::new(KeyPool::empty()),
             openai_model: required("OPENAI_MODEL")?,
             openai_fallback_models: parse_model_list(
@@ -434,8 +483,50 @@ impl Config {
                 .ok()
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "alloy".into()),
+            openai_tts_fallback_model: env::var("OPENAI_TTS_FALLBACK_MODEL")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            voice_direct: crate::voice_orchestrator::DirectVoiceConfig {
+                asr_url: env::var("VOICE_ASR_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_url: env::var("VOICE_TTS_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                asr_model: env::var("VOICE_ASR_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_model: env::var("VOICE_TTS_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                tts_voice: env::var("VOICE_TTS_VOICE")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                vad_model: env::var("VOICE_VAD_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                turn_model: env::var("VOICE_TURN_MODEL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                ort_dylib_path: env::var("ORT_DYLIB_PATH")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                max_sessions: optional_env("VOICE_MAX_SESSIONS", |v| {
+                    v.trim().parse::<usize>().ok().filter(|n| *n >= 1)
+                })?,
+            },
             wrap_up_turn,
             max_turns,
+            language_guard,
             ai_first_token_timeout: Duration::from_secs(parse_or(
                 "AI_FIRST_TOKEN_TIMEOUT_SECS",
                 15,
@@ -453,6 +544,11 @@ impl Config {
             monitored_services,
             service_probe_interval,
             database_max_connections,
+            metrics_token: env::var("METRICS_TOKEN")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            trace_capture: crate::trace_spans::CaptureConfig::from_env()?,
             app_base_url,
         })
     }
@@ -461,6 +557,58 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brave_is_optional_even_when_requested() {
+        const CHILD: &str = "SOCRATES_BRAVE_CONFIG_TEST_CHILD";
+        if env::var_os(CHILD).is_some() {
+            let config = Config::from_env().expect("optional Brave key must not fail startup");
+            assert_eq!(
+                config.brave_book_search_key,
+                env::var("EXPECTED_BRAVE_KEY").ok()
+            );
+            return;
+        }
+        for (enabled, key, expected) in [
+            ("true", None, None),
+            ("true", Some(""), None),
+            ("true", Some(" \t "), None),
+            ("false", Some("synthetic-key"), None),
+            ("true", Some(" synthetic-key "), Some("synthetic-key")),
+        ] {
+            let mut command = std::process::Command::new(env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "config::tests::brave_is_optional_even_when_requested",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("APP_BASE_URL", "http://localhost:5173")
+                .env(
+                    "DATABASE_URL",
+                    "postgres://synthetic:synthetic@localhost/synthetic",
+                )
+                .env("GOOGLE_CLIENT_ID", "synthetic-client")
+                .env("GOOGLE_CLIENT_SECRET", "synthetic-secret")
+                .env("OPENAI_MODEL", "synthetic-model")
+                .env("BOOK_RECOMMENDATION_WEB_VERIFICATION", enabled);
+            if let Some(key) = key {
+                command.env("BRAVE_SEARCH_API_KEY", key);
+            }
+            if let Some(expected) = expected {
+                command.env("EXPECTED_BRAVE_KEY", expected);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "isolated configuration check failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     fn temp_file(name: &str, content: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("socrates-keys-{}-{name}", std::process::id()));

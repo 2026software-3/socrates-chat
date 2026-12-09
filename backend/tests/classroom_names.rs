@@ -1,6 +1,3 @@
-//! F-31.2 學生端的教室名稱（S-14）：目錄的活動帶教室名稱，我的對話帶來源教室名稱與封存旗標。
-//! 學生只看得到自己所在教室的名稱，不含教師、教室說明或其他學生（合成資料）。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -8,7 +5,6 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-/// 教師建立一間有說明的教室，回傳 id。
 async fn classroom_with_description(app: &Router, a: &Actors, name: &str, desc: &str) -> String {
     let res = send(
         app,
@@ -24,7 +20,6 @@ async fn classroom_with_description(app: &Router, a: &Actors, name: &str, desc: 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 在指定教室建立並發布活動，回傳活動 id。
 async fn published_in(app: &Router, a: &Actors, classroom: &str, title: &str) -> String {
     let topic = create_topic(app, a, title).await;
     let res = send(
@@ -59,7 +54,7 @@ async fn published_in(app: &Router, a: &Actors, classroom: &str, title: &str) ->
 }
 
 async fn enroll_student(app: &Router, a: &Actors, classroom: &str) {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.admin,
         classroom,
@@ -88,7 +83,6 @@ async fn my_conversations(app: &Router, cookie: &str, archived: bool) -> Value {
     json_body(res).await["items"].clone()
 }
 
-/// 依 id 找出列表中的一筆。
 fn by_id<'a>(items: &'a Value, id: &str) -> &'a Value {
     items
         .as_array()
@@ -156,14 +150,12 @@ async fn students_never_see_names_of_classrooms_they_are_not_in(pool: PgPool) {
     let body = catalog(&app, &a.student).await;
     let raw = body.to_string();
     assert!(!raw.contains("別班-秘密名稱"));
-    // 只回名稱：不含教室說明、教師或其他學生資訊（S-14）
     assert!(!raw.contains("只給教師看的說明"));
     assert!(!raw.contains("teacher@example.com"));
     for act in body["activities"].as_array().unwrap() {
         assert!(act.get("classroom_description").is_none());
     }
 
-    // 名單外帳號尚未開通，拿不到目錄
     let res = send(&app, get("/api/catalog", Some(&a.outsider))).await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
@@ -183,12 +175,10 @@ async fn my_conversations_show_the_source_classroom_or_personal_practice(pool: P
     assert_eq!(by_id(&items, &in_first)["classroom_name"], "測試教室");
     assert_eq!(by_id(&items, &in_first)["classroom_archived"], false);
     assert_eq!(by_id(&items, &in_second)["classroom_name"], "B 班");
-    // 個人練習沒有教室：名稱為 null，前端顯示「個人練習」
     assert!(by_id(&items, &personal)["classroom_name"].is_null());
     assert_eq!(by_id(&items, &personal)["classroom_archived"], false);
     assert!(!items.to_string().contains("教室說明"));
 
-    // 開始對話與單場對話的回應同樣帶教室名稱
     let res = send(
         &app,
         get(&format!("/api/conversations/{in_second}"), Some(&a.student)),
@@ -214,7 +204,6 @@ async fn archived_classrooms_keep_their_name_and_are_flagged(pool: PgPool) {
 async fn deleting_a_classroom_leaves_no_sourceless_conversations(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // 學生還在另一間教室，刪除後仍可使用
     let second = classroom_with_description(&app, &a, "B 班", "教室說明").await;
     enroll_student(&app, &a, &second).await;
     start_conversation(&app, &a).await;
@@ -254,7 +243,6 @@ async fn renaming_a_classroom_updates_the_source_of_existing_conversations(pool:
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
-    // 名稱是讀取時取自教室，不是建立對話時複製的
     let items = my_conversations(&app, &a.student, false).await;
     assert_eq!(by_id(&items, &conv)["classroom_name"], "改名後的教室");
 }
@@ -266,7 +254,6 @@ async fn renaming_a_classroom_updates_the_source_of_existing_conversations(pool:
 async fn removed_students_still_see_the_source_of_their_own_conversations(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    // 學生還在另一間教室，移出後仍可使用
     let second = classroom_with_description(&app, &a, "B 班", "教室說明").await;
     enroll_student(&app, &a, &second).await;
     let conv = start_conversation(&app, &a).await;
@@ -284,7 +271,6 @@ async fn removed_students_still_see_the_source_of_their_own_conversations(pool: 
 
     let items = my_conversations(&app, &a.student, false).await;
     assert_eq!(by_id(&items, &conv)["classroom_name"], "測試教室");
-    // 但移出的教室不再出現在目錄
     assert!(
         !catalog(&app, &a.student)
             .await
@@ -317,7 +303,6 @@ async fn the_create_response_matches_the_conversation_read_back(pool: PgPool) {
     assert_eq!(created["classroom_name"], "B 班");
     assert_eq!(created["classroom_archived"], false);
 
-    // 建立回應與稍後讀回的對話使用同一份欄位定義，兩者完全一致
     let res = send(
         &app,
         get(&format!("/api/conversations/{id}"), Some(&a.student)),

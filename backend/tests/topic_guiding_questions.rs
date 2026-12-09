@@ -1,6 +1,3 @@
-//! F-32.1 題目的引導問題：資料模型與題目 API（S-04.8）
-//! 題目可附 0 到 5 個引導問題，每個最多 200 字；已有對話後仍可修改。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -14,7 +11,6 @@ async fn create_topic_with_guiding_questions_and_default(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    // 1. 帶引導問題建立題目
     let res = send(
         &app,
         json_req(
@@ -41,7 +37,6 @@ async fn create_topic_with_guiding_questions_and_default(pool: PgPool) {
         ])
     );
 
-    // 2. 未帶 guiding_questions 建立題目，預設為空陣列
     let res = send(
         &app,
         json_req(
@@ -58,7 +53,6 @@ async fn create_topic_with_guiding_questions_and_default(pool: PgPool) {
     let topic2 = json_body(res).await;
     assert_eq!(topic2["guiding_questions"], json!([]));
 
-    // 3. GET /api/topics 查詢列表均帶有 guiding_questions
     let res = send(&app, get("/api/topics", Some(&a.teacher))).await;
     assert_eq!(res.status(), StatusCode::OK);
     let topics = json_body(res).await;
@@ -104,7 +98,6 @@ async fn patch_topic_guiding_questions_semantics(pool: PgPool) {
     .await;
     let id = json_body(res).await["id"].as_str().unwrap().to_string();
 
-    // 1. PATCH 更新引導問題清單
     let res = send(
         &app,
         json_req(
@@ -130,7 +123,6 @@ async fn patch_topic_guiding_questions_semantics(pool: PgPool) {
         ])
     );
 
-    // 2. PATCH 未帶 guiding_questions 欄位（例如只改標題）應保留原有引導問題
     let res = send(
         &app,
         json_req(
@@ -152,7 +144,6 @@ async fn patch_topic_guiding_questions_semantics(pool: PgPool) {
         ])
     );
 
-    // 3. PATCH 傳空陣列 [] 應清空引導問題
     let res = send(
         &app,
         json_req(
@@ -173,7 +164,6 @@ async fn guiding_questions_validation_limits(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    // 1. 超過 5 個引導問題回 400
     let res = send(
         &app,
         json_req(
@@ -191,7 +181,6 @@ async fn guiding_questions_validation_limits(pool: PgPool) {
     let err = json_body(res).await;
     assert_eq!(err["error"]["code"], "invalid_guiding_questions");
 
-    // 2. 單一問題超過 200 字回 400
     let long_q = "字".repeat(201);
     let res = send(
         &app,
@@ -210,7 +199,6 @@ async fn guiding_questions_validation_limits(pool: PgPool) {
     let err = json_body(res).await;
     assert_eq!(err["error"]["code"], "invalid_guiding_questions");
 
-    // 3. 單一問題為空字串或純空白回 400
     let res = send(
         &app,
         json_req(
@@ -228,7 +216,6 @@ async fn guiding_questions_validation_limits(pool: PgPool) {
     let err = json_body(res).await;
     assert_eq!(err["error"]["code"], "invalid_guiding_questions");
 
-    // 4. 邊界成功情境：剛好 5 個問題，每個剛好 200 字
     let boundary_q = "正".repeat(200);
     let res = send(
         &app,
@@ -249,7 +236,6 @@ async fn guiding_questions_validation_limits(pool: PgPool) {
     let valid_topic = json_body(res).await;
     let id = valid_topic["id"].as_str().unwrap();
 
-    // 5. PATCH 同樣受驗證限制（超過 5 個、超過 200 字）
     let res = send(
         &app,
         json_req(
@@ -292,7 +278,6 @@ async fn modify_guiding_questions_with_active_dialogues(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    // 建立含引導問題的題目
     let res = send(
         &app,
         json_req(
@@ -308,7 +293,6 @@ async fn modify_guiding_questions_with_active_dialogues(pool: PgPool) {
     .await;
     let topic_id = json_body(res).await["id"].as_str().unwrap().to_string();
 
-    // 建立活動並發布
     let act_id = create_activity(&app, &a, "活動A", &topic_id).await;
     let res = send(
         &app,
@@ -322,7 +306,6 @@ async fn modify_guiding_questions_with_active_dialogues(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
-    // 學生開始對話
     let res = send(
         &app,
         json_req(
@@ -364,7 +347,6 @@ async fn student_cannot_modify_guiding_questions_but_can_view_in_catalog(pool: P
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    // 教師建立題目
     let res = send(
         &app,
         json_req(
@@ -380,7 +362,6 @@ async fn student_cannot_modify_guiding_questions_but_can_view_in_catalog(pool: P
     .await;
     let topic_id = json_body(res).await["id"].as_str().unwrap().to_string();
 
-    // 學生嘗試建立或修改題目回 403
     let res = send(
         &app,
         json_req(
@@ -410,7 +391,6 @@ async fn student_cannot_modify_guiding_questions_but_can_view_in_catalog(pool: P
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-    // 學生呼叫 GET /api/catalog 可以看到引導問題
     let res = send(&app, get("/api/catalog", Some(&a.student))).await;
     assert_eq!(res.status(), StatusCode::OK);
     let catalog = json_body(res).await;
@@ -428,7 +408,6 @@ async fn padded_guiding_question_is_length_checked_and_stored_trimmed(pool: PgPo
     let app = test_app(pool);
     let a = seed_actors(&app).await;
 
-    // 去掉前後空白後恰為 200 字，應通過；儲存的也必須是去空白後的內容
     let question = "字".repeat(200);
     let padded = format!("{}{question}{}", " ".repeat(50), " ".repeat(50));
     let res = send(
@@ -445,7 +424,6 @@ async fn padded_guiding_question_is_length_checked_and_stored_trimmed(pool: PgPo
     let created = json_body(res).await;
     assert_eq!(created["guiding_questions"], json!([question]));
 
-    // 去空白後仍超過 200 字，依舊回 400（空白不能讓上限失效，也不能讓合法內容被誤拒）
     let too_long = format!("{}{}", " ".repeat(50), "字".repeat(201));
     let res = send(
         &app,
@@ -462,7 +440,6 @@ async fn padded_guiding_question_is_length_checked_and_stored_trimmed(pool: PgPo
 
 #[sqlx::test]
 async fn builtin_trolley_topic_is_seeded_with_guiding_question_and_no_description(pool: PgPool) {
-    // 全新資料庫的內建題目直接寫入引導問題（S-04.8 修訂：description 不再寫入）
     seed_builtin_topics(&pool).await.unwrap();
     let (description, questions): (String, Vec<String>) =
         sqlx::query_as("SELECT description, guiding_questions FROM topics WHERE id = $1")
@@ -623,8 +600,6 @@ async fn existing_topic_and_conversation_survive_translation_migration(pool: PgP
     let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO topics(title, guiding_questions) VALUES ('選擇', ARRAY['為什麼？']) RETURNING id").fetch_one(&pool).await.unwrap();
     let app = test_app(pool.clone());
     let actors = seed_actors(&app).await;
-    // Create pre-migration data with the pre-migration schema. The current API requires
-    // current columns; calling it here would not represent an existing conversation.
     let conversation: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO conversations(user_id, topic_id, title)
          SELECT id, $1, '選擇' FROM users WHERE email='student@example.com' RETURNING id",
@@ -741,8 +716,6 @@ async fn missing_translation_is_retried_on_later_patch(pool: PgPool) {
 
 #[sqlx::test]
 async fn concurrent_patch_during_translation_is_not_rejected(pool: PgPool) {
-    // 慢的那次 PATCH 的翻譯被閘門擋住，直到快的那次完全寫入才放行：先後順序由事件決定，不靠時間。
-    // AI 總逾時拉長，閘門等多久都不會被逾時截斷。
     let ai = FakeAi::with(vec![]);
     let mut config = test_config();
     config.ai_total_timeout = std::time::Duration::from_secs(60);
@@ -750,7 +723,6 @@ async fn concurrent_patch_during_translation_is_not_rejected(pool: PgPool) {
     let a = seed_actors(&app).await;
     let id = create_topic(&app, &a, "選擇").await;
     let (release, gate) = tokio::sync::watch::channel(false);
-    // 標題只有一欄，英文與西班牙文各一次翻譯請求，兩個腳本剛好都給慢的那次
     for _ in 0..2 {
         ai.topic_translation_scripts
             .lock()
@@ -769,7 +741,6 @@ async fn concurrent_patch_during_translation_is_not_rejected(pool: PgPool) {
         ),
     );
     let fast = async {
-        // 慢的那次已讀完快照並送出兩個翻譯請求（都卡在閘門），才送快的那次
         wait_until_topic_translations_requested(&ai, already_requested + 2).await;
         let response = send(
             &app,
@@ -781,7 +752,6 @@ async fn concurrent_patch_during_translation_is_not_rejected(pool: PgPool) {
             ),
         )
         .await;
-        // 快的那次已經寫入，慢的那次才繼續
         release.send(true).unwrap();
         response
     };
@@ -790,7 +760,6 @@ async fn concurrent_patch_during_translation_is_not_rejected(pool: PgPool) {
     assert_eq!(slow.status(), StatusCode::OK);
     let topic = json_body(slow).await;
     assert_eq!(topic["title"], "新題名");
-    // 慢的那次寫入前發現題目已被快的那次改過，要保留快的那次的問題
     assert_eq!(topic["guiding_questions"], json!(["為什麼？"]));
 }
 

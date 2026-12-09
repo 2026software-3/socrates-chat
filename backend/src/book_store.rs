@@ -1,5 +1,3 @@
-//! F-14.3 shared catalog and independent topic/activity reading lists.
-//!
 //! The HTTP layer authorizes staff and locks the owning topic/activity before replacing a list.
 //! Mutations use the caller's transaction and catalog lock before owner/work/edition locks.
 use chrono::{DateTime, Utc};

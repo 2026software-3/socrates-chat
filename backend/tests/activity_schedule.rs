@@ -19,7 +19,6 @@ async fn database_clock_decides_and_one_sided_schedules_work(pool: PgPool) {
         .await
         .parse()
         .unwrap();
-    // 開放與結束時間以相對於資料庫現在時間的秒數表示：(opens, closes, 是否開放中)
     for (opens, closes, open_now) in [
         (Some(-3600), Some(3600), true),
         (Some(-3600), None, true),
@@ -135,7 +134,6 @@ async fn schedule_authorization_and_existing_conversations(pool: PgPool) {
         .status(),
         StatusCode::NOT_FOUND
     );
-    // API 不接受新設定的過去時間，直接寫資料庫模擬活動已結束
     sqlx::query("UPDATE activities SET closes_at = '2000-01-01T00:00:00Z' WHERE id = $1::uuid")
         .bind(&id)
         .execute(&pool)
@@ -150,7 +148,6 @@ async fn schedule_authorization_and_existing_conversations(pool: PgPool) {
         .status(),
         StatusCode::OK
     );
-    // The fake AI fails, but accepting and saving the student's message still succeeds.
     assert_eq!(
         student_says(&app, &a, &conv, "synthetic reason").await.0,
         StatusCode::OK
@@ -255,7 +252,6 @@ async fn unavailable_schedule_hides_catalog_and_rejects_direct_start(pool: PgPoo
     let id = published_activity_with_topic(&app, &a, "schedule").await;
     for (opens, closes) in [
         (Some("2100-01-01T00:00:00Z"), None),
-        // 已結束：API 不接受新設定的過去時間，直接寫資料庫模擬
         (None, Some("2000-01-01T00:00:00Z")),
     ] {
         sqlx::query("UPDATE activities SET opens_at = $2::timestamptz, closes_at = $3::timestamptz WHERE id = $1::uuid")
@@ -344,7 +340,6 @@ async fn archived_rooms_are_read_only_but_personal_practice_remains_available(po
     let id = publish_activity(&app, &a, "archiving", &topic).await;
     let conv = start_from_activity(&app, &a.student, &id).await;
     let room_path = format!("/api/classrooms/{}", a.classroom);
-    // Ordinary students and outsiders cannot archive classrooms.
     for (cookie, expected) in [
         (None, StatusCode::UNAUTHORIZED),
         (Some(a.student.as_str()), StatusCode::FORBIDDEN),
@@ -488,7 +483,6 @@ async fn archived_rooms_are_read_only_but_personal_practice_remains_available(po
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    // Restore preserves the roster and activity, so the existing conversation is writable again.
     assert_eq!(
         send(
             &app,

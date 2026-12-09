@@ -1,6 +1,3 @@
-//! 主張分組：AI 為每場對話寫一句主張，同一活動下把相近的歸成一群（暫定，對應 S-04.7）。
-//! 假 AI、合成資料；送給 AI 的只有主張短句與題目標題。
-
 mod common;
 
 use std::{sync::Arc, time::Duration};
@@ -26,8 +23,6 @@ async fn wait_for_requests(ai: &Arc<FakeAi>, n: usize) {
     panic!("AI was not called {n} times");
 }
 
-/// 等背景的歸群把結果寫進資料庫。AI 收到歸群請求之後，後端還要建立群組、再把它寫到總結上；
-/// 只等 AI 被呼叫（或再睡一段固定時間）的話，負載高時會在寫入前就讀到還沒有群組的班級分布。
 async fn wait_for_group(pool: &PgPool, conversation: &str) {
     let id: uuid::Uuid = conversation.parse().unwrap();
     for _ in 0..400 {
@@ -46,7 +41,6 @@ async fn wait_for_group(pool: &PgPool, conversation: &str) {
     panic!("the claim was never assigned to a group");
 }
 
-/// 學生從活動開始並結束一場對話，等 `n` 次 AI 呼叫（總結、歸群）都發出，且歸群結果已寫入。
 async fn finish(
     app: &Router,
     cookie: &str,
@@ -59,8 +53,6 @@ async fn finish(
     wait_for_group(pool, &conv).await;
 }
 
-/// 與 `finish` 相同，但這場的歸群請求會失敗（腳本是 `Fail`）：失敗後後端不再寫入任何東西，
-/// 所以等到 AI 呼叫發出就夠了，這場對話維持沒有群組。
 async fn finish_ungrouped(
     app: &Router,
     cookie: &str,
@@ -72,7 +64,6 @@ async fn finish_ungrouped(
     end_conversation(app, cookie, activity, ai, pool, n).await;
 }
 
-/// 結束一場從活動開始的對話，等 `n` 次 AI 呼叫都發出；回傳對話 ID。
 async fn end_conversation(
     app: &Router,
     cookie: &str,
@@ -123,7 +114,6 @@ async fn regroup(app: &Router, cookie: Option<&str>, activity: &str) -> (StatusC
     if status != StatusCode::ACCEPTED {
         return (status, body);
     }
-    // 重新分組是背景工作（S-20）：等它結束，再把結果換回當初同步版本的狀態碼，讓各測試維持原本的斷言
     let job = wait_for_job(app, cookie.unwrap(), body["job_id"].as_str().unwrap()).await;
     match job["status"].as_str().unwrap() {
         "ready" => (StatusCode::NO_CONTENT, Value::Null),
@@ -172,7 +162,6 @@ async fn similar_claims_share_a_group_and_the_second_call_sees_existing_names(po
     );
     assert_eq!(topic["ungrouped"], 0);
 
-    // 第二次歸群時，既有群組名稱有一併交給 AI；只送主張短句與題目，沒有對話原文
     let reqs = ai.requests.lock().unwrap();
     let assign = &reqs[3];
     assert!(assign.system.contains("- 拉桿"));
@@ -182,12 +171,63 @@ async fn similar_claims_share_a_group_and_the_second_call_sees_existing_names(po
     );
 }
 
+/// 回歸（staging 2026-12-08）：只回「都可以」或附和引導者的學生，主張被 AI 併進實質主張群，
+/// 教師看不出有多少人沒表態。「未明確表態」自成一群，不交給 AI，重新分組時也一樣。
+#[sqlx::test]
+async fn claims_without_a_position_get_their_own_group_without_asking_the_ai(pool: PgPool) {
+    let s1 = summary("未明確表態", "學生只回答都可以");
+    let s2 = summary("該拉桿", "救五人比救一人重要");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(s1.into_boxed_str())]),
+        Reply(vec![Box::leak(s2.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+        Reply(vec!["{\"groups\":[{\"name\":\"拉桿\",\"members\":[1]}]}"]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+    finish(&app, &a.student, &act, &ai, &pool, 1).await;
+    finish(&app, &student2, &act, &ai, &pool, 3).await;
+
+    let names = |d: &Value| -> Vec<(String, i64)> {
+        let mut names: Vec<(String, i64)> = d["activities"][0]["topics"][0]["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["name"].as_str().unwrap().to_owned(),
+                    c["count"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let expected = vec![("拉桿".to_owned(), 1), ("未明確表態".to_owned(), 1)];
+    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    {
+        let reqs = ai.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 3, "沒表態的主張不呼叫 AI 分組");
+        assert_eq!(reqs[2].messages[0].content, "該拉桿");
+        assert!(!reqs[2].system.contains("未明確表態"), "{}", reqs[2].system);
+    }
+
+    let (status, _) = regroup(&app, Some(&a.teacher), &act).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    let reqs = ai.requests.lock().unwrap();
+    assert!(reqs[3].system.contains("1. 該拉桿"), "{}", reqs[3].system);
+    assert!(!reqs[3].system.contains("未明確表態"), "{}", reqs[3].system);
+}
+
 #[sqlx::test]
 async fn failed_grouping_leaves_the_claim_ungrouped_until_regroup(pool: PgPool) {
     let s1 = summary("該拉桿", "理由甲");
     let ai = FakeAi::with(vec![
         Reply(vec![Box::leak(s1.into_boxed_str())]),
-        Fail, // 歸群失敗
+        Fail,
         Reply(vec!["{\"groups\":[{\"name\":\"拉桿\",\"members\":[1]}]}"]),
     ]);
     let app = test_app_with_ai(pool.clone(), ai.clone());
@@ -195,7 +235,6 @@ async fn failed_grouping_leaves_the_claim_ungrouped_until_regroup(pool: PgPool) 
     let act = published_activity_with_topic(&app, &a, "電車難題").await;
     finish_ungrouped(&app, &a.student, &act, &ai, &pool, 2).await;
 
-    // 總結不受影響，只是這場暫時沒有群組
     let d = class(&app, &a.teacher).await;
     assert_eq!(d["completed"], 1);
     assert!(
@@ -211,7 +250,6 @@ async fn failed_grouping_leaves_the_claim_ungrouped_until_regroup(pool: PgPool) 
     let d = class(&app, &a.teacher).await;
     assert_eq!(d["activities"][0]["topics"][0]["claims"][0]["name"], "拉桿");
     assert_eq!(d["activities"][0]["topics"][0]["ungrouped"], 0);
-    // 重新分組送給 AI 的是編號的主張短句
     let reqs = ai.requests.lock().unwrap();
     assert!(reqs[2].system.contains("1. 該拉桿"));
 }
@@ -240,14 +278,12 @@ async fn regroup_counts_against_the_ai_usage_limit_and_failures_are_refunded(poo
         }
     };
 
-    // AI 失敗：不扣額度，教師可以再試
     assert_eq!(
         regroup(&app, Some(&a.teacher), &act).await.0,
         StatusCode::BAD_GATEWAY
     );
     assert_eq!(usage(a.teacher.clone()).await, 0);
 
-    // 成功一次後用完額度；再按會被擋，而且不碰 AI
     assert_eq!(
         regroup(&app, Some(&a.teacher), &act).await.0,
         StatusCode::NO_CONTENT
@@ -286,13 +322,11 @@ async fn regroup_is_for_teachers_and_keeps_old_groups_when_the_ai_fails(pool: Pg
     let (status, body) = regroup(&app, Some(&a.teacher), &act).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["error"]["code"], "ai_unavailable");
-    // AI 失敗時沿用原本的分組
     assert_eq!(
         class(&app, &a.teacher).await["activities"][0]["topics"][0]["claims"][0]["name"],
         "拉桿"
     );
 
-    // 自己教室內沒有主張的活動：回 409；不存在的活動與他人的活動一樣回 404（S-14）
     let other = published_activity_with_topic(&app, &a, "說謊可以嗎").await;
     let (status, body) = regroup(&app, Some(&a.teacher), &other).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -307,8 +341,6 @@ async fn the_smallest_groups_are_merged_into_other_and_admins_see_no_claims(pool
     let a = seed_actors(&app).await;
     let act = published_activity_with_topic(&app, &a, "電車難題").await;
     let act_id: uuid::Uuid = act.parse().unwrap();
-    // 8 個群組，人數 8、7、…、1：前 6 群獨立列出，其餘併成「其他」。
-    // 每位學生在一個活動至多一場對話，所以每場對話用不同的使用者。
     for n in 1..=8_i32 {
         let (gid,): (uuid::Uuid,) = sqlx::query_as(
             "INSERT INTO claim_groups (activity_id, topic_id, name) VALUES ($1, (SELECT topic_id FROM activity_topics WHERE activity_id = $1 ORDER BY position LIMIT 1), $2) RETURNING id",
@@ -356,7 +388,6 @@ async fn the_smallest_groups_are_merged_into_other_and_admins_see_no_claims(pool
     assert_eq!(claims[6]["count"], 2 + 1);
     assert_eq!(claims[0]["reasons"], json!(["理由8"]), "同樣的理由只列一次");
 
-    // 管理者看不到分析結果
     let d = class(&app, &a.admin).await;
     assert_eq!(d["masked"], true);
     assert!(d["activities"].as_array().unwrap().is_empty());
@@ -395,7 +426,6 @@ async fn groups_are_scoped_to_the_activity_not_the_topic(pool: PgPool) {
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
     let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
-    // 同一個題目開成兩個活動
     let topic = seed_topic("電車難題").await;
     let act1 = publish_activity(&app, &a, "第一週", &topic).await;
     let act2 = publish_activity(&app, &a, "第二週", &topic).await;
@@ -410,14 +440,12 @@ async fn groups_are_scoped_to_the_activity_not_the_topic(pool: PgPool) {
         assert_eq!(act["topics"][0]["claims"][0]["name"], "拉桿");
         assert_eq!(act["topics"][0]["claims"][0]["count"], 1);
     }
-    // 第二個活動歸群時，看不到第一個活動的群組
     let reqs = ai.requests.lock().unwrap();
     assert!(!reqs[3].system.contains("- 拉桿"));
 }
 
 #[sqlx::test]
 async fn regroup_may_wait_for_the_ai_longer_than_the_general_timeout(pool: PgPool) {
-    // 重新分組在背景等 AI；一般請求逾時（#325）比 AI 逾時短時，仍要等到 AI 的結果
     let s1 = summary("該拉桿", "理由甲");
     let ai = FakeAi::with(vec![
         Reply(vec![Box::leak(s1.into_boxed_str())]),
@@ -445,13 +473,12 @@ async fn regroup_uses_the_teachers_language_not_the_first_conversations(pool: Pg
     let s1 = summary("該拉桿", "理由甲");
     let ai = FakeAi::with(vec![
         Reply(vec![Box::leak(s1.into_boxed_str())]),
-        Fail, // 歸群失敗，留給重新分組
+        Fail,
         Reply(vec!["{\"groups\":[{\"name\":\"Pull\",\"members\":[1]}]}"]),
     ]);
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
     let act = published_activity_with_topic(&app, &a, "電車難題").await;
-    // 學生的對話是繁體中文；教師的介面語言是英文
     finish_ungrouped(&app, &a.student, &act, &ai, &pool, 2).await;
     let res = send(
         &app,
@@ -505,7 +532,6 @@ async fn incremental_grouping_names_groups_in_the_classroom_owners_language(pool
             assert_eq!(res.status(), StatusCode::OK);
         }
     };
-    // 教室擁有者用西班牙文；兩位學生各用繁體中文與英文開對話
     patch_language(a.teacher.clone(), "es").await;
     patch_language(student2.clone(), "en").await;
     let act = published_activity_with_topic(&app, &a, "電車難題").await;

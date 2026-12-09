@@ -1,6 +1,3 @@
-//! F-22.2 日誌機敏資料過濾（S-02.2、S-09.3）：日誌不得出現密碼、金鑰、聊天原文或電子郵件。
-//! 以真正的 tracing 輸出擷取，走過登入、重設密碼與對話，其中包含 AI 服務回傳錯誤的路徑
-//! （該路徑會寫日誌，用來證明擷取有效）。全部使用合成資料。
 //! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次。
 
 mod common;
@@ -54,14 +51,11 @@ impl<'a> MakeWriter<'a> for Captured {
 
 const STUDENT_MESSAGE: &str = "SECRETMESSAGE老師我覺得存在主義很難懂";
 const WRONG_PASSWORD: &str = "SECRETPASSWORD-wrong-1";
-/// 假的 AI 服務在錯誤回應裡回聲這段文字，日誌不能把回應本文帶出來。
 const PROVIDER_BODY: &str = "SECRETPROVIDERBODY";
-/// 教師 API key（F-40）與加密金鑰：任何日誌都不能出現。
 const TEACHER_KEY: &str = "sk-synthetic-LOGS-1111-2222-3333-kkkk";
 const REPLACED_TEACHER_KEY: &str = "sk-synthetic-LOGS-9999-8888-7777-rrrr";
 const KEY_ENCRYPTION_SECRET: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-/// 教師 key 的供應商假服務：永遠回 401，並把收到的 key 與固定文字回聲在錯誤本文裡。
 async fn rejecting_teacher_provider() -> String {
     let router = Router::new().fallback(|headers: axum::http::HeaderMap| async move {
         let echoed = headers
@@ -82,7 +76,6 @@ async fn rejecting_teacher_provider() -> String {
 }
 const PURCHASE_DB_DETAIL: &str = "synthetic_part_private_detail";
 
-/// 一個永遠回 500 的假 OpenAI 服務。
 async fn failing_ai_base_url() -> String {
     let router = Router::new().route(
         "/chat/completions",
@@ -128,7 +121,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     );
 
     let a = seed_actors(&app).await;
-    // 先以「過渡中」的教室走系統 key，維持下面既有的系統 AI 錯誤路徑斷言；教師 key 的路徑在最後
     sqlx::query("UPDATE classrooms SET ai_transitional = true")
         .execute(&notification_pool)
         .await
@@ -200,7 +192,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     .await;
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
     assert!(!json_body(rejected).await.to_string().contains("98765432"));
-    // 名單外與錯誤密碼的登入嘗試
     let login_res = send(
         &app,
         json_req(
@@ -216,7 +207,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
         .to_str()
         .unwrap()
         .to_string();
-    // 管理者替另一個信箱重設密碼（回應裡有臨時密碼；重設學生本人會讓其 session 失效）
     let res = send(
         &app,
         json_req(
@@ -231,7 +221,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
         .as_str()
         .unwrap()
         .to_string();
-    // 學生送出訊息，AI 服務回 500
     let conv = start_conversation(&app, &a).await;
     student_says(&app, &a, &conv, STUDENT_MESSAGE).await;
 
@@ -250,8 +239,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     let read = send(&app, json_req("POST", &read_path, Some(&a.student), None)).await;
     assert_eq!(read.status(), StatusCode::NO_CONTENT);
 
-    // 教師 key 的完整流程：新增、更換、教室設定、學生訊息走教師 key（供應商回 401 並回聲 key）、
-    // 管理者檢視與刪除。任何一步都不能讓 key、密文或供應商回應本文進入日誌。
     let added = json_body(
         send(
             &app,
@@ -345,7 +332,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
                 && fields.get("request_id") == Some(&json!(login_request_id))
         })
         .expect("每個 request 都應以回應的 x-request-id 留下完成紀錄");
-    // 沒有錯誤的 request 不輸出 error_code（與 API 的 null 一致），而不是空字串
     let completions: Vec<_> = entries
         .iter()
         .filter_map(|entry| entry.get("fields"))
@@ -366,7 +352,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     assert_eq!(request_fields["status"], 401);
     assert_eq!(request_fields["error_code"], "invalid_credentials");
     assert!(request_fields["duration_ms"].is_u64());
-    // 串流回應的標頭是 200，錯誤藏在最後的 error 事件：完成紀錄要等本文結束，並帶出該 error code
     let streamed = completions
         .iter()
         .find(|f| f.get("route") == Some(&json!("/api/conversations/{id}/messages")))
@@ -391,7 +376,6 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
         output.contains("AI provider returned an error status"),
         "擷取到會寫日誌的路徑，才能證明下面的斷言有意義：{output}"
     );
-    // 失敗訊息只印名稱，不印值（值本身是機敏資料，也不把整段日誌印出來）
     for (name, secret) in [
         ("學生訊息", STUDENT_MESSAGE),
         ("錯誤密碼", WRONG_PASSWORD),

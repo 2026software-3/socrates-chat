@@ -1,7 +1,3 @@
-//! 記用量失敗的日誌等級：key 在 AI 呼叫途中被管理者刪除時，寫入會因外鍵（SQLSTATE 23503）失敗，
-//! 這是預期情況，只留 debug；其他失敗仍是 warn。全部使用合成資料。
-//! 只有一個測試，訂閱者以 `set_default` 設定，避免互相干擾。
-
 mod common;
 
 use std::{
@@ -56,7 +52,6 @@ async fn deleted_key_is_debug_and_other_failures_stay_warn(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    // 真的觸發外鍵錯誤：key 不存在（等同記用量前剛被刪除）
     let fk_error = usage::record(&pool, Uuid::new_v4(), classroom, "openai", "m", None)
         .await
         .unwrap_err();
