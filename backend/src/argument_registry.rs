@@ -98,9 +98,14 @@ pub struct Registry {
     pub partial: bool,
     #[serde(default)]
     pub rejected_turns: u64,
-    /// 策略模式下連續以 DEEPEN／CLARIFY 細化同一條線的提問數（`Parameters::drill_limit` 防繞圈用）。
+    /// AI 連續問同一條線（`drill_line`）的題數，不分策略（`Parameters::drill_limit` 防繞圈用）。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub drill_streak: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill_line: Option<String>,
+    /// 連續語意不明的回答數（`Parameters::ambiguous_limit` 用）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ambiguous_streak: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +198,8 @@ impl Registry {
             partial: true,
             rejected_turns: 0,
             drill_streak: 0,
+            drill_line: None,
+            ambiguous_streak: 0,
         })
     }
 
@@ -667,13 +674,30 @@ impl Registry {
         // Supported current-turn progress does not depend on a future plan.
         // Without progress, retain the existing current-input classification and
         // evidence checks; absent input is not evidence of zero progress.
-        let progress_observed = (!progress_mismatch || progress != Progress::NoProgress)
-            && (self.strategy.is_none()
-                || progress != Progress::NoProgress
-                || b.strategy.as_ref().is_some_and(|a| {
-                    a.input_class == crate::exploration_strategy::InputClass::StableAfterExploration
-                        && proof(turn.student_text, &a.evidence).is_ok()
-                }));
+        let ambiguous_streak =
+            if b.strategy.as_ref().is_some_and(|a| {
+                a.input_class == crate::exploration_strategy::InputClass::Ambiguous
+            }) {
+                self.ambiguous_streak.saturating_add(1)
+            } else {
+                0
+            };
+        // 回答的是同一條線上第 drill_limit 題以後的問題，或連續第 ambiguous_limit 次語意不明：
+        // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂
+        let forced_stagnation = self.drilling_past_limit()
+            || self
+                .parameters
+                .ambiguous_limit
+                .is_some_and(|limit| ambiguous_streak >= limit);
+        let progress_observed = forced_stagnation
+            || ((!progress_mismatch || progress != Progress::NoProgress)
+                && (self.strategy.is_none()
+                    || progress != Progress::NoProgress
+                    || b.strategy.as_ref().is_some_and(|a| {
+                        a.input_class
+                            == crate::exploration_strategy::InputClass::StableAfterExploration
+                            && proof(turn.student_text, &a.evidence).is_ok()
+                    })));
         let mut affected = BTreeSet::new();
         let mut include = |reference: &String| {
             affected.insert(reference.clone());
@@ -711,9 +735,7 @@ impl Registry {
         if progress_observed
             && (self.local_autonomy || !was_wrapping || progress != Progress::NoProgress)
         {
-            // 回答的是同一條線上第 drill_limit 個以上的連續細化問題：算作停滯（H 以無進展計），
-            // 一直繞同一點的對話幾回合內就會到 stagnation_threshold 而收斂
-            let progress = if self.drilling_past_limit() {
+            let progress = if forced_stagnation {
                 Progress::NoProgress
             } else {
                 progress
@@ -982,35 +1004,18 @@ impl Registry {
                 Ok(None)
             }
         })();
+        // 這一題問的是哪條線：綁定失敗（例如問句和記錄的下一題對不上）時仍看模型記錄的分支，不中斷計數
+        let line = match &question_binding {
+            Ok(question) => question.as_ref().and_then(|q| q.branch.clone()),
+            Err(_) => b
+                .next_question
+                .as_ref()
+                .and_then(|q| q.branch.as_ref())
+                .and_then(|reference| self.branch(reference, &refs).ok()),
+        };
         let mut question_error = None;
         match question_binding {
-            Ok(question) => {
-                let drilling = b
-                    .strategy
-                    .as_ref()
-                    .and_then(|a| a.decision.strategy)
-                    .is_some_and(|s| {
-                        matches!(
-                            s,
-                            crate::exploration_strategy::Strategy::Deepen
-                                | crate::exploration_strategy::Strategy::Clarify
-                        )
-                    });
-                let same_line = |q: &PendingQuestion| {
-                    q.branch.is_some()
-                        && q.branch
-                            == self
-                                .pending_question
-                                .as_ref()
-                                .and_then(|p| p.branch.clone())
-                };
-                self.drill_streak = match &question {
-                    Some(q) if drilling && same_line(q) => self.drill_streak.saturating_add(1),
-                    Some(q) if drilling && q.branch.is_some() => 1,
-                    _ => 0,
-                };
-                self.pending_question = question;
-            }
+            Ok(question) => self.pending_question = question,
             Err(error) if self.strategy.is_some() => {
                 question_error = Some(error);
                 self.bind_unclassified_question(turn.student_id, turn.reply_text);
@@ -1023,6 +1028,20 @@ impl Registry {
             }
             Err(error) => return Err(error),
         }
+        match line {
+            Some(line) if self.drill_line.as_ref() == Some(&line) => {
+                self.drill_streak = self.drill_streak.saturating_add(1);
+            }
+            Some(line) => {
+                self.drill_streak = 1;
+                self.drill_line = Some(line);
+            }
+            None => {
+                self.drill_streak = 0;
+                self.drill_line = None;
+            }
+        }
+        self.ambiguous_streak = ambiguous_streak;
         self.last_evaluated_student_message_id = Some(turn.student_id);
         self.partial = !progress_observed;
         self.reason = reason.into();
@@ -1138,7 +1157,7 @@ impl Registry {
 
     /// An ambiguous, operation-free clarification can preserve the exact existing target.
     /// It remains unscored: this only binds the verified visible question, never evidence.
-    /// 已連續細化同一條線達 `drill_limit` 個問題（未設定時永遠 false）。
+    /// 已連續問同一條線達 `drill_limit` 題（未設定時永遠 false）。
     pub fn drilling_past_limit(&self) -> bool {
         self.parameters
             .drill_limit

@@ -24,11 +24,15 @@ pub struct Parameters {
     pub ready_threshold: f64,
     /// Optional hysteresis experiment; disabled by default.
     pub exit_threshold: Option<f64>,
-    /// 防繞圈（staging 2026-12-10）：策略模式連續這麼多個 DEEPEN／CLARIFY 問題細化同一條線後，
-    /// 下一回合提示要求換做法，且學生對這些問題的回答在 H 以 NO_PROGRESS 計（算作停滯）。
+    /// 防繞圈（staging 2026-12-10）：AI 連續這麼多題都問同一條線（不分策略）後，學生的回答在 H 以
+    /// NO_PROGRESS 計（算作停滯，含語意不明的短答），下一回合提示要求換到別的面向或收尾。
     /// 未設定時停用，舊快照序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill_limit: Option<u32>,
+    /// 連續第這麼多次語意不明的回答（策略模式 input_class AMBIGUOUS）起，在 H 以 NO_PROGRESS 計。
+    /// 未設定時語意不明一律不計入 H（可能只是沒聽懂），序列化不變。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambiguous_limit: Option<u32>,
 }
 
 impl Default for Parameters {
@@ -51,6 +55,7 @@ impl Default for Parameters {
             ready_threshold: 0.7,
             exit_threshold: None,
             drill_limit: None,
+            ambiguous_limit: None,
         }
     }
 }
@@ -109,6 +114,7 @@ impl Parameters {
                 .exit_threshold
                 .is_some_and(|x| !x.is_finite() || x <= 0. || x >= self.ready_threshold)
             || self.drill_limit.is_some_and(|n| !(2..=10).contains(&n))
+            || self.ambiguous_limit.is_some_and(|n| !(1..=10).contains(&n))
         {
             return Err(InvalidParameters);
         }
