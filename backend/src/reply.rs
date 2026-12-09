@@ -863,11 +863,14 @@ async fn attempt_exploration(
         } else {
             first_token_deadline.min(total_deadline)
         };
-        match timeout_at(limit, stream.next()).await {
-            Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-            Ok(Some(Err(error))) => return Err((error, emitted)),
+        let failure = match timeout_at(limit, stream.next()).await {
+            Err(_) => AiError::classified(Failure::Timeout),
+            Ok(Some(Err(error))) => error,
             Ok(None) => break,
-            Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+            Ok(Some(Ok(AiChunk::ReasoningStarted))) => {
+                got_chunk = true;
+                continue;
+            }
             Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                 // 空片段（模型開始推理）也算首個 token，但沒有文字可送
                 got_chunk = true;
@@ -877,8 +880,18 @@ async fn attempt_exploration(
                     text.push_str(&out);
                     reply.delta(&out);
                 }
+                continue;
             }
+        };
+        // 分隔標記已出現：回覆已完整，缺的只有 META，照常保存（同 `attempt`）
+        if splitter.has_meta() {
+            tracing::warn!(
+                class = ?failure.class,
+                "AI reply was complete; its metadata failed, keeping the reply"
+            );
+            break;
         }
+        return Err((failure, emitted));
     }
     let delimited = splitter.has_meta();
     let (rest, meta_raw) = splitter.finish();
@@ -941,11 +954,14 @@ async fn attempt(
             } else {
                 first_token_deadline
             };
-            match timeout_at(limit, stream.next()).await {
-                Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-                Ok(Some(Err(error))) => return Err((error, emitted)),
+            let failure = match timeout_at(limit, stream.next()).await {
+                Err(_) => AiError::classified(Failure::Timeout),
+                Ok(Some(Err(error))) => error,
                 Ok(None) => break,
-                Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+                Ok(Some(Ok(AiChunk::ReasoningStarted))) => {
+                    got_chunk = true;
+                    continue;
+                }
                 Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                     got_chunk = true;
                     got_text |= !chunk.is_empty();
@@ -962,8 +978,19 @@ async fn attempt(
                         rejected = pushed.rejected;
                         break;
                     }
+                    continue;
                 }
+            };
+            // 回覆已完整送出，之後產生 META（例如探索 JSON）時逾時或斷線：學生已讀到整段回覆，
+            // 照常保存，只讓 META 缺漏（解析失敗的處理同一般的壞 META）。staging 2026-12-10。
+            if splitter.reply_complete() {
+                tracing::warn!(
+                    class = ?failure.class,
+                    "AI reply was complete; its metadata failed, keeping the reply"
+                );
+                break;
             }
+            return Err((failure, emitted));
         }
         if rejected.is_none() {
             let delimited = splitter.has_meta();

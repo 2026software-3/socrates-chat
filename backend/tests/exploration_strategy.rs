@@ -530,106 +530,259 @@ fn completed_objective_repetition_uses_canonical_objective_not_reply_length() {
     assert!(!same.repeats_completed_goal(Some(&a)));
 }
 
-/// 防繞圈（staging 2026-12-10 Haiku 測試）：同一條線連續 DEEPEN／CLARIFY 達 drill_limit，
-/// 學生的回答在 H 算作停滯，且下一回合提示要求換做法；換成反例或換線就重新計數。
-#[test]
-fn drilling_one_line_past_the_limit_dampens_progress_and_raises_the_loop_guard() {
-    use socrates_chat_backend::exploration_store::{Context, loop_guard};
-    let mut r = seeded();
-    r.parameters.drill_limit = Some(3);
+/// 防繞圈（staging 2026-12-10 Haiku 重測）：AI 在同一條線穿插反例，按策略計數會一直歸零。
+/// 改為同一條線連續被問的題數，不分策略；達 drill_limit 後學生的回答算停滯，下一回合提示要求換到別的面向。
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    /// 有內容的回答（模型標重要釐清）
+    Substantive,
+    /// 語意不明的短答（「嗯」）
+    Ambiguous,
+}
+
+fn line_turn(
+    r: &mut Registry,
+    strategy: &str,
+    question_branch: Option<&str>,
+    n: u32,
+    answer: Answer,
+    reply_matches: bool,
+) {
     let branch = r.branches[0].id.clone();
     let event = r.events[0].id.clone();
-    let turn = |r: &mut Registry, strategy: &str, question_branch: Option<&str>, n: u32| {
-        let text = format!("How would you judge it {n}?");
-        let said = format!("because harm {n} matters");
-        let evidence = format!("harm {n}");
-        let a = json!({"input_class":"NEW_INFORMATION","evidence":evidence,"reason":"A student-supported position needs further exploration","previous_reply_quote":null,"confirmed_event":null,"local_converged":false,"local_reason":"The reason remains open","contradictions":[],"candidates":[{"target_id":"T1","axis_id":branch,"objective":"Understand the reason","evidence_refs":[event],"missing_information":"The applicability of this reason","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}],"decision":{"strategy":strategy,"target_id":"T1","reason":"Follow the student's criterion","excluded":[]}});
-        let b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"branch":branch,"kind":"PREMISE_CLARIFIED","proposition":format!("Harm clarification {n}"),"evidence":evidence,"previous_question_id":null}],"debt_operations":[],"progress_class":"IMPORTANT_CLARIFICATION","engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
-        r.apply(
-            &Batch::parse(&b).unwrap(),
-            TurnEvidence {
-                student_id: Uuid::new_v4(),
-                student_text: &said,
-                reply_text: &text,
-                previous_question_heard: true,
-            },
-        )
-        .unwrap();
+    let text = format!("How would you judge it {n}?");
+    let (said, evidence) = match answer {
+        Answer::Substantive => (format!("because harm {n} matters"), format!("harm {n}")),
+        Answer::Ambiguous => ("嗯".to_string(), "嗯".to_string()),
     };
-    let context = |r: &Registry| Context {
+    let input_class = match answer {
+        Answer::Substantive => "NEW_INFORMATION",
+        Answer::Ambiguous => "AMBIGUOUS",
+    };
+    let a = json!({"input_class":input_class,"evidence":evidence,"reason":"A student-supported position needs further exploration","previous_reply_quote":null,"confirmed_event":null,"local_converged":false,"local_reason":"The reason remains open","contradictions":[],"candidates":[{"target_id":"T1","axis_id":branch,"objective":"Understand the reason","evidence_refs":[event],"missing_information":"The applicability of this reason","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}],"decision":{"strategy":strategy,"target_id":"T1","reason":"Follow the student's criterion","excluded":[]}});
+    let (events, progress) = match answer {
+        Answer::Substantive => (
+            json!([{"branch":branch,"kind":"PREMISE_CLARIFIED","proposition":format!("Harm clarification {n}"),"evidence":evidence,"previous_question_id":null}]),
+            "IMPORTANT_CLARIFICATION",
+        ),
+        Answer::Ambiguous => (json!([]), "NO_PROGRESS"),
+    };
+    let b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":events,"debt_operations":[],"progress_class":progress,"engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
+    let shown = if reply_matches {
+        text.clone()
+    } else {
+        format!("Put differently, how would you judge case {n}?")
+    };
+    r.apply(
+        &Batch::parse(&b).unwrap(),
+        TurnEvidence {
+            student_id: Uuid::new_v4(),
+            student_text: &said,
+            reply_text: &shown,
+            previous_question_heard: true,
+        },
+    )
+    .unwrap();
+}
+
+fn guard_context(r: &Registry) -> socrates_chat_backend::exploration_store::Context {
+    socrates_chat_backend::exploration_store::Context {
         prompt_version: "test".into(),
         registry: r.clone(),
         student_id: Uuid::new_v4(),
         student_text: "because harm matters".into(),
         previous_question_heard: true,
-    };
-    for n in 1..=3 {
-        assert!(loop_guard(&context(&r)).is_none(), "turn {n}");
-        turn(
+    }
+}
+
+#[test]
+fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy() {
+    use socrates_chat_backend::{argument_registry::Candidate, exploration_store::loop_guard};
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    // 穿插反例也是同一條線：照樣累加
+    for (n, strategy) in [(1, "DEEPEN"), (2, "COUNTEREXAMPLE"), (3, "CLARIFY")] {
+        assert!(loop_guard(&guard_context(&r)).is_none(), "turn {n}");
+        line_turn(
             &mut r,
-            if n == 2 { "CLARIFY" } else { "DEEPEN" },
+            strategy,
             Some(&branch),
             n,
+            Answer::Substantive,
+            true,
         );
         assert_eq!(r.drill_streak, n);
     }
     assert!(r.drilling_past_limit());
-    let guard = loop_guard(&context(&r)).expect("third refinement on one line raises the guard");
-    assert!(guard.contains("LOOP GUARD") && guard.contains("COUNTEREXAMPLE"));
+    let guard =
+        loop_guard(&guard_context(&r)).expect("third question on one line raises the guard");
+    assert!(guard.contains("LOOP GUARD") && guard.contains("TRANSITION"));
     assert!(guard.contains(&format!("{:?}", r.branches[0].label)));
 
-    // 回答第三個細化問題：即使模型標重要釐清，H 也以無進展計
+    // 回答同一條線的第三題：即使模型標重要釐清，H 也以無進展計
     let mut unlimited = r.clone();
     unlimited.parameters.drill_limit = None;
-    turn(&mut r, "DEEPEN", Some(&branch), 4);
-    turn(&mut unlimited, "DEEPEN", Some(&branch), 4);
+    line_turn(
+        &mut r,
+        "COUNTEREXAMPLE",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut unlimited,
+        "COUNTEREXAMPLE",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
     assert!(r.scores.h > unlimited.scores.h);
     assert_eq!(r.drill_streak, 4);
-    let mut switched = r.clone();
-    // 繼續在同一條線打轉：幾回合內 H 到停滯門檻，進入可收斂
+
+    // 問句和記錄的下一題對不上（question_reply_mismatch）仍算在那條線上
+    let mut mismatched = r.clone();
+    line_turn(
+        &mut mismatched,
+        "DEEPEN",
+        Some(&branch),
+        5,
+        Answer::Substantive,
+        false,
+    );
+    assert_eq!(mismatched.drill_streak, 5);
+    assert!(mismatched.drilling_past_limit());
+
+    // 不屬於任何一條線的問題：重新計數、不再提醒
+    let mut moved = r.clone();
+    line_turn(&mut moved, "TRANSITION", None, 5, Answer::Substantive, true);
+    assert_eq!(moved.drill_streak, 0);
+    assert!(loop_guard(&guard_context(&moved)).is_none());
+
+    // 持續停在同一條線：幾回合內 H 到停滯門檻，進入可收斂
     for n in 5..=7 {
-        turn(&mut r, "DEEPEN", Some(&branch), n);
+        line_turn(
+            &mut r,
+            "COUNTEREXAMPLE",
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
     }
     assert!(
         r.scores.h >= r.parameters.stagnation_threshold,
         "{}",
         r.scores.h
     );
-    assert_ne!(
-        r.candidate,
-        socrates_chat_backend::argument_registry::Candidate::Exploring
-    );
-
-    // 換成反例：重新計數、不再提醒
-    turn(&mut switched, "COUNTEREXAMPLE", Some(&branch), 5);
-    assert_eq!(switched.drill_streak, 0);
-    assert!(loop_guard(&context(&switched)).is_none());
-    turn(&mut switched, "DEEPEN", Some(&branch), 6);
-    assert_eq!(switched.drill_streak, 1);
+    assert_ne!(r.candidate, Candidate::Exploring);
 }
 
 #[test]
-fn drill_limit_is_off_by_default_and_absent_from_serialized_parameters() {
+fn a_short_ambiguous_answer_on_a_saturated_line_still_counts_as_stagnation() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(2);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=2 {
+        line_turn(
+            &mut r,
+            "CLARIFY",
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
+    }
+    let h = r.scores.h;
+    line_turn(&mut r, "CLARIFY", Some(&branch), 3, Answer::Ambiguous, true);
+    assert!(
+        r.scores.h > h,
+        "a mumble on an exhausted line is stagnation, not a missing observation"
+    );
+}
+
+#[test]
+fn repeated_ambiguous_answers_count_as_stagnation_from_the_second_one() {
+    let mut r = seeded();
+    r.parameters.ambiguous_limit = Some(2);
+    let branch = r.branches[0].id.clone();
+    let mut plain = r.clone();
+    plain.parameters.ambiguous_limit = None;
+    line_turn(
+        &mut r,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut plain,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    let h = r.scores.h;
+
+    // 第一次語意不明：仍不計（可能只是一時沒聽懂）
+    line_turn(&mut r, "CLARIFY", Some(&branch), 2, Answer::Ambiguous, true);
+    assert_eq!(r.scores.h, h);
+    assert_eq!(r.ambiguous_streak, 1);
+    // 第二次起算無進展
+    line_turn(&mut r, "CLARIFY", Some(&branch), 3, Answer::Ambiguous, true);
+    assert!(r.scores.h > h);
+    assert_eq!(r.ambiguous_streak, 2);
+    // 未設定時，語意不明一律不計
+    for n in 2..=3 {
+        line_turn(
+            &mut plain,
+            "CLARIFY",
+            Some(&branch),
+            n,
+            Answer::Ambiguous,
+            true,
+        );
+    }
+    assert_eq!(plain.scores.h, h);
+    // 有內容的回答讓計數歸零
+    line_turn(
+        &mut r,
+        "CLARIFY",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
+    assert_eq!(r.ambiguous_streak, 0);
+}
+
+#[test]
+fn loop_parameters_are_off_by_default_and_absent_from_serialized_state() {
     let p = Parameters::default();
     assert_eq!(p.drill_limit, None);
-    assert!(
-        serde_json::to_value(&p)
-            .unwrap()
-            .get("drill_limit")
-            .is_none()
-    );
-    let r = seeded();
-    assert!(
-        serde_json::to_value(&r)
-            .unwrap()
-            .get("drill_streak")
-            .is_none()
-    );
+    assert_eq!(p.ambiguous_limit, None);
+    let value = serde_json::to_value(&p).unwrap();
+    assert!(value.get("drill_limit").is_none() && value.get("ambiguous_limit").is_none());
+    let value = serde_json::to_value(seeded()).unwrap();
+    for field in ["drill_streak", "drill_line", "ambiguous_streak"] {
+        assert!(value.get(field).is_none(), "{field}");
+    }
     for bad in [0, 1, 11] {
         let p = Parameters {
             drill_limit: Some(bad),
             ..Parameters::default()
         };
-        assert!(p.validate().is_err(), "{bad}");
+        assert!(p.validate().is_err(), "drill_limit {bad}");
+    }
+    for bad in [0, 11] {
+        let p = Parameters {
+            ambiguous_limit: Some(bad),
+            ..Parameters::default()
+        };
+        assert!(p.validate().is_err(), "ambiguous_limit {bad}");
     }
 }
