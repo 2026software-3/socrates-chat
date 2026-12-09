@@ -1,5 +1,5 @@
 import { KeyRound } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '@/auth/auth-context'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
@@ -19,6 +19,7 @@ export function AdminsPage() {
   const auth = useAuth()
   const { data, error, loading, reload } = useFetch<AdminList>('/api/admin/admins')
 
+  const emailField = useRef<HTMLInputElement>(null)
   const [email, setEmail] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<unknown>()
@@ -67,6 +68,7 @@ export function AdminsPage() {
         <div className="flex-1 space-y-1.5">
           <Label htmlFor="admin-email">{t('admin.admins.emailLabel')}</Label>
           <Input
+            ref={emailField}
             id="admin-email"
             type="email"
             autoComplete="off"
@@ -136,6 +138,10 @@ export function AdminsPage() {
         title={t('admin.admins.tempTitle')}
         description={(who) => t('admin.admins.tempDesc', { who })}
         onClose={() => setIssued(undefined)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          emailField.current?.focus()
+        }}
       />
       <ResetPasswordDialog
         target={toReset === undefined ? undefined : { kind: 'email', email: toReset }}
