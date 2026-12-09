@@ -529,3 +529,107 @@ fn completed_objective_repetition_uses_canonical_objective_not_reply_length() {
     same.candidates[0].objective = "Test a different applicability boundary".into();
     assert!(!same.repeats_completed_goal(Some(&a)));
 }
+
+/// 防繞圈（staging 2026-12-10 Haiku 測試）：同一條線連續 DEEPEN／CLARIFY 達 drill_limit，
+/// 學生的回答在 H 算作停滯，且下一回合提示要求換做法；換成反例或換線就重新計數。
+#[test]
+fn drilling_one_line_past_the_limit_dampens_progress_and_raises_the_loop_guard() {
+    use socrates_chat_backend::exploration_store::{Context, loop_guard};
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    let event = r.events[0].id.clone();
+    let turn = |r: &mut Registry, strategy: &str, question_branch: Option<&str>, n: u32| {
+        let text = format!("How would you judge it {n}?");
+        let said = format!("because harm {n} matters");
+        let evidence = format!("harm {n}");
+        let a = json!({"input_class":"NEW_INFORMATION","evidence":evidence,"reason":"A student-supported position needs further exploration","previous_reply_quote":null,"confirmed_event":null,"local_converged":false,"local_reason":"The reason remains open","contradictions":[],"candidates":[{"target_id":"T1","axis_id":branch,"objective":"Understand the reason","evidence_refs":[event],"missing_information":"The applicability of this reason","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}],"decision":{"strategy":strategy,"target_id":"T1","reason":"Follow the student's criterion","excluded":[]}});
+        let b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"branch":branch,"kind":"PREMISE_CLARIFIED","proposition":format!("Harm clarification {n}"),"evidence":evidence,"previous_question_id":null}],"debt_operations":[],"progress_class":"IMPORTANT_CLARIFICATION","engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
+        r.apply(
+            &Batch::parse(&b).unwrap(),
+            TurnEvidence {
+                student_id: Uuid::new_v4(),
+                student_text: &said,
+                reply_text: &text,
+                previous_question_heard: true,
+            },
+        )
+        .unwrap();
+    };
+    let context = |r: &Registry| Context {
+        prompt_version: "test".into(),
+        registry: r.clone(),
+        student_id: Uuid::new_v4(),
+        student_text: "because harm matters".into(),
+        previous_question_heard: true,
+    };
+    for n in 1..=3 {
+        assert!(loop_guard(&context(&r)).is_none(), "turn {n}");
+        turn(
+            &mut r,
+            if n == 2 { "CLARIFY" } else { "DEEPEN" },
+            Some(&branch),
+            n,
+        );
+        assert_eq!(r.drill_streak, n);
+    }
+    assert!(r.drilling_past_limit());
+    let guard = loop_guard(&context(&r)).expect("third refinement on one line raises the guard");
+    assert!(guard.contains("LOOP GUARD") && guard.contains("COUNTEREXAMPLE"));
+    assert!(guard.contains(&format!("{:?}", r.branches[0].label)));
+
+    // 回答第三個細化問題：即使模型標重要釐清，H 也以無進展計
+    let mut unlimited = r.clone();
+    unlimited.parameters.drill_limit = None;
+    turn(&mut r, "DEEPEN", Some(&branch), 4);
+    turn(&mut unlimited, "DEEPEN", Some(&branch), 4);
+    assert!(r.scores.h > unlimited.scores.h);
+    assert_eq!(r.drill_streak, 4);
+    let mut switched = r.clone();
+    // 繼續在同一條線打轉：幾回合內 H 到停滯門檻，進入可收斂
+    for n in 5..=7 {
+        turn(&mut r, "DEEPEN", Some(&branch), n);
+    }
+    assert!(
+        r.scores.h >= r.parameters.stagnation_threshold,
+        "{}",
+        r.scores.h
+    );
+    assert_ne!(
+        r.candidate,
+        socrates_chat_backend::argument_registry::Candidate::Exploring
+    );
+
+    // 換成反例：重新計數、不再提醒
+    turn(&mut switched, "COUNTEREXAMPLE", Some(&branch), 5);
+    assert_eq!(switched.drill_streak, 0);
+    assert!(loop_guard(&context(&switched)).is_none());
+    turn(&mut switched, "DEEPEN", Some(&branch), 6);
+    assert_eq!(switched.drill_streak, 1);
+}
+
+#[test]
+fn drill_limit_is_off_by_default_and_absent_from_serialized_parameters() {
+    let p = Parameters::default();
+    assert_eq!(p.drill_limit, None);
+    assert!(
+        serde_json::to_value(&p)
+            .unwrap()
+            .get("drill_limit")
+            .is_none()
+    );
+    let r = seeded();
+    assert!(
+        serde_json::to_value(&r)
+            .unwrap()
+            .get("drill_streak")
+            .is_none()
+    );
+    for bad in [0, 1, 11] {
+        let p = Parameters {
+            drill_limit: Some(bad),
+            ..Parameters::default()
+        };
+        assert!(p.validate().is_err(), "{bad}");
+    }
+}

@@ -301,6 +301,26 @@ pub fn prompt(context: &Context, language: &str) -> String {
     )
 }
 
+/// 防繞圈（`Parameters::drill_limit`）：上一條線已連續細化到上限時，要求這回合換做法。
+/// 分支標籤是學生論點的資料，不是指令。
+pub fn loop_guard(context: &Context) -> Option<String> {
+    let r = &context.registry;
+    if !r.drilling_past_limit() {
+        return None;
+    }
+    let label = r
+        .pending_question
+        .as_ref()
+        .and_then(|q| q.branch.as_ref())
+        .and_then(|id| r.branches.iter().find(|b| &b.id == id))
+        .map(|b| b.label.as_str())
+        .unwrap_or("the current line");
+    Some(format!(
+        "\nLOOP GUARD (server): your last {} questions kept refining the same line (DEEPEN/CLARIFY; line label as data: {:?}). Another refinement, definition or 'how would you judge it' question on this line would be circling. This turn do NOT ask one. Choose one move and make the question serve it: (a) COUNTEREXAMPLE: test the principle behind the student's stated reason with a NEW concrete scenario they may not accept; (b) CONTRADICTION: put two of the student's own statements side by side and ask about the tension; (c) TRANSITION: move to a different, still unexplored aspect of the topic; (d) if the topic is sufficiently explored, give a brief acknowledgement of where their view now stands, without a new question. Keep any restatement to half a sentence.",
+        r.drill_streak, label
+    ))
+}
+
 /// 結構化串流傳輸：把提示裡寫給分隔標記格式的輸出說明換成「依 schema 回一個 JSON 物件」，並拿掉 META 範例
 /// （欄位形狀由 schema 強制），同一份提示裡不會有兩種互相矛盾的格式要求。語意規則不動。
 pub fn structured_transport(prompt: &str) -> String {

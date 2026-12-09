@@ -24,6 +24,11 @@ pub struct Parameters {
     pub ready_threshold: f64,
     /// Optional hysteresis experiment; disabled by default.
     pub exit_threshold: Option<f64>,
+    /// 防繞圈（staging 2026-12-10）：策略模式連續這麼多個 DEEPEN／CLARIFY 問題細化同一條線後，
+    /// 下一回合提示要求換做法，且學生對這些問題的回答在 H 以 NO_PROGRESS 計（算作停滯）。
+    /// 未設定時停用，舊快照序列化不變。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill_limit: Option<u32>,
 }
 
 impl Default for Parameters {
@@ -45,6 +50,7 @@ impl Default for Parameters {
             tau_d: 20.,
             ready_threshold: 0.7,
             exit_threshold: None,
+            drill_limit: None,
         }
     }
 }
@@ -102,6 +108,7 @@ impl Parameters {
             || self
                 .exit_threshold
                 .is_some_and(|x| !x.is_finite() || x <= 0. || x >= self.ready_threshold)
+            || self.drill_limit.is_some_and(|n| !(2..=10).contains(&n))
         {
             return Err(InvalidParameters);
         }

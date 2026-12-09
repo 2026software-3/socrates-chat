@@ -579,6 +579,9 @@ async fn generate(
             if local {
                 req.system =
                     crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+                if let Some(guard) = crate::exploration_store::loop_guard(context) {
+                    req.system.push_str(&guard);
+                }
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }

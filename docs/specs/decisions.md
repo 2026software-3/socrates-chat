@@ -887,6 +887,8 @@ Given / When / Then：
 **2026-12-09 需求方決定：staging 指定教室也可開研究參數。** `validated_evidence_updates`（驗證過的證據更新，含 `RESOLVE` 以本回合事件為依據）與 `uncapped_axes` 原本只限本機 local-active；現在也允許在設了 `EXPLORATION_ACTIVE_CLASSROOMS` 且未開 shadow 的環境使用，讓 staging 指定教室走 #910 本機測試的完整提示版本（參數同 `backend/eval/dialogue_scoring/local-research-parameters.json`）。同時開 shadow 時仍拒絕啟動，避免其他教室的 shadow 對話套到研究參數。起因：staging 用預設參數時，模型以事件支持的 `RESOLVE` 每次都被拒收（`unsupported_evidence_link`），9 回合只接受 3 回合，待釐清項目無法解決，對話停在釐清。參數只套用在設定後新建立的對話；語意策略（Phase A）仍限本機，正式環境不設定。
 
 **2026-12-09 需求方決定：staging 開放 #910 全部功能。** 新增 `EXPLORATION_STAGING_UNLOCK=true`，解除 local-active「只限本機 debug build、loopback 位址」的限制，讓 staging 的 release build 可設 `EXPLORATION_MODE=local-active`：staging 所有新對話（不限教室，含個人練習）走動態維度，並可開語意策略模式（`EXPLORATION_STRATEGY_MODE=semantic`）、研究參數、探索圖，以及每回合的除錯端點與本地評分面板（網址加 `?addcDebug=1`，只給對話擁有者本人）。回覆維持結構化串流（`EXPLORATION_STRUCTURED_OUTPUT` 不開，避免改回整段緩衝）。前端面板改由後端端點把關：端點不存在（未開 local-active）就不顯示。起因：只開研究參數後，對話仍以改述加確認為主、缺乏詰問，需求方要在 staging 直接評估 #910 的完整機制。正式環境不設定。
+
+**2026-12-10 staging 實驗：防繞圈與停滯收斂（`drill_limit`）。** 用三種 Haiku 合成學生（認真、敷衍、中途改變立場）在 staging 動態模式各聊 25 回合，三場都沒有自動結束：模型幾乎每回合都標「重要釐清」或「新理由」，停滯度 H 停在 0.25–0.45；後段都在同一個子問題連續追問 6–9 回合。研究參數新增選填的 `drill_limit`：AI 連續 `drill_limit` 個以 DEEPEN／CLARIFY 追問同一條線的問題後，(1) 伺服器在下一回合提示加上防繞圈規則，這回合不可再細化同一點，只能改用新情境的反例、指出學生前後說法的張力、轉到未談過的面向，或簡短收尾；(2) 學生對這些問題的回答在 H 以「無進展」計，持續打轉的對話幾回合內就會到停滯門檻而收斂。換成其他策略或換線就重新計數。未設定時行為與序列化都不變；限制同其他研究參數（local-active 或 staging 指定教室），staging 試用值為 3，正式環境不設定。回合上限沒有採用，尚待決定。
 高並行逾時及未完成驗證繼續列為待辦，不以較低並行度的通過視為修復。
 
 
