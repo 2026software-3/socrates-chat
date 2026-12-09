@@ -130,6 +130,113 @@ async fn convergence_waits_for_all_six_responses_and_then_ends(pool: PgPool) {
         let events = say(&app, &actors, &conversation).await;
         let done = events.iter().find(|(event, _)| event == "done").unwrap();
         assert_eq!(done.1["ended"], n == 6);
+        // 第 0 回合就已收斂，但六維還沒問完前不催學生結束（staging 2026-12-08 認真組第 3、4 回合就跳出提示）
+        assert_eq!(done.1["suggest_end"], n == 6, "turn {n}");
+    }
+}
+
+async fn detail(app: &axum::Router, actors: &Actors, conversation: &str) -> Value {
+    json_body(
+        send(
+            app,
+            get(
+                &format!("/api/conversations/{conversation}"),
+                Some(&actors.student),
+            ),
+        )
+        .await,
+    )
+    .await
+}
+
+async fn covered(pool: &PgPool, conversation: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT covered_dimensions FROM conversations WHERE id=$1")
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// 收斂但六維未覆蓋時不建議結束；覆蓋補齊後，重新載入的詳情與 `done` 一樣建議結束。
+#[sqlx::test]
+async fn the_end_suggestion_waits_for_full_coverage_and_survives_a_reload(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Reply(vec![
+            r#"那最後一個角度呢？<<<META>>>{"question_type":"perspective","advance":false,"answered_dimensions":[],"question_dimensions":["d6"],"response_kind":"answered"}"#,
+        ]),
+        Reply(vec![
+            r#"你把六個面向都想過了。<<<META>>>{"question_type":"perspective","advance":false,"answered_dimensions":["d6"],"question_dimensions":[],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    sqlx::query("UPDATE conversations SET stage=3, converge_ready=true, covered_dimensions=ARRAY['d1','d2','d3','d4','d5'] WHERE id=$1")
+        .bind(conversation.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    for expected in [false, true] {
+        let events = say(&app, &actors, &conversation).await;
+        let done = events.iter().find(|(event, _)| event == "done").unwrap();
+        assert_eq!(done.1["suggest_end"], expected, "{done:?}");
+        assert_eq!(done.1["ended"], false);
+        let reloaded = detail(&app, &actors, &conversation).await;
+        assert_eq!(reloaded["suggest_end"], expected, "{reloaded}");
+        assert_eq!(reloaded["converge_ready"], true);
+    }
+}
+
+/// 回歸（staging 2026-12-08 敷衍 C）：學生要求提早結束，AI 道別（`wrap_up`、不提問），但收尾條件未達，
+/// 對話沒有結束，畫面也沒有結束按鈕。AI 道別後要建議學生自己結束。
+#[sqlx::test]
+async fn a_farewell_before_the_closing_conditions_suggests_ending(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Reply(vec![
+            r#"好的，謝謝你今天的分享，你隨時可以按「結束討論」。<<<META>>>{"question_type":"wrap_up","advance":false,"answered_dimensions":[],"question_dimensions":[],"response_kind":"unclear"}"#,
+        ]),
+        Reply(vec![
+            r#"在結束之前，你最在意的是哪一點？<<<META>>>{"question_type":"wrap_up","advance":false,"answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    for expected in [true, false] {
+        let events = say(&app, &actors, &conversation).await;
+        let done = events.iter().find(|(event, _)| event == "done").unwrap();
+        assert_eq!(done.1["ended"], false, "條件未達不自動結束");
+        assert_eq!(done.1["suggest_end"], expected, "{done:?}");
+        let reloaded = detail(&app, &actors, &conversation).await;
+        assert_eq!(reloaded["status"], "active");
+        assert_eq!(reloaded["suggest_end"], expected, "{reloaded}");
+    }
+}
+
+/// 回歸（staging 2026-12-08 認真 B）：維度問過、學生當下談別的，幾回合後才回答，原本不算覆蓋（只看上一則問的維度），
+/// AI 一直繞回同一個問題。問過的維度後來被回答就算一輪追問與回應；從沒問過的維度仍不算。
+#[sqlx::test]
+async fn a_late_answer_to_a_dimension_asked_earlier_still_covers_it(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        Reply(vec![
+            r#"你怎麼看？<<<META>>>{"question_type":"reason","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#,
+        ]),
+        Reply(vec![
+            r#"那另一個情境呢？<<<META>>>{"question_type":"perspective","answered_dimensions":[],"question_dimensions":["d2"],"response_kind":"answered"}"#,
+        ]),
+        Reply(vec![
+            r#"你回到了第一個問題。<<<META>>>{"question_type":"perspective","answered_dimensions":["d1","d5"],"question_dimensions":["d3"],"response_kind":"answered"}"#,
+        ]),
+    ]);
+    let app = test_app_with_ai(pool.clone(), ai);
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    for expected in [vec![], vec![], vec!["d1".to_owned()]] {
+        say(&app, &actors, &conversation).await;
+        assert_eq!(covered(&pool, &conversation).await, expected);
     }
 }
 
@@ -253,7 +360,7 @@ async fn manual_end_preserves_summary_and_returns_signed_partial_radar(pool: PgP
     assert_eq!(result["status"], "ready", "{result}");
     assert_eq!(result["scale"], "stance");
     assert_eq!(result["scores"], json!({"d1":-2,"d2":0,"d3":1,"d5":2}));
-    assert_eq!(result["rules_version"], "radar-stance-v1");
+    assert_eq!(result["rules_version"], "radar-stance-v2");
     for (cookie, status) in [
         (None, StatusCode::UNAUTHORIZED),
         (Some(&actors.teacher), StatusCode::FORBIDDEN),
@@ -501,7 +608,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v12");
+    assert_eq!(version, "dialogue-dimensions-v22");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -582,7 +689,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v11");
+    assert_eq!(version, "dialogue-dimensions-v21");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -627,7 +734,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v11");
+    assert_eq!(version, "dialogue-dimensions-v21");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -749,11 +856,16 @@ async fn converged_but_uncovered_turn_reminds_the_model_which_dimensions_are_mis
     assert!(system.contains(&format!("[{tag}]")), "{system}");
 }
 
+/// 收斂且六維都覆蓋：請求裡附收尾提醒（staging 2026-12-08 語音實測，原本什麼都不附，AI 多問 21 回合）。
 #[sqlx::test]
-async fn fully_covered_turn_gets_no_coverage_reminder(pool: PgPool) {
+async fn a_converged_fully_covered_turn_is_told_to_close(pool: PgPool) {
     let (system, last) =
         last_message_sent(&pool, true, &["d1", "d2", "d3", "d4", "d5", "d6"]).await;
-    assert_format_only(&system, &last);
+    assert!(!last.contains("不要收尾"), "{last}");
+    assert!(last.contains("這回合直接收尾"), "{last}");
+    let tag = note_tag(&last);
+    assert!(last.trim_end().ends_with(&format!("[/{tag}]")), "{last}");
+    assert!(system.contains(&format!("[{tag}]")), "{system}");
 }
 
 #[sqlx::test]
@@ -764,6 +876,7 @@ async fn not_yet_converged_turn_gets_no_coverage_reminder(pool: PgPool) {
 
 fn assert_format_only(system: &str, last: &str) {
     assert!(!last.contains("不要收尾"), "{last}");
+    assert!(!last.contains("這回合直接收尾"), "{last}");
     assert!(last.contains("<<<META>>>"), "{last}");
     let tag = note_tag(last);
     assert!(last.trim_end().ends_with(&format!("[/{tag}]")), "{last}");
@@ -773,4 +886,79 @@ fn assert_format_only(system: &str, last: &str) {
 fn note_tag(last: &str) -> String {
     let start = last.find("[system-note-").expect(last) + 1;
     last[start..start + last[start..].find(']').unwrap()].to_string()
+}
+
+/// 回歸（staging 2026-12-08 敷衍 A）：第一則就回「都可以吧」時還沒有上一則 AI 訊息，提醒原本整個不附，
+/// 模型就把它改寫成「你是說看情況」。
+#[sqlx::test]
+async fn a_vague_first_reply_gets_the_note_too(pool: PgPool) {
+    let asking = r#"我想先聽你自己的判斷；你會把界線畫在哪裡？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"unclear"}"#;
+    let ai = FakeAi::with(vec![Reply(vec![asking])]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    let response = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conversation}/messages"),
+            Some(&actors.student),
+            Some(json!({"content":"都可以吧"})),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+    let requests = ai.requests.lock().unwrap();
+    let last = &requests[0].messages.last().unwrap().content;
+    assert!(last.starts_with("都可以吧"), "{last}");
+    assert!(last.contains("不要替學生歸納立場"), "{last}");
+    assert!(!last.contains("你上一則問的是"), "{last}");
+}
+
+#[sqlx::test]
+async fn a_perfunctory_reply_adds_the_note_to_the_request_only(pool: PgPool) {
+    let asking = r#"我懂了；那如果只是潤飾呢？<<<META>>>{"question_type":"clarify","advance":false,"reason":"r","answered_dimensions":[],"question_dimensions":["d1"],"response_kind":"answered"}"#;
+    let ai = FakeAi::with(vec![Reply(vec![asking]), Reply(vec![asking])]);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
+    let actors = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &actors).await;
+    enable(&pool, &conversation).await;
+    say(&app, &actors, &conversation).await;
+    let response = send(
+        &app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conversation}/messages"),
+            Some(&actors.student),
+            Some(json!({"content":"嗯"})),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    text_body(response).await;
+
+    {
+        let requests = ai.requests.lock().unwrap();
+        let first = &requests[0].messages.last().unwrap().content;
+        assert!(!first.contains("只回了幾個字"), "{first}");
+        let second = &requests[1].messages.last().unwrap().content;
+        assert!(second.starts_with("嗯"), "{second}");
+        assert!(second.contains("只回了幾個字"), "{second}");
+        assert!(second.contains("「如果只是潤飾呢」"), "{second}");
+        assert!(
+            requests[1]
+                .system
+                .contains("Only a note wrapped exactly as")
+        );
+    }
+    let stored: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(conversation.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "嗯");
 }

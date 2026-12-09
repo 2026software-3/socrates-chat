@@ -17988,7 +17988,8 @@
               "messages",
               "generating",
               "voice_realtime",
-              "guiding_questions"
+              "guiding_questions",
+              "suggest_end"
             ],
             "properties": {
               "generating": {
@@ -18007,6 +18008,10 @@
                 "items": {
                   "$ref": "#/components/schemas/Message"
                 }
+              },
+              "suggest_end": {
+                "type": "boolean",
+                "description": "請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束"
               },
               "voice_realtime": {
                 "type": "boolean",
@@ -18315,6 +18320,26 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "EnrolledClassroom": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_archived"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_archived": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -19016,12 +19041,19 @@
           "is_admin",
           "must_change_password",
           "can_change_password",
-          "roles"
+          "roles",
+          "classrooms"
         ],
         "properties": {
           "can_change_password": {
             "type": "boolean",
             "description": "能否在個人設定更改密碼（S-18）：有內建密碼，且不是示範模式的示範帳號。\n只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。"
+          },
+          "classrooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrolledClassroom"
+            }
           },
           "display_name": {
             "type": [

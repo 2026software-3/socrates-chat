@@ -513,10 +513,18 @@ describe('ConversationPage: suggest end', () => {
     expect(within(banner).getByRole('button', { name: '結束討論' })).toBeInTheDocument()
   })
 
-  it('shows the banner immediately when the conversation is already converge_ready', async () => {
-    mockDetail(makeDetail({ converge_ready: true }))
+  it('shows the banner immediately when the loaded conversation suggests ending', async () => {
+    mockDetail(makeDetail({ converge_ready: true, suggest_end: true }))
     renderPage()
     expect(await screen.findByTestId('suggest-end')).toBeInTheDocument()
+  })
+
+  // 維度對話已收斂但六維還沒問完：AI 還會繼續發問，不催學生結束（staging 2026-12-08）
+  it('does not show the banner when converged but the server does not suggest ending yet', async () => {
+    mockDetail(makeDetail({ converge_ready: true, suggest_end: false }))
+    renderPage()
+    await screen.findByRole('textbox', { name: '訊息輸入' })
+    expect(screen.queryByTestId('suggest-end')).not.toBeInTheDocument()
   })
 })
 
