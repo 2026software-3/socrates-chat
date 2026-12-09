@@ -98,6 +98,9 @@ pub struct Registry {
     pub partial: bool,
     #[serde(default)]
     pub rejected_turns: u64,
+    /// 策略模式下連續以 DEEPEN／CLARIFY 細化同一條線的提問數（`Parameters::drill_limit` 防繞圈用）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub drill_streak: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +161,10 @@ fn supports_debt(debt: DebtType, event: EventType) -> bool {
     }
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 impl Registry {
     pub fn new(parameters: Parameters) -> Result<Self, &'static str> {
         parameters.validate().map_err(|_| "invalid_parameters")?;
@@ -185,6 +192,7 @@ impl Registry {
             confirmation_declined: false,
             partial: true,
             rejected_turns: 0,
+            drill_streak: 0,
         })
     }
 
@@ -703,6 +711,13 @@ impl Registry {
         if progress_observed
             && (self.local_autonomy || !was_wrapping || progress != Progress::NoProgress)
         {
+            // 回答的是同一條線上第 drill_limit 個以上的連續細化問題：算作停滯（H 以無進展計），
+            // 一直繞同一點的對話幾回合內就會到 stagnation_threshold 而收斂
+            let progress = if self.drilling_past_limit() {
+                Progress::NoProgress
+            } else {
+                progress
+            };
             self.scores.h = self
                 .parameters
                 .next_h(self.scores.h, progress)
@@ -969,7 +984,33 @@ impl Registry {
         })();
         let mut question_error = None;
         match question_binding {
-            Ok(question) => self.pending_question = question,
+            Ok(question) => {
+                let drilling = b
+                    .strategy
+                    .as_ref()
+                    .and_then(|a| a.decision.strategy)
+                    .is_some_and(|s| {
+                        matches!(
+                            s,
+                            crate::exploration_strategy::Strategy::Deepen
+                                | crate::exploration_strategy::Strategy::Clarify
+                        )
+                    });
+                let same_line = |q: &PendingQuestion| {
+                    q.branch.is_some()
+                        && q.branch
+                            == self
+                                .pending_question
+                                .as_ref()
+                                .and_then(|p| p.branch.clone())
+                };
+                self.drill_streak = match &question {
+                    Some(q) if drilling && same_line(q) => self.drill_streak.saturating_add(1),
+                    Some(q) if drilling && q.branch.is_some() => 1,
+                    _ => 0,
+                };
+                self.pending_question = question;
+            }
             Err(error) if self.strategy.is_some() => {
                 question_error = Some(error);
                 self.bind_unclassified_question(turn.student_id, turn.reply_text);
@@ -1097,6 +1138,13 @@ impl Registry {
 
     /// An ambiguous, operation-free clarification can preserve the exact existing target.
     /// It remains unscored: this only binds the verified visible question, never evidence.
+    /// 已連續細化同一條線達 `drill_limit` 個問題（未設定時永遠 false）。
+    pub fn drilling_past_limit(&self) -> bool {
+        self.parameters
+            .drill_limit
+            .is_some_and(|limit| self.drill_streak >= limit)
+    }
+
     pub fn bind_verified_clarification(&mut self, b: &Batch, student: Uuid, reply: &str) -> bool {
         if !self.local_autonomy
             || !self.parameters.validated_evidence_updates
