@@ -376,11 +376,7 @@ impl Config {
         let exploration_active_classrooms =
             parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         if (exploration_parameters.uncapped_axes
-            || exploration_parameters.validated_evidence_updates
-            || exploration_parameters.drill_limit.is_some()
-            || exploration_parameters.ambiguous_limit.is_some()
-            || exploration_parameters.settle_answered
-            || exploration_parameters.faithful_closing)
+            || exploration_parameters.validated_evidence_updates)
             && !research_parameters_allowed(
                 exploration_local_active,
                 exploration_shadow,
@@ -388,8 +384,7 @@ impl Config {
             )
         {
             return Err(ConfigError(
-                "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered and \
-                 faithful_closing require local-active exploration, \
+                "uncapped axes and validated evidence updates require local-active exploration, \
                  or EXPLORATION_ACTIVE_CLASSROOMS without shadow mode"
                     .into(),
             ));
