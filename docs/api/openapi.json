@@ -20201,11 +20201,11 @@
             "properties": {
               "classroom_name": {
                 "type": "string",
-                "description": "所屬教室名稱；學生看不到完整的教室資訊只看名稱"
+                "description": "所屬教室名稱；學生看得到的教室資訊只有名稱"
               },
               "completed": {
                 "type": "boolean",
-                "description": "每一題都有已備妥總結的對話才算完成（S-04.7）"
+                "description": "每一題都有已產生總結的對話才算完成（S-04.7）"
               },
               "description_pending": {
                 "type": "boolean"

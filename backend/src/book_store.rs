@@ -68,29 +68,57 @@ pub struct StudentBook {
     pub recommendation_note: Option<String>,
 }
 
+/// 依 S-06.3 §4.1 / §7.3 為學生挑選作品下符合其語言的啟用版本；
+/// 使用版本自身書名與欄位（不與作品名稱混用），無符合語言版本則略過該作品。
 pub async fn student_activity_books<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     activity_id: Uuid,
     topic_id: Uuid,
+    student_language: &str,
 ) -> Result<Vec<StudentBook>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT w.id, w.title, ed.authors, ed.isbn, ed.source_url, ed.description, ed.recommendation_note
+        "SELECT w.id, ed.title, ed.authors, ed.isbn, ed.source_url, ed.description, ed.recommendation_note
          FROM book_works w
          JOIN activity_topic_books ab ON ab.book_id = w.id
          JOIN LATERAL (
-             SELECT b.authors, b.isbn, b.source_url, b.description, b.recommendation_note
+             SELECT b.title, b.authors, b.isbn, b.source_url, b.description, b.recommendation_note
              FROM books b
-             WHERE b.work_id = w.id AND b.is_active
-             ORDER BY b.created_at, b.id
+             WHERE b.work_id = w.id
+               AND b.is_active
+               AND b.language IS NOT NULL
+               AND CASE $3
+                   WHEN 'zh-TW' THEN (
+                       LOWER(b.language) = 'zh'
+                       OR LOWER(b.language) IN ('zh-tw', 'zh-hant', 'zh-hk', 'zh-mo')
+                       OR LOWER(b.language) LIKE 'zh-hant-%'
+                       OR LOWER(b.language) LIKE 'zh-tw-%'
+                   )
+                   WHEN 'en' THEN (
+                       LOWER(b.language) = 'en' OR LOWER(b.language) LIKE 'en-%'
+                   )
+                   WHEN 'es' THEN (
+                       LOWER(b.language) = 'es' OR LOWER(b.language) LIKE 'es-%'
+                   )
+                   ELSE false
+               END
+             ORDER BY
+               CASE
+                   WHEN $3 = 'zh-TW' AND LOWER(b.language) <> 'zh' THEN 0
+                   WHEN $3 IN ('en', 'es') AND LOWER(b.language) = $3 THEN 0
+                   ELSE 1
+               END,
+               b.created_at,
+               b.id
              LIMIT 1
          ) ed ON true
          WHERE ab.activity_id = $1
            AND ab.topic_id = $2
            AND w.is_active
-         ORDER BY w.title, w.id",
+         ORDER BY ed.title, w.id",
     )
     .bind(activity_id)
     .bind(topic_id)
+    .bind(student_language)
     .fetch_all(executor)
     .await
 }

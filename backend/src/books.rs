@@ -298,7 +298,7 @@ pub(crate) async fn student_activity_list(
         return Err(ApiError::not_found());
     }
     Ok(Json(
-        book_store::student_activity_books(&state.pool, id, topic).await?,
+        book_store::student_activity_books(&state.pool, id, topic, &cu.user.language).await?,
     ))
 }
 

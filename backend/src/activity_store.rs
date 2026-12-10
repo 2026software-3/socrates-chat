@@ -182,6 +182,35 @@ pub async fn set_status_writable(
     .await
 }
 
+macro_rules! student_visible_where {
+    ($activity:literal, $classroom:literal, $user_param:literal) => {
+        concat!(
+            $activity,
+            ".status = 'published' AND NOT ",
+            $activity,
+            ".is_archived AND NOT ",
+            $classroom,
+            ".is_archived
+             AND (",
+            $activity,
+            ".opens_at IS NULL OR statement_timestamp() >= ",
+            $activity,
+            ".opens_at)
+             AND (",
+            $activity,
+            ".closes_at IS NULL OR statement_timestamp() < ",
+            $activity,
+            ".closes_at)
+             AND EXISTS (SELECT 1 FROM enrollments e
+                         WHERE e.classroom_id = ",
+            $activity,
+            ".classroom_id AND e.user_id = ",
+            $user_param,
+            ")"
+        )
+    };
+}
+
 pub async fn list_published_for_student(
     pool: &PgPool,
     user_id: Uuid,
@@ -191,17 +220,16 @@ pub async fn list_published_for_student(
         topic_columns!(),
         ", a.classroom_id, a.status, a.is_archived, a.opens_at, a.closes_at, a.created_at,
            cl.name AS classroom_name,
-           NULLIF(BTRIM(u.display_name), '') AS publisher_name
+           NULLIF(BTRIM(",
+        crate::auth_store::display_name_sql!("u"),
+        "), '') AS publisher_name
          FROM activities a
          JOIN classrooms cl ON cl.id = a.classroom_id
          LEFT JOIN users u ON u.id = a.created_by ",
         topic_join!("a"),
-        "WHERE a.status = 'published' AND NOT a.is_archived AND NOT cl.is_archived
-           AND (a.opens_at IS NULL OR statement_timestamp() >= a.opens_at)
-           AND (a.closes_at IS NULL OR statement_timestamp() < a.closes_at)
-           AND EXISTS (SELECT 1 FROM enrollments e
-                       WHERE e.classroom_id = a.classroom_id AND e.user_id = $1)
-         ORDER BY a.created_at DESC, a.id"
+        "WHERE ",
+        student_visible_where!("a", "cl", "$1"),
+        " ORDER BY a.created_at DESC, a.id"
     ))
     .bind(user_id)
     .fetch_all(pool)
@@ -238,13 +266,13 @@ pub struct StudentActivity {
     pub description_pending: bool,
     #[serde(flatten)]
     pub activity: Activity,
-    /// 所屬教室名稱；學生看不到完整的教室資訊只看名稱
+    /// 所屬教室名稱；學生看得到的教室資訊只有名稱
     pub classroom_name: String,
     /// 活動建立者（發布人）顯示名稱；帳號已刪除或未設定時為 null
     pub publisher_name: Option<String>,
     /// 依教師排定的順序，每題一筆
     pub topics: Vec<TopicProgress>,
-    /// 每一題都有已備妥總結的對話才算完成（S-04.7）
+    /// 每一題都有已產生總結的對話才算完成（S-04.7）
     pub completed: bool,
 }
 
@@ -380,24 +408,17 @@ pub async fn is_activity_topic_visible_to_student(
     topic_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+    sqlx::query_scalar(concat!(
         "SELECT EXISTS (
             SELECT 1
             FROM activities a
             JOIN classrooms cl ON cl.id = a.classroom_id
             JOIN activity_topics at ON at.activity_id = a.id AND at.topic_id = $2
             WHERE a.id = $1
-              AND a.status = 'published'
-              AND NOT a.is_archived
-              AND NOT cl.is_archived
-              AND (a.opens_at IS NULL OR statement_timestamp() >= a.opens_at)
-              AND (a.closes_at IS NULL OR statement_timestamp() < a.closes_at)
-              AND EXISTS (
-                  SELECT 1 FROM enrollments e
-                  WHERE e.classroom_id = a.classroom_id AND e.user_id = $3
-              )
-        )",
-    )
+              AND ",
+        student_visible_where!("a", "cl", "$3"),
+        ")"
+    ))
     .bind(activity_id)
     .bind(topic_id)
     .bind(user_id)
