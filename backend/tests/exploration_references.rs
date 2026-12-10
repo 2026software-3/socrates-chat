@@ -17,6 +17,7 @@ fn registry() -> Registry {
         evidence_refs: vec![Uuid::new_v4()],
         score: 5.,
         debt: 0.,
+        revised_at: 0.,
     });
     r
 }
