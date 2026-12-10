@@ -33,7 +33,7 @@ use crate::{
         rules_version,
     },
     auth::RequireStudent,
-    chat::{Conversation, Message, heard_only, load_messages},
+    chat::{Conversation, Message, heard_only, load_ai_history},
     diagnostics::{self, AiActivity, Failure},
     error::ApiError,
     json_reply::ReplySplitter,
@@ -241,7 +241,7 @@ pub(crate) async fn stream(
             return Err(ApiError::reply_in_progress());
         }
     }
-    let messages = match load_messages(&state, id).await {
+    let messages = match load_ai_history(&state, id).await {
         Ok(m) => m,
         Err(e) => {
             release_generation(&state, id).await;
@@ -272,7 +272,7 @@ pub async fn begin_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<EventStream, ApiError> {
-    match load_messages(&state, conversation.id).await {
+    match load_ai_history(&state, conversation.id).await {
         Ok(messages) => Ok(spawn_stream(
             state,
             user,
@@ -297,7 +297,7 @@ pub(crate) async fn begin_text_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<(mpsc::UnboundedReceiver<ReplyText>, Abandoned), ApiError> {
-    let messages = match load_messages(&state, conversation.id).await {
+    let messages = match load_ai_history(&state, conversation.id).await {
         Ok(messages) => messages,
         Err(e) => {
             release_generation(&state, conversation.id).await;
