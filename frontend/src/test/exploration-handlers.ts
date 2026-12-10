@@ -13,7 +13,7 @@ export const explorationHandlers = [
       return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e' } }, { status: 500 })
     }
     const count = params.count === 'error' ? 3 : Number(params.count)
-    const exploration: ExplorationView = { schema_version: 'addc-exploration-v0.2', parameter_version: 'addc-v0.2-initial', experimental: true, status: 'partial', termination_reason: 'LEGACY_OR_USER_END', axes: Array.from({ length: count }, (_, i) => ({ branch_id: `branch-${i}`, label: `合成核心論點${i + 1}`, score: i === 0 ? 0 : i * 10, debt: i === 0 ? 10 : 0, stance_summary: `完整主張與理由 ${i + 1}`, evidence_refs: [] })), remaining_questions: count ? [{ id: 'debt1', branch_id: 'branch-0', question: '這個理由適用於哪些情況？', critical: true }] : [] }
+    const exploration: ExplorationView = { schema_version: 'addc-exploration-v0.2', parameter_version: 'addc-v0.2-initial', experimental: true, status: 'partial', termination_reason: 'LEGACY_OR_USER_END', axes: Array.from({ length: count }, (_, i) => ({ branch_id: `branch-${i}`, label: `合成核心論點${i + 1}`, score: i === 0 ? 0 : i * 10, debt: i === 0 ? 10 : 0, stance_summary: `完整主張與理由 ${i + 1}`, evidence_refs: [], status: 'active' as const })), remaining_questions: count ? [{ id: 'debt1', branch_id: 'branch-0', question: '這個理由適用於哪些情況？', critical: true }] : [] }
     return HttpResponse.json({ ...makeRadarState('unavailable'), exploration })
   }),
 ]

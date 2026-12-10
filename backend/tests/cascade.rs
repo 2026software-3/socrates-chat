@@ -643,8 +643,10 @@ async fn a_partly_heard_reply_keeps_the_turns_apart(pool: PgPool) {
     assert!(v.detail().await.iter().any(|m| m.1 == "聽到一部"));
 }
 
+/// 畫面與 API 只顯示聽到的部分；AI 的上下文保留完整回覆，才不會忘記自己問過什麼、反覆重問
+/// （2026-12-10 需求方決定，取代原本「AI 只看聽到的部分」）。
 #[sqlx::test]
-async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
+async fn the_api_shows_what_was_heard_while_the_ai_keeps_the_whole_reply(pool: PgPool) {
     let v = voice(
         pool.clone(),
         vec![
@@ -669,12 +671,11 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
     )
     .await;
     let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
-    assert!(request.messages.iter().any(|m| m.content == "你聽到這句"));
     assert!(
-        !request
+        request
             .messages
             .iter()
-            .any(|m| m.content.contains("沒聽到"))
+            .any(|m| m.content == "你聽到這句。沒聽到這句。")
     );
 
     let full: i64 =
@@ -686,7 +687,7 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
+async fn a_reply_nobody_heard_leaves_the_screen_but_not_the_ai_history(pool: PgPool) {
     let v = voice(
         pool,
         vec![Reply(vec!["完全沒聽到的回覆"]), Reply(REPLY.to_vec())],
@@ -710,11 +711,14 @@ async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(turns, 1);
-    assert!(
-        !request
-            .messages
-            .iter()
-            .any(|m| m.content.contains("沒聽到"))
+    let contents: Vec<&str> = request
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        contents[contents.len() - 3..],
+        ["第一句", "完全沒聽到的回覆", "第二句"]
     );
     assert!(!v.detail().await.iter().any(|m| m.1.contains("沒聽到")));
 }
@@ -857,6 +861,15 @@ async fn an_unheard_reply_can_be_generated_again(pool: PgPool) {
     text_of(res).await;
     let ai = v.detail().await.into_iter().rfind(|m| m.0 == "ai").unwrap();
     assert_eq!(ai.1, "重新產生的回覆");
+    // 結尾沒人聽到的回覆被重新產生取代，不算 AI 說過的話
+    let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(request.messages.last().unwrap().content, "第一句");
+    assert!(
+        !request
+            .messages
+            .iter()
+            .any(|m| m.content.contains("沒聽到"))
+    );
 }
 
 #[test]

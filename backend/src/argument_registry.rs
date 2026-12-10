@@ -1,6 +1,6 @@
 //! Deterministic ADDC ledger replay and reversible candidate state. No AI or database calls.
 use crate::{
-    dialogue_scoring::{Parameters, Progress, Scores},
+    dialogue_scoring::{Parameters, Progress, Scores, saturation_factor},
     exploration_events::*,
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,16 @@ pub struct Branch {
     pub evidence_refs: Vec<Uuid>,
     pub score: f64,
     pub debt: f64,
+    /// 上次改寫立場（REVISE）時這條線的 P；之後累積的 P 才算這條線的飽和程度。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub revised_at: f64,
+    /// 學生改採新立場時，取代這條線的新線（`status` 為 `superseded`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
 }
+
+/// 已修正（被新立場取代）的線：保留作紀錄、分數照算，但不再接受事件、問題與待答問題。
+pub const SUPERSEDED: &str = "superseded";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LedgerEvent {
     pub id: String,
@@ -98,6 +107,13 @@ pub struct Registry {
     pub partial: bool,
     #[serde(default)]
     pub rejected_turns: u64,
+    /// AI 最近各題問的是哪條線（舊到新，沒有線為 None；只留最近 drill_limit+1 題），
+    /// `Parameters::drill_limit` 防繞圈用；未設定 drill_limit 時永遠是空的。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_lines: Vec<Option<String>>,
+    /// 連續語意不明的回答數（`Parameters::ambiguous_limit` 用）。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ambiguous_streak: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +174,25 @@ fn supports_debt(debt: DebtType, event: EventType) -> bool {
     }
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_f64(x: &f64) -> bool {
+    *x == 0.
+}
+
+/// 這回合在這條線上的新內容還算多少進展。這回合改寫了立場的線重新起算，不打折。
+fn line_saturation(branches: &[Branch], revised: &BTreeSet<String>, branch: &str) -> f64 {
+    if revised.contains(branch) {
+        return 1.;
+    }
+    branches
+        .iter()
+        .find(|b| b.id == branch)
+        .map_or(1., |b| saturation_factor(b.score, b.revised_at))
+}
+
 impl Registry {
     pub fn new(parameters: Parameters) -> Result<Self, &'static str> {
         parameters.validate().map_err(|_| "invalid_parameters")?;
@@ -185,6 +220,8 @@ impl Registry {
             confirmation_declined: false,
             partial: true,
             rejected_turns: 0,
+            recent_lines: vec![],
+            ambiguous_streak: 0,
         })
     }
 
@@ -267,6 +304,8 @@ impl Registry {
         let previously_ready = self.candidate != Candidate::Exploring;
         let mut refs = BTreeMap::new();
         let mut touched = BTreeSet::new();
+        let mut revised = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
         let mut changed_direction = false;
         let mut new_critical = false;
         for (index, operation) in b.branch_operations.iter().enumerate() {
@@ -276,8 +315,21 @@ impl Registry {
                     proposition,
                     label,
                     evidence,
+                    supersedes,
                 } => {
                     proof(turn.student_text, evidence)?;
+                    // 被取代的舊線：必須是這回合之前就有、仍在討論中的線，且這回合沒有其他操作
+                    let old = supersedes
+                        .as_ref()
+                        .map(|old| {
+                            let old = self.branch(old, &refs)?;
+                            if refs.values().any(|new| *new == old) || !touched.insert(old.clone())
+                            {
+                                return Err("conflicting_operation");
+                            }
+                            Ok(old)
+                        })
+                        .transpose()?;
                     if !bounded(proposition)
                         || !bounded(label)
                         || !bounded(reference)
@@ -292,7 +344,7 @@ impl Registry {
                     let bid = id(turn.student_id, "branch", index);
                     refs.insert(reference.clone(), bid.clone());
                     self.branches.push(Branch {
-                        id: bid,
+                        id: bid.clone(),
                         proposition: proposition.clone(),
                         label: label.clone(),
                         status: "active".into(),
@@ -300,7 +352,26 @@ impl Registry {
                         evidence_refs: vec![turn.student_id],
                         score: 0.,
                         debt: 0.,
+                        revised_at: 0.,
+                        superseded_by: None,
                     });
+                    if let Some(old) = old {
+                        let branch = self
+                            .branches
+                            .iter_mut()
+                            .find(|x| x.id == old)
+                            .ok_or("unknown_branch")?;
+                        branch.status = SUPERSEDED.into();
+                        branch.superseded_by = Some(bid);
+                        // 舊立場上還沒回答的問題不再追問
+                        for d in &mut self.debts {
+                            if d.branch == old && d.status == "open" {
+                                d.status = "withdrawn".into();
+                                d.evidence = evidence.clone();
+                            }
+                        }
+                        superseded.insert(old);
+                    }
                     changed_direction = true;
                 }
                 BranchOperation::Update {
@@ -340,6 +411,7 @@ impl Registry {
                                 .ok_or("unknown_event")?;
                             event.active = false;
                         }
+                        revised.insert(bid.clone());
                         changed_direction = true;
                     }
                     let branch = self
@@ -429,6 +501,10 @@ impl Registry {
             }
         }
         let mut progress = Progress::NoProgress;
+        // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）
+        let mut gain: f64 = 0.;
+        // 改寫立場、改採新立場（取代舊線）、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
+        let mut breakthrough = !revised.is_empty() || !superseded.is_empty();
         let mut evidence_used = BTreeSet::new();
         for (index, event) in b.events.iter().enumerate() {
             proof(turn.student_text, &event.evidence)?;
@@ -470,6 +546,16 @@ impl Registry {
             if event.kind.progress().gain() > progress.gain() {
                 progress = event.kind.progress();
             }
+            let factor = if matches!(
+                event.kind,
+                EventType::CoreClaim | EventType::ContradictionResolved
+            ) {
+                breakthrough = true;
+                1.
+            } else {
+                line_saturation(&self.branches, &revised, &bid)
+            };
+            gain = gain.max(event.kind.progress().gain() * factor);
             if let Some(branch) = self.branches.iter_mut().find(|branch| branch.id == bid)
                 && !branch.evidence_refs.contains(&turn.student_id)
             {
@@ -612,8 +698,46 @@ impl Registry {
                     if progress.gain() < Progress::MinorClarification.gain() {
                         progress = Progress::MinorClarification;
                     }
+                    gain = gain.max(
+                        Progress::MinorClarification.gain()
+                            * line_saturation(&self.branches, &revised, &debt.branch),
+                    );
                 }
             }
+        }
+        // 研究參數 settle_answered：學生實質回答了上一題綁定的債務（同一條線上有這回合驗證過的事件），
+        // 伺服器直接結清。模型常只記釐清事件而不送 RESOLVE，債務留著，AI 就會回頭重問已答過的題目。
+        let mut settled_branch = None;
+        if self.parameters.settle_answered
+            && b.engagement == Engagement::Answer
+            && b.strategy.as_ref().is_none_or(|a| {
+                use crate::exploration_strategy::InputClass;
+                matches!(
+                    a.input_class,
+                    InputClass::NewInformation
+                        | InputClass::StableAfterExploration
+                        | InputClass::LocalComplete
+                )
+            })
+            && let Some(target) = previous.as_ref().and_then(|q| q.debt.as_deref())
+            && let Some(branch) = self
+                .debts
+                .iter()
+                .find(|d| d.id == target && d.status == "open")
+                .map(|d| d.branch.clone())
+            && let Some(answer) = b
+                .events
+                .iter()
+                .find(|e| self.branch(&e.branch, &refs).is_ok_and(|bid| bid == branch))
+                .map(|e| e.evidence.clone())
+            && let Some(debt) = self
+                .debts
+                .iter_mut()
+                .find(|d| d.id == target && d.status == "open")
+        {
+            debt.status = "resolved".into();
+            debt.evidence = answer;
+            settled_branch = Some(branch);
         }
         for branch in self.branches.iter().filter(|branch| {
             branch.status == "active" && branch.evidence_refs.first() == Some(&turn.student_id)
@@ -659,13 +783,32 @@ impl Registry {
         // Supported current-turn progress does not depend on a future plan.
         // Without progress, retain the existing current-input classification and
         // evidence checks; absent input is not evidence of zero progress.
-        let progress_observed = (!progress_mismatch || progress != Progress::NoProgress)
-            && (self.strategy.is_none()
-                || progress != Progress::NoProgress
-                || b.strategy.as_ref().is_some_and(|a| {
-                    a.input_class == crate::exploration_strategy::InputClass::StableAfterExploration
-                        && proof(turn.student_text, &a.evidence).is_ok()
-                }));
+        let ambiguous_streak =
+            if b.strategy.as_ref().is_some_and(|a| {
+                a.input_class == crate::exploration_strategy::InputClass::Ambiguous
+            }) {
+                self.ambiguous_streak.saturating_add(1)
+            } else {
+                0
+            };
+        // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題，或連續第 ambiguous_limit 次語意不明：
+        // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂；
+        // 這一回合有轉折（改寫立場、新核心主張、解決矛盾）時不算
+        let forced_stagnation = !breakthrough
+            && (self.drilling_past_limit()
+                || self
+                    .parameters
+                    .ambiguous_limit
+                    .is_some_and(|limit| ambiguous_streak >= limit));
+        let progress_observed = forced_stagnation
+            || ((!progress_mismatch || progress != Progress::NoProgress)
+                && (self.strategy.is_none()
+                    || progress != Progress::NoProgress
+                    || b.strategy.as_ref().is_some_and(|a| {
+                        a.input_class
+                            == crate::exploration_strategy::InputClass::StableAfterExploration
+                            && proof(turn.student_text, &a.evidence).is_ok()
+                    })));
         let mut affected = BTreeSet::new();
         let mut include = |reference: &String| {
             affected.insert(reference.clone());
@@ -675,7 +818,16 @@ impl Registry {
         };
         for operation in &b.branch_operations {
             match operation {
-                BranchOperation::Add { reference, .. } => include(reference),
+                BranchOperation::Add {
+                    reference,
+                    supersedes,
+                    ..
+                } => {
+                    include(reference);
+                    if let Some(old) = supersedes {
+                        include(old);
+                    }
+                }
                 BranchOperation::Update { branch, .. }
                 | BranchOperation::Revise { branch, .. }
                 | BranchOperation::Retract { branch, .. } => include(branch),
@@ -688,6 +840,9 @@ impl Registry {
         for event in &b.events {
             include(&event.branch);
         }
+        if let Some(branch) = &settled_branch {
+            include(branch);
+        }
         for operation in &b.debt_operations {
             match operation {
                 DebtOperation::Open { branch, .. } => include(branch),
@@ -699,13 +854,17 @@ impl Registry {
             }
         }
         self.recompute_affected(&affected)?;
+        for branch in self.branches.iter_mut().filter(|b| revised.contains(&b.id)) {
+            branch.revised_at = branch.score;
+        }
         let was_wrapping = self.candidate == Candidate::WrappingUp;
         if progress_observed
             && (self.local_autonomy || !was_wrapping || progress != Progress::NoProgress)
         {
+            let gain = if forced_stagnation { 0. } else { gain };
             self.scores.h = self
                 .parameters
-                .next_h(self.scores.h, progress)
+                .next_h_with_gain(self.scores.h, gain)
                 .map_err(|_| "invalid_scores")?;
         }
         self.scores = Scores::calculate(
@@ -967,6 +1126,20 @@ impl Registry {
                 Ok(None)
             }
         })();
+        // 這一題問的是哪條線：綁定失敗（例如問句和記錄的下一題對不上）時仍看模型記錄的分支，不中斷計數。
+        // 開新面向的題目（opens_topic）不算在原本那條線上：學生回答後才會成為新線（這回合剛開的新線除外）
+        let new_line = |branch: &String| refs.values().any(|new| new == branch);
+        let line = match &question_binding {
+            Ok(question) => question
+                .as_ref()
+                .and_then(|q| q.branch.clone().filter(|b| !q.opens_topic || new_line(b))),
+            Err(_) => b.next_question.as_ref().and_then(|q| {
+                q.branch
+                    .as_ref()
+                    .and_then(|reference| self.branch(reference, &refs).ok())
+                    .filter(|b| !q.opens_topic || new_line(b))
+            }),
+        };
         let mut question_error = None;
         match question_binding {
             Ok(question) => self.pending_question = question,
@@ -982,6 +1155,21 @@ impl Registry {
             }
             Err(error) => return Err(error),
         }
+        if let Some(limit) = self.parameters.drill_limit {
+            // 改寫立場後，那條線重新開始計數：之前問過的題不再算作繞圈（被新立場取代的線也一樣）
+            for past in &mut self.recent_lines {
+                if past
+                    .as_ref()
+                    .is_some_and(|l| revised.contains(l) || superseded.contains(l))
+                {
+                    *past = None;
+                }
+            }
+            self.recent_lines.push(line);
+            let excess = self.recent_lines.len().saturating_sub(limit as usize + 1);
+            self.recent_lines.drain(..excess);
+        }
+        self.ambiguous_streak = ambiguous_streak;
         self.last_evaluated_student_message_id = Some(turn.student_id);
         self.partial = !progress_observed;
         self.reason = reason.into();
@@ -1097,6 +1285,23 @@ impl Registry {
 
     /// An ambiguous, operation-free clarification can preserve the exact existing target.
     /// It remains unscored: this only binds the verified visible question, never evidence.
+    /// 學生正在回答的題目所在的線已被問到上限（未設定 `drill_limit` 時永遠 false）。
+    pub fn drilling_past_limit(&self) -> bool {
+        self.circling_line().is_some()
+    }
+
+    /// 最近一題所在的線，若最近 `drill_limit`+1 題裡有 `drill_limit` 題都問這條線（中間短暫換線仍算）。
+    pub fn circling_line(&self) -> Option<&str> {
+        let limit = self.parameters.drill_limit? as usize;
+        let last = self.recent_lines.last()?.as_deref()?;
+        let start = self.recent_lines.len().saturating_sub(limit + 1);
+        let count = self.recent_lines[start..]
+            .iter()
+            .filter(|line| line.as_deref() == Some(last))
+            .count();
+        (count >= limit).then_some(last)
+    }
+
     pub fn bind_verified_clarification(&mut self, b: &Batch, student: Uuid, reply: &str) -> bool {
         if !self.local_autonomy
             || !self.parameters.validated_evidence_updates
@@ -1194,7 +1399,7 @@ impl Registry {
     pub fn raw_axis_scores(&self) -> BTreeMap<String, f64> {
         self.branches
             .iter()
-            .filter(|b| b.status == "active")
+            .filter(|b| b.status == "active" || b.status == SUPERSEDED)
             .map(|branch| {
                 let mut seen = BTreeSet::new();
                 let raw = self
@@ -1242,7 +1447,8 @@ impl Registry {
                 .filter(|d| debts.insert(key(&d.question)))
                 .map(|d| self.parameters.debt_weights[d.kind.index()])
                 .sum();
-            branch.score = if branch.status == "active" {
+            // 已修正的線保留作紀錄，探索成果照算；待答問題已撤回
+            branch.score = if branch.status == "active" || branch.status == SUPERSEDED {
                 if self.parameters.uncapped_axes {
                     p
                 } else {

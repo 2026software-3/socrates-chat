@@ -30,6 +30,8 @@ pub struct Axis {
     debt: f64,
     stance_summary: String,
     evidence_refs: Vec<Uuid>,
+    /// `active`：仍在討論的立場；`superseded`：學生已改採新立場，這條線保留作紀錄（已修正）。
+    status: String,
 }
 #[derive(Serialize, ToSchema)]
 pub struct RemainingQuestion {
@@ -107,7 +109,7 @@ pub(crate) async fn view(state: &AppState, id: Uuid) -> Result<ExplorationView, 
         view.axes = r
             .branches
             .into_iter()
-            .filter(|b| b.status == "active")
+            .filter(|b| b.status == "active" || b.status == crate::argument_registry::SUPERSEDED)
             .map(|b| Axis {
                 branch_id: b.id,
                 label: b.label,
@@ -115,6 +117,7 @@ pub(crate) async fn view(state: &AppState, id: Uuid) -> Result<ExplorationView, 
                 debt: b.debt,
                 stance_summary: b.proposition,
                 evidence_refs: b.evidence_refs,
+                status: b.status,
             })
             .collect();
         view.remaining_questions = r

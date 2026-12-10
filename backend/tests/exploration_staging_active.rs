@@ -158,6 +158,70 @@ async fn dynamic_reply_streams_reply_field_of_structured_json_and_updates_explor
     );
 }
 
+/// staging 2026-12-10：`reply` 已完整串給學生，產生後面的探索 JSON 時逾時或斷線。
+/// 回覆照存、不重試、不回錯誤；探索資料不完整，這回合不更新探索狀態。
+#[sqlx::test]
+async fn reply_already_shown_survives_a_failure_while_the_exploration_json_streams(pool: PgPool) {
+    let a = actors(&pool).await;
+    let ai = FakeAi::structured(vec![
+        Script::FailAfter(vec![
+            r#"{"reply":"你為什麼比較偏好"#,
+            r#"拉桿？","question_type":"reason","exploration":{"schema_version":"#,
+        ]),
+        Script::Reply(vec!["unused"]),
+    ]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    assert_eq!(
+        ai.request_count(),
+        1,
+        "a reply the student already read is not regenerated"
+    );
+    let saved: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, "你為什麼比較偏好拉桿？");
+    let (_, Json(r)) = state_row(&pool, &id).await.unwrap();
+    assert!(
+        r.branches.is_empty(),
+        "incomplete exploration JSON is not applied"
+    );
+}
+
+/// 回覆本身還沒結束就中斷：照舊回錯誤、不保存半句話。
+#[sqlx::test]
+async fn failure_inside_the_reply_field_still_discards_the_partial_reply(pool: PgPool) {
+    let a = actors(&pool).await;
+    let ai = FakeAi::structured(vec![Script::FailAfter(vec![r#"{"reply":"你為什麼比較"#])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (_, events) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert_eq!(events.unwrap().last().unwrap().0, "error");
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE conversation_id=$1 AND role='ai'")
+            .bind(id.parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+}
+
 #[sqlx::test]
 async fn provider_without_structured_output_still_runs_dynamic_mode_with_delimiters(pool: PgPool) {
     let a = actors(&pool).await;

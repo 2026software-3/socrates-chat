@@ -8,7 +8,7 @@ fn plan(axis: &str, reference: &str, evidence: &str) -> Value {
 }
 fn batch(first: bool) -> Value {
     let axis = if first { "NEW1" } else { "B1" };
-    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":if first{json!([{"op":"ADD","reference":"NEW1","proposition":"Prefer pulling","label":"Choice","evidence":"prefer"}])}else{json!([])},"events":[{"branch":axis,"kind":if first{"CORE_CLAIM"}else{"NEW_REASON"},"proposition":if first{"Prefer pulling"}else{"Fairness supports this choice"},"evidence":if first{"prefer"}else{"fairness"},"previous_question_id":null}],"debt_operations":[],"progress_class":if first{"NEW_CORE_OR_MAJOR_BREAKTHROUGH"}else{"NEW_REASON"},"engagement":"answer","next_question":{"text":"Why?","branch":axis,"debt":null,"opens_topic":false,"pending_label":"reason"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":plan(axis,"event:0",if first{"prefer"}else{"fairness"})})
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":if first{json!([{"op":"ADD","reference":"NEW1","proposition":"Prefer pulling","label":"Choice","evidence":"prefer","supersedes":null}])}else{json!([])},"events":[{"branch":axis,"kind":if first{"CORE_CLAIM"}else{"NEW_REASON"},"proposition":if first{"Prefer pulling"}else{"Fairness supports this choice"},"evidence":if first{"prefer"}else{"fairness"},"previous_question_id":null}],"debt_operations":[],"progress_class":if first{"NEW_CORE_OR_MAJOR_BREAKTHROUGH"}else{"NEW_REASON"},"engagement":"answer","next_question":{"text":"Why?","branch":axis,"debt":null,"opens_topic":false,"pending_label":"reason"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":plan(axis,"event:0",if first{"prefer"}else{"fairness"})})
 }
 fn reply(v: Value) -> Script {
     Script::Reply(vec![Box::leak(
@@ -239,7 +239,11 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
     );
     let report = json_body(send(&app, get(&path, Some(&a.student))).await).await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!(
+        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
+    );
     assert_eq!(report["snapshot"]["events"][1]["question_id"], question);
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
@@ -337,12 +341,19 @@ async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgP
     )
     .await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!(
+        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
+    );
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
         "question_reply_mismatch"
     );
     assert_eq!(report["snapshot"]["pending_question"]["text"], "Why?");
-    assert_eq!(report["score_series"][1]["scores"]["h"], 0.175);
+    assert!(
+        (report["score_series"][1]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs()
+            < 1e-12
+    );
     assert_eq!(ai.request_count(), 2);
 }

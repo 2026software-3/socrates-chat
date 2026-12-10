@@ -392,6 +392,28 @@ pub async fn load_messages(
     .await?)
 }
 
+/// 給 AI 產生回覆用的歷史：被打斷的語音回覆保留完整內容，一個字都沒聽到的也算 AI 問過，
+/// 不然 AI 會忘記自己問過什麼而反覆重問（2026-12-10 需求方決定，取代原本 AI 只看聽到的部分）。
+/// 例外是結尾、後面沒有學生訊息的沒聽到回覆：它會被重新產生取代，不算 AI 說過的話。
+/// 畫面、API 與總結仍只用聽到的部分（`load_messages`）。
+pub async fn load_ai_history(
+    state: &AppState,
+    conversation_id: Uuid,
+) -> Result<Vec<Message>, ApiError> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT id, role, content, source, question_type, created_at FROM (
+             SELECT *, lead(role) OVER (ORDER BY seq) AS next_role
+             FROM messages WHERE conversation_id = $1
+         ) m
+         WHERE ",
+        heard_only!(),
+        " OR next_role = 'student' ORDER BY seq",
+    ))
+    .bind(conversation_id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
 #[utoipa::path(
     get,
     path = "/api/conversations/{id}",
