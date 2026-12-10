@@ -1,18 +1,17 @@
-import { useSearchParams } from 'react-router'
+﻿import { useSearchParams } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
+import { StaffProfile, StudentProfile } from '@/features/account/student-profile'
 import { PersonalDashboardContent } from '@/features/dashboard/personal-dashboard-page'
 import { PrivacySettingsSection } from '@/features/dashboard/privacy-settings'
-import { ProfileForm } from '@/features/dashboard/profile-form'
-import { StudentProfile } from '@/features/account/student-profile'
 import { useT } from '@/i18n'
 
 /**
  * 個人檔案／帳號頁（S-18、F-41.17）：
  * - 學生：主標題為「個人檔案」，下方以 Vedute Tabs 分成「個人檔案」「統計資料」「隱私設定」三個頁籤。
- * - 教師與管理者：主標題維持「帳號」，維持原本的「個人設定」表單（顯示名稱、更改密碼與唯讀帳號資訊）。
+ * - 教師與管理者：主標題為「帳號」，沿用學生個人檔案的 Vedute 名片與「安全設定」（更改密碼），無頁籤與 Google 連結。
  */
 const TABS = ['settings', 'stats', 'privacy'] as const
 type Tab = (typeof TABS)[number]
@@ -76,7 +75,7 @@ export function AccountPage() {
 
   return (
     <Page title={t('account.title')}>
-      <ProfileForm />
+      <StaffProfile />
     </Page>
   )
 }
