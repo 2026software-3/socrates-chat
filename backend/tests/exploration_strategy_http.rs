@@ -8,7 +8,7 @@ fn plan(axis: &str, reference: &str, evidence: &str) -> Value {
 }
 fn batch(first: bool) -> Value {
     let axis = if first { "NEW1" } else { "B1" };
-    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":if first{json!([{"op":"ADD","reference":"NEW1","proposition":"Prefer pulling","label":"Choice","evidence":"prefer"}])}else{json!([])},"events":[{"branch":axis,"kind":if first{"CORE_CLAIM"}else{"NEW_REASON"},"proposition":if first{"Prefer pulling"}else{"Fairness supports this choice"},"evidence":if first{"prefer"}else{"fairness"},"previous_question_id":null}],"debt_operations":[],"progress_class":if first{"NEW_CORE_OR_MAJOR_BREAKTHROUGH"}else{"NEW_REASON"},"engagement":"answer","next_question":{"text":"Why?","branch":axis,"debt":null,"opens_topic":false,"pending_label":"reason"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":plan(axis,"event:0",if first{"prefer"}else{"fairness"})})
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":if first{json!([{"op":"ADD","reference":"NEW1","proposition":"Prefer pulling","label":"Choice","evidence":"prefer","supersedes":null}])}else{json!([])},"events":[{"branch":axis,"kind":if first{"CORE_CLAIM"}else{"NEW_REASON"},"proposition":if first{"Prefer pulling"}else{"Fairness supports this choice"},"evidence":if first{"prefer"}else{"fairness"},"previous_question_id":null}],"debt_operations":[],"progress_class":if first{"NEW_CORE_OR_MAJOR_BREAKTHROUGH"}else{"NEW_REASON"},"engagement":"answer","next_question":{"text":"Why?","branch":axis,"debt":null,"opens_topic":false,"pending_label":"reason"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":plan(axis,"event:0",if first{"prefer"}else{"fairness"})})
 }
 fn reply(v: Value) -> Script {
     Script::Reply(vec![Box::leak(
@@ -69,6 +69,75 @@ async fn structured_transport_uses_one_completion_per_turn_and_only_displays_rep
         ai.requests.lock().unwrap()[0]
             .system
             .contains("STRUCTURED TRANSPORT OVERRIDE")
+    );
+}
+
+/// staging 全開（2026-12-09）：語意策略模式搭配結構化串流（不開緩衝的 structured_output），
+/// schema 帶 strategy，學生只收到 reply，策略分析與分數照常記錄。
+#[sqlx::test]
+async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
+    let mut c = test_config();
+    c.exploration_local_active = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters.validated_evidence_updates = true;
+    c.exploration_strategy = Some(Policy::default());
+    let scripts = [true, false]
+        .into_iter()
+        .map(|first| {
+            let body = json!({"reply":"Why?","question_type":"reason","exploration":batch(first)})
+                .to_string();
+            let (head, tail) = body.split_at(4);
+            Script::Reply(vec![
+                Box::leak(head.to_string().into_boxed_str()),
+                Box::leak(tail.to_string().into_boxed_str()),
+            ])
+        })
+        .collect();
+    let ai = FakeAi::structured(scripts);
+    let app = test_app_with_config(pool.clone(), ai.clone(), c);
+    let a = seed_actors(&test_app(pool.clone())).await;
+    let id = start_conversation(&app, &a).await;
+    for text in ["I prefer pulling", "Because fairness matters"] {
+        let events = student_says_events(&app, &a, &id, text).await.1.unwrap();
+        let shown: String = events
+            .iter()
+            .filter(|(kind, _)| kind == "delta")
+            .map(|(_, data)| data["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, "Why?", "only the reply field reaches the student");
+    }
+    {
+        let schemas = ai.schemas.lock().unwrap();
+        assert_eq!(
+            schemas.len(),
+            2,
+            "every strategy turn streams structured output"
+        );
+        assert!(
+            schemas[0].schema["properties"]["exploration"]["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key("strategy")
+        );
+        let system = &ai.requests.lock().unwrap()[0].system;
+        assert!(!system.contains("<<<META>>>"), "one output format only");
+        assert!(system.contains("PHASE_A_SEMANTIC_STRATEGY"));
+    }
+    let report = json_body(
+        send(
+            &app,
+            get(
+                &format!("/api/conversations/{id}/exploration/debug"),
+                Some(&a.student),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["snapshot"]["scores"]["p"], 15.);
+    assert!(
+        !report["snapshot"]["strategy"]["analysis"].is_null(),
+        "{report}"
     );
 }
 
@@ -170,7 +239,11 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
     );
     let report = json_body(send(&app, get(&path, Some(&a.student))).await).await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!(
+        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
+    );
     assert_eq!(report["snapshot"]["events"][1]["question_id"], question);
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
@@ -268,12 +341,77 @@ async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgP
     )
     .await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!(
+        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
+    );
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
         "question_reply_mismatch"
     );
     assert_eq!(report["snapshot"]["pending_question"]["text"], "Why?");
-    assert_eq!(report["score_series"][1]["scores"]["h"], 0.175);
+    assert!(
+        (report["score_series"][1]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs()
+            < 1e-12
+    );
     assert_eq!(ai.request_count(), 2);
+}
+
+/// 學生明確要求結束、AI 決定收尾的那一回合，對話真的結束並開始產生總結；同一回合開的新線照樣記下
+/// （2026-12-10 staging 漢斯題：學生要結束卻因新線讓分數掉回門檻下，對話繼續）。
+#[sqlx::test]
+async fn a_student_request_to_end_closes_the_conversation_when_the_ai_concludes(pool: PgPool) {
+    let mut c = test_config();
+    c.exploration_local_active = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters.validated_evidence_updates = true;
+    c.exploration_strategy = Some(Policy::default());
+    let end = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[{"op":"ADD","reference":"NEW1","proposition":"Recovery should not change the sentence","label":"Outcome","evidence":"recovery","supersedes":null}],"events":[{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Recovery should not change the sentence","evidence":"recovery","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_CORE_OR_MAJOR_BREAKTHROUGH","engagement":"end","next_question":null,"current_topic_status":"clarified","wrapup_intent":"closing","major_change":false,"context_incomplete":false,
+        "strategy":{"input_class":"NEW_INFORMATION","evidence":"let us stop","reason":"The student asked to stop","previous_reply_quote":null,"confirmed_event":null,"local_converged":true,"local_reason":"The student asked to stop","contradictions":[],"candidates":[],"decision":{"strategy":"CONCLUDE","target_id":null,"reason":"The student asked to stop","excluded":[]}}});
+    let closing = format!(
+        "You think recovery should not change the sentence.<<<META>>>{}",
+        json!({"question_type":"wrap_up","advance":false,"exploration":end})
+    );
+    let ai = FakeAi::with(vec![
+        reply(batch(true)),
+        Script::Reply(vec![Box::leak(closing.into_boxed_str())]),
+        Script::Reply(vec![
+            r#"{"stance":"Synthetic stance","reasons":"Synthetic reasons"}"#,
+        ]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai, c);
+    let a = seed_actors(&test_app(pool.clone())).await;
+    let id = start_conversation(&app, &a).await;
+    let events = student_says_events(&app, &a, &id, "I prefer pulling")
+        .await
+        .1
+        .unwrap();
+    assert_eq!(events.last().unwrap().1["ended"], false);
+    let events = student_says_events(&app, &a, &id, "recovery should not matter, let us stop")
+        .await
+        .1
+        .unwrap();
+    assert_eq!(events.last().unwrap().1["ended"], true, "{events:?}");
+    wait_until_background_idle().await;
+    let status: String = sqlx::query_scalar("SELECT status FROM conversations WHERE id=$1")
+        .bind(id.parse::<uuid::Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "ended");
+    let report = json_body(
+        send(
+            &app,
+            get(
+                &format!("/api/conversations/{id}/exploration/debug"),
+                Some(&a.student),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["snapshot"]["reason"], "USER_REQUEST");
+    assert_eq!(report["snapshot"]["branches"].as_array().unwrap().len(), 2);
+    assert_eq!(report["evaluations"][1]["debug"]["actual_ended"], true);
 }

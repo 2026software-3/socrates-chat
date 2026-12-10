@@ -45,6 +45,15 @@ impl ReplySplitter {
             Self::Json(s) => s.finish(),
         }
     }
+
+    /// 給學生看的回覆是否已經完整：分隔標記已出現，或 `reply` 字串已收到結尾引號。
+    /// 之後才中斷（逾時、斷線）時，缺的只有 META，回覆本身可以保存。
+    pub fn reply_complete(&self) -> bool {
+        match self {
+            Self::Delimited(s) => s.has_meta(),
+            Self::Json(s) => s.reply_closed,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -84,6 +93,8 @@ pub struct JsonReplySplitter {
     saw_object: bool,
     /// 已收到、還在等低位的高位代理（`\uD83D` 之後接 `\uDE00`）
     high_surrogate: Option<u16>,
+    /// `reply` 字串已收到結尾引號
+    reply_closed: bool,
 }
 
 impl JsonReplySplitter {
@@ -187,6 +198,7 @@ impl JsonReplySplitter {
             Escape::None => match c {
                 '"' => {
                     self.flush_lone_surrogate(out);
+                    self.reply_closed = true;
                     self.mode = Mode::Done;
                 }
                 '\\' => self.mode = Mode::Reply(Escape::Backslash),
@@ -347,6 +359,26 @@ mod tests {
     fn a_reply_that_is_not_a_string_yields_no_text() {
         let (shown, _) = run(&[r#"{"reply":null,"advance":false}"#]);
         assert_eq!(shown, "");
+    }
+
+    #[test]
+    fn reply_complete_only_after_the_closing_quote_of_reply() {
+        let mut s = ReplySplitter::new(true);
+        s.push(r#"{"reply":"還沒講完\"引號\""#);
+        assert!(!s.reply_complete(), "escaped quotes stay inside the reply");
+        s.push(r#"","question_type":"#);
+        assert!(s.reply_complete());
+        let mut s = ReplySplitter::new(true);
+        s.push(r#"{"question_type":"reason","reply":5"#);
+        assert!(
+            !s.reply_complete(),
+            "a non-string reply is never complete text"
+        );
+        let mut s = ReplySplitter::new(false);
+        s.push("講完了");
+        assert!(!s.reply_complete());
+        s.push("\n<<<META>>>\n{");
+        assert!(s.reply_complete());
     }
 
     #[test]

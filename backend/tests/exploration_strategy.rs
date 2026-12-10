@@ -122,6 +122,74 @@ fn pending_closure_can_finish_without_inventing_a_new_h_observation() {
         assert!(result.is_err() || r.candidate != Candidate::WrappingUp);
     }
 }
+
+/// 學生明確要求結束、AI 也決定收尾（CONCLUDE）就結束，不因同一回合開了新線、分數掉回門檻下而繼續
+/// （2026-12-10 staging 漢斯題第 23 回合：學生要結束，新線讓 H 0.73→0.47，對話又多跑 5 回合）。
+#[test]
+fn a_student_asking_to_end_ends_when_the_ai_concludes_even_if_a_new_line_opens() {
+    use socrates_chat_backend::argument_registry::Candidate;
+    let r = seeded();
+    let mut a = analysis(&r);
+    a["input_class"] = json!("NEW_INFORMATION");
+    a["evidence"] = json!("let us stop");
+    a["previous_reply_quote"] = json!(null);
+    a["confirmed_event"] = json!(null);
+    a["candidates"] = json!([]);
+    a["decision"] = json!({"strategy":"CONCLUDE","target_id":null,"reason":"The student asked to stop","excluded":[]});
+    let end = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[{"op":"ADD","reference":"NEW1","proposition":"Recovery should not change the sentence","label":"Outcome","evidence":"recovery","supersedes":null}],"events":[{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Recovery should not change the sentence","evidence":"recovery","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_CORE_OR_MAJOR_BREAKTHROUGH","engagement":"end","next_question":null,"current_topic_status":"clarified","wrapup_intent":"closing","major_change":false,"context_incomplete":false,"strategy":a});
+    let apply = |batch: &serde_json::Value, reply: &str| {
+        let mut r = r.clone();
+        let result = r.apply(
+            &Batch::parse(batch).unwrap(),
+            TurnEvidence {
+                student_id: Uuid::new_v4(),
+                student_text: "recovery should not matter, let us stop",
+                reply_text: reply,
+                previous_question_heard: true,
+            },
+        );
+        (r, result)
+    };
+    let closing = "You think recovery should not change the sentence.";
+    let (ended, result) = apply(&end, closing);
+    let e = result.unwrap();
+    assert_eq!(e.candidate, Candidate::WrappingUp);
+    assert_eq!(e.reason, "USER_REQUEST");
+    assert!(
+        e.scores.f < Parameters::default().ready_threshold,
+        "ends without the score threshold"
+    );
+    assert_eq!(ended.branches.len(), 2, "the new line is still recorded");
+
+    // 少了任一個條件就照分數繼續：學生沒要結束、AI 沒決定收尾、策略分析缺漏、AI 還問了新問題
+    let mut answer = end.clone();
+    answer["engagement"] = json!("answer");
+    let mut deepen = end.clone();
+    // 有效的 DEEPEN：目標指向已存在的線（驗證不接受本回合才新增的線）
+    deepen["strategy"]["candidates"] = json!([{"target_id":"T1","axis_id":r.branches[0].id,"objective":"Understand whether pleasure still justifies pulling","evidence_refs":[r.events[0].id],"missing_information":"Whether outcomes limit the criterion","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}]);
+    deepen["strategy"]["decision"] = json!({"strategy":"DEEPEN","target_id":"T1","reason":"Follow the earlier line","excluded":[]});
+    let mut no_strategy = end.clone();
+    no_strategy["strategy"] = json!(null);
+    let mut asks = end.clone();
+    asks["next_question"] = json!({"text":"Why does recovery not matter?","branch":"NEW1","debt":null,"opens_topic":false,"pending_label":null});
+    for (case, batch, reply) in [
+        ("answer", &answer, closing),
+        ("deepen", &deepen, closing),
+        ("no strategy", &no_strategy, closing),
+        (
+            "asks",
+            &asks,
+            "You think recovery should not change the sentence. Why does recovery not matter?",
+        ),
+    ] {
+        let (r, result) = apply(batch, reply);
+        assert!(
+            result.is_err() || r.candidate != Candidate::WrappingUp,
+            "{case} must not end"
+        );
+        assert_ne!(r.reason, "USER_REQUEST", "{case}");
+    }
+}
 #[test]
 fn candidates_are_bounded_evidence_linked_and_do_not_enable_q() {
     let r = seeded();
@@ -189,7 +257,9 @@ fn phase_a_keeps_verified_events_when_strategy_shape_is_invalid_and_binds_server
         )
         .unwrap();
     assert!(e.scores.p > before.p);
-    assert_eq!(e.scores.h, 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!((e.scores.h - 0.35 * (1. - gain)).abs() < 1e-12);
     assert!(e.progress_observed);
     let expected_scores = e.scores;
     assert_ne!(
@@ -528,4 +598,642 @@ fn completed_objective_repetition_uses_canonical_objective_not_reply_length() {
     assert!(same.repeats_completed_goal(Some(&a)));
     same.candidates[0].objective = "Test a different applicability boundary".into();
     assert!(!same.repeats_completed_goal(Some(&a)));
+}
+
+/// 防繞圈（staging 2026-12-10 Haiku 重測）：AI 在同一條線穿插反例，按策略計數會一直歸零。
+/// 改為看最近 drill_limit+1 題裡有幾題問同一條線，不分策略；達上限後學生的回答算停滯，提示要求換到別的面向。
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    /// 有內容的回答（模型標重要釐清）
+    Substantive,
+    /// 語意不明的短答（「嗯」）
+    Ambiguous,
+}
+
+fn line_turn(
+    r: &mut Registry,
+    strategy: &str,
+    question_branch: Option<&str>,
+    n: u32,
+    answer: Answer,
+    reply_matches: bool,
+) {
+    line_turn_with(
+        r,
+        strategy,
+        question_branch,
+        n,
+        answer,
+        reply_matches,
+        |_| {},
+    );
+}
+
+fn line_turn_with(
+    r: &mut Registry,
+    strategy: &str,
+    question_branch: Option<&str>,
+    n: u32,
+    answer: Answer,
+    reply_matches: bool,
+    edit: impl FnOnce(&mut serde_json::Value),
+) {
+    let branch = r.branches[0].id.clone();
+    let event = r.events[0].id.clone();
+    let text = format!("How would you judge it {n}?");
+    let (said, evidence) = match answer {
+        Answer::Substantive => (format!("because harm {n} matters"), format!("harm {n}")),
+        Answer::Ambiguous => ("嗯".to_string(), "嗯".to_string()),
+    };
+    let input_class = match answer {
+        Answer::Substantive => "NEW_INFORMATION",
+        Answer::Ambiguous => "AMBIGUOUS",
+    };
+    let a = json!({"input_class":input_class,"evidence":evidence,"reason":"A student-supported position needs further exploration","previous_reply_quote":null,"confirmed_event":null,"local_converged":false,"local_reason":"The reason remains open","contradictions":[],"candidates":[{"target_id":"T1","axis_id":branch,"objective":"Understand the reason","evidence_refs":[event],"missing_information":"The applicability of this reason","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}],"decision":{"strategy":strategy,"target_id":"T1","reason":"Follow the student's criterion","excluded":[]}});
+    let (events, progress) = match answer {
+        Answer::Substantive => (
+            json!([{"branch":branch,"kind":"PREMISE_CLARIFIED","proposition":format!("Harm clarification {n}"),"evidence":evidence,"previous_question_id":null}]),
+            "IMPORTANT_CLARIFICATION",
+        ),
+        Answer::Ambiguous => (json!([]), "NO_PROGRESS"),
+    };
+    let mut b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":events,"debt_operations":[],"progress_class":progress,"engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
+    edit(&mut b);
+    let shown = if reply_matches {
+        text.clone()
+    } else {
+        format!("Put differently, how would you judge case {n}?")
+    };
+    r.apply(
+        &Batch::parse(&b).unwrap(),
+        TurnEvidence {
+            student_id: Uuid::new_v4(),
+            student_text: &said,
+            reply_text: &shown,
+            previous_question_heard: true,
+        },
+    )
+    .unwrap();
+}
+
+fn guard_context(r: &Registry) -> socrates_chat_backend::exploration_store::Context {
+    socrates_chat_backend::exploration_store::Context {
+        prompt_version: "test".into(),
+        registry: r.clone(),
+        student_id: Uuid::new_v4(),
+        student_text: "because harm matters".into(),
+        previous_question_heard: true,
+    }
+}
+
+fn last_line(r: &Registry) -> Option<String> {
+    r.recent_lines.last().cloned().flatten()
+}
+
+#[test]
+fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy() {
+    use socrates_chat_backend::{argument_registry::Candidate, exploration_store::loop_guard};
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    // 穿插反例也是同一條線：照樣累加
+    for (n, strategy) in [(1, "DEEPEN"), (2, "COUNTEREXAMPLE"), (3, "CLARIFY")] {
+        assert!(loop_guard(&guard_context(&r)).is_none(), "turn {n}");
+        line_turn(
+            &mut r,
+            strategy,
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
+    }
+    assert!(r.drilling_past_limit());
+    assert_eq!(r.circling_line(), Some(branch.as_str()));
+    let guard =
+        loop_guard(&guard_context(&r)).expect("third question on one line raises the guard");
+    assert!(guard.contains("LOOP GUARD") && guard.contains("TRANSITION"));
+    assert!(guard.contains("3 of your last 4 questions"));
+    assert!(guard.contains("Never re-ask"));
+    assert!(guard.contains(&format!("{:?}", r.branches[0].label)));
+
+    // 回答同一條線的第三題：即使模型標重要釐清，H 也以無進展計
+    let mut unlimited = r.clone();
+    unlimited.parameters.drill_limit = None;
+    line_turn(
+        &mut r,
+        "COUNTEREXAMPLE",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut unlimited,
+        "COUNTEREXAMPLE",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
+    assert!(r.scores.h > unlimited.scores.h);
+    assert_eq!(
+        r.recent_lines.len(),
+        4,
+        "only the last drill_limit+1 questions are kept"
+    );
+
+    // 問句和記錄的下一題對不上（question_reply_mismatch）仍算在那條線上
+    let mut mismatched = r.clone();
+    line_turn(
+        &mut mismatched,
+        "DEEPEN",
+        Some(&branch),
+        5,
+        Answer::Substantive,
+        false,
+    );
+    assert_eq!(last_line(&mismatched), Some(branch.clone()));
+    assert!(mismatched.drilling_past_limit());
+
+    // 最近一題不屬於這條線：這一題的回答不算繞圈、不提醒
+    let mut moved = r.clone();
+    line_turn(&mut moved, "TRANSITION", None, 5, Answer::Substantive, true);
+    assert!(!moved.drilling_past_limit());
+    assert!(loop_guard(&guard_context(&moved)).is_none());
+
+    // 持續停在同一條線：幾回合內 H 到停滯門檻，進入可收斂
+    for n in 5..=7 {
+        line_turn(
+            &mut r,
+            "COUNTEREXAMPLE",
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
+    }
+    assert!(
+        r.scores.h >= r.parameters.stagnation_threshold,
+        "{}",
+        r.scores.h
+    );
+    assert_ne!(r.candidate, Candidate::Exploring);
+}
+
+fn ask(r: &mut Registry, n: u32, line: Option<&str>) {
+    line_turn(r, "DEEPEN", line, n, Answer::Substantive, true);
+}
+
+/// staging 2026-12-10 漢斯場：AI 被提醒後只到別條線問一題就回來，連續計數歸零，繞圈一直沒被擋下。
+/// 改看最近 drill_limit+1 題裡有幾題在同一條線。
+#[test]
+fn a_brief_detour_to_another_line_does_not_reset_the_loop_count() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    ask(&mut r, 1, Some(&branch));
+    ask(&mut r, 2, Some(&branch));
+    ask(&mut r, 3, None);
+    assert!(
+        !r.drilling_past_limit(),
+        "the detour itself is not circling"
+    );
+    ask(&mut r, 4, Some(&branch));
+    assert!(
+        r.drilling_past_limit(),
+        "3 of the last 4 questions are on one line despite the detour"
+    );
+    // 兩次換線：最近 4 題只剩 2 題在這條線
+    let mut twice = seeded();
+    twice.parameters.drill_limit = Some(3);
+    for (n, line) in [
+        (1, Some(branch.as_str())),
+        (2, None),
+        (3, None),
+        (4, Some(branch.as_str())),
+    ] {
+        ask(&mut twice, n, line);
+    }
+    assert!(!twice.drilling_past_limit());
+}
+
+fn revise_on(branch: String) -> impl FnOnce(&mut serde_json::Value) {
+    move |b| {
+        b["branch_operations"] = json!([{"op":"REVISE","branch":branch,"proposition":"Harm matters more than pleasure","label":"Harm first","evidence":"matters","invalidate_events":[]}]);
+    }
+}
+
+fn event_on(branch: String, kind: &'static str, n: u32) -> impl FnOnce(&mut serde_json::Value) {
+    move |b| {
+        b["events"] = json!([{"branch":branch,"kind":kind,"proposition":format!("Turning point {n}"),"evidence":format!("harm {n}"),"previous_question_id":null}]);
+        if kind == "CORE_CLAIM" {
+            b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+        }
+    }
+}
+
+/// staging 2026-12-10 第六輪：單線對話裡學生改立場（漢斯 T6）、開新的核心主張（電車 T7），
+/// 防繞圈計數把這一回合算成停滯，H 反而上升、對話提早收尾。轉折回合不算強制停滯。
+#[test]
+fn a_turning_point_is_not_forced_into_stagnation_by_the_loop_guard() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=3 {
+        ask(&mut r, n, Some(&branch));
+    }
+    assert!(r.drilling_past_limit());
+    let h = r.scores.h;
+    let after = |gain: f64| r.parameters.next_h_with_gain(h, gain).unwrap();
+
+    let mut plain = r.clone();
+    ask(&mut plain, 4, Some(&branch));
+    assert!(
+        (plain.scores.h - after(0.)).abs() < 1e-9,
+        "an ordinary answer while circling still counts as stagnation"
+    );
+
+    type Edit = Box<dyn FnOnce(&mut serde_json::Value)>;
+    let cases: [(&str, Edit, f64); 3] = [
+        ("revise", Box::new(revise_on(branch.clone())), 0.75),
+        (
+            "core claim",
+            Box::new(event_on(branch.clone(), "CORE_CLAIM", 4)),
+            1.,
+        ),
+        (
+            "contradiction resolved",
+            Box::new(event_on(branch.clone(), "CONTRADICTION_RESOLVED", 4)),
+            0.75,
+        ),
+    ];
+    for (name, edit, gain) in cases {
+        let mut turned = r.clone();
+        line_turn_with(
+            &mut turned,
+            "DEEPEN",
+            Some(&branch),
+            4,
+            Answer::Substantive,
+            true,
+            edit,
+        );
+        assert!(
+            (turned.scores.h - after(gain)).abs() < 1e-9,
+            "{name}: h {} expected {}",
+            turned.scores.h,
+            after(gain)
+        );
+        assert!(turned.scores.h < plain.scores.h, "{name}");
+    }
+}
+
+/// 改寫立場後那條線重新計數；新核心主張、解決矛盾不重設（只是這一回合不算停滯）。
+#[test]
+fn a_revised_stance_restarts_the_loop_count_on_that_line() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=3 {
+        ask(&mut r, n, Some(&branch));
+    }
+
+    let mut core = r.clone();
+    line_turn_with(
+        &mut core,
+        "DEEPEN",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+        event_on(branch.clone(), "CORE_CLAIM", 4),
+    );
+    assert!(core.drilling_past_limit(), "a core claim keeps the count");
+
+    line_turn_with(
+        &mut r,
+        "DEEPEN",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+        revise_on(branch.clone()),
+    );
+    assert_eq!(last_line(&r), Some(branch.clone()));
+    assert!(
+        !r.drilling_past_limit(),
+        "questions before the revision no longer count"
+    );
+    ask(&mut r, 5, Some(&branch));
+    assert!(!r.drilling_past_limit());
+    ask(&mut r, 6, Some(&branch));
+    assert!(
+        r.drilling_past_limit(),
+        "the revised line is counted afresh"
+    );
+}
+
+fn opens_topic(b: &mut serde_json::Value) {
+    b["next_question"]["opens_topic"] = json!(true);
+}
+
+/// staging 2026-12-10 第七輪電車場：AI 換到「主動與不介入」的新面向（TRANSITION、opens_topic），
+/// 題目卻綁在原本那條線，防繞圈照算、學生的回答也全記成舊線的新理由。開新面向的題目不算在舊線上。
+#[test]
+fn a_question_opening_a_new_aspect_does_not_count_on_the_old_line() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    ask(&mut r, 1, Some(&branch));
+    let mut same = r.clone();
+    ask(&mut same, 2, Some(&branch));
+    ask(&mut same, 3, Some(&branch));
+    assert!(same.drilling_past_limit());
+
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some(&branch),
+        2,
+        Answer::Substantive,
+        true,
+        opens_topic,
+    );
+    assert_eq!(last_line(&r), None);
+    ask(&mut r, 3, Some(&branch));
+    assert!(!r.drilling_past_limit());
+}
+
+#[test]
+fn answering_a_new_aspect_asks_the_model_to_start_a_new_line() {
+    use socrates_chat_backend::exploration_store::aspect_guard;
+    let mut r = seeded();
+    let branch = r.branches[0].id.clone();
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+        opens_topic,
+    );
+    let guard = aspect_guard(&guard_context(&r)).expect("the student is answering a new aspect");
+    assert!(guard.contains("NEW ASPECT") && guard.contains("CORE_CLAIM"));
+    assert!(guard.contains("\"criterion\""), "{guard}");
+    assert!(guard.contains("not as NEW_REASON on an earlier line"));
+
+    let mut ordinary = r.clone();
+    ask(&mut ordinary, 2, Some(&branch));
+    assert!(aspect_guard(&guard_context(&ordinary)).is_none());
+
+    // 題目綁的是這回合剛開的線：這個面向已經是一條線了
+    let mut opened = r.clone();
+    line_turn_with(
+        &mut opened,
+        "TRANSITION",
+        Some("NEW1"),
+        2,
+        Answer::Substantive,
+        true,
+        |b| {
+            b["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Acting and allowing differ","label":"Acting vs allowing","evidence":"harm 2"}]);
+            b["events"] = json!([{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Acting and allowing differ","evidence":"harm 2","previous_question_id":null}]);
+            b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+            opens_topic(b);
+        },
+    );
+    assert_eq!(opened.branches.len(), 2);
+    assert!(aspect_guard(&guard_context(&opened)).is_none());
+}
+
+#[test]
+fn superseded_lines_stay_visible_to_the_model_only_for_comparison() {
+    use socrates_chat_backend::exploration_store::prompt;
+    let mut r = seeded();
+    assert!(!prompt(&guard_context(&r), "zh-TW").contains("superseded_lines_read_only"));
+    r.branches[0].status = "superseded".into();
+    r.branches[0].superseded_by = Some("later".into());
+    let text = prompt(&guard_context(&r), "zh-TW");
+    assert!(text.contains("superseded_lines_read_only"));
+    assert!(text.contains(&r.branches[0].proposition));
+    assert!(text.contains("\"replaced_by\":\"later\""));
+    assert!(text.contains("supersedes nullable"));
+}
+
+/// staging 2026-12-10 漢斯場：學生回答了綁定待答問題的題目，模型只記釐清事件、沒有送 RESOLVE，
+/// 債務一直開著，AI 被提醒換線時就回頭重問（同一題問了三、四次）。
+#[test]
+fn an_answered_bound_question_is_settled_by_the_server() {
+    use socrates_chat_backend::{
+        argument_registry::{Debt, PendingQuestion},
+        exploration_events::DebtType,
+    };
+    let base = {
+        let mut r = seeded();
+        let branch = r.branches[0].id.clone();
+        r.debts.push(Debt {
+            id: "debt-key".into(),
+            branch: branch.clone(),
+            kind: DebtType::NewTopicUnclarified,
+            question: "Is the key taking things or ignoring lives?".into(),
+            source_event_id: r.events[0].id.clone(),
+            status: "open".into(),
+            evidence: "pleasure".into(),
+            critical: false,
+            weight_version: r.parameters.version.clone(),
+        });
+        r.pending_question = Some(PendingQuestion {
+            id: "q-key".into(),
+            text: "Is the key taking things or ignoring lives?".into(),
+            branch: Some(branch),
+            opens_topic: false,
+            debt: Some("debt-key".into()),
+            pending_label: None,
+        });
+        r.recompute().unwrap();
+        r
+    };
+    let branch = base.branches[0].id.clone();
+    let status = |r: &Registry| {
+        r.debts
+            .iter()
+            .find(|d| d.id == "debt-key")
+            .unwrap()
+            .status
+            .clone()
+    };
+
+    let mut settled = base.clone();
+    settled.parameters.settle_answered = true;
+    let mut kept = base.clone();
+    line_turn(
+        &mut settled,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut kept,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    assert_eq!(status(&settled), "resolved");
+    assert!(settled.scores.d < kept.scores.d, "settled debt leaves D");
+    assert_eq!(status(&kept), "open", "off by default");
+
+    // 語意不明的短答不算回答了這一題
+    let mut mumbled = base.clone();
+    mumbled.parameters.settle_answered = true;
+    line_turn(
+        &mut mumbled,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Ambiguous,
+        true,
+    );
+    assert_eq!(status(&mumbled), "open");
+}
+
+#[test]
+fn closing_rules_are_added_only_when_the_discussion_may_end() {
+    use socrates_chat_backend::{argument_registry::Candidate, exploration_store::closing_guard};
+    let mut r = seeded();
+    r.candidate = Candidate::ConvergeReady;
+    assert!(
+        closing_guard(&guard_context(&r)).is_none(),
+        "off by default"
+    );
+    r.parameters.faithful_closing = true;
+    let closing = closing_guard(&guard_context(&r)).expect("pending closure adds the rules");
+    assert!(closing.contains("CLOSING RULES"));
+    assert!(closing.contains("respond to the student's latest message"));
+    assert!(closing.contains("never add conclusions"));
+    r.candidate = Candidate::Exploring;
+    assert!(closing_guard(&guard_context(&r)).is_none());
+    r.candidate = Candidate::ConvergeReady;
+    r.local_autonomy = false;
+    assert!(closing_guard(&guard_context(&r)).is_none());
+}
+
+#[test]
+fn a_short_ambiguous_answer_on_a_saturated_line_still_counts_as_stagnation() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(2);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=2 {
+        line_turn(
+            &mut r,
+            "CLARIFY",
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
+    }
+    let h = r.scores.h;
+    line_turn(&mut r, "CLARIFY", Some(&branch), 3, Answer::Ambiguous, true);
+    assert!(
+        r.scores.h > h,
+        "a mumble on an exhausted line is stagnation, not a missing observation"
+    );
+}
+
+#[test]
+fn repeated_ambiguous_answers_count_as_stagnation_from_the_second_one() {
+    let mut r = seeded();
+    r.parameters.ambiguous_limit = Some(2);
+    let branch = r.branches[0].id.clone();
+    let mut plain = r.clone();
+    plain.parameters.ambiguous_limit = None;
+    line_turn(
+        &mut r,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut plain,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    let h = r.scores.h;
+
+    // 第一次語意不明：仍不計（可能只是一時沒聽懂）
+    line_turn(&mut r, "CLARIFY", Some(&branch), 2, Answer::Ambiguous, true);
+    assert_eq!(r.scores.h, h);
+    assert_eq!(r.ambiguous_streak, 1);
+    // 第二次起算無進展
+    line_turn(&mut r, "CLARIFY", Some(&branch), 3, Answer::Ambiguous, true);
+    assert!(r.scores.h > h);
+    assert_eq!(r.ambiguous_streak, 2);
+    // 未設定時，語意不明一律不計
+    for n in 2..=3 {
+        line_turn(
+            &mut plain,
+            "CLARIFY",
+            Some(&branch),
+            n,
+            Answer::Ambiguous,
+            true,
+        );
+    }
+    assert_eq!(plain.scores.h, h);
+    // 有內容的回答讓計數歸零
+    line_turn(
+        &mut r,
+        "CLARIFY",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+    );
+    assert_eq!(r.ambiguous_streak, 0);
+}
+
+#[test]
+fn loop_parameters_are_off_by_default_and_absent_from_serialized_state() {
+    let p = Parameters::default();
+    assert_eq!(p.drill_limit, None);
+    assert_eq!(p.ambiguous_limit, None);
+    assert!(!p.settle_answered && !p.faithful_closing);
+    let value = serde_json::to_value(&p).unwrap();
+    for field in [
+        "drill_limit",
+        "ambiguous_limit",
+        "settle_answered",
+        "faithful_closing",
+    ] {
+        assert!(value.get(field).is_none(), "{field}");
+    }
+    let value = serde_json::to_value(seeded()).unwrap();
+    for field in ["recent_lines", "ambiguous_streak"] {
+        assert!(value.get(field).is_none(), "{field}");
+    }
+    for bad in [0, 1, 11] {
+        let p = Parameters {
+            drill_limit: Some(bad),
+            ..Parameters::default()
+        };
+        assert!(p.validate().is_err(), "drill_limit {bad}");
+    }
+    for bad in [0, 11] {
+        let p = Parameters {
+            ambiguous_limit: Some(bad),
+            ..Parameters::default()
+        };
+        assert!(p.validate().is_err(), "ambiguous_limit {bad}");
+    }
 }

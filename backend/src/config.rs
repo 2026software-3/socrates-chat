@@ -14,6 +14,9 @@ pub struct Config {
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
     pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
+    /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
+    /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
+    pub exploration_active_classrooms: Vec<uuid::Uuid>,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -370,12 +373,25 @@ impl Config {
         exploration_parameters
             .validate()
             .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
+        let exploration_active_classrooms =
+            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
         if (exploration_parameters.uncapped_axes
-            || exploration_parameters.validated_evidence_updates)
-            && !exploration_local_active
+            || exploration_parameters.validated_evidence_updates
+            || exploration_parameters.drill_limit.is_some()
+            || exploration_parameters.ambiguous_limit.is_some()
+            || exploration_parameters.settle_answered
+            || exploration_parameters.faithful_closing)
+            && !research_parameters_allowed(
+                exploration_local_active,
+                exploration_shadow,
+                !exploration_active_classrooms.is_empty(),
+            )
         {
             return Err(ConfigError(
-                "uncapped axes require local-active exploration".into(),
+                "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered and \
+                 faithful_closing require local-active exploration, \
+                 or EXPLORATION_ACTIVE_CLASSROOMS without shadow mode"
+                    .into(),
             ));
         }
         let monitored_services = match env::var("MONITORED_SERVICES") {
@@ -403,7 +419,12 @@ impl Config {
         };
         let app_base_url = required("APP_BASE_URL")?.trim_end_matches('/').to_string();
         let listen_addr = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
-        validate_local_exploration(exploration_local_active, &listen_addr, &app_base_url)?;
+        validate_local_exploration(
+            exploration_local_active,
+            parse_or("EXPLORATION_STAGING_UNLOCK", false)?,
+            &listen_addr,
+            &app_base_url,
+        )?;
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
@@ -440,9 +461,11 @@ impl Config {
             exploration_shadow,
             exploration_local_active,
             exploration_view_enabled: exploration_local_active
+                || !exploration_active_classrooms.is_empty()
                 || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
             exploration_parameters,
             exploration_strategy,
+            exploration_active_classrooms,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -616,9 +639,48 @@ impl Config {
     }
 }
 
+impl Config {
+    /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
+    pub fn exploration_dynamic_available(&self) -> bool {
+        self.exploration_local_active || !self.exploration_active_classrooms.is_empty()
+    }
+
+    /// 在這間教室新建立的對話是否走動態維度模式。
+    pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
+        self.exploration_local_active
+            || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
+    }
+}
+
+/// 研究參數（軸不設上限、驗證過的證據更新）只給自主模式的對話：本機 local-active，
+/// 或 staging 列出的動態教室（2026-12-09 需求方同意）。同時開 shadow 時其他教室的 shadow 對話也會套到，所以不允許。
+pub fn research_parameters_allowed(
+    local_active: bool,
+    shadow: bool,
+    classrooms_listed: bool,
+) -> bool {
+    local_active || (classrooms_listed && !shadow)
+}
+
+/// `EXPLORATION_ACTIVE_CLASSROOMS`：逗號分隔的教室 UUID，空白與空項目略過。
+pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse().map_err(|_| {
+                ConfigError("EXPLORATION_ACTIVE_CLASSROOMS must list classroom UUIDs".into())
+            })
+        })
+        .collect()
+}
+
 /// Local autonomous experiment cannot be enabled in release builds or on public listeners/origins.
+/// local-active 預設只准本機 debug build。`staging_unlock`（`EXPLORATION_STAGING_UNLOCK=true`）解除這個限制，
+/// 讓 staging 的 release build 也能開 #910 全部功能（2026-12-09 需求方決定）；正式環境不設定。
 pub fn validate_local_exploration(
     enabled: bool,
+    staging_unlock: bool,
     listen: &str,
     origin: &str,
 ) -> Result<(), ConfigError> {
@@ -629,9 +691,10 @@ pub fn validate_local_exploration(
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
         .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1");
-    if enabled && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
+    if enabled && !staging_unlock && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
         return Err(ConfigError(
-            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL"
+            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL \
+             (or EXPLORATION_STAGING_UNLOCK=true on staging)"
                 .into(),
         ));
     }
@@ -641,6 +704,35 @@ pub fn validate_local_exploration(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_unlock_lets_local_active_run_on_a_public_host() {
+        let (listen, origin) = ("0.0.0.0:3000", "https://staging.example.test");
+        assert!(validate_local_exploration(true, false, listen, origin).is_err());
+        assert!(validate_local_exploration(true, true, listen, origin).is_ok());
+        assert!(
+            validate_local_exploration(false, false, listen, origin).is_ok(),
+            "legacy needs no unlock"
+        );
+    }
+
+    #[test]
+    fn research_parameters_only_reach_autonomous_conversations() {
+        assert!(
+            research_parameters_allowed(true, false, false),
+            "local-active"
+        );
+        assert!(
+            research_parameters_allowed(false, false, true),
+            "staging dynamic classrooms"
+        );
+        assert!(!research_parameters_allowed(false, false, false), "legacy");
+        assert!(!research_parameters_allowed(false, true, false), "shadow");
+        assert!(
+            !research_parameters_allowed(false, true, true),
+            "shadow conversations in other classrooms would get them too"
+        );
+    }
 
     #[test]
     fn brave_is_optional_even_when_requested() {

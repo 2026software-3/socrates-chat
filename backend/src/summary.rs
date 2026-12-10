@@ -169,7 +169,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
     }
     for retry in 0..2 {
         let Ok(route) = &route else { break };
-        let generated = if local_context.is_some() && state.config.exploration_local_active {
+        let generated = if local_context.is_some() && state.config.exploration_dynamic_available() {
             let started = std::time::Instant::now();
             let (result, trace) = diagnostics::traced_usage(
                 async {
@@ -219,7 +219,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
         }
     }
     if let Some(context) = &local_context
-        && state.config.exploration_local_active
+        && state.config.exploration_dynamic_available()
     {
         crate::exploration_debug::record_calls(
             state,

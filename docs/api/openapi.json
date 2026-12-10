@@ -17067,7 +17067,8 @@
           "score",
           "debt",
           "stance_summary",
-          "evidence_refs"
+          "evidence_refs",
+          "status"
         ],
         "properties": {
           "branch_id": {
@@ -17093,6 +17094,10 @@
           },
           "stance_summary": {
             "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`：仍在討論的立場；`superseded`：學生已改採新立場，這條線保留作紀錄（已修正）。"
           }
         }
       },

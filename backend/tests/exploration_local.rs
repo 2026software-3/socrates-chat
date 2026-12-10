@@ -197,11 +197,11 @@ async fn local_debug_is_owner_only_disabled_without_local_flag_and_records_faile
 #[test]
 fn local_config_rejects_public_listener_or_origin() {
     use socrates_chat_backend::config::validate_local_exploration as validate;
-    assert!(validate(true, "0.0.0.0:3000", "http://localhost:5173").is_err());
-    assert!(validate(true, "127.0.0.1:3000", "https://example.test").is_err());
-    assert!(validate(false, "0.0.0.0:3000", "https://example.test").is_ok());
+    assert!(validate(true, false, "0.0.0.0:3000", "http://localhost:5173").is_err());
+    assert!(validate(true, false, "127.0.0.1:3000", "https://example.test").is_err());
+    assert!(validate(false, false, "0.0.0.0:3000", "https://example.test").is_ok());
     assert_eq!(
-        validate(true, "127.0.0.1:3000", "http://localhost:5173").is_ok(),
+        validate(true, false, "127.0.0.1:3000", "http://localhost:5173").is_ok(),
         cfg!(debug_assertions)
     );
 }
@@ -496,6 +496,56 @@ async fn followup_without_new_event_persists_debt_and_keeps_p_unchanged(pool: Pg
     assert_eq!(ai.request_count(), 1);
 }
 
+/// 前端文字已完整顯示，學生看得到問題：語音被打斷（只聽到一個字）不能讓動態維度的這一回合作廢，
+/// AI 下一回合也要看到自己完整問過的題目（2026-12-10 staging 實測：打斷讓評估作廢、AI 重問同一題）。
+#[sqlx::test]
+async fn an_interrupted_voice_question_still_counts_and_stays_whole_for_the_ai(pool: PgPool) {
+    let mut c = config();
+    c.exploration_parameters = Parameters::default();
+    let app = test_app_with_config(
+        pool.clone(),
+        FakeAi::with(vec![reply("Why?", first())]),
+        c.clone(),
+    );
+    let a = seed_local_actors(&pool).await;
+    let id = start_conversation(&app, &a).await;
+    let (_, response) = student_says_events(&app, &a, &id, "I prefer pulling").await;
+    assert!(response.is_ok());
+    sqlx::query("UPDATE messages SET heard_chars=1 WHERE conversation_id=$1 AND role='ai'")
+        .bind(id.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = snapshot(&pool, &id).await;
+    let mut b = batch();
+    b["current_topic_status"] = json!("open");
+    b["debt_operations"] = json!([{"op":"OPEN","branch":before.branches[0].id,"kind":"BOUNDARY_UNCLEAR","question":"Does this choice apply to every consequence?","evidence":"prefer","source_event":before.events[0].id,"critical":false}]);
+    b["next_question"] = json!({"text":"Why?","branch":before.branches[0].id,"debt":"debt:0","opens_topic":false,"pending_label":null});
+    let ai = FakeAi::with(vec![reply("Why?", b)]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), c);
+    let (_, response) = student_says_events(&app, &a, &id, "I still prefer pulling").await;
+    assert!(response.is_ok());
+    let after = snapshot(&pool, &id).await;
+    assert_eq!(after.rejected_turns, 0);
+    assert_eq!(after.scores.d, before.scores.d + 5.);
+    let reason: String = sqlx::query_scalar(
+        "SELECT reason FROM exploration_evaluations WHERE conversation_id=$1 ORDER BY revision DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_ne!(reason, "question_not_heard");
+    let request = ai.requests.lock().unwrap()[0].clone();
+    assert!(
+        request.messages.iter().any(
+            |m| m.role == socrates_chat_backend::ai::ChatRole::Assistant && m.content == "Why?"
+        ),
+        "{:?}",
+        request.messages
+    );
+}
+
 #[sqlx::test]
 async fn short_references_persist_five_distinct_axes_without_overwriting_them(pool: PgPool) {
     let mut c = config();
@@ -627,6 +677,7 @@ async fn uncapped_local_profile_is_snapshotted_and_returned_without_changing_old
     .await;
     assert!(view["axis_cap"].is_null());
     assert_eq!(view["axes"][0]["score"], 115.);
+    assert_eq!(view["axes"][0]["status"], "active");
     assert_eq!(snapshot(&pool, &old_id).await, old_snapshot);
 }
 

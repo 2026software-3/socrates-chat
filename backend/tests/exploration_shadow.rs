@@ -299,6 +299,8 @@ async fn server_freezes_incomplete_context_even_when_model_claims_it_is_complete
             evidence_refs: vec![evidence],
             score: 0.,
             debt: 0.,
+            revised_at: 0.,
+            superseded_by: None,
         });
         registry.events.push(LedgerEvent {
             id: Uuid::new_v4().to_string(),

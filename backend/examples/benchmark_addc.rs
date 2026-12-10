@@ -21,6 +21,8 @@ fn prefix(axes: usize, events: usize) -> Registry {
             evidence_refs: vec![],
             score: 0.,
             debt: 0.,
+            revised_at: 0.,
+            superseded_by: None,
         });
     }
     for n in 0..events {

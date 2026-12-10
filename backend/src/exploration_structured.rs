@@ -31,9 +31,15 @@ fn nullable(v: Value) -> Value {
 fn array(v: Value) -> Value {
     json!({"type":"array","items":v})
 }
-pub fn schema() -> Value {
+/// 緩衝傳輸（策略模式）的 exploration schema：含 strategy，事件的上一題 ID 一律為 null（由伺服器綁定）。
+pub fn exploration_schema() -> Value {
+    exploration_object(true, json!({"type":"null"}))
+}
+
+/// exploration 物件。`strategy` 只在策略模式才放進 schema；`previous_question` 是事件上一題 ID 的型別。
+fn exploration_object(with_strategy: bool, previous_question: Value) -> Value {
     let branch_ops = json!({"anyOf":[
-        object(json!({"op":enumeration(&["ADD"]),"reference":string(),"proposition":string(),"label":string(),"evidence":string()})),
+        object(json!({"op":enumeration(&["ADD"]),"reference":string(),"proposition":string(),"label":string(),"evidence":string(),"supersedes":nullable(string())})),
         object(json!({"op":enumeration(&["UPDATE"]),"branch":string(),"proposition":string(),"label":string(),"evidence":string()})),
         object(json!({"op":enumeration(&["MERGE"]),"branch":string(),"into":string(),"evidence":string()})),
         object(json!({"op":enumeration(&["REVISE"]),"branch":string(),"proposition":string(),"label":string(),"evidence":string(),"invalidate_events":array(string())})),
@@ -51,18 +57,62 @@ pub fn schema() -> Value {
         "candidates":array(object(json!({"target_id":string(),"axis_id":nullable(string()),"objective":string(),"evidence_refs":array(string()),"missing_information":string(),"relevance":number(),"novelty":number(),"debt_id":nullable(string()),"debt_weight":number(),"transition_cost":number(),"repetition_risk":number()}))),
         "decision":object(json!({"strategy":nullable(enumeration(&["DEEPEN","CLARIFY","COUNTEREXAMPLE","CONTRADICTION","TRANSITION","REVISIT","CONCLUDE"])),"target_id":nullable(string()),"reason":string(),"excluded":array(object(json!({"target_id":string(),"reason":string()})))}))
     }));
-    let exploration = object(json!({
+    let mut exploration = object(json!({
         "schema_version":enumeration(&["addc-events-v0.2"]),"relation":enumeration(&["related","off_topic","uncertain"]),
         "branch_operations":array(branch_ops),"debt_operations":array(debt_ops),
-        "events":array(object(json!({"branch":string(),"kind":enumeration(&["CORE_CLAIM","NEW_REASON","PREMISE_CLARIFIED","COUNTEREXAMPLE_ANSWERED","BOUNDARY_CONFIRMED","CONTRADICTION_RESOLVED"]),"proposition":string(),"evidence":string(),"previous_question_id":json!({"type":"null"})}))),
+        "events":array(object(json!({"branch":string(),"kind":enumeration(&["CORE_CLAIM","NEW_REASON","PREMISE_CLARIFIED","COUNTEREXAMPLE_ANSWERED","BOUNDARY_CONFIRMED","CONTRADICTION_RESOLVED"]),"proposition":string(),"evidence":string(),"previous_question_id":previous_question}))),
         "progress_class":enumeration(&["NEW_CORE_OR_MAJOR_BREAKTHROUGH","NEW_REASON","IMPORTANT_CLARIFICATION","MINOR_CLARIFICATION","NO_PROGRESS"]),
         "engagement":enumeration(&["answer","refusal","continue","end","ambiguous"]),
         "next_question":nullable(object(json!({"text":string(),"branch":nullable(string()),"debt":nullable(string()),"opens_topic":boolean(),"pending_label":nullable(string())}))),
-        "current_topic_status":enumeration(&["open","clarified","stalled","uncertain"]),"wrapup_intent":enumeration(&["none","confirmation","closing"]),"major_change":boolean(),"context_incomplete":boolean(),"strategy":nullable(strategy)
+        "current_topic_status":enumeration(&["open","clarified","stalled","uncertain"]),"wrapup_intent":enumeration(&["none","confirmation","closing"]),"major_change":boolean(),"context_incomplete":boolean()
     }));
+    if with_strategy {
+        let fields = exploration
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+            .expect("exploration schema is an object");
+        fields.insert("strategy".into(), nullable(strategy));
+        exploration["required"]
+            .as_array_mut()
+            .expect("exploration schema lists required fields")
+            .push(json!("strategy"));
+    }
+    exploration
+}
+
+fn question_type() -> Value {
+    nullable(enumeration(&[
+        "clarify",
+        "reason",
+        "counterexample",
+        "assumption",
+        "perspective",
+        "wrap_up",
+    ]))
+}
+
+pub fn schema() -> Value {
     object(
-        json!({"reply":string(),"metadata":object(json!({"question_type":nullable(enumeration(&["clarify","reason","counterexample","assumption","perspective","wrap_up"])),"advance":json!({"type":"boolean","enum":[false]}),"exploration":exploration}))}),
+        json!({"reply":string(),"metadata":object(json!({"question_type":question_type(),"advance":json!({"type":"boolean","enum":[false]}),"exploration":exploration_schema()}))}),
     )
+}
+
+/// 串流用的結構化回覆名稱；OpenAI 只允許英數、`-` 與 `_`。也記在提示與訊息的規則版本，供日後分辨傳輸方式。
+pub const STREAM_SCHEMA_NAME: &str = "addc_turn_stream_v2";
+
+/// 動態維度對話的結構化串流回覆：扁平物件，`reply` 排第一，學生邊收邊看到文字（與維度對話的結構化輸出同一套串流解析）；
+/// 其餘欄位整段收完後交給 META 解析，exploration 再由登錄表驗證。
+/// 不放永遠為 false 的 `advance`（解析時預設 false）；`strategy` 只在策略模式才放。
+/// 事件的上一題 ID 可為字串：非策略模式由模型引用題目，策略模式由伺服器覆寫。
+pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
+    crate::ai::ReplySchema {
+        name: STREAM_SCHEMA_NAME.into(),
+        schema: object(json!({
+            "reply": string(),
+            "question_type": question_type(),
+            "exploration": exploration_object(with_strategy, nullable(string())),
+        })),
+    }
 }
 
 pub fn decode(text: &str) -> Result<(String, crate::ai::TurnMeta), crate::ai::AiError> {

@@ -49,6 +49,9 @@ impl LocalReferences {
         let mut r = registry.clone();
         for b in &mut r.branches {
             self.encode_id(&mut b.id);
+            if let Some(by) = &mut b.superseded_by {
+                self.encode_id(by);
+            }
         }
         for e in &mut r.events {
             self.encode_id(&mut e.id);
@@ -103,6 +106,7 @@ impl LocalReferences {
                         "confirmed_event",
                         "previous_question_id",
                         "reference",
+                        "supersedes",
                     ]
                     .contains(&key.as_str())
                     {
