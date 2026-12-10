@@ -945,9 +945,23 @@ impl Registry {
                             == Some(crate::exploration_strategy::Strategy::Conclude)
                 })
             });
+        // 學生明確要求結束、AI 也決定收尾（驗證過的策略選 CONCLUDE、沒有再問新題）就結束，
+        // 不看分數門檻（ADDC 草案：USER_REQUEST 不受分數限制）；同一回合開了新線、分數掉回門檻下也一樣
+        // （2026-12-10 需求方決定）。AI 沒決定收尾、策略缺漏或還在問問題時照分數走。
+        let user_end = self.local_autonomy
+            && b.engagement == Engagement::End
+            && b.next_question.is_none()
+            && strategy_analysis.as_ref().is_some_and(|a| {
+                a.as_ref().is_ok_and(|a| {
+                    a.decision.strategy == Some(crate::exploration_strategy::Strategy::Conclude)
+                })
+            });
         if finish_pending {
             self.candidate = Candidate::WrappingUp;
             reason = "MODEL_THRESHOLD_TOPIC_FINISHED";
+        } else if user_end {
+            self.candidate = Candidate::WrappingUp;
+            reason = "USER_REQUEST";
         } else if !progress_observed {
             if self.candidate == Candidate::WrappingUp {
                 self.candidate = Candidate::ConvergeReady;

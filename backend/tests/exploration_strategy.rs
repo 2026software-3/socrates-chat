@@ -122,6 +122,74 @@ fn pending_closure_can_finish_without_inventing_a_new_h_observation() {
         assert!(result.is_err() || r.candidate != Candidate::WrappingUp);
     }
 }
+
+/// 學生明確要求結束、AI 也決定收尾（CONCLUDE）就結束，不因同一回合開了新線、分數掉回門檻下而繼續
+/// （2026-12-10 staging 漢斯題第 23 回合：學生要結束，新線讓 H 0.73→0.47，對話又多跑 5 回合）。
+#[test]
+fn a_student_asking_to_end_ends_when_the_ai_concludes_even_if_a_new_line_opens() {
+    use socrates_chat_backend::argument_registry::Candidate;
+    let r = seeded();
+    let mut a = analysis(&r);
+    a["input_class"] = json!("NEW_INFORMATION");
+    a["evidence"] = json!("let us stop");
+    a["previous_reply_quote"] = json!(null);
+    a["confirmed_event"] = json!(null);
+    a["candidates"] = json!([]);
+    a["decision"] = json!({"strategy":"CONCLUDE","target_id":null,"reason":"The student asked to stop","excluded":[]});
+    let end = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[{"op":"ADD","reference":"NEW1","proposition":"Recovery should not change the sentence","label":"Outcome","evidence":"recovery","supersedes":null}],"events":[{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Recovery should not change the sentence","evidence":"recovery","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_CORE_OR_MAJOR_BREAKTHROUGH","engagement":"end","next_question":null,"current_topic_status":"clarified","wrapup_intent":"closing","major_change":false,"context_incomplete":false,"strategy":a});
+    let apply = |batch: &serde_json::Value, reply: &str| {
+        let mut r = r.clone();
+        let result = r.apply(
+            &Batch::parse(batch).unwrap(),
+            TurnEvidence {
+                student_id: Uuid::new_v4(),
+                student_text: "recovery should not matter, let us stop",
+                reply_text: reply,
+                previous_question_heard: true,
+            },
+        );
+        (r, result)
+    };
+    let closing = "You think recovery should not change the sentence.";
+    let (ended, result) = apply(&end, closing);
+    let e = result.unwrap();
+    assert_eq!(e.candidate, Candidate::WrappingUp);
+    assert_eq!(e.reason, "USER_REQUEST");
+    assert!(
+        e.scores.f < Parameters::default().ready_threshold,
+        "ends without the score threshold"
+    );
+    assert_eq!(ended.branches.len(), 2, "the new line is still recorded");
+
+    // 少了任一個條件就照分數繼續：學生沒要結束、AI 沒決定收尾、策略分析缺漏、AI 還問了新問題
+    let mut answer = end.clone();
+    answer["engagement"] = json!("answer");
+    let mut deepen = end.clone();
+    // 有效的 DEEPEN：目標指向已存在的線（驗證不接受本回合才新增的線）
+    deepen["strategy"]["candidates"] = json!([{"target_id":"T1","axis_id":r.branches[0].id,"objective":"Understand whether pleasure still justifies pulling","evidence_refs":[r.events[0].id],"missing_information":"Whether outcomes limit the criterion","relevance":0.8,"novelty":0.8,"debt_id":null,"debt_weight":0.,"transition_cost":0.1,"repetition_risk":0.1}]);
+    deepen["strategy"]["decision"] = json!({"strategy":"DEEPEN","target_id":"T1","reason":"Follow the earlier line","excluded":[]});
+    let mut no_strategy = end.clone();
+    no_strategy["strategy"] = json!(null);
+    let mut asks = end.clone();
+    asks["next_question"] = json!({"text":"Why does recovery not matter?","branch":"NEW1","debt":null,"opens_topic":false,"pending_label":null});
+    for (case, batch, reply) in [
+        ("answer", &answer, closing),
+        ("deepen", &deepen, closing),
+        ("no strategy", &no_strategy, closing),
+        (
+            "asks",
+            &asks,
+            "You think recovery should not change the sentence. Why does recovery not matter?",
+        ),
+    ] {
+        let (r, result) = apply(batch, reply);
+        assert!(
+            result.is_err() || r.candidate != Candidate::WrappingUp,
+            "{case} must not end"
+        );
+        assert_ne!(r.reason, "USER_REQUEST", "{case}");
+    }
+}
 #[test]
 fn candidates_are_bounded_evidence_linked_and_do_not_enable_q() {
     let r = seeded();

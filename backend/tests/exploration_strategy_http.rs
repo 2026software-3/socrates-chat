@@ -357,3 +357,61 @@ async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgP
     );
     assert_eq!(ai.request_count(), 2);
 }
+
+/// 學生明確要求結束、AI 決定收尾的那一回合，對話真的結束並開始產生總結；同一回合開的新線照樣記下
+/// （2026-12-10 staging 漢斯題：學生要結束卻因新線讓分數掉回門檻下，對話繼續）。
+#[sqlx::test]
+async fn a_student_request_to_end_closes_the_conversation_when_the_ai_concludes(pool: PgPool) {
+    let mut c = test_config();
+    c.exploration_local_active = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters.validated_evidence_updates = true;
+    c.exploration_strategy = Some(Policy::default());
+    let end = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[{"op":"ADD","reference":"NEW1","proposition":"Recovery should not change the sentence","label":"Outcome","evidence":"recovery","supersedes":null}],"events":[{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Recovery should not change the sentence","evidence":"recovery","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_CORE_OR_MAJOR_BREAKTHROUGH","engagement":"end","next_question":null,"current_topic_status":"clarified","wrapup_intent":"closing","major_change":false,"context_incomplete":false,
+        "strategy":{"input_class":"NEW_INFORMATION","evidence":"let us stop","reason":"The student asked to stop","previous_reply_quote":null,"confirmed_event":null,"local_converged":true,"local_reason":"The student asked to stop","contradictions":[],"candidates":[],"decision":{"strategy":"CONCLUDE","target_id":null,"reason":"The student asked to stop","excluded":[]}}});
+    let closing = format!(
+        "You think recovery should not change the sentence.<<<META>>>{}",
+        json!({"question_type":"wrap_up","advance":false,"exploration":end})
+    );
+    let ai = FakeAi::with(vec![
+        reply(batch(true)),
+        Script::Reply(vec![Box::leak(closing.into_boxed_str())]),
+        Script::Reply(vec![
+            r#"{"stance":"Synthetic stance","reasons":"Synthetic reasons"}"#,
+        ]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai, c);
+    let a = seed_actors(&test_app(pool.clone())).await;
+    let id = start_conversation(&app, &a).await;
+    let events = student_says_events(&app, &a, &id, "I prefer pulling")
+        .await
+        .1
+        .unwrap();
+    assert_eq!(events.last().unwrap().1["ended"], false);
+    let events = student_says_events(&app, &a, &id, "recovery should not matter, let us stop")
+        .await
+        .1
+        .unwrap();
+    assert_eq!(events.last().unwrap().1["ended"], true, "{events:?}");
+    wait_until_background_idle().await;
+    let status: String = sqlx::query_scalar("SELECT status FROM conversations WHERE id=$1")
+        .bind(id.parse::<uuid::Uuid>().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "ended");
+    let report = json_body(
+        send(
+            &app,
+            get(
+                &format!("/api/conversations/{id}/exploration/debug"),
+                Some(&a.student),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(report["snapshot"]["reason"], "USER_REQUEST");
+    assert_eq!(report["snapshot"]["branches"].as_array().unwrap().len(), 2);
+    assert_eq!(report["evaluations"][1]["debug"]["actual_ended"], true);
+}
