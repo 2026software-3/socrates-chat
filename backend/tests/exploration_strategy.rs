@@ -531,7 +531,7 @@ fn completed_objective_repetition_uses_canonical_objective_not_reply_length() {
 }
 
 /// 防繞圈（staging 2026-12-10 Haiku 重測）：AI 在同一條線穿插反例，按策略計數會一直歸零。
-/// 改為同一條線連續被問的題數，不分策略；達 drill_limit 後學生的回答算停滯，下一回合提示要求換到別的面向。
+/// 改為看最近 drill_limit+1 題裡有幾題問同一條線，不分策略；達上限後學生的回答算停滯，提示要求換到別的面向。
 #[derive(Clone, Copy, PartialEq)]
 enum Answer {
     /// 有內容的回答（模型標重要釐清）
@@ -595,6 +595,10 @@ fn guard_context(r: &Registry) -> socrates_chat_backend::exploration_store::Cont
     }
 }
 
+fn last_line(r: &Registry) -> Option<String> {
+    r.recent_lines.last().cloned().flatten()
+}
+
 #[test]
 fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy() {
     use socrates_chat_backend::{argument_registry::Candidate, exploration_store::loop_guard};
@@ -612,12 +616,14 @@ fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy
             Answer::Substantive,
             true,
         );
-        assert_eq!(r.drill_streak, n);
     }
     assert!(r.drilling_past_limit());
+    assert_eq!(r.circling_line(), Some(branch.as_str()));
     let guard =
         loop_guard(&guard_context(&r)).expect("third question on one line raises the guard");
     assert!(guard.contains("LOOP GUARD") && guard.contains("TRANSITION"));
+    assert!(guard.contains("3 of your last 4 questions"));
+    assert!(guard.contains("Never re-ask"));
     assert!(guard.contains(&format!("{:?}", r.branches[0].label)));
 
     // 回答同一條線的第三題：即使模型標重要釐清，H 也以無進展計
@@ -640,7 +646,11 @@ fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy
         true,
     );
     assert!(r.scores.h > unlimited.scores.h);
-    assert_eq!(r.drill_streak, 4);
+    assert_eq!(
+        r.recent_lines.len(),
+        4,
+        "only the last drill_limit+1 questions are kept"
+    );
 
     // 問句和記錄的下一題對不上（question_reply_mismatch）仍算在那條線上
     let mut mismatched = r.clone();
@@ -652,13 +662,13 @@ fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy
         Answer::Substantive,
         false,
     );
-    assert_eq!(mismatched.drill_streak, 5);
+    assert_eq!(last_line(&mismatched), Some(branch.clone()));
     assert!(mismatched.drilling_past_limit());
 
-    // 不屬於任何一條線的問題：重新計數、不再提醒
+    // 最近一題不屬於這條線：這一題的回答不算繞圈、不提醒
     let mut moved = r.clone();
     line_turn(&mut moved, "TRANSITION", None, 5, Answer::Substantive, true);
-    assert_eq!(moved.drill_streak, 0);
+    assert!(!moved.drilling_past_limit());
     assert!(loop_guard(&guard_context(&moved)).is_none());
 
     // 持續停在同一條線：幾回合內 H 到停滯門檻，進入可收斂
@@ -678,6 +688,144 @@ fn staying_on_one_line_past_the_limit_counts_as_stagnation_whatever_the_strategy
         r.scores.h
     );
     assert_ne!(r.candidate, Candidate::Exploring);
+}
+
+fn ask(r: &mut Registry, n: u32, line: Option<&str>) {
+    line_turn(r, "DEEPEN", line, n, Answer::Substantive, true);
+}
+
+/// staging 2026-12-10 漢斯場：AI 被提醒後只到別條線問一題就回來，連續計數歸零，繞圈一直沒被擋下。
+/// 改看最近 drill_limit+1 題裡有幾題在同一條線。
+#[test]
+fn a_brief_detour_to_another_line_does_not_reset_the_loop_count() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    ask(&mut r, 1, Some(&branch));
+    ask(&mut r, 2, Some(&branch));
+    ask(&mut r, 3, None);
+    assert!(
+        !r.drilling_past_limit(),
+        "the detour itself is not circling"
+    );
+    ask(&mut r, 4, Some(&branch));
+    assert!(
+        r.drilling_past_limit(),
+        "3 of the last 4 questions are on one line despite the detour"
+    );
+    // 兩次換線：最近 4 題只剩 2 題在這條線
+    let mut twice = seeded();
+    twice.parameters.drill_limit = Some(3);
+    for (n, line) in [
+        (1, Some(branch.as_str())),
+        (2, None),
+        (3, None),
+        (4, Some(branch.as_str())),
+    ] {
+        ask(&mut twice, n, line);
+    }
+    assert!(!twice.drilling_past_limit());
+}
+
+/// staging 2026-12-10 漢斯場：學生回答了綁定待答問題的題目，模型只記釐清事件、沒有送 RESOLVE，
+/// 債務一直開著，AI 被提醒換線時就回頭重問（同一題問了三、四次）。
+#[test]
+fn an_answered_bound_question_is_settled_by_the_server() {
+    use socrates_chat_backend::{
+        argument_registry::{Debt, PendingQuestion},
+        exploration_events::DebtType,
+    };
+    let base = {
+        let mut r = seeded();
+        let branch = r.branches[0].id.clone();
+        r.debts.push(Debt {
+            id: "debt-key".into(),
+            branch: branch.clone(),
+            kind: DebtType::NewTopicUnclarified,
+            question: "Is the key taking things or ignoring lives?".into(),
+            source_event_id: r.events[0].id.clone(),
+            status: "open".into(),
+            evidence: "pleasure".into(),
+            critical: false,
+            weight_version: r.parameters.version.clone(),
+        });
+        r.pending_question = Some(PendingQuestion {
+            id: "q-key".into(),
+            text: "Is the key taking things or ignoring lives?".into(),
+            branch: Some(branch),
+            opens_topic: false,
+            debt: Some("debt-key".into()),
+            pending_label: None,
+        });
+        r.recompute().unwrap();
+        r
+    };
+    let branch = base.branches[0].id.clone();
+    let status = |r: &Registry| {
+        r.debts
+            .iter()
+            .find(|d| d.id == "debt-key")
+            .unwrap()
+            .status
+            .clone()
+    };
+
+    let mut settled = base.clone();
+    settled.parameters.settle_answered = true;
+    let mut kept = base.clone();
+    line_turn(
+        &mut settled,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    line_turn(
+        &mut kept,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+    );
+    assert_eq!(status(&settled), "resolved");
+    assert!(settled.scores.d < kept.scores.d, "settled debt leaves D");
+    assert_eq!(status(&kept), "open", "off by default");
+
+    // 語意不明的短答不算回答了這一題
+    let mut mumbled = base.clone();
+    mumbled.parameters.settle_answered = true;
+    line_turn(
+        &mut mumbled,
+        "CLARIFY",
+        Some(&branch),
+        1,
+        Answer::Ambiguous,
+        true,
+    );
+    assert_eq!(status(&mumbled), "open");
+}
+
+#[test]
+fn closing_rules_are_added_only_when_the_discussion_may_end() {
+    use socrates_chat_backend::{argument_registry::Candidate, exploration_store::closing_guard};
+    let mut r = seeded();
+    r.candidate = Candidate::ConvergeReady;
+    assert!(
+        closing_guard(&guard_context(&r)).is_none(),
+        "off by default"
+    );
+    r.parameters.faithful_closing = true;
+    let closing = closing_guard(&guard_context(&r)).expect("pending closure adds the rules");
+    assert!(closing.contains("CLOSING RULES"));
+    assert!(closing.contains("respond to the student's latest message"));
+    assert!(closing.contains("never add conclusions"));
+    r.candidate = Candidate::Exploring;
+    assert!(closing_guard(&guard_context(&r)).is_none());
+    r.candidate = Candidate::ConvergeReady;
+    r.local_autonomy = false;
+    assert!(closing_guard(&guard_context(&r)).is_none());
 }
 
 #[test]
@@ -765,10 +913,18 @@ fn loop_parameters_are_off_by_default_and_absent_from_serialized_state() {
     let p = Parameters::default();
     assert_eq!(p.drill_limit, None);
     assert_eq!(p.ambiguous_limit, None);
+    assert!(!p.settle_answered && !p.faithful_closing);
     let value = serde_json::to_value(&p).unwrap();
-    assert!(value.get("drill_limit").is_none() && value.get("ambiguous_limit").is_none());
+    for field in [
+        "drill_limit",
+        "ambiguous_limit",
+        "settle_answered",
+        "faithful_closing",
+    ] {
+        assert!(value.get(field).is_none(), "{field}");
+    }
     let value = serde_json::to_value(seeded()).unwrap();
-    for field in ["drill_streak", "drill_line", "ambiguous_streak"] {
+    for field in ["recent_lines", "ambiguous_streak"] {
         assert!(value.get(field).is_none(), "{field}");
     }
     for bad in [0, 1, 11] {

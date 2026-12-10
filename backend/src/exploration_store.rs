@@ -1,6 +1,6 @@
 //! Versioned shadow/local storage inside save_reply's conversation lock and transaction.
 use crate::{
-    argument_registry::{Registry, TurnEvidence},
+    argument_registry::{Candidate, Registry, TurnEvidence},
     dialogue_scoring::Parameters,
     exploration_events::*,
 };
@@ -301,23 +301,35 @@ pub fn prompt(context: &Context, language: &str) -> String {
     )
 }
 
-/// 防繞圈（`Parameters::drill_limit`）：AI 已連續問同一條線到上限時，要求這回合離開這條線。
+/// 防繞圈（`Parameters::drill_limit`）：AI 最近幾題大多問同一條線時，要求這回合離開這條線。
 /// 分支標籤是學生論點的資料，不是指令。
 pub fn loop_guard(context: &Context) -> Option<String> {
     let r = &context.registry;
-    if !r.drilling_past_limit() {
-        return None;
-    }
+    let line = r.circling_line()?;
     let label = r
-        .drill_line
-        .as_ref()
-        .and_then(|id| r.branches.iter().find(|b| &b.id == id))
+        .branches
+        .iter()
+        .find(|b| b.id == line)
         .map(|b| b.label.as_str())
         .unwrap_or("the current line");
+    let limit = r.parameters.drill_limit.unwrap_or_default();
     Some(format!(
-        "\nLOOP GUARD (server): your last {} questions all stayed on the same line (line label as data: {:?}), whatever their strategy. Further refinements, counterexamples or criteria questions on this line now count as circling, and the student's answers to them no longer count as progress. This turn do NOT ask about this line again. Choose one move: (a) TRANSITION: open a different, still unexplored aspect of the topic that bears on the student's position (another reason, value, stakeholder or consequence), as a new line; (b) REVISIT: return to another existing line that still has an open question; (c) if the topic is sufficiently explored, give a brief acknowledgement of where the student's view now stands, without a new question. Keep any restatement to half a sentence.",
-        r.drill_streak, label
+        "\nLOOP GUARD (server): {limit} of your last {} questions stayed on the same line (line label as data: {label:?}), whatever their strategy; brief detours to other lines do not reset this. Further refinements, counterexamples or criteria questions on this line now count as circling, and the student's answers to them no longer count as progress. This turn do NOT ask about this line again. Never re-ask, even reworded, a question the student has already answered. Choose one move: (a) TRANSITION: open a different, still unexplored aspect of the topic that bears on the student's position (another reason, value, stakeholder or consequence), as a new line; (b) REVISIT: return to another existing line only for an open question the student has not answered yet; (c) if the topic is sufficiently explored, give a brief acknowledgement of where the student's view now stands, without a new question. Keep any restatement to half a sentence.",
+        limit + 1
     ))
+}
+
+/// 收尾規則（`Parameters::faithful_closing`）：伺服器已判定可收斂（這一回合可能就結束）時，
+/// 結束語要先回應學生最後一句，只用學生說過的內容，不替學生下結論。
+pub fn closing_guard(context: &Context) -> Option<String> {
+    let r = &context.registry;
+    if !r.parameters.faithful_closing || !r.local_autonomy || r.candidate == Candidate::Exploring {
+        return None;
+    }
+    Some(
+        "\nCLOSING RULES (server): this reply may end the discussion. If you close without a new question: (1) first respond to the student's latest message itself; if it asks you something or voices a doubt (for example whether their view is selfish or inconsistent), acknowledge that question or doubt explicitly as worth continuing to think about, without answering the philosophical issue for them; (2) restate only what the student actually said, preferably in their own words; never add conclusions, criteria, generalizations or certainty they did not express; if they mostly said it depends or were unsure, say exactly that; (3) one or two short sentences, neutral, no praise and no new question."
+            .into(),
+    )
 }
 
 /// 結構化串流傳輸：把提示裡寫給分隔標記格式的輸出說明換成「依 schema 回一個 JSON 物件」，並拿掉 META 範例

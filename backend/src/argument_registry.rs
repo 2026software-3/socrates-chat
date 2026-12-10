@@ -98,11 +98,10 @@ pub struct Registry {
     pub partial: bool,
     #[serde(default)]
     pub rejected_turns: u64,
-    /// AI 連續問同一條線（`drill_line`）的題數，不分策略（`Parameters::drill_limit` 防繞圈用）。
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub drill_streak: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drill_line: Option<String>,
+    /// AI 最近各題問的是哪條線（舊到新，沒有線為 None；只留最近 drill_limit+1 題），
+    /// `Parameters::drill_limit` 防繞圈用；未設定 drill_limit 時永遠是空的。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_lines: Vec<Option<String>>,
     /// 連續語意不明的回答數（`Parameters::ambiguous_limit` 用）。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ambiguous_streak: u32,
@@ -197,8 +196,7 @@ impl Registry {
             confirmation_declined: false,
             partial: true,
             rejected_turns: 0,
-            drill_streak: 0,
-            drill_line: None,
+            recent_lines: vec![],
             ambiguous_streak: 0,
         })
     }
@@ -630,6 +628,40 @@ impl Registry {
                 }
             }
         }
+        // 研究參數 settle_answered：學生實質回答了上一題綁定的債務（同一條線上有這回合驗證過的事件），
+        // 伺服器直接結清。模型常只記釐清事件而不送 RESOLVE，債務留著，AI 就會回頭重問已答過的題目。
+        let mut settled_branch = None;
+        if self.parameters.settle_answered
+            && b.engagement == Engagement::Answer
+            && b.strategy.as_ref().is_none_or(|a| {
+                use crate::exploration_strategy::InputClass;
+                matches!(
+                    a.input_class,
+                    InputClass::NewInformation
+                        | InputClass::StableAfterExploration
+                        | InputClass::LocalComplete
+                )
+            })
+            && let Some(target) = previous.as_ref().and_then(|q| q.debt.as_deref())
+            && let Some(branch) = self
+                .debts
+                .iter()
+                .find(|d| d.id == target && d.status == "open")
+                .map(|d| d.branch.clone())
+            && let Some(answer) = b
+                .events
+                .iter()
+                .find(|e| self.branch(&e.branch, &refs).is_ok_and(|bid| bid == branch))
+                .map(|e| e.evidence.clone())
+            && let Some(debt) = self
+                .debts
+                .iter_mut()
+                .find(|d| d.id == target && d.status == "open")
+        {
+            debt.status = "resolved".into();
+            debt.evidence = answer;
+            settled_branch = Some(branch);
+        }
         for branch in self.branches.iter().filter(|branch| {
             branch.status == "active" && branch.evidence_refs.first() == Some(&turn.student_id)
         }) {
@@ -682,7 +714,7 @@ impl Registry {
             } else {
                 0
             };
-        // 回答的是同一條線上第 drill_limit 題以後的問題，或連續第 ambiguous_limit 次語意不明：
+        // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題，或連續第 ambiguous_limit 次語意不明：
         // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂
         let forced_stagnation = self.drilling_past_limit()
             || self
@@ -719,6 +751,9 @@ impl Registry {
         }
         for event in &b.events {
             include(&event.branch);
+        }
+        if let Some(branch) = &settled_branch {
+            include(branch);
         }
         for operation in &b.debt_operations {
             match operation {
@@ -1028,18 +1063,10 @@ impl Registry {
             }
             Err(error) => return Err(error),
         }
-        match line {
-            Some(line) if self.drill_line.as_ref() == Some(&line) => {
-                self.drill_streak = self.drill_streak.saturating_add(1);
-            }
-            Some(line) => {
-                self.drill_streak = 1;
-                self.drill_line = Some(line);
-            }
-            None => {
-                self.drill_streak = 0;
-                self.drill_line = None;
-            }
+        if let Some(limit) = self.parameters.drill_limit {
+            self.recent_lines.push(line);
+            let excess = self.recent_lines.len().saturating_sub(limit as usize + 1);
+            self.recent_lines.drain(..excess);
         }
         self.ambiguous_streak = ambiguous_streak;
         self.last_evaluated_student_message_id = Some(turn.student_id);
@@ -1157,11 +1184,21 @@ impl Registry {
 
     /// An ambiguous, operation-free clarification can preserve the exact existing target.
     /// It remains unscored: this only binds the verified visible question, never evidence.
-    /// 已連續問同一條線達 `drill_limit` 題（未設定時永遠 false）。
+    /// 學生正在回答的題目所在的線已被問到上限（未設定 `drill_limit` 時永遠 false）。
     pub fn drilling_past_limit(&self) -> bool {
-        self.parameters
-            .drill_limit
-            .is_some_and(|limit| self.drill_streak >= limit)
+        self.circling_line().is_some()
+    }
+
+    /// 最近一題所在的線，若最近 `drill_limit`+1 題裡有 `drill_limit` 題都問這條線（中間短暫換線仍算）。
+    pub fn circling_line(&self) -> Option<&str> {
+        let limit = self.parameters.drill_limit? as usize;
+        let last = self.recent_lines.last()?.as_deref()?;
+        let start = self.recent_lines.len().saturating_sub(limit + 1);
+        let count = self.recent_lines[start..]
+            .iter()
+            .filter(|line| line.as_deref() == Some(last))
+            .count();
+        (count >= limit).then_some(last)
     }
 
     pub fn bind_verified_clarification(&mut self, b: &Batch, student: Uuid, reply: &str) -> bool {
