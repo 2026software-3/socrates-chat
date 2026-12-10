@@ -266,8 +266,6 @@ export const pages = [
         tests: [
           'features/account/account.test.tsx',
           'features/account/student-profile.test.tsx',
-          'features/dashboard/profile-form.test.tsx',
-          'features/dashboard/change-password.test.tsx',
         ],
         issue: 685,
       },
