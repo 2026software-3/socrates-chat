@@ -465,6 +465,8 @@ impl Registry {
         let mut progress = Progress::NoProgress;
         // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）
         let mut gain: f64 = 0.;
+        // 改寫立場、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
+        let mut breakthrough = !revised.is_empty();
         let mut evidence_used = BTreeSet::new();
         for (index, event) in b.events.iter().enumerate() {
             proof(turn.student_text, &event.evidence)?;
@@ -510,6 +512,7 @@ impl Registry {
                 event.kind,
                 EventType::CoreClaim | EventType::ContradictionResolved
             ) {
+                breakthrough = true;
                 1.
             } else {
                 line_saturation(&self.branches, &revised, &bid)
@@ -751,12 +754,14 @@ impl Registry {
                 0
             };
         // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題，或連續第 ambiguous_limit 次語意不明：
-        // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂
-        let forced_stagnation = self.drilling_past_limit()
-            || self
-                .parameters
-                .ambiguous_limit
-                .is_some_and(|limit| ambiguous_streak >= limit);
+        // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂；
+        // 這一回合有轉折（改寫立場、新核心主張、解決矛盾）時不算
+        let forced_stagnation = !breakthrough
+            && (self.drilling_past_limit()
+                || self
+                    .parameters
+                    .ambiguous_limit
+                    .is_some_and(|limit| ambiguous_streak >= limit));
         let progress_observed = forced_stagnation
             || ((!progress_mismatch || progress != Progress::NoProgress)
                 && (self.strategy.is_none()
@@ -1099,6 +1104,12 @@ impl Registry {
             Err(error) => return Err(error),
         }
         if let Some(limit) = self.parameters.drill_limit {
+            // 改寫立場後，那條線重新開始計數：之前問過的題不再算作繞圈
+            for past in &mut self.recent_lines {
+                if past.as_ref().is_some_and(|l| revised.contains(l)) {
+                    *past = None;
+                }
+            }
             self.recent_lines.push(line);
             let excess = self.recent_lines.len().saturating_sub(limit as usize + 1);
             self.recent_lines.drain(..excess);
