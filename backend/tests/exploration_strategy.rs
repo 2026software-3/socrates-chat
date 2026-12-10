@@ -550,6 +550,26 @@ fn line_turn(
     answer: Answer,
     reply_matches: bool,
 ) {
+    line_turn_with(
+        r,
+        strategy,
+        question_branch,
+        n,
+        answer,
+        reply_matches,
+        |_| {},
+    );
+}
+
+fn line_turn_with(
+    r: &mut Registry,
+    strategy: &str,
+    question_branch: Option<&str>,
+    n: u32,
+    answer: Answer,
+    reply_matches: bool,
+    edit: impl FnOnce(&mut serde_json::Value),
+) {
     let branch = r.branches[0].id.clone();
     let event = r.events[0].id.clone();
     let text = format!("How would you judge it {n}?");
@@ -569,7 +589,8 @@ fn line_turn(
         ),
         Answer::Ambiguous => (json!([]), "NO_PROGRESS"),
     };
-    let b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":events,"debt_operations":[],"progress_class":progress,"engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
+    let mut b = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":events,"debt_operations":[],"progress_class":progress,"engagement":"answer","next_question":{"text":text,"branch":question_branch,"debt":null,"opens_topic":false,"pending_label":"criterion"},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false,"strategy":a});
+    edit(&mut b);
     let shown = if reply_matches {
         text.clone()
     } else {
@@ -727,6 +748,122 @@ fn a_brief_detour_to_another_line_does_not_reset_the_loop_count() {
         ask(&mut twice, n, line);
     }
     assert!(!twice.drilling_past_limit());
+}
+
+fn revise_on(branch: String) -> impl FnOnce(&mut serde_json::Value) {
+    move |b| {
+        b["branch_operations"] = json!([{"op":"REVISE","branch":branch,"proposition":"Harm matters more than pleasure","label":"Harm first","evidence":"matters","invalidate_events":[]}]);
+    }
+}
+
+fn event_on(branch: String, kind: &'static str, n: u32) -> impl FnOnce(&mut serde_json::Value) {
+    move |b| {
+        b["events"] = json!([{"branch":branch,"kind":kind,"proposition":format!("Turning point {n}"),"evidence":format!("harm {n}"),"previous_question_id":null}]);
+        if kind == "CORE_CLAIM" {
+            b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+        }
+    }
+}
+
+/// staging 2026-12-10 第六輪：單線對話裡學生改立場（漢斯 T6）、開新的核心主張（電車 T7），
+/// 防繞圈計數把這一回合算成停滯，H 反而上升、對話提早收尾。轉折回合不算強制停滯。
+#[test]
+fn a_turning_point_is_not_forced_into_stagnation_by_the_loop_guard() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=3 {
+        ask(&mut r, n, Some(&branch));
+    }
+    assert!(r.drilling_past_limit());
+    let h = r.scores.h;
+    let after = |gain: f64| r.parameters.next_h_with_gain(h, gain).unwrap();
+
+    let mut plain = r.clone();
+    ask(&mut plain, 4, Some(&branch));
+    assert!(
+        (plain.scores.h - after(0.)).abs() < 1e-9,
+        "an ordinary answer while circling still counts as stagnation"
+    );
+
+    type Edit = Box<dyn FnOnce(&mut serde_json::Value)>;
+    let cases: [(&str, Edit, f64); 3] = [
+        ("revise", Box::new(revise_on(branch.clone())), 0.75),
+        (
+            "core claim",
+            Box::new(event_on(branch.clone(), "CORE_CLAIM", 4)),
+            1.,
+        ),
+        (
+            "contradiction resolved",
+            Box::new(event_on(branch.clone(), "CONTRADICTION_RESOLVED", 4)),
+            0.75,
+        ),
+    ];
+    for (name, edit, gain) in cases {
+        let mut turned = r.clone();
+        line_turn_with(
+            &mut turned,
+            "DEEPEN",
+            Some(&branch),
+            4,
+            Answer::Substantive,
+            true,
+            edit,
+        );
+        assert!(
+            (turned.scores.h - after(gain)).abs() < 1e-9,
+            "{name}: h {} expected {}",
+            turned.scores.h,
+            after(gain)
+        );
+        assert!(turned.scores.h < plain.scores.h, "{name}");
+    }
+}
+
+/// 改寫立場後那條線重新計數；新核心主張、解決矛盾不重設（只是這一回合不算停滯）。
+#[test]
+fn a_revised_stance_restarts_the_loop_count_on_that_line() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    for n in 1..=3 {
+        ask(&mut r, n, Some(&branch));
+    }
+
+    let mut core = r.clone();
+    line_turn_with(
+        &mut core,
+        "DEEPEN",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+        event_on(branch.clone(), "CORE_CLAIM", 4),
+    );
+    assert!(core.drilling_past_limit(), "a core claim keeps the count");
+
+    line_turn_with(
+        &mut r,
+        "DEEPEN",
+        Some(&branch),
+        4,
+        Answer::Substantive,
+        true,
+        revise_on(branch.clone()),
+    );
+    assert_eq!(last_line(&r), Some(branch.clone()));
+    assert!(
+        !r.drilling_past_limit(),
+        "questions before the revision no longer count"
+    );
+    ask(&mut r, 5, Some(&branch));
+    assert!(!r.drilling_past_limit());
+    ask(&mut r, 6, Some(&branch));
+    assert!(
+        r.drilling_past_limit(),
+        "the revised line is counted afresh"
+    );
 }
 
 /// staging 2026-12-10 漢斯場：學生回答了綁定待答問題的題目，模型只記釐清事件、沒有送 RESOLVE，
