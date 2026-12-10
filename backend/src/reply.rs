@@ -582,6 +582,9 @@ async fn generate(
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
                 }
+                if let Some(closing) = crate::exploration_store::closing_guard(context) {
+                    req.system.push_str(&closing);
+                }
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
