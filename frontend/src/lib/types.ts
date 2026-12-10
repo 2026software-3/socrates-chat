@@ -169,7 +169,7 @@ export type ExplorationView = {
   parameter_version: string | null
   status: 'complete' | 'partial' | 'unavailable'
   experimental: boolean
-  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[] }[]
+  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[]; status: 'active' | 'superseded' }[]
   remaining_questions: { id: string; branch_id: string; question: string; critical: boolean }[]
   termination_reason: string | null
 }

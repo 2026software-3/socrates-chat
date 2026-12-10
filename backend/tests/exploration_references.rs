@@ -18,6 +18,7 @@ fn registry() -> Registry {
         score: 5.,
         debt: 0.,
         revised_at: 0.,
+        superseded_by: None,
     });
     r
 }
@@ -43,6 +44,26 @@ fn short_references_are_exact_and_never_rewrite_evidence_or_claims() {
         r.branches[0].evidence_refs
     );
     assert_eq!(r.branches[0].id, "8c3176c7-2972-a12e-3f91-5cd5d444a18e");
+}
+
+/// 改採新立場：ADD 的 supersedes 用短引用指向舊線；已修正的線在提示裡也用短引用指向取代它的新線。
+#[test]
+fn superseding_references_use_the_same_branch_aliases() {
+    let mut r = registry();
+    let old = r.branches[0].id.clone();
+    let mut value = json!({"op":"ADD","reference":"NEW1","supersedes":"B1","evidence":"B1"});
+    LocalReferences::new(&r).decode(&mut value);
+    assert_eq!(value["supersedes"], old);
+    assert_eq!(value["reference"], "NEW1");
+    assert_eq!(value["evidence"], "B1");
+
+    let mut newer = r.branches[0].clone();
+    newer.id = "0b6f4c1e-7d1a-4f43-9a52-6a1c0e8d2f10".into();
+    r.branches[0].status = "superseded".into();
+    r.branches[0].superseded_by = Some(newer.id.clone());
+    r.branches.push(newer);
+    let encoded = LocalReferences::new(&r).prompt_registry(&r);
+    assert_eq!(encoded.branches[0].superseded_by.as_deref(), Some("B2"));
 }
 
 #[test]

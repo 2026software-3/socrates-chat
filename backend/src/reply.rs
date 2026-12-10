@@ -582,6 +582,9 @@ async fn generate(
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
                 }
+                if let Some(aspect) = crate::exploration_store::aspect_guard(context) {
+                    req.system.push_str(&aspect);
+                }
                 if let Some(closing) = crate::exploration_store::closing_guard(context) {
                     req.system.push_str(&closing);
                 }

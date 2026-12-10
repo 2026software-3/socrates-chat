@@ -866,6 +866,94 @@ fn a_revised_stance_restarts_the_loop_count_on_that_line() {
     );
 }
 
+fn opens_topic(b: &mut serde_json::Value) {
+    b["next_question"]["opens_topic"] = json!(true);
+}
+
+/// staging 2026-12-10 第七輪電車場：AI 換到「主動與不介入」的新面向（TRANSITION、opens_topic），
+/// 題目卻綁在原本那條線，防繞圈照算、學生的回答也全記成舊線的新理由。開新面向的題目不算在舊線上。
+#[test]
+fn a_question_opening_a_new_aspect_does_not_count_on_the_old_line() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    ask(&mut r, 1, Some(&branch));
+    let mut same = r.clone();
+    ask(&mut same, 2, Some(&branch));
+    ask(&mut same, 3, Some(&branch));
+    assert!(same.drilling_past_limit());
+
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some(&branch),
+        2,
+        Answer::Substantive,
+        true,
+        opens_topic,
+    );
+    assert_eq!(last_line(&r), None);
+    ask(&mut r, 3, Some(&branch));
+    assert!(!r.drilling_past_limit());
+}
+
+#[test]
+fn answering_a_new_aspect_asks_the_model_to_start_a_new_line() {
+    use socrates_chat_backend::exploration_store::aspect_guard;
+    let mut r = seeded();
+    let branch = r.branches[0].id.clone();
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some(&branch),
+        1,
+        Answer::Substantive,
+        true,
+        opens_topic,
+    );
+    let guard = aspect_guard(&guard_context(&r)).expect("the student is answering a new aspect");
+    assert!(guard.contains("NEW ASPECT") && guard.contains("CORE_CLAIM"));
+    assert!(guard.contains("\"criterion\""), "{guard}");
+    assert!(guard.contains("not as NEW_REASON on an earlier line"));
+
+    let mut ordinary = r.clone();
+    ask(&mut ordinary, 2, Some(&branch));
+    assert!(aspect_guard(&guard_context(&ordinary)).is_none());
+
+    // 題目綁的是這回合剛開的線：這個面向已經是一條線了
+    let mut opened = r.clone();
+    line_turn_with(
+        &mut opened,
+        "TRANSITION",
+        Some("NEW1"),
+        2,
+        Answer::Substantive,
+        true,
+        |b| {
+            b["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Acting and allowing differ","label":"Acting vs allowing","evidence":"harm 2"}]);
+            b["events"] = json!([{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Acting and allowing differ","evidence":"harm 2","previous_question_id":null}]);
+            b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+            opens_topic(b);
+        },
+    );
+    assert_eq!(opened.branches.len(), 2);
+    assert!(aspect_guard(&guard_context(&opened)).is_none());
+}
+
+#[test]
+fn superseded_lines_stay_visible_to_the_model_only_for_comparison() {
+    use socrates_chat_backend::exploration_store::prompt;
+    let mut r = seeded();
+    assert!(!prompt(&guard_context(&r), "zh-TW").contains("superseded_lines_read_only"));
+    r.branches[0].status = "superseded".into();
+    r.branches[0].superseded_by = Some("later".into());
+    let text = prompt(&guard_context(&r), "zh-TW");
+    assert!(text.contains("superseded_lines_read_only"));
+    assert!(text.contains(&r.branches[0].proposition));
+    assert!(text.contains("\"replaced_by\":\"later\""));
+    assert!(text.contains("supersedes nullable"));
+}
+
 /// staging 2026-12-10 漢斯場：學生回答了綁定待答問題的題目，模型只記釐清事件、沒有送 RESOLVE，
 /// 債務一直開著，AI 被提醒換線時就回頭重問（同一題問了三、四次）。
 #[test]
