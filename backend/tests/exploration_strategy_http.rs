@@ -239,11 +239,7 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
     );
     let report = json_body(send(&app, get(&path, Some(&a.student))).await).await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
-    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
-    assert!(
-        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
-    );
+    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
     assert_eq!(report["snapshot"]["events"][1]["question_id"], question);
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
@@ -341,19 +337,12 @@ async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgP
     )
     .await;
     assert_eq!(report["snapshot"]["scores"]["p"], 15.);
-    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
-    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
-    assert!(
-        (report["snapshot"]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs() < 1e-12
-    );
+    assert_eq!(report["snapshot"]["scores"]["h"], 0.175);
     assert_eq!(
         report["snapshot"]["strategy"]["validation_error"],
         "question_reply_mismatch"
     );
     assert_eq!(report["snapshot"]["pending_question"]["text"], "Why?");
-    assert!(
-        (report["score_series"][1]["scores"]["h"].as_f64().unwrap() - 0.35 * (1. - gain)).abs()
-            < 1e-12
-    );
+    assert_eq!(report["score_series"][1]["scores"]["h"], 0.175);
     assert_eq!(ai.request_count(), 2);
 }

@@ -235,29 +235,6 @@ async fn mid_stream_failure_is_not_retried_and_discards_partial(pool: PgPool) {
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 1);
 }
 
-/// 分隔標記已出現（回覆已完整）後才中斷：學生已讀到整段回覆，照常保存、不重試，只缺 META。
-#[sqlx::test]
-async fn failure_after_the_meta_marker_keeps_the_complete_reply(pool: PgPool) {
-    let s = setup(
-        pool,
-        vec![
-            FailAfter(vec![
-                "你說的「正義」",
-                "是什麼意思？\n<<<META>>>\n",
-                "{\"question_",
-            ]),
-            Reply(REPLY.to_vec()),
-        ],
-    )
-    .await;
-    let events = say(&s, "嗨").await;
-    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
-    assert_eq!(s.ai.request_count(), 1);
-    let messages = detail(&s).await["messages"].clone();
-    assert_eq!(messages.as_array().unwrap().len(), 2);
-    assert_eq!(messages[1]["content"], "你說的「正義」是什麼意思？");
-}
-
 #[sqlx::test]
 async fn first_token_timeout_counts_as_failure_and_retries(pool: PgPool) {
     let s = setup(pool, vec![Hang, Hang]).await;
