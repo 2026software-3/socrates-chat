@@ -1,6 +1,6 @@
 //! Deterministic ADDC ledger replay and reversible candidate state. No AI or database calls.
 use crate::{
-    dialogue_scoring::{Parameters, Progress, Scores},
+    dialogue_scoring::{Parameters, Progress, Scores, saturation_factor},
     exploration_events::*,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,9 @@ pub struct Branch {
     pub evidence_refs: Vec<Uuid>,
     pub score: f64,
     pub debt: f64,
+    /// 上次改寫立場（REVISE）時這條線的 P；之後累積的 P 才算這條線的飽和程度。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub revised_at: f64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LedgerEvent {
@@ -169,6 +172,21 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+fn is_zero_f64(x: &f64) -> bool {
+    *x == 0.
+}
+
+/// 這回合在這條線上的新內容還算多少進展。這回合改寫了立場的線重新起算，不打折。
+fn line_saturation(branches: &[Branch], revised: &BTreeSet<String>, branch: &str) -> f64 {
+    if revised.contains(branch) {
+        return 1.;
+    }
+    branches
+        .iter()
+        .find(|b| b.id == branch)
+        .map_or(1., |b| saturation_factor(b.score, b.revised_at))
+}
+
 impl Registry {
     pub fn new(parameters: Parameters) -> Result<Self, &'static str> {
         parameters.validate().map_err(|_| "invalid_parameters")?;
@@ -280,6 +298,7 @@ impl Registry {
         let previously_ready = self.candidate != Candidate::Exploring;
         let mut refs = BTreeMap::new();
         let mut touched = BTreeSet::new();
+        let mut revised = BTreeSet::new();
         let mut changed_direction = false;
         let mut new_critical = false;
         for (index, operation) in b.branch_operations.iter().enumerate() {
@@ -313,6 +332,7 @@ impl Registry {
                         evidence_refs: vec![turn.student_id],
                         score: 0.,
                         debt: 0.,
+                        revised_at: 0.,
                     });
                     changed_direction = true;
                 }
@@ -353,6 +373,7 @@ impl Registry {
                                 .ok_or("unknown_event")?;
                             event.active = false;
                         }
+                        revised.insert(bid.clone());
                         changed_direction = true;
                     }
                     let branch = self
@@ -442,6 +463,8 @@ impl Registry {
             }
         }
         let mut progress = Progress::NoProgress;
+        // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）
+        let mut gain: f64 = 0.;
         let mut evidence_used = BTreeSet::new();
         for (index, event) in b.events.iter().enumerate() {
             proof(turn.student_text, &event.evidence)?;
@@ -483,6 +506,15 @@ impl Registry {
             if event.kind.progress().gain() > progress.gain() {
                 progress = event.kind.progress();
             }
+            let factor = if matches!(
+                event.kind,
+                EventType::CoreClaim | EventType::ContradictionResolved
+            ) {
+                1.
+            } else {
+                line_saturation(&self.branches, &revised, &bid)
+            };
+            gain = gain.max(event.kind.progress().gain() * factor);
             if let Some(branch) = self.branches.iter_mut().find(|branch| branch.id == bid)
                 && !branch.evidence_refs.contains(&turn.student_id)
             {
@@ -625,6 +657,10 @@ impl Registry {
                     if progress.gain() < Progress::MinorClarification.gain() {
                         progress = Progress::MinorClarification;
                     }
+                    gain = gain.max(
+                        Progress::MinorClarification.gain()
+                            * line_saturation(&self.branches, &revised, &debt.branch),
+                    );
                 }
             }
         }
@@ -766,18 +802,17 @@ impl Registry {
             }
         }
         self.recompute_affected(&affected)?;
+        for branch in self.branches.iter_mut().filter(|b| revised.contains(&b.id)) {
+            branch.revised_at = branch.score;
+        }
         let was_wrapping = self.candidate == Candidate::WrappingUp;
         if progress_observed
             && (self.local_autonomy || !was_wrapping || progress != Progress::NoProgress)
         {
-            let progress = if forced_stagnation {
-                Progress::NoProgress
-            } else {
-                progress
-            };
+            let gain = if forced_stagnation { 0. } else { gain };
             self.scores.h = self
                 .parameters
-                .next_h(self.scores.h, progress)
+                .next_h_with_gain(self.scores.h, gain)
                 .map_err(|_| "invalid_scores")?;
         }
         self.scores = Scores::calculate(

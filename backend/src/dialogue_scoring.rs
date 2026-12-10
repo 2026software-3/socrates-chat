@@ -132,12 +132,30 @@ impl Parameters {
     }
 
     pub fn next_h(&self, h: f64, progress: Progress) -> Result<f64, InvalidParameters> {
+        self.next_h_with_gain(h, progress.gain())
+    }
+
+    /// H 的更新，gain 可以是打過折的進展（見 [`saturation_factor`]）。
+    pub fn next_h_with_gain(&self, h: f64, gain: f64) -> Result<f64, InvalidParameters> {
         self.validate()?;
-        if !h.is_finite() || !(0. ..=1.).contains(&h) {
+        if !h.is_finite()
+            || !(0. ..=1.).contains(&h)
+            || !gain.is_finite()
+            || !(0. ..=1.).contains(&gain)
+        {
             return Err(InvalidParameters);
         }
-        Ok(self.beta * h + (1. - self.beta) * (1. - progress.gain()))
+        Ok(self.beta * h + (1. - self.beta) * (1. - gain))
     }
+}
+
+/// 同一條線的飽和尺度：線上自上次改寫立場後累積的 P 每多 60，新進展對 H 的作用約剩 1/e。
+pub const SATURATION_TAU: f64 = 60.;
+
+/// 一條線已挖得多深時，新內容還算多少進展：e^(−(P − 上次改寫立場時的 P)/τ)。
+/// 認真但停不下來的學生在同一條線不斷補充時，H 會隨線的飽和逐漸上升而收斂。
+pub fn saturation_factor(branch_p: f64, revised_at: f64) -> f64 {
+    (-(branch_p - revised_at).max(0.) / SATURATION_TAU).exp()
 }
 
 impl Scores {
