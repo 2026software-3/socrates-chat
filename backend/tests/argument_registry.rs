@@ -236,6 +236,7 @@ fn merge_keeps_earliest_axis_and_recomputes_uncapped_ledger_with_deduplication()
             score: 0.,
             debt: 0.,
             revised_at: 0.,
+            superseded_by: None,
         });
         for n in 0..12 {
             r.events.push(LedgerEvent {
@@ -1157,4 +1158,147 @@ fn a_revised_stance_restarts_the_line_and_core_claims_are_not_discounted() {
     let h = r.scores.h;
     apply(&mut r, b, Uuid::new_v4(), true).unwrap();
     assert!((r.scores.h - 0.65 * h).abs() < 1e-9);
+}
+
+fn asked_on(branch: &str, proposition: &str) -> serde_json::Value {
+    let mut b = reason_on(branch, proposition);
+    b["next_question"] =
+        json!({"text":"Why?","branch":branch,"debt":null,"opens_topic":false,"pending_label":null});
+    b
+}
+
+fn supersede(old: &str) -> serde_json::Value {
+    let mut b = empty();
+    b["branch_operations"] = json!([{"op":"ADD","reference":"n","proposition":"Life outweighs the rule","label":"Life first","evidence":"because I like it","supersedes":old}]);
+    b["events"] = json!([{"branch":"n","kind":"CORE_CLAIM","proposition":"Life outweighs the rule","evidence":"because I like it","previous_question_id":null}]);
+    b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    b["major_change"] = json!(true);
+    b["next_question"] =
+        json!({"text":"Why?","branch":"n","debt":null,"opens_topic":false,"pending_label":null});
+    b
+}
+
+/// staging 2026-12-10 第七輪漢斯場：學生改採新立場時模型開了新線，舊線仍是「討論中」且分數最高，
+/// 之後的內容又記回舊線、AI 回頭重問舊線的題目。改採新立場時舊線標成已修正、保留作紀錄，之後只能記到新線。
+#[test]
+fn a_new_stance_supersedes_the_old_line_which_stays_as_history() {
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    r.parameters.drill_limit = Some(3);
+    apply(&mut r, first(), Uuid::new_v4(), true).unwrap();
+    let old = r.branches[0].id.clone();
+    for i in 0..3 {
+        apply(
+            &mut r,
+            asked_on(&old, &format!("Reason {i}")),
+            Uuid::new_v4(),
+            true,
+        )
+        .unwrap();
+    }
+    assert!(r.drilling_past_limit());
+    let old_score = r.branches[0].score;
+    assert!(
+        r.debts
+            .iter()
+            .any(|d| d.branch == old && d.status == "open")
+    );
+
+    let h = r.scores.h;
+    apply(&mut r, supersede(&old), Uuid::new_v4(), true).unwrap();
+    let new = r.branches[1].id.clone();
+    let line = &r.branches[0];
+    assert_eq!(line.status, "superseded");
+    assert_eq!(line.superseded_by.as_deref(), Some(new.as_str()));
+    assert_eq!(
+        line.score, old_score,
+        "the old line's exploration still counts"
+    );
+    assert_eq!(line.debt, 0.);
+    assert!(
+        r.debts
+            .iter()
+            .filter(|d| d.branch == old)
+            .all(|d| d.status == "withdrawn"),
+        "questions about the abandoned stance are no longer pending"
+    );
+    assert_eq!(r.scores.p, old_score + 5.);
+    assert_eq!(r.scores.d, 0.);
+    // 轉折回合：不算防繞圈的強制停滯，核心主張不打折；舊線的計數重設
+    assert!((r.scores.h - 0.65 * h).abs() < 1e-9);
+    assert!(!r.drilling_past_limit());
+    assert!(
+        r.recent_lines
+            .iter()
+            .all(|l| l.as_deref() != Some(old.as_str()))
+    );
+
+    // 之後的內容只能記到新線
+    assert_eq!(
+        apply(&mut r, reason_on(&old, "Late reason"), Uuid::new_v4(), true),
+        Err("unknown_branch")
+    );
+    apply(
+        &mut r,
+        reason_on(&new, "Reason for the new stance"),
+        Uuid::new_v4(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(r.branches[0].score, old_score);
+
+    let saved = serde_json::to_value(&r).unwrap();
+    assert_eq!(saved["branches"][0]["superseded_by"], json!(new));
+    assert!(saved["branches"][1].get("superseded_by").is_none());
+    let mut restored: Registry = serde_json::from_value(saved).unwrap();
+    restored.recompute().unwrap();
+    assert_eq!(restored.branches, r.branches);
+    assert_eq!(restored.scores.p, r.scores.p);
+}
+
+#[test]
+fn only_an_existing_line_untouched_this_turn_can_be_superseded() {
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    apply(&mut r, first(), Uuid::new_v4(), true).unwrap();
+    let old = r.branches[0].id.clone();
+    let before = r.clone();
+
+    assert_eq!(
+        apply(&mut r, supersede("no-such-line"), Uuid::new_v4(), true),
+        Err("unknown_branch")
+    );
+    // 同一回合又改寫被取代的舊線：先改寫是操作衝突，先取代則舊線已是紀錄
+    let update = json!({"op":"UPDATE","branch":old,"proposition":"Reworded","label":"Preference","evidence":"prefer"});
+    let mut b = supersede(&old);
+    b["branch_operations"] = json!([update.clone(), b["branch_operations"][0].clone()]);
+    assert_eq!(
+        apply(&mut r, b, Uuid::new_v4(), true),
+        Err("conflicting_operation")
+    );
+    let mut b = supersede(&old);
+    b["branch_operations"].as_array_mut().unwrap().push(update);
+    assert_eq!(
+        apply(&mut r, b, Uuid::new_v4(), true),
+        Err("unknown_branch")
+    );
+    let mut b = supersede("x");
+    b["branch_operations"] = json!([
+        {"op":"ADD","reference":"x","proposition":"Another view","label":"Other","evidence":"pulling"},
+        b["branch_operations"][0].clone()
+    ]);
+    assert_eq!(
+        apply(&mut r, b, Uuid::new_v4(), true),
+        Err("conflicting_operation"),
+        "a line added in the same turn cannot be superseded"
+    );
+    assert_eq!(r, before, "rejected batches leave the ledger untouched");
+
+    apply(&mut r, supersede(&old), Uuid::new_v4(), true).unwrap();
+    let mut again = supersede(&old);
+    again["branch_operations"][0]["proposition"] = json!("Yet another stance");
+    again["events"][0]["proposition"] = json!("Yet another stance");
+    assert_eq!(
+        apply(&mut r, again, Uuid::new_v4(), true),
+        Err("unknown_branch"),
+        "a superseded line is history"
+    );
 }

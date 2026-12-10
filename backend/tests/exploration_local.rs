@@ -627,6 +627,7 @@ async fn uncapped_local_profile_is_snapshotted_and_returned_without_changing_old
     .await;
     assert!(view["axis_cap"].is_null());
     assert_eq!(view["axes"][0]["score"], 115.);
+    assert_eq!(view["axes"][0]["status"], "active");
     assert_eq!(snapshot(&pool, &old_id).await, old_snapshot);
 }
 
