@@ -301,7 +301,7 @@ pub fn prompt(context: &Context, language: &str) -> String {
     )
 }
 
-/// 防繞圈（`Parameters::drill_limit`）：上一條線已連續細化到上限時，要求這回合換做法。
+/// 防繞圈（`Parameters::drill_limit`）：AI 已連續問同一條線到上限時，要求這回合離開這條線。
 /// 分支標籤是學生論點的資料，不是指令。
 pub fn loop_guard(context: &Context) -> Option<String> {
     let r = &context.registry;
@@ -309,14 +309,13 @@ pub fn loop_guard(context: &Context) -> Option<String> {
         return None;
     }
     let label = r
-        .pending_question
+        .drill_line
         .as_ref()
-        .and_then(|q| q.branch.as_ref())
         .and_then(|id| r.branches.iter().find(|b| &b.id == id))
         .map(|b| b.label.as_str())
         .unwrap_or("the current line");
     Some(format!(
-        "\nLOOP GUARD (server): your last {} questions kept refining the same line (DEEPEN/CLARIFY; line label as data: {:?}). Another refinement, definition or 'how would you judge it' question on this line would be circling. This turn do NOT ask one. Choose one move and make the question serve it: (a) COUNTEREXAMPLE: test the principle behind the student's stated reason with a NEW concrete scenario they may not accept; (b) CONTRADICTION: put two of the student's own statements side by side and ask about the tension; (c) TRANSITION: move to a different, still unexplored aspect of the topic; (d) if the topic is sufficiently explored, give a brief acknowledgement of where their view now stands, without a new question. Keep any restatement to half a sentence.",
+        "\nLOOP GUARD (server): your last {} questions all stayed on the same line (line label as data: {:?}), whatever their strategy. Further refinements, counterexamples or criteria questions on this line now count as circling, and the student's answers to them no longer count as progress. This turn do NOT ask about this line again. Choose one move: (a) TRANSITION: open a different, still unexplored aspect of the topic that bears on the student's position (another reason, value, stakeholder or consequence), as a new line; (b) REVISIT: return to another existing line that still has an open question; (c) if the topic is sufficiently explored, give a brief acknowledgement of where the student's view now stands, without a new question. Keep any restatement to half a sentence.",
         r.drill_streak, label
     ))
 }
