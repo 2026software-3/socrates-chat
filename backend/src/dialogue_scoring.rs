@@ -24,15 +24,23 @@ pub struct Parameters {
     pub ready_threshold: f64,
     /// Optional hysteresis experiment; disabled by default.
     pub exit_threshold: Option<f64>,
-    /// 防繞圈（staging 2026-12-10）：AI 連續這麼多題都問同一條線（不分策略）後，學生的回答在 H 以
-    /// NO_PROGRESS 計（算作停滯，含語意不明的短答），下一回合提示要求換到別的面向或收尾。
-    /// 未設定時停用，舊快照序列化不變。
+    /// 防繞圈（staging 2026-12-10）：AI 最近 drill_limit+1 題裡有 drill_limit 題問同一條線（不分策略，
+    /// 中間短暫換線也算），學生回答這條線的題目在 H 以 NO_PROGRESS 計（算作停滯，含語意不明的短答），
+    /// 提示要求換到別的面向或收尾。未設定時停用，舊快照序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill_limit: Option<u32>,
     /// 連續第這麼多次語意不明的回答（策略模式 input_class AMBIGUOUS）起，在 H 以 NO_PROGRESS 計。
     /// 未設定時語意不明一律不計入 H（可能只是沒聽懂），序列化不變。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ambiguous_limit: Option<u32>,
+    /// 學生實質回答了上一題綁定的待答問題（債務）時，由伺服器結清，不再列入待答清單與 D，
+    /// AI 也就不會回頭重問（staging 2026-12-10）。預設關閉，序列化不變。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settle_answered: bool,
+    /// 可能收尾的回合加上收尾規則：先回應學生最後一句，只用學生自己說過的內容，不替學生下結論
+    /// （staging 2026-12-10）。預設關閉，序列化不變。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faithful_closing: bool,
 }
 
 impl Default for Parameters {
@@ -56,6 +64,8 @@ impl Default for Parameters {
             exit_threshold: None,
             drill_limit: None,
             ambiguous_limit: None,
+            settle_answered: false,
+            faithful_closing: false,
         }
     }
 }
