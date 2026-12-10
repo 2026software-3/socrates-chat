@@ -17,6 +17,9 @@ pub struct Config {
     /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
     /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
     pub exploration_active_classrooms: Vec<uuid::Uuid>,
+    /// `EXPLORATION_DYNAMIC_ALL=true`：所有新對話（含個人練習）都走動態維度模式，不限教室。
+    /// release build 與公開網址都能用；與 shadow 不能同時開。
+    pub exploration_dynamic_all: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -375,6 +378,8 @@ impl Config {
             .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
         let exploration_active_classrooms =
             parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
+        let exploration_dynamic_all: bool = parse_or("EXPLORATION_DYNAMIC_ALL", false)?;
+        validate_dynamic_all(exploration_dynamic_all, exploration_shadow)?;
         if (exploration_parameters.uncapped_axes
             || exploration_parameters.validated_evidence_updates
             || exploration_parameters.drill_limit.is_some()
@@ -384,13 +389,13 @@ impl Config {
             && !research_parameters_allowed(
                 exploration_local_active,
                 exploration_shadow,
-                !exploration_active_classrooms.is_empty(),
+                !exploration_active_classrooms.is_empty() || exploration_dynamic_all,
             )
         {
             return Err(ConfigError(
                 "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered and \
                  faithful_closing require local-active exploration, \
-                 or EXPLORATION_ACTIVE_CLASSROOMS without shadow mode"
+                 or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
                     .into(),
             ));
         }
@@ -461,11 +466,13 @@ impl Config {
             exploration_shadow,
             exploration_local_active,
             exploration_view_enabled: exploration_local_active
+                || exploration_dynamic_all
                 || !exploration_active_classrooms.is_empty()
                 || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
             exploration_parameters,
             exploration_strategy,
             exploration_active_classrooms,
+            exploration_dynamic_all,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -642,14 +649,28 @@ impl Config {
 impl Config {
     /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
     pub fn exploration_dynamic_available(&self) -> bool {
-        self.exploration_local_active || !self.exploration_active_classrooms.is_empty()
+        self.exploration_local_active
+            || self.exploration_dynamic_all
+            || !self.exploration_active_classrooms.is_empty()
     }
 
-    /// 在這間教室新建立的對話是否走動態維度模式。
+    /// 這次新建立的對話（教室內或個人練習）是否走動態維度模式。
     pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
         self.exploration_local_active
+            || self.exploration_dynamic_all
             || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
     }
+}
+
+/// `EXPLORATION_DYNAMIC_ALL` 與 shadow 模式不能同時開：全部新對話都動態之後，shadow 沒有作用，
+/// 而 shadow 會讓其他對話也套用研究參數。
+pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), ConfigError> {
+    if dynamic_all && shadow {
+        return Err(ConfigError(
+            "EXPLORATION_DYNAMIC_ALL cannot be combined with shadow mode".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// 研究參數（軸不設上限、驗證過的證據更新）只給自主模式的對話：本機 local-active，
@@ -732,6 +753,14 @@ mod tests {
             !research_parameters_allowed(false, true, true),
             "shadow conversations in other classrooms would get them too"
         );
+    }
+
+    #[test]
+    fn dynamic_all_cannot_run_with_shadow_mode() {
+        assert!(validate_dynamic_all(true, false).is_ok());
+        assert!(validate_dynamic_all(false, true).is_ok());
+        assert!(validate_dynamic_all(false, false).is_ok());
+        assert!(validate_dynamic_all(true, true).is_err());
     }
 
     #[test]
