@@ -20,8 +20,8 @@ pub fn mathematics(registry: &Registry) -> Value {
         "p_effective":-(-registry.scores.p/registry.parameters.tau_p).exp_m1(),
         "theta_p":registry.parameters.theta_p,"tau_p":registry.parameters.tau_p,
         "axis_cap":if registry.parameters.uncapped_axes {None} else {Some(registry.parameters.branch_max)},"global_cap":null,
-        "axes":registry.branches.iter().filter(|b|b.status=="active").map(|b|
-            json!({"id":b.id,"p_raw":raw.get(&b.id),"p_axis":b.score})).collect::<Vec<_>>(),
+        "axes":registry.branches.iter().filter(|b|b.status=="active"||b.status==crate::argument_registry::SUPERSEDED).map(|b|
+            json!({"id":b.id,"p_raw":raw.get(&b.id),"p_axis":b.score,"status":b.status})).collect::<Vec<_>>(),
         "interpretation":"active unique ledger evidence; p_total follows this conversation's axis-cap snapshot; not lifetime earned points"})
 }
 

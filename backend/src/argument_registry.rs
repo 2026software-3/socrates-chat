@@ -21,7 +21,13 @@ pub struct Branch {
     /// 上次改寫立場（REVISE）時這條線的 P；之後累積的 P 才算這條線的飽和程度。
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub revised_at: f64,
+    /// 學生改採新立場時，取代這條線的新線（`status` 為 `superseded`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
 }
+
+/// 已修正（被新立場取代）的線：保留作紀錄、分數照算，但不再接受事件、問題與待答問題。
+pub const SUPERSEDED: &str = "superseded";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LedgerEvent {
     pub id: String,
@@ -299,6 +305,7 @@ impl Registry {
         let mut refs = BTreeMap::new();
         let mut touched = BTreeSet::new();
         let mut revised = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
         let mut changed_direction = false;
         let mut new_critical = false;
         for (index, operation) in b.branch_operations.iter().enumerate() {
@@ -308,8 +315,21 @@ impl Registry {
                     proposition,
                     label,
                     evidence,
+                    supersedes,
                 } => {
                     proof(turn.student_text, evidence)?;
+                    // 被取代的舊線：必須是這回合之前就有、仍在討論中的線，且這回合沒有其他操作
+                    let old = supersedes
+                        .as_ref()
+                        .map(|old| {
+                            let old = self.branch(old, &refs)?;
+                            if refs.values().any(|new| *new == old) || !touched.insert(old.clone())
+                            {
+                                return Err("conflicting_operation");
+                            }
+                            Ok(old)
+                        })
+                        .transpose()?;
                     if !bounded(proposition)
                         || !bounded(label)
                         || !bounded(reference)
@@ -324,7 +344,7 @@ impl Registry {
                     let bid = id(turn.student_id, "branch", index);
                     refs.insert(reference.clone(), bid.clone());
                     self.branches.push(Branch {
-                        id: bid,
+                        id: bid.clone(),
                         proposition: proposition.clone(),
                         label: label.clone(),
                         status: "active".into(),
@@ -333,7 +353,25 @@ impl Registry {
                         score: 0.,
                         debt: 0.,
                         revised_at: 0.,
+                        superseded_by: None,
                     });
+                    if let Some(old) = old {
+                        let branch = self
+                            .branches
+                            .iter_mut()
+                            .find(|x| x.id == old)
+                            .ok_or("unknown_branch")?;
+                        branch.status = SUPERSEDED.into();
+                        branch.superseded_by = Some(bid);
+                        // 舊立場上還沒回答的問題不再追問
+                        for d in &mut self.debts {
+                            if d.branch == old && d.status == "open" {
+                                d.status = "withdrawn".into();
+                                d.evidence = evidence.clone();
+                            }
+                        }
+                        superseded.insert(old);
+                    }
                     changed_direction = true;
                 }
                 BranchOperation::Update {
@@ -465,8 +503,8 @@ impl Registry {
         let mut progress = Progress::NoProgress;
         // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）
         let mut gain: f64 = 0.;
-        // 改寫立場、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
-        let mut breakthrough = !revised.is_empty();
+        // 改寫立場、改採新立場（取代舊線）、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
+        let mut breakthrough = !revised.is_empty() || !superseded.is_empty();
         let mut evidence_used = BTreeSet::new();
         for (index, event) in b.events.iter().enumerate() {
             proof(turn.student_text, &event.evidence)?;
@@ -780,7 +818,16 @@ impl Registry {
         };
         for operation in &b.branch_operations {
             match operation {
-                BranchOperation::Add { reference, .. } => include(reference),
+                BranchOperation::Add {
+                    reference,
+                    supersedes,
+                    ..
+                } => {
+                    include(reference);
+                    if let Some(old) = supersedes {
+                        include(old);
+                    }
+                }
                 BranchOperation::Update { branch, .. }
                 | BranchOperation::Revise { branch, .. }
                 | BranchOperation::Retract { branch, .. } => include(branch),
@@ -1079,14 +1126,19 @@ impl Registry {
                 Ok(None)
             }
         })();
-        // 這一題問的是哪條線：綁定失敗（例如問句和記錄的下一題對不上）時仍看模型記錄的分支，不中斷計數
+        // 這一題問的是哪條線：綁定失敗（例如問句和記錄的下一題對不上）時仍看模型記錄的分支，不中斷計數。
+        // 開新面向的題目（opens_topic）不算在原本那條線上：學生回答後才會成為新線（這回合剛開的新線除外）
+        let new_line = |branch: &String| refs.values().any(|new| new == branch);
         let line = match &question_binding {
-            Ok(question) => question.as_ref().and_then(|q| q.branch.clone()),
-            Err(_) => b
-                .next_question
+            Ok(question) => question
                 .as_ref()
-                .and_then(|q| q.branch.as_ref())
-                .and_then(|reference| self.branch(reference, &refs).ok()),
+                .and_then(|q| q.branch.clone().filter(|b| !q.opens_topic || new_line(b))),
+            Err(_) => b.next_question.as_ref().and_then(|q| {
+                q.branch
+                    .as_ref()
+                    .and_then(|reference| self.branch(reference, &refs).ok())
+                    .filter(|b| !q.opens_topic || new_line(b))
+            }),
         };
         let mut question_error = None;
         match question_binding {
@@ -1104,9 +1156,12 @@ impl Registry {
             Err(error) => return Err(error),
         }
         if let Some(limit) = self.parameters.drill_limit {
-            // 改寫立場後，那條線重新開始計數：之前問過的題不再算作繞圈
+            // 改寫立場後，那條線重新開始計數：之前問過的題不再算作繞圈（被新立場取代的線也一樣）
             for past in &mut self.recent_lines {
-                if past.as_ref().is_some_and(|l| revised.contains(l)) {
+                if past
+                    .as_ref()
+                    .is_some_and(|l| revised.contains(l) || superseded.contains(l))
+                {
                     *past = None;
                 }
             }
@@ -1344,7 +1399,7 @@ impl Registry {
     pub fn raw_axis_scores(&self) -> BTreeMap<String, f64> {
         self.branches
             .iter()
-            .filter(|b| b.status == "active")
+            .filter(|b| b.status == "active" || b.status == SUPERSEDED)
             .map(|branch| {
                 let mut seen = BTreeSet::new();
                 let raw = self
@@ -1392,7 +1447,8 @@ impl Registry {
                 .filter(|d| debts.insert(key(&d.question)))
                 .map(|d| self.parameters.debt_weights[d.kind.index()])
                 .sum();
-            branch.score = if branch.status == "active" {
+            // 已修正的線保留作紀錄，探索成果照算；待答問題已撤回
+            branch.score = if branch.status == "active" || branch.status == SUPERSEDED {
                 if self.parameters.uncapped_axes {
                     p
                 } else {

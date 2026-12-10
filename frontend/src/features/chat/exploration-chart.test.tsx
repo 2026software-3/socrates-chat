@@ -4,7 +4,7 @@ import { ExplorationChart } from './exploration-chart'
 import { renderApp, makeMe, mockMe } from '@/test/render'
 import type { ExplorationView } from '@/lib/types'
 
-const make = (n: number): ExplorationView => ({ schema_version: 'addc-exploration-v0.2', parameter_version: 'initial', experimental: true, status: 'partial', termination_reason: null, remaining_questions: [], axes: Array.from({ length: n }, (_, i) => ({ branch_id: `b${i}`, label: `核心論點${i}`, score: i === 0 ? 0 : 25, debt: 10, stance_summary: `完整主張${i}`, evidence_refs: [] })) })
+const make = (n: number): ExplorationView => ({ schema_version: 'addc-exploration-v0.2', parameter_version: 'initial', experimental: true, status: 'partial', termination_reason: null, remaining_questions: [], axes: Array.from({ length: n }, (_, i) => ({ branch_id: `b${i}`, label: `核心論點${i}`, score: i === 0 ? 0 : 25, debt: 10, stance_summary: `完整主張${i}`, evidence_refs: [], status: 'active' as const })) })
 
 describe('ExplorationChart', () => {
   it.each([0, 1, 2, 3, 5, 9])('renders %i actual axes without inventing dimensions', async (n) => {
@@ -35,6 +35,18 @@ it('keeps the radar axis cutoff configurable for local experiments', async () =>
   await screen.findByText('探索成果')
   expect(screen.getByTestId('exploration-radar')).toBeInTheDocument()
 })
+it('marks a line the student has since replaced as revised and keeps it on the map', async () => {
+  const view = make(3)
+  view.axes[0].status = 'superseded'
+  renderApp(<ExplorationChart view={view} />)
+  await screen.findByText('探索成果')
+  expect(screen.getAllByTestId('exploration-axis')).toHaveLength(3)
+  const marks = screen.getAllByTestId('exploration-superseded')
+  expect(marks).toHaveLength(1)
+  expect(marks[0]).toHaveTextContent('已修正')
+  expect(screen.getAllByTestId('exploration-axis')[0]).toContainElement(marks[0])
+})
+
 it('describes autonomous model termination without claiming the old closing rules were used', async () => {
   renderApp(<ExplorationChart view={{ ...make(3), termination_reason: 'MODEL_THRESHOLD_TOPIC_FINISHED' }} />)
   expect(await screen.findByText(/依探索模型自主收尾/)).toBeInTheDocument()

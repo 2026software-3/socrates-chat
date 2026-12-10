@@ -85,6 +85,9 @@ pub enum BranchOperation {
         proposition: String,
         label: String,
         evidence: String,
+        /// 學生放棄舊立場、改採這個新立場時，被取代的舊線（標為已修正，保留作紀錄）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supersedes: Option<String>,
     },
     Update {
         branch: String,

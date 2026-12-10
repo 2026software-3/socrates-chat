@@ -39,7 +39,7 @@ pub fn exploration_schema() -> Value {
 /// exploration 物件。`strategy` 只在策略模式才放進 schema；`previous_question` 是事件上一題 ID 的型別。
 fn exploration_object(with_strategy: bool, previous_question: Value) -> Value {
     let branch_ops = json!({"anyOf":[
-        object(json!({"op":enumeration(&["ADD"]),"reference":string(),"proposition":string(),"label":string(),"evidence":string()})),
+        object(json!({"op":enumeration(&["ADD"]),"reference":string(),"proposition":string(),"label":string(),"evidence":string(),"supersedes":nullable(string())})),
         object(json!({"op":enumeration(&["UPDATE"]),"branch":string(),"proposition":string(),"label":string(),"evidence":string()})),
         object(json!({"op":enumeration(&["MERGE"]),"branch":string(),"into":string(),"evidence":string()})),
         object(json!({"op":enumeration(&["REVISE"]),"branch":string(),"proposition":string(),"label":string(),"evidence":string(),"invalidate_events":array(string())})),
