@@ -235,6 +235,7 @@ fn merge_keeps_earliest_axis_and_recomputes_uncapped_ledger_with_deduplication()
             evidence_refs: vec![],
             score: 0.,
             debt: 0.,
+            revised_at: 0.,
         });
         for n in 0..12 {
             r.events.push(LedgerEvent {
@@ -293,7 +294,9 @@ fn same_words_can_answer_a_new_counterexample_when_meaning_and_question_are_new(
     apply(&mut r, b, Uuid::new_v4(), true).unwrap();
     assert_eq!(r.scores.p, 30.);
     assert_eq!(r.scores.d, 10.);
-    assert!(r.scores.h < 0.1);
+    // 線上已有 P 15，這次的進展打折：0.75 × e^(−15/60)
+    let gain = 0.75 * (-15. / socrates_chat_backend::dialogue_scoring::SATURATION_TAU).exp();
+    assert!((r.scores.h - 0.35 * (1. - gain)).abs() < 1e-9);
 }
 
 #[test]
@@ -977,7 +980,12 @@ fn overstated_progress_keeps_valid_events_but_never_invents_unobserved_h() {
         .unwrap();
     assert_eq!(r.scores.p, 25.);
     assert!(e.progress_observed);
-    assert!((r.scores.h - (r.parameters.beta * h + (1. - r.parameters.beta) * 0.5)).abs() < 1e-12);
+    // 新理由落在已有 P 15 的線上，進展打折
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(15., 0.);
+    assert!(
+        (r.scores.h - (r.parameters.beta * h + (1. - r.parameters.beta) * (1. - gain))).abs()
+            < 1e-12
+    );
     let mut empty_batch = empty();
     empty_batch["progress_class"] = json!("MINOR_CLARIFICATION");
     empty_batch["current_topic_status"] = json!("clarified");
@@ -1067,4 +1075,86 @@ fn ambiguous_clarification_retains_only_the_verified_existing_debt_without_scori
     ));
     b["relation"] = json!("off_topic");
     assert!(!r.bind_verified_clarification(&Batch::parse(&b).unwrap(), Uuid::new_v4(), "Why?"));
+}
+
+fn reason_on(branch: &str, proposition: &str) -> serde_json::Value {
+    let mut b = empty();
+    b["events"] = json!([{"branch":branch,"kind":"NEW_REASON","proposition":proposition,"evidence":"because","previous_question_id":null}]);
+    b["progress_class"] = json!("NEW_REASON");
+    b
+}
+
+#[test]
+fn new_content_on_a_deep_line_counts_less_toward_h() {
+    use socrates_chat_backend::dialogue_scoring::SATURATION_TAU;
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    apply(&mut r, first(), Uuid::new_v4(), true).unwrap();
+    let branch = r.branches[0].id.clone();
+    let (mut expected, mut undiscounted) = (r.scores.h, r.scores.h);
+    for i in 0..6 {
+        let p_before = r.branches[0].score;
+        apply(
+            &mut r,
+            reason_on(&branch, &format!("Reason {i}")),
+            Uuid::new_v4(),
+            true,
+        )
+        .unwrap();
+        let gain = 0.5 * (-p_before / SATURATION_TAU).exp();
+        expected = 0.65 * expected + 0.35 * (1. - gain);
+        undiscounted = 0.65 * undiscounted + 0.35 * 0.5;
+        assert!(
+            (r.scores.h - expected).abs() < 1e-9,
+            "turn {i}: {} vs {expected}",
+            r.scores.h
+        );
+    }
+    assert_eq!(r.branches[0].score, 75.);
+    // 不打折時 H 收斂在 1 − 0.5；打折後同一條線越挖越深，H 繼續往上
+    assert!(r.scores.h > undiscounted + 0.15);
+    assert_eq!(r.branches[0].revised_at, 0.);
+}
+
+#[test]
+fn a_revised_stance_restarts_the_line_and_core_claims_are_not_discounted() {
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    apply(&mut r, first(), Uuid::new_v4(), true).unwrap();
+    let branch = r.branches[0].id.clone();
+    for i in 0..5 {
+        apply(
+            &mut r,
+            reason_on(&branch, &format!("Reason {i}")),
+            Uuid::new_v4(),
+            true,
+        )
+        .unwrap();
+    }
+    assert_eq!(r.branches[0].score, 65.);
+
+    // 改寫立場那回合不打折，之後從改寫時的 P 重新起算
+    let mut b = reason_on(&branch, "Life outweighs the rule");
+    b["branch_operations"] = json!([{"op":"REVISE","branch":branch,"proposition":"Revised claim","label":"Revision","evidence":"prefer","invalidate_events":[]}]);
+    let h = r.scores.h;
+    apply(&mut r, b, Uuid::new_v4(), true).unwrap();
+    assert!((r.scores.h - (0.65 * h + 0.35 * 0.5)).abs() < 1e-9);
+    assert_eq!(r.branches[0].revised_at, r.branches[0].score);
+    let h = r.scores.h;
+    apply(
+        &mut r,
+        reason_on(&branch, "Fresh reason after revising"),
+        Uuid::new_v4(),
+        true,
+    )
+    .unwrap();
+    assert!((r.scores.h - (0.65 * h + 0.35 * 0.5)).abs() < 1e-9);
+    let saved = serde_json::to_value(&r).unwrap();
+    assert!(saved["branches"][0]["revised_at"].as_f64().unwrap() > 0.);
+
+    // 新的核心主張不打折
+    let mut b = empty();
+    b["events"] = json!([{"branch":branch,"kind":"CORE_CLAIM","proposition":"A new core claim","evidence":"pulling","previous_question_id":null}]);
+    b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    let h = r.scores.h;
+    apply(&mut r, b, Uuid::new_v4(), true).unwrap();
+    assert!((r.scores.h - 0.65 * h).abs() < 1e-9);
 }

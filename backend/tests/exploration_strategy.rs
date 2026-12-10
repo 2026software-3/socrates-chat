@@ -189,7 +189,9 @@ fn phase_a_keeps_verified_events_when_strategy_shape_is_invalid_and_binds_server
         )
         .unwrap();
     assert!(e.scores.p > before.p);
-    assert_eq!(e.scores.h, 0.175);
+    // 新理由落在已有 P 5 的線上：0.35 × (1 − 0.5 × e^(−5/60))
+    let gain = 0.5 * socrates_chat_backend::dialogue_scoring::saturation_factor(5., 0.);
+    assert!((e.scores.h - 0.35 * (1. - gain)).abs() < 1e-12);
     assert!(e.progress_observed);
     let expected_scores = e.scores;
     assert_ne!(
