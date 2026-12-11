@@ -48,6 +48,10 @@ services:
       INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
       DEMO_MODE: ${SCAN_DEMO_MODE:-false}
       LOG_FORMAT: json
+      # 比照 staging 啟用語音引擎：啟動時載入 ONNX Runtime 與兩個模型，載入失敗 app 就起不來。
+      # 不登錄 ASR／TTS 節點，所以不需要語音服務或金鑰。
+      VOICE_VAD_MODEL: /models/silero_vad.onnx
+      VOICE_TURN_MODEL: /models/smart-turn-v3.2-cpu.onnx
       GIT_COMMIT: ${SCAN_GIT_COMMIT:-scan}
       OPENAI_MODEL: ${SCAN_OPENAI_MODEL:-gpt-4.1-mini}
       # OAuth／加密金鑰僅使用無效的合成佔位值，避免真實憑證進入組員環境；啟動時僅需連網發現 Google OIDC 公開文件
@@ -56,14 +60,30 @@ services:
       ADMIN_EMAILS: ${SCAN_ADMIN_EMAILS:-scan-admin@example.test}
       ADMIN_INITIAL_PASSWORD: ${SCAN_ADMIN_INITIAL_PASSWORD:-ScanAdminPass123!}
       TEACHER_KEY_ENCRYPTION_KEYS: ${SCAN_ENCRYPTION_KEY:-k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+    volumes:
+      - voice_models_scan:/models:ro
     depends_on:
       db:
         condition: service_healthy
+      voice-models:
+        condition: service_completed_successfully
     # 固定 IP 與獨立 edge 網路，比照 staging／prod 讓 Pingap DNS 快取（TTL 600s）在 app 重建後仍指向同一位址（S-16）
     networks:
       default: {}
       edge:
         ipv4_address: 172.29.251.10
+
+  # 一次性：下載語音引擎要讀的兩個 ONNX 模型（固定版本、SHA256 驗證；腳本與 staging 共用）。
+  voice-models:
+    image: curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+    restart: "no"
+    mem_limit: 64m
+    # 寫入命名卷需要 root（映像預設是 curl_user）
+    user: "0:0"
+    entrypoint: ["sh", "/fetch-voice-models.sh"]
+    volumes:
+      - voice_models_scan:/models
+      - ./docker/staging/fetch-voice-models.sh:/fetch-voice-models.sh:ro
 
   # 刻意不 depends_on app：app 尚未就緒或重啟時代理仍維持存活並回停機頁（S-16）。
   proxy:
@@ -104,3 +124,4 @@ networks:
 
 volumes:
   pgdata_scan: {}
+  voice_models_scan: {}

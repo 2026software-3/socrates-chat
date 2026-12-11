@@ -52,6 +52,7 @@ docker compose -f docker-compose.scan.yml down -v
 | 內部端點隔離 | `INTERNAL_LISTEN_ADDR=0.0.0.0:3001` | **相同**（公開埠不掛 `/internal/cascade/*`，`POST` 回 `405`） |
 | 代理來源信任 | `TRUSTED_PROXIES=172.16.0.0/12` | **相同** |
 | 示範模式與日誌 | `DEMO_MODE=false`、`LOG_FORMAT=json` | **相同** |
+| 語音引擎 | 設定 `VOICE_VAD_MODEL`、`VOICE_TURN_MODEL`，ASR／TTS 節點由管理頁登錄 | 引擎**相同**啟用（一次性服務 `voice-models` 下載模型，第一次啟動需連網）；不登錄 ASR／TTS 節點，語音對話不可用 |
 | 連線協定與 Cookie | HTTPS（Cloudflare Tunnel）＋`COOKIE_SECURE=true` | 本機 HTTP（`APP_BASE_URL=http://127.0.0.1:3080`、`COOKIE_SECURE=false`），方便 ZAP／curl 直接掃描 |
 | 憑證與外部服務 | 真實 Google OAuth、教師金鑰加密金鑰、系統 AI key、SMTP | 全數改用無效合成佔位值；不設外部 AI key 與 SMTP，避免外洩或產生費用 |
 

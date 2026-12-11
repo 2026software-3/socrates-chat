@@ -9,6 +9,7 @@ on:
       - "frontend/**"
       - "docs/api/openapi.json"
       - "docker/proxy/**"
+      - "docker/staging/fetch-voice-models.sh"
       - "docker-compose.scan.yml"
       - ".github/workflows/image.yml"
   pull_request:
@@ -18,6 +19,7 @@ on:
       - "frontend/**"
       - "docs/api/openapi.json"
       - "docker/proxy/**"
+      - "docker/staging/fetch-voice-models.sh"
       - "docker-compose.scan.yml"
       - ".github/workflows/image.yml"
   workflow_dispatch:
@@ -102,6 +104,15 @@ jobs:
             docker compose -f docker-compose.scan.yml logs
             exit 1
           fi
+
+          # 語音引擎要真的啟用：確認執行中的 app 行程已載入 ONNX Runtime。
+          # 只看 /ready 不夠，VOICE_VAD_MODEL 沒帶進容器時 app 一樣會就緒。
+          app_pid=$(docker inspect -f '{{.State.Pid}}' "$(docker compose -f docker-compose.scan.yml ps -q app)")
+          if ! sudo grep -q 'libonnxruntime\.so' "/proc/$app_pid/maps"; then
+            echo "::error::app did not load ONNX Runtime; the voice engine is not enabled"
+            exit 1
+          fi
+          echo "ONNX Runtime is loaded in the app process"
 
           proxy_health_code=$(curl -s -o /tmp/proxy_health.txt -w '%{http_code}' http://127.0.0.1:3080/proxy-health)
           echo "GET /proxy-health -> $proxy_health_code"
