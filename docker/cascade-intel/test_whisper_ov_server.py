@@ -249,7 +249,10 @@ class ShortTranscriberTest(unittest.TestCase):
 
         def segment(text, no_speech_prob, avg_logprob):
             return SimpleNamespace(
-                text=text, no_speech_prob=no_speech_prob, avg_logprob=avg_logprob
+                text=text,
+                no_speech_prob=no_speech_prob,
+                avg_logprob=avg_logprob,
+                compression_ratio=1.0,
             )
 
         class Model:
@@ -267,6 +270,22 @@ class ShortTranscriberTest(unittest.TestCase):
         self.assertEqual(text, "我同意但是")
         self.assertEqual(seen["language"], "zh")
         self.assertFalse(seen["condition_on_previous_text"])
+
+    def test_repetition_loops_are_dropped_even_when_confident(self):
+        # 只跑 temperature=0 之後，重複迴圈不會再被重試，而它的信心分數通常很好看
+        def segment(text, compression_ratio):
+            return SimpleNamespace(
+                text=text,
+                no_speech_prob=0.05,
+                avg_logprob=-0.2,
+                compression_ratio=compression_ratio,
+            )
+
+        class Model:
+            def transcribe(self, samples, **options):
+                return iter([segment("我同意", 2.4), segment("謝謝" * 20, 2.5)]), None
+
+        self.assertEqual(make_short_transcriber(Model())(tone(1.0), "zh"), "我同意")
 
     def test_low_confidence_audio_is_not_retried_at_higher_temperatures(self):
         # 沒指定 temperature 時 faster-whisper 會依序用六個溫度重試，一段回音要花 3–6 秒

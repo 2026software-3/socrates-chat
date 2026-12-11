@@ -36,6 +36,8 @@ MIN_RMS = 0.003
 # 實際人聲短於這個秒數的音訊改走有信心過濾的 CPU 辨識。
 SHORT_SECONDS = 2.0
 SHORT_MODEL = "small"
+# 壓縮率超過這個值的段落當成重複迴圈丟掉（faster-whisper 判定重試的預設門檻）。
+MAX_COMPRESSION_RATIO = 2.4
 PERF_LOG = os.environ.get("WHISPER_PERF_LOG")
 
 
@@ -93,9 +95,10 @@ def voiced_seconds(samples: np.ndarray) -> float:
 
 
 def make_short_transcriber(model):
-    """model 是 faster-whisper 的 WhisperModel；回傳的函式丟掉信心不足的段落。
+    """model 是 faster-whisper 的 WhisperModel；回傳的函式丟掉信心不足與重複迴圈的段落。
 
     temperature 只給 0：預設會在信心低時換六個溫度重試，回音正好是信心低的音訊，單段要花 3–6 秒。
+    不重試之後，重複迴圈要在這裡擋：它的信心分數通常過得了 keep_segment。
     """
 
     def transcribe(samples, language):
@@ -106,7 +109,12 @@ def make_short_transcriber(model):
             temperature=0.0,
             condition_on_previous_text=False,
         )
-        return "".join(s.text for s in segments if keep_segment(s.no_speech_prob, s.avg_logprob))
+        return "".join(
+            s.text
+            for s in segments
+            if keep_segment(s.no_speech_prob, s.avg_logprob)
+            and s.compression_ratio <= MAX_COMPRESSION_RATIO
+        )
 
     return transcribe
 
