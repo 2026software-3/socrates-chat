@@ -2,8 +2,8 @@
 
 本文件描述目前的部署：主機 `msi_cubi`（Ubuntu、Core Ultra 5 322、14 GB；Intel iGPU＋NPU，沒有 NVIDIA）上的兩套獨立環境，**正式環境**（NTNU 使用）與 **staging**（預覽與測試）。
 
-- 部署相關的版控檔案：`docker-compose.yml`、`docker-compose.intel.yml`、`docker-compose.msi-prod.yml`、`docker-compose.tunnel.yml`（正式環境）、`docker-compose.staging.yml`（staging）、`docker/proxy/`、`scripts/host/`、`.github/workflows/prod-deploy.yml`、`staging-deploy.yml`。
-- 秘密只存在主機上，不進版控：正式的 `.env`、staging 的 `.env.staging` 與 `.staging-credentials`。
+- 部署相關的版控檔案：`docker-compose.yml`、`docker-compose.intel.yml`、`docker-compose.msi-prod.yml`、`docker-compose.tunnel.yml`（正式環境）、`docker-compose.staging.yml`（staging）、`deploy/prod.env`、`deploy/staging.env`、`deploy/*.secrets.example`、`docker/proxy/`、`scripts/host/`、`.github/workflows/prod-deploy.yml`、`staging-deploy.yml`。
+- 秘密與個資只存在主機上，不進版控：正式的 `.env`（見 `deploy/prod.secrets.example`）、staging 的 `.env.staging`（見 `deploy/staging.secrets.example`）與 `.staging-credentials`。非機密應用設定統一寫在進版控的 `deploy/prod.env` 與 `deploy/staging.env`，隨 PR 與自動部署生效。
 - 規格上正式環境的部署方式仍未定案（S-09）；本文件是實際做法，不代表規格決策。
 
 ## 1. 環境總覽
@@ -68,32 +68,51 @@ staging：同一條 tunnel → staging-proxy:80 → staging-app:3000 → staging
 CSRF 只認 `APP_BASE_URL` 一個網址，換網址要照順序做：
 
 1. 在 Cloudflare 建好新的主機名稱（自訂主機名稱或同帳號的 DNS 記錄）與 tunnel ingress；先確認新網址的首頁回 200。
-2. 改正式 `.env` 的 `APP_PUBLIC_URL`（staging 改 `.env` 的 `STAGING_PUBLIC_URL`），重建對應的 app（見 §4「手動操作」）。不改的話登入與所有寫入都會被 CSRF 擋掉。
+2. 修改進版控的 `deploy/prod.env`（正式）或 `deploy/staging.env`（staging）的 `APP_BASE_URL` 並透過 PR 部署（或緊急時於對應 compose 流程重建對應的 app）。不改的話登入與所有寫入都會被 CSRF 擋掉。
 3. 到 Google Cloud Console 把 OAuth 的重新導向 URI（`<網址>/api/auth/google/callback`）與授權來源換成新網址。正式與 staging 各有一組。
 4. 通知使用者。
 
 ## 3. 設定與秘密
 
-正式環境 `.env`（只在主機上）：
+環境變數拆成兩層：**進版控的非機密設定**（`deploy/prod.env`、`deploy/staging.env`）與**主機端純秘密檔**（`/var/lib/socrates-prod/.env`、`/var/lib/socrates-staging/.env.staging`）。Compose 先載入主機端秘密檔，再載入對應的 `deploy/*.env`，因此 `deploy/*.env` 中取消註解的設定會覆蓋主機檔案裡的同名舊設定並隨自動部署生效。
 
-- `APP_PUBLIC_URL`：學生實際開啟的網址，容器內變成 `APP_BASE_URL`。
-- `TRUSTED_PROXIES=172.16.0.0/12`：必填，沒設 `app` 不會啟動。
-- `APP_IMAGE_TAG`、`CASCADE_INTEL_TAG`：映像 tag。自動部署時 `APP_IMAGE_TAG` 由部署腳本以命令列變數覆寫。
-- `CLOUDFLARE_TUNNEL_TOKEN`（`cloudflared` 用）、`CASCADE_LLM_TOKEN`（cascade 用）。
-- `ADMIN_EMAILS`：啟動時建立管理者帳號的信箱（見 §10）。
-- `TEACHER_KEY_ENCRYPTION_KEYS`：加密資料庫裡教師 AI key 的金鑰。**遺失就解不開資料庫裡所有 key**，要另外存一份。
-- `DEMO_MODE` 不設定（見 §11）。`SMTP_*`、`COMPLAINT_TO` 見 §9。
+### 進版控設定（`deploy/prod.env`、`deploy/staging.env`）
 
-staging `.env.staging`（只在主機上，與正式的 `.env` 分開）：
+- 涵蓋所有非機密應用設定：`APP_BASE_URL`、`COOKIE_SECURE`、`TRUSTED_PROXIES`、`INTERNAL_LISTEN_ADDR`、`LOG_*`、`TRACE_*`、`SERVICE_PROBE_INTERVAL_SECS`、`DATABASE_MAX_CONNECTIONS`、`LOGIN_RATE_*`、`AI_USAGE_*`、`WRAP_UP_TURN`、`MAX_TURNS`、`LANGUAGE_GUARD_*`、逾時參數、`OPENAI_MODEL`、`VOICE_*`、`OPENAI_STT_*`/`OPENAI_TTS_*`、`MONITORED_SERVICES`、正式環境 `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURITY`/`SMTP_FROM`、`EXPLORATION_*`、`BOOK_RECOMMENDATION_*`。
+- 新增或變更這些變數時直接改 PR 內的 `deploy/prod.env` / `deploy/staging.env`（由 `backend/tests/env_contract.rs` 檢查完整性與禁止機密外洩）。
+- 兩套環境分檔存放，避免 `staging-promote.sh` 的 `-X theirs` 合併把 staging 設定蓋到正式環境。
 
-- 不含 SMTP、客訴信箱、語音設定（`CASCADE_*`、STT／TTS）、tunnel token；staging 不寄信、不接語音。
-- `TEACHER_KEY_ENCRYPTION_KEYS` 要用 staging 自己的值，不與正式共用。
-- AI key 在 staging 的介面（「系統 AI」與教師 key）自己設定。
-- `STAGING_APP_IMAGE_TAG`（部署腳本設定）、`STAGING_PUBLIC_URL`（預設 `https://staging.se3socrateschat.ntnu.cc`）、`STAGING_DEMO_MODE`（預設 `false`）由命令列或部署腳本提供。
+### 主機端秘密檔（只在主機上，不進版控）
+
+正式環境 `/var/lib/socrates-prod/.env`（範本見 `deploy/prod.secrets.example`）：
+
+- 應用機密與個資：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ADMIN_EMAILS`、`TEACHER_KEY_ENCRYPTION_KEYS`（**遺失就解不開資料庫裡所有教師 key**，要另外存一份）、`CASCADE_LLM_TOKEN`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`COMPLAINT_TO`，以及選填的 `METRICS_TOKEN`、`GOOGLE_API_KEY`、`BRAVE_SEARCH_API_KEY`。
+- 主機／compose 層級參數：`CLOUDFLARE_TUNNEL_TOKEN`（`cloudflared` 用）、`APP_IMAGE_TAG`、`CASCADE_INTEL_TAG`（自動部署時由部署腳本覆寫，§4）、`PROXY_PORT`、`PROXY_TAILNET_IP`、`RENDER_GID`、`WHISPER_OV_DEVICE`。
+
+staging `/var/lib/socrates-staging/.env.staging`（範本見 `deploy/staging.secrets.example`，與正式的 `.env` 分開）：
+
+- 應用機密與個資：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ADMIN_EMAILS`、`TEACHER_KEY_ENCRYPTION_KEYS`（獨立金鑰，不與正式共用），以及選填的 `METRICS_TOKEN`、`GOOGLE_API_KEY`、`BRAVE_SEARCH_API_KEY`。
+- 不含 SMTP、客訴信箱、語音 cascade 設定、tunnel token；staging 不寄信、不接本機語音。
+- `STAGING_APP_IMAGE_TAG`（部署腳本設定）與 `STAGING_DEMO_MODE`（預設 `false`）由命令列或部署腳本傳入，不寫在 `.env.staging`。
+
+### 從舊版主機 `.env` 遷移到分層設定
+
+若主機 `.env` / `.env.staging` 仍留有舊版非機密設定（`OPENAI_MODEL`、正式 `SMTP_HOST`/`SMTP_FROM`/`SMTP_PORT`/`SMTP_SECURITY`、staging 現行 `EXPLORATION_*` 實驗參數），可使用互動式遷移精靈逐步完成（支援在本機或透過 `--ssh` 直接在精靈內授權 `sudo`，只抽取非機密白名單鍵並於備份後原地瘦身）：
+
+```bash
+python3 scripts/migrate_deploy_env.py                  # 第 1–3 階段：補齊 deploy/*.env 並產出部署檢核
+python3 scripts/migrate_deploy_env.py --stage prune    # 部署確認後第 4 階段：瘦身主機 .env / .env.staging
+```
+
+手動步驟如下：
+
+1. 先從 `msi_cubi` 讀出尚未寫進 `deploy/*.env` 的值（`deploy/*.env` 內標有 `# TODO:` 的段落），透過 PR 補齊並取消註解。
+2. 部署一次讓容器改讀 `deploy/*.env` 確認運作正常。
+3. 再從主機 `/var/lib/socrates-prod/.env` 與 `/var/lib/socrates-staging/.env.staging` 刪掉非機密舊設定，只保留 `deploy/*.secrets.example` 列出的項目。
 
 AI 金鑰：後端不讀 `.apikeylist`，也不讀 `OPENAI_API_KEYS`。系統用途的 AI（個人練習、翻譯、主張分組、公告翻譯等）要先在「系統 AI」設定模型與 key，設定前這些功能不可用；教師 key 與教室 AI 不受影響。
 
-改環境變數後要重建容器才會生效（§4「手動操作」）。
+改主機端秘密檔後要重建容器才會生效（§5「手動操作」）；改 `deploy/*.env` 則經 PR 合併並觸發自動部署即可。
 
 ## 4. 部署
 
@@ -150,7 +169,7 @@ AI 金鑰：後端不讀 `.apikeylist`，也不讀 `OPENAI_API_KEYS`。系統用
 
 ## 5. 手動操作
 
-日常一律走自動部署。手動操作只用在改環境變數、單獨重啟容器、或緊急情況。`ray520` 在 `docker` 群組，能用 docker 等同 root。
+日常一律走自動部署（含修改 `deploy/prod.env`、`deploy/staging.env`）。手動操作只用在修改主機端秘密檔、單獨重啟容器、或緊急情況。`ray520` 在 `docker` 群組，能用 docker 等同 root。
 
 ### 讓管理者直接改環境變數檔
 
@@ -316,7 +335,7 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 
 ### 內部端點只在 tailnet（`INTERNAL_LISTEN_ADDR`）
 
-`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 不再有這些路由，只有 tailnet 連得到（設定在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
+`/internal/cascade/*` 由後端獨立的 3001 提供，公開的 3000 不再有這些路由，只有 tailnet 連得到（`INTERNAL_LISTEN_ADDR` 設定在 `deploy/prod.env`、`deploy/staging.env`，埠映射在 `docker-compose.msi-prod.yml`、`docker-compose.staging.yml`，隨自動部署生效）：
 
 | 環境 | 後端內部埠（容器內） | msi_cubi 對 tailnet 開的位址 | msi_cubi 自己的 cascade 回呼 |
 | --- | --- | --- | --- |
@@ -363,11 +382,16 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
 
 ## 9. 客訴通知信（SMTP）
 
-客訴表單（`/complaint`）與管理者的「客訴」頁（`/admin/complaints`）不需要設定就能用；沒設定 SMTP 時客訴照常存資料庫，寄信狀態顯示「未寄信（尚未設定 SMTP）」。要讓管理者收到通知信，在正式的 `.env` 加上（變數說明見 `.env.example`）：
+客訴表單（`/complaint`）與管理者的「客訴」頁（`/admin/complaints`）不需要設定就能用；沒設定 SMTP 時客訴照常存資料庫，寄信狀態顯示「未寄信（尚未設定 SMTP）」。要讓管理者收到通知信，請在進版控的 `deploy/prod.env` 設定非機密項目，並在主機 `.env` 設定帳號密碼與收件信箱（變數說明見 `.env.example`）：
 
+`deploy/prod.env`：
 ```
 SMTP_HOST=...
 SMTP_FROM=Socrates <noreply@example.edu>
+```
+
+主機端 `/var/lib/socrates-prod/.env`：
+```
 COMPLAINT_TO=admin1@example.edu,admin2@example.edu
 SMTP_USERNAME=...
 SMTP_PASSWORD=...
@@ -375,7 +399,7 @@ SMTP_PASSWORD=...
 
 - `SMTP_HOST`、`SMTP_FROM`、`COMPLAINT_TO` 缺任何一項就視為沒啟用；格式錯誤時後端啟動會失敗並指出是哪個變數（不印出位址或密碼）。
 - 預設用 STARTTLS（埠 587）；Gmail 這類服務要用應用程式密碼。`SMTP_SECURITY=tls` 走埠 465；`none` 只給本機測試。
-- 改 `.env` 後要重建 `app`（`--force-recreate`）才會生效。
+- 改主機 `.env` 後要手動重建 `app`（`--force-recreate`）才會生效；改 `deploy/prod.env` 則隨自動部署生效。
 - 寄信失敗不影響提交者。管理者在「客訴」頁看到「寄信失敗」、一直停在「寄送中」（寄送途中後端重啟）或「未寄信」（設定 SMTP 之前送出的）時，可按「重寄通知信」；已寄出的沒有這個按鈕。注意：「寄送中」其實仍在寄的時候按重寄可能寄出兩封。
 - 日誌只會有客訴編號與失敗類別（`build`／`timeout`／`transport`）。要查原因請直接測 SMTP 連線。
 - 信件不含學號、電子郵件與對話原文；描述的原文只在信件內文與管理者的「客訴」頁。
@@ -406,7 +430,7 @@ SMTP_PASSWORD=...
 
 ## 11. 示範模式
 
-正式環境**沒有開** `DEMO_MODE`（`.env` 沒有這一項）。需要發表時可以在 `.env` 加 `DEMO_MODE=true` 並重建 `app`，但注意正式環境是**公開網址**：
+正式環境固定設為 `DEMO_MODE=false`（`deploy/prod.env`）。需要發表時可在 `deploy/prod.env` 暫時改為 `DEMO_MODE=true` 並部署（或緊急時以環境變數覆寫重建 `app`），但注意正式環境是**公開網址**：
 
 - 示範教師與學生的密碼寫在原始碼裡、登入頁也會列出來，任何人都能用它們登入，看到所有示範資料。示範帳號不含管理者。以 `DEMO_MODE=true` 啟動會把既有的示範帳號重新啟用並重設成公開密碼。
 - 發表完成後把 `DEMO_MODE` 拿掉並重建 `app`：端點會回 404、登入頁不再列出帳號，但示範帳號仍帶著公開密碼，要在管理者介面停用或重設密碼。
@@ -436,7 +460,7 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 
 ### 語音引擎（Rust 直接協調，#842、S-19.1）：部署時自動啟用
 
-`VOICE_VAD_MODEL`、`VOICE_TURN_MODEL` 直接寫在 `docker-compose.staging.yml` 的 `staging-app`（不放 `.env.staging`；compose 的 `environment` 優先於 env_file）。語音走管理頁 `admin/services` 登錄的 ASR／TTS 節點（§8.6），不再用 S-19 的遠端 WebSocket 節點（§8.5；筆電的舊節點與兩邊的登錄列已於 2026-12-03 淘汰）。
+`VOICE_VAD_MODEL`、`VOICE_TURN_MODEL` 寫在進版控的 `deploy/staging.env`（經 PR 與自動部署生效；`docker-compose.staging.yml` 只保留容器拓樸與 `STAGING_DEMO_MODE`、`STAGING_APP_IMAGE_TAG`）。語音走管理頁 `admin/services` 登錄的 ASR／TTS 節點（§8.6），不再用 S-19 的遠端 WebSocket 節點（§8.5；筆電的舊節點與兩邊的登錄列已於 2026-12-03 淘汰）。
 
 模型檔由一次性服務 `staging-voice-models` 放進命名卷 `voice_models_staging`，`staging-app` 唯讀掛在 `/models`：
 
@@ -459,7 +483,7 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 ### 注意
 
 - `/var/lib/socrates-staging` 會被部署腳本 `git reset --hard`，**不要在那裡手動改程式**。
-- 改 `.env.staging` 後，用 §5 的指令加 `--force-recreate staging-app` 重建。
+- 改主機端 `.env.staging` 後，用 §5 的指令加 `--force-recreate staging-app` 重建；改 `deploy/staging.env` 則經 PR 合併並觸發自動部署即可。
 - 不要用 `down -v`。
 
 ## 13. 語音（cascade，Intel 版）
