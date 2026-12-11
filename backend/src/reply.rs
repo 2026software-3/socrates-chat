@@ -596,7 +596,9 @@ async fn generate(
                     .push_str(&crate::exploration_store::prompt(context, &conv.language));
             }
             if context.registry.strategy.is_some() {
-                crate::exploration_strategy::bound_messages(&mut req.messages);
+                if crate::exploration_strategy::bounds_history(&context.prompt_version) {
+                    crate::exploration_strategy::bound_messages(&mut req.messages);
+                }
                 if !exploration_structured && !structured {
                     crate::exploration_strategy::append_protocol_note(&mut req);
                 }
@@ -779,7 +781,7 @@ async fn generate(
                 "done",
                 json!({
                     "message_id": saved.message_id,
-                    "question_type": meta.question_type,
+                    "question_type": saved.question_type,
                     "stage": saved.stage,
                     "suggest_end": saved.suggest_end,
                     "ended": saved.ended,
@@ -1141,6 +1143,8 @@ fn log_attempt_failure(
 
 struct Saved {
     message_id: Uuid,
+    /// 存下的題型；學生要求結束、AI 沒再提問的動態回合一律是 `wrap_up`（見 `farewell_to_stop`）
+    question_type: Option<String>,
     stage: i16,
     suggest_end: bool,
     ended: bool,
@@ -1250,6 +1254,16 @@ pub(crate) async fn current_suggest_end(
     Ok(suggest_end(conv.converge_ready, coverage_ready, last_ai))
 }
 
+/// 動態維度的這回合是否是對「學生要求結束」的道別：分析標學生 `engagement: end`，而 AI 回覆沒有以問號結尾。
+/// 只決定是否給結束按鈕，不結束對話，所以分析即使之後被伺服器拒收也照用。
+fn farewell_to_stop(exploration: Option<&serde_json::Value>, text: &str) -> bool {
+    exploration
+        .and_then(|e| e.get("engagement"))
+        .and_then(serde_json::Value::as_str)
+        == Some("end")
+        && !ends_with_question(text)
+}
+
 /// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
 pub(crate) fn ends_with_question(text: &str) -> bool {
     text.trim_end_matches(|c: char| {
@@ -1283,6 +1297,14 @@ async fn save_reply(
         stage
     };
     let local = exploration.is_some_and(|c| c.registry.local_autonomy);
+    // 學生明確要求結束整個討論、AI 這回合沒有再提問：這則回覆就是道別，記成 wrap_up，畫面才會給結束按鈕
+    // （2026-12-08 規則，2026-12-11 需求方決定動態維度也維持請學生按「結束討論」、不自動結束）。
+    // staging 2026-12-09～10 學生要求結束的 21 個動態回合裡，9 個 AI 道別卻沒標 wrap_up，學生看不到按鈕。
+    let question_type = if local && farewell_to_stop(meta.exploration.as_ref(), text) {
+        Some("wrap_up".to_owned())
+    } else {
+        meta.question_type.clone()
+    };
     let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
     let (covered, coverage_ready) = if local {
         (Vec::new(), true)
@@ -1320,7 +1342,7 @@ async fn save_reply(
         // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
         if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
     } else if conv.dimension_rules { crate::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
-    .bind(&meta.question_type)
+    .bind(&question_type)
     .bind(&meta.reason)
     .bind(new_stage)
     .bind(converge_ready)
@@ -1389,8 +1411,9 @@ async fn save_reply(
         suggest_end: suggest_end(
             converge_ready,
             coverage_ready,
-            Some((text, meta.question_type.as_deref())),
+            Some((text, question_type.as_deref())),
         ),
+        question_type,
         ended,
         released: release,
     }))

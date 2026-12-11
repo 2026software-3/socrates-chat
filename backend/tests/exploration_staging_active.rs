@@ -390,3 +390,88 @@ async fn personal_practice_stays_legacy_without_dynamic_all(pool: PgPool) {
     let personal = personal_practice_conversation(&app, &a).await;
     assert!(state_row(&pool, &personal).await.is_none());
 }
+
+/// 學生要求結束整個討論時的一回合：AI 回覆 `reply`、題型 `question_type`，分析標 `engagement: end`、不再提問。
+async fn stop_request_turn(pool: &PgPool, reply: &str, question_type: &str) -> (String, Value) {
+    let a = actors(pool).await;
+    let mut exploration = batch();
+    exploration["engagement"] = json!("end");
+    exploration["current_topic_status"] = json!("open");
+    let body =
+        json!({"reply":reply,"question_type":question_type,"exploration":exploration}).to_string();
+    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(body.into_boxed_str())])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = start_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &id, "我想結束這次討論了").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    let (name, done) = events.last().unwrap().clone();
+    assert_eq!(name, "done", "{events:?}");
+    {
+        let requests = ai.requests.lock().unwrap();
+        assert!(
+            requests[0].system.contains("「結束討論」"),
+            "the dynamic prompt tells the AI to point at the end button"
+        );
+    }
+    let res = send(
+        &app,
+        json_req(
+            "GET",
+            &format!("/api/conversations/{id}"),
+            Some(&a.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let detail = json_body(res).await;
+    assert_eq!(
+        detail["suggest_end"], done["suggest_end"],
+        "a reloaded conversation shows the same end suggestion"
+    );
+    (id, done)
+}
+
+async fn stored_question_type(pool: &PgPool, id: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT question_type FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// staging 2026-12-09～10：學生要求結束的 21 個動態回合裡，9 個 AI 道別了卻沒標 `wrap_up`，畫面沒有結束按鈕
+/// （2026-12-08 修過的同一個問題）。學生要求結束、AI 沒再提問時，這則回覆就是道別，一定給結束按鈕；對話不自動結束。
+#[sqlx::test]
+async fn a_stop_request_answered_without_a_question_shows_the_end_button(pool: PgPool) {
+    let (id, done) = stop_request_turn(
+        &pool,
+        "好的，謝謝你今天的分享。想結束時請按「結束討論」。",
+        "reason",
+    )
+    .await;
+    assert_eq!(done["suggest_end"], json!(true), "{done}");
+    assert_eq!(done["ended"], json!(false), "the student still ends it");
+    assert_eq!(done["question_type"], json!("wrap_up"));
+    assert_eq!(
+        stored_question_type(&pool, &id).await.as_deref(),
+        Some("wrap_up")
+    );
+}
+
+#[sqlx::test]
+async fn a_stop_request_answered_with_a_question_keeps_its_type(pool: PgPool) {
+    let (id, done) = stop_request_turn(&pool, "結束之前，你最想留下哪個理由？", "reason").await;
+    assert_eq!(done["suggest_end"], json!(false), "{done}");
+    assert_eq!(
+        stored_question_type(&pool, &id).await.as_deref(),
+        Some("reason")
+    );
+}
