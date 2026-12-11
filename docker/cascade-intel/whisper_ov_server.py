@@ -7,7 +7,10 @@ POST /v1/audio/transcriptions（只回 {"text": ...}），轉接層與 cascade �
   補償：先過一道能量／長度門檻（太短或太小聲直接回空字串），再用與 faster-whisper 版相同的 Silero VAD
   （faster-whisper 內附的 ONNX 模型，CPU 跑）只留語音部分；沒有語音就不呼叫模型。
   其餘文字整理（繁體化、去片尾套語、提示詞回聲）沿用 whisper_text.py／whisper_echo.py。
-- NPU 的管線只有一條串流，請求以鎖排隊。
+- 短回音常被辨識成假文字，而 VAD 濾不掉（它本來就是人聲）。所以實際人聲短於 SHORT_SECONDS 的音訊改走
+  faster-whisper（CPU），套用同一套 keep_segment 信心過濾；其餘走 NPU。真正的短回答（「對」）也走 CPU，
+  代價是多約 1 秒。長度要看實際人聲而不是上傳長度：後端送來的音訊帶著 1 秒以上的收尾靜音。
+- NPU 的管線只有一條串流，請求以鎖排隊；短音訊不經過這個鎖。
 - 音訊只在記憶體中處理；記錄只含時間與長度，不含辨識文字。
 
 環境變數：WHISPER_OV_REPO（預設 OpenVINO/whisper-small-int8-ov）、WHISPER_OV_DEVICE（NPU／GPU／CPU，預設 NPU）、
@@ -24,12 +27,15 @@ import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from whisper_echo import is_prompt_echo, pick_prompt
-from whisper_text import normalize, strip_credits
+from whisper_text import keep_segment, normalize, strip_credits
 
 SAMPLE_RATE = 16000
 # 短於這個長度（秒）多半是爆音或誤觸；低於這個 RMS 約等於 -50 dBFS，是環境底噪等級。
 MIN_SECONDS = 0.3
 MIN_RMS = 0.003
+# 實際人聲短於這個秒數的音訊改走有信心過濾的 CPU 辨識。
+SHORT_SECONDS = 2.0
+SHORT_MODEL = "small"
 PERF_LOG = os.environ.get("WHISPER_PERF_LOG")
 
 
@@ -77,9 +83,32 @@ def speech_only(samples: np.ndarray) -> np.ndarray:
     return np.concatenate(parts).astype(np.float32) if parts else samples[:0]
 
 
-def create_app(transcribe, vad=None) -> FastAPI:
+def voiced_seconds(samples: np.ndarray) -> float:
+    """實際有人聲的秒數：不算停頓與頭尾靜音（speech_only 的預設參數會保留 2 秒內的停頓）。"""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    options = VadOptions(min_silence_duration_ms=100, speech_pad_ms=0)
+    spans = get_speech_timestamps(samples, options, sampling_rate=SAMPLE_RATE)
+    return sum(span["end"] - span["start"] for span in spans) / SAMPLE_RATE
+
+
+def make_short_transcriber(model):
+    """model 是 faster-whisper 的 WhisperModel；回傳的函式丟掉信心不足的段落。"""
+
+    def transcribe(samples, language):
+        segments, _ = model.transcribe(
+            samples, language=language, beam_size=5, condition_on_previous_text=False
+        )
+        return "".join(s.text for s in segments if keep_segment(s.no_speech_prob, s.avg_logprob))
+
+    return transcribe
+
+
+def create_app(transcribe, vad=None, transcribe_short=None, voiced=voiced_seconds) -> FastAPI:
     """transcribe(samples, language|None) -> str，由呼叫端注入（測試用假的，正式用 NPU 管線）。
-    vad(samples) -> samples：只留語音部分；預設不過濾（正式啟動時傳入 speech_only）。"""
+    vad(samples) -> samples：只留語音部分；預設不過濾（正式啟動時傳入 speech_only）。
+    transcribe_short(samples, language|None) -> str：人聲短於 SHORT_SECONDS（由 voiced(samples) 量）時改用它；
+    沒給就全部走 transcribe。"""
     app = FastAPI()
     lock = threading.Lock()
 
@@ -94,14 +123,19 @@ def create_app(transcribe, vad=None) -> FastAPI:
         except ValueError:
             raise HTTPException(status_code=400, detail="invalid audio") from None
         text = ""
+        short = False
         try:
             speech = vad(samples) if vad and is_speech(samples) else samples
         except Exception:
             raise HTTPException(status_code=500, detail="transcription failed") from None
         if is_speech(speech):
             try:
-                with lock:
-                    raw = transcribe(speech, language or None)
+                short = transcribe_short is not None and voiced(speech) < SHORT_SECONDS
+                if short:
+                    raw = transcribe_short(speech, language or None)
+                else:
+                    with lock:
+                        raw = transcribe(speech, language or None)
             except Exception:
                 raise HTTPException(status_code=500, detail="transcription failed") from None
             text = strip_credits(normalize(raw.strip(), language or "zh"))
@@ -119,6 +153,7 @@ def create_app(transcribe, vad=None) -> FastAPI:
                             "elapsed_s": round(elapsed, 3),
                             "rtf": round(elapsed / audio_s, 4) if audio_s else None,
                             "empty": not text,
+                            "engine": "cpu" if short else "npu",
                         }
                     )
                     + "\n"
@@ -142,6 +177,7 @@ def make_transcriber(pipeline):
 
 def main():
     import openvino_genai
+    from faster_whisper import WhisperModel
     from huggingface_hub import snapshot_download
 
     repo = os.environ.get("WHISPER_OV_REPO", "OpenVINO/whisper-small-int8-ov")
@@ -152,8 +188,13 @@ def main():
     transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh")
 
     speech_only(np.zeros(SAMPLE_RATE, dtype=np.float32))  # 預熱 VAD 模型載入
+    # 短音訊用的 CPU 模型；第一次啟動會下載到 HF 快取
+    transcribe_short = make_short_transcriber(
+        WhisperModel(SHORT_MODEL, device="cpu", compute_type="int8")
+    )
+    transcribe_short(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh")
     uvicorn.run(
-        create_app(transcribe, vad=speech_only),
+        create_app(transcribe, vad=speech_only, transcribe_short=transcribe_short),
         host=os.environ.get("WHISPER_HOST", "0.0.0.0"),
         port=int(os.environ.get("WHISPER_PORT", "8101")),
         access_log=False,
