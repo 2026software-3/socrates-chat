@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw'
 
 export const defaultHandlers = [
+  http.get('/api/conversations/:id/recommendations', () => HttpResponse.json({ status: 'no_results', recommendations: [], teacher_reference_list: [], error_code: null, retry_at: null, can_retry: false })),
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
@@ -26,6 +27,26 @@ export const defaultHandlers = [
       cleanup: { last_success_at: null },
       stats_available: true,
       requests: { total: 10, error_5xx_ratio: 0, p95_ms: 100 },
+      open_complaints: 0,
+      active_error_fingerprints: 0,
+    }),
+  ),
+  http.get('/api/admin/health/timeseries', ({ request }) => {
+    const periodDays = Number(new URL(request.url).searchParams.get('period_days') ?? '1') || 1
+    return HttpResponse.json({
+      period_days: periodDays,
+      bucket: periodDays > 7 ? 'day' : 'hour',
+      requests_available: true,
+      requests: [],
+      diagnostics_available: true,
+      diagnostic_breakdown: [],
+    })
+  }),
+  http.get('/api/admin/audit-logs', () => HttpResponse.json({ items: [], next_cursor: null })),
+  http.get('/api/admin/ai-jobs', () =>
+    HttpResponse.json({
+      summary: { pending: 0, stale: 0, failed_24h: 0, ready_24h: 0 },
+      items: [],
     }),
   ),
   http.get('/api/demo/accounts', () => HttpResponse.json({ error: { code: 'not_found', request_id: 'test' } }, { status: 404 })),

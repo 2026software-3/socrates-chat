@@ -57,16 +57,35 @@ const SAMPLE_METRICS = [
   'socrates_background_jobs_total{job="summary",outcome="ok"} 7',
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.05"} 10',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.1"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="+Inf"} 12',
+  '# TYPE socrates_translations_total counter',
+  'socrates_translations_total{provider="google",outcome="ok"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.2"} 5',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.4"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="+Inf"} 6',
   '# TYPE socrates_voice_service_requests_total counter',
   'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
   'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
   'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
   '# TYPE socrates_voice_turn_failures_total counter',
   'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
+  '# TYPE socrates_voice_turn_funnel_total counter',
+  'socrates_voice_turn_funnel_total{stage="speech_detected"} 40',
+  'socrates_voice_turn_funnel_total{stage="too_short"} 2',
+  'socrates_voice_turn_funnel_total{stage="asr_requested"} 38',
+  'socrates_voice_turn_funnel_total{stage="empty_transcript"} 3',
+  'socrates_voice_turn_funnel_total{stage="transcribed"} 35',
+  'socrates_voice_turn_funnel_total{stage="delivered"} 34',
   '# TYPE socrates_complaint_mails_total counter',
   'socrates_complaint_mails_total{outcome="sent"} 3',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
+  '# TYPE socrates_trace_spans_dropped_total counter',
+  'socrates_trace_spans_dropped_total{reason="hourly_cap"} 4',
+  '# TYPE socrates_error_fingerprints_dropped_total counter',
+  'socrates_error_fingerprints_dropped_total{reason="bucket_cap"} 5',
 ].join('\n')
 
 function mockMetrics(respond: () => Response = () => new HttpResponse(SAMPLE_METRICS, { status: 200, headers: { 'content-type': PROM_CONTENT_TYPE } })) {
@@ -143,7 +162,35 @@ describe('MetricsPage', () => {
     expect(screen.getByText('語音回合失敗原因')).toBeInTheDocument()
     expect(screen.getByText('asr_failed')).toBeInTheDocument()
 
+    // 語音漏斗：送到 AI 的比率（34 ÷ 40）與每一關的次數，依漏斗順序
+    expect(screen.getByText('語音回合漏斗')).toBeInTheDocument()
+    expect(screen.getByTestId('voice-delivery-rate')).toHaveTextContent('85%')
+    const funnel = screen.getByText('語音回合漏斗').closest('div')!
+    const labels = ['偵測到開口', '太短，沒送辨識', '送去辨識', '辨識無內容', '辨識出文字', '已交給 AI']
+    expect(within(funnel).getAllByText(/^(偵測到開口|太短，沒送辨識|送去辨識|辨識無內容|辨識出文字|已交給 AI)$/).map((el) => el.textContent)).toEqual(labels)
+    expect(within(funnel).getByText('偵測到開口').nextSibling).toHaveTextContent('40')
+    expect(within(funnel).getByText('已交給 AI').nextSibling).toHaveTextContent('34')
+
     expect(container.textContent).not.toContain('@')
+  })
+
+  it('shows a dash instead of a funnel before any voice turn happened', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockMetrics(
+      () =>
+        new HttpResponse(
+          SAMPLE_METRICS.split('\n')
+            .filter((line) => !line.includes('socrates_voice_turn_funnel_total'))
+            .join('\n'),
+          { status: 200, headers: { 'content-type': PROM_CONTENT_TYPE } },
+        ),
+    )
+
+    renderApp(<MetricsPage />, { route: '/admin/metrics' })
+
+    const title = await screen.findByText('語音回合漏斗')
+    expect(within(title.closest('div')!).getByText('—')).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-delivery-rate')).not.toBeInTheDocument()
   })
 
   it('switches the HTTP route table to cards on mobile/tablet viewports (< 1024px)', async () => {
@@ -275,5 +322,54 @@ describe('MetricsPage', () => {
 
     await user.click(screen.getByRole('button', { name: '複製原始文字' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('無法複製到剪貼簿，請手動選取內容。')
+  })
+
+  it('filters and sorts routes and shows probe p95, dropped counters, and persisted trend chart', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockMetrics()
+    server.use(
+      http.get('/api/admin/health/timeseries', () =>
+        HttpResponse.json({
+          period_days: 1,
+          bucket: 'hour',
+          requests_available: true,
+          requests: [
+            {
+              bucket: '2026-12-03T01:00:00Z',
+              total: 30,
+              status_2xx: 28,
+              status_3xx: 0,
+              status_4xx: 1,
+              status_5xx: 1,
+              p95_ms: 250,
+            },
+          ],
+          diagnostics_available: true,
+          diagnostic_breakdown: [],
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+
+    renderApp(<MetricsPage />, { route: '/admin/metrics' })
+    const table = await screen.findByRole('table', { name: '各路由請求統計' })
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+
+    expect(screen.getByText(/p95 85 毫秒/)).toBeInTheDocument()
+    expect(screen.getByText(/p95 340 毫秒/)).toBeInTheDocument()
+    expect(screen.getByText('追蹤寫入捨棄次數')).toBeInTheDocument()
+    const traceDrop = screen.getByText('追蹤寫入捨棄次數').closest('div')!
+    expect(within(traceDrop).getByText('4')).toBeInTheDocument()
+    expect(screen.getByText('錯誤指紋捨棄次數')).toBeInTheDocument()
+    const fpDrop = screen.getByText('錯誤指紋捨棄次數').closest('div')!
+    expect(within(fpDrop).getByText('5')).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: '請求與延遲趨勢' })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('搜尋路由'), 'catalog')
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+    await user.clear(screen.getByLabelText('搜尋路由'))
+    await user.selectOptions(screen.getByLabelText('排序'), 'requests')
+    const rowsAfterSort = within(table).getAllByRole('row')
+    expect(within(rowsAfterSort[1]).getByText('/api/catalog')).toBeInTheDocument()
   })
 })

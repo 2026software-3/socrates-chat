@@ -1,6 +1,7 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State, rejection::QueryRejection},
+    http::{HeaderValue, StatusCode, header},
     routing::get,
 };
 use chrono::{DateTime, Utc};
@@ -8,17 +9,35 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::{AppState, auth::AnyCurrentUser, error::ApiError};
+use crate::{
+    AppState,
+    auth::{AnyCurrentUser, RequireAdmin},
+    error::{ApiError, ErrorBody},
+};
 
 const RECENT_SECS: i64 = 600;
 /// AI 回覆「產生中」標記超過這段時間視為過期（服務重啟留下的殘值），不列出。
 const REPLY_STALE_SECS: i64 = 900;
 const LIMIT: i64 = 50;
+const ADMIN_DEFAULT_LIMIT: usize = 50;
+const ADMIN_MAX_LIMIT: usize = 200;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/ai-jobs/active", get(active))
         .route("/api/ai-jobs/{id}", get(get_job))
+        .merge(
+            Router::new()
+                .route("/api/admin/ai-jobs", get(admin_list))
+                .route_layer(axum::middleware::map_response(
+                    |mut response: axum::response::Response| async move {
+                        response
+                            .headers_mut()
+                            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                        response
+                    },
+                )),
+        )
 }
 
 /// 工作的來源識別碼，只有識別碼；前端用它連回來源頁。
@@ -261,4 +280,225 @@ pub(crate) async fn get_job(
         error_code,
         error_target,
     }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AdminJobsQuery {
+    status: Option<String>,
+    kind: Option<String>,
+    limit: Option<String>,
+}
+
+#[derive(Default, FromRow, Serialize, utoipa::ToSchema)]
+pub(crate) struct AdminAiJobSummary {
+    pending: i64,
+    stale: i64,
+    failed_24h: i64,
+    ready_24h: i64,
+}
+
+#[derive(FromRow, Serialize, utoipa::ToSchema)]
+pub(crate) struct AdminAiJobItem {
+    id: String,
+    kind: String,
+    /// `pending`、`ready`、`failed`
+    status: String,
+    /// 進行中超過 5 分鐘尚未結束
+    stale: bool,
+    error_code: Option<String>,
+    error_target: Option<String>,
+    user_id: Option<Uuid>,
+    classroom_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
+    started_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct AdminAiJobsView {
+    summary: AdminAiJobSummary,
+    items: Vec<AdminAiJobItem>,
+}
+
+const ADMIN_JOBS_CTE: &str = "
+    WITH all_jobs AS (
+        SELECT id::text AS id,
+               kind,
+               CASE WHEN status = 'running' THEN 'pending' ELSE status END AS status,
+               error_code,
+               result ->> 'target' AS error_target,
+               owner_user_id AS user_id,
+               CASE WHEN (scope ->> 'classroom_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                    THEN (scope ->> 'classroom_id')::uuid END AS classroom_id,
+               CASE WHEN (scope ->> 'conversation_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                    THEN (scope ->> 'conversation_id')::uuid END AS conversation_id,
+               created_at AS started_at,
+               finished_at
+          FROM ai_jobs
+        UNION ALL
+        SELECT 'summary:' || s.conversation_id::text,
+               'summary',
+               s.status,
+               NULL::text,
+               NULL::text,
+               c.user_id,
+               c.classroom_id,
+               s.conversation_id,
+               s.started_at,
+               s.completed_at
+          FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+        UNION ALL
+        SELECT 'radar:' || r.conversation_id::text,
+               'radar',
+               r.status,
+               NULL::text,
+               NULL::text,
+               c.user_id,
+               c.classroom_id,
+               r.conversation_id,
+               r.started_at,
+               r.completed_at
+          FROM conversation_radar_results r JOIN conversations c ON c.id = r.conversation_id
+        UNION ALL
+        SELECT 'argument_tree:' || t.conversation_id::text,
+               'argument_tree',
+               t.status,
+               NULL::text,
+               NULL::text,
+               c.user_id,
+               c.classroom_id,
+               t.conversation_id,
+               t.updated_at,
+               t.completed_at
+          FROM conversation_argument_trees t JOIN conversations c ON c.id = t.conversation_id
+        UNION ALL
+        SELECT 'reply:' || c.id::text,
+               'reply',
+               'pending',
+               NULL::text,
+               NULL::text,
+               c.user_id,
+               c.classroom_id,
+               c.id,
+               c.generating_since,
+               NULL::timestamptz
+          FROM conversations c
+         WHERE c.generating_since IS NOT NULL
+           AND c.generating_since > now() - make_interval(secs => $1)
+    ),
+    recent_jobs AS (
+        SELECT id, kind, status,
+               (status = 'pending' AND started_at < now() - interval '5 minutes') AS stale,
+               error_code, error_target, user_id, classroom_id, conversation_id,
+               started_at, finished_at
+          FROM all_jobs
+         WHERE status = 'pending'
+            OR started_at >= now() - interval '24 hours'
+            OR finished_at >= now() - interval '24 hours'
+    )
+";
+
+fn parse_admin_limit(raw: Option<&str>) -> Result<usize, ApiError> {
+    match raw {
+        None => Ok(ADMIN_DEFAULT_LIMIT),
+        Some(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=ADMIN_MAX_LIMIT).contains(n))
+            .ok_or_else(|| ApiError::bad_request("invalid_limit", "分頁大小不正確")),
+        Some(_) => Err(ApiError::bad_request("invalid_limit", "分頁大小不正確")),
+    }
+}
+
+/// 管理者全站背景 AI 工作監控：彙總進行中、逾時滯留與最近 24 小時內的背景 AI 工作。
+#[utoipa::path(
+    get,
+    path = "/api/admin/ai-jobs",
+    tag = "admin",
+    summary = "全站背景 AI 工作監控（管理者）",
+    description = "顯示進行中、滯留超過 5 分鐘，以及最近 24 小時內結束的 AI 背景工作（總結、雷達、論證樹、對話回覆、重新分組等），不含內容原文。",
+    params(
+        ("status" = Option<String>, Query, description = "pending、failed 或 ready"),
+        ("kind" = Option<String>, Query, description = "工作種類，例如 summary、radar、argument_tree、reply、regroup"),
+        ("limit" = Option<usize>, Query, description = "1–200，預設 50")
+    ),
+    responses(
+        (status = 200, body = AdminAiJobsView),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 503, body = ErrorBody)
+    )
+)]
+pub(crate) async fn admin_list(
+    _: RequireAdmin,
+    State(state): State<AppState>,
+    query: Result<Query<AdminJobsQuery>, QueryRejection>,
+) -> Result<Json<AdminAiJobsView>, ApiError> {
+    let Query(query) = query.map_err(|_| ApiError::invalid_filter())?;
+    let status = match query.status.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(s @ ("pending" | "failed" | "ready")) => Some(s.to_owned()),
+        Some(_) => return Err(ApiError::invalid_filter()),
+    };
+    let kind = match query.kind.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(k) if k.chars().count() <= 64 => Some(k.to_owned()),
+        Some(_) => return Err(ApiError::invalid_filter()),
+    };
+    let limit = parse_admin_limit(query.limit.as_deref())?;
+
+    let summary_sql = format!(
+        "{ADMIN_JOBS_CTE}
+         SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
+                count(*) FILTER (WHERE stale)::bigint AS stale,
+                count(*) FILTER (WHERE status = 'failed')::bigint AS failed_24h,
+                count(*) FILTER (WHERE status = 'ready')::bigint AS ready_24h
+           FROM recent_jobs"
+    );
+    let items_sql = format!(
+        "{ADMIN_JOBS_CTE}
+         SELECT id, kind, status, stale, error_code, error_target, user_id, classroom_id,
+                conversation_id, started_at, finished_at
+           FROM recent_jobs
+          WHERE ($2::text IS NULL OR status = $2)
+            AND ($3::text IS NULL OR kind = $3)
+          ORDER BY (status = 'pending') DESC, stale DESC, started_at DESC
+          LIMIT $4"
+    );
+
+    let load = async {
+        let summary = sqlx::query_as::<_, AdminAiJobSummary>(sqlx::AssertSqlSafe(summary_sql))
+            .bind(REPLY_STALE_SECS as f64)
+            .fetch_one(&state.pool);
+        let items = sqlx::query_as::<_, AdminAiJobItem>(sqlx::AssertSqlSafe(items_sql))
+            .bind(REPLY_STALE_SECS as f64)
+            .bind(status.as_deref())
+            .bind(kind.as_deref())
+            .bind(limit as i64)
+            .fetch_all(&state.pool);
+        tokio::try_join!(summary, items)
+    };
+
+    let (summary, items) = match tokio::time::timeout(crate::READY_DB_TIMEOUT, load).await {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(error)) => {
+            tracing::warn!(class = %crate::error::db_error_class(&error), "admin ai jobs read failed");
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ai_jobs_unavailable",
+                "AI 背景工作狀態暫時無法讀取",
+            ));
+        }
+        Err(_) => {
+            tracing::warn!(class = "timeout", "admin ai jobs read failed");
+            return Err(ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "ai_jobs_unavailable",
+                "AI 背景工作狀態暫時無法讀取",
+            ));
+        }
+    };
+
+    Ok(Json(AdminAiJobsView { summary, items }))
 }

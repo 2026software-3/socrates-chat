@@ -20,6 +20,8 @@ use crate::{
 };
 
 pub const MAX_MESSAGE_CHARS: usize = 4000;
+/// 還沒有回覆的學生訊息最多疊幾則（語音併句或沒能開始這一輪、先存下來的那種）。
+const MAX_UNANSWERED_STACK: i64 = 5;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -169,6 +171,8 @@ pub(crate) struct Detail {
     voice_realtime: bool,
     /// 該題目目前的引導問題（S-04.8）；題目已不存在或沒有引導問題時為空
     guiding_questions: Vec<String>,
+    /// 請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束
+    suggest_end: bool,
 }
 
 #[utoipa::path(
@@ -411,6 +415,8 @@ pub(crate) async fn detail(
     // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
     let generating = state.live.is_live(id);
     let messages = load_messages(&state, id).await?;
+    let suggest_end =
+        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,
@@ -424,6 +430,7 @@ pub(crate) async fn detail(
             None => state.voice_nodes.any_available(&state).await,
         },
         guiding_questions,
+        suggest_end,
     }))
 }
 
@@ -736,6 +743,22 @@ pub(crate) async fn rejoin_message(
     if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
         return Ok(None);
     }
+    // 疊在未回覆訊息後面的學生訊息要有上限，避免靠反覆失敗無限累積
+    let unanswered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages
+         WHERE conversation_id = $1 AND role = 'student'
+           AND seq > COALESCE((SELECT max(seq) FROM messages
+                               WHERE conversation_id = $1 AND role <> 'student'), 0)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unanswered >= MAX_UNANSWERED_STACK {
+        return Err(ApiError::conflict(
+            "unanswered_message",
+            "上一則訊息還沒有回覆",
+        ));
+    }
     // 回合數不變：接著說的這則與上一則同一回合
     let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
     tx.commit().await?;
@@ -753,6 +776,35 @@ pub(crate) async fn rejoin_message(
         conversation: Box::new(conversation),
         first,
     }))
+}
+
+/// 語音辨識出來、這一輪卻沒能開始（送出被拒、辨識失敗、連線結束）的發言：存成沒有回覆的學生訊息，
+/// 不產生回覆。這句話已經顯示在學生的畫面上，不存的話重整頁面就消失；存下來之後，學生可以在對話裡按「重試」。
+/// 上一則學生訊息還沒有回覆時疊在後面，回合數不變（同 [`rejoin_message`]）。
+pub(crate) async fn save_unsent_message(
+    state: &AppState,
+    user: Uuid,
+    id: Uuid,
+    content: &str,
+    source: &str,
+    language: Option<&str>,
+) -> Result<(), ApiError> {
+    // 與送出訊息同樣的長度規則；呼叫端不必各自檢查
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError::invalid_message());
+    }
+    let saved = match submit_message(state, user, id, content, source, language, true).await {
+        Err(e) if e.code == "unanswered_message" => {
+            rejoin_message(state, user, id, content, source).await?
+        }
+        other => Some(other?),
+    };
+    // 兩條路徑都順便取得了產生回覆的權利；這裡只存訊息，馬上還回去，重試才拿得到
+    if let Some(Submitted::Reply { conversation, .. }) = saved {
+        reply::release_generation(state, conversation.id).await;
+    }
+    Ok(())
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

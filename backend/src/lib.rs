@@ -44,6 +44,7 @@ pub mod accounts;
 pub mod achievement_admin;
 pub mod achievements;
 pub mod activity_store;
+pub mod admin_audit;
 pub mod admin_health;
 pub mod admin_teacher_keys;
 pub(crate) mod admin_voice_nodes;
@@ -60,8 +61,11 @@ pub mod auth;
 pub mod auth_store;
 pub mod book_editions;
 pub mod book_import;
+pub mod book_recommendations;
 pub mod book_sources;
 pub mod book_store;
+pub mod book_verifications;
+pub mod book_web_search;
 pub mod book_works;
 pub mod books;
 pub mod cascade;
@@ -83,6 +87,7 @@ pub mod error_fingerprints;
 pub mod genai_provider;
 mod google_translation;
 pub mod identity;
+pub mod json_reply;
 pub mod key_pool;
 pub mod lang_check;
 pub mod logging;
@@ -155,7 +160,9 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub identity: Arc<dyn IdentityProvider>,
     pub ai: Arc<dyn AiProvider>,
+    /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
     pub book_source: Arc<dyn book_sources::BookSource>,
+    pub book_web_search: Option<Arc<dyn book_web_search::BookWebSearch>>,
     pub(crate) google_translation: Option<google_translation::GoogleTranslation>,
     pub(crate) dimension_jobs: Arc<topic_dimensions::Jobs>,
     pub voice: Arc<dyn VoiceProvider>,
@@ -196,6 +203,10 @@ impl AppState {
         let book_source = Arc::new(book_sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
+        let book_web_search = config.brave_book_search_key.clone().map(|key| {
+            Arc::new(book_web_search::BraveBookSearch::new(key))
+                as Arc<dyn book_web_search::BookWebSearch>
+        });
         let metrics = Arc::new(metrics::Metrics::new());
         let google_translation = config
             .google_translation_api_key
@@ -230,6 +241,7 @@ impl AppState {
             dimension_jobs: Arc::default(),
             voice,
             book_source,
+            book_web_search,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
@@ -262,8 +274,14 @@ impl AppState {
         self
     }
 
+    pub fn with_book_web_search(mut self, search: Arc<dyn book_web_search::BookWebSearch>) -> Self {
+        self.book_web_search = Some(search);
+        self
+    }
+
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
+        book_verifications::spawn_cleanup(self.pool.clone());
         diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),
@@ -440,6 +458,9 @@ mod timeout_observability_tests {
             google_redirect_url: "https://app.test/cb".into(),
             google_translation_api_key: None,
             google_books_api_key: None,
+            brave_book_search_key: None,
+            book_recommendation_diagnostics_dir: None,
+            book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
             cookie_secure: true,
@@ -914,10 +935,12 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(error_fingerprints::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
+        .merge(admin_audit::routes())
         .merge(metrics::routes())
         .merge(admin_voice_nodes::routes())
         .merge(admin_voice_service_nodes::routes())
         .merge(summary::routes())
+        .merge(book_recommendations::routes())
         .merge(argument_tree::routes())
         .merge(voice::routes())
         .merge(cascade::routes())
@@ -1121,17 +1144,26 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     );
     let spans = Arc::new(trace_spans::Collector::default());
     let root_trace = trace.clone();
+    let anchor = Arc::new(trace_spans::AsyncTraceAnchor::new(
+        &state,
+        root_trace.clone(),
+        route.clone(),
+        spans.clone(),
+    ));
     let mut res = error::REQUEST_ID
         .scope(
             id,
             telemetry::scope_trace(
                 trace,
-                trace_spans::scope(
-                    spans.clone(),
-                    diagnostics::scope_request(
-                        request_uuid,
-                        &route,
-                        next.run(req).instrument(span.clone()),
+                trace_spans::scope_anchor(
+                    anchor.clone(),
+                    trace_spans::scope(
+                        spans.clone(),
+                        diagnostics::scope_request(
+                            request_uuid,
+                            &route,
+                            next.run(req).instrument(span.clone()),
+                        ),
                     ),
                 ),
             ),
@@ -1147,8 +1179,6 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
-    state.request_stats.record(status, duration_ms);
-    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()
@@ -1159,7 +1189,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     if is_event_stream(&res) {
         let (parts, body) = res.into_parts();
         let mut log =
-            access_log::StreamLog::new(span, started, entry, state.metrics.clone(), in_flight);
+            access_log::StreamLog::new(span, started, entry, state.clone(), anchor, in_flight);
         let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
             if let Ok(bytes) = &chunk {
                 log.observe(bytes);
@@ -1168,6 +1198,8 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         }));
         return Response::from_parts(parts, body);
     }
+    state.request_stats.record(status, duration_ms);
+    trace_spans::finish_with_anchor(&state, &anchor, status, elapsed, false);
     state.metrics.record_http_request(
         &entry.method,
         &entry.route,

@@ -2,6 +2,12 @@ import type { Lang } from '@/i18n/define'
 
 export type Roles = { admin: boolean; teacher: boolean; student: boolean }
 
+export type EnrolledClassroom = {
+  id: string
+  name: string
+  is_archived: boolean
+}
+
 export type Me = {
   id: string
   email: string | null
@@ -11,6 +17,7 @@ export type Me = {
   must_change_password: boolean
   can_change_password: boolean
   roles: Roles
+  classrooms: EnrolledClassroom[]
 }
 
 export type Topic = {
@@ -93,11 +100,43 @@ export type ConversationDetail = Conversation & {
   generating: boolean
   voice_realtime: boolean
   guiding_questions: string[]
+  /** 請學生考慮結束：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束 */
+  suggest_end: boolean
 }
 
 export type SentMessage = Message & { auto_ended: boolean }
 
 export type SummaryStatus = 'pending' | 'ready' | 'failed'
+
+export type RecommendationSource = 'teacher_list' | 'google_books' | 'open_library'
+export type RecommendationEdition = {
+  book_id: string | null
+  title: string
+  authors: string | null
+  language: string | null
+  publication_year: string | null
+  isbn: string | null
+  source_url: string | null
+  external_sources: { source: string; source_id: string }[]
+}
+export type RecommendationReference = {
+  work_id: string | null
+  source: RecommendationSource
+  editions: RecommendationEdition[]
+}
+export type BookRecommendation = RecommendationReference & {
+  teacher_recommended: boolean
+  reason: string
+  question: string
+}
+export type RecommendationView = {
+  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  recommendations: BookRecommendation[]
+  teacher_reference_list: RecommendationReference[]
+  error_code: string | null
+  retry_at: string | null
+  can_retry: boolean
+}
 
 export type SummaryView = {
   status: SummaryStatus
