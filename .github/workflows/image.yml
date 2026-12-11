@@ -104,21 +104,34 @@ jobs:
           fi
 
           proxy_health_code=$(curl -s -o /tmp/proxy_health.txt -w '%{http_code}' http://127.0.0.1:3080/proxy-health)
+          echo "GET /proxy-health -> $proxy_health_code"
           [[ "$proxy_health_code" == "200" ]]
           grep -qx 'ok' /tmp/proxy_health.txt
 
           health_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/health)
+          echo "GET /health -> $health_code"
           [[ "$health_code" == "200" ]]
 
           root_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/)
+          echo "GET / -> $root_code"
           [[ "$root_code" == "200" ]]
 
-          internal_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/internal/cascade/v1/models)
-          [[ "$internal_code" == "404" ]]
+          # INTERNAL_LISTEN_ADDR=0.0.0.0:3001 removes /internal/cascade/* from the public router;
+          # with FRONTEND_DIR=/app/dist, GET falls through to SPA index.html (200 text/html, not 401 JSON)
+          # and POST is rejected with 405 by static file fallback (not 401 from cascade::chat).
+          internal_get=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:3080/internal/cascade/v1/models)
+          echo "GET /internal/cascade/v1/models -> $internal_get"
+          [[ "$internal_get" == "200 text/html"* ]]
+
+          internal_post_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/internal/cascade/v1/chat/completions \
+            -H 'Authorization: Bearer test')
+          echo "POST /internal/cascade/v1/chat/completions -> $internal_post_code"
+          [[ "$internal_post_code" == "405" ]]
 
           csrf_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/api/auth/login \
             -H 'Content-Type: application/json' \
             -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+          echo "POST /api/auth/login (no Origin) -> $csrf_code"
           [[ "$csrf_code" == "403" ]]
 
           login_headers=/tmp/login_headers.txt
@@ -127,6 +140,7 @@ jobs:
             -H 'Content-Type: application/json' \
             -H 'Origin: http://127.0.0.1:3080' \
             -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+          echo "POST /api/auth/login (with Origin) -> $login_code"
           [[ "$login_code" == "200" ]]
           grep -qi '^set-cookie:.*sid=' "$login_headers"
 

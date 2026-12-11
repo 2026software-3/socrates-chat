@@ -30,8 +30,8 @@ docker compose -f docker-compose.scan.yml up -d
 ```bash
 curl -fsS http://127.0.0.1:3080/proxy-health && echo ""   # 預期：ok
 curl -fsS http://127.0.0.1:3080/ready && echo ""          # 預期：{"status":"ok"}
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3080/internal/cascade/v1/models
-# 預期：404（內部端點隔離在 3001，不從公開埠暴露）
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:3080/internal/cascade/v1/chat/completions -H 'Authorization: Bearer test'
+# 預期：405（內部端點隔離在 3001，公開埠落入靜態 SPA fallback 而非 cascade::chat 的 401）
 ```
 
 掃描結束後，清除容器與資料庫 volume：
@@ -49,7 +49,7 @@ docker compose -f docker-compose.scan.yml down -v
 | 應用程式映像 | `gcr.io/distroless/cc-debian12:nonroot` | **完全相同**（同一份 `Dockerfile` 與 GHCR 產物） |
 | 反向代理 | Pingap `vicanso/pingap:0.16.2` + `pingap.toml` | **相同**（綁 `127.0.0.1:3080`） |
 | 容器網路與埠暴露 | `db` 與 `app` 不對主機開埠；`app` 固定於 `edge` 網段 | **相同**（採 `172.29.251.0/24` 避免與正式／staging 撞網段） |
-| 內部端點隔離 | `INTERNAL_LISTEN_ADDR=0.0.0.0:3001` | **相同**（公開埠對 `/internal/*` 回 `404`） |
+| 內部端點隔離 | `INTERNAL_LISTEN_ADDR=0.0.0.0:3001` | **相同**（公開埠不掛 `/internal/cascade/*`，`POST` 回 `405`） |
 | 代理來源信任 | `TRUSTED_PROXIES=172.16.0.0/12` | **相同** |
 | 示範模式與日誌 | `DEMO_MODE=false`、`LOG_FORMAT=json` | **相同** |
 | 連線協定與 Cookie | HTTPS（Cloudflare Tunnel）＋`COOKIE_SECURE=true` | 本機 HTTP（`APP_BASE_URL=http://127.0.0.1:3080`、`COOKIE_SECURE=false`），方便 ZAP／curl 直接掃描 |
