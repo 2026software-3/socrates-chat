@@ -1,0 +1,106 @@
+# 供組員在本機執行弱掃（DAST／容器掃描）的隔離堆疊，設定與架構比照 staging／prod：
+# - 獨立專案名稱 socrates-scan、獨立 pgdata_scan volume 與獨立 edge 網段（172.29.251.0/24），不會撞到開發或正式環境。
+# - db 與 app 皆不對主機開埠，所有外部請求一律經 Pingap 反向代理（127.0.0.1:3080）；
+#   內部端點（/internal/cascade/*）綁在 3001，公開埠固定回 404（S-19）。
+# - 使用本機 HTTP（COOKIE_SECURE=false）與合成佔位憑證，不含任何真實密鑰、外部 AI key 或 SMTP 設定。
+#
+# 用法見 docs/security-scan.md：
+#   docker compose -f docker-compose.scan.yml pull
+#   docker compose -f docker-compose.scan.yml up -d
+name: socrates-scan
+
+services:
+  db:
+    image: postgres:16
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: socrates
+      POSTGRES_PASSWORD: socrates
+      POSTGRES_DB: socrates
+    volumes:
+      - pgdata_scan:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U socrates"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - default
+
+  app:
+    image: ${SCAN_APP_IMAGE:-ghcr.io/2026software-3/socrates-chat:main}
+    platform: linux/amd64
+    mem_limit: 768m
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+    environment:
+      DATABASE_URL: postgres://socrates:socrates@db:5432/socrates
+      RUN_MIGRATIONS: "true"
+      # 本機掃描入口為 HTTP（經 Pingap），關閉 Secure 旗標讓 ZAP／curl 可直接帶回 sid cookie
+      APP_BASE_URL: ${SCAN_APP_BASE_URL:-http://127.0.0.1:3080}
+      COOKIE_SECURE: ${SCAN_COOKIE_SECURE:-false}
+      # 涵蓋 Compose bridge／edge 網段，使代理轉送的 X-Forwarded-For 生效（S-01.4）
+      TRUSTED_PROXIES: 172.16.0.0/12
+      # 將 /internal/cascade/* 隔離在 3001，對外 3000／3080 端點固定回 404（S-19）
+      INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
+      DEMO_MODE: ${SCAN_DEMO_MODE:-false}
+      LOG_FORMAT: json
+      GIT_COMMIT: ${SCAN_GIT_COMMIT:-scan}
+      OPENAI_MODEL: ${SCAN_OPENAI_MODEL:-gpt-4.1-mini}
+      # OAuth／加密金鑰僅使用無效的合成佔位值，避免真實憑證進入組員環境；啟動時僅需連網發現 Google OIDC 公開文件
+      GOOGLE_CLIENT_ID: ${SCAN_GOOGLE_CLIENT_ID:-scan-placeholder-google-client-id}
+      GOOGLE_CLIENT_SECRET: ${SCAN_GOOGLE_CLIENT_SECRET:-scan-placeholder-google-client-secret}
+      ADMIN_EMAILS: ${SCAN_ADMIN_EMAILS:-scan-admin@example.test}
+      ADMIN_INITIAL_PASSWORD: ${SCAN_ADMIN_INITIAL_PASSWORD:-ScanAdminPass123!}
+      TEACHER_KEY_ENCRYPTION_KEYS: ${SCAN_ENCRYPTION_KEY:-k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+    depends_on:
+      db:
+        condition: service_healthy
+    # 固定 IP 與獨立 edge 網路，比照 staging／prod 讓 Pingap DNS 快取（TTL 600s）在 app 重建後仍指向同一位址（S-16）
+    networks:
+      default: {}
+      edge:
+        ipv4_address: 172.29.251.10
+
+  # 刻意不 depends_on app：app 尚未就緒或重啟時代理仍維持存活並回停機頁（S-16）。
+  proxy:
+    image: vicanso/pingap:0.16.2
+    command: ["pingap", "-c", "/opt/pingap/pingap.toml"]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+    volumes:
+      - ./docker/proxy/pingap.toml:/opt/pingap/pingap.toml:ro
+      - ./docker/proxy/down.html:/opt/pingap/down.html:ro
+    ports:
+      - "127.0.0.1:${SCAN_PROXY_PORT:-3080}:80"
+    networks:
+      - edge
+    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    healthcheck:
+      test:
+        - "CMD"
+        - "bash"
+        - "-c"
+        - "exec 3<>/dev/tcp/127.0.0.1/80 && printf 'GET /proxy-health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+# 網段落在後端 TRUSTED_PROXIES（172.16.0.0/12）之內，且避開正式（172.29.250.0/24）與 staging（172.29.252.0/24）。
+networks:
+  default: {}
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.251.0/24
+          ip_range: 172.29.251.128/25
+
+volumes:
+  pgdata_scan: {}
