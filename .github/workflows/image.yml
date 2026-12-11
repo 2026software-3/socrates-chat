@@ -1,0 +1,191 @@
+name: Distroless image (GHCR)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "backend/**"
+      - "frontend/**"
+      - "docs/api/openapi.json"
+      - "docker/proxy/**"
+      - "docker/staging/fetch-voice-models.sh"
+      - "docker-compose.scan.yml"
+      - ".github/workflows/image.yml"
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - "backend/**"
+      - "frontend/**"
+      - "docs/api/openapi.json"
+      - "docker/proxy/**"
+      - "docker/staging/fetch-voice-models.sh"
+      - "docker-compose.scan.yml"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional custom tag (e.g. staging or prod)
+        type: string
+        required: false
+      push:
+        description: Push image to GHCR after smoke test
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    name: Build, smoke test, and publish distroless image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+
+      - name: Build distroless image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: socrates-chat:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test distroless runtime and scan compose stack
+        run: |
+          set -euo pipefail
+
+          # Confirm the final runtime image is genuinely shell-less distroless
+          if docker run --rm --entrypoint /bin/sh socrates-chat:ci-test -c id >/dev/null 2>&1; then
+            echo "::error::distroless image must not contain /bin/sh"
+            exit 1
+          fi
+
+          export SCAN_APP_IMAGE=socrates-chat:ci-test
+          docker compose -f docker-compose.scan.yml up -d
+
+          ready=false
+          for _ in $(seq 1 30); do
+            body=$(curl -sS -w '\n%{http_code}' http://127.0.0.1:3080/ready || true)
+            code=$(printf '%s\n' "$body" | tail -n1)
+            payload=$(printf '%s\n' "$body" | sed '$d')
+            if [[ "$code" == "200" && "$payload" == *'"status":"ok"'* ]]; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != "true" ]]; then
+            echo "::error::scan stack did not become ready within 60s"
+            docker compose -f docker-compose.scan.yml logs
+            exit 1
+          fi
+
+          # 語音引擎要真的啟用：確認執行中的 app 行程已載入 ONNX Runtime。
+          # 只看 /ready 不夠，VOICE_VAD_MODEL 沒帶進容器時 app 一樣會就緒。
+          app_pid=$(docker inspect -f '{{.State.Pid}}' "$(docker compose -f docker-compose.scan.yml ps -q app)")
+          if ! sudo grep -q 'libonnxruntime\.so' "/proc/$app_pid/maps"; then
+            echo "::error::app did not load ONNX Runtime; the voice engine is not enabled"
+            exit 1
+          fi
+          echo "ONNX Runtime is loaded in the app process"
+
+          proxy_health_code=$(curl -s -o /tmp/proxy_health.txt -w '%{http_code}' http://127.0.0.1:3080/proxy-health)
+          echo "GET /proxy-health -> $proxy_health_code"
+          [[ "$proxy_health_code" == "200" ]]
+          grep -qx 'ok' /tmp/proxy_health.txt
+
+          health_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/health)
+          echo "GET /health -> $health_code"
+          [[ "$health_code" == "200" ]]
+
+          root_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/)
+          echo "GET / -> $root_code"
+          [[ "$root_code" == "200" ]]
+
+          # INTERNAL_LISTEN_ADDR=0.0.0.0:3001 removes /internal/cascade/* from the public router;
+          # with FRONTEND_DIR=/app/dist, GET falls through to SPA index.html (200 text/html, not 401 JSON)
+          # and POST is rejected with 405 by static file fallback (not 401 from cascade::chat).
+          internal_get=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:3080/internal/cascade/v1/models)
+          echo "GET /internal/cascade/v1/models -> $internal_get"
+          [[ "$internal_get" == "200 text/html"* ]]
+
+          internal_post_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/internal/cascade/v1/chat/completions \
+            -H 'Authorization: Bearer test')
+          echo "POST /internal/cascade/v1/chat/completions -> $internal_post_code"
+          [[ "$internal_post_code" == "405" ]]
+
+          csrf_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3080/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+          echo "POST /api/auth/login (no Origin) -> $csrf_code"
+          [[ "$csrf_code" == "403" ]]
+
+          login_headers=/tmp/login_headers.txt
+          login_code=$(curl -s -D "$login_headers" -o /dev/null -w '%{http_code}' \
+            -X POST http://127.0.0.1:3080/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -H 'Origin: http://127.0.0.1:3080' \
+            -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}')
+          echo "POST /api/auth/login (with Origin) -> $login_code"
+          [[ "$login_code" == "200" ]]
+          grep -qi '^set-cookie:.*sid=' "$login_headers"
+
+      - name: Tear down smoke test stack
+        if: always()
+        run: docker compose -f docker-compose.scan.yml down -v
+
+      - name: Trivy container vulnerability scan
+        run: |
+          {
+            echo "### Trivy image scan (HIGH, CRITICAL; unfixed ignored)"
+            echo '```'
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              ghcr.io/aquasecurity/trivy:latest image \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 \
+              socrates-chat:ci-test
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push distroless image to GHCR
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
