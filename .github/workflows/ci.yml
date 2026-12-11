@@ -198,7 +198,9 @@ jobs:
     name: E2E (full stack, report only)
     needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
+    # 固定 24.04：ubuntu-latest 2026-12-07 換成 26.04 後，`playwright install --with-deps` 找不到
+    # fonts-unifont 等字型套件而失敗。Playwright 支援 26.04 之後再改回 ubuntu-latest。
+    runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 30
     env:
