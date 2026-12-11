@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "backend/tests/**"
+      - "backend/src/**"
       - "scripts/test-flake-lint/**"
       - ".github/workflows/test-flake-lint.yml"
   pull_request:
     paths:
       - "backend/tests/**"
+      - "backend/src/**"
       - "scripts/test-flake-lint/**"
       - ".github/workflows/test-flake-lint.yml"
 
