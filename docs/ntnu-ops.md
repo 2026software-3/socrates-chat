@@ -496,6 +496,7 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 | `cascade-tts` | iGPU（PyTorch XPU，Kokoro，`KOKORO_DEVICE=xpu`） | `socrates-cascade-tts-xpu` |
 | `cascade`、`cascade-adapter` | CPU | `socrates-cascade-core` |
 
+- 短音訊分流：實際人聲短於 2 秒的音訊，`cascade-whisper` 改用 faster-whisper `small`（CPU int8，2 個 worker、各 2 條執行緒）辨識並丟掉信心不足與重複迴圈的段落，因為 NPU 版拿不到信心分數、短回音會變成假的學生發言；2 秒以上仍走 NPU。真正的短回答因此多約 1 秒。CPU 模型第一次啟動時下載到 HF 快取（約 500 MB）。超過 2 秒的回音與整句回音擋不住。
 - 主機需求：核心已載入 `xe`（iGPU）與 `intel_vpu`（NPU），`/dev/dri/renderD128` 與 `/dev/accel/accel0` 存在；容器內的使用者要能存取這兩個裝置，`RENDER_GID` 填主機 render 群組的 gid（`getent group render`，msi_cubi 是 991）。
 - 建置前提：NPU 的使用者空間驅動不在 Ubuntu 倉庫。要把 Intel linux-npu-driver 發行檔的 `intel-level-zero-npu`、`intel-driver-compiler-npu` 與 PPA 的 `libze1` 三個 `.deb`（版本與主機一致，msi_cubi 放在 `~/npu_driver`）放進 `docker/cascade-intel/npu-debs/`（已列入 `.gitignore`）。
 - 建置與啟動：
