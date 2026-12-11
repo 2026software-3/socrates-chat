@@ -70,6 +70,7 @@ const CATALOG: Available = {
       opens_at: null,
       closes_at: null,
       classroom_id: 'room-a',
+      publisher_name: '蘇格拉底教師',
       classroom_name: '合成 A 班',
       status: 'published',
       is_archived: false,
@@ -117,6 +118,23 @@ const e2eHandlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  http.get('/api/catalog/activities/:id/topics/:topicId/books', ({ params }) => {
+    if (params.id === 'act-1' && params.topicId === 'topic-justice') {
+      return HttpResponse.json([
+        {
+          id: 'book-republic',
+          title: '理想國',
+          authors: '柏拉圖',
+          isbn: '9789570841527',
+          source_url: 'https://example.test/republic',
+          description: '探討正義與城邦制度的經典對話錄。',
+          recommendation_note: '建議先讀第一卷角色對正義的辯論。',
+          created_at: CREATED,
+        },
+      ])
+    }
+    return HttpResponse.json([])
+  }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),

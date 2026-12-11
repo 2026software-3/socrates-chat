@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     accounts::{confirmation, ensure_confirmed},
-    auth::{CurrentUser, RequireAdmin, RequireTeacher},
-    book_store::{self, Book, BookData, BookImpact, BookWork},
+    auth::{CurrentUser, RequireAdmin, RequireStudent, RequireTeacher},
+    book_store::{self, Book, BookData, BookImpact, BookWork, StudentBook},
     error::{ApiError, ErrorBody},
 };
 
@@ -30,6 +30,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/activities/{id}/topics/{topic_id}/books",
             get(activity_list).put(replace_activity_list),
+        )
+        .route(
+            "/api/catalog/activities/{id}/topics/{topic_id}/books",
+            get(student_activity_list),
         )
 }
 
@@ -275,6 +279,27 @@ pub(crate) async fn update(
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
     Ok(Json(book))
+}
+
+#[utoipa::path(get, path="/api/catalog/activities/{id}/topics/{topic_id}/books", tag="books", summary="學生讀取活動內題目的教師推薦書單", params(("id"=Uuid, Path), ("topic_id"=Uuid, Path)), responses((status=200, description="啟用中的推薦書目清單", body=Vec<StudentBook>), crate::error::CommonErrors))]
+pub(crate) async fn student_activity_list(
+    RequireStudent(cu): RequireStudent,
+    State(state): State<AppState>,
+    Path((id, topic)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<StudentBook>>, ApiError> {
+    if !crate::activity_store::is_activity_topic_visible_to_student(
+        &state.pool,
+        id,
+        topic,
+        cu.user.id,
+    )
+    .await?
+    {
+        return Err(ApiError::not_found());
+    }
+    Ok(Json(
+        book_store::student_activity_books(&state.pool, id, topic, &cu.user.language).await?,
+    ))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
