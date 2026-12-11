@@ -1001,4 +1001,136 @@ describe('realtime session', () => {
     await flush()
     expect(captureStop).toHaveBeenCalled()
   })
+
+  describe('microphone permission decides whether the socket opens in parallel', () => {
+    const settle = async () => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    }
+    const stubPermission = (state: string) => {
+      vi.stubGlobal('navigator', { permissions: { query: vi.fn(() => Promise.resolve({ state })) } })
+    }
+    /** 麥克風停在 getUserMedia：由測試決定何時成功或失敗 */
+    function pendingMicrophone() {
+      let resolve: (mic: never) => void = () => {}
+      let reject: (e: unknown) => void = () => {}
+      vi.mocked(openMicrophone).mockImplementationOnce(
+        () =>
+          new Promise((res, rej) => {
+            resolve = res as never
+            reject = rej
+          }),
+      )
+      return {
+        resolve: () => resolve({ stream: {} as MediaStream, diagnostics: { features: {} }, close: micClose } as never),
+        reject: (e: unknown) => reject(e),
+      }
+    }
+    const accepted = { type: 'sglang.input_audio.accepted', seq: 0 }
+
+    it('opens the socket before the microphone is ready when permission is already granted', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      FakeSocket.last.open()
+      await settle()
+      expect(startFrameCapture).not.toHaveBeenCalled()
+
+      mic.resolve()
+      await settle()
+      expect(startFrameCapture).toHaveBeenCalledTimes(1)
+      session.close()
+    })
+
+    it('waits for the microphone before reporting listening, whichever side is slower', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      FakeSocket.last.open()
+      FakeSocket.last.event(accepted)
+      await settle()
+      expect(cb.onPhase).not.toHaveBeenCalledWith('listening')
+      mic.resolve()
+      await settle()
+      expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
+      session.close()
+    })
+
+    it('keeps the old order when permission is not granted yet: no socket until the microphone is open', async () => {
+      stubPermission('prompt')
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).toBe(before)
+      mic.resolve()
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      session.close()
+    })
+
+    it('treats an unavailable permissions api as not granted', async () => {
+      vi.stubGlobal('navigator', {})
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).toBe(before)
+      mic.resolve()
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      session.close()
+    })
+
+    it('opens only one socket when the microphone is ready before the permission answer', async () => {
+      let answer: (status: { state: string }) => void = () => {}
+      vi.stubGlobal('navigator', { permissions: { query: vi.fn(() => new Promise((resolve) => (answer = resolve))) } })
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const ws = FakeSocket.last
+      answer({ state: 'granted' })
+      await settle()
+      expect(FakeSocket.last).toBe(ws)
+      expect(ws.close).not.toHaveBeenCalled()
+      session.close()
+    })
+
+    it('closes the early socket when the microphone is refused', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const ws = FakeSocket.last
+      ws.open()
+      mic.reject(new MicrophoneError('permission'))
+      await settle()
+      expect(cb.onClosed).toHaveBeenCalledWith('permission')
+      expect(cb.onClosed).toHaveBeenCalledTimes(1)
+      expect(ws.close).toHaveBeenCalled()
+      expect(startFrameCapture).not.toHaveBeenCalled()
+      session.close()
+    })
+
+    it('retries a failed early connection without waiting for or re-opening the microphone', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const first = FakeSocket.last
+      first.drop()
+      await settle()
+      await vi.advanceTimersByTimeAsync(1000)
+      const second = FakeSocket.last
+      expect(second).not.toBe(first)
+      second.open()
+      mic.resolve()
+      await settle()
+      expect(openMicrophone).toHaveBeenCalledTimes(1)
+      expect(startFrameCapture).toHaveBeenCalledTimes(1)
+      session.close()
+    })
+  })
 })
