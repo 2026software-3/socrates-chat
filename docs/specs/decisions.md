@@ -916,6 +916,8 @@ Given / When / Then：
 - 尚未決定：動態模式是否保留敷衍回覆提醒（#904）與語言保護提示（目前 `local-active` 都未套用）；跨學生比較；正式模式結束是否需要學生確認。
 
 
+**2026-12-11 需求方決定：正式環境全面採用動態維度。** 所有新建立的對話（教室內與個人練習）都走動態維度模式，不再只限本機或指定教室：設定 `EXPLORATION_DYNAMIC_ALL=true`，回覆沿用結構化串流（`reply` 排第一、邊收邊顯示）。既有對話不變。此項取代 2026-12-09 的「正式部署不切換」，在正式環境設定。`EXPLORATION_ACTIVE_CLASSROOMS` 仍可用，效果同樣只限列出的教室。語意策略（Phase A）與除錯端點仍只限 local-active，正式環境不設定。研究參數（`EXPLORATION_PARAMETERS_JSON`）在此開關下同樣允許，與 2026-12-09 的規則一致。`EXPLORATION_DYNAMIC_ALL` 與 `EXPLORATION_MODE=shadow` 不能同時設，啟動時拒絕。此決定由需求方在 2026-12-11 指示，待需求方確認後以本 PR 合併。
+
 
 ## ADDC 本地改良實驗（2026-12-03）
 
