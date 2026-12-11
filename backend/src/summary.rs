@@ -684,9 +684,13 @@ async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(
             .map_err(|_| "ai_usage_exceeded")?;
         let translation =
             AiActivity::new("summary_translation", Some(task.user), Some(task.classroom))
-                .run(state, Some(&state.config.openai_model), 0, async {
-                    via_ai(state, language, fields).await
-                })
+                .run(
+                    state,
+                    (!state.config.openai_model.is_empty())
+                        .then_some(state.config.openai_model.as_str()),
+                    0,
+                    async { via_ai(state, language, fields).await },
+                )
                 .await;
         let Ok(translation) = translation else {
             state.refund_ai(task.user, usage_slot);
