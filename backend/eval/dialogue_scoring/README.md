@@ -16,8 +16,11 @@
 ## 參數與操作
 
 [`initial-parameters.json`](initial-parameters.json) 保留初始設定。
-[`local-research-parameters.json`](local-research-parameters.json) 是目前研究使用的設定快照：
-theta_p=1、未封頂軸與證據更新開關，其餘公式與參數保持既有值。這些數值未經校準。
+[`local-research-parameters.json`](local-research-parameters.json) 是目前研究使用的設定快照，
+與 staging 實際設定一致（2026-12-10 版）：theta_p=1、未封頂軸與證據更新開關，
+加上防繞圈 `drill_limit=5`、語意不明的停滯上限 `ambiguous_limit=2`、
+`settle_answered`（答過的題目由伺服器結清）與 `faithful_closing`（收尾語忠於學生），
+其餘公式與參數保持既有值。這些數值未經校準。
 不應將 F 解讀成已校準機率、完成率或人格評分。
 
 啟動與測試見 [local-testing.md](local-testing.md)。
