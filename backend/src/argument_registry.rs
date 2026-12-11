@@ -86,8 +86,6 @@ pub struct Registry {
     pub local_autonomy: bool,
     #[serde(default)]
     pub strategy: Option<crate::exploration_strategy::State>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strategy_ab: Option<crate::exploration_strategy::Assignment>,
     pub parameters: Parameters,
     pub revision: u64,
     pub last_evaluated_student_message_id: Option<Uuid>,
@@ -203,7 +201,6 @@ impl Registry {
         Ok(Self {
             local_autonomy: false,
             strategy: None,
-            strategy_ab: None,
             parameters,
             scores,
             revision: 0,

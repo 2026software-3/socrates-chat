@@ -596,9 +596,7 @@ async fn generate(
                     .push_str(&crate::exploration_store::prompt(context, &conv.language));
             }
             if context.registry.strategy.is_some() {
-                if crate::exploration_strategy::bounds_history(&context.prompt_version) {
-                    crate::exploration_strategy::bound_messages(&mut req.messages);
-                }
+                crate::exploration_strategy::bound_messages(&mut req.messages);
                 if !exploration_structured && !structured {
                     crate::exploration_strategy::append_protocol_note(&mut req);
                 }

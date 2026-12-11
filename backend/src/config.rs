@@ -14,9 +14,6 @@ pub struct Config {
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
     pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
-    /// staging 語意策略 A/B（`EXPLORATION_STRATEGY_MODE=ab`）：新對話依對話 ID 分組，這個百分比的對話開語意策略，
-    /// 其餘是對照組。`None` 表示不分組（策略全開或全關，看 `exploration_strategy`）。正式環境不設定。
-    pub exploration_strategy_ab: Option<u8>,
     /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
     /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
     pub exploration_active_classrooms: Vec<uuid::Uuid>,
@@ -337,32 +334,24 @@ impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         let exploration_local_active =
             env::var("EXPLORATION_MODE").as_deref() == Ok("local-active");
-        let strategy_env = |name: &str| match env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(env::VarError::NotPresent) => Ok(None),
-            Err(env::VarError::NotUnicode(_)) => Err(ConfigError(format!("{name} must be UTF-8"))),
-        };
-        let strategy_mode = strategy_mode(
-            strategy_env("EXPLORATION_STRATEGY_MODE")?.as_deref(),
-            strategy_env("EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT")?.as_deref(),
-            exploration_local_active,
-        )?;
-        let exploration_strategy = if strategy_mode == StrategyMode::Disabled {
-            None
-        } else {
-            let policy = crate::exploration_strategy::Policy {
-                structured_output: parse_or("EXPLORATION_STRUCTURED_OUTPUT", false)?,
-                max_candidates: parse_or("EXPLORATION_STRATEGY_MAX_CANDIDATES", 6)?,
-                test_response_language: env::var("EXPLORATION_STRATEGY_TEST_LANGUAGE").ok(),
-            };
-            if !policy.valid() {
-                return Err(ConfigError("strategy candidate limit must be 1..12".into()));
+        let exploration_strategy = match env::var("EXPLORATION_STRATEGY_MODE").as_deref() {
+            Err(env::VarError::NotPresent) | Ok("disabled") => None,
+            Ok("semantic") if exploration_local_active => {
+                let policy = crate::exploration_strategy::Policy {
+                    structured_output: parse_or("EXPLORATION_STRUCTURED_OUTPUT", false)?,
+                    max_candidates: parse_or("EXPLORATION_STRATEGY_MAX_CANDIDATES", 6)?,
+                    test_response_language: env::var("EXPLORATION_STRATEGY_TEST_LANGUAGE").ok(),
+                };
+                if !policy.valid() {
+                    return Err(ConfigError("strategy candidate limit must be 1..12".into()));
+                }
+                Some(policy)
             }
-            Some(policy)
-        };
-        let exploration_strategy_ab = match strategy_mode {
-            StrategyMode::Ab { semantic_percent } => Some(semantic_percent),
-            _ => None,
+            _ => {
+                return Err(ConfigError(
+                    "semantic strategy requires local-active mode; Q control is not enabled".into(),
+                ));
+            }
         };
         let exploration_shadow = match env::var("EXPLORATION_MODE").as_deref() {
             Err(env::VarError::NotPresent) | Ok("legacy") => false,
@@ -476,7 +465,6 @@ impl Config {
                 || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
             exploration_parameters,
             exploration_strategy,
-            exploration_strategy_ab,
             exploration_active_classrooms,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
@@ -658,81 +646,9 @@ impl Config {
     }
 
     /// 在這間教室新建立的對話是否走動態維度模式。
-    /// 新對話的策略設定與 A/B 分組（建立時決定，之後不變）。不分組時 `Assignment` 是 `None`。
-    pub fn strategy_for_new_conversation(
-        &self,
-        conversation: uuid::Uuid,
-    ) -> (
-        Option<crate::exploration_strategy::Policy>,
-        Option<crate::exploration_strategy::Assignment>,
-    ) {
-        let Some(percent) = self.exploration_strategy_ab else {
-            return (self.exploration_strategy.clone(), None);
-        };
-        let assignment = crate::exploration_strategy::assign(conversation, percent);
-        let policy = (assignment.arm == crate::exploration_strategy::Arm::Semantic)
-            .then(|| self.exploration_strategy.clone())
-            .flatten();
-        (policy, Some(assignment))
-    }
-
     pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
         self.exploration_local_active
             || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
-    }
-}
-
-/// `EXPLORATION_STRATEGY_MODE` 的解析結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyMode {
-    Disabled,
-    Semantic,
-    Ab { semantic_percent: u8 },
-}
-
-pub fn strategy_mode(
-    mode: Option<&str>,
-    semantic_percent: Option<&str>,
-    local_active: bool,
-) -> Result<StrategyMode, ConfigError> {
-    let parsed = match mode {
-        None | Some("disabled") => StrategyMode::Disabled,
-        Some("semantic") => StrategyMode::Semantic,
-        Some("ab") => StrategyMode::Ab {
-            semantic_percent: match semantic_percent {
-                None => 50,
-                Some(raw) => raw
-                    .parse()
-                    .ok()
-                    .filter(|p| (1..=99).contains(p))
-                    .ok_or_else(|| {
-                        ConfigError(
-                            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT must be an integer from 1 to 99"
-                                .into(),
-                        )
-                    })?,
-            },
-        },
-        Some(_) => {
-            return Err(ConfigError(
-                "EXPLORATION_STRATEGY_MODE must be disabled, semantic or ab".into(),
-            ));
-        }
-    };
-    if semantic_percent.is_some() && !matches!(parsed, StrategyMode::Ab { .. }) {
-        return Err(ConfigError(
-            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT only applies to EXPLORATION_STRATEGY_MODE=ab"
-                .into(),
-        ));
-    }
-    match parsed {
-        StrategyMode::Semantic if !local_active => Err(ConfigError(
-            "semantic strategy requires local-active mode; Q control is not enabled".into(),
-        )),
-        StrategyMode::Ab { .. } if !local_active => Err(ConfigError(
-            "EXPLORATION_STRATEGY_MODE=ab requires EXPLORATION_MODE=local-active".into(),
-        )),
-        mode => Ok(mode),
     }
 }
 
