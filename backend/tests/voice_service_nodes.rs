@@ -509,12 +509,21 @@ async fn a_busy_node_is_skipped_for_an_idle_one(pool: PgPool) {
     assert!(eventually(10, || nodes.in_flight(first_key) == 0).await);
 }
 
-/// 連不上的網址：先佔一個埠再放掉，之後連線一定被拒。
-async fn dead_url() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("http://{addr}/v1")
+/// 連不上的網址。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
+/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+struct DeadUrl {
+    _reserved: tokio::net::TcpSocket,
+    url: String,
+}
+
+fn dead_url() -> DeadUrl {
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("http://{}/v1", reserved.local_addr().unwrap());
+    DeadUrl {
+        _reserved: reserved,
+        url,
+    }
 }
 
 #[sqlx::test]
@@ -568,10 +577,10 @@ async fn a_rejected_request_is_not_retried_and_does_not_hurt_the_node(pool: PgPo
 #[sqlx::test]
 async fn an_unreachable_node_degrades_after_three_and_is_then_skipped(pool: PgPool) {
     let good = fake().await;
-    let dead = dead_url().await;
+    let dead = dead_url();
     let r = rig(pool, test_config());
     let a = seed_actors(&r.app).await;
-    let first = add(&r, &a.admin, "a-dead", "tts", &dead).await;
+    let first = add(&r, &a.admin, "a-dead", "tts", &dead.url).await;
     add(&r, &a.admin, "b-good", "tts", &good.url).await;
     let key = (Kind::Tts, db_id(&first));
     let client = tts(&r);
@@ -892,7 +901,8 @@ async fn unreachable_and_missing_nodes_are_counted_per_kind(pool: PgPool) {
     assert_eq!(request_count(&r, &a.admin, "asr", "no_node").await, 1);
 
     // 登錄的合成節點連不上
-    add(&r, &a.admin, "dead", "tts", &dead_url().await).await;
+    let dead = dead_url();
+    add(&r, &a.admin, "dead", "tts", &dead.url).await;
     assert!(tts(&r).synthesize_pcm("hi", "en").await.is_err());
     assert_eq!(request_count(&r, &a.admin, "tts", "unreachable").await, 1);
     assert_eq!(request_count(&r, &a.admin, "tts", "no_node").await, 0);

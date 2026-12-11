@@ -247,11 +247,18 @@ async fn verify_key_counts_quota_and_rate_limit_as_usable() {
     }
 }
 
+/// 一定連不上的端點。socket 綁定但不 listen，呼叫端持有到測試結束：連線一律被拒，
+/// 平行的測試也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+fn refused_endpoint() -> (tokio::net::TcpSocket, String) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let endpoint = format!("http://{}/v1/", socket.local_addr().unwrap());
+    (socket, endpoint)
+}
+
 #[tokio::test]
 async fn verify_key_unreachable_or_hanging_service_is_connection_failed() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead = format!("http://{}/v1/", listener.local_addr().unwrap());
-    drop(listener);
+    let (_reserved, dead) = refused_endpoint();
     assert_eq!(
         verify_key_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
         KeyCheck::ConnectionFailed
@@ -402,9 +409,7 @@ async fn list_models_is_unavailable_for_rejections_bad_bodies_and_a_silent_servi
         list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
         Ok(Vec::new())
     );
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead = format!("http://{}/v1/", listener.local_addr().unwrap());
-    drop(listener);
+    let (_reserved, dead) = refused_endpoint();
     assert_eq!(
         list_models_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
         Err(ListUnavailable)

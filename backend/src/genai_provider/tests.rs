@@ -658,9 +658,11 @@ async fn rate_limit_details_keep_only_the_fixed_code_and_remaining_counts() {
 
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_connection_failure() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/api/v1/", listener.local_addr().unwrap());
-    drop(listener);
+    // 綁定但不 listen，並持有到測試結束：連線一律被拒，平行的測試也拿不到這個埠。
+    // 綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠，連線就會意外成功。
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let endpoint = format!("http://{}/api/v1/", reserved.local_addr().unwrap());
     for family in FAMILIES {
         let (_, error) = drain(&provider(family, &endpoint)).await;
         let error = error.unwrap_or_else(|| panic!("{family:?}: connected to nothing"));
