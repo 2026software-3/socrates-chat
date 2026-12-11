@@ -338,6 +338,8 @@ pub struct TurnDetectorConfig {
     pub smart_recheck_chunks: usize,
     pub max_silence_chunks: usize,
     pub fixed_silence_chunks: usize,
+    /// AI 出聲時，要連續這麼多塊語音才算開口（沒出聲時第一塊就算）。
+    pub barge_in_chunks: usize,
 }
 
 impl Default for TurnDetectorConfig {
@@ -354,6 +356,9 @@ impl Default for TurnDetectorConfig {
             smart_recheck_chunks: 9,  // ~288 ms
             max_silence_chunks: 75,   // ~2400 ms，Smart Turn 一直說還沒講完也收尾
             fixed_silence_chunks: 31, // ~1000 ms（沒載入 Smart Turn 時）
+            // 約 192 ms：擋掉漏進麥克風的短回音。單詞插話的連續人聲約 192–256 ms
+            // （Stop、停、對，Silero v5 量測合成語音），再提高就打斷不了。
+            barge_in_chunks: 6,
         }
     }
 }
@@ -371,6 +376,9 @@ pub struct TurnDetector {
     silence_chunks: usize,
     next_smart_check: usize,
     turn_samples: Vec<f32>,
+    ai_audible: bool,
+    /// 還沒算開口的連續語音塊數。
+    onset_chunks: usize,
 }
 
 impl TurnDetector {
@@ -391,6 +399,8 @@ impl TurnDetector {
             silence_chunks: 0,
             next_smart_check: cfg.smart_check_chunks,
             turn_samples: Vec::new(),
+            ai_audible: false,
+            onset_chunks: 0,
         }
     }
 
@@ -398,7 +408,10 @@ impl TurnDetector {
         self.in_turn
     }
 
-    pub fn set_ai_audible(&mut self, _audible: bool) {}
+    /// 學生那端是否正在播 AI 的聲音：是的話，短聲音不算開口。
+    pub fn set_ai_audible(&mut self, audible: bool) {
+        self.ai_audible = audible;
+    }
 
     pub async fn feed_pcm16_le(&mut self, pcm_le: &[u8]) -> Result<Vec<TurnEvent>, String> {
         let mut samples = Vec::with_capacity(pcm_le.len() / 2);
@@ -428,13 +441,25 @@ impl TurnDetector {
             }
 
             if !self.in_turn {
-                if self.pre_roll.len() == self.cfg.pre_speech_chunks {
+                self.onset_chunks = if self.is_speech_active {
+                    self.onset_chunks + 1
+                } else {
+                    0
+                };
+                self.pre_roll.push_back(chunk);
+                // 開口前保留 pre_speech_chunks 塊（含第一塊語音）；還在累積的開口整段都要留著送辨識
+                let keep = self.cfg.pre_speech_chunks + self.onset_chunks.saturating_sub(1);
+                while self.pre_roll.len() > keep {
                     self.pre_roll.pop_front();
                 }
-                self.pre_roll.push_back(chunk);
-                if self.is_speech_active {
+                let required = if self.ai_audible {
+                    self.cfg.barge_in_chunks
+                } else {
+                    1
+                };
+                if self.onset_chunks >= required {
                     self.in_turn = true;
-                    self.speech_chunks = 1;
+                    self.speech_chunks = self.onset_chunks;
                     self.silence_chunks = 0;
                     self.next_smart_check = self.cfg.smart_check_chunks;
                     self.turn_samples.clear();
@@ -497,6 +522,7 @@ impl TurnDetector {
         self.is_speech_active = false;
         self.speech_chunks = 0;
         self.silence_chunks = 0;
+        self.onset_chunks = 0;
         self.pre_roll.clear();
         self.vad.reset();
         TurnEvent::TurnStopped { valid, audio }

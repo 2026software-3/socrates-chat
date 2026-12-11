@@ -38,6 +38,9 @@ use crate::{
 const SOURCE: &str = "speech-cascade";
 /// 24 kHz 16-bit mono PCM，每包約 200 ms（4800 樣本 = 9600 位元組）。
 const AUDIO_CHUNK_BYTES: usize = 9600;
+const PCM_BYTES_PER_SECOND: u64 = 48_000;
+/// 瀏覽器比伺服器晚收到、晚播完，回音又要再傳回來：估算播完之後多留這一小段。
+const PLAYBACK_ECHO_TAIL: Duration = Duration::from_millis(500);
 const REPLY_WAIT_STEP: Duration = Duration::from_millis(25);
 /// 瀏覽器每 100 ms 就會上傳一幀音訊（沒說話也送靜音），這麼久沒收到任何訊框就是對方已經不在了
 /// （網路切換、休眠、分頁被殺掉而連線沒正常關閉）。不收掉的話，這一場會一直占著「一位學生一場」的名額，
@@ -432,6 +435,29 @@ enum ReplyOut {
     },
 }
 
+/// 估算瀏覽器播 AI 的聲音播到何時。回覆產生得比播放快很多，`ActiveReply` 結束時通常還在播，
+/// 所以要依送出的音訊長度推算；瀏覽器停播（插話、取消、截斷）時歸零。
+#[derive(Default)]
+struct Playback {
+    ends_at: Option<Instant>,
+}
+
+impl Playback {
+    fn queue(&mut self, pcm_bytes: usize, now: Instant) {
+        let length = Duration::from_micros(pcm_bytes as u64 * 1_000_000 / PCM_BYTES_PER_SECOND);
+        self.ends_at = Some(self.ends_at.map_or(now, |end| end.max(now)) + length);
+    }
+
+    fn stop(&mut self) {
+        self.ends_at = None;
+    }
+
+    fn audible(&self, now: Instant) -> bool {
+        self.ends_at
+            .is_some_and(|end| now < end + PLAYBACK_ECHO_TAIL)
+    }
+}
+
 struct ActiveReply {
     response_id: String,
     item_id: String,
@@ -635,6 +661,7 @@ pub async fn run_session(
     let mut next_asr_release: u64 = 0;
     let mut asr_ready: BTreeMap<u64, Result<String, VoiceBackendError>> = BTreeMap::new();
     let mut vad_failures: u32 = 0;
+    let mut playback = Playback::default();
     let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<ReplyOut>();
 
     let mut ctx = SessionState {
@@ -680,6 +707,7 @@ pub async fn run_session(
                                 let Ok(pcm_bytes) = STANDARD.decode(b64) else {
                                     continue;
                                 };
+                                detector.set_ai_audible(playback.audible(Instant::now()));
                                 let Ok(vad_events) = detector.feed_pcm16_le(&pcm_bytes).await else {
                                     vad_failures += 1;
                                     if vad_failures >= MAX_CONSECUTIVE_VAD_FAILURES {
@@ -699,6 +727,8 @@ pub async fn run_session(
                                     match ev {
                                         TurnEvent::SpeechStarted { .. } => {
                                             state.metrics.record_voice_turn_stage(funnel::SPEECH_DETECTED);
+                                            // 瀏覽器收到 speech_started 就停播
+                                            playback.stop();
                                             if send_json(&mut to_client, json!({"type": "input_audio_buffer.speech_started"})).await.is_err() {
                                                 keep_going = false;
                                                 break;
@@ -747,6 +777,7 @@ pub async fn run_session(
                                 }
                             }
                             Some("response.cancel") => {
+                                playback.stop();
                                 if let Some(reply) = ctx.active_reply.take() {
                                     cancel_active_reply(
                                         reply,
@@ -769,6 +800,7 @@ pub async fn run_session(
                                     .as_deref()
                                     .is_some_and(|id| target == Some(id));
                                 if target.is_none() || matches_active || matches_last {
+                                    playback.stop();
                                     ctx.heard_tracker.from_client(&event);
                                     let chars = ctx.heard_tracker.estimated_heard();
                                     ctx.last_reply_unheard = chars == 0;
@@ -815,6 +847,7 @@ pub async fn run_session(
                     ReplyOut::AudioDelta { response_id, item_id, delta_b64 } => {
                         if let Some(reply) = ctx.active_reply.as_mut().filter(|r| r.response_id == response_id) {
                             reply.has_audio = true;
+                            playback.queue(delta_b64.len() * 3 / 4, Instant::now());
                             let _ = send_json(
                                 &mut to_client,
                                 json!({
@@ -1272,6 +1305,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_lasts_as_long_as_the_queued_audio_plus_the_echo_tail() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let second = PCM_BYTES_PER_SECOND as usize;
+        let mut playback = Playback::default();
+        assert!(!playback.audible(at(0)));
+
+        // 兩段各 1 秒的音訊很快送完，仍要依序播 2 秒
+        playback.queue(second, at(0));
+        playback.queue(second, at(100));
+        assert!(playback.audible(at(2_499)));
+        assert!(!playback.audible(at(2_500)));
+
+        // 中間空了一段：新的音訊從現在起算
+        playback.queue(second, at(10_000));
+        assert!(playback.audible(at(11_499)));
+        assert!(!playback.audible(at(11_500)));
+
+        playback.queue(second, at(20_000));
+        playback.stop();
+        assert!(!playback.audible(at(20_000)));
+    }
 
     fn lazy_pool() -> PgPool {
         PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap()
