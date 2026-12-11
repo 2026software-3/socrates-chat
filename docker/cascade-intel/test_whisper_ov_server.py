@@ -18,6 +18,7 @@ from whisper_ov_server import (
     decode_audio,
     is_speech,
     make_short_transcriber,
+    make_transcriber,
     speech_only,
     voiced_seconds,
 )
@@ -266,6 +267,26 @@ class ShortTranscriberTest(unittest.TestCase):
         self.assertEqual(text, "我同意但是")
         self.assertEqual(seen["language"], "zh")
         self.assertFalse(seen["condition_on_previous_text"])
+
+
+class NpuTranscriberTest(unittest.TestCase):
+    def test_language_and_task_reach_the_pipeline(self):
+        seen = {}
+
+        class Pipeline:
+            def get_generation_config(self):
+                return SimpleNamespace(task=None, language=None)
+
+            # 和 openvino_genai 一樣：不認得的關鍵字參數會被默默忽略
+            def generate(self, samples, generation_config=None, **ignored):
+                seen["config"] = generation_config
+                return SimpleNamespace(texts=["好"])
+
+        text = make_transcriber(Pipeline())(tone(1.0), "zh")
+        self.assertEqual(text, "好")
+        self.assertIsNotNone(seen["config"])
+        self.assertEqual(seen["config"].language, "<|zh|>")
+        self.assertEqual(seen["config"].task, "transcribe")
 
 
 class AudioHelpersTest(unittest.TestCase):

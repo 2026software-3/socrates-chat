@@ -170,7 +170,7 @@ def make_transcriber(pipeline):
     def transcribe(samples, language):
         # language 為 None 時交給模型自動偵測
         config.language = f"<|{language}|>" if language else None
-        return str(pipeline.generate(samples, config=config).texts[0])
+        return str(pipeline.generate(samples, generation_config=config).texts[0])
 
     return transcribe
 
