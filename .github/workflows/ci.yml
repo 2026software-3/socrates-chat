@@ -53,7 +53,7 @@ jobs:
           frontend=false
           scripts=false
 
-          if grep -qE '^(backend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(backend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$|\.env\.example$|deploy/|docker-compose.*\.yml$)' <<< "$files"; then
             backend=true
           fi
           if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then

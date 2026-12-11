@@ -3,6 +3,7 @@
 # 自己的網路；獨立檔案，不疊在 docker-compose.yml 上。
 # 使用（在 /var/lib/socrates-staging，要有 .env.staging，不進版控；日常部署走自動部署，見 docs/ntnu-ops.md §4）：
 #   docker compose -f docker-compose.staging.yml up -d --no-build
+# 非機密設定放在進版控的 deploy/staging.env（於 .env.staging 之後載入）；主機端 .env.staging 僅放機密（見 deploy/staging.secrets.example）。
 # 對外：網址 https://staging.se3socrateschat.ntnu.cc，經 Cloudflare for SaaS 進**同一條** tunnel（正式環境的 cloudflared，
 # remote ingress 加 hostname → http://staging-proxy:80）。只有 staging-proxy 加入正式環境的網路（別名 staging-proxy），
 # 讓既有的 cloudflared 連得到；staging-app、staging-db 只在自己的網路。服務名刻意不叫 app／db／proxy，
@@ -38,24 +39,19 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
+    # 先讀主機端秘密檔 .env.staging，再讀進版控的 deploy/staging.env（後者覆蓋同名非機密設定）。
     env_file:
       - path: .env.staging
         required: true
+      - path: deploy/staging.env
+        required: true
+    # 只由 compose 注入容器拓樸、示範開關與映像版本；APP_BASE_URL、TRUSTED_PROXIES、語音／功能開關等都在 deploy/staging.env。
     environment:
       DATABASE_URL: postgres://socrates:socrates@staging-db:5432/socrates
       RUN_MIGRATIONS: "true"
-      APP_BASE_URL: ${STAGING_PUBLIC_URL:-https://staging.se3socrateschat.ntnu.cc}
-      COOKIE_SECURE: "true"
-      TRUSTED_PROXIES: 172.16.0.0/12
       DEMO_MODE: ${STAGING_DEMO_MODE:-false}
       # 後台服務健康度顯示的版本；映像標籤 staging-<sha12> 由後端取最後一段（F-39）
       GIT_COMMIT: ${STAGING_APP_IMAGE_TAG}
-      # 遠端語音節點回呼的內部端點（/internal/cascade/*）只在 3001，公開的 3000 回 404（S-19 7.4）
-      INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
-      # 新語音引擎（Rust 直接協調，#842、S-19.1）：設了 VOICE_VAD_MODEL 就啟用，語音改走管理頁 admin/services
-      # 登錄的 ASR／TTS 節點（不再用 S-19 的遠端 WebSocket 節點）。模型檔由 staging-voice-models 放進 /models。
-      VOICE_VAD_MODEL: /models/silero_vad.onnx
-      VOICE_TURN_MODEL: /models/smart-turn-v3.2-cpu.onnx
     # 語音模型卷：唯讀（由 staging-voice-models 寫入）
     volumes:
       - voice_models_staging:/models:ro

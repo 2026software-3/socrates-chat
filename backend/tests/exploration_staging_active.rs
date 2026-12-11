@@ -317,6 +317,80 @@ async fn research_parameters_let_staging_classrooms_resolve_debts_with_evidence(
     }
 }
 
+fn dynamic_all_config() -> socrates_chat_backend::config::Config {
+    let mut c = test_config();
+    c.exploration_dynamic_all = true;
+    c
+}
+
+/// 個人練習（沒有教室）的對話，與 `start_conversation` 相同方式建立但不指定活動。
+/// 題目用 `seed_topic` 直接寫入：經 API 建立題目會呼叫 AI 產生維度，用掉 FakeAi 的腳本回覆。
+async fn personal_practice_conversation(app: &axum::Router, a: &Actors) -> String {
+    let topic = seed_topic("說謊可以嗎").await;
+    let res = send(
+        app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    json_body(res).await["id"].as_str().unwrap().to_string()
+}
+
+/// `EXPLORATION_DYNAMIC_ALL=true`：不限教室，個人練習的新對話也走動態維度。
+#[sqlx::test]
+async fn dynamic_all_makes_every_new_conversation_dynamic_including_personal_practice(
+    pool: PgPool,
+) {
+    let a = actors(&pool).await;
+    let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), dynamic_all_config());
+    let in_classroom = start_conversation(&app, &a).await;
+    let (mode, _) = state_row(&pool, &in_classroom)
+        .await
+        .expect("classroom conversation is dynamic");
+    assert_eq!(mode, "local_active");
+    let personal = personal_practice_conversation(&app, &a).await;
+    let (mode, _) = state_row(&pool, &personal)
+        .await
+        .expect("personal practice is dynamic too");
+    assert_eq!(mode, "local_active");
+}
+
+/// 動態個人練習的一回合能正常串流，並更新探索狀態。
+#[sqlx::test]
+async fn dynamic_all_personal_practice_turn_streams_and_updates_exploration(pool: PgPool) {
+    let a = actors(&pool).await;
+    let mut exploration = first();
+    exploration["next_question"]["text"] = json!("你為什麼比較偏好拉桿？");
+    let body = json!({"reply":"你為什麼比較偏好拉桿？","question_type":"reason","exploration":exploration}).to_string();
+    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(body.into_boxed_str())])]);
+    let app = test_app_with_config(pool.clone(), ai, dynamic_all_config());
+    let personal = personal_practice_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &personal, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    let (_, Json(r)) = state_row(&pool, &personal).await.expect("dynamic state");
+    assert_eq!(r.branches.len(), 1, "exploration metadata was applied");
+}
+
+/// 關閉時個人練習維持原規則：沒有探索狀態。
+#[sqlx::test]
+async fn personal_practice_stays_legacy_without_dynamic_all(pool: PgPool) {
+    let a = actors(&pool).await;
+    let app = test_app_with_config(
+        pool.clone(),
+        FakeAi::with(vec![]),
+        config(vec![Uuid::new_v4()]),
+    );
+    let personal = personal_practice_conversation(&app, &a).await;
+    assert!(state_row(&pool, &personal).await.is_none());
+}
+
 /// 學生要求結束整個討論時的一回合：AI 回覆 `reply`、題型 `question_type`，分析標 `engagement: end`、不再提問。
 async fn stop_request_turn(pool: &PgPool, reply: &str, question_type: &str) -> (String, Value) {
     let a = actors(pool).await;

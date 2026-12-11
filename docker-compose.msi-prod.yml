@@ -2,7 +2,7 @@
 # 使用（在 /var/lib/socrates-prod；日常部署走自動部署，見 docs/ntnu-ops.md §4）：
 #   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
 #   docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build
-# .env 不進版控；.env 要有 CASCADE_INTEL_TAG、APP_IMAGE_TAG、CLOUDFLARE_TUNNEL_TOKEN。
+# 非機密設定放在進版控的 deploy/prod.env（於 .env 之後載入）；主機端 .env 不進版控，僅放機密與主機參數（見 deploy/prod.secrets.example）。
 # 新語音引擎的模型檔由一次性服務 voice-models 放進 voice_models 卷（見下方；第一次上線前的手動步驟在 docs/ntnu-ops.md §13）。
 # 沒有 DEMO_MODE（測試堆疊的 browser-test/compose.yml 才有，不可對公網開放）。
 # 資料庫放命名 volume pgdata_v2；舊的 socrates-ntnu_pgdata 留作退路，不要 down -v。
@@ -18,27 +18,17 @@ services:
     image: socrates-ntnu-app:${APP_IMAGE_TAG:?設定 APP_IMAGE_TAG}
     build: !reset null
     restart: unless-stopped
-    environment:
-      # 學生實際開啟的網址，也是 CSRF Origin 檢查的對象（只認這一個）。目前是 https://se3socrateschat.ntnu.cc：
-      # 學校 DNS 的 CNAME → socrates.ray-dev.stream（Cloudflare for SaaS 自訂主機名稱，fallback origin 也是它）
-      # → Cloudflare Tunnel（cloudflared → proxy → app）。tunnel 與 ray-dev.stream 在同一個 Cloudflare 帳號；
-      # tunnel 不能直接用學校帳號下的 ntnu.cc（cfargotunnel.com 只代理同一帳號內的 DNS 記錄），所以才用 SaaS 自訂主機名稱。
-      # 備用網址 https://socrates.ray-dev.stream 也能到同一個服務，但寫入請求會因 Origin 不符被 CSRF 擋掉。
-      APP_BASE_URL: ${APP_PUBLIC_URL:?設定 .env 的 APP_PUBLIC_URL}
-      COOKIE_SECURE: "true"
-      # compose 網段（proxy、cloudflared），由 .env 的 TRUSTED_PROXIES 設定（目前 172.16.0.0/12）；
-      # 後端由右往左跳過受信任代理取得 Cloudflare 帶來的真實來源。不要放整段 100.64.0.0/10，否則 tailnet 內任何裝置都能偽造來源
-      # 必填：沒設就不要啟動。漏掉代理所在網段時，所有學生會共用同一個來源 IP，登入限流會把整班一起鎖住
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:?設定 .env 的 TRUSTED_PROXIES（compose 網段 172.16.0.0/12）}
-      VOICE_ASR_URL: http://cascade-whisper:8101/v1
-      VOICE_TTS_URL: http://cascade-tts:8100/v1
-      VOICE_VAD_MODEL: /models/silero_vad.onnx
-      VOICE_TURN_MODEL: /models/smart-turn-v3.2-cpu.onnx
-      # 語音訊息的 STT／TTS：沿用 NPU Whisper 與 iGPU Kokoro（OpenAI 相容端點）
-      OPENAI_STT_BASE_URL: http://cascade-whisper:8101/v1
-      OPENAI_TTS_BASE_URL: http://cascade-tts:8100/v1
-      # S-19 遠端語音節點回呼的內部端點（/internal/cascade/*）由獨立的 3001 提供，公開的 3000 回 404（docs/ntnu-ops.md §8.5）
-      INTERNAL_LISTEN_ADDR: 0.0.0.0:3001
+    # 先讀主機端秘密檔 .env，再讀進版控的 deploy/prod.env（後者覆蓋同名非機密設定）。
+    env_file: !override
+      - path: .env
+        required: true
+      - path: deploy/prod.env
+        required: true
+    # 只由 compose 注入容器拓樸與映像版本；APP_BASE_URL、TRUSTED_PROXIES、語音／監控／功能開關等都在 deploy/prod.env。
+    environment: !override
+      DATABASE_URL: postgres://socrates:socrates@db:5432/socrates
+      RUN_MIGRATIONS: "true"
+      GIT_COMMIT: ${APP_IMAGE_TAG}
     # 3001 只綁 tailnet 位址（遠端語音節點從 tailnet 回呼），不綁 0.0.0.0：宿舍網路與公網都連不到。
     # 3002 是 staging 的內部埠，不要重複
     ports:

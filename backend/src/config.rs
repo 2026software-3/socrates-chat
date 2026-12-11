@@ -17,6 +17,9 @@ pub struct Config {
     /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
     /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
     pub exploration_active_classrooms: Vec<uuid::Uuid>,
+    /// `EXPLORATION_DYNAMIC_ALL=true`：所有新對話（含個人練習）都走動態維度模式，不限教室。
+    /// release build 與公開網址都能用；與 shadow 不能同時開。
+    pub exploration_dynamic_all: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -375,6 +378,8 @@ impl Config {
             .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
         let exploration_active_classrooms =
             parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
+        let exploration_dynamic_all: bool = parse_or("EXPLORATION_DYNAMIC_ALL", false)?;
+        validate_dynamic_all(exploration_dynamic_all, exploration_shadow)?;
         if (exploration_parameters.uncapped_axes
             || exploration_parameters.validated_evidence_updates
             || exploration_parameters.drill_limit.is_some()
@@ -384,13 +389,13 @@ impl Config {
             && !research_parameters_allowed(
                 exploration_local_active,
                 exploration_shadow,
-                !exploration_active_classrooms.is_empty(),
+                !exploration_active_classrooms.is_empty() || exploration_dynamic_all,
             )
         {
             return Err(ConfigError(
                 "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered and \
                  faithful_closing require local-active exploration, \
-                 or EXPLORATION_ACTIVE_CLASSROOMS without shadow mode"
+                 or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
                     .into(),
             ));
         }
@@ -461,11 +466,13 @@ impl Config {
             exploration_shadow,
             exploration_local_active,
             exploration_view_enabled: exploration_local_active
+                || exploration_dynamic_all
                 || !exploration_active_classrooms.is_empty()
                 || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
             exploration_parameters,
             exploration_strategy,
             exploration_active_classrooms,
+            exploration_dynamic_all,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -642,13 +649,99 @@ impl Config {
 impl Config {
     /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
     pub fn exploration_dynamic_available(&self) -> bool {
-        self.exploration_local_active || !self.exploration_active_classrooms.is_empty()
+        self.exploration_local_active
+            || self.exploration_dynamic_all
+            || !self.exploration_active_classrooms.is_empty()
     }
 
-    /// 在這間教室新建立的對話是否走動態維度模式。
+    /// 新對話的策略設定與 A/B 分組（建立時決定，之後不變）。不分組時 `Assignment` 是 `None`。
+    pub fn strategy_for_new_conversation(
+        &self,
+        conversation: uuid::Uuid,
+    ) -> (
+        Option<crate::exploration_strategy::Policy>,
+        Option<crate::exploration_strategy::Assignment>,
+    ) {
+        let Some(percent) = self.exploration_strategy_ab else {
+            return (self.exploration_strategy.clone(), None);
+        };
+        let assignment = crate::exploration_strategy::assign(conversation, percent);
+        let policy = (assignment.arm == crate::exploration_strategy::Arm::Semantic)
+            .then(|| self.exploration_strategy.clone())
+            .flatten();
+        (policy, Some(assignment))
+    }
+
+    /// 這次新建立的對話（教室內或個人練習）是否走動態維度模式。
     pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
         self.exploration_local_active
+            || self.exploration_dynamic_all
             || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
+    }
+}
+
+/// `EXPLORATION_DYNAMIC_ALL` 與 shadow 模式不能同時開：全部新對話都動態之後，shadow 沒有作用，
+/// 而 shadow 會讓其他對話也套用研究參數。
+pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), ConfigError> {
+    if dynamic_all && shadow {
+        return Err(ConfigError(
+            "EXPLORATION_DYNAMIC_ALL cannot be combined with shadow mode".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `EXPLORATION_STRATEGY_MODE` 的解析結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrategyMode {
+    Disabled,
+    Semantic,
+    Ab { semantic_percent: u8 },
+}
+
+pub fn strategy_mode(
+    mode: Option<&str>,
+    semantic_percent: Option<&str>,
+    local_active: bool,
+) -> Result<StrategyMode, ConfigError> {
+    let parsed = match mode {
+        None | Some("disabled") => StrategyMode::Disabled,
+        Some("semantic") => StrategyMode::Semantic,
+        Some("ab") => StrategyMode::Ab {
+            semantic_percent: match semantic_percent {
+                None => 50,
+                Some(raw) => raw
+                    .parse()
+                    .ok()
+                    .filter(|p| (1..=99).contains(p))
+                    .ok_or_else(|| {
+                        ConfigError(
+                            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT must be an integer from 1 to 99"
+                                .into(),
+                        )
+                    })?,
+            },
+        },
+        Some(_) => {
+            return Err(ConfigError(
+                "EXPLORATION_STRATEGY_MODE must be disabled, semantic or ab".into(),
+            ));
+        }
+    };
+    if semantic_percent.is_some() && !matches!(parsed, StrategyMode::Ab { .. }) {
+        return Err(ConfigError(
+            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT only applies to EXPLORATION_STRATEGY_MODE=ab"
+                .into(),
+        ));
+    }
+    match parsed {
+        StrategyMode::Semantic if !local_active => Err(ConfigError(
+            "semantic strategy requires local-active mode; Q control is not enabled".into(),
+        )),
+        StrategyMode::Ab { .. } if !local_active => Err(ConfigError(
+            "EXPLORATION_STRATEGY_MODE=ab requires EXPLORATION_MODE=local-active".into(),
+        )),
+        mode => Ok(mode),
     }
 }
 
@@ -732,6 +825,14 @@ mod tests {
             !research_parameters_allowed(false, true, true),
             "shadow conversations in other classrooms would get them too"
         );
+    }
+
+    #[test]
+    fn dynamic_all_cannot_run_with_shadow_mode() {
+        assert!(validate_dynamic_all(true, false).is_ok());
+        assert!(validate_dynamic_all(false, true).is_ok());
+        assert!(validate_dynamic_all(false, false).is_ok());
+        assert!(validate_dynamic_all(true, true).is_err());
     }
 
     #[test]

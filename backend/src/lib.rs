@@ -457,6 +457,7 @@ mod timeout_observability_tests {
             exploration_parameters: Default::default(),
             exploration_strategy: None,
             exploration_active_classrooms: Vec::new(),
+            exploration_dynamic_all: false,
             database_url: String::new(),
             app_base_url: "https://app.test".into(),
             google_client_id: "c".into(),
