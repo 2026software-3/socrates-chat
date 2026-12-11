@@ -456,7 +456,6 @@ mod timeout_observability_tests {
             exploration_view_enabled: false,
             exploration_parameters: Default::default(),
             exploration_strategy: None,
-            exploration_strategy_ab: None,
             exploration_active_classrooms: Vec::new(),
             database_url: String::new(),
             app_base_url: "https://app.test".into(),

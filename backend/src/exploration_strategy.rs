@@ -7,53 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const RULE_VERSION: &str = "addc-local-v0.3.0-phase-a";
-/// v0.3.1（staging A/B，#801）：對照組 v0.2.10 的完整提示詞（含結束規則、同一份帳本、同樣的對話歷史）
-/// 加上有頭尾標記的策略層。評分規則沒變，所以 `RULE_VERSION` 不動。
-pub const PROMPT_VERSION: &str = "addc-local-v0.3.1-phase-a";
-/// 既有的策略對話：基底重新排序帳本、截斷對話歷史、沒有結束規則。照原樣保留，不升級。
-pub const LEGACY_PROMPT_VERSION: &str = "addc-local-v0.3.0-phase-a";
+pub const PROMPT_VERSION: &str = "addc-local-v0.3.0-phase-a";
 pub const PROTOCOL_PATCH_VERSION: &str = "phase-a-protocol-20261203-3";
-/// v0.3.1 策略層的頭尾標記：標記之外的提示詞與對照組逐字相同。
-pub const LAYER_START: &str = "\nSEMANTIC_STRATEGY_LAYER";
-pub const LAYER_END: &str = "\nEND_SEMANTIC_STRATEGY_LAYER";
-
-pub fn is_prompt_version(version: &str) -> bool {
-    version == PROMPT_VERSION || version == LEGACY_PROMPT_VERSION
-}
-
-/// 只有舊版策略對話截斷對話歷史；v0.3.1 與對照組看到一樣的歷史。
-pub fn bounds_history(prompt_version: &str) -> bool {
-    prompt_version == LEGACY_PROMPT_VERSION
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Arm {
-    Semantic,
-    Control,
-}
-
-/// staging 語意策略 A/B 的分組，建立對話時寫進狀態，之後不變。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Assignment {
-    pub arm: Arm,
-    pub semantic_percent: u8,
-}
-
-/// 依對話 ID 分組：ID 由資料庫隨機產生（gen_random_uuid），所以等同逐場隨機，但不需要共享狀態，
-/// 同時開的一批對話互不影響，也不受開場順序影響；事後可由 ID 重算（ID 的 128 位元整數除以 100 的餘數）。
-pub fn assign(conversation: uuid::Uuid, semantic_percent: u8) -> Assignment {
-    let arm = if conversation.as_u128() % 100 < u128::from(semantic_percent) {
-        Arm::Semantic
-    } else {
-        Arm::Control
-    };
-    Assignment {
-        arm,
-        semantic_percent,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
     #[serde(default)]
