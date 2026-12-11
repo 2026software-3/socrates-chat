@@ -30,34 +30,45 @@ COPY backend/src ./src
 COPY backend/migrations ./migrations
 # 論證樹的提示與輸出 schema 以 include_str!("../eval/main_argument_tree/…") 編進執行檔
 COPY backend/eval/main_argument_tree ./eval/main_argument_tree
-# 確保 cargo 重新編譯真正的原始碼，而非沿用空殼的產物
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked
+# 確保 cargo 重新編譯真正的原始碼，而非沿用空殼的產物，並確保 nonroot 可執行
+RUN touch src/main.rs src/lib.rs \
+    && cargo build --release --locked \
+    && chmod 0755 target/release/socrates-chat-backend
 
-FROM debian:bookworm-slim
+# 獨立 stage 下載並驗證 libonnxruntime.so（distroless 執行層沒有 shell、curl 與 unzip）。
+FROM debian:bookworm-slim AS ort
 # 從 PyPI 官方 wheel 取出 libonnxruntime.so（microsoft/onnxruntime GitHub releases 曾因下架回 404，
 # PyPI wheel 具固定 SHA256 校驗且相容 Debian bookworm glibc 2.36）。
 ARG ORT_VERSION=1.24.4
 ARG ORT_WHEEL_URL=https://files.pythonhosted.org/packages/6d/ab/5b68110e0460d73fad814d5bd11c7b1ddcce5c37b10177eb264d6a36e331/onnxruntime-1.24.4-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ARG ORT_WHEEL_SHA256=0d640eb9f3782689b55cfa715094474cd5662f2f137be6a6f847a594b6e9705c
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 curl unzip \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
     && curl -fsSL "${ORT_WHEEL_URL}" -o /tmp/ort.whl \
     && echo "${ORT_WHEEL_SHA256}  /tmp/ort.whl" | sha256sum -c - \
+    && mkdir -p /opt/ort \
     && unzip -j /tmp/ort.whl \
        "onnxruntime/capi/libonnxruntime.so.${ORT_VERSION}" \
        "onnxruntime/capi/libonnxruntime_providers_shared.so" \
-       -d /usr/local/lib \
-    && chmod 0644 "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime_providers_shared.so \
-    && ln -sf "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime.so.1 \
-    && ln -sf "/usr/local/lib/libonnxruntime.so.${ORT_VERSION}" /usr/local/lib/libonnxruntime.so \
-    && ldconfig \
-    && rm -f /tmp/ort.whl \
-    && apt-get purge -y --auto-remove curl unzip \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --no-create-home socrates
+       -d /opt/ort \
+    && chmod 0755 /opt/ort \
+    && chmod 0644 "/opt/ort/libonnxruntime.so.${ORT_VERSION}" /opt/ort/libonnxruntime_providers_shared.so \
+    && ln -sf "libonnxruntime.so.${ORT_VERSION}" /opt/ort/libonnxruntime.so.1 \
+    && ln -sf "libonnxruntime.so.${ORT_VERSION}" /opt/ort/libonnxruntime.so \
+    && rm -f /tmp/ort.whl
+
+# 使用 distroless cc-debian12:nonroot 作為最終執行環境：
+# - 後端（reqwest／lettre 用 rustls、sqlx 為純 Rust）不依賴 OpenSSL／libpq；
+# - libonnxruntime.so 需要 Bookworm glibc 2.36、libstdc++6 與 libgcc_s1（cc-debian12 已內建）；
+# - 映像不含 shell 與套件管理工具，以 LD_LIBRARY_PATH 取代 ldconfig 載入 /usr/local/lib 下的共享函式庫。
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=ort /opt/ort/ /usr/local/lib/
 COPY --from=api /api/target/release/socrates-chat-backend /usr/local/bin/socrates-chat-backend
 COPY --from=web /web/dist /app/dist
-USER socrates
-ENV LISTEN_ADDR=0.0.0.0:3000 FRONTEND_DIR=/app/dist ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so
+USER nonroot:nonroot
+ENV LISTEN_ADDR=0.0.0.0:3000 \
+    FRONTEND_DIR=/app/dist \
+    LD_LIBRARY_PATH=/usr/local/lib \
+    ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so
 EXPOSE 3000
-CMD ["socrates-chat-backend"]
+ENTRYPOINT ["/usr/local/bin/socrates-chat-backend"]
