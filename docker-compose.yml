@@ -39,17 +39,6 @@ services:
     environment:
       DATABASE_URL: postgres://socrates:socrates@db:5432/socrates
       RUN_MIGRATIONS: "true"
-      VOICE_ASR_URL: ${VOICE_ASR_URL:-}
-      VOICE_TTS_URL: ${VOICE_TTS_URL:-}
-      VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-}
-      VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-}
-      VOICE_TTS_VOICE: ${VOICE_TTS_VOICE:-}
-      VOICE_VAD_MODEL: ${VOICE_VAD_MODEL:-}
-      VOICE_TURN_MODEL: ${VOICE_TURN_MODEL:-}
-      VOICE_MAX_SESSIONS: ${VOICE_MAX_SESSIONS:-}
-      OPENAI_TTS_BASE_URL: ${OPENAI_TTS_BASE_URL:-}
-      OPENAI_TTS_MODEL: ${OPENAI_TTS_MODEL:-}
-      OPENAI_TTS_FALLBACK_MODEL: ${OPENAI_TTS_FALLBACK_MODEL:-}
       MONITORED_SERVICES: '${MONITORED_SERVICES:-${VOICE_ASR_URL:+[{"name":"tts","label":{"zh-TW":"語音合成","en":"Speech synthesis","es":"Síntesis de voz"},"url":"http://cascade-tts:8100/health","impact":{"zh-TW":"語音回覆","en":"Voice replies","es":"Respuestas de voz"}},{"name":"asr","label":{"zh-TW":"語音辨識","en":"Speech recognition","es":"Reconocimiento de voz"},"url":"http://cascade-whisper:8101/openapi.json","impact":{"zh-TW":"語音輸入","en":"Voice input","es":"Entrada de voz"}}]}}'
     volumes:
       - voice_models:/models:ro

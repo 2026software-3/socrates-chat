@@ -182,9 +182,13 @@ fn smtp_config(port: u16) -> SmtpConfig {
     }
 }
 
-async fn closed_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    l.local_addr().unwrap().port()
+/// 一定連不上的埠。socket 綁定但不 listen，呼叫端持有到測試結束：連線一律被拒，
+/// 平行的測試也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+fn closed_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
 }
 
 fn app_with_smtp(pool: PgPool, smtp: Option<SmtpConfig>) -> axum::Router {
@@ -671,7 +675,8 @@ async fn the_classroom_is_only_in_the_mail_when_a_conversation_is_attached(pool:
 
 #[sqlx::test]
 async fn a_failed_mail_keeps_the_complaint_and_can_be_resent(pool: PgPool) {
-    let app = app_with_smtp(pool.clone(), Some(smtp_config(closed_port().await)));
+    let (_reserved, port) = closed_port();
+    let app = app_with_smtp(pool.clone(), Some(smtp_config(port)));
     let a = seed_actors(&app).await;
     assert_eq!(
         submit(&app, &a.student, complaint("寄不出去")).await.0,
