@@ -268,6 +268,18 @@ class ShortTranscriberTest(unittest.TestCase):
         self.assertEqual(seen["language"], "zh")
         self.assertFalse(seen["condition_on_previous_text"])
 
+    def test_low_confidence_audio_is_not_retried_at_higher_temperatures(self):
+        # 沒指定 temperature 時 faster-whisper 會依序用六個溫度重試，一段回音要花 3–6 秒
+        seen = {}
+
+        class Model:
+            def transcribe(self, samples, **options):
+                seen.update(options)
+                return iter([]), None
+
+        make_short_transcriber(Model())(tone(1.0), "zh")
+        self.assertEqual(seen.get("temperature"), 0.0)
+
 
 class NpuTranscriberTest(unittest.TestCase):
     def test_language_and_task_reach_the_pipeline(self):

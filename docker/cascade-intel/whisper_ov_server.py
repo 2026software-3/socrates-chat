@@ -93,11 +93,18 @@ def voiced_seconds(samples: np.ndarray) -> float:
 
 
 def make_short_transcriber(model):
-    """model 是 faster-whisper 的 WhisperModel；回傳的函式丟掉信心不足的段落。"""
+    """model 是 faster-whisper 的 WhisperModel；回傳的函式丟掉信心不足的段落。
+
+    temperature 只給 0：預設會在信心低時換六個溫度重試，回音正好是信心低的音訊，單段要花 3–6 秒。
+    """
 
     def transcribe(samples, language):
         segments, _ = model.transcribe(
-            samples, language=language, beam_size=5, condition_on_previous_text=False
+            samples,
+            language=language,
+            beam_size=5,
+            temperature=0.0,
+            condition_on_previous_text=False,
         )
         return "".join(s.text for s in segments if keep_segment(s.no_speech_prob, s.avg_logprob))
 
