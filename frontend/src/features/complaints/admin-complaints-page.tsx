@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -22,16 +23,24 @@ type Complaint = {
   submitter_name: string | null
   submitter_role: 'student' | 'teacher'
   classroom_name: string | null
+  user_id?: string
+  classroom_id?: string | null
 }
 
 type Filter = 'all' | Status
 const FILTERS: Filter[] = ['all', 'open', 'resolved']
 
-/** 管理者的客訴列表（S-17.4）：看原文、標記處理狀態、重寄失敗的通知信。 */
+function filterFromParams(params: URLSearchParams): Filter {
+  const s = params.get('status')
+  return s === 'open' || s === 'resolved' ? s : 'all'
+}
+
 export function AdminComplaintsPage() {
   const t = useT()
   const { lang } = useI18n()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [params, setParams] = useSearchParams()
+  const filter = filterFromParams(params)
+  const setFilter = (next: Filter) => setParams(next === 'all' ? {} : { status: next })
   const { data, loading, error, reload } = useFetch<Complaint[]>(
     `/api/admin/complaints${filter === 'all' ? '' : `?status=${filter}`}`,
   )
@@ -97,7 +106,6 @@ export function AdminComplaintsPage() {
               >
                 {t(c.status === 'open' ? 'complaints.admin.resolve' : 'complaints.admin.reopen')}
               </Button>
-              {/* 沒寄出的都能重寄：failed；卡在 pending（寄送途中程序重啟）；skipped（設定 SMTP 之前送出的） */}
               {c.mail_status !== 'sent' ? (
                 <Button
                   size="sm"
@@ -106,6 +114,20 @@ export function AdminComplaintsPage() {
                   onClick={() => void act(c.id, () => api.post(`/api/admin/complaints/${encodeURIComponent(c.id)}/resend`))}
                 >
                   {t('complaints.admin.resend')}
+                </Button>
+              ) : null}
+              {c.user_id ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link to={`/admin/diagnostics?user_id=${encodeURIComponent(c.user_id)}`}>
+                    {t('complaints.admin.diagUser')}
+                  </Link>
+                </Button>
+              ) : null}
+              {c.classroom_id ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link to={`/admin/diagnostics?classroom_id=${encodeURIComponent(c.classroom_id)}`}>
+                    {t('complaints.admin.diagClassroom')}
+                  </Link>
                 </Button>
               ) : null}
             </div>

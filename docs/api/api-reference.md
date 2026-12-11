@@ -99,6 +99,13 @@
 - DELETE 刻意保留 JSON body，以沿用確認欄位與驗證規則；前端 fetch 與後端 Axum 均支援。部署的 proxy／client 必須保留 DELETE body。
 - 學生列表只有完成對話的**數量**，沒有內容。
 
+### 更正學號（F-30.5，#408）
+
+- `PUT /api/students/{id}/student-number`：`id` 為學生帳號的內部 UUID，請求為 `{ "student_number": "12345678a" }`。只接受學號欄位，不接受電子郵件或其他欄位。教師與管理者不能替學生設定或修改電子郵件（S-01.4；Issue 舊版的補電子郵件情境已不適用）。
+- 教師只能更正目前在自己至少一間教室名單內的學生，包含同時在其他教師教室的學生；管理者可更正未在名單內的學生。未登入回 `401 unauthorized`，學生本人與名單外帳號回 `403 forbidden`；對教師不可見、不存在或格式錯誤的對象 UUID 一律回 `404 not_found`。先判斷對象權限，再驗證請求，不讓輸入錯誤洩漏帳號是否存在。教師與管理者帳號不適用（可見時回 `409 not_a_student`）。封存教室的名單唯讀：教師只能透過自己**未封存**的教室更正，學生只在教師已封存的教室名單內時回 `409 classroom_archived`；管理者不受此限。
+- 學號必須是 8 位 ASCII 數字加 1 個英文字母，不接受空白；儲存為大寫。格式錯誤回 `400 invalid_student_number`，被其他帳號使用回 `409 student_number_in_use`；缺少欄位、型別錯誤、非 JSON 或多出欄位回 `400 invalid_body`。錯誤沿用 `{ "error": { "code": "...", "request_id": "..." } }`，不回顯學號。
+- 成功回 `204`（無本文），所有教室的名單同步更新；更新、稽核與站內通知一起提交或回滾。稽核動作為 `student_number_corrected`，只記操作者 UUID、時間、對象帳號 UUID（沿用 `target_email` 欄位），不記學號、電子郵件或新舊值。通知沿用 F-30.6 的 `student_number_corrected` 類型與時間，不含學號。大小寫正規化後與原學號相同時回 `204`，不重複通知或稽核。
+
 ## 教室（F-28.1）
 
 - 教師建立教室；同一位教師可建立多間。教室名稱必填，前後空白會去除，最多 255 字元，且不分大小寫全域唯一；重複名稱回 `409 classroom_name_taken`，空白或超長名稱回 `400 invalid_classroom_name`。年度標籤最多 100 字元、說明最多 2,000 字元，超限分別回 `invalid_classroom_year_label`、`invalid_classroom_description`。選填欄位前後空白會去除，空字串會保存為 `null`。
@@ -173,7 +180,7 @@
 
 - **系統 AI（管理者，`/api/admin/system-ai`）**：系統用途（沒有教室的呼叫、過渡中的教室、翻譯、主張分組、維度、公告翻譯）使用的供應商、模型與多把系統 key；沒設定或沒有可用 key 時這些用途的 AI 無法使用（主機的 `.apikeylist` 已淘汰，後端不再讀取）。只有管理者（未登入 `401`、其他角色 `403`），寫入需同源（CSRF）。
   - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
-  - `PUT /api/admin/system-ai/model` `{ provider, model }`：用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用）後儲存；沒有該供應商的 key 回 `400 no_key_for_provider`，驗證失敗的代碼同教室 AI 設定；驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`DELETE` 清除設定（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
+  - `PUT /api/admin/system-ai/model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代主模型與備援（最多 3 個、有順序、可跨供應商，不給就是沒有備援）。對主模型與每個備援，各用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用），全部通過才儲存；任何一個供應商沒有系統 key 回 `400 no_key_for_provider`，超過三個 `400 too_many_fallbacks`，驗證失敗的代碼同教室 AI 設定；錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）。驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`GET` 的 `setting` 含 `fallbacks[]`（`provider`、`provider_name`、`model`）。換用備援的條件同教室備援（限流、額度用盡、key 失效），不分對話記位置。`DELETE` 清除主模型與備援（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
   - `GET /api/admin/system-ai/models?provider=`：用該供應商的系統 key 取模型清單，只當模型欄位的輸入建議（不是白名單，儲存時仍會驗證）。回應與 `GET /api/teacher/keys/models` 相同（`ok`／`no_key`／`unavailable`，取不到仍回 `200`）；供應商不在名單 `400 invalid_provider`，太頻繁 `429 model_list_rate_limited`（與教師共用額度設定）。不使用教師的 key，也不改動 key 狀態。
   - `GET /api/admin/system-ai/usage?range=`：系統用途的 AI 用量，依（供應商、模型）細分並加總各系統 key，格式同 `GET /api/classrooms/{id}/ai-usage`（`range` 為 `today`、`7d`（預設）、`30d`、`all`，其他值 `400 invalid_range`）。只計次數與 token，不計金額；供應商沒回報 token 的請求標示未回報。刪除 key 時該 key 的用量一併刪除。
   - `POST /api/admin/system-ai/keys` `{ provider, key }` → `201`；`PUT …/keys/{id}` `{ key }` 更換（供應商與歷史用量不變、狀態重設）；`DELETE …/keys/{id}` → `204`（用量一併刪除）；`POST …/keys/{id}/test` → `{ result: "usable" | "connection_failed" }`（只呼叫模型清單端點）。錯誤代碼同教師 key（`invalid_provider`、`invalid_key`、`key_already_exists`——與教師 key 全域不得重複、`503 teacher_keys_unavailable`）。
@@ -326,3 +333,28 @@ POST 無需傳送對話內容。200 為已成功，202 為背景產生中，之�
 401／403／404 沿用既有授權規則；進行中或空對話為 409，AI 額度不足為 429。失敗結果不包含模型原始輸出。完整規則見 [摘要論證樹](../specs/summary-argument-tree.md)。
 
 #635：題目維度 API 的回應新增 `scale`（`legacy`／`stance`），`rubric` 五個字串分別依舊刻度對應 1～5、新刻度對應 -2～2。新題目產生立場維度；新題目對話不設回合上限，AI 收斂由後端額外檢查六維覆蓋，學生仍可主動結束。
+
+## ADDC v0.2 實驗預覽
+
+`GET /api/conversations/{id}/exploration`：僅已開通學生本人；其他學生回 404，未登入回 401，角色不符回 403。管理者不取得分析原文。預覽開關未開或對話沒有 shadow 狀態時回 `status: unavailable` 與空 axes。
+
+回應：`schema_version`, `parameter_version`, `status`（complete/partial/unavailable）, `experimental`, `axes`（branch_id,label,score,debt,stance_summary,evidence_refs）, `remaining_questions`（id,branch_id,question,critical）, `termination_reason`。新增 `axis_cap`：數值表示該對話單軸上限（舊場100），null 表示本地未封頂。未封頂時 `score` 可超過100，為原始累積探索成果；舊伺服器缺欄位視為100。圖表刻度不是得分上限，與立場刻度無關；不提供 H 作雷達軸。未評估、拒絕的批次或尚在進行中標示 partial。人工結束仍可使用原 endpoint，不補造最後回合分數。
+
+獨立預覽啟用時，有 shadow 狀態的 `GET .../radar` 另附 `exploration` 欄位，前端以它取代立場圖；舊回應不增加此欄位。此預覽不接管現有評分、彙整或終止。剩餘問題可與既有總結並讀；總結及按需完整論點樹仍依實際逐字稿產生。
+
+
+### 本地 ADDC 自主收尾除錯（2026-12-02）
+
+`EXPLORATION_MODE=local-active` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
+規則見 [本地自主收尾決策](../specs/ADDC-v0.2-local-autonomy.md)。正式環境預設不變。
+
+`GET /api/conversations/{id}/exploration/debug`：僅啟用本地功能、且為該本地對話的學生擁有者可讀。
+回傳 `snapshot`、`evaluations[].debug`（P/D/H/F 輸入、輸出、delta、事件／債務、候選與 actual_ended）、
+`calls[].measurements`（聊天／總結分開、token、模型介面呼叫數、provider 請求數與實測延遲）。
+`conversation_status`／`actual_termination_reason` 區分實際結束與候選；缺少 provider usage 為 null。
+200 回應使用 `Cache-Control: no-store`；401 未登入、403 不符學生資格、404 非擁有者／功能關閉／非本地對話。
+敏感分析不得送進管理介面或日誌；除錯 GET 不呼叫 AI。
+
+
+
+本地 debug 的 score_series 支援分函式部分觀測：scoring_status=partial 時 P/D 可有數值，但 H/F 為 null、原因為 H_AND_F_UNOBSERVED。不得補0或把 snapshot 的參考值當成當輪量測。evaluations[].debug 另保留 progress_observed、實際 applied_gain、reason_codes、clarification_target_retained 及 resolved_operations；不對一般學生／教師／管理者新增除錯資訊。

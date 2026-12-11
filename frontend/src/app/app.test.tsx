@@ -55,7 +55,6 @@ describe('app shell', () => {
     renderApp(null, { route: '/' })
     await screen.findByRole('heading', { name: '尚未開通' })
 
-    // 被加入名單後，重新檢查會重讀登入者並放行
     mockMe(makeMe({ student: true }))
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     await userEvent.click(screen.getByRole('button', { name: '我已被加入，重新檢查' }))
@@ -160,7 +159,7 @@ describe('app shell', () => {
         }),
         http.get('/api/admin/services', ({ request }) => {
           requested.push(new URL(request.url).pathname)
-          return HttpResponse.json({ services: [], voice_nodes: [], history_available: true, period_days: 1 })
+          return HttpResponse.json({ services: [], voice_nodes: [], voice_service_nodes: [], history_available: true, period_days: 1 })
         }),
         http.get('/api/admin/metrics', ({ request }) => {
           requested.push(new URL(request.url).pathname)
@@ -257,7 +256,6 @@ describe('app shell', () => {
     expect(within(nav).getByRole('link', { name: /學生帳號/ })).toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: /個人練習/ })).not.toBeInTheDocument()
 
-    // Account menu lets the multi-role user switch to the admin workspace
     await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Test User' }))
     expect(screen.getByRole('link', { name: '切換至管理者工作區' })).toHaveAttribute('href', '/admin')
   })
@@ -290,7 +288,6 @@ describe('app shell', () => {
     server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })))
     renderApp(null, { route: '/' })
     expect(await screen.findByRole('heading', { name: 'Elegir un tema' })).toBeInTheDocument()
-    // 同上：<html lang> 在被動效果裡更新，畫面出現西班牙文時它不一定已經更新（CI 上偶發看到 zh-TW）
     await waitFor(() => expect(document.documentElement.lang).toBe('es'))
   })
 
@@ -340,9 +337,12 @@ describe('sidebar stays in view on long pages', () => {
       http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })),
       http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
       http.get('/api/admin/status', () => HttpResponse.json(opsStatus)),
-      // 服務健康度交給預設的假端點（不是 `[]`）
-      http.get('/api/admin/*', ({ request }) => (new URL(request.url).pathname === '/api/admin/health' ? undefined : HttpResponse.json([]))),
-      // 首頁各自會讀的資料；沒有處理的請求在卸載時被中止，會變成測試結束後的未處理拒絕
+      http.get('/api/admin/*', ({ request }) => {
+        const path = new URL(request.url).pathname
+        return path === '/api/admin/health' || path === '/api/admin/health/timeseries'
+          ? undefined
+          : HttpResponse.json([])
+      }),
       http.get('/api/dashboard/class', () => HttpResponse.json(emptyClass)),
       http.get('/api/topics', () => HttpResponse.json([])),
     )

@@ -1,6 +1,3 @@
-//! F-32.5（S-04.8 修訂）：對話提示、總結、論證樹、雷達評分改按順序帶入題目的引導問題，
-//! 不再讀 `description`。假 AI 記錄實際送出的請求，合成資料。
-
 mod common;
 
 use std::sync::Arc;
@@ -25,7 +22,6 @@ struct Fixture {
     conversation: String,
 }
 
-/// 題目帶兩個引導問題與一段舊說明；學生從活動開始一場對話。
 async fn fixture(pool: &PgPool, questions: &[&str], scripts: Vec<Script>) -> Fixture {
     let ai = FakeAi::with(scripts);
     let app = test_app_with_ai(pool.clone(), ai.clone());
@@ -40,7 +36,6 @@ async fn fixture(pool: &PgPool, questions: &[&str], scripts: Vec<Script>) -> Fix
     .unwrap();
     let topic = topic.to_string();
     let activity = publish_activity(&app, &actors, "電車難題", &topic).await;
-    // 明確帶 topic_id：對話的說明才是從題目複製的（只帶活動時取的是活動說明）
     let res = send(
         &app,
         json_req(
@@ -139,7 +134,6 @@ async fn chat_prompt_follows_the_current_guiding_questions_after_the_teacher_edi
     assert_eq!(res.status(), StatusCode::OK);
     student_says(&f.app, &f.actors, &f.conversation, "我會拉桿").await;
 
-    // 改引導問題也會讓題目維度重新產生，那次 AI 呼叫排在前面；只看對話提示那一筆。
     let requests = f.ai.requests.lock().unwrap();
     let chat = requests
         .iter()
@@ -186,8 +180,6 @@ async fn argument_tree_input_carries_neither_the_description_nor_the_guiding_que
     wait_until_ai_called(&f.ai, 2).await;
 
     let requests = f.ai.requests.lock().unwrap();
-    // 論證樹只從學生的發言整理論點，送給模型的輸入本來就只有標題與逐輪對話（沒有題目說明），
-    // 引導問題同樣不送進去，免得模型把引導問題當成學生的論點來源。
     let content = &requests[1].messages[0].content;
     let payload: Value = serde_json::from_str(content).unwrap();
     assert!(payload.get("guiding_questions").is_none());

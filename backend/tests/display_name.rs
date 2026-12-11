@@ -1,5 +1,3 @@
-//! 自訂顯示名稱（S-08.2 第 3 節）：PATCH /api/me。學生、教師與管理者都能改；沒有任何角色的帳號不行。使用合成資料。
-
 mod common;
 
 use axum::http::StatusCode;
@@ -82,7 +80,6 @@ async fn teachers_and_admins_clearing_the_name_fall_back_to_the_email(pool: PgPo
             rename(&app, Some(cookie), json!({"display_name": "暫時的名稱"})).await;
             let (status, body) = rename(&app, Some(cookie), json!({"display_name": cleared})).await;
             assert_eq!(status, StatusCode::OK);
-            // 教師與管理者沒有匯入的姓名可以回復：名稱為空，介面顯示電子郵件
             assert!(body["display_name"].is_null());
             assert!(me_name(&app, cookie).await.is_null());
         }
@@ -210,7 +207,8 @@ async fn google_student_clear_restores_imported_name_on_patch_and_relogin(pool: 
 async fn password_student_clear_restores_imported_name(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    let res = import_roster(&app, &a.teacher, &a.classroom, "匯入姓名,11234567A").await;
+    let res =
+        import_roster_linking_emails(&app, &a.teacher, &a.classroom, "匯入姓名,11234567A").await;
     assert_eq!(res.status(), StatusCode::OK);
     let password = json_body(res).await["credentials"][0]["temporary_password"].clone();
     let res = send(
@@ -323,7 +321,7 @@ async fn google_sub_of(pool: &PgPool, student_number: &str) -> Option<String> {
 }
 
 async fn import_unbound_student(app: &axum::Router, a: &Actors) {
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &a.teacher,
         &a.classroom,
@@ -409,7 +407,6 @@ async fn google_login_fills_a_missing_staff_display_name(pool: PgPool) {
 async fn patch_with_name_and_language_is_all_or_nothing(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 讓任何把語言改成 es 的寫入失敗，模擬第二個欄位寫入時資料庫出錯
     sqlx::query(
         "CREATE FUNCTION reject_es() RETURNS trigger LANGUAGE plpgsql AS
          $$ BEGIN RAISE EXCEPTION 'es rejected'; END $$",
@@ -454,7 +451,6 @@ async fn patch_with_name_and_language_applies_both(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["display_name"], "小明");
     assert_eq!(body["language"], "es");
-    // 兩個欄位都沒帶時不改任何東西
     let (status, body) = rename(&app, Some(&a.student), json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["display_name"], "小明");
@@ -469,8 +465,6 @@ async fn stored_display_name(pool: &PgPool, student_number: &str) -> Option<Stri
         .unwrap()
 }
 
-/// #548：寫入路徑不再各自把匯入姓名複製進 `display_name`，它只存使用者自訂的名稱；
-/// 顯示時才由同一個解析點補上匯入姓名。
 #[sqlx::test]
 async fn writes_never_copy_the_imported_name_into_display_name(pool: PgPool) {
     let app = test_app(pool.clone());
@@ -478,14 +472,12 @@ async fn writes_never_copy_the_imported_name_into_display_name(pool: PgPool) {
     import_unbound_student(&app, &a).await;
     assert_eq!(stored_display_name(&pool, "11234567A").await, None);
 
-    // 首次綁定與之後的 Google 登入都不補上匯入姓名，也不改用 Google 提供的名稱
     for _ in 0..2 {
         let cookie = login_as(&app, "sub-another-student", "another-student@example.com").await;
         assert_eq!(stored_display_name(&pool, "11234567A").await, None);
         assert_eq!(me_name(&app, &cookie).await, "匯入姓名");
     }
 
-    // 清除自訂名稱時存回空值，畫面照樣顯示匯入姓名
     let cookie = login_as(&app, "sub-another-student", "another-student@example.com").await;
     rename(&app, Some(&cookie), json!({"display_name": "小明"})).await;
     assert_eq!(
@@ -498,7 +490,6 @@ async fn writes_never_copy_the_imported_name_into_display_name(pool: PgPool) {
     assert_eq!(stored_display_name(&pool, "11234567A").await, None);
 }
 
-/// #548：`display_name` 沒有存值時，讀取一律解析成匯入姓名：個人資料、學生名單與名單搜尋。
 #[sqlx::test]
 async fn every_read_falls_back_to_the_imported_name(pool: PgPool) {
     let app = test_app(pool.clone());
@@ -510,7 +501,6 @@ async fn every_read_falls_back_to_the_imported_name(pool: PgPool) {
 
     assert_eq!(me_name(&app, &a.student).await, "學生");
 
-    // q=學生（百分比編碼）：名單搜尋也要比對到匯入姓名
     let res = send(
         &app,
         get(
@@ -528,7 +518,6 @@ async fn every_read_falls_back_to_the_imported_name(pool: PgPool) {
     assert_eq!(list["items"][0]["display_name"], "學生");
 }
 
-/// #548：摘要列表的姓名搜尋與逐字稿的 `student_name` 也要解析成匯入姓名。
 #[sqlx::test]
 async fn summaries_resolve_the_imported_name_in_search_and_transcript(pool: PgPool) {
     let app = test_app(pool.clone());

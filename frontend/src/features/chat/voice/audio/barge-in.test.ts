@@ -106,7 +106,7 @@ describe('barge-in monitor', () => {
     installMediaDevices()
     const { m } = monitor()
     m.unlock()
-    expect(FakeAudioContext.last.resume).toHaveBeenCalledTimes(1) // 手勢內真的喚醒過
+    expect(FakeAudioContext.last.resume).toHaveBeenCalledTimes(1)
     await settle()
     expect(FakeAudioContext.last.state).toBe('suspended')
   })
@@ -126,7 +126,6 @@ describe('barge-in monitor', () => {
     m.start('element')
     await settle()
     const ctx = FakeAudioContext.last
-    // suspend 還沒生效：state 維持 running，順序全靠 Promise 佇列
     ctx.suspend.mockImplementationOnce(() => Promise.resolve())
     ctx.resume.mockClear()
     m.stop()
@@ -145,7 +144,6 @@ describe('barge-in monitor', () => {
     FakeWorkletNode.last.emit(new Float32Array(960))
     FakeWorkletNode.last.emit(new Float32Array(960))
     FakeWorkletNode.last.emit(new Float32Array(960))
-    // 只有第一幀會更新狀態：不能每幀都觸發畫面更新
     expect(statuses).toHaveLength(updates + 1)
   })
 
@@ -184,7 +182,7 @@ describe('barge-in monitor', () => {
     expect(last().echoRisk).toBe('high')
     const emit = (s: Float32Array) => FakeWorkletNode.last.emit(s)
     feed(voicedSource(48_000, -35), 1500, emit)
-    feed(voicedSource(48_000, -26, 210), 800, emit) // 比殘響高 9 dB：低風險會觸發，高風險不會
+    feed(voicedSource(48_000, -26, 210), 800, emit)
     expect(onSpeech).not.toHaveBeenCalled()
   })
 
@@ -199,7 +197,7 @@ describe('barge-in monitor', () => {
     expect(node.disconnect).toHaveBeenCalled()
     expect(FakeAudioContext.last.suspend).toHaveBeenCalled()
     expect(last().state).toBe('idle')
-    expect(last().microphone).toBeDefined() // 診斷留著，方便事後查看
+    expect(last().microphone).toBeDefined()
   })
 
   it('survives rapid start and stop without leaking tracks or nodes', async () => {

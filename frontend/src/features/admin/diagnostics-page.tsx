@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   Activity,
   AlertCircle,
@@ -23,6 +23,8 @@ import {
   AdminEmptyState,
   AdminErrorAlert,
   AdminStatusBadge,
+  AutoRefreshControl,
+  CopyIdButton,
   type AdminTone,
 } from '@/features/admin/admin-ui'
 import {
@@ -41,6 +43,7 @@ import {
   type DiagnosticEvent,
   type Filters,
 } from '@/features/admin/diagnostics-model'
+import { isTraceId } from '@/features/admin/trace-model'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n, useT } from '@/i18n'
 import type { Page as PageResult } from '@/lib/types'
@@ -48,7 +51,6 @@ import { usePagedFetch } from '@/lib/use-fetch'
 
 const PAGE_SIZE = 50
 
-/** 網址上的篩選用 RFC 3339（UTC）；表單裡的時間是本地時間。 */
 function toDraft(applied: Filters): Filters {
   return { ...applied, from: isoToLocal(applied.from), to: isoToLocal(applied.to) }
 }
@@ -59,7 +61,6 @@ function statusTone(status: number): AdminTone {
   return 'active'
 }
 
-/** 管理者診斷頁：依時間、類型、失敗分類與 request ID 查詢最近 30 天的失敗事件（S-09.3）。 */
 export function DiagnosticsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -67,14 +68,13 @@ export function DiagnosticsPage() {
   const [params, setParams] = useSearchParams()
   const applied = useMemo(() => filtersFromParams(params), [params])
   const [draft, setDraft] = useState<Filters>(() => toDraft(applied))
-  const [formError, setFormError] = useState<'requestId' | 'range'>()
+  const [formError, setFormError] = useState<'requestId' | 'traceId' | 'range'>()
   const [expanded, setExpanded] = useState<string>()
   const date = useMemo(
     () => new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' }),
     [lang],
   )
 
-  // 從別的頁面（教室、帳號、概況）連過來或按上一頁時，表單跟著網址走
   useEffect(() => {
     setDraft(toDraft(applied))
     setFormError(undefined)
@@ -93,11 +93,13 @@ export function DiagnosticsPage() {
     e.preventDefault()
     const requestId = draft.request_id.trim()
     if (requestId && !isUuid(requestId)) return setFormError('requestId')
+    const traceId = draft.trace_id.trim().toLowerCase()
+    if (traceId && !isTraceId(traceId)) return setFormError('traceId')
     const from = localToIso(draft.from)
     const to = localToIso(draft.to)
     if (from && to && new Date(from) >= new Date(to)) return setFormError('range')
     setFormError(undefined)
-    apply({ ...draft, request_id: requestId, from: from ?? '', to: to ?? '' })
+    apply({ ...draft, request_id: requestId, trace_id: traceId, from: from ?? '', to: to ?? '' })
   }
 
   const classOptions = draft.kind ? CLASSES_BY_KIND[draft.kind] : ALL_CLASSES
@@ -105,9 +107,22 @@ export function DiagnosticsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.diag.title')} description={t('admin.diag.intro')} />
+      <PageHeader
+        title={t('admin.diag.title')}
+        description={t('admin.diag.intro')}
+        actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
+      />
 
       <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.diag.lookup')}</p>
+
+      <nav aria-label={t('admin.diag.related')} className="flex flex-wrap gap-2">
+        <Button asChild variant="quiet">
+          <Link to="/admin/diagnostics/fingerprints">{t('admin.fp.link')}</Link>
+        </Button>
+        <Button asChild variant="quiet">
+          <Link to="/admin/traces">{t('admin.trace.link')}</Link>
+        </Button>
+      </nav>
 
       <AdminCard className="p-5">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" noValidate>
@@ -193,6 +208,18 @@ export function DiagnosticsPage() {
               onChange={(e) => setDraft({ ...draft, request_id: e.target.value })}
             />
           </div>
+          <div className="sm:col-span-2 lg:col-span-1">
+            <Field
+              id="diag-trace"
+              label={t('admin.diag.traceId')}
+              value={draft.trace_id}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="4bf92f3577b34da6a3ce929d0e0e4736"
+              aria-invalid={formError === 'traceId' || undefined}
+              onChange={(e) => setDraft({ ...draft, trace_id: e.target.value })}
+            />
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <Button type="submit" variant="primary">
               <Search className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -216,7 +243,11 @@ export function DiagnosticsPage() {
 
       {formError ? (
         <Alert kind="error">
-          {formError === 'requestId' ? t('admin.diag.invalidRequestId') : t('admin.diag.invalidRange')}
+          {formError === 'requestId'
+            ? t('admin.diag.invalidRequestId')
+            : formError === 'traceId'
+              ? t('admin.diag.invalidTraceId')
+              : t('admin.diag.invalidRange')}
         </Alert>
       ) : null}
 
@@ -315,7 +346,10 @@ export function DiagnosticsPage() {
                           <AdminStatusBadge tone={statusTone(event.status)}>{String(event.status)}</AdminStatusBadge>
                         </td>
                         <td className="type-note max-w-44 break-all px-4 py-3 text-ink-soft tabular-nums">
-                          {event.request_id}
+                          <span className="inline-flex items-center gap-1">
+                            <span>{event.request_id}</span>
+                            <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
+                          </span>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Button
@@ -369,7 +403,12 @@ export function DiagnosticsPage() {
                       <Meta
                         icon={Hash}
                         label={t('admin.diag.requestId')}
-                        value={<span className="break-all tabular-nums">{event.request_id}</span>}
+                        value={
+                          <span className="inline-flex items-center gap-1 break-all tabular-nums">
+                            <span>{event.request_id}</span>
+                            <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
+                          </span>
+                        }
                       />
                     </div>
                     {open ? (
@@ -466,7 +505,6 @@ function RelatedChip({ label, clear, onClear }: { label: string; clear: string; 
   )
 }
 
-/** 單筆事件的完整欄位。只有分類、固定代碼與內部識別碼，沒有電子郵件、學號或對話內容。 */
 function EventDetails({
   event,
   onFilter,
@@ -478,6 +516,7 @@ function EventDetails({
   const none = '—'
   const rows: [string, string][] = [
     [t('admin.diag.route'), event.route],
+    [t('admin.diag.traceId'), event.trace_id ?? none],
     [t('admin.diag.errorCode'), event.error_code],
     [t('admin.diag.duration'), event.duration_ms === null ? none : `${event.duration_ms} ms`],
     [t('admin.diag.retries'), event.retry_count === null ? none : String(event.retry_count)],
@@ -513,6 +552,18 @@ function EventDetails({
         <Button type="button" variant="quiet" onClick={() => onFilter({ request_id: event.request_id })}>
           {t('admin.diag.sameRequest')}
         </Button>
+        <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
+        {event.trace_id ? (
+          <>
+            <CopyIdButton value={event.trace_id} label={t('admin.copy.traceId')} />
+            <Button type="button" variant="quiet" onClick={() => onFilter({ trace_id: event.trace_id ?? '' })}>
+              {t('admin.diag.sameTrace')}
+            </Button>
+            <Button asChild variant="quiet">
+              <Link to={`/admin/traces/${event.trace_id}`}>{t('admin.diag.viewTrace')}</Link>
+            </Button>
+          </>
+        ) : null}
       </div>
     </div>
   )

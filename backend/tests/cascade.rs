@@ -1,6 +1,3 @@
-//! 語音對話實驗（cascade）：內部 LLM 端點與 WebSocket 入口的授權、用量與存檔。
-//! 全部使用合成資料與假 AI，不連真的 cascade。
-
 mod common;
 
 use axum::{
@@ -93,7 +90,6 @@ async fn text_of(res: axum::response::Response) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-/// OpenAI 串流回應裡的文字。
 fn deltas(body: &str) -> String {
     body.lines()
         .filter_map(|l| l.strip_prefix("data: "))
@@ -118,7 +114,6 @@ async fn the_llm_endpoint_needs_the_shared_secret(pool: PgPool) {
     let wrong = send(&r.app, llm_req(Some("nope"), body.clone())).await;
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
 
-    // 登入 cookie 不能取代共用密鑰
     let mut with_cookie = llm_req(None, body);
     with_cookie
         .headers_mut()
@@ -200,7 +195,6 @@ async fn a_spoken_turn_runs_the_normal_reply_pipeline(pool: PgPool) {
     assert_eq!(deltas(&body), "你為什麼這樣認為？");
     assert!(body.trim_end().ends_with("data: [DONE]"));
 
-    // 走同一條管線：OpenAI 拿到的是遮蔽後的文字與專案的 system prompt，不是 cascade 的
     let request = r.ai.requests.lock().unwrap().last().cloned().unwrap();
     assert!(!request.system.contains("voice-session"));
     assert!(
@@ -225,7 +219,6 @@ async fn a_spoken_turn_runs_the_normal_reply_pipeline(pool: PgPool) {
     assert_eq!(usage["used"], 1);
 }
 
-/// 依序送出兩輪 cascade 的請求，回傳資料庫裡的學生訊息與最後的回合數。
 async fn saved_speech(pool: PgPool, first: Value, second: Value) -> (Vec<String>, i64) {
     let r = rig(
         pool.clone(),
@@ -284,7 +277,6 @@ async fn a_turn_cascade_joined_after_an_unheard_reply_is_its_own_message_in_the_
         history(&[("user", "合成的第一句 合成的第二句")]),
     )
     .await;
-    // 兩句各是一則學生訊息（畫面上是兩個泡泡），但接著說的話不多算一回合
     assert_eq!(saved, ["合成的第一句", "合成的第二句"]);
     assert_eq!(rounds, 1);
 }
@@ -305,7 +297,44 @@ async fn a_student_repeating_themselves_is_not_trimmed(pool: PgPool) {
     assert_eq!(rounds, 2);
 }
 
-/// 一場開好語音會話的對話。
+/// 語音的兩條寫入路徑也存下送出當時的狀態；接著說的那則與上一則同一回合（S-02.5、F-43.1）。
+#[sqlx::test]
+async fn spoken_messages_keep_the_state_they_were_sent_in(pool: PgPool) {
+    let v = voice(
+        pool.clone(),
+        vec![Reply(REPLY.to_vec()), Reply(REPLY.to_vec())],
+    )
+    .await;
+    let res = v.say(&[("user", "合成的第一句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+    sqlx::query("UPDATE conversations SET stage = 2 WHERE id = $1")
+        .bind(v.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // 回覆一個字都沒被聽到，cascade 把前後兩句併成一則送來
+    let res = v.say(&[("user", "合成的第一句 合成的第二句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+
+    let states: Vec<(String, Option<i16>, Option<i32>)> = sqlx::query_as(
+        "SELECT content, rewind_stage, rewind_turn_count FROM messages
+         WHERE conversation_id = $1 AND role = 'student' ORDER BY seq",
+    )
+    .bind(v.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        states,
+        [
+            ("合成的第一句".to_string(), Some(1), Some(1)),
+            ("合成的第二句".to_string(), Some(2), Some(1)),
+        ]
+    );
+}
+
 struct Voice {
     r: Rig,
     a: Actors,
@@ -483,11 +512,11 @@ async fn a_new_voice_session_after_an_unanswered_turn_joins_it_instead_of_refusi
 
 #[sqlx::test]
 async fn a_reply_failing_midway_is_not_a_finished_turn(pool: PgPool) {
-    let mut v = voice(pool, vec![FailAfter(vec!["你為什麼"])]).await;
+    let mut v = voice(pool, vec![FailAfter(vec!["你為什麼這樣想呢？"])]).await;
     let mut notices = v.session.take_notices().unwrap();
 
     let res = v.say(&[("user", "合成的第一句")]).await;
-    assert_eq!(deltas(&text_of(res).await), "你為什麼");
+    assert_eq!(deltas(&text_of(res).await), "你為什麼這樣想呢？");
     assert!(
         notices
             .recv()
@@ -552,7 +581,6 @@ async fn a_late_join_waits_for_the_turn_before_it(pool: PgPool) {
         ],
     )
     .await;
-    // 第一輪的回覆還在產生，後兩個請求都得等它
     let first = v.say(&[("user", "第一句")]).await;
     let second = [("user", "第一句"), ("assistant", "x"), ("user", "第二句")];
     let joined = [
@@ -572,14 +600,12 @@ async fn a_late_join_waits_for_the_turn_before_it(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_reply_the_cascade_abandons_before_any_text_does_not_block_the_next_turn(pool: PgPool) {
-    // 第一輪的 AI 遲遲不出字；cascade 因為學生接著說而放棄這個串流
     let slow = Config {
         ai_first_token_timeout: std::time::Duration::from_secs(30),
         ..enabled()
     };
     let v = voice_with(pool, vec![Hang, Reply(REPLY.to_vec())], slow).await;
     let first = v.say(&[("user", "第一句")]).await;
-    // 等第一輪真的呼叫了 AI（取走 Hang 腳本）再放棄，否則下一輪會取到 Hang
     for _ in 0..100 {
         if !v.r.ai.requests.lock().unwrap().is_empty() {
             break;
@@ -589,7 +615,6 @@ async fn a_reply_the_cascade_abandons_before_any_text_does_not_block_the_next_tu
     assert_eq!(v.r.ai.requests.lock().unwrap().len(), 1);
     drop(first);
 
-    // 下一句不能被還在等 AI 的第一輪卡住（否則要等到逾時才失敗）
     let next = async {
         let res = v.say(&[("user", "第一句 第二句")]).await;
         assert_eq!(res.status(), StatusCode::OK);
@@ -618,8 +643,10 @@ async fn a_partly_heard_reply_keeps_the_turns_apart(pool: PgPool) {
     assert!(v.detail().await.iter().any(|m| m.1 == "聽到一部"));
 }
 
+/// 畫面與 API 只顯示聽到的部分；AI 的上下文保留完整回覆，才不會忘記自己問過什麼、反覆重問
+/// （2026-12-10 需求方決定，取代原本「AI 只看聽到的部分」）。
 #[sqlx::test]
-async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
+async fn the_api_shows_what_was_heard_while_the_ai_keeps_the_whole_reply(pool: PgPool) {
     let v = voice(
         pool.clone(),
         vec![
@@ -644,15 +671,13 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
     )
     .await;
     let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
-    assert!(request.messages.iter().any(|m| m.content == "你聽到這句"));
     assert!(
-        !request
+        request
             .messages
             .iter()
-            .any(|m| m.content.contains("沒聽到"))
+            .any(|m| m.content == "你聽到這句。沒聽到這句。")
     );
 
-    // 完整回覆仍留在資料庫供稽核
     let full: i64 =
         sqlx::query_scalar("SELECT count(*) FROM messages WHERE content LIKE '%沒聽到%'")
             .fetch_one(&pool)
@@ -662,7 +687,7 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
+async fn a_reply_nobody_heard_leaves_the_screen_but_not_the_ai_history(pool: PgPool) {
     let v = voice(
         pool,
         vec![Reply(vec!["完全沒聽到的回覆"]), Reply(REPLY.to_vec())],
@@ -686,11 +711,14 @@ async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(turns, 1);
-    assert!(
-        !request
-            .messages
-            .iter()
-            .any(|m| m.content.contains("沒聽到"))
+    let contents: Vec<&str> = request
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        contents[contents.len() - 3..],
+        ["第一句", "完全沒聽到的回覆", "第二句"]
     );
     assert!(!v.detail().await.iter().any(|m| m.1.contains("沒聽到")));
 }
@@ -744,9 +772,6 @@ async fn a_cut_during_generation_applies_when_the_reply_is_saved(pool: PgPool) {
     assert_eq!(ai.1, "你聽到這句");
 }
 
-/// 語音回覆暫存的打斷位置要寫入之後才釋放 claim：下一輪一開始載入的歷史就要是學生聽到的版本。
-/// 回覆已存好、聽到的字元數還沒寫的空窗很短，所以讓寫入 `heard_chars` 的 UPDATE 慢下來，
-/// 再從資料庫旁觀：空窗內 claim 必須還在。
 #[sqlx::test]
 async fn a_voice_reply_keeps_its_claim_until_what_was_heard_is_saved(pool: PgPool) {
     sqlx::query(
@@ -778,7 +803,6 @@ async fn a_voice_reply_keeps_its_claim_until_what_was_heard_is_saved(pool: PgPoo
     let res = v.say(&[("user", "第一句")]).await;
     record_heard(&v.r.state, v.id, 5).await;
 
-    // 這次回覆保存之後、聽到的字元數寫入之前：claim 持有中（held）或已被釋放（released_early）
     let watch = async {
         let (mut held, mut released_early) = (false, false);
         loop {
@@ -837,6 +861,15 @@ async fn an_unheard_reply_can_be_generated_again(pool: PgPool) {
     text_of(res).await;
     let ai = v.detail().await.into_iter().rfind(|m| m.0 == "ai").unwrap();
     assert_eq!(ai.1, "重新產生的回覆");
+    // 結尾沒人聽到的回覆被重新產生取代，不算 AI 說過的話
+    let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(request.messages.last().unwrap().content, "第一句");
+    assert!(
+        !request
+            .messages
+            .iter()
+            .any(|m| m.content.contains("沒聽到"))
+    );
 }
 
 #[test]
@@ -1006,7 +1039,6 @@ async fn the_conversation_says_when_server_voice_is_off(pool: PgPool) {
     assert_eq!(voice_realtime_flag(pool, test_config()).await, false);
 }
 
-// 兩個設定缺一個就不能啟用：只有網址時 cascade 的 LLM 呼叫全被拒絕，學生會看到按得到卻等不到回覆
 fn only_the_url() -> Config {
     Config {
         cascade_llm_token: None,
@@ -1079,8 +1111,6 @@ fn the_session_token_never_reaches_the_browser() {
     assert!(allow_server_event("response.output_audio.delta"));
 }
 
-// ---- 教室的語音對話走教室的教師 key（F-40.7、#601）----
-
 fn routed() -> Config {
     Config {
         classroom_ai_routing: true,
@@ -1096,7 +1126,6 @@ async fn a_classroom_without_a_usable_teacher_key_pauses_voice_and_never_uses_th
     let mut notices = v.session.take_notices().unwrap();
     let res = v.say(&[("user", "合成的第一句")]).await;
     assert_eq!(res.status(), StatusCode::OK);
-    // 學生聽到固定的失敗句子，瀏覽器收到帶有原因的通知（與文字對話同一個代碼）
     assert!(!deltas(&text_of(res).await).is_empty());
     let notice: Value = serde_json::from_str(&notices.recv().await.unwrap()).unwrap();
     assert_eq!(notice["type"], "socrates.turn.failed");

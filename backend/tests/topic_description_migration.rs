@@ -1,5 +1,3 @@
-//! F-32.1：既有題目的 `description` 轉成引導問題（S-04.8 2026-11 修訂，migration 只往前）。
-
 use sqlx::{PgPool, migrate::Migrator};
 use std::borrow::Cow;
 use uuid::Uuid;

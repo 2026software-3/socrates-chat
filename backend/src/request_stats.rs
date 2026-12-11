@@ -1,31 +1,18 @@
-//! 全站請求統計（F-39.2 / S-09.3）：請求完成時在記憶體累加合計，每分鐘合併寫入每小時一列。
-//! 只有請求數、狀態碼類別數與耗時分桶；不含路由、使用者、IP 或 URL。
-
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use sqlx::PgPool;
 
 use crate::mutex::lock;
 
-/// 耗時分桶的上限（毫秒）；最後一個分桶是超過 10 秒。
 pub(crate) const BUCKET_UPPER_MS: [u64; 9] = [50, 100, 250, 500, 1000, 2000, 3000, 5000, 10000];
 const BUCKETS: usize = BUCKET_UPPER_MS.len() + 1;
-const BUCKET_COLUMNS: [&str; BUCKETS] = [
-    "lat_50ms",
-    "lat_100ms",
-    "lat_250ms",
-    "lat_500ms",
-    "lat_1000ms",
-    "lat_2000ms",
-    "lat_3000ms",
-    "lat_5000ms",
-    "lat_10000ms",
-    "lat_over",
-];
-const CLASS_COLUMNS: [&str; 4] = ["status_2xx", "status_3xx", "status_4xx", "status_5xx"];
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_UNWRITTEN_HOURS_KEPT: usize = 48;
 
 #[derive(Clone, Copy, Default)]
 struct Counts {
@@ -79,7 +66,6 @@ impl RequestStats {
             .add(&counts);
     }
 
-    /// 把累加的合計寫入資料庫。失敗時放回去，下一輪再寫；只以 tracing 記錄。回傳這輪是否全數寫入成功。
     pub(crate) async fn flush(&self, pool: &PgPool) -> bool {
         let taken = std::mem::take(&mut *lock(&self.pending));
         let mut failed = BTreeMap::new();
@@ -102,8 +88,7 @@ impl RequestStats {
             for (hour, counts) in failed {
                 pending.entry(hour).or_default().add(&counts);
             }
-            // 資料庫長時間不通時只保留最近的小時，避免記憶體無限成長
-            while pending.len() > 48 {
+            while pending.len() > MAX_UNWRITTEN_HOURS_KEPT {
                 pending.pop_first();
             }
         }
@@ -111,91 +96,234 @@ impl RequestStats {
     }
 }
 
-// SQL 只由本檔的常數欄位名稱組成，沒有任何外部輸入。
 async fn write_hour(
     pool: &PgPool,
     hour: DateTime<Utc>,
     counts: &Counts,
 ) -> Result<(), sqlx::Error> {
-    let columns: Vec<&str> = CLASS_COLUMNS
-        .iter()
-        .chain(&BUCKET_COLUMNS)
-        .copied()
-        .collect();
-    let values: Vec<i64> = counts
-        .classes
-        .iter()
-        .chain(&counts.buckets)
-        .copied()
-        .collect();
-    let names = columns.join(", ");
-    let params: String = (0..columns.len())
-        .map(|i| format!(", ${}", i + 3))
-        .collect();
-    let updates: String = columns
-        .iter()
-        .map(|c| format!(", {c} = request_stats_hourly.{c} + EXCLUDED.{c}"))
-        .collect();
-    let sql = format!(
-        "INSERT INTO request_stats_hourly (hour, total, {names}) VALUES ($1, $2{params})
-         ON CONFLICT (hour) DO UPDATE SET total = request_stats_hourly.total + EXCLUDED.total{updates}"
-    );
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(hour)
-        .bind(counts.total);
-    for value in values {
-        query = query.bind(value);
+    let mut query = sqlx::query(
+        "INSERT INTO request_stats_hourly (
+            hour,
+            total,
+            status_2xx,
+            status_3xx,
+            status_4xx,
+            status_5xx,
+            lat_50ms,
+            lat_100ms,
+            lat_250ms,
+            lat_500ms,
+            lat_1000ms,
+            lat_2000ms,
+            lat_3000ms,
+            lat_5000ms,
+            lat_10000ms,
+            lat_over
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+         ON CONFLICT (hour) DO UPDATE SET
+            total = request_stats_hourly.total + EXCLUDED.total,
+            status_2xx = request_stats_hourly.status_2xx + EXCLUDED.status_2xx,
+            status_3xx = request_stats_hourly.status_3xx + EXCLUDED.status_3xx,
+            status_4xx = request_stats_hourly.status_4xx + EXCLUDED.status_4xx,
+            status_5xx = request_stats_hourly.status_5xx + EXCLUDED.status_5xx,
+            lat_50ms = request_stats_hourly.lat_50ms + EXCLUDED.lat_50ms,
+            lat_100ms = request_stats_hourly.lat_100ms + EXCLUDED.lat_100ms,
+            lat_250ms = request_stats_hourly.lat_250ms + EXCLUDED.lat_250ms,
+            lat_500ms = request_stats_hourly.lat_500ms + EXCLUDED.lat_500ms,
+            lat_1000ms = request_stats_hourly.lat_1000ms + EXCLUDED.lat_1000ms,
+            lat_2000ms = request_stats_hourly.lat_2000ms + EXCLUDED.lat_2000ms,
+            lat_3000ms = request_stats_hourly.lat_3000ms + EXCLUDED.lat_3000ms,
+            lat_5000ms = request_stats_hourly.lat_5000ms + EXCLUDED.lat_5000ms,
+            lat_10000ms = request_stats_hourly.lat_10000ms + EXCLUDED.lat_10000ms,
+            lat_over = request_stats_hourly.lat_over + EXCLUDED.lat_over",
+    )
+    .bind(hour)
+    .bind(counts.total);
+    for value in counts.classes.iter().chain(&counts.buckets) {
+        query = query.bind(*value);
     }
     query.execute(pool).await.map(|_| ())
 }
 
-/// 期間內的全站合計。
 pub(crate) struct Summary {
     pub total: i64,
     pub server_errors: i64,
     pub p95_ms: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HourlyPoint {
+    pub bucket: DateTime<Utc>,
+    pub total: i64,
+    pub status_2xx: i64,
+    pub status_3xx: i64,
+    pub status_4xx: i64,
+    pub status_5xx: i64,
+    pub p95_ms: u64,
+}
+
+fn p95_from_buckets(total: i64, buckets: &[i64]) -> u64 {
+    if total <= 0 {
+        return 0;
+    }
+    let target = (total * 95 + 99) / 100;
+    let mut cumulative = 0;
+    for (index, upper) in BUCKET_UPPER_MS.iter().enumerate() {
+        cumulative += buckets.get(index).copied().unwrap_or(0);
+        if cumulative >= target {
+            return *upper;
+        }
+    }
+    *BUCKET_UPPER_MS.last().unwrap_or(&10000)
+}
+
 pub(crate) async fn summarize(
     pool: &PgPool,
     period_days: i64,
 ) -> Result<Option<Summary>, sqlx::Error> {
-    let sums: Vec<String> = BUCKET_COLUMNS
-        .iter()
-        .map(|c| format!("COALESCE(sum({c}), 0)::bigint"))
-        .collect();
-    let sql = format!(
-        "SELECT COALESCE(sum(total), 0)::bigint, COALESCE(sum(status_5xx), 0)::bigint, {}
+    let row = sqlx::query(
+        "SELECT COALESCE(sum(total), 0)::bigint, COALESCE(sum(status_5xx), 0)::bigint,
+                COALESCE(sum(lat_50ms), 0)::bigint,
+                COALESCE(sum(lat_100ms), 0)::bigint,
+                COALESCE(sum(lat_250ms), 0)::bigint,
+                COALESCE(sum(lat_500ms), 0)::bigint,
+                COALESCE(sum(lat_1000ms), 0)::bigint,
+                COALESCE(sum(lat_2000ms), 0)::bigint,
+                COALESCE(sum(lat_3000ms), 0)::bigint,
+                COALESCE(sum(lat_5000ms), 0)::bigint,
+                COALESCE(sum(lat_10000ms), 0)::bigint
          FROM request_stats_hourly
          WHERE hour >= date_trunc('hour', now() - make_interval(days => $1::int))
            AND hour >= now() - interval '720 hours'",
-        sums.join(", ")
-    );
-    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(period_days)
-        .fetch_one(pool)
-        .await?;
+    )
+    .bind(period_days)
+    .fetch_one(pool)
+    .await?;
     use sqlx::Row;
     let total: i64 = row.try_get(0)?;
     if total == 0 {
         return Ok(None);
     }
     let server_errors: i64 = row.try_get(1)?;
-    let target = (total * 95 + 99) / 100;
-    let mut cumulative = 0;
-    let mut p95_ms = *BUCKET_UPPER_MS.last().expect("buckets");
-    for (index, upper) in BUCKET_UPPER_MS.iter().enumerate() {
-        cumulative += row.try_get::<i64, _>(index + 2)?;
-        if cumulative >= target {
-            p95_ms = *upper;
-            break;
-        }
+    let mut buckets = Vec::with_capacity(BUCKET_UPPER_MS.len());
+    for index in 0..BUCKET_UPPER_MS.len() {
+        buckets.push(row.try_get::<i64, _>(index + 2)?);
     }
+    let p95_ms = p95_from_buckets(total, &buckets);
     Ok(Some(Summary {
         total,
         server_errors,
         p95_ms,
     }))
+}
+
+fn zero_fill_series(
+    rows: Vec<HourlyPoint>,
+    now: DateTime<Utc>,
+    period_days: i64,
+    daily: bool,
+) -> Vec<HourlyPoint> {
+    let trunc = |dt: DateTime<Utc>| -> DateTime<Utc> {
+        if daily {
+            dt.date_naive()
+                .and_hms_opt(0, 0, 0)
+                .map_or(dt, |naive| naive.and_utc())
+        } else {
+            dt.duration_trunc(TimeDelta::hours(1)).unwrap_or(dt)
+        }
+    };
+    let step = if daily {
+        TimeDelta::days(1)
+    } else {
+        TimeDelta::hours(1)
+    };
+    let from = (now - TimeDelta::days(period_days))
+        .duration_trunc(TimeDelta::hours(1))
+        .unwrap_or(now - TimeDelta::days(period_days));
+    let start = trunc(from);
+    let end = trunc(now);
+    let mut by_ts: HashMap<i64, HourlyPoint> = rows
+        .into_iter()
+        .map(|point| (trunc(point.bucket).timestamp(), point))
+        .collect();
+    let mut out = Vec::new();
+    let mut cursor = start;
+    while cursor <= end {
+        let ts = cursor.timestamp();
+        out.push(by_ts.remove(&ts).unwrap_or(HourlyPoint {
+            bucket: cursor,
+            total: 0,
+            status_2xx: 0,
+            status_3xx: 0,
+            status_4xx: 0,
+            status_5xx: 0,
+            p95_ms: 0,
+        }));
+        cursor += step;
+    }
+    out
+}
+
+pub(crate) async fn timeseries(
+    pool: &PgPool,
+    period_days: i64,
+) -> Result<(&'static str, Vec<HourlyPoint>), sqlx::Error> {
+    let daily = period_days > 7;
+    let bucket_unit = if daily { "day" } else { "hour" };
+    let now = Utc::now();
+    let rows = sqlx::query(
+        "SELECT date_trunc($2::text, hour) AS bucket,
+                COALESCE(sum(total), 0)::bigint,
+                COALESCE(sum(status_2xx), 0)::bigint,
+                COALESCE(sum(status_3xx), 0)::bigint,
+                COALESCE(sum(status_4xx), 0)::bigint,
+                COALESCE(sum(status_5xx), 0)::bigint,
+                COALESCE(sum(lat_50ms), 0)::bigint,
+                COALESCE(sum(lat_100ms), 0)::bigint,
+                COALESCE(sum(lat_250ms), 0)::bigint,
+                COALESCE(sum(lat_500ms), 0)::bigint,
+                COALESCE(sum(lat_1000ms), 0)::bigint,
+                COALESCE(sum(lat_2000ms), 0)::bigint,
+                COALESCE(sum(lat_3000ms), 0)::bigint,
+                COALESCE(sum(lat_5000ms), 0)::bigint,
+                COALESCE(sum(lat_10000ms), 0)::bigint
+         FROM request_stats_hourly
+         WHERE hour >= date_trunc('hour', now() - make_interval(days => $1::int))
+           AND hour >= now() - interval '720 hours'
+         GROUP BY bucket
+         ORDER BY bucket",
+    )
+    .bind(period_days)
+    .bind(bucket_unit)
+    .fetch_all(pool)
+    .await?;
+    use sqlx::Row;
+    let mut sparse = Vec::with_capacity(rows.len());
+    for row in rows {
+        let bucket: DateTime<Utc> = row.try_get(0)?;
+        let total: i64 = row.try_get(1)?;
+        let status_2xx: i64 = row.try_get(2)?;
+        let status_3xx: i64 = row.try_get(3)?;
+        let status_4xx: i64 = row.try_get(4)?;
+        let status_5xx: i64 = row.try_get(5)?;
+        let mut buckets = Vec::with_capacity(BUCKET_UPPER_MS.len());
+        for index in 0..BUCKET_UPPER_MS.len() {
+            buckets.push(row.try_get::<i64, _>(index + 6)?);
+        }
+        sparse.push(HourlyPoint {
+            bucket,
+            total,
+            status_2xx,
+            status_3xx,
+            status_4xx,
+            status_5xx,
+            p95_ms: p95_from_buckets(total, &buckets),
+        });
+    }
+    Ok((
+        bucket_unit,
+        zero_fill_series(sparse, now, period_days, daily),
+    ))
 }
 
 pub(crate) fn spawn(state: &crate::AppState) {
@@ -232,5 +360,42 @@ mod tests {
         assert_eq!(counts.buckets[0], 1);
         assert_eq!(counts.buckets[8], 1);
         assert_eq!(counts.buckets[9], 1);
+    }
+
+    #[test]
+    fn p95_and_zero_fill_series_work_as_expected() {
+        assert_eq!(p95_from_buckets(0, &[0; 9]), 0);
+        assert_eq!(p95_from_buckets(100, &[95, 5, 0, 0, 0, 0, 0, 0, 0]), 50);
+        assert_eq!(p95_from_buckets(100, &[94, 6, 0, 0, 0, 0, 0, 0, 0]), 100);
+        assert_eq!(p95_from_buckets(100, &[0; 9]), 10000);
+
+        let now = DateTime::parse_from_rfc3339("2026-12-06T12:15:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let point = HourlyPoint {
+            bucket: DateTime::parse_from_rfc3339("2026-12-06T10:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            total: 42,
+            status_2xx: 40,
+            status_3xx: 0,
+            status_4xx: 1,
+            status_5xx: 1,
+            p95_ms: 250,
+        };
+        let hourly = zero_fill_series(vec![point.clone()], now, 1, false);
+        assert_eq!(hourly.len(), 25);
+        assert_eq!(
+            hourly
+                .iter()
+                .find(|p| p.bucket == point.bucket)
+                .map(|p| p.total),
+            Some(42)
+        );
+        assert_eq!(hourly.iter().map(|p| p.total).sum::<i64>(), 42);
+
+        let daily = zero_fill_series(vec![point], now, 30, true);
+        assert_eq!(daily.len(), 31);
+        assert_eq!(daily.iter().map(|p| p.total).sum::<i64>(), 42);
     }
 }

@@ -1,6 +1,3 @@
-//! F-24.1-AI (#521): contract of `radar_scoring::score` against a scripted provider.
-//! These tests use a test double; they say nothing about a real model's scoring quality
-//! (see `backend/eval/f24_1_README.md`).
 mod common;
 
 use std::time::Duration;
@@ -54,7 +51,6 @@ async fn run(ai: &FakeAi, student: &str) -> Result<Scores, AiError> {
 
 #[tokio::test]
 async fn a_complete_answer_becomes_six_scores_keyed_by_dimension_id() {
-    // Split across chunks the way a streamed answer arrives.
     let ai = FakeAi::with(vec![Script::Reply(vec![
         r#"{"d1":4,"d2":0,"#,
         r#""d3":3,"d4":0,"d5":1,"d6":5}"#,
@@ -76,17 +72,11 @@ async fn a_complete_answer_becomes_six_scores_keyed_by_dimension_id() {
 #[tokio::test]
 async fn an_invalid_answer_is_refused_whole_and_reported_as_invalid_output() {
     for answer in [
-        // missing d6
         r#"{"d1":1,"d2":1,"d3":1,"d4":1,"d5":1}"#,
-        // repeated d1
         r#"{"d1":1,"d1":2,"d2":1,"d3":1,"d4":1,"d5":1,"d6":1}"#,
-        // unknown d7
         r#"{"d1":1,"d2":1,"d3":1,"d4":1,"d5":1,"d6":1,"d7":1}"#,
-        // not an integer
         r#"{"d1":2.5,"d2":1,"d3":1,"d4":1,"d5":1,"d6":1}"#,
-        // out of range
         r#"{"d1":6,"d2":1,"d3":1,"d4":1,"d5":1,"d6":1}"#,
-        // not JSON
         "I cannot score this discussion.",
     ] {
         let ai = FakeAi::with(vec![Script::Reply(vec![answer])]);

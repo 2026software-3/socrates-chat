@@ -1,5 +1,3 @@
-//! F-06.2 / F-06.4 / F-07：AI 回覆串流、重試、逾時、階段推進與授權（假 AI、合成資料）。
-
 mod common;
 
 use std::sync::Arc;
@@ -30,7 +28,6 @@ async fn setup_with_config(pool: PgPool, scripts: Vec<Script>, config: Config) -
     Setup { app, a, ai, conv }
 }
 
-/// 送出學生訊息並讀完回應（SSE）：第一個事件是保存好的學生訊息，其餘（delta／done／error）回傳。
 async fn say(s: &Setup, text: &str) -> Vec<(String, Value)> {
     let res = send(
         &s.app,
@@ -110,7 +107,6 @@ async fn streams_reply_saves_it_and_hides_meta(pool: PgPool) {
     assert_eq!(msgs[1]["content"], "你說的「正義」是什麼意思？");
     assert_eq!(msgs[1]["question_type"], "clarify");
 
-    // AI 收到系統提示（含題目）與完整歷史，且不含結構化段落
     let reqs = s.ai.requests.lock().unwrap();
     assert!(reqs[0].system.contains("電車難題"));
     assert_eq!(reqs[0].messages.len(), 1);
@@ -178,11 +174,10 @@ async fn stage_advances_one_step_at_a_time_and_never_back(pool: PgPool) {
     let s = setup(pool, vec![adv(), stay(), adv(), adv()]).await;
 
     assert_eq!(say(&s, "一").await.last().unwrap().1["stage"], 2);
-    assert_eq!(say(&s, "二").await.last().unwrap().1["stage"], 2); // 不退回、也不跳級
+    assert_eq!(say(&s, "二").await.last().unwrap().1["stage"], 2);
     let done = say(&s, "三").await.last().unwrap().1.clone();
     assert_eq!(done["stage"], 3);
     assert_eq!(done["suggest_end"], false);
-    // 第 3 階段達成條件 → 符合收斂條件
     let done = say(&s, "四").await.last().unwrap().1.clone();
     assert_eq!(done["stage"], 3);
     assert_eq!(done["suggest_end"], true);
@@ -215,12 +210,10 @@ async fn gives_up_after_one_retry_and_keeps_student_message(pool: PgPool) {
     assert_eq!(events[0].1["code"], "ai_unavailable");
     assert_eq!(s.ai.request_count(), 2);
 
-    // 學生訊息保留、沒有 AI 回覆
     let msgs = detail(&s).await["messages"].clone();
     assert_eq!(msgs.as_array().unwrap().len(), 1);
     assert_eq!(msgs[0]["content"], "我的想法很長很長");
 
-    // 重試按鈕 = 再開一次串流，成功後補上回覆
     let events = stream_events(&s).await;
     assert_eq!(events.last().unwrap().0, "done");
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 2);
@@ -230,14 +223,39 @@ async fn gives_up_after_one_retry_and_keeps_student_message(pool: PgPool) {
 async fn mid_stream_failure_is_not_retried_and_discards_partial(pool: PgPool) {
     let s = setup(
         pool,
-        vec![FailAfter(vec!["講到一半"]), Reply(REPLY.to_vec())],
+        vec![
+            FailAfter(vec!["講到一半，我想先問你一件事。"]),
+            Reply(REPLY.to_vec()),
+        ],
     )
     .await;
     let events = say(&s, "嗨").await;
     assert_eq!(events.last().unwrap().0, "error");
     assert_eq!(s.ai.request_count(), 1);
-    // 部分內容不會被保存
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 1);
+}
+
+/// 分隔標記已出現（回覆已完整）後才中斷：學生已讀到整段回覆，照常保存、不重試，只缺 META。
+#[sqlx::test]
+async fn failure_after_the_meta_marker_keeps_the_complete_reply(pool: PgPool) {
+    let s = setup(
+        pool,
+        vec![
+            FailAfter(vec![
+                "你說的「正義」",
+                "是什麼意思？\n<<<META>>>\n",
+                "{\"question_",
+            ]),
+            Reply(REPLY.to_vec()),
+        ],
+    )
+    .await;
+    let events = say(&s, "嗨").await;
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    assert_eq!(s.ai.request_count(), 1);
+    let messages = detail(&s).await["messages"].clone();
+    assert_eq!(messages.as_array().unwrap().len(), 2);
+    assert_eq!(messages[1]["content"], "你說的「正義」是什麼意思？");
 }
 
 #[sqlx::test]
@@ -250,7 +268,6 @@ async fn first_token_timeout_counts_as_failure_and_retries(pool: PgPool) {
 
 #[sqlx::test]
 async fn reasoning_before_the_first_word_does_not_trip_the_first_token_timeout(pool: PgPool) {
-    // 空片段代表模型開始推理（OpenAiProvider 送出）；首字逾時 200 ms，正文在 300 ms 才出現
     let paced = [""].into_iter().chain(REPLY).collect();
     let s = setup(
         pool,
@@ -260,7 +277,6 @@ async fn reasoning_before_the_first_word_does_not_trip_the_first_token_timeout(p
     let events = say(&s, "嗨").await;
     assert_eq!(events.last().unwrap().0, "done");
     assert_eq!(s.ai.request_count(), 1);
-    // 空片段不會變成給學生的 delta
     assert!(
         events
             .iter()
@@ -273,11 +289,9 @@ async fn reasoning_before_the_first_word_does_not_trip_the_first_token_timeout(p
 async fn nothing_to_reply_when_last_message_is_ai(pool: PgPool) {
     let s = setup(pool, vec![Reply(REPLY.to_vec())]).await;
     let url = format!("/api/conversations/{}/stream", s.conv);
-    // 還沒有學生訊息
     let res = send(&s.app, get(&url, Some(&s.a.student))).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     say(&s, "嗨").await;
-    // 已經回覆過，不會重複產生
     let res = send(&s.app, get(&url, Some(&s.a.student))).await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(json_body(res).await["error"]["code"], "nothing_to_reply");
@@ -321,7 +335,6 @@ async fn summary_rows(s: &Setup) -> Value {
 
 #[sqlx::test]
 async fn a_closing_reply_at_the_wrap_up_turn_ends_the_discussion(pool: PgPool) {
-    // 測試設定的 wrap_up_turn = 3
     let s = setup(
         pool,
         vec![
@@ -381,7 +394,6 @@ async fn a_closing_reply_once_converged_ends_the_discussion(pool: PgPool) {
 
 #[sqlx::test]
 async fn prompt_asks_to_wrap_up_from_configured_turn(pool: PgPool) {
-    // 測試設定的 wrap_up_turn = 3
     let s = setup(
         pool,
         vec![
@@ -402,7 +414,6 @@ async fn prompt_asks_to_wrap_up_from_configured_turn(pool: PgPool) {
     let last = &reqs[2].messages.last().unwrap().content;
     assert!(last.starts_with("三"));
     assert!(last.contains("本次例外"));
-    // 第三次請求帶著完整歷史：學生、AI、學生、AI、學生
     assert_eq!(reqs[2].messages.len(), 5);
     let saved = detail(&s).await;
     assert!(
@@ -420,7 +431,6 @@ async fn stream_is_owner_only(pool: PgPool) {
     seed_student_message(&pool, &s.conv, "嗨").await;
     let url = format!("/api/conversations/{}/stream", s.conv);
     for cookie in [&s.a.teacher, &s.a.admin] {
-        // 教師與管理者不參與討論
         assert_eq!(
             send(&s.app, get(&url, Some(cookie))).await.status(),
             StatusCode::FORBIDDEN
@@ -434,7 +444,6 @@ async fn stream_is_owner_only(pool: PgPool) {
         send(&s.app, get(&url, None)).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    // 沒有人能觸發 AI 呼叫
     assert_eq!(s.ai.request_count(), 0);
 }
 
@@ -444,7 +453,6 @@ async fn only_one_reply_stream_per_conversation(pool: PgPool) {
     seed_student_message(&pool, &s.conv, "嗨").await;
     let url = format!("/api/conversations/{}/stream", s.conv);
 
-    // 已有進行中的回覆：第二條串流與新訊息都被擋下，且不會呼叫 AI
     sqlx::query("UPDATE conversations SET generating_since = now()")
         .execute(&pool)
         .await
@@ -465,13 +473,11 @@ async fn only_one_reply_stream_per_conversation(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(s.ai.request_count(), 0);
 
-    // 殘留的 claim（例如服務重啟）過期後可重新產生
     sqlx::query("UPDATE conversations SET generating_since = now() - interval '1 hour'")
         .execute(&pool)
         .await
         .unwrap();
     assert_eq!(stream_events(&s).await.last().unwrap().0, "done");
-    // 結束後釋放
     let (g,): (Option<chrono::DateTime<chrono::Utc>>,) =
         sqlx::query_as("SELECT generating_since FROM conversations")
             .fetch_one(&pool)
@@ -482,7 +488,6 @@ async fn only_one_reply_stream_per_conversation(pool: PgPool) {
 
 #[sqlx::test]
 async fn second_stream_joins_the_running_reply_instead_of_starting_another(pool: PgPool) {
-    // 兩次首字逾時就是第一個回覆的長度：放寬到第二條串流在平行執行時也來得及接上
     let config = Config {
         ai_first_token_timeout: std::time::Duration::from_secs(1),
         ..test_config()
@@ -500,18 +505,15 @@ async fn second_stream_joins_the_running_reply_instead_of_starting_another(pool:
     let first =
         tokio::spawn(async move { text_body(send(&app, get(&url1, Some(&cookie))).await).await });
     wait_until_generating(&s).await;
-    // 第二條串流接上同一個回覆：收到相同的結果，也不會多呼叫一次 AI
     let second = text_body(send(&s.app, get(&url, Some(&s.a.student))).await).await;
     let events = parse_sse(&first.await.unwrap());
     assert_eq!(events.last().unwrap().0, "error");
     assert_eq!(parse_sse(&second), events);
     assert_eq!(s.ai.request_count(), 2);
 
-    // 失敗收尾後釋放，再開一次會重新產生
     assert_eq!(stream_events(&s).await.last().unwrap().0, "done");
 }
 
-/// 等到對話詳情顯示回覆正在產生（`generating`），避免依賴固定時間。
 async fn wait_until_generating(s: &Setup) {
     for _ in 0..200 {
         if detail(s).await["generating"] == true {
@@ -524,7 +526,6 @@ async fn wait_until_generating(s: &Setup) {
 
 #[sqlx::test]
 async fn leaving_mid_reply_and_coming_back_resumes_the_same_reply(pool: PgPool) {
-    // 回覆要撐過「斷線、查詢、重新接上」這段時間；測試平行執行時很慢，片段間隔放寬，逾時跟著放寬
     let pace = std::time::Duration::from_millis(400);
     let config = Config {
         ai_first_token_timeout: std::time::Duration::from_secs(2),
@@ -534,7 +535,6 @@ async fn leaving_mid_reply_and_coming_back_resumes_the_same_reply(pool: PgPool) 
     let s = setup_with_config(pool.clone(), vec![Paced(REPLY.to_vec(), pace)], config).await;
     assert_eq!(detail(&s).await["generating"], false);
 
-    // 送出訊息、收到第一段回覆後就離開頁面（中斷連線）
     let res = send(
         &s.app,
         json_req(
@@ -556,7 +556,6 @@ async fn leaving_mid_reply_and_coming_back_resumes_the_same_reply(pool: PgPool) 
     }
     drop(body);
 
-    // 回來時回覆還在產生：重新接上，先補上已產生的文字，再收到剩下的片段與 done
     assert_eq!(detail(&s).await["generating"], true);
     let events = stream_events(&s).await;
     let text: String = events
@@ -564,7 +563,6 @@ async fn leaving_mid_reply_and_coming_back_resumes_the_same_reply(pool: PgPool) 
         .filter(|(name, _)| name == "delta")
         .map(|(_, v)| v["text"].as_str().unwrap())
         .collect();
-    // 與一路沒有斷線的連線收到的文字相同（串流不去掉結尾空白，保存時才去掉）
     assert_eq!(text, "你說的「正義」是什麼意思？\n");
     assert_eq!(events.last().unwrap().0, "done");
     assert_eq!(s.ai.request_count(), 1);
@@ -596,7 +594,6 @@ async fn judgement_reason_is_stored_but_never_streamed(pool: PgPool) {
 
 #[sqlx::test]
 async fn failure_after_only_hidden_meta_prefix_still_retries(pool: PgPool) {
-    // 只收到分隔標記的前綴就失敗：學生什麼都還沒看到，可以自動重試
     let s = setup(pool, vec![FailAfter(vec!["<<<MET"]), Reply(REPLY.to_vec())]).await;
     assert_eq!(say(&s, "嗨").await.last().unwrap().0, "done");
     assert_eq!(s.ai.request_count(), 2);
@@ -612,7 +609,6 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
         let req = json_req("POST", &url1, Some(&cookie), Some(json!({"content": "嗨"})));
         text_body(send(&app, req).await).await
     });
-    // 等第一則訊息的串流確實取得 claim，避免依賴固定時間
     let mut claimed = false;
     for _ in 0..200 {
         let (g,): (Option<chrono::DateTime<chrono::Utc>>,) =
@@ -628,7 +624,6 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
     }
     assert!(claimed, "POST never claimed the conversation");
 
-    // 第一則的回覆還在產生：第二則被擋下，且不計回合、不保存
     let res = send(
         &s.app,
         json_req(
@@ -648,7 +643,6 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
     let d = detail(&s).await;
     assert_eq!(d["messages"].as_array().unwrap().len(), 1);
     assert_eq!(d["turn_count"], 1);
-    // 串流結束後釋放
     let (g,): (Option<chrono::DateTime<chrono::Utc>>,) =
         sqlx::query_as("SELECT generating_since FROM conversations")
             .fetch_one(&pool)

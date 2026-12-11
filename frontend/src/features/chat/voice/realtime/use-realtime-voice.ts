@@ -5,28 +5,39 @@ import {
   type RealtimeCloseReason,
   type RealtimePhase,
   type RealtimeSession,
+  type RealtimeTurnNotice,
 } from '@/features/chat/voice/realtime/realtime-session'
 import type { VoiceTurn, VoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 
-/** 對話頁提供：語音回合怎麼進對話串，以及結束後怎麼同步狀態。 */
 export type RealtimeHost = {
   conversationId: string
+  /** 學生目前的介面語言；語音開始後換了語言就結束這場語音，重新開始時改用新語言。 */
+  language: string
   turns: VoiceTurns
-  /**
-   * 學生這句話已由後端保存：加進對話串並開始顯示回覆。
-   * `followUp`：上一句的回覆一個字都沒出現就被這句打斷，後端另存一則訊息但不加回合數。
-   */
   appendStudent: (text: string, options: { followUp: boolean }) => void
-  /** 一輪結束：階段、建議收斂與對話是否已結束都以後端為準。 */
   onSettled: () => void
 }
 
-export type RealtimeNotice = 'realtimeLost' | 'replyFailed' | 'classroomUnavailable' | 'permission' | 'device' | 'unavailable'
+export type RealtimeNotice =
+  | 'realtimeLost'
+  | 'replyFailed'
+  | 'classroomUnavailable'
+  | 'permission'
+  | 'device'
+  | 'unavailable'
+  | RealtimeTurnNoticeKey
 
-/**
- * 伺服器端語音對話（S-05.5）。連不上時回傳 `failed`，由呼叫端改用瀏覽器語音；
- * 這次頁面不再嘗試，避免每次按下都等到逾時。
- */
+/** 語音還在進行時的提醒（會話沒有結束）；學生說下一句話就自動收起來。 */
+type RealtimeTurnNoticeKey = 'noSpeech' | 'recognitionFailed' | 'turnRetry' | 'reconnected'
+
+const TURN_NOTICES: Record<RealtimeTurnNotice, RealtimeTurnNoticeKey> = {
+  noSpeech: 'noSpeech',
+  recognitionFailed: 'recognitionFailed',
+  turnFailed: 'turnRetry',
+  reconnected: 'reconnected',
+}
+const TRANSIENT_NOTICES: RealtimeNotice[] = Object.values(TURN_NOTICES)
+
 export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: boolean, onUnreachable: () => void) {
   const [active, setActive] = useState(false)
   const [phase, setPhase] = useState<RealtimePhase>('connecting')
@@ -35,8 +46,8 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
   const [microphone, setMicrophone] = useState<MicrophoneDiagnostics>()
 
   const sessionRef = useRef<RealtimeSession>(undefined)
+  const sessionLanguageRef = useRef<string>(undefined)
   const turnRef = useRef<VoiceTurn>(undefined)
-  // 這場語音最後一句發言得到的回覆是否還沒有任何文字
   const unansweredRef = useRef(false)
   const fallbackRef = useRef(onUnreachable)
   const interruptibleRef = useRef(interruptible)
@@ -60,13 +71,17 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     setNotice(undefined)
     setActive(true)
     unansweredRef.current = false
+    sessionLanguageRef.current = host.language
     sessionRef.current = createRealtimeSession(
       host.conversationId,
+      host.language,
       {
         onPhase: setPhase,
         onMicrophone: setMicrophone,
+        onNotice: (turnNotice) => setNotice(TURN_NOTICES[turnNotice]),
         onTranscript(text) {
-          // 上一輪的文字可能還沒收尾：新的一句開始，它就結束了
+          // 學生又說話了：上一個「沒聽到／再說一次」的提醒已經過時
+          setNotice((current) => (current && TRANSIENT_NOTICES.includes(current) ? undefined : current))
           endTurn()
           turnRef.current = host.turns.begin()
           host.appendStudent(text, { followUp: unansweredRef.current })
@@ -104,9 +119,14 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     sessionRef.current = undefined
     endTurn()
     setActive(false)
+    setNotice((current) => (current && TRANSIENT_NOTICES.includes(current) ? undefined : current))
   }, [endTurn])
 
-  // 離開頁面或對話結束時關掉麥克風與連線
+  const language = host?.language
+  useEffect(() => {
+    if (sessionRef.current && language !== sessionLanguageRef.current) stop()
+  }, [language, stop])
+
   useEffect(
     () => () => {
       sessionRef.current?.close()

@@ -66,7 +66,6 @@ async fn unknown_login_failure_is_safe_and_queryable_after_recreating_the_app(po
 }
 
 async fn admin_json(app: &axum::Router, cookie: &str, path: &str) -> Value {
-    // 診斷事件在背景寫入，讀取前先等進行中的寫入完成
     socrates_chat_backend::diagnostics::flush().await;
     let response = send(app, get(path, Some(cookie))).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -189,7 +188,6 @@ async fn background_reply_failures_keep_the_initiating_request_and_classroom(poo
     let body = admin_json(&app, &actors.admin, &filter).await;
     let items = body["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
-    // 兩次嘗試各自背景寫入，不依賴寫入順序
     let mut retries: Vec<i64> = items
         .iter()
         .map(|item| item["retry_count"].as_i64().unwrap())
@@ -225,7 +223,6 @@ async fn attempts_while_locked_and_ip_only_locks_do_not_add_events(pool: PgPool)
         );
     }
     let status = admin_json(&app, &actors.admin, "/api/admin/status").await;
-    // 第 max 次失敗只觸發這個 IP 的鎖定；鎖定後的嘗試不寫事件
     assert_eq!(status["statistics"]["login_failures"], max);
     assert_eq!(status["statistics"]["account_locks"], 0);
     let locked = admin_json(
@@ -253,7 +250,6 @@ async fn login_failure_reports_which_lock_level_was_reached(pool: PgPool) {
         };
         assert_eq!(locks, expected);
     }
-    // 分散在多個 IP、每個 IP 都未達門檻：只有總數達到門檻時才是帳號層級鎖定
     for attempt in 1..=MAX_EMAIL_LOGIN_FAILURES {
         let ip = format!("10.1.{}.1", (attempt - 1) / (MAX_LOGIN_FAILURES - 1));
         let locks = record_login_failure(&pool, "spray@example.com", &ip, now)
@@ -378,8 +374,10 @@ async fn provider_quota_is_distinct_from_rate_limiting_and_discards_provider_tex
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    let config = test_config();
-    // 429 讓金鑰冷卻後重試；縮短冷卻，測試不必等預設的冷卻時間
+    let mut config = test_config();
+    // Exercise quota classification, independently of the short timeout-path fixture budget.
+    config.ai_first_token_timeout = config.request_timeout;
+    config.ai_total_timeout = config.request_timeout;
     let keys = Arc::new(
         KeyPool::new(vec!["test-key".to_string()])
             .unwrap()
@@ -418,7 +416,6 @@ async fn provider_quota_is_distinct_from_rate_limiting_and_discards_provider_tex
         &format!("/api/admin/diagnostics?request_id={id}&failure_class=quota_exceeded"),
     )
     .await;
-    // 學生回覆自動重試一次，兩次嘗試各記一筆
     let items = body["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     for item in items {
@@ -430,13 +427,10 @@ async fn provider_quota_is_distinct_from_rate_limiting_and_discards_provider_tex
 
 #[derive(Clone, Copy)]
 enum Primary {
-    /// HTTP 429 加上 `insufficient_quota`
     HttpQuota,
-    /// 200 串流，還沒送出內容就帶 `insufficient_quota` 的錯誤區塊
     StreamQuota,
 }
 
-/// 診斷分類只供紀錄：主模型回報額度錯誤時，仍要換備援模型，學生照常收到回覆。
 async fn quota_on_primary_still_uses_fallback(pool: PgPool, primary: Primary) {
     use axum::response::IntoResponse;
     use socrates_chat_backend::{AppState, ai::OpenAiProvider, key_pool::KeyPool};
@@ -472,7 +466,10 @@ async fn quota_on_primary_still_uses_fallback(pool: PgPool, primary: Primary) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    let config = test_config();
+    let mut config = test_config();
+    // Exercise quota fallback, independently of the short timeout-path fixture budget.
+    config.ai_first_token_timeout = config.request_timeout;
+    config.ai_total_timeout = config.request_timeout;
     let keys = Arc::new(
         KeyPool::new(vec!["test-key".to_string()])
             .unwrap()
@@ -506,7 +503,6 @@ async fn quota_on_primary_still_uses_fallback(pool: PgPool, primary: Primary) {
     let stream = text_body(response).await;
     assert!(stream.contains("fallback reply"), "{stream}");
     assert!(!stream.contains("ai_unavailable"));
-    // 成功事件只供統計，但要記到實際使用的備援模型與這次換模型的重試
     let body = admin_json(
         &app,
         &actors.admin,
@@ -637,4 +633,86 @@ async fn external_book_source_failure_is_recorded_without_query_and_excludes_ai_
     .await;
     assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
     assert!(!listed.to_string().contains("secret-book-query"));
+}
+
+#[sqlx::test]
+async fn diagnostic_events_carry_the_trace_id_and_can_be_filtered_by_it(pool: PgPool) {
+    let app = test_app(pool);
+    let actors = seed_actors(&app).await;
+    let upstream = "4bf92f3577b34da6a3ce929d0e0e4736";
+    let mut request = json_req(
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({"account": "missing-trace@example.com", "password": "synthetic-secret"})),
+    );
+    request.headers_mut().insert(
+        "traceparent",
+        format!("00-{upstream}-00f067aa0ba902b7-01")
+            .parse()
+            .unwrap(),
+    );
+    let response = send(&app, request).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let listed = admin_json(
+        &app,
+        &actors.admin,
+        &format!("/api/admin/diagnostics?trace_id={upstream}"),
+    )
+    .await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{listed}");
+    assert_eq!(items[0]["trace_id"], upstream);
+
+    let other = admin_json(
+        &app,
+        &actors.admin,
+        "/api/admin/diagnostics?trace_id=0af7651916cd43dd8448eb211c80319c",
+    )
+    .await;
+    assert!(other["items"].as_array().unwrap().is_empty(), "{other}");
+
+    let status = admin_json(&app, &actors.admin, "/api/admin/status").await;
+    assert_eq!(status["recent_errors"][0]["trace_id"], upstream, "{status}");
+}
+
+#[sqlx::test]
+async fn events_without_a_trace_id_are_still_listed_and_bad_trace_filters_are_rejected(
+    pool: PgPool,
+) {
+    let app = test_app(pool.clone());
+    let actors = seed_actors(&app).await;
+    sqlx::query(
+        "INSERT INTO diagnostic_events
+            (request_id, kind, failure_class, function, route, status, error_code)
+         VALUES ($1, 'login', 'invalid_credentials', 'password_login', '/api/auth/login', 401,
+                 'invalid_credentials')",
+    )
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let listed = admin_json(&app, &actors.admin, "/api/admin/diagnostics").await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{listed}");
+    assert!(items[0]["trace_id"].is_null(), "{listed}");
+
+    for bad in [
+        "not-a-trace",
+        "00000000000000000000000000000000",
+        "4BF92F3577B34DA6A3CE929D0E0E4736",
+        "4bf92f3577b34da6a3ce929d0e0e47",
+    ] {
+        let response = send(
+            &app,
+            get(
+                &format!("/api/admin/diagnostics?trace_id={bad}"),
+                Some(&actors.admin),
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
 }

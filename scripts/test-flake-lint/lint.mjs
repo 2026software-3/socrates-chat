@@ -1,12 +1,6 @@
 #!/usr/bin/env node
-// 後端整合測試的「偶發失敗」寫法檢查（只用 Node 內建模組）。
-//
 //   node scripts/test-flake-lint/lint.mjs                   檢查（CI 用）
 //   node scripts/test-flake-lint/lint.mjs --update-baseline 把目前的違規寫進基準檔
-//
-// 規則見 README.md。違規要嘗試改寫；確定沒問題才在該行或上一行加
-// `// flaky-ok: <理由>`。基準檔只放歷史違規：新增的違規一律失敗，
-// 已經修掉的項目也要從基準檔移除（只增不減的反向，只減不增）。
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'

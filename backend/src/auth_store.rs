@@ -1,7 +1,3 @@
-//! 登入與 session 的資料存取層（F-01.1-DB，規格見 S-08.2）。
-//!
-//! 時間一律由呼叫端傳入 `now`，方便測試；token 雜湊由呼叫端（後端）計算。
-
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
@@ -35,26 +31,20 @@ macro_rules! google_display_name_sql {
     };
 }
 
-/// Session 閒置上限。
 pub const SESSION_IDLE_TTL: Duration = Duration::days(7);
 /// `last_seen_at` 距上次寫入未滿這段時間時不再寫入（S-08.2）：每個已登入的請求都會查 session，
 /// 不必每次都多一筆寫入。閒置期限因此最多提早這麼久到期。
 pub const SESSION_TOUCH_INTERVAL: Duration = Duration::minutes(1);
-/// Session 絕對上限。
 pub const SESSION_ABSOLUTE_TTL: Duration = Duration::days(30);
-/// OAuth state 有效時間。
 pub const LOGIN_STATE_TTL: Duration = Duration::minutes(10);
-/// 內建登入連續失敗幾次後鎖定。
 pub const MAX_LOGIN_FAILURES: i32 = 5;
-/// 同一信箱不論來源 IP，累計失敗幾次後在所有 IP 鎖定（分散式猜密碼的上限）。暫定值，待需求方確認（S-08.2、#295）。
+/// 同一信箱不論來源 IP，累計失敗幾次後在所有 IP 鎖定（分散式猜密碼的上限）。
 pub const MAX_EMAIL_LOGIN_FAILURES: i32 = 30;
-/// 鎖定時間。
 pub const LOGIN_LOCK_DURATION: Duration = Duration::minutes(15);
 
 #[derive(Debug, Clone, FromRow)]
 pub struct User {
     pub id: Uuid,
-    /// 尚未用 Google 登入過的內建帳號為 `None`。
     pub google_sub: Option<String>,
     pub email: Option<String>,
     /// 學號（S-01.4，大寫），只有學生帳號有；資料庫欄位是 `users.student_id`。
@@ -64,10 +54,8 @@ pub struct User {
     pub display_name: Option<String>,
     pub language: String,
     pub is_admin: bool,
-    /// 臨時密碼登入後必須先更改。
     pub must_change_password: bool,
     pub created_at: DateTime<Utc>,
-    /// 管理者已停用此帳號（S-01.3）。
     pub disabled: bool,
 }
 
@@ -77,7 +65,6 @@ pub struct Session {
     pub user_id: Uuid,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
-    /// 用臨時密碼登入、尚未更改密碼的 session。
     pub must_change_password: bool,
 }
 
@@ -85,9 +72,7 @@ pub struct Session {
 pub struct SessionUser {
     pub session: Session,
     pub user: User,
-    /// 信箱在教師名單內。
     pub teacher: bool,
-    /// 信箱在任一教室的修課名單內（S-14）。
     pub student: bool,
 }
 
@@ -119,7 +104,6 @@ pub async fn upsert_user(
     admin_on_create: bool,
 ) -> Result<User, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    // Google 名稱只補給沒有匯入姓名的帳號（教師、管理者）；學生的名稱由 display_name_sql! 解析成匯入姓名
     let existing: Option<User> = sqlx::query_as(concat!(
         "UPDATE users SET email = lower($2),
                 display_name = ",
@@ -188,7 +172,6 @@ pub async fn upsert_user(
     Ok(user)
 }
 
-/// 建立新 session；`token_hash` 為 256 位元 token 的 SHA-256 雜湊。
 pub async fn create_session(
     pool: &PgPool,
     user_id: Uuid,
@@ -241,7 +224,6 @@ pub async fn initialize_language(
     }
 }
 
-/// `find_active_session` 一次查回的 session、使用者與角色。
 #[derive(FromRow)]
 struct SessionUserRow {
     session_id: Uuid,
@@ -306,7 +288,6 @@ pub async fn find_active_session(
     }))
 }
 
-/// 刪除 session（登出）；回傳是否有刪到。
 pub async fn delete_session(pool: &PgPool, token_hash: &[u8]) -> Result<bool, sqlx::Error> {
     let r = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
         .bind(token_hash)
@@ -315,7 +296,6 @@ pub async fn delete_session(pool: &PgPool, token_hash: &[u8]) -> Result<bool, sq
     Ok(r.rows_affected() > 0)
 }
 
-/// 暫存 OAuth 授權流程的 state、nonce 與 PKCE verifier。
 pub async fn save_login_state(
     pool: &PgPool,
     state: &str,
@@ -360,13 +340,11 @@ async fn save_state(
     Ok(())
 }
 
-/// 連結 Google 帳號的結果。
 #[derive(Debug, PartialEq, Eq)]
 pub enum LinkOutcome {
     Linked,
     /// 信箱或 Google 帳號已屬於另一個帳號，或信箱是教師／管理者的；不揭露是哪一種。
     InUse,
-    /// 這個使用者沒有學號（教師、管理者與未開通帳號不能連結）。
     NotStudent,
 }
 
@@ -454,16 +432,11 @@ pub async fn take_login_state(
     Ok(row.filter(|s| s.created_at > now - LOGIN_STATE_TTL))
 }
 
-// ---- 內建帳號密碼登入（S-08.2 第 1 節）----
-
-/// 內建登入用的帳號與雜湊；沒有密碼（只用 Google）的使用者 `password_hash` 為 `None`。
 #[derive(Debug, Clone, FromRow)]
 pub struct PasswordAccount {
     pub id: Uuid,
-    /// 沒有電子郵件的學生為 `None`（只能以學號登入）。
     pub email: Option<String>,
     pub password_hash: Option<String>,
-    /// 管理者已停用此帳號（S-01.3）。
     pub disabled: bool,
 }
 
@@ -492,7 +465,6 @@ pub async fn find_password_account(
     account: &str,
 ) -> Result<Option<PasswordAccount>, sqlx::Error> {
     let normalized = normalize_login_input(account);
-    // 含 `@` 以電子郵件比對；否則符合學號格式才以學號比對；兩者皆不符視為帳號不存在
     if normalized.contains('@') {
         sqlx::query_as(
             "SELECT id, email, password_hash, disabled_at IS NOT NULL AS disabled
@@ -514,7 +486,6 @@ pub async fn find_password_account(
     }
 }
 
-/// 讀取目前密碼雜湊（改密碼時驗證舊密碼用）。
 pub async fn password_hash_of(pool: &PgPool, user_id: Uuid) -> Result<Option<String>, sqlx::Error> {
     let row: Option<(Option<String>,)> =
         sqlx::query_as("SELECT password_hash FROM users WHERE id = $1")
@@ -661,7 +632,6 @@ pub async fn clear_login_failures_of_user(
         .flatten()
         .map(|account| login_key(&account))
         .collect();
-    // 更改密碼的「目前密碼錯誤」計數也一併清掉（S-18）
     keys.push(change_password_key(user_id));
     sqlx::query("DELETE FROM login_failures WHERE login_key = ANY($1)")
         .bind(keys)
@@ -735,7 +705,6 @@ pub async fn set_password(
     .execute(pool)
     .await?;
     if !must_change {
-        // 已改成自己的密碼：這個使用者目前的 session 不再受限
         sqlx::query("UPDATE sessions SET must_change_password = false WHERE user_id = $1")
             .bind(user_id)
             .execute(pool)
@@ -785,7 +754,6 @@ pub async fn reset_password(
     Ok(id)
 }
 
-/// 重設密碼後讓舊憑證失效：清除所有 session 與登入鎖定（管理者重設的兩種方式共用）。
 async fn invalidate_credentials(
     conn: &mut sqlx::PgConnection,
     user_id: Uuid,
@@ -839,7 +807,6 @@ pub async fn bootstrap_admins(
     Ok(created)
 }
 
-/// 密碼登入建立的 session：使用者還在用臨時密碼時，session 帶有「須更改密碼」旗標。
 pub async fn create_password_session(
     pool: &PgPool,
     user_id: Uuid,
@@ -905,7 +872,6 @@ mod tests {
             "first login: read + set"
         );
 
-        // 之後的登入不覆蓋已初始化的語言，而且只花一次往返
         let later = initialize_language(&counting, user, "en").await.unwrap();
         assert_eq!(later, "es");
         assert_eq!(acquires.swap(0, Ordering::SeqCst), 1, "later logins");
@@ -937,4 +903,27 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, sqlx::Error::RowNotFound));
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct EnrolledClassroom {
+    pub id: Uuid,
+    pub name: String,
+    pub is_archived: bool,
+}
+
+pub async fn enrolled_classrooms(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<EnrolledClassroom>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.id, c.name, c.is_archived
+         FROM enrollments e
+         JOIN classrooms c ON c.id = e.classroom_id
+         WHERE e.user_id = $1
+         ORDER BY lower(c.name), c.id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
 }

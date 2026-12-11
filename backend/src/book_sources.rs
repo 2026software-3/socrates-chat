@@ -1,4 +1,4 @@
-//! Teacher book lookup. Credentials stay server-side; provider failures never trigger fallback.
+//! Bibliographic lookup. Credentials stay server-side; provider failures never trigger fallback.
 use crate::diagnostics::Failure;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,10 @@ pub struct BookSourceError {
 }
 impl BookSourceError {
     pub fn new(provider: BookProvider, class: Failure) -> Self {
+        crate::book_recommendations::trace::record(
+            "source_http_error",
+            serde_json::json!({"provider":provider.as_str(),"class":class.code(),"http_status":null}),
+        );
         Self {
             provider,
             class,
@@ -46,6 +50,10 @@ impl BookSourceError {
         }
     }
     pub fn http(provider: BookProvider, http_status: u16, class: Failure) -> Self {
+        crate::book_recommendations::trace::record(
+            "source_http_error",
+            serde_json::json!({"provider":provider.as_str(),"class":class.code(),"http_status":http_status}),
+        );
         Self {
             provider,
             class,
@@ -59,9 +67,29 @@ pub struct RelatedEdition {
     pub work_title: String,
     pub book: BookCandidate,
 }
+/// A recommendation search may have an independently verified provider work identifier.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecommendationEdition {
+    pub work_id: Option<String>,
+    pub book: BookCandidate,
+}
+
+pub type RecommendationSource = BookProvider;
+
 #[async_trait]
 pub trait BookSource: Send + Sync {
+    fn google_available(&self) -> bool {
+        true
+    }
     async fn search(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError>;
+    /// A bare ISBN must already be tied to the intended edition by source evidence.
+    async fn search_recommendations(
+        &self,
+        source: RecommendationSource,
+        _query: &str,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        Err(BookSourceError::new(source, Failure::ServiceError))
+    }
     async fn related(
         &self,
         _book: &crate::book_store::Book,
@@ -178,11 +206,50 @@ impl HttpBookSource {
             .map_err(|_| BookSourceError::new(provider, Failure::InvalidOutput))
     }
     async fn lookup(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        let Some(key) = self.key.as_deref().filter(|s| !s.trim().is_empty()) else {
-            return tokio::time::timeout(self.provider_timeout, self.lookup_openlibrary(query))
-                .await
-                .map_err(|_| BookSourceError::new(BookProvider::OpenLibrary, Failure::Timeout))?;
-        };
+        if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+            return Ok(self
+                .openlibrary_with_budget(query, false)
+                .await?
+                .into_iter()
+                .map(|edition| edition.book)
+                .collect());
+        }
+
+        let found: Vec<_> = self
+            .lookup_google(query)
+            .await?
+            .into_iter()
+            .filter(|b| matches_query(b, query))
+            .collect();
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        // The courtesy queue, search and edition verification share one provider budget.
+        Ok(self
+            .openlibrary_with_budget(query, false)
+            .await?
+            .into_iter()
+            .map(|e| e.book)
+            .collect())
+    }
+
+    async fn lookup_google(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
+        Ok(self
+            .google_search(query)
+            .await?
+            .iter()
+            .filter_map(google_candidate)
+            .collect())
+    }
+
+    async fn google_search(&self, query: &str) -> Result<Vec<Value>, BookSourceError> {
+        let key = self
+            .key
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
+            })?;
         let payload = self
             .json(
                 self.client
@@ -212,35 +279,156 @@ impl HttpBookSource {
                 ));
             }
         };
-        let found: Vec<_> = items
-            .iter()
-            .filter_map(google_candidate)
-            .filter(|b| matches_query(b, query))
-            .collect();
-        if !found.is_empty() {
-            return Ok(found);
-        }
-        // The fallback is one provider operation: its courtesy queue, search and edition
-        // verification share a budget. Google consumed a separate budget before this point.
-        tokio::time::timeout(self.provider_timeout, self.lookup_openlibrary(query))
-            .await
-            .map_err(|_| BookSourceError::new(BookProvider::OpenLibrary, Failure::Timeout))?
+        Ok(items.clone())
     }
 
-    async fn lookup_openlibrary(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        let payload = self
-            .json(
-                self.client.get(&self.openlibrary).query(&[
-                    ("q", query),
-                    ("limit", "5"),
-                    (
-                        "fields",
-                        "key,title,author_name,editions,editions.key,editions.title,editions.language",
-                    ),
-                ]),
-                BookProvider::OpenLibrary,
-            )
+    async fn google_recommendations(
+        &self,
+        query: &str,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        // One budget covers search plus all volume details, not ten seconds per volume.
+        let isbn = isbn13(query);
+        let isbn_query = isbn.as_ref().map(|isbn| format!("isbn:{isbn}"));
+        tokio::time::timeout(self.provider_timeout, async {
+            let items = self
+                .google_search(isbn_query.as_deref().unwrap_or(query))
+                .await?;
+            let mut seen = std::collections::HashSet::new();
+            let mut books = Vec::new();
+            for id in items
+                .iter()
+                .filter_map(|item| {
+                    if isbn
+                        .as_ref()
+                        .is_some_and(|expected| !google_isbns(item).any(|i| &i == expected))
+                    {
+                        return None;
+                    }
+                    google_id(item)
+                })
+                .take(5)
+            {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let mut url = reqwest::Url::parse(&self.google).map_err(|_| {
+                    BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
+                })?;
+                url.path_segments_mut()
+                    .map_err(|_| {
+                        BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
+                    })?
+                    .pop_if_empty()
+                    .push(&id);
+                url.set_query(None);
+                url.set_fragment(None);
+                let detail = self
+                    .json(
+                        self.client.get(url).header(
+                            "X-Goog-Api-Key",
+                            self.key.as_deref().ok_or_else(|| {
+                                BookSourceError::new(
+                                    BookProvider::GoogleBooks,
+                                    Failure::InvalidOutput,
+                                )
+                            })?,
+                        ),
+                        BookProvider::GoogleBooks,
+                    )
+                    .await?;
+                if !detail.is_object() || detail.get("error").is_some() {
+                    return Err(BookSourceError::new(
+                        BookProvider::GoogleBooks,
+                        Failure::InvalidOutput,
+                    ));
+                }
+                if detail.get("id").and_then(Value::as_str) != Some(id.as_str()) {
+                    continue;
+                }
+                let Some(mut book) = google_candidate(&detail) else {
+                    continue;
+                };
+                if let Some(expected) = &isbn {
+                    if !google_isbns(&detail).any(|i| &i == expected) {
+                        continue;
+                    }
+                    book.isbn = Some(expected.clone());
+                }
+                if let Some(subtitle) = detail
+                    .get("volumeInfo")
+                    .and_then(|info| text(info, "subtitle"))
+                {
+                    book.title = format!("{}: {}", book.title, subtitle);
+                }
+                books.push(RecommendationEdition {
+                    work_id: None,
+                    book,
+                });
+            }
+            Ok(books)
+        })
+        .await
+        .map_err(|_| {
+            crate::book_recommendations::trace::record(
+                "source_budget_error",
+                serde_json::json!({"provider":"Google Books","class":"timeout"}),
+            );
+            BookSourceError::new(BookProvider::GoogleBooks, Failure::Timeout)
+        })?
+    }
+
+    // Resolve an edition's author reference on the fixed provider host, never a URL from data.
+    // One author per edition keeps the search, three editions and authors within ten seconds.
+    async fn edition_author(&self, edition: &Value) -> Result<Option<String>, BookSourceError> {
+        let Some(key) = edition.pointer("/authors/0/key").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        if !key
+            .strip_prefix("/authors/OL")
+            .and_then(|s| s.strip_suffix('A'))
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Ok(None);
+        }
+        let mut url = reqwest::Url::parse(&self.openlibrary)
+            .map_err(|_| BookSourceError::new(BookProvider::OpenLibrary, Failure::InvalidOutput))?;
+        url.set_path(&format!("{key}.json"));
+        url.set_query(None);
+        let author = self
+            .json(self.client.get(url), BookProvider::OpenLibrary)
             .await?;
+        Ok(if author.get("key").and_then(Value::as_str) == Some(key) {
+            text(&author, "name")
+        } else {
+            None
+        })
+    }
+
+    async fn openlibrary_with_budget(
+        &self,
+        query: &str,
+        recommendation: bool,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        tokio::time::timeout(
+            self.provider_timeout,
+            self.lookup_openlibrary(query, recommendation),
+        )
+        .await
+        .map_err(|_| {
+            crate::book_recommendations::trace::record(
+                "source_budget_error",
+                serde_json::json!({"provider":"Open Library","class":"timeout"}),
+            );
+            BookSourceError::new(BookProvider::OpenLibrary, Failure::Timeout)
+        })?
+    }
+
+    async fn lookup_openlibrary(
+        &self,
+        query: &str,
+        recommendation: bool,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        let payload=self.json(self.client.get(&self.openlibrary).query(&[("q",query),("limit","5"),("fields","key,title,author_name,editions,editions.key,editions.title,editions.language")]),BookProvider::OpenLibrary).await?;
         let docs = payload
             .get("docs")
             .and_then(Value::as_array)
@@ -248,10 +436,29 @@ impl HttpBookSource {
                 BookSourceError::new(BookProvider::OpenLibrary, Failure::InvalidOutput)
             })?;
         let mut results = Vec::new();
-        for work in docs.iter().take(5) {
-            let Some(edition) = work.pointer("/editions/docs/0/key").and_then(Value::as_str) else {
-                continue;
-            };
+        // Keep one edition per work in the teacher search. Recommendation search can
+        // spend any remaining lookups on editions already returned under the same work.
+        let mut edition_keys = Vec::new();
+        for index in 0..if recommendation { 3 } else { 1 } {
+            for work in docs.iter().take(5) {
+                let key = work
+                    .pointer("/editions/docs")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| rows.get(index))
+                    .and_then(|row| row.get("key"))
+                    .and_then(Value::as_str);
+                if let Some(key) = key {
+                    edition_keys.push((work, key));
+                }
+            }
+            if edition_keys.len() >= 5 {
+                break;
+            }
+        }
+        for (work, edition) in edition_keys
+            .into_iter()
+            .take(if recommendation { 3 } else { 5 })
+        {
             let code = edition.strip_prefix("/books/").unwrap_or(edition);
             if code.len() < 4
                 || !code.starts_with("OL")
@@ -261,7 +468,7 @@ impl HttpBookSource {
                 continue;
             }
             let mut url = reqwest::Url::parse(&self.openlibrary).map_err(|_| {
-                BookSourceError::new(BookProvider::OpenLibrary, Failure::ServiceError)
+                BookSourceError::new(BookProvider::OpenLibrary, Failure::InvalidOutput)
             })?;
             url.set_path(&format!("/books/{code}.json"));
             url.set_query(None);
@@ -277,7 +484,11 @@ impl HttpBookSource {
                 continue;
             };
             // Do not assign work-level authors/languages/ISBNs to a specific edition.
-            let authors = None;
+            let authors = if recommendation {
+                self.edition_author(&data).await?
+            } else {
+                None
+            };
             let candidate = BookCandidate {
                 source: "Open Library".into(),
                 source_id: format!("/books/{code}"),
@@ -297,7 +508,8 @@ impl HttpBookSource {
                 source_url: Some(format!("https://openlibrary.org/books/{code}")),
                 description: description(&data),
             };
-            if matches_query(&candidate, query)
+            if recommendation
+                || matches_query(&candidate, query)
                 || work
                     .get("author_name")
                     .and_then(Value::as_array)
@@ -307,7 +519,28 @@ impl HttpBookSource {
                             .any(|name| name.to_lowercase().contains(&query.to_lowercase()))
                     })
             {
-                results.push(candidate)
+                let work_id =
+                    work.get("key")
+                        .and_then(Value::as_str)
+                        .filter(|key| {
+                            key.strip_prefix("/works/OL")
+                                .and_then(|key| key.strip_suffix('W'))
+                                .is_some_and(|id| {
+                                    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+                                })
+                                && data.get("works").and_then(Value::as_array).is_some_and(
+                                    |works| {
+                                        works.iter().any(|work| {
+                                            work.get("key").and_then(Value::as_str) == Some(*key)
+                                        })
+                                    },
+                                )
+                        })
+                        .map(str::to_owned);
+                results.push(RecommendationEdition {
+                    work_id,
+                    book: candidate,
+                });
             }
         }
         Ok(results)
@@ -385,6 +618,11 @@ fn classify_google_error(status: u16, body: &[u8]) -> Failure {
 }
 #[async_trait]
 impl BookSource for HttpBookSource {
+    fn google_available(&self) -> bool {
+        self.key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+    }
     async fn related(
         &self,
         book: &crate::book_store::Book,
@@ -404,6 +642,16 @@ impl BookSource for HttpBookSource {
             log_lookup_failure(*err);
         }
         result
+    }
+    async fn search_recommendations(
+        &self,
+        source: RecommendationSource,
+        query: &str,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        match source {
+            RecommendationSource::GoogleBooks => self.google_recommendations(query).await,
+            RecommendationSource::OpenLibrary => self.openlibrary_with_budget(query, true).await,
+        }
     }
 }
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -425,7 +673,7 @@ fn description(v: &Value) -> Option<String> {
             .map(str::to_owned)
     })
 }
-fn google_candidate(item: &Value) -> Option<BookCandidate> {
+fn google_id(item: &Value) -> Option<String> {
     let id = text(item, "id")?;
     if !id
         .chars()
@@ -433,6 +681,18 @@ fn google_candidate(item: &Value) -> Option<BookCandidate> {
     {
         return None;
     }
+    Some(id)
+}
+fn google_isbns(item: &Value) -> impl Iterator<Item = String> + '_ {
+    item.pointer("/volumeInfo/industryIdentifiers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("identifier")?.as_str().and_then(isbn13))
+}
+
+fn google_candidate(item: &Value) -> Option<BookCandidate> {
+    let id = google_id(item)?;
     let v = item.get("volumeInfo")?;
     let title = text(v, "title")?;
     Some(BookCandidate {
@@ -451,14 +711,7 @@ fn google_candidate(item: &Value) -> Option<BookCandidate> {
             .filter(|s| !s.is_empty()),
         language: text(v, "language"),
         publication_year: text(v, "publishedDate").and_then(|s| year(&s)),
-        isbn: v
-            .get("industryIdentifiers")
-            .and_then(Value::as_array)
-            .and_then(|a| {
-                a.iter()
-                    .filter_map(|x| x.get("identifier")?.as_str())
-                    .find_map(isbn13)
-            }),
+        isbn: google_isbns(item).next(),
         source_url: Some(format!("https://books.google.com/books?id={id}")),
         description: description(v),
     })
@@ -528,7 +781,6 @@ pub fn isbn13(value: &str) -> Option<String> {
         .then_some(s)
 }
 
-// Other editions deliberately use Open Library work relations independently of Google lookup.
 fn ol_key(value: &str, kind: &str, suffix: char) -> bool {
     value
         .strip_prefix(&format!("/{kind}/OL"))
@@ -816,7 +1068,6 @@ mod tests {
             server.abort();
         }
 
-        // Timeout without fixed sleep
         let (url, server) = mock_server(
             StatusCode::OK,
             "{}".to_owned(),
@@ -838,7 +1089,6 @@ mod tests {
         );
         server.abort();
 
-        // Open Library 503 when no key is set
         let (url, server) = mock_server(
             StatusCode::OK,
             "{}".to_owned(),

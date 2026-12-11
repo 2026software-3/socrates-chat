@@ -1,8 +1,3 @@
-//! 語音節點管理 API（S-19 7.1，僅系統管理者）。環境節點只在列表出現，不能改也不能刪。
-//!
-//! 節點密鑰是 32 個隨機位元組的十六進位字串，只在建立與輪換的回應出現一次；資料庫只存 SHA-256。
-//! 稽核只記操作者、動作、節點 `id` 與名稱，不記網址與密鑰。
-
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -169,7 +164,7 @@ const INTERNAL_SUFFIXES: [&str; 5] = [".internal", ".local", ".lan", ".localdoma
 
 /// 只判斷寫法，不做 DNS 解析：IP 必須是私有、迴路、link-local、CGNAT（tailnet）；
 /// 主機名稱必須沒有點（例如 compose 服務名 `cascade`）或以內部後綴結尾。
-fn is_internal_host(host: &str) -> bool {
+pub(crate) fn is_internal_host(host: &str) -> bool {
     use std::net::IpAddr;
     // `Url` 已把 134744072、0x7f.1 這類寫法正規化成點分十進位；IPv6 帶方括號
     let bare = host.trim_start_matches('[').trim_end_matches(']');
@@ -235,7 +230,6 @@ fn name_taken(e: sqlx::Error) -> ApiError {
     }
 }
 
-/// 32 個隨機位元組的十六進位，與它的 SHA-256。
 fn new_token() -> (String, [u8; 32]) {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);

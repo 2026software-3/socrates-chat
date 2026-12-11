@@ -1,3 +1,4 @@
+import { ExplorationChart } from './exploration-chart'
 import { useId, type ReactNode } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -10,17 +11,13 @@ import { errorText, useT } from '@/i18n'
 
 type Props = { conversationId: string; pollMs?: number; maxPollMs?: number }
 
-/**
- * 單場雷達圖的計算狀態與手動重試（F-24.1）。總結成功後才放進畫面，自己一張卡片，
- * 所以計算中或失敗都不影響總結的閱讀。完成後由 `RadarResult` 呈現圖形（F-24.2）。
- */
 export function RadarPanel({ conversationId, pollMs, maxPollMs }: Props) {
   const t = useT()
   const titleId = useId()
   const { state, check, start, starting, startError } = useRadar(conversationId, { pollMs, maxPollMs })
   const radar = state.kind === 'loaded' ? state.radar : null
+  if (radar?.exploration) return <ExplorationChart view={radar.exploration} />
 
-  // 第一次讀取完成前不知道有沒有東西可顯示；總結尚未成功時沒有雷達圖可談
   if ((state.kind === 'loading' && state.initial) || radar?.status === 'summary_not_ready') return null
 
   const startButton = (label: string) => (
@@ -59,7 +56,6 @@ export function RadarPanel({ conversationId, pollMs, maxPollMs }: Props) {
       </Alert>
     )
   } else if (radar?.status === 'pending') {
-    // 計算超過逾時上限（例如服務重啟）：後端允許重新計算
     body = (
       <Alert role="status">
         <AlertTitle>{t('chat.radar.stuck')}</AlertTitle>

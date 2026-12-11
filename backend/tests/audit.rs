@@ -1,6 +1,3 @@
-//! F-22.1 稽核日誌：登入、教師異動、名單異動與重設密碼都要留下紀錄（S-01.3、S-02.5）。
-//! 只記錄操作者、動作與對象；全部使用合成資料。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -8,7 +5,6 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-/// (操作者信箱, 動作, 對象信箱)，依時間排序。
 async fn trail(pool: &PgPool) -> Vec<(Option<String>, String, String)> {
     sqlx::query_as(
         "SELECT u.email, a.action, a.target_email
@@ -47,7 +43,6 @@ async fn google_login_is_recorded_only_when_it_succeeds(pool: PgPool) {
         vec![entry("someone@example.com", "login", "someone@example.com")]
     );
 
-    // 失敗的登入（信箱未驗證）不寫入
     let res = send(
         &app,
         axum::http::Request::get("/api/auth/google/login")
@@ -140,7 +135,6 @@ async fn teacher_changes_are_recorded_and_idempotent_calls_are_not_repeated(pool
     )
     .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    // 移除不存在的教師：404，不寫紀錄
     let res = send(
         &app,
         json_req(
@@ -183,7 +177,6 @@ async fn roster_changes_are_recorded_per_student_and_skip_existing_entries(pool:
         .await,
         StatusCode::OK
     );
-    // 已在名單上的人不再寫紀錄
     assert_eq!(
         post(
             &app,
@@ -194,7 +187,6 @@ async fn roster_changes_are_recorded_per_student_and_skip_existing_entries(pool:
         .await,
         StatusCode::OK
     );
-    // 匯入的學生沒有電子郵件，稽核以帳號 UUID 識別對象，移出也用 UUID
     let id_a = user_id_of(&pool, "13000001A").await;
     let id_b = user_id_of(&pool, "13000002A").await;
     let id_c = user_id_of(&pool, "13000003A").await;
@@ -319,7 +311,6 @@ async fn rejected_requests_leave_no_audit_entries(pool: PgPool) {
             assert_eq!(s, StatusCode::FORBIDDEN, "{path}");
         }
     }
-    // 教師不能做管理者專屬的操作，也沒有登入
     assert_eq!(
         post(
             &app,
@@ -344,7 +335,6 @@ async fn rejected_requests_leave_no_audit_entries(pool: PgPool) {
     assert_eq!(trail(&pool).await.len(), before);
 }
 
-/// 只在本測試的隔離資料庫拒絕指定動作，模擬稽核寫入失敗。
 async fn reject_audit(pool: &PgPool, action: &str) {
     sqlx::query(
         "CREATE FUNCTION reject_test_audit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -428,7 +418,6 @@ async fn roster_import_rolls_back_batch_and_audits_when_account_creation_fails(p
     let app = test_app(pool.clone());
     let admin = login_as(&app, "sub-admin", "admin@example.com").await;
     let (_teacher, room) = seed_classroom(&app, &admin).await;
-    // 第二筆帳號建立失敗：第一筆名單、帳號與稽核也應回滾，避免遺失一次性的臨時密碼。
     sqlx::query(
         "ALTER TABLE users ADD CONSTRAINT reject_test_account
          CHECK (student_id <> '13000007A') NOT VALID",

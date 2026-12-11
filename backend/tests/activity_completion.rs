@@ -1,12 +1,3 @@
-//! F-29.3 活動完成條件與學生總結列（Issue #388、S-04.7）。
-//!
-//! 學生完成活動內的全部題目才算完成活動：
-//! - 活動有 3 題，學生完成 2 題 -> 尚未完成（activity_completed: false）
-//! - 學生完成全部 3 題 -> 已完成（activity_completed: true）
-//! - 活動新增題目 -> 已完成其他題目的學生回到尚未完成（activity_completed: false）
-//! - 學生刪除對話 -> 完成狀態即時更新
-//! - 授權：教師只能查看自己教室的總結與已結束活動對話原文；個人練習、進行中對話與其他教室皆 404。
-
 mod common;
 
 use axum::{Router, http::StatusCode};
@@ -47,7 +38,6 @@ async fn end_conv(app: &Router, cookie: &str, conv: &str) {
     assert_eq!(res.status(), StatusCode::ACCEPTED);
 }
 
-/// 學生開始並結束活動內某題的對話，等總結產生完；回傳對話 id 與總結狀態（ready／failed）。
 async fn finish_topic_dialogue(
     app: &Router,
     pool: &PgPool,
@@ -91,7 +81,6 @@ async fn complete_topic_dialogue(
     conv
 }
 
-/// 教師查活動的總結列，回傳「對話 id -> activity_completed」。
 async fn completed_by_conversation(
     app: &Router,
     teacher: &str,
@@ -122,7 +111,6 @@ async fn completed_by_conversation(
 
 #[sqlx::test]
 async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
-    // 準備 FakeAi 支援多次總結
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
         Reply(vec![GOOD]),
@@ -132,7 +120,6 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
     let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
 
-    // 建立 3 個題目的活動
     let t1 = seed_topic("第一題：電車問題").await;
     let t2 = seed_topic("第二題：無知之幕").await;
     let t3 = seed_topic("第三題：洞穴寓言").await;
@@ -166,7 +153,6 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
-    // 情境 1: 學生完成 2 題（t1, t2），活動有 3 題 -> 尚未完成（activity_completed: false）
     let c1 = complete_topic_dialogue(&app, &pool, &a.student, &activity, &t1).await;
     let c2 = complete_topic_dialogue(&app, &pool, &a.student, &activity, &t2).await;
 
@@ -198,7 +184,6 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
         assert!(top_id == t1 || top_id == t2);
     }
 
-    // 情境 2: 學生完成第 3 題（t3） -> 已完成（activity_completed: true）
     let c3 = complete_topic_dialogue(&app, &pool, &a.student, &activity, &t3).await;
 
     let res = send(
@@ -227,7 +212,6 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
         assert!(conv_id == c1 || conv_id == c2 || conv_id == c3);
     }
 
-    // 情境 3: 活動新增第 4 題 -> 原已完成的學生回到尚未完成（activity_completed: false）
     let t4 = seed_topic("第四題：忒修斯之船").await;
     let res = send(
         &app,
@@ -265,7 +249,6 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
         );
     }
 
-    // 情境 4: 學生刪除第 3 題對話 -> 只剩 2 題總結，依然尚未完成
     let res = send(
         &app,
         json_req(
@@ -298,12 +281,8 @@ async fn activity_completion_lifecycle_and_summary_rows(pool: PgPool) {
     }
 }
 
-/// 完成條件只看「這位學生自己」「已完成（ready）」的總結：
-/// 總結失敗的題目不算，其他學生完成同一題也不能替他補上；重新產生成功後才算。
 #[sqlx::test]
 async fn activity_completion_counts_only_own_ready_summaries(pool: PgPool) {
-    // 呼叫順序：A 第 1 題 ready、A 第 2 題 failed（自動重試 1 次，所以要兩個 Fail，S-03.5）、
-    // B 第 1 題 ready、B 第 2 題 ready、A 重新產生 ready
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
         Fail,
@@ -346,7 +325,6 @@ async fn activity_completion_counts_only_own_ready_summaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
-    // A：第 1 題 ready、第 2 題總結失敗 -> A 沒完成；失敗的那場不會出現在總結列
     let (a1, st) = finish_topic_dialogue(&app, &pool, &a.student, &activity, &t1).await;
     assert_eq!(st, "ready");
     let (a2, st) = finish_topic_dialogue(&app, &pool, &a.student, &activity, &t2).await;
@@ -359,7 +337,6 @@ async fn activity_completion_counts_only_own_ready_summaries(pool: PgPool) {
         "a failed summary must not count as a completed topic"
     );
 
-    // B 完成兩題 -> B 完成；A 不會因為 B 完成了同一個活動而跟著完成
     let b1 = complete_topic_dialogue(&app, &pool, &student_b, &activity, &t1).await;
     let b2 = complete_topic_dialogue(&app, &pool, &student_b, &activity, &t2).await;
 
@@ -372,7 +349,6 @@ async fn activity_completion_counts_only_own_ready_summaries(pool: PgPool) {
         "another student's completed topics must not complete mine"
     );
 
-    // A 重新產生失敗的總結並成功 -> A 完成
     assert_eq!(
         retry_summary(&app, &a.student, &a2).await,
         StatusCode::ACCEPTED
@@ -405,7 +381,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     let other_room = create_classroom(&app, &other_teacher, "其他教師教室").await;
 
-    // 建立 1 題活動並完成
     let t1 = seed_topic("單一題目：正義論").await;
     let res = send(
         &app,
@@ -436,7 +411,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
 
     let conv = complete_topic_dialogue(&app, &pool, &a.student, &activity, &t1).await;
 
-    // 1. 本教室教師查詢自己的教室總結 -> 200，單題目完成時 activity_completed 為 true
     let res = send(
         &app,
         get(
@@ -456,7 +430,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     assert_eq!(items[0]["activity_id"], activity);
     assert_eq!(items[0]["topic_id"], t1);
 
-    // 2. 他人教師查詢該教室 -> 404
     let res = send(
         &app,
         get(
@@ -470,7 +443,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // 他人教師查自己的教室 -> 200 但為空（不外露其他教室資料）
     let res = send(
         &app,
         get(
@@ -482,7 +454,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await["items"].as_array().unwrap().len(), 0);
 
-    // 3. 學生與名單外帳號呼叫總結列表 -> 403
     let res = send(
         &app,
         get(
@@ -503,8 +474,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-    // 4. 查看對話原文 GET /api/summaries/{id}/messages
-    // 本教室教師 -> 200，含完整訊息
     let res = send(
         &app,
         get(&format!("/api/summaries/{conv}/messages"), Some(&a.teacher)),
@@ -516,7 +485,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     assert_eq!(trans["messages"].as_array().unwrap().len(), 1);
     assert_eq!(trans["messages"][0]["content"], "這是學生的哲學論點與回答");
 
-    // 管理者 -> 200，但內容遮蔽為 message
     let res = send(
         &app,
         get(&format!("/api/summaries/{conv}/messages"), Some(&a.admin)),
@@ -526,7 +494,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     let trans = json_body(res).await;
     assert_eq!(trans["messages"][0]["content"], "message");
 
-    // 他人教師 -> 404
     let res = send(
         &app,
         get(
@@ -537,7 +504,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // 學生與名單外使用者 -> 403
     let res = send(
         &app,
         get(&format!("/api/summaries/{conv}/messages"), Some(&a.student)),
@@ -545,8 +511,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-    // 5. 進行中對話不能透過 /api/summaries/{id}/messages 查看 -> 404
-    // (因唯一索引，先刪除舊對話重開進行中對話)
     send(
         &app,
         json_req(
@@ -587,7 +551,6 @@ async fn activity_completion_authorization_boundaries(pool: PgPool) {
         "active conversation messages must return 404 in teacher summary view"
     );
 
-    // 6. 個人練習對話不能透過 /api/summaries/{id}/messages 查看 -> 404
     let res = send(
         &app,
         json_req(

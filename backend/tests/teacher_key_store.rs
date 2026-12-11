@@ -1,4 +1,3 @@
-//! F-40.1-DB (#591): 教師 API key 的加密保存與資料存取；所有 key 皆為合成字串。
 mod common;
 
 use common::*;
@@ -9,7 +8,6 @@ use std::borrow::Cow;
 
 const KEY_A: &str = "sk-synthetic-AAAA-1111-2222-3333-aaaa";
 const KEY_B: &str = "sk-synthetic-BBBB-1111-2222-3333-bbbb";
-// 32 個位元組的 base64（合成）
 const ENC_1: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 const ENC_2: &str = "k2:ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=";
 
@@ -32,7 +30,6 @@ fn cipher_round_trips_and_ciphertext_hides_the_key() {
         c.decrypt(&sealed.key_id, &sealed.ciphertext).unwrap(),
         KEY_A
     );
-    // 每次加密用新的 nonce
     assert_ne!(sealed.ciphertext, c.encrypt(KEY_A).ciphertext);
 }
 
@@ -82,7 +79,6 @@ fn fingerprint_is_stable_and_mask_shows_only_the_tail() {
     assert_ne!(fingerprint(KEY_A), fingerprint(KEY_B));
     assert_eq!(fingerprint(KEY_A).len(), 32);
     assert_eq!(mask(KEY_A), "…aaaa");
-    // 太短的 key 不露出任何字元
     assert_eq!(mask("short"), "…");
 }
 
@@ -99,7 +95,6 @@ async fn add_stores_only_ciphertext_mask_and_fingerprint(pool: PgPool) {
     assert_eq!(k.provider, "openai");
     assert_eq!(k.mask, "…aaaa");
     assert_eq!(k.status, KeyStatus::Ok);
-    // 直接查表：任何欄位都不含明文
     let row: (Vec<u8>, String, Vec<u8>, String) = sqlx::query_as(
         "SELECT ciphertext, mask, fingerprint, encryption_key_id FROM teacher_api_keys WHERE id=$1",
     )
@@ -158,15 +153,12 @@ async fn replace_keeps_id_and_provider_and_rejects_duplicates(pool: PgPool) {
     assert_eq!((r.id, r.provider.as_str()), (a.id, "openai"));
     assert_eq!(r.mask, "…cccc");
     assert_eq!(r.created_at, a.created_at);
-    // 換了新 key，舊的失效狀態清除
     assert_eq!(r.status, KeyStatus::Ok);
     let usable = store::keys_for(&pool, &c, t1, "openai").await.unwrap();
     assert_eq!(usable.len(), 1);
     assert_eq!(usable[0].secret(), new_key);
-    // 舊 key 現在可以被別人綁定
     store::add(&pool, &c, t2, "openai", KEY_A).await.unwrap();
 
-    // 換成別人的 key 被拒；換成自己現有的 key 視為沒變、不報重複
     let err = store::replace(&pool, &c, t1, a.id, KEY_B)
         .await
         .err()
@@ -178,7 +170,6 @@ async fn replace_keeps_id_and_provider_and_rejects_duplicates(pool: PgPool) {
             .unwrap()
             .is_some()
     );
-    // 不是自己的、或不存在的 id
     assert!(
         store::replace(
             &pool,
@@ -228,11 +219,9 @@ async fn delete_is_owner_scoped_and_admin_delete_reports_the_owner(pool: PgPool)
     assert!(!store::delete(&pool, t1, b.id).await.unwrap());
     assert!(store::delete(&pool, t1, a.id).await.unwrap());
     assert!(!store::delete(&pool, t1, a.id).await.unwrap());
-    // 管理者刪除：回傳被刪 key 的擁有者與供應商（供通知與稽核，不含 key）
     let gone = store::delete_any(&pool, b.id).await.unwrap().unwrap();
     assert_eq!((gone.owner_id, gone.provider.as_str()), (t2, "openai"));
     assert!(store::delete_any(&pool, b.id).await.unwrap().is_none());
-    // 刪除後同一把 key 可再被綁定
     store::add(&pool, &c, t2, "openai", KEY_A).await.unwrap();
 }
 
@@ -264,7 +253,6 @@ async fn keys_for_returns_decrypted_keys_per_teacher_and_provider_in_creation_or
     let keys = store::keys_for(&pool, &c, t1, "openai").await.unwrap();
     let secrets: Vec<&str> = keys.iter().map(|k| k.secret()).collect();
     assert_eq!(secrets, [KEY_A, KEY_B]);
-    // Debug 不印出 key
     assert!(!format!("{keys:?}").contains("sk-synthetic"));
     assert!(
         store::keys_for(&pool, &c, t1, "gemini")
@@ -283,7 +271,6 @@ async fn keys_encrypted_under_an_old_key_id_still_decrypt_after_rotation(pool: P
     let rotated = KeyCipher::parse(&format!("{ENC_2},{ENC_1}")).unwrap();
     let keys = store::keys_for(&pool, &rotated, t, "openai").await.unwrap();
     assert_eq!(keys[0].secret(), KEY_A);
-    // 解密不了（金鑰設定錯）時跳過該筆並不洩漏內容，而不是讓整批失敗
     let wrong = KeyCipher::parse(ENC_2).unwrap();
     assert!(
         store::keys_for(&pool, &wrong, t, "openai")
@@ -325,17 +312,14 @@ async fn status_from_a_call_on_the_old_secret_does_not_land_on_a_replaced_key(po
     let t = teacher(&pool, "t1@example.com").await;
     let c = cipher();
     let k = store::add(&pool, &c, t, "openai", KEY_A).await.unwrap();
-    // 呼叫開始時讀到的是 KEY_A
     let in_flight = store::keys_for(&pool, &c, t, "openai")
         .await
         .unwrap()
         .remove(0);
-    // 呼叫進行中，教師把它換成 KEY_B
     store::replace(&pool, &c, t, k.id, KEY_B)
         .await
         .unwrap()
         .unwrap();
-    // 舊 key 的失敗回來了：不能把新 key 標成失效
     assert!(
         !store::set_status_for(&pool, &in_flight, KeyStatus::Invalid)
             .await
@@ -343,7 +327,6 @@ async fn status_from_a_call_on_the_old_secret_does_not_land_on_a_replaced_key(po
     );
     let got = &store::list_for_owner(&pool, t).await.unwrap()[0];
     assert_eq!((got.status, got.status_at), (KeyStatus::Ok, None));
-    // 用新 key 的呼叫照常記錄
     let current = store::keys_for(&pool, &c, t, "openai")
         .await
         .unwrap()

@@ -1,0 +1,36 @@
+{
+  "version": "addc-local-p1-uncapped-evidence-v2-win5-amb2-settle-close-20261210",
+  "event_weights": [
+    5,
+    10,
+    15,
+    15,
+    10,
+    20
+  ],
+  "debt_weights": [
+    10,
+    10,
+    10,
+    15,
+    20,
+    5
+  ],
+  "branch_max": 100,
+  "beta": 0.65,
+  "stagnation_threshold": 0.8,
+  "theta_p": 1,
+  "theta_d": 3,
+  "theta_h": 4,
+  "bias": -2,
+  "tau_p": 40,
+  "tau_d": 20,
+  "ready_threshold": 0.7,
+  "exit_threshold": null,
+  "uncapped_axes": true,
+  "validated_evidence_updates": true,
+  "drill_limit": 5,
+  "ambiguous_limit": 2,
+  "settle_answered": true,
+  "faithful_closing": true
+}

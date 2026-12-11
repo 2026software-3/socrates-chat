@@ -8,7 +8,6 @@ import { server } from '@/test/server'
 const NOTICE = { id: 'a1', kind: 'general', text: '週五晚上 10 點起停機更新' }
 const OTHER = { id: 'a2', kind: 'downtime', text: '預計 30 分鐘後恢復' }
 
-/** 回傳指定公告，並記錄請求的 lang 參數。 */
 function mockAnnouncements(announcements: object[], maintenance = false) {
   const langs: (string | null)[] = []
   server.use(
@@ -70,7 +69,6 @@ describe('maintenance mode', () => {
     renderApp(null, { route: '/' })
     expect(await screen.findByRole('heading', { name: '系統維護中' })).toBeInTheDocument()
     expect(await screen.findByText(NOTICE.text)).toBeInTheDocument()
-    // 不洩漏時間或原因，只有固定文字
     expect(screen.getByText(/暫時無法使用/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '管理者登入' })).toHaveAttribute('href', '/login')
   })

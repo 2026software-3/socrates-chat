@@ -3,25 +3,33 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { ServicesPage } from '@/features/admin/services-page'
-import type { ServiceRow, ServicesView, VoiceNodeRow } from '@/features/admin/service-health-model'
+import type {
+  ServiceRow,
+  ServicesView,
+  VoiceNodeRow,
+  VoiceServiceNodeRow,
+} from '@/features/admin/service-health-model'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const row = (overrides: Partial<ServiceRow>): ServiceRow => ({
-  name: 'asr',
-  label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
-  impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
-  target: 'cascade-whisper:8101/openapi.json',
-  status: 'healthy',
-  failure: null,
-  response_time_ms: 42,
-  checked_at: new Date().toISOString(),
-  last_healthy_at: '2026-11-22T01:00:00Z',
-  status_since: new Date(Date.now() - 2 * 3600_000).toISOString(),
-  availability: 0.9987,
-  recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
-  ...overrides,
-})
+const row = (overrides: Partial<ServiceRow>): ServiceRow => {
+  const now = Date.now()
+  return {
+    name: 'asr',
+    label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
+    impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
+    target: 'cascade-whisper:8101/openapi.json',
+    status: 'healthy',
+    failure: null,
+    response_time_ms: 42,
+    checked_at: new Date(now).toISOString(),
+    last_healthy_at: '2026-11-22T01:00:00Z',
+    status_since: new Date(now - 2 * 3600_000).toISOString(),
+    availability: 0.9987,
+    recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
+    ...overrides,
+  }
+}
 
 const DATABASE = row({
   name: 'database',
@@ -51,6 +59,7 @@ const view = (services: ServiceRow[], extra: Partial<ServicesView> = {}): Servic
   history_available: true,
   period_days: 1,
   voice_nodes: [],
+  voice_service_nodes: [],
   ...extra,
 })
 
@@ -294,5 +303,182 @@ describe('services page', () => {
     renderApp(<ServicesPage />)
     await screen.findByText('語音辨識')
     expect(document.body.textContent).not.toMatch(/secret|token|password|http:\/\//i)
+  })
+})
+
+const serviceNode = (overrides: Partial<VoiceServiceNodeRow>): VoiceServiceNodeRow => ({
+  ...row({
+    name: 'voice-service:tts:1',
+    label: 'gpu-tts',
+    impact: { 'zh-TW': '語音回覆', en: 'Voice replies' },
+    target: '100.64.0.1:8100/health',
+  }),
+  id: '11111111-1111-4111-8111-111111111111',
+  kind: 'tts',
+  url: 'http://100.64.0.1:8100/v1',
+  node_status: 'active',
+  healthy: true,
+  in_flight: 2,
+  read_only: false,
+  ...overrides,
+})
+
+const envNode = serviceNode({
+  name: 'voice-service:asr:env',
+  label: 'env-asr',
+  id: 'env-asr',
+  kind: 'asr',
+  url: 'http://cascade-whisper:8101/v1',
+  read_only: true,
+})
+
+const inCard = (label: string) => within(screen.getByText(label).closest('[data-slot="card"]') as HTMLElement)
+
+/** `POST`／`PATCH` 的回應（`ServiceNodeView`）；契約檢查會對照 OpenAPI 快照。 */
+const nodeBody = (overrides: Record<string, unknown> = {}) => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'gpu-tts',
+  kind: 'tts',
+  url: 'http://100.64.0.1:8100/v1',
+  status: 'active',
+  healthy: true,
+  in_flight: 0,
+  read_only: false,
+  ...overrides,
+})
+
+describe('voice service nodes on the services page', () => {
+  it('shows kind, status and requests in flight, with edit and delete only for editable nodes', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({}), envNode] }))
+    renderApp(<ServicesPage />)
+    await screen.findByText('gpu-tts')
+    const gpu = inCard('gpu-tts')
+    expect(gpu.getByText('語音合成（TTS）')).toBeInTheDocument()
+    expect(gpu.getByText('運作中')).toBeInTheDocument()
+    expect(gpu.getByText('2')).toBeInTheDocument()
+    expect(gpu.getByRole('button', { name: '編輯 gpu-tts' })).toBeInTheDocument()
+    expect(gpu.getByRole('button', { name: '刪除 gpu-tts' })).toBeInTheDocument()
+
+    const env = inCard('env-asr')
+    expect(env.getByText('語音辨識（ASR）')).toBeInTheDocument()
+    expect(env.getByText('由環境變數設定，無法在這裡修改。')).toBeInTheDocument()
+    expect(env.queryByRole('button', { name: /編輯|刪除/ })).not.toBeInTheDocument()
+    expect(env.getByRole('button', { name: '立即檢查 env-asr' })).toBeInTheDocument()
+  })
+
+  it('adds a node and reloads the list', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes: VoiceServiceNodeRow[] = []
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let posted: unknown
+    server.use(
+      http.post('/api/admin/voice-service-nodes', async ({ request }) => {
+        posted = await request.json()
+        nodes = [serviceNode({ label: 'new-asr', kind: 'asr', url: 'http://100.64.0.2:8101/v1' })]
+        return HttpResponse.json(nodeBody({ name: 'new-asr', kind: 'asr' }), { status: 201 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: '新增' })).toBeDisabled()
+
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'new-asr')
+    await userEvent.click(within(dialog).getByRole('button', { name: '語音辨識（ASR）' }))
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8101/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+
+    await waitFor(() => expect(posted).toEqual({ name: 'new-asr', kind: 'asr', url: 'http://100.64.0.2:8101/v1' }))
+    expect(await screen.findByText('new-asr')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the server error and keeps the dialog open', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE]))
+    server.use(
+      http.post('/api/admin/voice-service-nodes', () =>
+        apiError(400, 'service_url_not_internal'),
+      ),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'x')
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://8.8.8.8/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('節點網址必須是內網位址或內部主機名稱')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('edits name, URL and status; the kind cannot be changed', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({})] }))
+    let patched: { id?: string; body?: unknown } = {}
+    server.use(
+      http.patch('/api/admin/voice-service-nodes/:id', async ({ params, request }) => {
+        patched = { id: String(params.id), body: await request.json() }
+        return HttpResponse.json(nodeBody({ status: 'draining' }))
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '編輯 gpu-tts' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('名稱')).toHaveValue('gpu-tts')
+    expect(within(dialog).getByLabelText('網址')).toHaveValue('http://100.64.0.1:8100/v1')
+    expect(within(dialog).queryByRole('group', { name: '節點種類' })).not.toBeInTheDocument()
+
+    await userEvent.clear(within(dialog).getByLabelText('網址'))
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.9:8100/v1')
+    await userEvent.click(within(dialog).getByRole('button', { name: '排空中（不接新場次）' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+
+    await waitFor(() =>
+      expect(patched).toEqual({
+        id: '11111111-1111-4111-8111-111111111111',
+        body: { name: 'gpu-tts', url: 'http://100.64.0.9:8100/v1', status: 'draining' },
+      }),
+    )
+  })
+
+  it('asks before deleting and removes the node', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes = [serviceNode({})]
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let deleted: string | undefined
+    server.use(
+      http.delete('/api/admin/voice-service-nodes/:id', ({ params }) => {
+        deleted = String(params.id)
+        nodes = []
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '刪除 gpu-tts' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(deleted).toBeUndefined()
+    await userEvent.click(within(confirm).getByRole('button', { name: '刪除節點' }))
+    await waitFor(() => expect(deleted).toBe('11111111-1111-4111-8111-111111111111'))
+    await waitFor(() => expect(screen.queryByText('gpu-tts')).not.toBeInTheDocument())
+  })
+
+  it('cancelling the delete confirmation keeps the node', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE], { voice_service_nodes: [serviceNode({})] }))
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '刪除 gpu-tts' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByText('gpu-tts')).toBeInTheDocument()
+  })
+
+  it('shows the uptime timeline strip and auto-refresh control', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE, TTS]))
+    renderApp(<ServicesPage />)
+    expect(await screen.findByLabelText('自動更新頻率')).toBeInTheDocument()
+    const timelines = await screen.findAllByRole('img', { name: '狀態時間軸' })
+    expect(timelines).toHaveLength(2)
   })
 })

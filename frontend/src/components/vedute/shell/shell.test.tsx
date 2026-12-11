@@ -21,6 +21,7 @@ import {
   Sidebar,
   TabBar,
   Topbar,
+  resolveAreaSubTabs,
   resolveCurrentArea,
   resolveFocusConfig,
   resolveShellRole,
@@ -133,7 +134,15 @@ describe('shell area definitions and route resolution', () => {
     expect(resolveCurrentArea('admin', '/admin/parts', '')?.id).toBe('settings')
     expect(resolveCurrentArea('admin', '/admin/services', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/metrics', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/diagnostics/fingerprints', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/traces', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/traces/4bf92f3577b34da6a3ce929d0e0e4736', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/ai-jobs', '')?.id).toBe('logs')
+    expect(resolveCurrentArea('admin', '/admin/audit-logs', '')?.id).toBe('logs')
     expect(resolveCurrentArea('admin', '/admin/complaints', '')?.id).toBe('logs')
+    expect(resolveAreaSubTabs(resolveCurrentArea('teacher', '/teacher/classrooms/r1', ''), '/teacher/classrooms/r1')).toBeUndefined()
+    expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/traces/abc', ''), '/admin/traces/abc')).toBeDefined()
+    expect(resolveAreaSubTabs(resolveCurrentArea('admin', '/admin/diagnostics/fingerprints', ''), '/admin/diagnostics/fingerprints')).toBeDefined()
   })
 
   it('identifies focus routes (conversation, transcript, student summary)', () => {
@@ -356,13 +365,11 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     await userEvent.click(await screen.findByRole('button', { name: '開啟導覽' }))
     expect(await screen.findByRole('dialog', { name: '主導覽' })).toBeInTheDocument()
 
-    // Crossing 768 -> 1024 closes the drawer; resizing back to 768 keeps it closed
     vp.resize(1024)
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '主導覽' })).not.toBeInTheDocument())
     vp.resize(768)
     expect(screen.queryByRole('dialog', { name: '主導覽' })).not.toBeInTheDocument()
 
-    // Crossing to 375 -> open PlanSheet -> resize to 768 closes sheet and releases trap
     vp.resize(375)
     const tabBar = screen.getByRole('navigation', { name: '主要區域' })
     await userEvent.click(within(tabBar).getByRole('button', { name: '廣場' }))
@@ -446,6 +453,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
           generating: false,
           voice_realtime: false,
           guiding_questions: [],
+          suggest_end: false,
         }),
       ),
     )

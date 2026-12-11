@@ -13,40 +13,54 @@ import {
   Layers,
   Mail,
   Mic,
-  RotateCw,
   Server,
   ShieldCheck,
   Sparkles,
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
+import { Link } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StackBar, type StackBarSegment } from '@/components/vedute/stack-bar'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { TimeSeriesBarChart, type TimeSeriesPoint } from '@/features/admin/admin-charts'
 import {
   AdminCard,
   AdminEmptyState,
   AdminErrorAlert,
   AdminStatusBadge,
+  AutoRefreshControl,
+  PeriodSelector,
 } from '@/features/admin/admin-ui'
-import { FUNCTION_LABEL } from '@/features/admin/diagnostics-model'
+import { FUNCTION_LABEL, type Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
-import { summarizeMetrics, type MetricsSummary, type OutcomeGroupRow } from '@/features/admin/metrics-model'
+import {
+  summarizeMetrics,
+  type MetricsSummary,
+  type OutcomeGroupRow,
+  type VoiceFunnelStage,
+  type VoiceTurnFunnel,
+} from '@/features/admin/metrics-model'
+import { PERIOD_DAYS, type HealthTimeseriesView } from '@/features/admin/service-health-model'
 import { useMediaQuery } from '@/hooks/use-media-query'
-import { useI18n, useT } from '@/i18n'
-import { useTextFetch } from '@/lib/use-fetch'
+import { useI18n, useT, type MessageKey } from '@/i18n'
+import { useFetch, useTextFetch } from '@/lib/use-fetch'
 
 const DEFAULT_ROUTE_LIMIT = 20
 
-/** 後台「系統指標」分頁：讀取 `GET /api/admin/metrics`（Prometheus 0.0.4），視覺化呈現即時執行狀態與聚合指標（S-09.3）。 */
 export function MetricsPage() {
   const t = useT()
   const { lang } = useI18n()
   const isDesktop = useMediaQuery('(min-width: 1024px)', true)
+  const [historyPeriod, setHistoryPeriod] = useState<Period>('24h')
   const metrics = useTextFetch('/api/admin/metrics')
+  const history = useFetch<HealthTimeseriesView>(
+    `/api/admin/health/timeseries?period_days=${PERIOD_DAYS[historyPeriod]}`,
+  )
   const [rawOpen, setRawOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [toast, setToast] = useState<ToastNotification | null>(null)
@@ -85,24 +99,17 @@ export function MetricsPage() {
     }
   }
 
-  const refreshAction = (
-    <Button
-      type="button"
-      variant="quiet"
-      disabled={metrics.loading}
-      onClick={metrics.reload}
-    >
-      <RotateCw className="size-4" strokeWidth={1.5} aria-hidden="true" />
-      {metrics.loading ? t('admin.metrics.refreshing') : t('admin.metrics.refresh')}
-    </Button>
-  )
+  const reloadAll = () => {
+    metrics.reload()
+    history.reload()
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t('admin.metrics.title')}
         description={t('admin.metrics.intro')}
-        actions={refreshAction}
+        actions={<AutoRefreshControl loading={metrics.loading || history.loading} onRefresh={reloadAll} />}
       />
 
       <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.metrics.traceHint')}</p>
@@ -117,6 +124,11 @@ export function MetricsPage() {
           <div className="space-y-6">
             <LiveSection summary={summary} number={number} />
             <HttpSection summary={summary} isDesktop={isDesktop} number={number} />
+            <HistoryTrendSection
+              period={historyPeriod}
+              onPeriodChange={setHistoryPeriod}
+              data={history.data}
+            />
 
             <div className="grid gap-6 lg:grid-cols-2">
               <AiSection summary={summary} number={number} />
@@ -287,6 +299,8 @@ function LiveSection({ summary, number }: { summary: MetricsSummary; number: Int
   )
 }
 
+type RouteSortKey = 'errors5xx' | 'requests' | 'avgMs' | 'p95Ms'
+
 function HttpSection({
   summary,
   isDesktop,
@@ -298,16 +312,37 @@ function HttpSection({
 }) {
   const t = useT()
   const [showAllRoutes, setShowAllRoutes] = useState(false)
+  const [routeQuery, setRouteQuery] = useState('')
+  const [routeSort, setRouteSort] = useState<RouteSortKey>('errors5xx')
   const { http } = summary
   const ms = (v: number | null) => (v === null ? '—' : t('admin.metrics.msValue', { ms: number.format(v) }))
-  const visibleRoutes = showAllRoutes ? http.routes : http.routes.slice(0, DEFAULT_ROUTE_LIMIT)
-  const hasMoreRoutes = http.routes.length > DEFAULT_ROUTE_LIMIT
+
+  const filteredAndSortedRoutes = useMemo(() => {
+    const q = routeQuery.trim().toLowerCase()
+    const base = q
+      ? http.routes.filter(
+          (r) => r.route.toLowerCase().includes(q) || r.method.toLowerCase().includes(q),
+        )
+      : [...http.routes]
+    base.sort((a, b) => {
+      if (routeSort === 'requests') return b.total - a.total || b.errors5xx - a.errors5xx
+      if (routeSort === 'avgMs') return (b.avgMs ?? -1) - (a.avgMs ?? -1) || b.total - a.total
+      if (routeSort === 'p95Ms') return (b.p95Ms ?? -1) - (a.p95Ms ?? -1) || b.total - a.total
+      return b.errors5xx - a.errors5xx || b.total - a.total
+    })
+    return base
+  }, [http.routes, routeQuery, routeSort])
+
+  const visibleRoutes = showAllRoutes
+    ? filteredAndSortedRoutes
+    : filteredAndSortedRoutes.slice(0, DEFAULT_ROUTE_LIMIT)
+  const hasMoreRoutes = filteredAndSortedRoutes.length > DEFAULT_ROUTE_LIMIT
 
   const statusSegments: StackBarSegment[] = [
     { label: '2xx', value: http.statusClasses['2xx'], valueLabel: number.format(http.statusClasses['2xx']), tone: 'aerugo' },
     { label: '3xx', value: http.statusClasses['3xx'], valueLabel: number.format(http.statusClasses['3xx']), tone: 'caeruleum' },
     { label: '4xx', value: http.statusClasses['4xx'], valueLabel: number.format(http.statusClasses['4xx']), tone: 'ochra' },
-    { label: '5xx', value: http.statusClasses['5xx'], valueLabel: number.format(http.statusClasses['5xx']), tone: 'neutral' },
+    { label: '5xx', value: http.statusClasses['5xx'], valueLabel: number.format(http.statusClasses['5xx']), tone: 'error' },
     ...(http.statusClasses.other > 0
       ? [{ label: t('admin.metrics.statusOther'), value: http.statusClasses.other, valueLabel: number.format(http.statusClasses.other), tone: 'track' as const }]
       : []),
@@ -360,7 +395,49 @@ function HttpSection({
         <AdminEmptyState>{t('admin.metrics.noRoutes')}</AdminEmptyState>
       ) : (
         <div className="space-y-3">
-          {isDesktop ? (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0 flex-1 sm:max-w-xs">
+              <Field
+                id="metrics-route-search"
+                label={t('admin.metrics.routeSearch')}
+                value={routeQuery}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="/api/..."
+                onChange={(e) => {
+                  setRouteQuery(e.target.value)
+                  setShowAllRoutes(false)
+                }}
+              />
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor="metrics-route-sort" className="type-note text-ink-soft">
+                {t('admin.metrics.routeSort')}
+              </label>
+              <div className="relative">
+                <select
+                  id="metrics-route-sort"
+                  className="vedute-input appearance-none pr-8"
+                  value={routeSort}
+                  onChange={(e) => setRouteSort(e.target.value as RouteSortKey)}
+                >
+                  <option value="errors5xx">{t('admin.metrics.routeSort.errors5xx')}</option>
+                  <option value="requests">{t('admin.metrics.routeSort.requests')}</option>
+                  <option value="avgMs">{t('admin.metrics.routeSort.avgMs')}</option>
+                  <option value="p95Ms">{t('admin.metrics.routeSort.p95Ms')}</option>
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-0 top-1/2 size-4 -translate-y-1/2 text-ink-soft"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              </div>
+            </div>
+          </div>
+
+          {visibleRoutes.length === 0 ? (
+            <AdminEmptyState>{t('admin.metrics.routesNoMatch')}</AdminEmptyState>
+          ) : isDesktop ? (
             <div className="overflow-hidden rounded-sm border border-ink-faint bg-surface">
               <table aria-label={t('admin.metrics.routeTable')} className="w-full border-collapse text-left">
                 <thead>
@@ -377,8 +454,11 @@ function HttpSection({
                     <th scope="col" className="type-body-strong px-4 py-3 text-right text-ink">
                       {t('admin.metrics.avgLatency')}
                     </th>
-                    <th scope="col" className="type-body-strong px-5 py-3 text-right text-ink">
+                    <th scope="col" className="type-body-strong px-4 py-3 text-right text-ink">
                       {t('admin.metrics.p95Latency')}
+                    </th>
+                    <th scope="col" className="px-5 py-3">
+                      <span className="sr-only">{t('admin.metrics.slowest')}</span>
                     </th>
                   </tr>
                 </thead>
@@ -405,7 +485,15 @@ function HttpSection({
                         )}
                       </td>
                       <td className="type-body px-4 py-3 text-right text-ink-soft tabular-nums">{ms(r.avgMs)}</td>
-                      <td className="type-body px-5 py-3 text-right text-ink tabular-nums">{ms(r.p95Ms)}</td>
+                      <td className="type-body px-4 py-3 text-right text-ink tabular-nums">{ms(r.p95Ms)}</td>
+                      <td className="px-5 py-3 text-right">
+                        <Button asChild variant="quiet">
+                          <Link to={`/admin/traces?route=${encodeURIComponent(r.route)}`}>
+                            {t('admin.metrics.slowest')}
+                            <span className="sr-only"> {r.method} {r.route}</span>
+                          </Link>
+                        </Button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -439,6 +527,12 @@ function HttpSection({
                       <Meta icon={Gauge} label={t('admin.metrics.avgLatency')} value={ms(r.avgMs)} />
                       <Meta icon={Clock} label={t('admin.metrics.p95Latency')} value={ms(r.p95Ms)} />
                     </div>
+                    <Button asChild variant="quiet" className="w-full">
+                      <Link to={`/admin/traces?route=${encodeURIComponent(r.route)}`}>
+                        {t('admin.metrics.slowest')}
+                        <span className="sr-only"> {r.method} {r.route}</span>
+                      </Link>
+                    </Button>
                   </AdminCard>
                 </li>
               ))}
@@ -454,7 +548,7 @@ function HttpSection({
               >
                 {showAllRoutes
                   ? t('admin.metrics.showTopRoutes', { count: DEFAULT_ROUTE_LIMIT })
-                  : t('admin.metrics.showAllRoutes', { count: http.routes.length })}
+                  : t('admin.metrics.showAllRoutes', { count: filteredAndSortedRoutes.length })}
               </Button>
             </div>
           ) : null}
@@ -594,6 +688,26 @@ function DependenciesSection({ summary, number }: { summary: MetricsSummary; num
           <OutcomeList icon={Layers} label={t('admin.metrics.translations')} rows={dep.translations} number={number} />
           <OutcomeList icon={Layers} label={t('admin.metrics.bookLookups')} rows={dep.bookSourceLookups} number={number} />
           <OutcomeList icon={ShieldCheck} label={t('admin.metrics.authEvents')} rows={dep.authEvents} number={number} />
+          <OutcomeList icon={Mic} label={t('admin.metrics.voiceService')} rows={dep.voiceService} number={number} />
+          <div className="space-y-1.5">
+            <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+              <AlertTriangle className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+              <span>{t('admin.metrics.voiceTurnFailures')}</span>
+            </dt>
+            <dd className="space-y-1">
+              {dep.voiceTurnFailures.length === 0 ? (
+                <span className="type-body text-ink-soft">—</span>
+              ) : (
+                dep.voiceTurnFailures.map((r) => (
+                  <div key={r.reason} className="type-note flex items-center justify-between gap-2 text-ink tabular-nums">
+                    <span className="type-body-strong">{r.reason}</span>
+                    <span className="text-error">{number.format(r.count)}</span>
+                  </div>
+                ))
+              )}
+            </dd>
+          </div>
+          <VoiceFunnel funnel={dep.voiceTurnFunnel} number={number} />
           <div className="space-y-1">
             <dt className="type-note flex items-center gap-1.5 text-ink-soft">
               <Mail className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
@@ -626,9 +740,131 @@ function DependenciesSection({ summary, number }: { summary: MetricsSummary; num
               {number.format(dep.diagnosticWritesDropped)}
             </dd>
           </div>
+          <div className="space-y-1">
+            <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+              <AlertTriangle className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+              <span>{t('admin.metrics.traceSpansDropped')}</span>
+            </dt>
+            <dd
+              className={`type-body-strong tabular-nums ${dep.traceSpansDropped > 0 ? 'text-error' : 'text-ink'}`}
+            >
+              {number.format(dep.traceSpansDropped)}
+            </dd>
+          </div>
+          <div className="space-y-1">
+            <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+              <AlertTriangle className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+              <span>{t('admin.metrics.fpDropped')}</span>
+            </dt>
+            <dd
+              className={`type-body-strong tabular-nums ${dep.errorFingerprintsDropped > 0 ? 'text-error' : 'text-ink'}`}
+            >
+              {number.format(dep.errorFingerprintsDropped)}
+            </dd>
+          </div>
         </dl>
       </AdminCard>
     </section>
+  )
+}
+
+function HistoryTrendSection({
+  period,
+  onPeriodChange,
+  data,
+}: {
+  period: Period
+  onPeriodChange: (next: Period) => void
+  data?: HealthTimeseriesView
+}) {
+  const t = useT()
+  const points = useMemo<TimeSeriesPoint[]>(
+    () =>
+      (data?.requests ?? []).map((pt) => ({
+        bucket: pt.bucket,
+        total: pt.total,
+        overlayValue: pt.p95_ms,
+        segments: [
+          { key: '2xx', label: '2xx', value: pt.status_2xx, tone: 'aerugo' },
+          { key: '3xx', label: '3xx', value: pt.status_3xx, tone: 'caeruleum' },
+          { key: '4xx', label: '4xx', value: pt.status_4xx, tone: 'ochra' },
+          { key: '5xx', label: '5xx', value: pt.status_5xx, tone: 'error' },
+        ],
+      })),
+    [data],
+  )
+
+  return (
+    <section aria-labelledby="metrics-history-heading" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="metrics-history-heading" className="type-h2 text-ink">
+          {t('admin.metrics.historyTrendTitle')}
+        </h2>
+        <PeriodSelector value={period} onChange={onPeriodChange} />
+      </div>
+      <AdminCard className="p-5">
+        {data && !data.requests_available ? (
+          <p className="type-note text-ink-soft">{t('admin.health.statsUnavailable')}</p>
+        ) : (
+          <TimeSeriesBarChart
+            points={points}
+            bucket={data?.bucket ?? 'hour'}
+            ariaLabel={t('admin.charts.requestTrendTitle')}
+            emptyLabel={t('admin.charts.noRequestData')}
+            overlayLabel={t('admin.health.p95')}
+            overlayUnit="ms"
+          />
+        )}
+      </AdminCard>
+    </section>
+  )
+}
+
+const VOICE_STAGE_KEYS: Record<VoiceFunnelStage, MessageKey> & Record<string, MessageKey | undefined> = {
+  speech_detected: 'admin.metrics.voiceStage.speech_detected',
+  too_short: 'admin.metrics.voiceStage.too_short',
+  asr_requested: 'admin.metrics.voiceStage.asr_requested',
+  empty_transcript: 'admin.metrics.voiceStage.empty_transcript',
+  transcribed: 'admin.metrics.voiceStage.transcribed',
+  delivered: 'admin.metrics.voiceStage.delivered',
+}
+
+/** 語音漏斗：每句話走到哪一關，以及「每次講話成功傳到 LLM 的比率」（delivered ÷ speech_detected）。 */
+function VoiceFunnel({ funnel, number }: { funnel: VoiceTurnFunnel; number: Intl.NumberFormat }) {
+  const t = useT()
+  const stageLabel = (stage: string) => {
+    const key = VOICE_STAGE_KEYS[stage]
+    return key ? t(key) : stage
+  }
+  const percent = useMemo(
+    () => new Intl.NumberFormat(number.resolvedOptions().locale, { style: 'percent', maximumFractionDigits: 1 }),
+    [number],
+  )
+  return (
+    <div className="space-y-1.5">
+      <dt className="type-note flex items-center gap-1.5 text-ink-soft">
+        <Gauge className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+        <span>{t('admin.metrics.voiceFunnel')}</span>
+      </dt>
+      <dd className="space-y-1">
+        {funnel.stages.length === 0 ? (
+          <span className="type-body text-ink-soft">—</span>
+        ) : (
+          <>
+            <div className="type-note flex items-center justify-between gap-2 text-ink tabular-nums">
+              <span className="type-body-strong">{t('admin.metrics.voiceDeliveryRate')}</span>
+              <span data-testid="voice-delivery-rate">{funnel.deliveryRate === null ? '—' : percent.format(funnel.deliveryRate)}</span>
+            </div>
+            {funnel.stages.map((s) => (
+              <div key={s.stage} className="type-note flex items-center justify-between gap-2 text-ink-soft tabular-nums">
+                <span>{stageLabel(s.stage)}</span>
+                <span>{number.format(s.count)}</span>
+              </div>
+            ))}
+          </>
+        )}
+      </dd>
+    </div>
   )
 }
 
@@ -662,6 +898,9 @@ function OutcomeList({
                   ok: number.format(r.ok),
                   failures: number.format(r.failures),
                 })}
+                {r.p95Ms !== undefined && r.p95Ms !== null
+                  ? ` · ${t('admin.metrics.p95Inline', { ms: number.format(r.p95Ms) })}`
+                  : ''}
               </span>
             </div>
           ))

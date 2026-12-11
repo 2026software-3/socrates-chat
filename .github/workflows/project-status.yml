@@ -1,9 +1,5 @@
 name: Project status
 
-# Keeps the org Project "Status" of Task issues in sync (see CONTRIBUTING.md, "Status 自動化"):
-#   blocked-by  Backlog <-> Ready (on issue closed/reopened, plus a daily sweep for edited dependencies)
-#   assigned    Backlog|Ready -> In progress
-#   pull request  opened / ready for review -> In review; converted to draft / closed unmerged -> In progress
 # GITHUB_TOKEN cannot write org Projects, so this needs the PROJECT_TOKEN secret
 # (fine-grained PAT or GitHub App token with org "Projects: read and write", plus repo "Issues: read").
 #

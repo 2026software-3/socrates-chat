@@ -13,7 +13,6 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { useVoice, type VoiceHost, type VoiceNotice, type VoicePhase, type VoiceReply } from '@/features/chat/voice/use-voice'
 import { useT, type MessageKey } from '@/i18n'
 
-/** 各階段的狀態文字；`idle` 另外處理（對話模式顯示「暫停」）。 */
 const PHASE_STATUS: Record<Exclude<VoicePhase, 'idle'>, MessageKey> = {
   countdown: 'voice.status.countdown',
   listening: 'voice.status.listening',
@@ -31,7 +30,6 @@ const REALTIME_STATUS: Record<RealtimePhase, MessageKey> = {
   speaking: 'voice.status.speaking',
 }
 
-/** 最新一則 AI 回覆，包含還在生成的內容；用字串讓 selector 結果穩定。 */
 function useLatestReply(): VoiceReply | undefined {
   const reply = useAuiState((s) => {
     const last = s.thread.messages.at(-1)
@@ -69,10 +67,8 @@ const MONITOR_STATE: Record<BargeInStatus['state'], MessageKey> = {
 
 type ShownNotice = VoiceNotice | RealtimeNotice | 'realtimeFallback'
 
-/** 只是說明，不是錯誤。 */
-const INFO_NOTICES: ShownNotice[] = ['hint', 'bargeIn', 'queuedSend', 'realtimeFallback']
+const INFO_NOTICES: ShownNotice[] = ['hint', 'bargeIn', 'queuedSend', 'realtimeFallback', 'noSpeech', 'recognitionFailed', 'reconnected']
 
-/** 學生回報語音問題時看這裡：瀏覽器回報的狀態，不代表實際效果（S-05.5）。 */
 function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   const t = useT()
   const { microphone, echoRisk, failure } = status
@@ -97,14 +93,6 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   )
 }
 
-/**
- * 輸入框下方的語音控制：
- * - 「語音輸入」：辨識文字填入輸入框，確認後自己送出（S-05.1）。
- * - 「語音對話」：AI 回覆自動播放、播完自動收音、停頓後倒數送出（S-05.2）。
- * 瀏覽器不支援時自動改走 OpenAI 備援；都不能用時提示改用文字輸入（S-05.3）。
- * 有提供 `realtime` 時，「語音對話」改走伺服器端（S-05.5），連不上才回到瀏覽器語音；
- * 這時開口與斷句都由伺服器決定，也不開放打字，避免和語音回合交錯。
- */
 export function VoiceControls({
   language,
   onSource,
@@ -116,17 +104,13 @@ export function VoiceControls({
   language: string
   onSource: (source: RecognitionSource) => void
   disabled?: boolean
-  /** 伺服器端語音對話；這場對話不能用時不提供 */
   realtime?: RealtimeHost
-  /** 輸入框（放在膠囊左側） */
   input: ReactNode
-  /** 送出按鈕（放在膠囊最右側） */
   sendButton: ReactNode
 }) {
   const t = useT()
   const aui = useAui()
   const reply = useLatestReply()
-  // 回覆還在產生，或最後一則學生訊息還沒有回覆：語音回合會和它搶同一個對話串
   const replyPending = useAuiState((s) => {
     const last = s.thread.messages.at(-1)
     return s.thread.isRunning || last?.role === 'user' || last?.status?.type === 'incomplete'
@@ -178,14 +162,12 @@ export function VoiceControls({
       className="w-full min-w-0 space-y-2"
       data-testid="voice-controls"
       onInputCapture={(event) => {
-        // 確認事件來自文字輸入框
         const target = event.target
         if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
           v.stopDictationForEdit()
         }
       }}
     >
-      {/* 膠囊輸入列：輸入框在左，語音（即時對話、語音輸入）與送出在右 */}
       <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
         <fieldset disabled={live} className="contents">
           {input}

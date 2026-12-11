@@ -1,7 +1,3 @@
-//! Tracing 與 Metrics 的端對端整合測試（不需資料庫，使用 lazy pool）。
-//! 涵蓋 W3C `traceparent` 傳遞、`GET /api/admin/metrics` 的驗證、Prometheus 匯出格式與零個資驗證。
-//! （結構化日誌擷取測試在獨立檔案 `observability_logs.rs`，避免多執行緒共用全域 tracing 訂閱者。）
-
 mod common;
 
 use axum::{
@@ -30,7 +26,6 @@ fn lazy_app(metrics_token: Option<&str>) -> axum::Router {
 async fn traceparent_is_generated_propagated_and_validated_on_responses() {
     let app = lazy_app(None);
 
-    // 1. 沒有帶 traceparent 時會自動產生合法的 W3C traceparent 與 x-request-id
     let res = send(&app, Request::get("/health").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status(), StatusCode::OK);
     let rid = res.headers()[telemetry::REQUEST_ID_HEADER]
@@ -47,7 +42,6 @@ async fn traceparent_is_generated_propagated_and_validated_on_responses() {
     assert_eq!(parts[2].len(), 16);
     assert_eq!(parts[3], "01");
 
-    // 2. 帶入合法的上游 traceparent 時保留 trace_id 與 flags，並產生新的子 span_id
     let upstream_trace = "4bf92f3577b34da6a3ce929d0e0e4736";
     let upstream_parent = "00f067aa0ba902b7";
     let incoming = format!("00-{upstream_trace}-{upstream_parent}-00");
@@ -69,7 +63,6 @@ async fn traceparent_is_generated_propagated_and_validated_on_responses() {
     assert_ne!(parts[2], upstream_parent);
     assert_eq!(parts[3], "00");
 
-    // 3. 帶入格式無效或全零的 traceparent 時必須安全忽略，產生全新的合法 trace_id
     for bad in [
         "invalid",
         "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
@@ -95,7 +88,6 @@ async fn traceparent_is_generated_propagated_and_validated_on_responses() {
 
 #[tokio::test]
 async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
-    // 1. METRICS_TOKEN 未設定時，任何 Bearer token 都必須回 401
     let no_token_app = lazy_app(None);
     let res = send(
         &no_token_app,
@@ -109,7 +101,6 @@ async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
 
     let app = lazy_app(Some(METRICS_SECRET));
 
-    // 2. 未帶憑證或錯誤 Bearer token 都回 401
     let unauth = send(&app, get("/api/admin/metrics", None)).await;
     assert_json_error(unauth, StatusCode::UNAUTHORIZED, "unauthorized").await;
 
@@ -123,7 +114,6 @@ async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
     .await;
     assert_json_error(wrong, StatusCode::UNAUTHORIZED, "unauthorized").await;
 
-    // 3. 製造幾筆不同結果的請求
     for _ in 0..3 {
         assert_eq!(
             send(&app, get("/health", None)).await.status(),
@@ -149,7 +139,6 @@ async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
         StatusCode::FORBIDDEN
     );
 
-    // 4. 正確 Bearer token（不區分 scheme 大小寫）可取得 Prometheus 文字格式指標
     let lowercase_bearer = send(
         &app,
         Request::get("/api/admin/metrics")
@@ -173,12 +162,10 @@ async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
     assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
 
     let body = text_body(res).await;
-    // 絕不洩漏敏感資訊或原始 URL
     assert!(!body.contains(METRICS_SECRET));
     assert!(!body.contains("bob@example.com"));
     assert!(!body.contains(UNTRUSTED_ORIGIN));
 
-    // Counter、Gauge、Histogram 三大指標類型都正確輸出
     assert!(body.contains("# TYPE socrates_http_requests_total counter"));
     assert!(body.contains("# TYPE socrates_http_requests_aborted_total counter"));
     assert!(body.contains("# TYPE socrates_translations_total counter"));
@@ -208,7 +195,6 @@ async fn metrics_endpoint_enforces_auth_and_exposes_prometheus_metrics() {
     );
 
     assert!(body.contains("# TYPE socrates_http_requests_in_flight gauge"));
-    // 正在處理這次 scrape 請求本身，所以 in-flight 為 1
     assert!(body.contains("socrates_http_requests_in_flight 1"));
     assert!(body.contains("# TYPE socrates_db_pool_connections gauge"));
     assert!(body.contains("socrates_db_pool_connections{state=\"max\"} "));

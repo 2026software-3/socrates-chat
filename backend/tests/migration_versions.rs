@@ -1,12 +1,8 @@
-//! migration 版本號必須唯一。
-//!
 //! sqlx 以檔名開頭的數字當版本號，並把它當 `_sqlx_migrations` 的主鍵。兩個檔案版本號相同時，
-//! 後套用的那個會因 duplicate key 而失敗，後端無法啟動；#467 與 #469 曾各自在自己的分支上通過 CI，
-//! 合併後才一起壞掉。這個測試不連資料庫，在合併前就擋下來。
+//! 後套用的那個會因 duplicate key 而失敗，後端無法啟動。
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-/// 回傳 `版本號 → 檔名`，只列出出現不只一次的版本號。
 /// 版本號比照 sqlx，取第一個 `_` 之前的數字（`01` 與 `1` 視為同一個版本）。
 fn duplicate_versions(dir: &Path) -> BTreeMap<i64, Vec<String>> {
     let mut by_version: BTreeMap<i64, Vec<String>> = BTreeMap::new();

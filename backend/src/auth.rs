@@ -1,5 +1,3 @@
-//! 登入、登出與 session 驗證（F-01.1，規格見 S-08.2）。
-
 use std::net::SocketAddr;
 
 use axum::{
@@ -31,7 +29,6 @@ use crate::diagnostics::{self, Failure};
 
 const COOKIE_NAME: &str = "sid";
 
-/// 帳號已被管理者停用（S-01.3）：登入後看到「帳號已停用」。
 const ACCOUNT_DISABLED: ApiError = ApiError::forbidden("account_disabled", "帳號已停用");
 
 pub fn routes(
@@ -59,14 +56,12 @@ pub fn routes(
         .route("/api/me/google-link", delete(unlink_google))
 }
 
-/// 256 位元隨機 token（base64url）。
 fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// 資料庫只存 token 的 SHA-256 雜湊。
 pub fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
@@ -140,7 +135,6 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// 教師或管理者。
     pub fn can_teach(&self) -> bool {
         self.admin || self.teacher
     }
@@ -158,7 +152,6 @@ impl Roles {
 pub struct CurrentUser {
     pub user: auth_store::User,
     pub roles: Roles,
-    /// 這個 session 是用臨時密碼登入、尚未更改密碼。
     pub must_change_password: bool,
 }
 
@@ -206,7 +199,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         }
 
         let token = token_from_headers(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        // 學生：在任一教室的修課名單內即可（S-14）；不在任何名單內則是「尚未開通」
         let SessionUser {
             user,
             session,
@@ -232,7 +224,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
     }
 }
 
-/// 只有管理者可通過，否則 403。
 pub struct RequireAdmin(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireAdmin {
@@ -250,7 +241,6 @@ impl FromRequestParts<AppState> for RequireAdmin {
     }
 }
 
-/// 教師或管理者可通過，否則 403。
 pub struct RequireTeacher(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireTeacher {
@@ -508,7 +498,6 @@ pub(crate) async fn unlink_google(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 成功時回傳新 session 的 token；失敗時回傳導回前端的錯誤代碼。
 struct LoginRejection {
     code: &'static str,
     user: Option<Uuid>,
@@ -634,6 +623,7 @@ pub(crate) struct MeResponse {
     /// 只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。
     can_change_password: bool,
     roles: Roles,
+    classrooms: Vec<auth_store::EnrolledClassroom>,
 }
 
 /// 示範模式下的示範帳號不能改密碼：密碼是公開的固定值，被改掉其他人就登不進去（S-18）。
@@ -646,10 +636,15 @@ impl MeResponse {
     async fn build(state: &AppState, cu: CurrentUser) -> Result<Self, ApiError> {
         let can_change_password = !is_locked_demo_account(state, &cu.user)
             && auth_store::has_password(&state.pool, cu.user.id).await?;
-        Ok(Self::new(cu, can_change_password))
+        let classrooms = auth_store::enrolled_classrooms(&state.pool, cu.user.id).await?;
+        Ok(Self::new(cu, can_change_password, classrooms))
     }
 
-    fn new(cu: CurrentUser, can_change_password: bool) -> Self {
+    fn new(
+        cu: CurrentUser,
+        can_change_password: bool,
+        classrooms: Vec<auth_store::EnrolledClassroom>,
+    ) -> Self {
         let u = cu.user;
         Self {
             id: u.id,
@@ -661,6 +656,7 @@ impl MeResponse {
             must_change_password: cu.must_change_password,
             can_change_password,
             roles: cu.roles,
+            classrooms,
         }
     }
 }
@@ -679,10 +675,8 @@ pub(crate) async fn me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-/// 顯示名稱的長度上限（Unicode 字元數，去頭尾空白後計算；S-08.2 第 3 節）。
 const DISPLAY_NAME_MAX_CHARS: usize = 30;
 
-/// 去頭尾空白後的名稱是否可用：不超過上限，且不含控制字元（換行、tab、NUL 等）。
 /// U+2028／U+2029（行／段落分隔，類別 Zl／Zp）不屬於 `is_control`，但同樣會破壞清單排版，一併拒絕。
 fn valid_display_name(name: &str) -> bool {
     let breaks_layout = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
@@ -715,7 +709,6 @@ pub(crate) async fn update_me(
     State(state): State<AppState>,
     Json(p): Json<MePatch>,
 ) -> Result<Json<MeResponse>, ApiError> {
-    // 學生、教師與管理者都能改（S-08.2，2026-11-12 開放教師與管理者）；沒有任何角色（尚未開通）的帳號不行
     if p.display_name.is_some() && !(cu.roles.student || cu.roles.teacher || cu.roles.admin) {
         return Err(ApiError::forbidden(
             "forbidden",
@@ -741,7 +734,6 @@ pub(crate) async fn update_me(
         return Ok(Json(MeResponse::build(&state, cu).await?));
     }
     // 兩個欄位用同一條 UPDATE 寫入，一個 PATCH 不會只套用一半
-    // 清除名稱時存 NULL，回應的名稱由 display_name_sql! 解析（學生會回到匯入姓名）
     let (display_name, language): (Option<String>, String) = sqlx::query_as(concat!(
         "UPDATE users SET
              display_name = CASE WHEN $2 THEN $3 ELSE display_name END,
@@ -763,17 +755,15 @@ pub(crate) async fn update_me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-// ---- 內建帳號密碼登入（S-08.2 第 1 節）----
-
 /// 帳號不存在時也做一次雜湊比對，讓回應時間不洩漏帳號是否存在。
 fn dummy_hash() -> &'static str {
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HASH.get_or_init(|| password::hash(&password::generate_temporary()).unwrap_or_default())
 }
 
-/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在 blocking 執行緒上完成）。
+/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在雜湊執行緒上完成）。
 async fn verify_blocking(password: String, hash: Option<String>) -> bool {
-    tokio::task::spawn_blocking(move || {
+    password::run_hashing(move || {
         password::verify(&password, hash.as_deref().unwrap_or_else(|| dummy_hash()))
     })
     .await
@@ -781,9 +771,8 @@ async fn verify_blocking(password: String, hash: Option<String>) -> bool {
 }
 
 pub async fn hash_blocking(password: String) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || password::hash(&password))
+    password::run_hashing(move || password::hash(&password))
         .await
-        .ok()
         .and_then(Result::ok)
         .ok_or_else(ApiError::internal)
 }
@@ -960,7 +949,6 @@ pub(crate) async fn change_password(
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
     auth_store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
-    // 保留目前登入，其他裝置的 session 全部失效
     let keep = token_from_headers(&headers).map(hash_token);
     auth_store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..]))
         .await?;
@@ -985,14 +973,12 @@ pub(crate) struct ResetBody {
     student_number: Option<String>,
 }
 
-/// 驗證並正規化後的重設目標。
 enum ResetTarget {
     Email(String),
     StudentNumber(String),
 }
 
 impl ResetBody {
-    /// `email` 與 `student_number` 必須恰好一個；格式錯誤在這裡就擋下，不碰資料庫。
     fn into_target(self) -> Result<ResetTarget, ApiError> {
         match (self.email, self.student_number) {
             (Some(email), None) => crate::roster::normalize_email(&email)
@@ -1106,7 +1092,6 @@ mod tests {
 
     #[test]
     fn accept_language_picks_the_highest_q_supported_language() {
-        // 沒有 q 視為 1，同分取先出現的
         assert_eq!(pick("en, es"), "en");
         assert_eq!(pick("fr-FR, es-MX;q=0.9, en;q=0.8"), "es");
         assert_eq!(pick("en;q=0.1, es;q=0.9"), "es");
@@ -1116,10 +1101,8 @@ mod tests {
 
     #[test]
     fn accept_language_ignores_languages_the_browser_refuses() {
-        // q=0 代表「不接受」，即使排在前面也不能選
         assert_eq!(pick("es;q=0, en"), "en");
         assert_eq!(pick("en;q=0.000, es;q=0.1"), "es");
-        // 沒有可接受的支援語言時回到繁體中文
         assert_eq!(pick("es;q=0"), "zh-TW");
         assert_eq!(pick("fr, *;q=0.5"), "zh-TW");
     }
