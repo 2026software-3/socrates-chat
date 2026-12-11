@@ -398,6 +398,8 @@ impl TurnDetector {
         self.in_turn
     }
 
+    pub fn set_ai_audible(&mut self, _audible: bool) {}
+
     pub async fn feed_pcm16_le(&mut self, pcm_le: &[u8]) -> Result<Vec<TurnEvent>, String> {
         let mut samples = Vec::with_capacity(pcm_le.len() / 2);
         for &pair in pcm_le.as_chunks::<2>().0 {
@@ -571,6 +573,90 @@ mod tests {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Ok(self.probs.lock().unwrap().pop_front().unwrap_or(1.0))
         }
+    }
+
+    /// 逐塊餵進偵測器，回傳在第幾塊（從 1 起）報出開口。
+    async fn speech_started_at(det: &mut TurnDetector, chunks: usize) -> Option<usize> {
+        for i in 1..=chunks {
+            let events = det.feed_samples(&vec![0.1f32; VAD_CHUNK]).await.unwrap();
+            if events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::SpeechStarted { .. }))
+            {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn detector_with(probs: Vec<f32>) -> TurnDetector {
+        TurnDetector::new(
+            Box::new(ScriptedVad::new(probs)),
+            None,
+            TurnDetectorConfig::default(),
+        )
+    }
+
+    /// AI 出聲時，漏進麥克風的短回音（不到約 192 ms）不算開口：不打斷，也不送辨識。
+    #[tokio::test]
+    async fn while_the_ai_is_audible_a_short_burst_is_ignored_entirely() {
+        let mut probs = vec![0.9; 5];
+        probs.extend(vec![0.0; 40]);
+        let mut det = detector_with(probs);
+        det.set_ai_audible(true);
+        let events = det
+            .feed_samples(&vec![0.1f32; VAD_CHUNK * 45])
+            .await
+            .unwrap();
+        assert_eq!(events, vec![]);
+        assert!(!det.is_speaking());
+    }
+
+    /// 門檻是「連續」：兩段短聲音中間有停頓，不能湊成一次打斷。
+    #[tokio::test]
+    async fn while_the_ai_is_audible_separate_bursts_do_not_add_up() {
+        let mut probs = vec![0.9; 4];
+        probs.push(0.0);
+        probs.extend(vec![0.9; 4]);
+        probs.push(0.0);
+        let mut det = detector_with(probs);
+        det.set_ai_audible(true);
+        assert_eq!(speech_started_at(&mut det, 10).await, None);
+    }
+
+    /// 192 ms 讓「停」「對」「Stop」這類短插話仍打斷得了；開頭的聲音要一起送辨識。
+    #[tokio::test]
+    async fn while_the_ai_is_audible_sustained_speech_interrupts_and_keeps_its_onset() {
+        let mut probs = vec![0.0; 8];
+        probs.extend(vec![0.9; 6]);
+        probs.extend(vec![0.0; 31]);
+        let mut det = detector_with(probs);
+        det.set_ai_audible(true);
+        assert_eq!(speech_started_at(&mut det, 14).await, Some(14));
+        let events = det
+            .feed_samples(&vec![0.1f32; VAD_CHUNK * 31])
+            .await
+            .unwrap();
+        let (valid, audio) = stopped(events).expect("turn should stop");
+        assert!(valid);
+        // 5 塊 pre-roll + 6 塊語音 + 31 塊靜音
+        assert_eq!(audio.len(), 42 * VAD_CHUNK);
+    }
+
+    #[tokio::test]
+    async fn while_the_ai_is_silent_the_first_speech_chunk_still_counts() {
+        let mut det = detector_with(vec![0.9; 3]);
+        assert_eq!(speech_started_at(&mut det, 3).await, Some(1));
+    }
+
+    /// 學生在 AI 快講完時開口：AI 一停下來就算數，不必再等滿門檻。
+    #[tokio::test]
+    async fn speech_that_outlasts_the_ai_counts_as_soon_as_the_ai_goes_silent() {
+        let mut det = detector_with(vec![0.9; 8]);
+        det.set_ai_audible(true);
+        assert_eq!(speech_started_at(&mut det, 3).await, None);
+        det.set_ai_audible(false);
+        assert_eq!(speech_started_at(&mut det, 5).await, Some(1));
     }
 
     #[test]

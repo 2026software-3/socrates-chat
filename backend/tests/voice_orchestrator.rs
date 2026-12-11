@@ -651,6 +651,146 @@ async fn barge_in_truncate_saves_heard_chars_for_zh_and_en(pool: PgPool) {
     }
 }
 
+/// 回音漏進麥克風的短聲音：3 塊（約 96 ms）有聲，之後靜音到足以收尾。
+fn push_blip(probs: &Arc<Mutex<VecDeque<f32>>>) {
+    let mut q = probs.lock().unwrap();
+    q.extend([0.9; 3]);
+    q.extend([0.0; 31]);
+}
+
+/// 讀事件直到某一句的辨識結果，回傳途中的使用者語音事件（含辨識結果）。
+async fn speech_events_until_transcript(rx: &mut VoiceRx) -> Vec<String> {
+    let mut seen = Vec::new();
+    loop {
+        let ev = next_event(rx).await;
+        let kind = ev["type"].as_str().unwrap().to_string();
+        if kind.starts_with("input_audio_buffer.") || kind.contains("transcription") {
+            let done = kind.contains("transcription");
+            seen.push(kind);
+            if done {
+                return seen;
+            }
+        }
+    }
+}
+
+const ONE_REAL_UTTERANCE: [&str; 3] = [
+    "input_audio_buffer.speech_started",
+    "input_audio_buffer.speech_stopped",
+    "conversation.item.input_audio_transcription.completed",
+];
+
+/// 30 秒的合成音訊（24 kHz 16-bit mono）：回覆產生完之後，瀏覽器一定還在播。
+const LONG_REPLY_PCM_BYTES: usize = 48_000 * 30;
+
+#[sqlx::test]
+async fn a_short_echo_does_not_interrupt_a_reply_the_browser_is_still_playing(pool: PgPool) {
+    let asr = FakeAsr::new(["第一句", "第二句"]);
+    let tts = FakeTts::new(vec![0u8; LONG_REPLY_PCM_BYTES]);
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION]), Reply(vec![AI_QUESTION])],
+        asr.clone(),
+        tts,
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+    speak(&r, &mut tx).await;
+    reply_completes(&mut rx).await;
+
+    push_blip(&r.probs);
+    push_speech_and_silence(&r.probs);
+    send_append(&mut tx, 34 + 39).await;
+
+    assert_eq!(
+        speech_events_until_transcript(&mut rx).await,
+        ONE_REAL_UTTERANCE,
+        "the blip must not be reported or transcribed"
+    );
+    assert_eq!(asr.calls.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn a_short_echo_does_not_cancel_a_reply_that_is_still_being_synthesized(pool: PgPool) {
+    let asr = FakeAsr::new(["第一句", "打斷的話"]);
+    let tts_gate = Arc::new(Notify::new());
+    let tts = FakeTts::with_second_gate(vec![0u8; LONG_REPLY_PCM_BYTES], tts_gate);
+    let r = direct_rig(
+        pool,
+        vec![
+            Reply(vec![
+                "你為什麼這樣覺得呢？可以再多說明一點嗎？<<<META>>>{\"question_type\":\"clarify\"}",
+            ]),
+            Reply(vec![AI_QUESTION]),
+        ],
+        asr,
+        tts,
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+    speak(&r, &mut tx).await;
+    event_of_type(&mut rx, "response.output_audio.delta").await;
+
+    push_blip(&r.probs);
+    push_speech_only(&r.probs);
+    send_append(&mut tx, 34 + 8).await;
+
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let ev = next_event(&mut rx).await;
+        let kind = ev["type"].as_str().unwrap().to_string();
+        if kind.starts_with("input_audio_buffer.") || kind == "response.done" {
+            seen.push(kind);
+        }
+    }
+    assert_eq!(seen, ["input_audio_buffer.speech_started", "response.done"]);
+    // 只有真正的插話開了一輪：下一個語音事件是它的結束，而不是另一次開口
+    push_silence_only(&r.probs);
+    send_append(&mut tx, 31).await;
+    assert_eq!(
+        speech_events_until_transcript(&mut rx).await,
+        ONE_REAL_UTTERANCE[1..]
+    );
+}
+
+#[sqlx::test]
+async fn once_the_browser_stops_playing_a_short_utterance_is_heard_again(pool: PgPool) {
+    let asr = FakeAsr::new(["第一句", "對"]);
+    let tts = FakeTts::new(vec![0u8; LONG_REPLY_PCM_BYTES]);
+    let r = direct_rig(
+        pool,
+        vec![Reply(vec![AI_QUESTION]), Reply(vec![AI_QUESTION])],
+        asr,
+        tts,
+        None,
+        false,
+    );
+    let a = seed_actors(&r.app).await;
+    let conv = start_conversation(&r.app, &a).await;
+    let (mut tx, mut rx) = ready_session(&r, &a, &conv).await;
+    speak(&r, &mut tx).await;
+    reply_completes(&mut rx).await;
+
+    tx.send(WsMsg::Text(
+        json!({"type": "response.cancel"}).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    push_blip(&r.probs);
+    send_append(&mut tx, 34).await;
+
+    assert_eq!(
+        speech_events_until_transcript(&mut rx).await,
+        ONE_REAL_UTTERANCE
+    );
+}
+
 #[sqlx::test]
 async fn abandon_before_output_cancels_ai_refunds_quota_and_rejoins_next_turn(pool: PgPool) {
     let (_gate_tx, gate_rx) = tokio::sync::watch::channel(false);
