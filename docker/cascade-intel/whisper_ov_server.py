@@ -38,6 +38,10 @@ SHORT_SECONDS = 2.0
 SHORT_MODEL = "small"
 # 壓縮率超過這個值的段落當成重複迴圈丟掉（faster-whisper 判定重試的預設門檻）。
 MAX_COMPRESSION_RATIO = 2.4
+# CTranslate2 的 worker 數與每個 worker 的執行緒數。預設 1×4 會讓同時進來的短音訊排隊；
+# 2×2 的總執行緒數不變，msi_cubi 實測 8 路併發中位數約 12 秒 → 9 秒，單一請求不變。
+SHORT_WORKERS = 2
+SHORT_THREADS = 2
 PERF_LOG = os.environ.get("WHISPER_PERF_LOG")
 
 
@@ -92,6 +96,17 @@ def voiced_seconds(samples: np.ndarray) -> float:
     options = VadOptions(min_silence_duration_ms=100, speech_pad_ms=0)
     spans = get_speech_timestamps(samples, options, sampling_rate=SAMPLE_RATE)
     return sum(span["end"] - span["start"] for span in spans) / SAMPLE_RATE
+
+
+def load_short_model(model_class):
+    """model_class 是 faster-whisper 的 WhisperModel。"""
+    return model_class(
+        SHORT_MODEL,
+        device="cpu",
+        compute_type="int8",
+        num_workers=SHORT_WORKERS,
+        cpu_threads=SHORT_THREADS,
+    )
 
 
 def make_short_transcriber(model):
@@ -204,9 +219,7 @@ def main():
 
     speech_only(np.zeros(SAMPLE_RATE, dtype=np.float32))  # 預熱 VAD 模型載入
     # 短音訊用的 CPU 模型；第一次啟動會下載到 HF 快取
-    transcribe_short = make_short_transcriber(
-        WhisperModel(SHORT_MODEL, device="cpu", compute_type="int8")
-    )
+    transcribe_short = make_short_transcriber(load_short_model(WhisperModel))
     transcribe_short(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh")
     uvicorn.run(
         create_app(transcribe, vad=speech_only, transcribe_short=transcribe_short),

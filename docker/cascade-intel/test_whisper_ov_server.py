@@ -17,6 +17,7 @@ from whisper_ov_server import (
     create_app,
     decode_audio,
     is_speech,
+    load_short_model,
     make_short_transcriber,
     make_transcriber,
     speech_only,
@@ -318,6 +319,25 @@ class NpuTranscriberTest(unittest.TestCase):
         self.assertIsNotNone(seen["config"])
         self.assertEqual(seen["config"].language, "<|zh|>")
         self.assertEqual(seen["config"].task, "transcribe")
+
+
+class ShortModelTest(unittest.TestCase):
+    def test_two_workers_with_two_threads_each_so_concurrent_clips_run_in_parallel(self):
+        # 預設 1 個 worker：同時進來的短音訊在 CTranslate2 內排隊。2×2 與原本同為 4 條執行緒。
+        seen = {}
+
+        class FakeModel:
+            def __init__(self, name, **options):
+                seen["name"] = name
+                seen.update(options)
+
+        model = load_short_model(FakeModel)
+        self.assertIsInstance(model, FakeModel)
+        self.assertEqual(seen["name"], "small")
+        self.assertEqual(seen["device"], "cpu")
+        self.assertEqual(seen["compute_type"], "int8")
+        self.assertEqual(seen.get("num_workers"), 2)
+        self.assertEqual(seen.get("cpu_threads"), 2)
 
 
 class AudioHelpersTest(unittest.TestCase):
