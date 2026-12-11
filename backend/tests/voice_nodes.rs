@@ -876,11 +876,21 @@ async fn silent_node() -> String {
     format!("ws://{addr}/v1/realtime")
 }
 
-async fn dead_node() -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    format!("ws://{addr}/v1/realtime")
+/// 連不上的節點。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
+/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+struct DeadNode {
+    _reserved: tokio::net::TcpSocket,
+    url: String,
+}
+
+fn dead_node() -> DeadNode {
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("ws://{}/v1/realtime", reserved.local_addr().unwrap());
+    DeadNode {
+        _reserved: reserved,
+        url,
+    }
 }
 
 struct Live {
@@ -959,7 +969,8 @@ async fn closed(client: &mut Client, secs: u64) -> bool {
 async fn a_dead_first_node_is_marked_unhealthy_and_the_second_is_used(pool: PgPool) {
     let l = live(pool, test_config()).await;
     let (good_url, received) = fake_cascade().await;
-    let first = l.node("a-dead", &dead_node().await).await;
+    let dead = dead_node();
+    let first = l.node("a-dead", &dead.url).await;
     let second = l.node("b-good", &good_url).await;
 
     let mut client = l.connect().await;
@@ -978,8 +989,9 @@ async fn a_dead_first_node_is_marked_unhealthy_and_the_second_is_used(pool: PgPo
 #[sqlx::test]
 async fn when_both_nodes_fail_the_session_ends_and_nothing_leaks(pool: PgPool) {
     let l = live(pool, test_config()).await;
-    let first = l.node("a", &dead_node().await).await;
-    let second = l.node("b", &dead_node().await).await;
+    let (dead_a, dead_b) = (dead_node(), dead_node());
+    let first = l.node("a", &dead_a.url).await;
+    let second = l.node("b", &dead_b.url).await;
     let mut client = l.connect().await;
     assert!(closed(&mut client, 8).await);
     assert!(!l.r.state.voice_nodes.is_healthy(first));
