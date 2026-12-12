@@ -27,15 +27,18 @@ class TestMigrateDeployEnv(unittest.TestCase):
         prod_sec = wiz.load_template_file(REPO_ROOT / "deploy" / "prod.secrets.example")
         staging_sec = wiz.load_template_file(REPO_ROOT / "deploy" / "staging.secrets.example")
 
-        for key in ("APP_BASE_URL", "OPENAI_MODEL", "MONITORED_SERVICES", "SMTP_HOST"):
+        for key in ("APP_BASE_URL", "AI_TOTAL_TIMEOUT_SECS", "MONITORED_SERVICES", "SMTP_HOST"):
             self.assertIn(key, prod_tpl.active)
         for key in (
             "APP_BASE_URL",
-            "OPENAI_MODEL",
+            "AI_TOTAL_TIMEOUT_SECS",
             "EXPLORATION_MODE",
             "EXPLORATION_PARAMETERS_JSON",
         ):
             self.assertIn(key, staging_tpl.active)
+        for retired in ("OPENAI_MODEL", "OPENAI_FALLBACK_MODELS", "OPENAI_REASONING_EFFORT"):
+            self.assertNotIn(retired, prod_tpl.all_keys)
+            self.assertNotIn(retired, staging_tpl.all_keys)
 
         synthetic_tpl = wiz.parse_env_template(
             "# TODO: 待遷移\n# OPENAI_MODEL=\n# SMTP_HOST=\n\n# LISTEN_ADDR=\n"
@@ -62,6 +65,7 @@ class TestMigrateDeployEnv(unittest.TestCase):
                 "CLOUDFLARE_TUNNEL_TOKEN=cf-secret-token",
                 "APP_IMAGE_TAG=prod-1234567890ab",
                 "OPENAI_MODEL=gpt-4.1-mini",
+                "AI_TOTAL_TIMEOUT_SECS=120",
                 "SMTP_HOST=smtp.example.edu",
             ]
         )
@@ -70,7 +74,7 @@ class TestMigrateDeployEnv(unittest.TestCase):
         self.assertEqual(
             extracted,
             {
-                "OPENAI_MODEL": "gpt-4.1-mini",
+                "AI_TOTAL_TIMEOUT_SECS": "120",
                 "SMTP_HOST": "smtp.example.edu",
             },
         )
@@ -84,6 +88,7 @@ class TestMigrateDeployEnv(unittest.TestCase):
             "COMPLAINT_TO",
             "CLOUDFLARE_TUNNEL_TOKEN",
             "APP_IMAGE_TAG",
+            "OPENAI_MODEL",
         ):
             self.assertNotIn(forbidden, extracted)
 
@@ -513,6 +518,138 @@ class TestMigrateDeployEnv(unittest.TestCase):
                 "prod",
                 True,
             )
+
+    def test_prune_removes_retired_host_ai_vars_without_leaking_values(self) -> None:
+        prod_tpl = wiz.load_template_file(REPO_ROOT / "deploy" / "prod.env")
+        prod_sec = wiz.load_template_file(REPO_ROOT / "deploy" / "prod.secrets.example")
+
+        retired_keys = [
+            "OPENAI_MODEL",
+            "OPENAI_FALLBACK_MODELS",
+            "OPENAI_REASONING_EFFORT",
+            "OPENAI_API_KEY",
+            "OPENAI_API_KEYS",
+            "OPENAI_API_KEYS_FILE",
+        ]
+        host_raw = (
+            "\n".join(
+                [
+                    "GOOGLE_CLIENT_SECRET=DO_NOT_LEAK_CLIENT_SECRET",
+                    "COOKIE_SECURE=true",
+                    "OPENAI_MODEL=gpt-4.1-mini",
+                    "OPENAI_FALLBACK_MODELS=gpt-4o-mini",
+                    "OPENAI_REASONING_EFFORT=high",
+                    "OPENAI_API_KEY=DO_NOT_LEAK_RETIRED_API_KEY",
+                    "OPENAI_API_KEYS=DO_NOT_LEAK_RETIRED_API_KEYS",
+                    "OPENAI_API_KEYS_FILE=/run/secrets/openai_keys",
+                    "SUMMARY_TRANSLATION_RETRY_SECS=60",
+                    "CUSTOM_UNKNOWN_VAR=keep-me",
+                ]
+            )
+            + "\n"
+        )
+
+        plan = wiz.plan_host_prune(host_raw, prod_tpl, prod_sec)
+        self.assertEqual(plan.remove, ["COOKIE_SECURE"])
+        self.assertEqual(plan.remove_retired, retired_keys)
+        self.assertEqual(plan.all_remove, ["COOKIE_SECURE", *retired_keys])
+        for key in retired_keys:
+            self.assertNotIn(key, plan.keep_unknown)
+
+        pruned = wiz.render_pruned_host_env(host_raw, plan.all_remove)
+        self.assertNotIn("COOKIE_SECURE=", pruned)
+        for key in retired_keys:
+            self.assertNotIn(f"{key}=", pruned)
+        self.assertIn("GOOGLE_CLIENT_SECRET=DO_NOT_LEAK_CLIENT_SECRET", pruned)
+        self.assertIn("SUMMARY_TRANSLATION_RETRY_SECS=60", pruned)
+        self.assertIn("CUSTOM_UNKNOWN_VAR=keep-me", pruned)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp) / "repo"
+            shutil.copytree(REPO_ROOT / "deploy", tmp_root / "deploy")
+            prod_host = Path(tmp) / ".env"
+            prod_host.write_text(host_raw, encoding="utf-8")
+
+            # 本機 --stage prune --dry-run：顯示已淘汰鍵名但絕不洩漏值
+            outputs_local: list[str] = []
+            io_local = wiz.WizardIO(
+                input_fn=lambda _p: "",
+                output_fn=outputs_local.append,
+                style=wiz.TerminalStyle(stream=None),
+            )
+            rc_local = wiz.run_wizard(
+                [
+                    "--env",
+                    "prod",
+                    "--stage",
+                    "prune",
+                    "--dry-run",
+                    "--prod-host-file",
+                    str(prod_host),
+                ],
+                io=io_local,
+                repo_root=tmp_root,
+            )
+            self.assertEqual(rc_local, 0)
+            local_out = "\n".join(outputs_local)
+            for key in retired_keys:
+                self.assertIn(key, local_out)
+            self.assertNotIn("DO_NOT_LEAK_RETIRED_API_KEY", local_out)
+            self.assertNotIn("DO_NOT_LEAK_RETIRED_API_KEYS", local_out)
+            self.assertNotIn("DO_NOT_LEAK_CLIENT_SECRET", local_out)
+
+            # 遠端 --stage prune --ssh：透過 ssh_list_host_keys 回傳時一併傳給 execute_remote_prune
+            outputs_ssh: list[str] = []
+            io_ssh = wiz.WizardIO(
+                input_fn=lambda _p: "y",
+                output_fn=outputs_ssh.append,
+                style=wiz.TerminalStyle(stream=None),
+            )
+            with (
+                mock.patch.object(
+                    wiz,
+                    "ssh_list_host_keys",
+                    return_value=[
+                        "GOOGLE_CLIENT_SECRET",
+                        "COOKIE_SECURE",
+                        "OPENAI_MODEL",
+                        "OPENAI_API_KEY",
+                    ],
+                ),
+                mock.patch.object(wiz, "execute_remote_prune", return_value=0) as exec_mock,
+            ):
+                rc_ssh = wiz.run_wizard(
+                    ["--env", "prod", "--stage", "prune", "--ssh", "msi_cubi"],
+                    io=io_ssh,
+                    repo_root=tmp_root,
+                )
+            self.assertEqual(rc_ssh, 0)
+            exec_mock.assert_called_once_with(
+                "msi_cubi",
+                Path("/var/lib/socrates-prod/.env"),
+                ["COOKIE_SECURE", "OPENAI_MODEL", "OPENAI_API_KEY"],
+                "prod",
+                True,
+            )
+
+            # 略過遠端列鍵時的 fallback（dry-run）：包含已淘汰 AI 鍵且不含機密鍵
+            answers = iter(["y", "n"])
+            outputs_fallback: list[str] = []
+            io_fallback = wiz.WizardIO(
+                input_fn=lambda _p: next(answers, "n"),
+                output_fn=outputs_fallback.append,
+                style=wiz.TerminalStyle(stream=None),
+            )
+            rc_fb = wiz.run_wizard(
+                ["--env", "prod", "--stage", "prune", "--ssh", "msi_cubi", "--dry-run"],
+                io=io_fallback,
+                repo_root=tmp_root,
+            )
+            self.assertEqual(rc_fb, 0)
+            fb_out = "\n".join(outputs_fallback)
+            self.assertIn("OPENAI_MODEL", fb_out)
+            self.assertIn("OPENAI_API_KEY", fb_out)
+            self.assertNotIn("GOOGLE_CLIENT_SECRET", fb_out)
 
 
 if __name__ == "__main__":

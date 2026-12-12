@@ -78,7 +78,7 @@ CSRF 只認 `APP_BASE_URL` 一個網址，換網址要照順序做：
 
 ### 進版控設定（`deploy/prod.env`、`deploy/staging.env`）
 
-- 涵蓋所有非機密應用設定：`APP_BASE_URL`、`COOKIE_SECURE`、`TRUSTED_PROXIES`、`INTERNAL_LISTEN_ADDR`、`LOG_*`、`TRACE_*`、`SERVICE_PROBE_INTERVAL_SECS`、`DATABASE_MAX_CONNECTIONS`、`LOGIN_RATE_*`、`AI_USAGE_*`、`WRAP_UP_TURN`、`MAX_TURNS`、`LANGUAGE_GUARD_*`、逾時參數、`OPENAI_MODEL`、`VOICE_*`、`OPENAI_STT_*`/`OPENAI_TTS_*`、`MONITORED_SERVICES`、正式環境 `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURITY`/`SMTP_FROM`、`EXPLORATION_*`、`BOOK_RECOMMENDATION_*`。
+- 涵蓋所有非機密應用設定：`APP_BASE_URL`、`COOKIE_SECURE`、`TRUSTED_PROXIES`、`INTERNAL_LISTEN_ADDR`、`LOG_*`、`TRACE_*`、`SERVICE_PROBE_INTERVAL_SECS`、`DATABASE_MAX_CONNECTIONS`、`LOGIN_RATE_*`、`AI_USAGE_*`、`WRAP_UP_TURN`、`MAX_TURNS`、`LANGUAGE_GUARD_*`、逾時參數、`VOICE_*`、`OPENAI_STT_*`/`OPENAI_TTS_*`、`MONITORED_SERVICES`、正式環境 `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURITY`/`SMTP_FROM`、`EXPLORATION_*`、`BOOK_RECOMMENDATION_*`。
 - 新增或變更這些變數時直接改 PR 內的 `deploy/prod.env` / `deploy/staging.env`（由 `backend/tests/env_contract.rs` 檢查完整性與禁止機密外洩）。
 - 兩套環境分檔存放，避免 `staging-promote.sh` 的 `-X theirs` 合併把 staging 設定蓋到正式環境。
 
@@ -97,7 +97,7 @@ staging `/var/lib/socrates-staging/.env.staging`（範本見 `deploy/staging.sec
 
 ### 從舊版主機 `.env` 遷移到分層設定
 
-若主機 `.env` / `.env.staging` 仍留有舊版非機密設定（`OPENAI_MODEL`、正式 `SMTP_HOST`/`SMTP_FROM`/`SMTP_PORT`/`SMTP_SECURITY`、staging 現行 `EXPLORATION_*` 實驗參數），可使用互動式遷移精靈逐步完成（支援在本機或透過 `--ssh` 直接在精靈內授權 `sudo`，只抽取非機密白名單鍵並於備份後原地瘦身）：
+若主機 `.env` / `.env.staging` 仍留有舊版非機密設定（正式 `SMTP_HOST`/`SMTP_FROM`/`SMTP_PORT`/`SMTP_SECURITY`、staging 現行 `EXPLORATION_*` 實驗參數）或已淘汰的系統 AI 環境變數（`OPENAI_MODEL`、`OPENAI_FALLBACK_MODELS`、`OPENAI_REASONING_EFFORT`、`OPENAI_API_KEY*`），可使用互動式遷移精靈逐步完成（支援在本機或透過 `--ssh` 直接在精靈內授權 `sudo`，只抽取非機密白名單鍵並於備份後原地瘦身與清除已淘汰鍵）：
 
 ```bash
 python3 scripts/migrate_deploy_env.py                  # 第 1–3 階段：補齊 deploy/*.env 並產出部署檢核
@@ -110,7 +110,7 @@ python3 scripts/migrate_deploy_env.py --stage prune    # 部署確認後第 4 �
 2. 部署一次讓容器改讀 `deploy/*.env` 確認運作正常。
 3. 再從主機 `/var/lib/socrates-prod/.env` 與 `/var/lib/socrates-staging/.env.staging` 刪掉非機密舊設定，只保留 `deploy/*.secrets.example` 列出的項目。
 
-AI 金鑰：後端不讀 `.apikeylist`，也不讀 `OPENAI_API_KEYS`。系統用途的 AI（個人練習、翻譯、主張分組、公告翻譯等）要先在「系統 AI」設定模型與 key，設定前這些功能不可用；教師 key 與教室 AI 不受影響。
+AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPENAI_API_KEYS`／`OPENAI_MODEL`／`OPENAI_FALLBACK_MODELS`／`OPENAI_REASONING_EFFORT`。系統用途的 AI（個人練習、翻譯、主張分組、公告翻譯等）統一在後台「系統 AI」頁設定供應商、模型、備援模型與 key，設定前這些功能不可用；教師 key 與教室 AI 不受影響。
 
 改主機端秘密檔後要重建容器才會生效（§5「手動操作」）；改 `deploy/*.env` 則經 PR 合併並觸發自動部署即可。
 
