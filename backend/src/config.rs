@@ -242,14 +242,6 @@ pub fn parse_admin_emails(raw: &str) -> Vec<String> {
 
 const DEFAULT_KEY_FILES: [&str; 2] = [".apikeylist", "../.apikeylist"];
 
-fn parse_model_list(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(String::from)
-        .collect()
-}
-
 /// 讀取所有 API key：`OPENAI_API_KEYS`（逗號分隔）加上金鑰清單檔（一行一把），合併去重。
 /// 清單檔由 `OPENAI_API_KEYS_FILE` 指定（指定了就必須讀得到），否則找預設位置，找不到也沒關係。
 pub fn load_openai_keys() -> Result<Vec<String>, ConfigError> {
@@ -275,6 +267,18 @@ pub fn retired_key_variables(is_set: impl Fn(&str) -> bool) -> Vec<&'static str>
         .into_iter()
         .filter(|name| is_set(name))
         .collect()
+}
+
+/// 已淘汰的環境變數系統 AI 模型設定：改由管理介面「系統 AI」管理，伺服器啟動不再讀取。
+pub fn retired_host_ai_variables(is_set: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    [
+        "OPENAI_MODEL",
+        "OPENAI_FALLBACK_MODELS",
+        "OPENAI_REASONING_EFFORT",
+    ]
+    .into_iter()
+    .filter(|name| is_set(name))
+    .collect()
 }
 
 fn gather_keys(
@@ -557,14 +561,9 @@ impl Config {
                 .filter(|v| !v.is_empty())
                 .map(Into::into),
             openai_keys: Arc::new(KeyPool::empty()),
-            openai_model: required("OPENAI_MODEL")?,
-            openai_fallback_models: parse_model_list(
-                &env::var("OPENAI_FALLBACK_MODELS").unwrap_or_default(),
-            ),
-            openai_reasoning_effort: env::var("OPENAI_REASONING_EFFORT")
-                .ok()
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty()),
+            openai_model: String::new(),
+            openai_fallback_models: Vec::new(),
+            openai_reasoning_effort: None,
             openai_base_url: env::var("OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com/v1".into()),
             openai_stt_base_url: env::var("OPENAI_STT_BASE_URL")
@@ -881,7 +880,6 @@ mod tests {
                 )
                 .env("GOOGLE_CLIENT_ID", "synthetic-client")
                 .env("GOOGLE_CLIENT_SECRET", "synthetic-secret")
-                .env("OPENAI_MODEL", "synthetic-model")
                 .env("BOOK_RECOMMENDATION_WEB_VERIFICATION", enabled);
             if let Some(key) = key {
                 command.env("BRAVE_SEARCH_API_KEY", key);
@@ -948,6 +946,16 @@ mod tests {
     }
 
     #[test]
+    fn retired_host_ai_variables_are_reported_when_set() {
+        let set = |name: &str| matches!(name, "OPENAI_MODEL" | "OPENAI_REASONING_EFFORT");
+        assert_eq!(
+            retired_host_ai_variables(set),
+            ["OPENAI_MODEL", "OPENAI_REASONING_EFFORT"]
+        );
+        assert!(retired_host_ai_variables(|_| false).is_empty());
+    }
+
+    #[test]
     fn unreadable_key_file_error_explains_permissions() {
         let err = gather_keys("", &[env::temp_dir()], true)
             .unwrap_err()
@@ -963,17 +971,6 @@ mod tests {
         for (wrap, max) in [(0, 20), (21, 20), (15, 0), (5, 1001), (5, u32::MAX)] {
             assert!(validate_turns(wrap, max).is_err(), "{wrap}/{max}");
         }
-    }
-
-    #[test]
-    fn model_list_is_split_on_commas_trimmed_and_cleaned() {
-        assert_eq!(parse_model_list(""), Vec::<String>::new());
-        assert_eq!(parse_model_list("  , ,"), Vec::<String>::new());
-        assert_eq!(parse_model_list("a"), ["a"]);
-        assert_eq!(
-            parse_model_list(" google/gemma:free , nvidia/x:free,,a "),
-            ["google/gemma:free", "nvidia/x:free", "a"]
-        );
     }
 
     #[test]
