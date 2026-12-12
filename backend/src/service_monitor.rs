@@ -1305,6 +1305,12 @@ mod tests {
         closed_pool.close().await;
 
         let config = Config {
+            exploration_shadow: false,
+            exploration_local_active: false,
+            exploration_view_enabled: false,
+            exploration_parameters: Default::default(),
+            exploration_strategy: None,
+            exploration_active_classrooms: Vec::new(),
             database_url: String::new(),
             app_base_url: "https://app.test".into(),
             google_client_id: "c".into(),

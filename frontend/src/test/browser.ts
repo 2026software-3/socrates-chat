@@ -9,6 +9,7 @@ import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
+import { explorationHandlers } from '@/test/exploration-handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
@@ -478,7 +479,7 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+export const worker = setupWorker(...explorationHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)

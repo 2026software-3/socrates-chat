@@ -11353,6 +11353,141 @@
         }
       }
     },
+    "/api/conversations/{id}/exploration": {
+      "get": {
+        "tags": [
+          "conversations"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Owned conversation ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Experimental exploration preview; unavailable when disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{id}/exploration/debug": {
+      "get": {
+        "tags": [
+          "conversations"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Owned local experiment conversation",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local developer inspection; sensitive owner-only analysis, never admin",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Local mode disabled or not a local experiment"
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/conversations/{id}/messages": {
       "post": {
         "tags": [
@@ -16924,6 +17059,48 @@
           }
         }
       },
+      "Axis": {
+        "type": "object",
+        "required": [
+          "branch_id",
+          "label",
+          "score",
+          "debt",
+          "stance_summary",
+          "evidence_refs",
+          "status"
+        ],
+        "properties": {
+          "branch_id": {
+            "type": "string"
+          },
+          "debt": {
+            "type": "number",
+            "format": "double"
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "stance_summary": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`：仍在討論的立場；`superseded`：學生已改採新立場，這條線保留作紀錄（已修正）。"
+          }
+        }
+      },
       "BTreeMap": {
         "type": "object",
         "additionalProperties": {
@@ -18492,6 +18669,59 @@
           "healthy",
           "unhealthy"
         ]
+      },
+      "ExplorationView": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "status",
+          "experimental",
+          "axes",
+          "remaining_questions"
+        ],
+        "properties": {
+          "axes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Axis"
+            }
+          },
+          "axis_cap": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "None denotes uncapped raw axis scores; historical snapshots retain their cap."
+          },
+          "experimental": {
+            "type": "boolean"
+          },
+          "parameter_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remaining_questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemainingQuestion"
+            }
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "termination_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "FallbackBody": {
         "type": "object",
@@ -20401,6 +20631,16 @@
             },
             "description": "題目的六個維度；題目維度尚未完成或題目已不存在時為 null"
           },
+          "exploration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExplorationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retryable": {
             "type": "boolean",
             "description": "現在是否可以呼叫 `radar/retry`（失敗、尚未開始，或計算已超過逾時上限）"
@@ -20641,6 +20881,29 @@
             "type": "string"
           },
           "work_title": {
+            "type": "string"
+          }
+        }
+      },
+      "RemainingQuestion": {
+        "type": "object",
+        "required": [
+          "id",
+          "branch_id",
+          "question",
+          "critical"
+        ],
+        "properties": {
+          "branch_id": {
+            "type": "string"
+          },
+          "critical": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "question": {
             "type": "string"
           }
         }

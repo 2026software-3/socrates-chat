@@ -1,3 +1,4 @@
+import { ExplorationChart } from './exploration-chart'
 import { useId, type ReactNode } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,7 @@ export function RadarPanel({ conversationId, pollMs, maxPollMs }: Props) {
   const titleId = useId()
   const { state, check, start, starting, startError } = useRadar(conversationId, { pollMs, maxPollMs })
   const radar = state.kind === 'loaded' ? state.radar : null
+  if (radar?.exploration) return <ExplorationChart view={radar.exploration} />
 
   if ((state.kind === 'loading' && state.initial) || radar?.status === 'summary_not_ready') return null
 
