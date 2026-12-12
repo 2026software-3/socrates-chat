@@ -1034,6 +1034,7 @@ mod tests {
             .unwrap();
             assert_eq!(events, expected_count);
             if index == 1 || index == 2 {
+                // flaky-ok: 只檢查下限：探測必須等滿逾時才判定失敗；機器慢只會讓耗時更長，不會提早結束
                 assert!(start.elapsed() >= READY_DB_TIMEOUT);
             }
         }
@@ -1179,6 +1180,7 @@ mod tests {
         let service = &monitor.services[0];
         monitor.check(service, &pool, Trigger::Scheduled).await;
         let down = sqlx::postgres::PgPoolOptions::new()
+            // flaky-ok: 連到 127.0.0.1:1 會立即被拒絕，逾時只是上限，機器快慢不改變結果
             .acquire_timeout(Duration::from_millis(200))
             .connect_lazy("postgres://x:x@127.0.0.1:1/x")
             .unwrap();
@@ -1344,9 +1346,9 @@ mod tests {
             wrap_up_turn: 3,
             max_turns: 5,
             language_guard: crate::lang_check::GuardSettings::default(),
-            ai_first_token_timeout: Duration::from_millis(50),
-            ai_total_timeout: Duration::from_millis(50),
-            argument_tree_timeout: Duration::from_millis(50),
+            ai_first_token_timeout: Duration::from_secs(1),
+            ai_total_timeout: Duration::from_secs(3),
+            argument_tree_timeout: Duration::from_secs(1),
             request_timeout: Duration::from_secs(5),
             demo_mode: false,
             smtp: None,

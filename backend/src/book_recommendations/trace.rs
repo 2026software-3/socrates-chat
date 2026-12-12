@@ -227,6 +227,7 @@ mod tests {
             }),
             async {
                 let _ = tokio::time::timeout(
+                    // flaky-ok: scope 第一次 poll 就寫入標記，之後永遠 pending；10ms 只決定何時取消，寫入的內容不受機器快慢影響
                     std::time::Duration::from_millis(10),
                     scope(Some(&dir), second, 1, async {
                         record("marker", json!({"owner":second}));

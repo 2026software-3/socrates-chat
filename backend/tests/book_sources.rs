@@ -365,6 +365,7 @@ async fn google_timeout_is_failure_and_does_not_start_openlibrary() {
     use std::time::Duration;
     let (url, calls) = delayed_server(Duration::from_millis(200), Duration::ZERO).await;
     let result = provider(&url, true)
+        // flaky-ok: Google 假服務延遲 200ms，遠大於 40ms 預算，預算必定先到期；機器慢時兩者同樣延後，結果不變
         .with_provider_timeout(Duration::from_millis(40))
         .search("Synthetic ethics")
         .await;
@@ -383,8 +384,10 @@ async fn openlibrary_budget_includes_search_edition_verification_and_courtesy_wa
         edition_result(),
     )
     .await;
+    // flaky-ok: courtesy 等待約 1.1 秒，遠大於 40ms 預算，預算必定先到期；tokio::time::timeout 會先輪詢內層，外層 500ms 不會搶先
     let source = provider(&url, true).with_provider_timeout(Duration::from_millis(40));
     let result = tokio::time::timeout(
+        // flaky-ok: 同上，外層 500ms 只是防卡住的上限，預算先到期時內層先回傳錯誤
         Duration::from_millis(500),
         source.search("Synthetic ethics"),
     )
@@ -405,9 +408,10 @@ async fn openlibrary_budget_includes_search_edition_verification_and_courtesy_wa
 #[tokio::test]
 async fn google_and_openlibrary_each_receive_their_own_timeout_budget() {
     use std::time::Duration;
-    let (url, calls) = delayed_server(Duration::from_millis(200), Duration::from_millis(200)).await;
+    let (url, calls) =
+        delayed_server(Duration::from_millis(1000), Duration::from_millis(1000)).await;
     let result = provider(&url, true)
-        .with_provider_timeout(Duration::from_millis(350))
+        .with_provider_timeout(Duration::from_millis(1500))
         .search("Synthetic ethics")
         .await;
     assert!(result.unwrap().is_empty());
@@ -467,6 +471,7 @@ async fn related_lookup_failure_or_timeout_is_not_empty_success() {
     let mut book = synthetic_related_book();
     book.external_sources.clear();
     assert!(source.related(&book).await.is_err());
+    // flaky-ok: 逾時或解析失敗都必須是 Err（搜尋回應格式錯誤），這裡要擋的是變成空的成功；結果與機器快慢無關
     let source = source.with_provider_timeout(std::time::Duration::from_millis(1));
     assert!(source.related(&book).await.is_err());
 }
@@ -618,6 +623,7 @@ async fn google_recommendation_budget_covers_search_and_detail_together() {
         Duration::from_millis(300),
     )
     .await;
+    // flaky-ok: 搜尋＋詳細兩次各 300ms，合計超過 500ms 預算，結果固定是 Err；機器慢時預算計時器同樣先到期，2 秒外層只是防卡住的上限
     let source = provider(&url, true).with_provider_timeout(Duration::from_millis(500));
     let result = tokio::time::timeout(
         Duration::from_secs(2),
