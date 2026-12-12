@@ -10,6 +10,7 @@ import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import { dialogueHandlers } from '@/test/dialogue-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
@@ -26,11 +27,12 @@ function currentRole(): E2eRole | null {
 }
 
 function me(role: E2eRole): Me {
+  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],
     display_name: NAMES[role],
-    language: 'zh-TW',
+    language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
     must_change_password: false,
     can_change_password: true,
@@ -478,7 +480,7 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+export const worker = setupWorker(...dialogueHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)

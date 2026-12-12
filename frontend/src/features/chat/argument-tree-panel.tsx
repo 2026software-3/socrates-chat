@@ -62,7 +62,11 @@ function treeSpec(conversationId: string, postFirst: boolean): PollSpec<TreeView
   }
 }
 
-export function ArgumentTreePanel({ conversationId, topicTitle }: { conversationId: string; topicTitle: string }) {
+export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = true }: {
+  conversationId: string
+  topicTitle: string
+  showRawData?: boolean
+}) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const [started, setStarted] = useState(false)
@@ -115,12 +119,12 @@ export function ArgumentTreePanel({ conversationId, topicTitle }: { conversation
           <div className="min-w-0 space-y-4">
             <p className="text-sm font-medium">{topicTitle} · {t('chat.tree.count', { count: state.tree.node_count })}</p>
             <ul className="min-w-0" aria-label={t('chat.tree.title')}><TreeNode node={state.tree.root} root /></ul>
-            <details className="rounded-lg border p-3">
+            {showRawData && <details className="rounded-lg border p-3">
               <summary className="cursor-pointer text-sm font-medium">{t('chat.tree.json')}</summary>
               <pre data-testid="argument-tree-json" className="mt-3 max-h-96 overflow-auto text-xs whitespace-pre-wrap break-all">
                 {JSON.stringify(state.tree, null, 2)}
               </pre>
-            </details>
+            </details>}
           </div>
         ) : null}
       </DialogContent>

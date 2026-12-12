@@ -5,13 +5,18 @@ import {
   ThreadPrimitive,
   useAui,
   useAuiState,
-  useSmooth,
-  type SmoothOptions,
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
-import { ArrowUp, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, RefreshCw, Send } from 'lucide-react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { Button as VeduteButton } from '@/components/vedute/button'
+import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { useReplyPresentation } from './use-reply-presentation'
+import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { VoiceControls } from '@/features/chat/voice/voice-controls'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
@@ -23,77 +28,122 @@ const MAX_LENGTH = 4000
 export function ChatThread({
   opening,
   showComposer,
+  showUnanswered = true,
   composerDisabled,
   language,
   onVoiceSource,
   realtime,
+  footer,
+  toolbar,
+  viewport,
 }: {
   /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
   opening: string
   showComposer: boolean
+  showUnanswered?: boolean
   composerDisabled: boolean
   language: string
   onVoiceSource: (source: RecognitionSource) => void
   realtime?: RealtimeHost
+  footer?: ReactNode
+  toolbar?: ReactNode
+  viewport: RefObject<HTMLDivElement | null>
 }) {
   const t = useT()
+  const aui = useAui()
+  const [initialLastId] = useState(() => aui.thread().getState().messages.at(-1)?.id)
+  const latest = useAuiState((s) => s.thread.messages.at(-1))
+  const threadRunning = useAuiState((s) => s.thread.isRunning)
+  const reply = latest?.role === 'assistant' && latest.id !== initialLastId ? latest : undefined
+  const rawText = reply?.content.map((part) => part.type === 'text' ? part.text : '').join('') ?? ''
+  const failed = reply?.status?.type === 'incomplete'
+  const presentation = useReplyPresentation(reply?.id, rawText, threadRunning, failed, typeof window.matchMedia === 'function')
+  const busy = threadRunning || presentation.pending
+  const completed = reply?.status?.type === 'complete' && !busy
+  const animateInk = useMediaQuery('(prefers-reduced-motion: no-preference)', false)
+  const [readingEarlier, setReadingEarlier] = useState<{ id?: string; text: string } | null>(null)
+  const unseenReply = Boolean(readingEarlier && rawText
+    && (readingEarlier.id !== reply?.id || readingEarlier.text !== rawText))
   return (
-    <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+    <ThreadPrimitive.Root className="dialogue-thread flex min-h-0 min-w-0 flex-1 flex-col gap-3 lg:gap-0 lg:border lg:border-ink-faint lg:bg-surface">
+      <div className="dialogue-thread-history flex min-h-40 flex-1 flex-col border border-paper-deep bg-surface lg:border-0">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 lg:sr-only">
+          <h2 className="type-h3 text-ink">{t('chat.thread.heading')}</h2>
+          <div className="flex items-center lg:hidden">
+            {toolbar}
+          </div>
+        </div>
       <ThreadPrimitive.Viewport
+        ref={viewport}
+        scrollToBottomOnRunStart={!showComposer}
+        scrollToBottomOnInitialize={showComposer}
+        onScroll={(event) => {
+          const element = event.currentTarget
+          const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 2
+          setReadingEarlier((position) => atBottom ? null : position ?? { id: reply?.id, text: rawText })
+        }}
         role="log"
         tabIndex={0}
-        aria-live="polite"
-        aria-relevant="additions text"
+        aria-live="off"
         aria-label={t('chat.thread.label')}
-        className="flex min-h-40 flex-1 flex-col overflow-y-auto px-4 py-6 md:px-8"
+        className={showComposer
+          ? 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-3 lg:px-6 lg:py-5'
+          : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
-        <div className="flex flex-col gap-5">
-          <div data-testid="opening" data-role="ai" className="flex flex-col items-start gap-1">
-            <span className="text-muted-foreground text-xs">{t('chat.thread.ai')}</span>
-            <div className="bg-background max-w-[85%] rounded-2xl border px-5 py-3 text-sm break-words whitespace-pre-line md:max-w-[640px]">
-              {opening}
-            </div>
+        <div className="dialogue-thread-messages flex flex-col gap-2">
+          <div data-testid="opening" className="flex flex-col items-start">
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+              <p className="whitespace-pre-wrap">{opening}</p>
+            </DialogueBubble>
           </div>
-          <ThreadPrimitive.Messages>{() => <ChatMessage />}</ThreadPrimitive.Messages>
+          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id}
+            presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
+      </div>
+      <p role="status" aria-atomic="true" className="sr-only">{completed && rawText ? `${t('chat.thread.ai')}: ${rawText}` : ''}</p>
       {showComposer ? (
-        <div className="flex flex-col gap-2 border-t px-4 pt-4 pb-6 md:px-8">
+        <div className="relative flex flex-col gap-2 border-t border-paper-deep px-2 pt-2 pb-1 lg:mx-6 lg:border-ink-faint lg:px-3 lg:pb-14">
+          {unseenReply && <VeduteButton variant="quiet" className="absolute end-3 top-0 -translate-y-full" onClick={() => {
+            const element = viewport.current
+            if (!element) return
+            element.scrollTop = element.scrollHeight
+            element.focus({ preventScroll: true })
+            setReadingEarlier(null)
+          }}><ArrowDown aria-hidden />{t('chat.design.newReply')}</VeduteButton>}
           <PendingReply />
-          <p className="text-muted-foreground text-xs">{t('chat.privacy')}</p>
-          <ChatComposer disabled={composerDisabled} language={language} onVoiceSource={onVoiceSource} realtime={realtime} />
+          <ChatComposer disabled={composerDisabled} running={busy} language={language} onVoiceSource={onVoiceSource} realtime={realtime} />
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <p className="type-note text-ink-soft">{t('chat.privacy')}</p>
+            {footer}
+          </div>
         </div>
-      ) : null}
+      ) : footer}
     </ThreadPrimitive.Root>
   )
 }
 
 const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-words whitespace-pre-wrap">{text}</p>
 
-/**
- * 後端每通過一段語言檢查才整段送出；逐字顯示讓這段在畫面上慢慢出現，同時後端在檢查下一段。
- * drainMs 約等於模型寫出下一段的時間，字多時會自動加速追上。
- */
-const AI_TEXT_REVEAL: SmoothOptions = { drainMs: 1200, maxCharIntervalMs: 40 }
+type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-const AiText: TextMessagePartComponent = (part) => {
-  const { text } = useSmooth(part, AI_TEXT_REVEAL)
-  return <p className="break-words whitespace-pre-wrap">{text}</p>
-}
-
-function ChatMessage() {
+function ChatMessage({ active, replyId, presentation, animateInk, showUnanswered }: {
+  active: boolean; replyId?: string; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+}) {
   const role = useAuiState((s) => s.message.role)
-  return role === 'user' ? <StudentMessage /> : <AiMessage />
+  const id = useAuiState((s) => s.message.id)
+  return role === 'user' ? <StudentMessage /> : (
+    <AiMessage active={active} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
+  )
 }
 
 function StudentMessage() {
   const t = useT()
   return (
-    <MessagePrimitive.Root data-role="student" className="flex flex-col items-end gap-1">
-      <span className="sr-only">{t('chat.thread.you')}</span>
-      <div className="bg-paper max-w-[85%] rounded-2xl border px-5 py-3 text-sm md:max-w-[560px]">
+    <MessagePrimitive.Root data-role="student" className="flex flex-col">
+      <DialogueBubble speaker="student" label={t('chat.thread.you')}>
         <MessagePrimitive.Parts components={{ Text: PlainText }} />
-      </div>
+      </DialogueBubble>
     </MessagePrimitive.Root>
   )
 }
@@ -107,42 +157,63 @@ function useStatusErrorText(): string | undefined {
   return code === undefined ? undefined : errorText(t, new ApiError(0, code, ''))
 }
 
-function AiMessage() {
+function AiMessage({ active, presentation, animateInk, showUnanswered }: {
+  active: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+}) {
   const t = useT()
-  const running = useAuiState((s) => s.message.status?.type === 'running')
-  const hasText = useAuiState((s) => s.message.content.some((p) => p.type === 'text' && p.text.length > 0))
+  const status = useAuiState((s) => s.message.status?.type)
+  const last = useAuiState((s) => s.thread.messages.at(-1)?.id === s.message.id)
+  const storedText = useAuiState((s) => s.message.content.some((p) => p.type === 'text' && p.text.length > 0))
+  const running = status === 'running' || Boolean(presentation?.pending)
+  const hasText = presentation ? Boolean(presentation.text) : storedText
   const failure = useStatusErrorText()
+  const current = (active || showUnanswered) && last && status === 'complete' && !running && hasText
 
   if (!hasText && !running && failure === undefined) return null
 
   return (
-    <MessagePrimitive.Root data-role="ai" className="flex flex-col items-start gap-1">
-      <span className="text-muted-foreground text-xs">{t('chat.thread.ai')}</span>
-      {hasText && failure === undefined ? (
-        <div className="bg-background max-w-[85%] rounded-2xl border px-5 py-3 text-sm md:max-w-[640px]">
-          <MessagePrimitive.Parts components={{ Text: AiText }} />
-        </div>
+    <MessagePrimitive.Root
+      data-role="ai"
+      aria-live="off"
+      aria-busy={running || undefined}
+      className="flex flex-col items-start gap-1"
+    >
+      {hasText || (active && running) ? (
+        <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
+          ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
+          {hasText ? (
+            presentation ? <StreamingText presentation={presentation} running={running} animateInk={animateInk} />
+              : <MessagePrimitive.Parts components={{ Text: PlainText }} />
+          ) : <p className="dialogue-thinking type-body w-fit">{t('chat.thread.thinking')}</p>}
+        </DialogueBubble>
       ) : null}
-      {running && !hasText ? (
-        <p role="status" className="text-muted-foreground animate-pulse text-sm">
-          {t('chat.thread.thinking')}
-        </p>
-      ) : null}
-      {failure !== undefined ? (
-        <Alert variant="destructive" role="alert" className="max-w-[85%] md:max-w-[560px]">
-          <AlertTitle>{failure}</AlertTitle>
+      {active && failure !== undefined ? (
+        <VeduteAlert kind="error" className="w-fit max-w-full" aria-live="assertive">
+          <p className="type-body-strong">{hasText ? t('chat.thread.interrupted') : failure}</p>
+          {hasText ? <p className="type-note">{failure}</p> : null}
           <ActionBarPrimitive.Root className="mt-2">
             <ActionBarPrimitive.Reload asChild>
-              <Button variant="outline" size="sm">
+              <VeduteButton variant="link">
                 <RefreshCw aria-hidden />
                 {t('chat.thread.retry')}
-              </Button>
+              </VeduteButton>
             </ActionBarPrimitive.Reload>
           </ActionBarPrimitive.Root>
-        </Alert>
+        </VeduteAlert>
       ) : null}
     </MessagePrimitive.Root>
   )
+}
+
+function StreamingText({ presentation, running, animateInk }: {
+  presentation: ReplyPresentation; running: boolean; animateInk: boolean
+}) {
+  const { letters, batches, text } = presentation
+  const fades = animateInk ? batches : []
+  const first = fades[0]
+  return <p className="whitespace-pre-wrap">{first ? letters.slice(0, first.start).join('') : text}{fades.map((batch) => (
+    <span key={batch.start} className="dialogue-ink-in">{letters.slice(batch.start, batch.end).join('')}</span>
+  ))}{running && <span aria-hidden="true" className="dialogue-caret" />}</p>
 }
 
 function PendingReply() {
@@ -166,11 +237,13 @@ function PendingReply() {
 
 function ChatComposer({
   disabled: externalDisabled,
+  running,
   language,
   onVoiceSource,
   realtime,
 }: {
   disabled: boolean
+  running: boolean
   language: string
   onVoiceSource: (source: RecognitionSource) => void
   realtime?: RealtimeHost
@@ -181,6 +254,11 @@ function ChatComposer({
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'
   })
   const disabled = externalDisabled || lastFailed
+  const inputProps = {
+    'aria-label': t('chat.thread.inputLabel'),
+    placeholder: t(running ? 'chat.design.replyPlaceholder' : 'chat.thread.placeholder'),
+    maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
+  }
   return (
     <ComposerPrimitive.Root className="flex flex-col gap-2">
       {lastFailed ? (
@@ -193,13 +271,16 @@ function ChatComposer({
         onSource={onVoiceSource}
         disabled={disabled}
         realtime={realtime}
+        textComposer={{
+          input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
+          sendButton: <ComposerPrimitive.Send asChild>
+            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={disabled || running ? '' : undefined}
+              {...(disabled || running ? { disabled: true } : {})}><Send aria-hidden /></VeduteButton>
+          </ComposerPrimitive.Send>,
+        }}
         input={
           <ComposerPrimitive.Input
-            aria-label={t('chat.thread.inputLabel')}
-            placeholder={t('chat.thread.placeholder')}
-            maxLength={MAX_LENGTH}
-            rows={1}
-            disabled={disabled}
+            {...inputProps}
             className="max-h-40 min-h-10 min-w-0 flex-1 resize-none self-center bg-transparent py-1.5 text-base outline-none disabled:opacity-50 md:text-sm"
           />
         }

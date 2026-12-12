@@ -1,0 +1,30 @@
+import type { ReactElement, ReactNode } from 'react'
+import { Slot } from 'radix-ui'
+import { cn } from 'cn'
+
+export function DialogueBubble({ speaker, label, currentLabel, children }: {
+  speaker: 'socrates' | 'student'
+  label: string
+  currentLabel?: string
+  children: ReactNode
+}) {
+  const student = speaker === 'student'
+  return (
+    <div className={cn('vedute-dialogue-bubble flex w-fit min-w-0 flex-col px-4 md:px-5',
+      student ? 'self-end gap-1 py-2 text-right' : 'self-start gap-1.5 py-3',
+    )} data-speaker={speaker} data-current={currentLabel ? '' : undefined}>
+      <div className={cn('type-note flex flex-wrap items-baseline gap-x-2', student ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
+        {student && <span className="font-latin" aria-hidden="true">DISC.</span>}
+        <span>{label}</span>
+        {!student && <span className="font-latin" aria-hidden="true">INTER.</span>}
+        {currentLabel && <span className="text-chalk">{currentLabel}</span>}
+      </div>
+      <div className={student ? 'type-body wrap-anywhere text-ink' : 'type-body-strong wrap-anywhere text-ink'}>{children}</div>
+    </div>
+  )
+}
+
+/** Applies the writing line without replacing the caller's textarea, events or ref. */
+export function DialogueInput({ children }: { children: ReactElement }) {
+  return <Slot.Root className="vedute-input vedute-dialogue-input">{children}</Slot.Root>
+}
