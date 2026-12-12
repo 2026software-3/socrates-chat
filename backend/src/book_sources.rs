@@ -1081,6 +1081,7 @@ mod tests {
             format!("{url}/volumes"),
             format!("{url}/search.json"),
         )
+        // flaky-ok: Google 假服務永遠不回應（pending），逾時必定先於回應發生；機器慢也只會更晚失敗，結果不變
         .with_provider_timeout(Duration::from_millis(50));
         let err = src.search("ethics").await.unwrap_err();
         assert_eq!(
