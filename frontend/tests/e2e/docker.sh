@@ -14,7 +14,7 @@ if [ -n "${CI:-}" ]; then
 else
   # macOS／Windows 的 node_modules 帶的是主機平台的原生套件，容器裡另外裝一份（存在具名 volume，下次重用）
   node_modules_volume="socrates-chat-e2e-node-modules:/work/node_modules"
-  install="npm ci --no-audit --no-fund --loglevel=error &&"
+  install='lock_hash=$(sha256sum package-lock.json | cut -d" " -f1) && if [ "$(cat /work/node_modules/.package-lock.sha256 2>/dev/null || true)" != "$lock_hash" ]; then npm ci --no-audit --no-fund --loglevel=error && printf "%s" "$lock_hash" > /work/node_modules/.package-lock.sha256; fi &&'
 fi
 
 exec docker run --rm --init --ipc=host --platform linux/amd64 \

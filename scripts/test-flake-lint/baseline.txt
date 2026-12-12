@@ -12,19 +12,19 @@ backend/src/service_monitor.rs	short-timeout	.acquire_timeout(Duration::from_mil
 backend/src/service_monitor.rs	short-timeout	ai_first_token_timeout: Duration::from_millis(50),
 backend/src/service_monitor.rs	short-timeout	ai_total_timeout: Duration::from_millis(50),
 backend/src/service_monitor.rs	short-timeout	argument_tree_timeout: Duration::from_millis(50),
-backend/tests/argument_tree.rs	short-timeout	config.ai_total_timeout = Duration::from_millis(35);
-backend/tests/argument_tree.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
-backend/tests/argument_tree.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
-backend/tests/argument_tree_failure_log.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
-backend/tests/book_sources.rs	short-timeout	.with_provider_timeout(Duration::from_millis(350))
-backend/tests/book_sources.rs	short-timeout	.with_provider_timeout(Duration::from_millis(40))
-backend/tests/book_sources.rs	short-timeout	Duration::from_millis(500),
-backend/tests/book_sources.rs	short-timeout	let source = provider(&url, true).with_provider_timeout(Duration::from_millis(40));
-backend/tests/book_sources.rs	short-timeout	let source = provider(&url, true).with_provider_timeout(Duration::from_millis(500));
-backend/tests/book_sources.rs	short-timeout	let source = source.with_provider_timeout(std::time::Duration::from_millis(1));
-backend/tests/claims.rs	short-timeout	ai_first_token_timeout: Duration::from_millis(300),
-backend/tests/claims.rs	short-timeout	ai_total_timeout: Duration::from_millis(600),
 backend/tests/common/mod.rs	short-timeout	ai_first_token_timeout: Duration::from_millis(200),
 backend/tests/common/mod.rs	short-timeout	request_timeout: Duration::from_millis(300),
-backend/tests/key_pool.rs	short-timeout	const SHORT: Duration = Duration::from_millis(20);
-backend/tests/teacher_keys_api.rs	short-timeout	config.request_timeout = std::time::Duration::from_millis(100);
+backend/tests/g0/claims.rs	short-timeout	ai_first_token_timeout: Duration::from_millis(300),
+backend/tests/g0/claims.rs	short-timeout	ai_total_timeout: Duration::from_millis(600),
+backend/tests/g1/argument_tree.rs	short-timeout	config.ai_total_timeout = Duration::from_millis(35);
+backend/tests/g1/argument_tree.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
+backend/tests/g1/argument_tree.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
+backend/tests/g3/argument_tree_failure_log.rs	short-timeout	config.argument_tree_timeout = Duration::from_millis(35);
+backend/tests/g3/key_pool.rs	short-timeout	const SHORT: Duration = Duration::from_millis(20);
+backend/tests/g5/book_sources.rs	short-timeout	.with_provider_timeout(Duration::from_millis(350))
+backend/tests/g5/book_sources.rs	short-timeout	.with_provider_timeout(Duration::from_millis(40))
+backend/tests/g5/book_sources.rs	short-timeout	Duration::from_millis(500),
+backend/tests/g5/book_sources.rs	short-timeout	let source = provider(&url, true).with_provider_timeout(Duration::from_millis(40));
+backend/tests/g5/book_sources.rs	short-timeout	let source = provider(&url, true).with_provider_timeout(Duration::from_millis(500));
+backend/tests/g5/book_sources.rs	short-timeout	let source = source.with_provider_timeout(std::time::Duration::from_millis(1));
+backend/tests/g6/teacher_keys_api.rs	short-timeout	config.request_timeout = std::time::Duration::from_millis(100);
