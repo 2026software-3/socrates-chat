@@ -2,7 +2,6 @@
 # 修掉一項後執行 node scripts/test-flake-lint/lint.mjs --update-baseline 重新產生。
 backend/src/auth_store.rs	long-sleep	tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 backend/src/auth_store.rs	pool-acquire-count	.before_acquire(move |_, _| {
-backend/src/book_recommendations/trace.rs	short-timeout	std::time::Duration::from_millis(10),
 backend/src/book_sources.rs	short-timeout	.with_provider_timeout(Duration::from_millis(50));
 backend/src/genai_provider/tests.rs	long-sleep	tokio::time::sleep(Duration::from_millis(100)).await;
 backend/src/lib.rs	short-timeout	ai_first_token_timeout: Duration::from_millis(50),
