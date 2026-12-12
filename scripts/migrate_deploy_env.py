@@ -36,6 +36,17 @@ ENV_LABELS = {
     "prod": "正式環境（socrates-ntnu）",
 }
 
+RETIRED_HOST_AI_KEYS = frozenset(
+    {
+        "OPENAI_API_KEY",
+        "OPENAI_API_KEYS",
+        "OPENAI_API_KEYS_FILE",
+        "OPENAI_MODEL",
+        "OPENAI_FALLBACK_MODELS",
+        "OPENAI_REASONING_EFFORT",
+    }
+)
+
 
 class TerminalStyle:
     """終端機 ANSI 樣式；非 TTY 時自動退化為純文字。"""
@@ -74,9 +85,14 @@ class SyncItem:
 @dataclass(frozen=True)
 class PrunePlan:
     remove: list[str] = field(default_factory=list)
+    remove_retired: list[str] = field(default_factory=list)
     keep_secret: list[str] = field(default_factory=list)
     keep_pending_config: list[str] = field(default_factory=list)
     keep_unknown: list[str] = field(default_factory=list)
+
+    @property
+    def all_remove(self) -> list[str]:
+        return [*self.remove, *self.remove_retired]
 
 
 def strip_matching_quotes(raw: str) -> str:
@@ -218,7 +234,7 @@ def plan_host_prune_from_keys(
     config_template: EnvTemplate,
     secrets_template: EnvTemplate,
 ) -> PrunePlan:
-    """只依鍵名清單規劃第 4 階段主機檔瘦身（不接觸任何值）：僅移除已在 deploy/*.env 啟用且非機密的鍵。"""
+    """只依鍵名清單規劃第 4 階段主機檔瘦身（不接觸任何值）：移除 deploy/*.env 已啟用非機密鍵與已淘汰系統 AI 鍵。"""
     active_config_keys = set(config_template.active)
     commented_config_keys = set(config_template.commented) - active_config_keys
     secret_keys = secrets_template.all_keys
@@ -235,6 +251,8 @@ def plan_host_prune_from_keys(
             plan.keep_secret.append(key)
         elif key in active_config_keys:
             plan.remove.append(key)
+        elif key in RETIRED_HOST_AI_KEYS:
+            plan.remove_retired.append(key)
         elif key in commented_config_keys:
             plan.keep_pending_config.append(key)
         else:
@@ -248,7 +266,7 @@ def plan_host_prune(
     config_template: EnvTemplate,
     secrets_template: EnvTemplate,
 ) -> PrunePlan:
-    """規劃第 4 階段主機檔瘦身：僅移除已在 deploy/*.env 啟用且非機密的鍵。"""
+    """規劃第 4 階段主機檔瘦身：移除 deploy/*.env 已啟用非機密鍵與已淘汰系統 AI 鍵。"""
     keys: list[str] = []
     for line in host_content.splitlines():
         stripped = line.strip()
@@ -881,6 +899,10 @@ def run_deploy_checklist_stage(io: WizardIO, repo_root: Path, envs: list[str]) -
 
 def _print_prune_plan(io: WizardIO, env_file_name: str, plan: PrunePlan) -> None:
     io.say(f"  將移除（已由 {env_file_name} 接管）：{plan.remove or ['（無）']}")
+    if plan.remove_retired:
+        io.say(
+            f"  將移除（已淘汰的系統 AI 環境變數，改由後台「系統 AI」管理）：{plan.remove_retired}"
+        )
     io.say(f"  將保留（機密／主機參數）：{len(plan.keep_secret)} 項 {plan.keep_secret}")
     if plan.keep_pending_config:
         io.warn(f"  將保留（尚未在 {env_file_name} 取消註解）：{plan.keep_pending_config}")
@@ -930,18 +952,22 @@ def _run_remote_prune_for_env(
             remote_keys = ssh_list_host_keys(io, host, target, use_sudo)
             plan = plan_host_prune_from_keys(remote_keys, config_tpl, secrets_tpl)
             _print_prune_plan(io, env_path.name, plan)
-            if not plan.remove:
+            if not plan.all_remove:
                 io.ok(f"{host}:{target} 已是最精簡狀態，無需修改")
                 return
-            remove_keys = plan.remove
+            remove_keys = plan.all_remove
         except Exception as exc:
-            io.warn(f"無法取得遠端鍵名清單（{exc}），改用 {env_path.name} 已啟用清單")
-            remove_keys = sorted(set(config_tpl.active) - secrets_tpl.all_keys)
+            io.warn(
+                f"無法取得遠端鍵名清單（{exc}），改用 {env_path.name} 已啟用清單與已淘汰系統 AI 清單"
+            )
+            remove_keys = sorted(
+                (set(config_tpl.active) | RETIRED_HOST_AI_KEYS) - secrets_tpl.all_keys
+            )
     else:
-        remove_keys = sorted(set(config_tpl.active) - secrets_tpl.all_keys)
+        remove_keys = sorted((set(config_tpl.active) | RETIRED_HOST_AI_KEYS) - secrets_tpl.all_keys)
 
     if not remove_keys:
-        io.ok(f"{env_path.name} 沒有可移除的非機密鍵")
+        io.ok(f"{env_path.name} 沒有可移除的非機密或已淘汰鍵")
         return
 
     if dry_run:
@@ -961,7 +987,7 @@ def _run_remote_prune_for_env(
         return
 
     cmd = build_remote_prune_command(host, target, remove_keys, env_name, use_sudo)
-    io.say("  之後可手動執行以下安全指令（僅移除已啟用的非機密鍵名，會先備份）：")
+    io.say("  之後可手動執行以下安全指令（僅移除已啟用非機密鍵與已淘汰系統 AI 鍵名，會先備份）：")
     io.say(f"    {cmd}")
 
 
@@ -974,7 +1000,10 @@ def run_prune_stage(
     dry_run: bool,
 ) -> None:
     io.stage(4, 4, "瘦身主機端 .env / .env.staging（只留機密）")
-    io.warn("注意：本階段只會移除已在 deploy/*.env「取消註解啟用」的非機密鍵；")
+    io.warn(
+        "注意：本階段會移除已在 deploy/*.env「取消註解啟用」的非機密鍵，"
+        "以及已淘汰的系統 AI 環境變數（OPENAI_MODEL／OPENAI_FALLBACK_MODELS／OPENAI_REASONING_EFFORT／OPENAI_API_KEY*）；"
+    )
     io.warn("      仍在註解（# TODO）中的鍵、所有機密與主機參數都會完整保留。")
 
     backup_dir = Path.home() / ".socrates-env-backups"
@@ -1034,12 +1063,12 @@ def run_prune_stage(
 
         _print_prune_plan(io, env_path.name, plan)
 
-        if not plan.remove:
+        if not plan.all_remove:
             io.ok(f"{target} 已是最精簡狀態，無需修改")
             continue
 
         if dry_run:
-            io.warn(f"[dry-run] 預計移除 {len(plan.remove)} 項，不會修改 {target}")
+            io.warn(f"[dry-run] 預計移除 {len(plan.all_remove)} 項，不會修改 {target}")
             continue
 
         if not io.confirm(f"確認備份至 {backup_dir} 並原地寫入瘦身後的 {target}？", False):
@@ -1049,9 +1078,9 @@ def run_prune_stage(
         if use_local_sudo or host_content is None:
             if not ensure_local_sudo(io, f"寫入 {target} 需要本機 sudo 權限"):
                 continue
-            backup_path = local_sudo_backup_and_prune(target, plan.remove, backup_dir, env_name)
+            backup_path = local_sudo_backup_and_prune(target, plan.all_remove, backup_dir, env_name)
         else:
-            pruned = render_pruned_host_env(host_content, plan.remove)
+            pruned = render_pruned_host_env(host_content, plan.all_remove)
             backup_path = backup_and_write_inplace(target, pruned, backup_dir, env_name)
 
         io.ok(f"已備份至 {backup_path}（0600）並原地更新 {target}")

@@ -24,6 +24,15 @@ async fn main() {
             "host API key settings are no longer used; manage AI keys in the admin and teacher UI"
         );
     }
+    let retired_ai = socrates_chat_backend::config::retired_host_ai_variables(|name| {
+        std::env::var(name).is_ok_and(|v| !v.is_empty())
+    });
+    if !retired_ai.is_empty() {
+        tracing::warn!(
+            variables = ?retired_ai,
+            "host system AI model env settings are no longer used; manage system AI in the admin UI"
+        );
+    }
     let pool = PgPoolOptions::new()
         .max_connections(config.database_max_connections)
         .connect(&config.database_url)

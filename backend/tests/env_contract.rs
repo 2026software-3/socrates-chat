@@ -64,9 +64,6 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("MAX_TURNS", EnvKind::Config),
     ("MONITORED_SERVICES", EnvKind::Config),
     ("OPENAI_BASE_URL", EnvKind::Config),
-    ("OPENAI_FALLBACK_MODELS", EnvKind::Config),
-    ("OPENAI_MODEL", EnvKind::Config),
-    ("OPENAI_REASONING_EFFORT", EnvKind::Config),
     ("OPENAI_STT_BASE_URL", EnvKind::Config),
     ("OPENAI_STT_MODEL", EnvKind::Config),
     ("OPENAI_TTS_BASE_URL", EnvKind::Config),
@@ -132,6 +129,9 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("OPENAI_API_KEY", EnvKind::OfflineOrRetired),
     ("OPENAI_API_KEYS", EnvKind::OfflineOrRetired),
     ("OPENAI_API_KEYS_FILE", EnvKind::OfflineOrRetired),
+    ("OPENAI_FALLBACK_MODELS", EnvKind::OfflineOrRetired),
+    ("OPENAI_MODEL", EnvKind::OfflineOrRetired),
+    ("OPENAI_REASONING_EFFORT", EnvKind::OfflineOrRetired),
 ];
 
 /// `.env.example` 中屬於 compose／外圍工具／離線評審、但後端執行期不會直接讀取的變數。
@@ -217,15 +217,17 @@ fn scan_env_vars_in_source(src: &str) -> BTreeSet<String> {
         found.insert(cap[1].to_string());
     }
 
-    if let Some(start) = cleaned.find("fn retired_key_variables")
-        && let Some(body_rel) = cleaned[start..].find('{')
-    {
-        let body_start = start + body_rel;
-        if let Some(body_end) = cleaned[body_start..].find('}') {
-            let body = &cleaned[body_start..=body_start + body_end];
-            let lit_re = Regex::new(r#""([A-Z][A-Z0-9_]+)""#).unwrap();
-            for cap in lit_re.captures_iter(body) {
-                found.insert(cap[1].to_string());
+    let lit_re = Regex::new(r#""([A-Z][A-Z0-9_]+)""#).unwrap();
+    for fn_name in ["fn retired_key_variables", "fn retired_host_ai_variables"] {
+        if let Some(start) = cleaned.find(fn_name)
+            && let Some(body_rel) = cleaned[start..].find('{')
+        {
+            let body_start = start + body_rel;
+            if let Some(body_end) = cleaned[body_start..].find('}') {
+                let body = &cleaned[body_start..=body_start + body_end];
+                for cap in lit_re.captures_iter(body) {
+                    found.insert(cap[1].to_string());
+                }
             }
         }
     }
@@ -637,6 +639,7 @@ fn deploy_env_files_boot_config_from_env() {
         match target.as_str() {
             "prod" => {
                 assert_eq!(cfg.app_base_url, "https://se3socrateschat.ntnu.cc");
+                assert_eq!(cfg.openai_model, "");
                 assert!(cfg.cookie_secure);
                 assert!(!cfg.demo_mode);
                 assert!(!cfg.trusted_proxies.is_empty());
@@ -649,6 +652,7 @@ fn deploy_env_files_boot_config_from_env() {
             }
             "staging" => {
                 assert_eq!(cfg.app_base_url, "https://staging.se3socrateschat.ntnu.cc");
+                assert_eq!(cfg.openai_model, "");
                 assert!(cfg.cookie_secure);
                 assert!(!cfg.demo_mode);
                 assert!(!cfg.trusted_proxies.is_empty());
@@ -682,8 +686,7 @@ fn deploy_env_files_boot_config_from_env() {
                 "postgres://synthetic:synthetic@localhost:5432/synthetic",
             )
             .env("GOOGLE_CLIENT_ID", "synthetic-client-id")
-            .env("GOOGLE_CLIENT_SECRET", "synthetic-client-secret")
-            .env("OPENAI_MODEL", "synthetic-model");
+            .env("GOOGLE_CLIENT_SECRET", "synthetic-client-secret");
 
         for item in dotenvy::from_path_iter(root.join(rel)).unwrap() {
             let (k, v) = item.unwrap();
