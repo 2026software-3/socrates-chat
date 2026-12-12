@@ -220,20 +220,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("recommendation-trace-{}", Uuid::new_v4()));
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
+        let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel();
+        // 以事件而非時間取消：第二個 scope 寫完 marker 就通知，收到後丟棄（取消）它，
+        // 所以不依賴任何逾時長短。
+        let cancelled = scope(Some(&dir), second, 1, async {
+            record("marker", json!({"owner":second}));
+            let _ = recorded_tx.send(());
+            std::future::pending::<()>().await;
+        });
         tokio::join!(
             scope(Some(&dir), first, 1, async {
                 tokio::task::yield_now().await;
                 record("marker", json!({"owner":first}));
             }),
             async {
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(10),
-                    scope(Some(&dir), second, 1, async {
-                        record("marker", json!({"owner":second}));
-                        std::future::pending::<()>().await;
-                    }),
-                )
-                .await;
+                tokio::select! {
+                    () = cancelled => unreachable!("pending future never completes"),
+                    _ = recorded_rx => {}
+                }
             }
         );
         let files: Vec<_> = fs::read_dir(&dir).unwrap().map(Result::unwrap).collect();
