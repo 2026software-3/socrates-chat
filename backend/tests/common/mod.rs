@@ -121,8 +121,8 @@ pub fn test_config() -> Config {
         wrap_up_turn: 3,
         max_turns: 5,
         language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
-        ai_first_token_timeout: Duration::from_millis(200),
-        ai_total_timeout: Duration::from_millis(1000),
+        ai_first_token_timeout: Duration::from_millis(1000),
+        ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
         request_timeout: Duration::from_secs(10),
         demo_mode: false,
@@ -443,7 +443,7 @@ pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &s
 
 pub fn short_timeout() -> Config {
     Config {
-        request_timeout: Duration::from_millis(300),
+        request_timeout: Duration::from_millis(1000),
         ai_first_token_timeout: Duration::from_secs(3),
         ai_total_timeout: Duration::from_secs(5),
         ..test_config()

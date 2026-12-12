@@ -20,7 +20,7 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
 }
 
 const LONG: Duration = Duration::from_secs(30);
-const SHORT: Duration = Duration::from_millis(20);
+const SHORT_COOLDOWN: Duration = Duration::from_secs(1);
 
 #[test]
 fn empty_pool_is_rejected() {
@@ -48,7 +48,7 @@ fn rate_limited_key_is_skipped_while_cooling() {
 fn rate_limited_key_comes_back_when_cooldown_ends() {
     let p = pool(2);
     let first = p.acquire().unwrap();
-    p.mark_rate_limited(first.index, Some(SHORT));
+    p.mark_rate_limited(first.index, Some(SHORT_COOLDOWN));
     wait_until("k1 恢復", || p.usable_count() == 2);
     let keys: Vec<String> = (0..2).map(|_| p.acquire().unwrap().key).collect();
     assert!(keys.contains(&"k1".to_string()), "{keys:?}");
@@ -68,7 +68,7 @@ fn missing_retry_after_uses_default_cooldown() {
 fn default_cooldown_ends_by_itself() {
     let p = KeyPool::new(vec!["a".into()])
         .unwrap()
-        .with_default_cooldown(SHORT);
+        .with_default_cooldown(SHORT_COOLDOWN);
     let l = p.acquire().unwrap();
     p.mark_rate_limited(l.index, None);
     wait_until("預設冷卻結束", || p.acquire().is_some());
@@ -96,7 +96,7 @@ fn rejected_key_is_skipped_while_cooling() {
 
 #[test]
 fn rejected_key_recovers_after_cooldown() {
-    let p = pool(2).with_auth_cooldown(SHORT);
+    let p = pool(2).with_auth_cooldown(SHORT_COOLDOWN);
     let first = p.acquire().unwrap();
     p.mark_rejected(first.index);
     wait_until("被拒的 key 恢復", || p.usable_count() == 2);
@@ -122,7 +122,7 @@ fn single_rejected_key_is_unavailable_while_cooling() {
 fn single_rejected_key_recovers_instead_of_staying_dead() {
     let p = KeyPool::new(vec!["only".into()])
         .unwrap()
-        .with_auth_cooldown(SHORT);
+        .with_auth_cooldown(SHORT_COOLDOWN);
     p.mark_rejected(0);
     wait_until("唯一的 key 恢復", || p.acquire().is_some());
 }

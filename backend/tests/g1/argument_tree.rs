@@ -256,6 +256,7 @@ async fn concurrent_clicks_start_only_one_generation(pool: PgPool) {
 async fn tree_generation_timeout_and_quota_are_safe(pool: PgPool) {
     let ai = FakeAi::with(vec![Hang]);
     let mut config = test_config();
+    // flaky-ok: FakeAi 的 Hang 永不回應，逾時必定先於回應發生；機器慢只會更晚失敗，預期的 failed 狀態不變
     config.argument_tree_timeout = Duration::from_millis(35);
     config.ai_usage_max = 1;
     let app = test_app_with_config(pool.clone(), ai.clone(), config);
@@ -344,6 +345,7 @@ async fn diagnostic_rows(pool: &PgPool) -> Vec<DiagnosticRow> {
 #[sqlx::test]
 async fn a_timed_out_generation_records_a_timeout_diagnostic_event(pool: PgPool) {
     let mut config = test_config();
+    // flaky-ok: FakeAi 的 Hang 永不回應，逾時必定先於回應發生；機器慢只會更晚失敗，記錄的 timeout 分類不變
     config.argument_tree_timeout = Duration::from_millis(35);
     let (conv, view, rows) = generate_with(&pool, FakeAi::with(vec![Hang]), config).await;
     assert_eq!(view["status"], "failed");
@@ -399,9 +401,9 @@ async fn a_successful_generation_records_a_success_event(pool: PgPool) {
 #[sqlx::test]
 async fn generation_may_outlast_the_general_ai_timeout(pool: PgPool) {
     let mut config = test_config();
-    config.ai_total_timeout = Duration::from_millis(35);
+    config.ai_total_timeout = Duration::from_millis(1000);
     config.argument_tree_timeout = Duration::from_secs(5);
-    let ai = FakeAi::with(vec![Paced(vec![GOOD], Duration::from_millis(150))]);
+    let ai = FakeAi::with(vec![Paced(vec![GOOD], Duration::from_millis(1500))]);
     let (_, view, rows) = generate_with(&pool, ai, config).await;
     assert_eq!(view["status"], "ready");
     assert_eq!(rows.len(), 1, "{rows:?}");
