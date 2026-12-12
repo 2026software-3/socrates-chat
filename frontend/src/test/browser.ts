@@ -7,6 +7,8 @@ import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/tes
 import { mockClassrooms } from '@/test/e2e-classrooms'
 import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
+import { mockTopicBank } from '@/test/e2e-topic-bank'
+import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
@@ -481,6 +483,8 @@ const e2eHandlers = [
 export const worker = setupWorker(...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
+  const topicBankScenario = sessionStorage.getItem(TOPIC_BANK_SCENARIO)
+  if (topicBankScenario) mockTopicBank(worker, topicBankScenario)
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
   if (transcriptScenario) mockTranscript(worker, transcriptScenario, currentRole() === 'admin')
   const distributionScenario = sessionStorage.getItem(DISTRIBUTION_SCENARIO)

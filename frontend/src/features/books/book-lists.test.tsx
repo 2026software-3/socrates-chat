@@ -47,7 +47,8 @@ describe('topic reading lists', () => {
       http.put('/api/topics/t1/books', async ({ request }) => { const body = await request.json() as { work_ids: string[] }; puts.push(body); selected = body.work_ids.map((id) => book(id, id !== 'inactive')); return HttpResponse.json(selected) }),
     )
     renderApp(null, { route: '/teacher/topics' })
-    await userEvent.click(await screen.findByRole('button', { name: '管理「Synthetic topic」書單' }))
+    await userEvent.click(await screen.findByRole('button', { name: '「Synthetic topic」的更多操作' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '預設書單' }))
     const dialog = await screen.findByRole('dialog', { name: '「Synthetic topic」書單' })
     await userEvent.click(await within(dialog).findByRole('button', { name: '將「Book old」移出書單' }))
     expect(within(dialog).queryByRole('button', { name: '將「Book inactive」加入書單' })).not.toBeInTheDocument()

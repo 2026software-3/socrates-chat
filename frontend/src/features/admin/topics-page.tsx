@@ -1,18 +1,26 @@
 import { TopicBooksDialog } from '@/features/books/book-list'
-import { Pencil } from 'lucide-react'
+import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil, Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
+import { Page } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { Button as VeduteButton } from '@/components/vedute/button'
+import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
+import { Field } from '@/components/vedute/field'
+import { MoreMenu } from '@/components/vedute/more-menu'
+import { Pagination } from '@/components/vedute/pagination'
+import { Select } from '@/components/vedute/select'
+import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { Stamp } from '@/components/vedute/stamp'
+import { StatusChip } from '@/components/vedute/status-chip'
 import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { translateInBrowser } from '@/lib/browser-translator'
-import { api } from '@/lib/api'
+import { api, isApiError } from '@/lib/api'
 import type { Topic } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { GuidingQuestionsField } from './guiding-questions-field'
@@ -139,6 +147,8 @@ function TopicForm({
   )
 }
 
+const TOPICS_PER_PAGE = 10
+
 export function TopicsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -158,15 +168,23 @@ export function TopicsPage() {
   const [creating, setCreating] = useState(false)
   const [confirming, setConfirming] = useState<{ topic: Topic; next: boolean }>()
   const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('all')
+  const [page, setPage] = useState(1)
 
   const topics = useMemo(() => (data ?? []).map((x) => ({ ...x, ...patched[x.id] })), [data, patched])
   const displayTitle = (topic: Topic) => topic.translations?.[lang]?.title ?? topic.title
   const q = query.trim().toLowerCase()
   const shown = topics.filter(
-    (x) => !q || [displayTitle(x), x.title, ...(x.guiding_questions ?? [])].some((s) => s.toLowerCase().includes(q)),
+    (x) =>
+      (status === 'all' || x.is_active === (status === 'active')) &&
+      (!q || [displayTitle(x), x.title, ...(x.guiding_questions ?? [])].some((s) => s.toLowerCase().includes(q))),
   )
   const num = useMemo(() => new Intl.NumberFormat(lang), [lang])
-  const filtered = q !== ''
+  const filtered = q !== '' || status !== 'all'
+  const pageCount = Math.ceil(shown.length / TOPICS_PER_PAGE)
+  const currentPage = Math.min(page, Math.max(1, pageCount))
+  const start = (currentPage - 1) * TOPICS_PER_PAGE
+  const end = Math.min(start + TOPICS_PER_PAGE, shown.length)
 
   function patch(id: string, p: Partial<Topic>) {
     setPatchState((prev) => {
@@ -207,6 +225,10 @@ export function TopicsPage() {
     patch(topic.id, { is_active: next })
     try {
       await api.patch(`/api/topics/${encodeURIComponent(topic.id)}`, { is_active: next })
+      if (status !== 'all') {
+        const remainingPages = Math.ceil((shown.length - 1) / TOPICS_PER_PAGE)
+        setPage((selected) => Math.min(selected, Math.max(1, remainingPages)))
+      }
     } catch (err) {
       patch(topic.id, { is_active: !next })
       setActionError(err)
@@ -223,91 +245,132 @@ export function TopicsPage() {
   return (
     <Page
       title={t('admin.topics.title')}
-      actions={
-        <Button type="button" onClick={() => { setNotice(undefined); setCreating(true) }}>
-          {t('admin.topics.new')}
-        </Button>
-      }
+      description={<span className="hidden md:inline">{t('admin.topics.intro')}</span>}
     >
-      <p className="text-muted-foreground text-sm">{t('admin.topics.intro')}</p>
+      <div className="max-w-5xl space-y-6 [&_.vedute-button:focus-visible]:outline-solid">
+        <div className="grid items-center gap-4 md:grid-cols-2">
+          <VeduteButton className="md:col-start-2 md:row-start-1 md:justify-self-end" onClick={() => { setNotice(undefined); setCreating(true) }}>
+            {t('admin.topics.new')}
+          </VeduteButton>
 
-      <div aria-live="polite">
-        {notice ? <p className="text-sm text-green-700 dark:text-green-400">{notice}</p> : null}
-      </div>
-
-      {actionError ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{errorText(t, actionError)}</AlertTitle>
-        </Alert>
-      ) : null}
-
-      {loading && !data ? <LoadingBlock /> : null}
-      {error ? <ErrorBlock error={error} onRetry={reload} /> : null}
-      {data ? (
-        <div className="space-y-3">
-          <div className="flex flex-col gap-2 md:flex-row md:items-end">
-            <div className="flex-1 space-y-1.5">
-              <Label htmlFor="topic-search">{t('admin.topics.searchLabel')}</Label>
-              <Input id="topic-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-          </div>
-
-          <p className="text-sm font-medium" aria-live="polite">
-            {filtered
-              ? t('admin.topics.countFiltered', { shown: num.format(shown.length), count: num.format(topics.length) })
-              : t('admin.topics.count', { count: num.format(topics.length) })}
-          </p>
-
-          {topics.length === 0 ? (
-            <EmptyBlock>{t('admin.topics.empty')}</EmptyBlock>
-          ) : shown.length === 0 ? (
-            <EmptyBlock>{t('admin.topics.noMatch')}</EmptyBlock>
-          ) : (
-            <div className="rounded-md border">
-              <Table aria-label={t('admin.topics.list')}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('admin.topics.col.title')}</TableHead>
-                    <TableHead>{t('admin.topics.col.status')}</TableHead>
-                    <TableHead>{t('admin.topics.col.actions')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {shown.map((x) => (
-                    <TableRow key={x.id} className={x.is_active ? '' : 'text-muted-foreground'}>
-                      <TableCell className="max-w-96 font-medium whitespace-normal break-words">{displayTitle(x)}</TableCell>
-                      <TableCell>
-                        <Badge variant={x.is_active ? 'default' : 'secondary'}>
-                          {x.is_active ? t('admin.topics.active') : t('admin.topics.inactive')}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button variant="ghost" size="icon" aria-label={t('admin.topics.edit', { title: displayTitle(x) })} onClick={() => setEditing(x)}>
-                            <Pencil aria-hidden />
-                          </Button>
-                          <Button variant="outline" aria-label={t('books.openList', { title: displayTitle(x) })} onClick={() => setBookTopic(x)}>{t('books.topicList')}</Button>
-                          <Button variant="outline" onClick={() => setReviewing({ ...x, title: displayTitle(x) })}>
-                            {t('admin.dimensions.open')}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            disabled={toggling.has(x.id)}
-                            aria-label={t(x.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title: displayTitle(x) })}
-                            onClick={() => setConfirming({ topic: x, next: !x.is_active })}
-                          >
-                            {x.is_active ? t('admin.topics.deactivate') : t('admin.topics.activate')}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+          {data ? (
+            <>
+              <div className="grid gap-3 md:col-span-2 md:flex md:items-end">
+                <div className="relative min-w-0 md:flex-1">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-ink-soft" />
+                  <Field
+                    className="vedute-search"
+                    label={<span className="sr-only">{t('admin.topics.searchLabel')}</span>}
+                    placeholder={t('admin.topics.searchLabel')}
+                    type="search"
+                    value={query}
+                    onChange={(event) => {
+                      setQuery(event.target.value)
+                      setPage(1)
+                    }}
+                  />
+                </div>
+                <Select
+                  className="vedute-search pl-3"
+                  label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
+                  options={[
+                    { value: 'all', label: t('admin.topics.statusAll') },
+                    { value: 'active', label: t('admin.topics.statusActive') },
+                    { value: 'inactive', label: t('admin.topics.inactive') },
+                  ]}
+                  value={status}
+                  onValueChange={(value) => {
+                    setStatus(value)
+                    setPage(1)
+                  }}
+                />
+              </div>
+              <div className="type-note flex flex-wrap gap-x-3 text-ink-soft md:col-start-1 md:row-start-1" aria-live="polite">
+                <span>
+                  {filtered
+                    ? t('admin.topics.countFiltered', { shown: num.format(shown.length), count: num.format(topics.length) })
+                    : t('admin.topics.count', { count: num.format(topics.length) })}
+                </span>
+                {pageCount > 1 ? (
+                  <span>{t('admin.topics.range', { start: num.format(start + 1), end: num.format(end) })}</span>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </div>
-      ) : null}
+
+        {notice ? <p role="status" className="type-note text-aerugo">{notice}</p> : null}
+
+        {actionError ? <VeduteAlert kind="error">{errorText(t, actionError)}</VeduteAlert> : null}
+        {error ? (
+          <VeduteAlert kind="error">
+            <p>{errorText(t, error)}</p>
+            {isApiError(error) && error.requestId ? <p>{t('common.requestId', { id: error.requestId })}</p> : null}
+            <VeduteButton variant="quiet" className="mt-2" onClick={reload}>{t('common.retry')}</VeduteButton>
+          </VeduteAlert>
+        ) : null}
+
+        {loading && !data ? (
+          <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
+            {[1, 2, 3].map((row) => <DirectoryRowSkeleton key={row} variant="topic" />)}
+          </SkeletonRegion>
+        ) : null}
+
+        {data ? (
+          <div className="space-y-3">
+            {shown.length === 0 ? (
+              <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
+                {t(topics.length === 0 ? 'admin.topics.empty' : 'admin.topics.noMatch')}
+              </p>
+            ) : (
+              <ul aria-label={t('admin.topics.list')} className="space-y-3">
+                {shown.slice(start, end).map((topic, index) => {
+                  const title = displayTitle(topic)
+                  const editLabel = t('admin.topics.edit', { title })
+                  const toggleLabel = t(topic.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title })
+                  const moreLabel = t('admin.topics.more', { title })
+                  const ToggleIcon = topic.is_active ? Ban : CircleCheck
+                  return (
+                    <li key={topic.id}>
+                      <DirectoryRow
+                        variant="topic"
+                        tone={topic.is_active ? 'topic' : 'inactive'}
+                        className="[&_.type-h3]:line-clamp-none [&_.type-h3]:wrap-anywhere"
+                        stamp={<Stamp prefix="QVAEST." numeral={start + index + 1} tone="caeruleum" />}
+                        title={title}
+                        status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
+                        actions={
+                          <>
+                            <VeduteButton variant="icon" aria-label={editLabel} title={editLabel} onClick={() => setEditing(topic)}>
+                              <Pencil aria-hidden="true" />
+                            </VeduteButton>
+                            <VeduteButton variant="icon" aria-label={toggleLabel} title={toggleLabel}
+                              disabled={toggling.has(topic.id)} onClick={() => setConfirming({ topic, next: !topic.is_active })}>
+                              <ToggleIcon aria-hidden="true" />
+                            </VeduteButton>
+                            <span title={moreLabel}>
+                              <MoreMenu label={moreLabel} items={[
+                                { label: t('books.topicList'), icon: BookOpen, onSelect: () => setBookTopic(topic) },
+                                { label: t('admin.dimensions.open'), icon: ChartNoAxesCombined, onSelect: () => setReviewing({ ...topic, title }) },
+                              ]} />
+                            </span>
+                          </>
+                        }
+                      />
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+            <Pagination page={currentPage} pageCount={pageCount} onPageChange={setPage} labels={{
+              navigation: t('admin.topics.pagination'),
+              previous: t('admin.topics.previousPage'),
+              next: t('admin.topics.nextPage'),
+              page: (value) => t('admin.topics.pageNumber', { page: num.format(value) }),
+            }} />
+          </div>
+        ) : null}
+      </div>
 
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent showCloseButton={false}>
