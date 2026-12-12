@@ -1,0 +1,21 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod achievements;
+mod admin_audit;
+mod admin_health;
+mod audit;
+mod book_migration;
+mod books;
+mod classroom_ai_settings_api;
+mod classroom_scope;
+mod classrooms;
+mod google_link;
+mod openapi_coverage;
+mod patch_null;
+mod points;
+mod radar_store;
+mod service_monitor;
+mod student_notifications;
+mod tasks;
+mod topic_description_migration;

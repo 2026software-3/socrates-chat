@@ -141,6 +141,9 @@ jobs:
         run: |
           for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
+      # 預先在 template1 跑完一次 migration，讓 1,100+ 個 sqlx::test 直接複製 schema，避免重複跑數萬次 migration。
+      - name: Prepare test template DB
+        run: cargo run --locked --example prepare_test_template
       # 取代 `cargo test`：nextest 讓各測試檔並行執行（cargo test 是一個檔案接一個檔案）。
       # 整合測試用 sqlx::test，每個測試各自一個資料庫，可安全並行。
       - run: cargo llvm-cov nextest --locked --lcov --output-path lcov.info
@@ -175,7 +178,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      - run: npm run build:only
       # 在官方 Playwright Docker image 裡跑（版本跟著 @playwright/test），
       # 與本機 `npm run test:e2e:linux` 產生基準截圖的環境完全相同。
       - name: Playwright (click, screenshot, axe)
@@ -225,6 +228,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - name: Wait for Postgres
