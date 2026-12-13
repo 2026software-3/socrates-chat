@@ -486,18 +486,26 @@ async fn generate(
             .rev()
             .find(|m| m.role == "ai")
             .is_some_and(foreign);
-    let vague_note = (conv.dimension_rules && !local)
-        .then_some(())
-        .and_then(|()| {
-            let student = messages.last().filter(|m| m.role == "student")?;
-            // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
-            let previous = messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "ai")
-                .map_or("", |m| m.content.as_str());
-            crate::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
-        });
+    // 動態維度可能收尾的回合不附敷衍提醒：提醒要求再問一題，會擋住收尾
+    let may_close = exploration
+        .as_ref()
+        .is_some_and(|c| c.registry.candidate != crate::argument_registry::Candidate::Exploring);
+    let vague_note = (if local {
+        !may_close
+    } else {
+        conv.dimension_rules
+    })
+    .then_some(())
+    .and_then(|()| {
+        let student = messages.last().filter(|m| m.role == "student")?;
+        // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
+        let previous = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == "ai")
+            .map_or("", |m| m.content.as_str());
+        crate::dimension_dialogue::vague_reply_note(&conv.language, &student.content, previous)
+    });
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -590,6 +598,16 @@ async fn generate(
                 }
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
+                }
+                if let Some(note) = &vague_note
+                    && let Some(last) = req.messages.last_mut()
+                {
+                    let tag = crate::dimension_dialogue::new_note_tag();
+                    req.system
+                        .push_str(&crate::exploration_store::reminder_rule(&tag));
+                    last.content.push_str("\n\n");
+                    last.content
+                        .push_str(&crate::dimension_dialogue::wrap_note(&tag, note));
                 }
             } else {
                 req.system
@@ -771,7 +789,10 @@ async fn generate(
         &text,
         &meta,
         claim,
-        structured,
+        Sent {
+            structured,
+            vague_reminder: local && vague_note.is_some(),
+        },
         exploration.as_ref(),
     )
     .await
@@ -1272,15 +1293,25 @@ pub(crate) fn ends_with_question(text: &str) -> bool {
     .ends_with(['?', '？'])
 }
 
+/// 這次請求實際用了什麼，寫進訊息的 `rules_version`。
+struct Sent {
+    structured: bool,
+    vague_reminder: bool,
+}
+
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
     text: &str,
     meta: &TurnMeta,
     claim: GenerationClaim,
-    structured: bool,
+    sent: Sent,
     exploration: Option<&crate::exploration_store::Context>,
 ) -> Result<Option<Saved>, sqlx::Error> {
+    let Sent {
+        structured,
+        vague_reminder,
+    } = sent;
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
         "SELECT status, stage, converge_ready FROM conversations WHERE id = $1 FOR UPDATE",
@@ -1340,7 +1371,9 @@ async fn save_reply(
     .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
         let version = crate::exploration_store::local_rule_version(&context.registry);
         // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
-        if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
+        // 附了敷衍回覆提醒的回合另外標記（提示詞版本不變，語意策略 A/B 兩組一致）
+        let note = if vague_reminder { "+vague-reply-note" } else { "" };
+        if structured { format!("{version}{note}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { format!("{version}{note}") }
     } else if conv.dimension_rules { crate::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
     .bind(&question_type)
     .bind(&meta.reason)

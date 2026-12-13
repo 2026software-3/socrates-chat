@@ -812,3 +812,104 @@ fn the_current_local_prompt_points_a_stopping_student_to_the_end_button() {
         "older prompt versions stay unchanged"
     );
 }
+
+// ---- 敷衍回覆提醒（#904）在動態維度也要套用（2026-12-14） ----
+
+/// 門檻用預設值：討論維持在探索中，不進收尾。
+fn exploring_config() -> socrates_chat_backend::config::Config {
+    let mut c = config();
+    c.exploration_parameters = Parameters::default();
+    c
+}
+async fn says(app: &axum::Router, a: &Actors, id: &str, text: &str) {
+    let (status, _) = student_says_events(app, a, id, text).await;
+    assert_eq!(status, StatusCode::OK);
+}
+const VAGUE_NOTE: &str = "不要重複或改寫你問過的問題";
+fn last_request(ai: &FakeAi) -> (String, String) {
+    let requests = ai.requests.lock().unwrap();
+    let request = requests.last().unwrap();
+    (
+        request.system.clone(),
+        request.messages.last().unwrap().content.clone(),
+    )
+}
+
+#[sqlx::test]
+async fn dynamic_turn_reminds_the_ai_to_change_approach_after_a_vague_reply(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        reply("你會怎麼選？", batch()),
+        reply("換個情境呢？", batch()),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), exploring_config());
+    let a = seed_local_actors(&pool).await;
+    let id = start_conversation(&app, &a).await;
+    says(&app, &a, &id, "我覺得應該拉桿，因為能救下比較多人").await;
+    let (_, content) = last_request(&ai);
+    assert!(!content.contains(VAGUE_NOTE), "{content}");
+
+    says(&app, &a, &id, "看情況吧").await;
+    let (system, content) = last_request(&ai);
+    assert!(
+        content.starts_with("看情況吧\n\n[system-note-"),
+        "{content}"
+    );
+    assert!(content.contains(VAGUE_NOTE), "{content}");
+    assert!(content.contains("「你會怎麼選」"), "{content}");
+    let tag = content
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .unwrap()
+        .0;
+    assert!(system.contains(&format!("[{tag}]")), "{system}");
+    assert!(system.contains("not student evidence"), "{system}");
+    let stored: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "看情況吧", "提醒只在請求裡，不寫進紀錄");
+}
+
+#[sqlx::test]
+async fn dynamic_turn_adds_no_vague_reminder_once_the_discussion_may_close(pool: PgPool) {
+    let ai = FakeAi::with(vec![reply("Why?", first()), reply("Thanks.", batch())]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), config());
+    let a = seed_local_actors(&pool).await;
+    let id = start_conversation(&app, &a).await;
+    says(&app, &a, &id, "I prefer pulling").await;
+    assert_ne!(
+        snapshot(&pool, &id).await.candidate,
+        socrates_chat_backend::argument_registry::Candidate::Exploring
+    );
+    says(&app, &a, &id, "看情況吧").await;
+    let (_, content) = last_request(&ai);
+    assert_eq!(content, "看情況吧");
+}
+
+#[sqlx::test]
+async fn only_reminded_turns_are_marked_in_the_rules_version(pool: PgPool) {
+    let ai = FakeAi::with(vec![
+        reply("你會怎麼選？", batch()),
+        reply("換個情境呢？", batch()),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), exploring_config());
+    let a = seed_local_actors(&pool).await;
+    let id = start_conversation(&app, &a).await;
+    says(&app, &a, &id, "我覺得應該拉桿，因為能救下比較多人").await;
+    says(&app, &a, &id, "看情況吧").await;
+    let versions: Vec<String> = sqlx::query_scalar(
+        "SELECT rules_version FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let marked: Vec<bool> = versions
+        .iter()
+        .map(|v| v.contains("+vague-reply-note"))
+        .collect();
+    assert_eq!(marked, [false, true], "{versions:?}");
+}
