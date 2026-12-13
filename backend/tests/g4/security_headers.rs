@@ -43,6 +43,7 @@ async fn ordinary_responses_carry_strict_security_headers() {
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
     assert!(csp.contains("base-uri 'self'"), "{csp}");
+    assert!(csp.contains("form-action 'self'"), "{csp}");
     assert!(
         !csp.contains("script-src 'self' 'unsafe-inline'"),
         "一般頁面不可放行行內 script：{csp}"
@@ -82,6 +83,7 @@ async fn api_docs_page_gets_relaxed_script_policy_for_redoc() {
     assert!(csp.contains("script-src 'self' 'unsafe-inline'"), "{csp}");
     assert!(csp.contains("worker-src blob:"), "{csp}");
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+    assert!(csp.contains("form-action 'self'"), "{csp}");
     assert_eq!(header_str(&res, "x-frame-options"), "DENY");
 }
 

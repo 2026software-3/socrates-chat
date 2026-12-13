@@ -1362,12 +1362,13 @@ async fn check_origin(
 /// `blob:` 給語音播放與圖片預覽。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 /// `/api/docs` 的 Redoc 頁面有行內初始化 script，且用 blob worker，只有這個路徑放寬。
 const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
+form-action 'self'";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";
