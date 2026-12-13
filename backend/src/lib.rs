@@ -20,7 +20,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::Instrument;
-use utoipa_redoc::{Redoc, Servable};
+use utoipa_redoc::Redoc;
 
 use crate::{
     ai::AiProvider,
@@ -959,10 +959,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(announcements::routes())
         .merge(student_notifications::routes())
         .route("/api/docs/redoc.standalone.js", get(redoc_js))
-        .merge(
-            Redoc::with_url("/api/docs", openapi::document())
-                .custom_html(include_str!("redoc.html")),
-        )
+        .route("/api/docs", get(redoc_html))
 }
 
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
@@ -988,6 +985,19 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             security_headers,
         ))
         .with_state(state)
+}
+
+/// Redoc HTML 以 `LazyLock` 延遲組裝，避免每個測試建立 `app()` 時重複建構與序列化整份 OpenAPI 文件。
+async fn redoc_html() -> impl IntoResponse {
+    static HTML: LazyLock<String> = LazyLock::new(|| {
+        Redoc::new(openapi::document())
+            .custom_html(include_str!("redoc.html"))
+            .to_html()
+    });
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        HTML.as_str(),
+    )
 }
 
 /// Redoc 2.5.4 的 bundle（MIT，來源與授權見 `src/redoc/` 與 docs/THIRD-PARTY-NOTICES.md），
