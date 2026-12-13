@@ -10,6 +10,7 @@ mod admin_metrics_auth;
 mod auth;
 mod classroom_ai_store;
 mod dashboard;
+mod database_access_audit;
 mod dimension_reply_scrub;
 mod health;
 mod ready;

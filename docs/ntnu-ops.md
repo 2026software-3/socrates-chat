@@ -310,6 +310,25 @@ docker exec socrates-ntnu-db-1 psql -U socrates -d socrates -At -c "select count
    - `docker compose $F --profile app up -d --no-deps --no-build app`（啟動時會套用備份之後新增的 migration），核對 `users`、`conversations`、`audit_logs`、`_sqlx_migrations` 與 `/health`、`/ready`。
 3. 還原不回來的是「備份之後到事故之間」的資料，所以備份頻率決定損失，部署前與每次重啟後都要先有一份。
 
+### 直接存取資料庫
+
+規格要求每次直接存取資料庫都留紀錄（S-09.3）。在能以 docker 操作主機的電腦（主機本身，或 docker context 指向主機）於 repo 根目錄執行：
+
+```bash
+# 登記後開唯讀 psql；-- 之後的參數交給 psql
+scripts/db-access/db-access.sh --admin admin@example.com --reason "排查登入失敗"
+scripts/db-access/db-access.sh --admin admin@example.com --reason "核對筆數" -- -c 'SELECT count(*) FROM conversations'
+
+# 只登記：事後補登（紀錄的時間是存取當時，理由前面註明補登時間）
+scripts/db-access/db-access.sh --admin admin@example.com --reason "核對回饋" --record-only --at '2026-12-14 02:45+08'
+```
+
+- staging 加 `--staging`。紀錄寫在被存取的那個資料庫，從該環境的 `/admin/audit-logs` 看，操作類型是 `database_accessed`。
+- `--admin` 必須是啟用中的系統管理者。它是操作者自己申報的，不做身分驗證：能直接連進資料庫的人本來就能改任何資料列。
+- `--reason` 不寫對話原文、姓名、學號或其他個資。
+- psql 預設唯讀；確實要寫入時在 session 內 `SET default_transaction_read_only = off;`，並在 `--reason` 寫明。
+- 直接 `docker exec … psql`、解密還原備份不經過腳本，**不會自動留紀錄**，要另外用 `--record-only` 登記。
+
 ### 刪除資料庫的限制
 
 - 不要對 `socrates-ntnu` 執行 `down -v`，除非試用負責人明確同意刪除資料：它會刪掉專案的命名 volume，包含 `socrates-ntnu_pgdata_v2`。
