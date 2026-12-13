@@ -151,6 +151,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = BUILDINGS[focusConfig.building]
     const isConversation = pathname.startsWith('/conversations/')
+    // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
+    const localScores = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+      && new URLSearchParams(window.location.search).get('addcDebug') === '1'
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
@@ -171,7 +174,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             <main
               className={
                 isConversation
-                  ? 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
+                  ? localScores ? 'mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col' : 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
                   : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
               }
             >

@@ -1,3 +1,4 @@
+import { LocalScoringLayout } from './local-scoring-panel'
 import { Link, useParams } from 'react-router'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,8 @@ export function ConversationPage(timing: SummaryTiming) {
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<ConversationDetail>(`/api/conversations/${id}?language=${lang}`)
 
-  if (data && data.id === id) return <ConversationView key={data.id} detail={data} {...timing} />
+  // 路由參數換了但元件沒卸載時，useFetch 仍留著舊資料；id 不符就當作還沒載入
+  if (data && data.id === id) return <LocalScoringLayout key={data.id} conversationId={data.id}><ConversationView detail={data} {...timing} /></LocalScoringLayout>
   if (loading) return <LoadingBlock />
   if (error?.status === 404) {
     return (

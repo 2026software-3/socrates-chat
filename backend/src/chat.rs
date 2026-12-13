@@ -259,6 +259,17 @@ pub(crate) async fn create(
         }
         Err(e) => return Err(e.into()),
     };
+    let dynamic = state.config.exploration_dynamic_for(classroom_id);
+    if state.config.exploration_shadow || dynamic {
+        crate::exploration_store::initialize_with_strategy(
+            &mut tx,
+            c.id,
+            &state.config.exploration_parameters,
+            dynamic,
+            state.config.exploration_strategy.clone(),
+        )
+        .await?;
+    }
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(c)))
 }
@@ -375,6 +386,28 @@ pub async fn load_messages(
          WHERE conversation_id = $1 AND ",
         heard_only!(),
         " ORDER BY seq",
+    ))
+    .bind(conversation_id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
+/// 給 AI 產生回覆用的歷史：被打斷的語音回覆保留完整內容，一個字都沒聽到的也算 AI 問過，
+/// 不然 AI 會忘記自己問過什麼而反覆重問（2026-12-10 需求方決定，取代原本 AI 只看聽到的部分）。
+/// 例外是結尾、後面沒有學生訊息的沒聽到回覆：它會被重新產生取代，不算 AI 說過的話。
+/// 畫面、API 與總結仍只用聽到的部分（`load_messages`）。
+pub async fn load_ai_history(
+    state: &AppState,
+    conversation_id: Uuid,
+) -> Result<Vec<Message>, ApiError> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT id, role, content, source, question_type, created_at FROM (
+             SELECT *, lead(role) OVER (ORDER BY seq) AS next_role
+             FROM messages WHERE conversation_id = $1
+         ) m
+         WHERE ",
+        heard_only!(),
+        " OR next_role = 'student' ORDER BY seq",
     ))
     .bind(conversation_id)
     .fetch_all(&state.pool)
@@ -565,7 +598,7 @@ struct TurnState {
 /// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
 macro_rules! turn_state_columns {
     () => {
-        "turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language"
+        "turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language"
     };
 }
 
@@ -597,12 +630,12 @@ async fn claim_turn(
         "WITH c AS (
              UPDATE conversations SET turn_count = turn_count + 1,
                     language = COALESCE($6, language),
-                    generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
-                    status = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
-                    ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
+                    generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
+                    status = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
+                    ended_at = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language
+        "    RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
@@ -639,11 +672,10 @@ async fn claim_answered_turn(
     let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 language = COALESCE($4, language),
-                generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
+                generating_since = CASE WHEN NOT dimension_rules AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active') AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING ",
-        turn_state_columns!(),
+        " RETURNING turn_count, stage, (dimension_rules OR EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')) AS dimension_rules, converge_ready, covered_dimensions, language",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())

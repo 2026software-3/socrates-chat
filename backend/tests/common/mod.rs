@@ -82,6 +82,12 @@ impl IdentityProvider for FakeIdentity {
 
 pub fn test_config() -> Config {
     Config {
+        exploration_shadow: false,
+        exploration_local_active: false,
+        exploration_view_enabled: false,
+        exploration_parameters: Default::default(),
+        exploration_strategy: None,
+        exploration_active_classrooms: Vec::new(),
         database_url: String::new(),
         app_base_url: APP_URL.to_string(),
         google_client_id: "test-client".to_string(),

@@ -2,7 +2,7 @@ use std::{
     future::Future,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -16,7 +16,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -38,13 +38,59 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const ANONYMOUS_EVENTS_PER_HOUR: i64 = 100;
 static PENDING_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_WRITES);
 static PENDING_ANONYMOUS_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_ANONYMOUS_WRITES);
+static IN_FLIGHT_WRITES: AtomicUsize = AtomicUsize::new(0);
+static WRITES_FINISHED: Notify = Notify::const_new();
+
+#[cfg(test)]
+mod flush_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn flushing_does_not_reserve_capacity_for_new_writes() {
+        let first = PENDING_WRITES.try_acquire().unwrap();
+        let pending = PendingWrite::new();
+        let mut flushing = Box::pin(flush());
+        assert!(futures_util::poll!(flushing.as_mut()).is_pending());
+        let second = PENDING_WRITES
+            .try_acquire()
+            .expect("flushing must not discard a concurrent event by reserving capacity");
+        drop(second);
+        drop(first);
+        drop(pending);
+        flushing.await;
+    }
+}
+
+struct PendingWrite;
+
+impl PendingWrite {
+    fn new() -> Self {
+        IN_FLIGHT_WRITES.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        if IN_FLIGHT_WRITES.fetch_sub(1, Ordering::AcqRel) == 1 {
+            WRITES_FINISHED.notify_waiters();
+        }
+    }
+}
 
 /// 等待進行中的診斷寫入全部結束。
 pub async fn flush() {
-    let _ = PENDING_WRITES.acquire_many(MAX_PENDING_WRITES as u32).await;
-    let _ = PENDING_ANONYMOUS_WRITES
-        .acquire_many(MAX_PENDING_ANONYMOUS_WRITES as u32)
-        .await;
+    loop {
+        let finished = WRITES_FINISHED.notified();
+        tokio::pin!(finished);
+        // Register before checking the counter so the last writer cannot finish
+        // between the check and registration. Multiple flush callers can wait together.
+        finished.as_mut().enable();
+        if IN_FLIGHT_WRITES.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        finished.await;
+    }
 }
 const PAGE_RESOURCE: &str = "admin_diagnostics";
 
@@ -182,11 +228,21 @@ struct AiDetails {
 
 #[derive(Default)]
 pub(crate) struct AiTrace {
+    pub(crate) capture_usage: bool,
+    requests: AtomicI32,
+    usage: Mutex<Option<crate::genai_provider::TokenUsage>>,
     attempts: AtomicI32,
     model: Mutex<Option<String>>,
 }
 
 impl AiTrace {
+    pub(crate) fn request_sent(&self) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+    }
+    pub(crate) fn usage(&self, input: Option<u64>, output: Option<u64>) {
+        *lock(&self.usage) = Some(crate::genai_provider::TokenUsage { input, output });
+    }
+
     pub(crate) fn note(&self, attempts: i32, model: &str) {
         self.attempts.store(attempts, Ordering::Relaxed);
         *lock(&self.model) = Some(model.to_owned());
@@ -195,8 +251,10 @@ impl AiTrace {
 
 #[derive(Default)]
 pub(crate) struct AiSnapshot {
-    attempts: i32,
-    model: Option<String>,
+    pub(crate) requests: i32,
+    pub(crate) attempts: i32,
+    pub(crate) model: Option<String>,
+    pub(crate) usage: Option<crate::genai_provider::TokenUsage>,
 }
 
 tokio::task_local! {
@@ -207,12 +265,35 @@ pub(crate) fn current_trace() -> Option<Arc<AiTrace>> {
     TRACE.try_with(Arc::clone).ok()
 }
 
+pub(crate) fn inherit_ai_trace<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let trace = current_trace();
+    async move {
+        match trace {
+            Some(trace) => TRACE.scope(trace, future).await,
+            None => future.await,
+        }
+    }
+}
+
+/// 執行 `future`，並回傳期間供應商回報的嘗試次數與模型。
 pub(crate) async fn traced<F: Future>(future: F) -> (F::Output, AiSnapshot) {
-    let trace = Arc::new(AiTrace::default());
+    traced_usage(future, false).await
+}
+
+pub(crate) async fn traced_usage<F: Future>(
+    future: F,
+    capture_usage: bool,
+) -> (F::Output, AiSnapshot) {
+    let trace = Arc::new(AiTrace {
+        capture_usage,
+        ..AiTrace::default()
+    });
     let output = TRACE.scope(trace.clone(), future).await;
     let snapshot = AiSnapshot {
+        requests: trace.requests.load(Ordering::Relaxed),
         attempts: trace.attempts.load(Ordering::Relaxed),
         model: lock(&trace.model).clone(),
+        usage: *lock(&trace.usage),
     };
     (output, snapshot)
 }
@@ -250,8 +331,10 @@ fn insert(state: &AppState, event: Event) {
         return;
     };
     let pool = state.pool.clone();
+    let pending = PendingWrite::new();
     let trace_id = crate::telemetry::current_trace().map(|trace| trace.trace_id);
     tokio::spawn(crate::telemetry::inherit_trace(async move {
+        let _pending = pending;
         let _permit = permit;
         let model = event
             .ai
