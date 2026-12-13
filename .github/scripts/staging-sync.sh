@@ -6,7 +6,8 @@
 # Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; it must not be GITHUB_TOKEN,
 #        whose pushes and PRs do not trigger CI), REPO (owner/name),
 #      MAIN_BRANCH (main), STAGING_BRANCH (deploy/msi-cubi-staging), SYNC_BRANCH (auto/main-into-staging),
-#      AUTO_MERGE (true|false, default false), DRY_RUN (true|false, default false),
+#      AUTO_MERGE (true|false, default false), RECREATE_PR (true|false, default false),
+#      DRY_RUN (true|false, default false), RESULT_FILE (optional path to write key=value results),
 #      CONFLICT_LABEL (deploy-conflict), NOTIFY (GitHub login mentioned in the conflict issue),
 #      BOT_NAME / BOT_EMAIL (author of the merge commit)
 # Run it from a full checkout (fetch-depth 0) whose credentials can push.
@@ -17,7 +18,9 @@ MAIN_BRANCH="${MAIN_BRANCH:-main}"
 STAGING_BRANCH="${STAGING_BRANCH:-deploy/msi-cubi-staging}"
 SYNC_BRANCH="${SYNC_BRANCH:-auto/main-into-staging}"
 AUTO_MERGE="${AUTO_MERGE:-false}"
+RECREATE_PR="${RECREATE_PR:-false}"
 DRY_RUN="${DRY_RUN:-false}"
+RESULT_FILE="${RESULT_FILE:-}"
 CONFLICT_LABEL="${CONFLICT_LABEL:-deploy-conflict}"
 NOTIFY="${NOTIFY:-Ray05202006}"
 BOT_NAME="${BOT_NAME:-github-actions[bot]}"
@@ -35,6 +38,12 @@ write() {
   else
     "$@"
   fi
+}
+
+emit_result() {
+  [[ -n "$RESULT_FILE" ]] || return 0
+  mkdir -p "$(dirname "$RESULT_FILE")"
+  printf '%s\n' "$@" >"$RESULT_FILE"
 }
 
 git fetch --quiet origin "$MAIN_BRANCH" "$STAGING_BRANCH"
@@ -55,6 +64,7 @@ close_conflict_issue() {
 if git merge-base --is-ancestor "$main_sha" "$staging_sha"; then
   echo "staging 已是最新（已含 origin/$MAIN_BRANCH ${main_sha:0:7}），不需要同步。"
   close_conflict_issue "main 已合進 $STAGING_BRANCH，衝突已解決。"
+  emit_result "outcome=up_to_date"
   exit 0
 fi
 
@@ -86,7 +96,9 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
   else
     write "open conflict issue" gh issue create --repo "$REPO" --label "$CONFLICT_LABEL" \
       --title "main 與 $STAGING_BRANCH 自動同步有衝突" --body-file "$WORK/conflict.md"
+    [[ "$DRY_RUN" == true ]] || issue=$(open_conflict_issue)
   fi
+  emit_result "outcome=conflict" "conflict_issue=$issue"
   exit 0
 fi
 
@@ -110,7 +122,8 @@ fi
 # Push only when the result differs from what the remote branch already holds (a merge commit's hash
 # changes on every run, so compare the tree and the staging parent instead).
 remote_ref="refs/remotes/origin/$SYNC_BRANCH"
-if git rev-parse -q --verify "$remote_ref" >/dev/null &&
+if [[ "$RECREATE_PR" != true ]] &&
+  git rev-parse -q --verify "$remote_ref" >/dev/null &&
   [[ "$(git rev-parse "$remote_ref^{tree}")" == "$(git rev-parse HEAD^{tree})" ]] &&
   [[ "$(git rev-parse "$remote_ref^1" 2>/dev/null || true)" == "$staging_sha" ]]; then
   echo "$SYNC_BRANCH 內容沒變，不重推。"
@@ -119,11 +132,24 @@ else
 fi
 
 pr=$(gh pr list --repo "$REPO" --head "$SYNC_BRANCH" --base "$STAGING_BRANCH" --state open --json number --jq '.[0].number // empty')
+closed_pr=""
+outcome=""
+if [[ -n "$pr" && "$RECREATE_PR" == true ]]; then
+  closed_pr="$pr"
+  write "close PR #$pr" gh pr close "$pr" --repo "$REPO" --comment "依要求重建同步分支並重新開啟 PR。"
+  pr=""
+fi
 if [[ -z "$pr" ]]; then
   write "create PR" gh pr create --repo "$REPO" --base "$STAGING_BRANCH" --head "$SYNC_BRANCH" --title "$title" --body-file "$WORK/body.md"
   [[ "$DRY_RUN" == true ]] || pr=$(gh pr list --repo "$REPO" --head "$SYNC_BRANCH" --base "$STAGING_BRANCH" --state open --json number --jq '.[0].number // empty')
+  if [[ -n "$closed_pr" ]]; then
+    outcome="recreated"
+  else
+    outcome="created"
+  fi
 else
   write "update PR #$pr" gh pr edit "$pr" --repo "$REPO" --title "$title" --body-file "$WORK/body.md"
+  outcome="updated"
 fi
 
 if [[ "$AUTO_MERGE" == true ]]; then
@@ -135,3 +161,4 @@ if [[ "$AUTO_MERGE" == true ]]; then
 fi
 
 close_conflict_issue "同步已成功，衝突已解決（PR #${pr:-?}）。"
+emit_result "outcome=$outcome" "pr_number=$pr" "closed_pr=$closed_pr"

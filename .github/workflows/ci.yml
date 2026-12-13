@@ -249,7 +249,7 @@ jobs:
           retention-days: 14
 
   scripts:
-    name: Scripts (project-status, staging-sync, staging-promote, commitlint tests)
+    name: Scripts (project-status, staging-sync, staging-promote, staging-bot-mention, commitlint tests)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
@@ -258,6 +258,7 @@ jobs:
       - run: .github/scripts/project-status.test.sh
       - run: .github/scripts/staging-sync.test.sh
       - run: .github/scripts/staging-promote.test.sh
+      - run: .github/scripts/staging-bot-mention.test.sh
       - run: .github/scripts/commitlint-config.test.sh
       - run: .github/scripts/maintainers.test.sh
 
