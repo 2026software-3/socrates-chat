@@ -4,12 +4,12 @@
 //! 假節點的回應再翻回瀏覽器事件。這裡驗證整條路徑：瀏覽器音訊 → 節點辨識與輪次 → 本體送出訊息
 //! 與 AI 串流 → 節點合成 → 瀏覽器收到文字與音訊、回覆結束。
 
-mod common;
-
 use socrates_chat_backend::voice_service_nodes::NodeToken;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::common::Script::*;
+use crate::common::*;
 use axum::{
     Router,
     extract::{
@@ -20,8 +20,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use common::Script::*;
-use common::*;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sqlx::PgPool;
