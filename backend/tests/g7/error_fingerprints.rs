@@ -114,8 +114,14 @@ async fn events_are_aggregated_listed_and_never_store_message_text(pool: PgPool)
     .fetch_one(&pool)
     .await
     .unwrap();
-    for secret in ["student@example.com", "secret-token", "failed for", "hyper"] {
-        assert!(!stored.contains(secret), "指紋資料不得含 {secret}");
+    for (index, secret) in ["student@example.com", "secret-token", "failed for", "hyper"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            !stored.contains(secret),
+            "指紋資料不得含第 {index} 組禁止字串"
+        );
     }
     assert!(!list.to_string().contains("secret-token"));
 }
