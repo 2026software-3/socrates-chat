@@ -496,6 +496,10 @@ impl Config {
                     .ok()
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty()),
+                node_url: env::var("VOICE_NODE_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
                 asr_model: env::var("VOICE_ASR_MODEL")
                     .ok()
                     .map(|v| v.trim().to_string())

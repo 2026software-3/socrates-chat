@@ -532,6 +532,7 @@ impl Monitor {
             let impact = match node.kind {
                 crate::voice_service_nodes::Kind::Asr => speech_input.clone(),
                 crate::voice_service_nodes::Kind::Tts => speech_output.clone(),
+                crate::voice_service_nodes::Kind::Session => realtime.clone(),
             };
             Some((
                 voice_service_node_name(node.kind, node.id),

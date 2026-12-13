@@ -18,7 +18,7 @@ use crate::{
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
     voice_nodes::{ENV_NODE, NodeId, NodeStatus},
-    voice_service_nodes::{ENV_ASR, ENV_TTS, Kind, ServiceNode},
+    voice_service_nodes::{ENV_ASR, ENV_SESSION, ENV_TTS, Kind, ServiceNode},
 };
 
 const MAX_NAME_CHARS: usize = 100;
@@ -37,7 +37,7 @@ pub(crate) struct ServiceNodeView {
     /// 環境節點是 `env-asr`／`env-tts`；其他是節點的 UUID
     pub(crate) id: String,
     pub(crate) name: String,
-    /// `asr`／`tts`
+    /// `asr`／`tts`／`session`
     pub(crate) kind: String,
     pub(crate) url: String,
     /// `active`／`draining`／`disabled`
@@ -124,9 +124,10 @@ pub(crate) async fn list(
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewServiceNode {
     name: String,
-    /// `asr` 或 `tts`
+    /// `asr`、`tts` 或 `session`（獨立語音節點，S-21）
     kind: String,
-    /// OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網
+    /// `asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。
+    /// `http://` 或 `https://`，主機必須是內網
     url: String,
 }
 
@@ -139,7 +140,7 @@ fn clean_name(raw: &str) -> Result<String, ApiError> {
     if name.is_empty()
         || name.chars().count() > MAX_NAME_CHARS
         || name.chars().any(char::is_control)
-        || [ENV_NODE, ENV_ASR, ENV_TTS].contains(&name)
+        || [ENV_NODE, ENV_ASR, ENV_TTS, ENV_SESSION].contains(&name)
     {
         return Err(ApiError::bad_request("invalid_name", "節點名稱不符"));
     }
@@ -149,7 +150,7 @@ fn clean_name(raw: &str) -> Result<String, ApiError> {
 fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
     Kind::parse(raw).ok_or(ApiError::bad_request(
         "invalid_kind",
-        "種類必須是 asr 或 tts",
+        "種類必須是 asr、tts 或 session",
     ))
 }
 

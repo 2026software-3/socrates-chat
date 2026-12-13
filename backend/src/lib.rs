@@ -127,6 +127,7 @@ pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
+pub(crate) mod voice_node_relay;
 pub mod voice_nodes;
 pub mod voice_orchestrator;
 pub mod voice_sentence;
@@ -218,11 +219,14 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
-        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
-            config.voice_direct.asr_url.as_deref(),
-            config.voice_direct.tts_url.as_deref(),
-            metrics.clone(),
-        ));
+        let voice_service_nodes = Arc::new(
+            voice_service_nodes::VoiceServiceNodes::with_metrics(
+                config.voice_direct.asr_url.as_deref(),
+                config.voice_direct.tts_url.as_deref(),
+                metrics.clone(),
+            )
+            .with_env_session(config.voice_direct.node_url.as_deref()),
+        );
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(

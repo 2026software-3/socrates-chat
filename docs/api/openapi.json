@@ -19655,14 +19655,14 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`asr` 或 `tts`"
+            "description": "`asr`、`tts` 或 `session`（獨立語音節點，S-21）"
           },
           "name": {
             "type": "string"
           },
           "url": {
             "type": "string",
-            "description": "OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網"
+            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。\n`http://` 或 `https://`，主機必須是內網"
           }
         }
       },
@@ -20867,7 +20867,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`asr`／`tts`"
+            "description": "`asr`／`tts`／`session`"
           },
           "name": {
             "type": "string"

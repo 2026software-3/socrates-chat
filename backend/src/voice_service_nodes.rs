@@ -35,11 +35,14 @@ use crate::{
 /// 環境節點的保留名稱（管理者不能取同名）。
 pub const ENV_ASR: &str = "env-asr";
 pub const ENV_TTS: &str = "env-tts";
+pub const ENV_SESSION: &str = "env-session";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Asr,
     Tts,
+    /// 獨立的語音節點（S-21，`socrates-voice` repo）：一場語音一條 WebSocket，節點自己管 VAD、ASR、TTS。
+    Session,
 }
 
 impl Kind {
@@ -47,6 +50,7 @@ impl Kind {
         match self {
             Self::Asr => "asr",
             Self::Tts => "tts",
+            Self::Session => "session",
         }
     }
 
@@ -54,6 +58,7 @@ impl Kind {
         match raw {
             "asr" => Some(Self::Asr),
             "tts" => Some(Self::Tts),
+            "session" => Some(Self::Session),
             _ => None,
         }
     }
@@ -83,6 +88,7 @@ impl ServiceNode {
             name: match kind {
                 Kind::Asr => ENV_ASR,
                 Kind::Tts => ENV_TTS,
+                Kind::Session => ENV_SESSION,
             }
             .into(),
             url: url.to_string(),
@@ -100,7 +106,37 @@ impl ServiceNode {
     }
 }
 
-/// 由服務的 base URL 推得健康端點：TTS 是 `/health`，ASR（Whisper 的 FastAPI）是 `/openapi.json`；
+impl ServiceNode {
+    /// 語音節點的 WebSocket 位址：`http(s)://host:port` 換成 `ws(s)://host:port/v1/session`。
+    pub fn session_ws_url(&self) -> Option<Url> {
+        let mut url = Url::parse(&self.url).ok()?;
+        let scheme = match url.scheme() {
+            "http" => "ws",
+            "https" => "wss",
+            _ => return None,
+        };
+        url.set_scheme(scheme).ok()?;
+        url.set_path("/v1/session");
+        url.set_query(None);
+        url.set_fragment(None);
+        url.set_username("").ok()?;
+        url.set_password(None).ok()?;
+        Some(url)
+    }
+}
+
+/// 語音節點支援的協定版本（S-21；`/health` 的 `protocol` 要包含它）。
+pub const NODE_PROTOCOL_VERSION: u64 = 1;
+
+/// 語音節點的 `/health` 回應：版本不合或還沒就緒都不算健康。
+pub fn node_health_ok(body: &serde_json::Value) -> bool {
+    body["ready"].as_bool() == Some(true)
+        && body["protocol"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|n| n.as_u64() == Some(NODE_PROTOCOL_VERSION)))
+}
+
+/// 由服務的 base URL 推得健康端點：TTS 與語音節點是 `/health`，ASR（Whisper 的 FastAPI）是 `/openapi.json`；
 /// 與 compose 的 `MONITORED_SERVICES` 預設一致，所以環境節點與同網址的監控項目會被併成一筆。
 pub fn health_url(kind: Kind, base_url: &str) -> Option<Url> {
     let mut url = Url::parse(base_url).ok()?;
@@ -109,7 +145,7 @@ pub fn health_url(kind: Kind, base_url: &str) -> Option<Url> {
     }
     url.set_path(match kind {
         Kind::Asr => "/openapi.json",
-        Kind::Tts => "/health",
+        Kind::Tts | Kind::Session => "/health",
     });
     url.set_query(None);
     url.set_fragment(None);
@@ -159,6 +195,14 @@ impl VoiceServiceNodes {
             in_flight: Mutex::default(),
             metrics: None,
         }
+    }
+
+    /// 設定固定存在的語音節點環境節點（`VOICE_NODE_URL`）。
+    #[must_use]
+    pub fn with_env_session(mut self, url: Option<&str>) -> Self {
+        self.env
+            .extend(url.map(|url| ServiceNode::env(Kind::Session, url)));
+        self
     }
 
     /// 同 [`Self::new`]，並把每次節點請求的結果記進指標（`socrates_voice_service_requests_total`）。
@@ -283,6 +327,35 @@ impl VoiceServiceNodes {
         !asr.is_empty() && !tts.is_empty()
     }
 
+    /// 節點還在服務（未被停用或刪除）；場次每隔一段時間檢查，節點被停用後就結束。
+    pub async fn is_serving(&self, pool: &PgPool, key: Key) -> bool {
+        self.all(pool)
+            .await
+            .iter()
+            .any(|n| n.key() == key && n.status != NodeStatus::Disabled)
+    }
+
+    /// 至少有一個 `active` 且健康的語音節點（S-21）。
+    pub async fn session_available(&self, pool: &PgPool) -> bool {
+        !self.candidates(pool, Kind::Session, &[]).await.is_empty()
+    }
+
+    /// 為一場語音挑一個語音節點，場次存活期間算一個進行中請求（放掉 [`SessionClaim`] 就扣回）。
+    pub async fn claim_session(
+        self: &Arc<Self>,
+        pool: &PgPool,
+        exclude: &[NodeId],
+    ) -> Option<(ServiceNode, SessionClaim)> {
+        let (node, in_flight) = self.claim(pool, Kind::Session, exclude).await?;
+        Some((node, SessionClaim(in_flight)))
+    }
+
+    /// 連不上語音節點：立即標為不健康，不必等 3 次探測。
+    pub fn mark_session_unhealthy(&self, node: &ServiceNode) {
+        let mut failures = lock(&self.failures);
+        failures.insert(node.key(), FAILURES_TO_DEGRADE);
+    }
+
     /// 選節點並把進行中請求數加一（同一把鎖內完成，併發時不會都選到同一個）。
     async fn claim(
         self: &Arc<Self>,
@@ -348,6 +421,9 @@ struct InFlight {
     key: Key,
 }
 
+/// 一場語音佔用一個語音節點的名額；放掉時歸還。
+pub struct SessionClaim(#[expect(dead_code, reason = "只靠 Drop 歸還名額")] InFlight);
+
 impl Drop for InFlight {
     fn drop(&mut self) {
         let mut counts = lock(&self.nodes.in_flight);
@@ -376,7 +452,20 @@ async fn probe(kind: Kind, url: &str) -> bool {
     if let Some(tp) = crate::telemetry::current_traceparent() {
         req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
     }
-    req.send().await.is_ok_and(|res| res.status().is_success())
+    let Ok(res) = req.send().await else {
+        return false;
+    };
+    if !res.status().is_success() {
+        return false;
+    }
+    match kind {
+        Kind::Asr | Kind::Tts => true,
+        // 語音節點要宣告相容的協定版本；版本不合視為不健康，而不是之後才靜默壞掉
+        Kind::Session => res
+            .json::<serde_json::Value>()
+            .await
+            .is_ok_and(|body| node_health_ok(&body)),
+    }
 }
 
 pub fn spawn(state: &AppState) {
@@ -568,10 +657,59 @@ mod tests {
 
     #[test]
     fn kinds_round_trip() {
-        for kind in [Kind::Asr, Kind::Tts] {
+        for kind in [Kind::Asr, Kind::Tts, Kind::Session] {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(Kind::parse("llm"), None);
+    }
+
+    fn node_at(url: &str) -> ServiceNode {
+        ServiceNode {
+            id: NodeId::Db(Uuid::new_v4()),
+            kind: Kind::Session,
+            name: "laptop".into(),
+            url: url.into(),
+            status: NodeStatus::Active,
+        }
+    }
+
+    #[test]
+    fn the_session_socket_follows_the_base_url_scheme() {
+        let ws = |url| node_at(url).session_ws_url().map(|u| u.to_string());
+        assert_eq!(
+            ws("http://10.0.0.5:8300"),
+            Some("ws://10.0.0.5:8300/v1/session".into())
+        );
+        assert_eq!(
+            ws("https://voice.internal/base/?x=1#f"),
+            Some("wss://voice.internal/v1/session".into())
+        );
+        assert_eq!(ws("ws://10.0.0.5:8300"), None);
+        assert_eq!(ws("not a url"), None);
+    }
+
+    #[test]
+    fn the_session_socket_drops_credentials() {
+        let url = node_at("http://user:pw@10.0.0.5:8300/v1")
+            .session_ws_url()
+            .unwrap();
+        assert_eq!(url.username(), "");
+        assert_eq!(url.password(), None);
+    }
+
+    #[test]
+    fn a_node_is_healthy_only_when_ready_and_speaking_our_protocol() {
+        let body = |ready: bool, protocol: &str| {
+            serde_json::from_str::<serde_json::Value>(&format!(
+                r#"{{"ready":{ready},"protocol":{protocol}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(node_health_ok(&body(true, "[1]")));
+        assert!(node_health_ok(&body(true, "[2, 1]")));
+        assert!(!node_health_ok(&body(true, "[2]")));
+        assert!(!node_health_ok(&body(false, "[1]")));
+        assert!(!node_health_ok(&serde_json::json!({"ready": true})));
     }
 
     #[test]
