@@ -795,7 +795,9 @@ async fn a_mid_stream_disconnect_is_a_stream_transport_error_for_every_family() 
             .collect::<Vec<_>>()
             .join("\n\n")
             + "\n\n";
-        let (endpoint, _) = spawn(Reply::StreamThenAbort(first)).await;
+        let gate = Arc::new(tokio::sync::Notify::new());
+        gate.notify_one();
+        let (endpoint, _) = spawn(Reply::StreamThenAbort(first, gate)).await;
         let (_, error) = drain(&provider(family, &endpoint)).await;
         let error = error.unwrap_or_else(|| panic!("{family:?}"));
         assert_eq!(error.kind(), Some("stream_transport"), "{family:?}");
