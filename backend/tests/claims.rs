@@ -458,7 +458,9 @@ async fn regroup_may_wait_for_the_ai_longer_than_the_general_timeout(pool: PgPoo
     finish(&seed, &a.student, &act, &ai, &pool, 2).await;
 
     let config = Config {
+        // flaky-ok: 第三次呼叫是 Hang（永不回應），首字逾時必定觸發；機器慢只會更晚失敗，預期的 ai_unavailable 不變
         ai_first_token_timeout: Duration::from_millis(300),
+        // flaky-ok: 同上，Hang 永不回應，總逾時也必定觸發
         ai_total_timeout: Duration::from_millis(600),
         ..short_timeout()
     };

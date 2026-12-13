@@ -76,6 +76,7 @@ async fn failure_logs_carry_the_http_status_and_the_rejecting_rule_but_no_conten
         Hang,
     ]);
     let mut config = test_config();
+    // flaky-ok: 第四次回應是 Hang（永不回應），逾時必定先於回應發生；機器慢只會更晚失敗，斷言的 failed 狀態不變
     config.argument_tree_timeout = Duration::from_millis(35);
     let app = test_app_with_config(pool.clone(), ai, config);
     let a = seed_actors(&app).await;

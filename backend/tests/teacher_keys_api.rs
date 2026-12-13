@@ -378,10 +378,10 @@ async fn a_slow_provider_test_is_not_cut_off_by_the_general_request_timeout(pool
     let a = seed_actors(&seed).await;
     let (_, item) = add(&seed, &a.teacher, "openai", KEY_A).await;
     let v = verifier(KeyCheck::Usable);
-    *v.delay.lock().unwrap() = std::time::Duration::from_millis(400);
+    *v.delay.lock().unwrap() = std::time::Duration::from_millis(1500);
     let mut config = test_config();
     config.teacher_key_cipher = Some(Arc::new(KeyCipher::parse(ENC).unwrap()));
-    config.request_timeout = std::time::Duration::from_millis(100);
+    config.request_timeout = std::time::Duration::from_millis(1000);
     let app = app(
         AppState::new(pool, config, Arc::new(FakeIdentity), FakeAi::with(vec![]))
             .with_key_verifier(v),

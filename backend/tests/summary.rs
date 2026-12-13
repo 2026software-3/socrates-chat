@@ -944,7 +944,7 @@ fn translation_reply(reasons_chars: usize) -> &'static str {
 async fn translation_is_not_cut_off_by_the_general_request_timeout(pool: PgPool) {
     let ai = FakeAi::with(vec![
         Reply(vec![GOOD]),
-        Paced(vec![translation_reply(10)], Duration::from_millis(500)),
+        Paced(vec![translation_reply(10)], Duration::from_millis(1500)),
     ]);
     let (app, a, conv) = translation_fixture(pool.clone(), ai.clone(), None).await;
     set_teacher_language(&app, &a, "en").await;

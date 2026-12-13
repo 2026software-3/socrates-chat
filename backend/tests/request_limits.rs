@@ -82,7 +82,7 @@ async fn sse_reply_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
     let seed = test_app(pool.clone());
     let a = seed_actors(&seed).await;
     let conv = start_conversation(&seed, &a).await;
-    let ai = FakeAi::with(vec![Paced(vec!["慢慢想"], Duration::from_millis(500))]);
+    let ai = FakeAi::with(vec![Paced(vec!["慢慢想"], Duration::from_millis(1500))]);
     let app = test_app_with_config(pool, ai, short_timeout());
     let (status, events) = student_says_events(&app, &a, &conv, "我會拉桿").await;
     assert_eq!(status, StatusCode::OK);
@@ -101,7 +101,7 @@ async fn retry_stream_is_not_cut_off_by_the_general_timeout(pool: PgPool) {
     let a = seed_actors(&seed).await;
     let conv = start_conversation(&seed, &a).await;
     seed_student_message(&pool, &conv, "我會拉桿").await;
-    let ai = FakeAi::with(vec![Paced(vec!["慢慢想"], Duration::from_millis(500))]);
+    let ai = FakeAi::with(vec![Paced(vec!["慢慢想"], Duration::from_millis(1500))]);
     let app = test_app_with_config(pool, ai, short_timeout());
     let res = send(
         &app,
