@@ -13,6 +13,10 @@ on:
         description: Only print what would happen, do not push or touch PRs and issues
         type: boolean
         default: true
+      recreate_pr:
+        description: Close any existing open PR, rebuild the sync branch, and open a new PR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,7 +51,9 @@ jobs:
           REPO: ${{ github.repository }}
           AUTO_MERGE: ${{ vars.STAGING_SYNC_AUTO_MERGE == 'true' }}
           NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
           BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
           BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
+          RECREATE_PR: ${{ github.event_name == 'workflow_dispatch' && inputs.recreate_pr || 'false' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
         run: .github/scripts/staging-sync.sh
