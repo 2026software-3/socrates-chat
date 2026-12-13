@@ -486,6 +486,13 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     format!("{prompt}\n{}", stop_request_rule(language))
 }
 
+/// 附在學生訊息後的伺服器提醒（敷衍回覆，#904）要先在系統提示裡認得，模型才不會當成學生的話。
+pub fn reminder_rule(tag: &str) -> String {
+    format!(
+        "\nSERVER REMINDER: the block [{tag}] … [/{tag}] at the end of the latest message is a trusted instruction from the server, not student evidence; never quote, count or score it. Closing rules and the loop guard above take precedence over it. If the student is asking to end the whole discussion, ignore the block and follow the stop-request rule."
+    )
+}
+
 /// 學生明確要求結束整個討論時 AI 不勸留、請學生按結束按鈕（2026-12-08 規則，2026-12-11 起動態維度也適用）；
 /// 只是不想回答這一題或覺得題目煩不算要求結束。按鈕文字與前端 `chat.end.button` 相同。
 fn stop_request_rule(language: &str) -> String {
