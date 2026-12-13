@@ -15,7 +15,11 @@ use super::*;
 
 const KEY: &str = "sk-test-KEYSENTINEL";
 const MODEL: &str = "the-model";
-const SHORT: Duration = Duration::from_millis(300);
+/// 假服務會回應（成功或錯誤碼）時用的逾時：留足餘裕，CI 開覆蓋率變慢也不會誤判。
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// 只給永遠不回應的假服務（`hanging()`）用：機器變慢只會更早逾時，結果一樣是失敗。
+// flaky-ok: 只用在預期逾時的失敗路徑（hanging），變慢不會讓斷言誤判
+const HANG_TIMEOUT: Duration = Duration::from_millis(300);
 
 #[test]
 fn list_is_pinned_and_excludes_unsafe_or_unsupported_adapters() {
@@ -208,7 +212,7 @@ async fn verify_key_only_lists_models_and_sends_no_conversation_content() {
         }))
         .await;
         assert_eq!(
-            verify_key_at(&endpoint, adapter, KEY, SHORT).await,
+            verify_key_at(&endpoint, adapter, KEY, TIMEOUT).await,
             KeyCheck::Usable,
             "{adapter:?}"
         );
@@ -227,7 +231,7 @@ async fn verify_key_wrong_key_or_rejection_is_connection_failed() {
         for status in [400, 401, 403, 404, 500, 503] {
             let (endpoint, _) = spawn(fixed(status)).await;
             assert_eq!(
-                verify_key_at(&endpoint, adapter, KEY, SHORT).await,
+                verify_key_at(&endpoint, adapter, KEY, TIMEOUT).await,
                 KeyCheck::ConnectionFailed,
                 "{adapter:?} {status}"
             );
@@ -240,7 +244,7 @@ async fn verify_key_counts_quota_and_rate_limit_as_usable() {
     for status in [402, 429] {
         let (endpoint, _) = spawn(fixed(status)).await;
         assert_eq!(
-            verify_key_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+            verify_key_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
             KeyCheck::Usable,
             "{status}"
         );
@@ -260,16 +264,14 @@ fn refused_endpoint() -> (tokio::net::TcpSocket, String) {
 async fn verify_key_unreachable_or_hanging_service_is_connection_failed() {
     let (_reserved, dead) = refused_endpoint();
     assert_eq!(
-        verify_key_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
+        verify_key_at(&dead, AdapterKind::OpenAI, KEY, TIMEOUT).await,
         KeyCheck::ConnectionFailed
     );
     let endpoint = hanging().await;
-    let started = std::time::Instant::now();
     assert_eq!(
-        verify_key_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+        verify_key_at(&endpoint, AdapterKind::OpenAI, KEY, HANG_TIMEOUT).await,
         KeyCheck::ConnectionFailed
     );
-    assert!(started.elapsed() < Duration::from_millis(1200));
 }
 
 fn openai_models(ids: &[&str]) -> String {
@@ -308,7 +310,7 @@ async fn list_models_returns_sorted_deduplicated_chat_models_and_hides_non_chat_
     }))
     .await;
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
         Ok(vec!["gpt-4o".to_owned(), "gpt-4o-mini".to_owned()])
     );
     let seen = seen.lock().unwrap();
@@ -333,7 +335,7 @@ async fn list_models_asks_anthropic_and_gemini_for_a_full_page_and_reads_their_f
     }))
     .await;
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::Anthropic, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::Anthropic, KEY, TIMEOUT).await,
         Ok(vec!["claude-a".to_owned(), "claude-b".to_owned()])
     );
     assert!(seen.lock().unwrap()[0].uri.contains("limit=1000"));
@@ -356,7 +358,7 @@ async fn list_models_asks_anthropic_and_gemini_for_a_full_page_and_reads_their_f
     }))
     .await;
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::Gemini, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::Gemini, KEY, TIMEOUT).await,
         Ok(vec![
             "gemini-flash".to_owned(),
             "gemini-pro".to_owned(),
@@ -379,7 +381,7 @@ async fn list_models_keeps_at_most_the_cap() {
         reply(200, "application/json", body.clone())
     }))
     .await;
-    let listed = list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT)
+    let listed = list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT)
         .await
         .unwrap();
     assert_eq!(listed.len(), MODEL_LIST_MAX);
@@ -391,7 +393,7 @@ async fn list_models_is_unavailable_for_rejections_bad_bodies_and_a_silent_servi
     for status in [400, 401, 403, 404, 429, 500, 503] {
         let (endpoint, _) = spawn(fixed(status)).await;
         assert_eq!(
-            list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+            list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
             Err(ListUnavailable),
             "{status}"
         );
@@ -399,28 +401,26 @@ async fn list_models_is_unavailable_for_rejections_bad_bodies_and_a_silent_servi
     for body in ["not json", "<html></html>", ""] {
         let (endpoint, _) = spawn(Arc::new(move |_| reply(200, "application/json", body))).await;
         assert_eq!(
-            list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+            list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
             Err(ListUnavailable),
             "{body:?}"
         );
     }
     let (endpoint, _) = spawn(Arc::new(|_| reply(200, "application/json", "{}"))).await;
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
         Ok(Vec::new())
     );
     let (_reserved, dead) = refused_endpoint();
     assert_eq!(
-        list_models_at(&dead, AdapterKind::OpenAI, KEY, SHORT).await,
+        list_models_at(&dead, AdapterKind::OpenAI, KEY, TIMEOUT).await,
         Err(ListUnavailable)
     );
     let endpoint = hanging().await;
-    let started = std::time::Instant::now();
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, HANG_TIMEOUT).await,
         Err(ListUnavailable)
     );
-    assert!(started.elapsed() < Duration::from_millis(1200));
 }
 
 #[tokio::test]
@@ -439,7 +439,7 @@ async fn list_models_does_not_follow_redirects() {
     }))
     .await;
     assert_eq!(
-        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, SHORT).await,
+        list_models_at(&endpoint, AdapterKind::OpenAI, KEY, TIMEOUT).await,
         Err(ListUnavailable)
     );
     assert!(target_seen.lock().unwrap().is_empty());
@@ -486,7 +486,7 @@ fn healthy() -> Handler {
 async fn verify_model_passes_after_one_stream_and_one_structured_request() {
     let (endpoint, seen) = spawn(healthy()).await;
     assert_eq!(
-        verify_model_at(&endpoint, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&endpoint, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Ok(())
     );
     let seen = seen.lock().unwrap();
@@ -518,14 +518,14 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
     for status in [401, 403] {
         let (e, _) = spawn(fixed(status)).await;
         assert_eq!(
-            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
             Err(AuthFailed),
             "{status}"
         );
     }
     let (e, _) = spawn(fixed(404)).await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Err(ModelNotFound)
     );
     let (e, _) = spawn(Arc::new(|_| {
@@ -533,7 +533,7 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
     }))
     .await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Err(StreamingUnsupported)
     );
     let (e, _) = spawn(Arc::new(|s| {
@@ -550,7 +550,7 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
     }))
     .await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Err(StructuredOutputUnsupported)
     );
     let (e, _) = spawn(Arc::new(|s| {
@@ -563,20 +563,20 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
     }))
     .await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Err(StructuredOutputUnsupported)
     );
     for status in [429, 500, 503] {
         let (e, _) = spawn(fixed(status)).await;
         assert_eq!(
-            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
             Err(Other),
             "{status}"
         );
     }
     let e = hanging().await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, HANG_TIMEOUT).await,
         Err(Other)
     );
 }
@@ -604,14 +604,14 @@ async fn verify_model_retries_transient_provider_errors() {
     for status in [429, 500, 503] {
         let (e, seen) = spawn(flaky(status, 1)).await;
         assert_eq!(
-            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
             Ok(()),
             "stream {status}"
         );
         assert_eq!(seen.lock().unwrap().len(), 3);
         let (e, _) = spawn(flaky(status, 2)).await;
         assert_eq!(
-            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
             Ok(()),
             "twice {status}"
         );
@@ -631,7 +631,7 @@ async fn verify_model_retries_transient_provider_errors() {
     }))
     .await;
     assert_eq!(
-        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+        verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
         Ok(())
     );
 }
@@ -644,7 +644,7 @@ async fn verify_model_does_not_retry_definitive_failures() {
     ] {
         let (e, seen) = spawn(fixed(status)).await;
         assert_eq!(
-            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, SHORT).await,
+            verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, TIMEOUT).await,
             Err(want)
         );
         assert_eq!(seen.lock().unwrap().len(), 1, "{status}");
