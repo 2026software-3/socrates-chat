@@ -148,6 +148,14 @@ fn without_layer(prompt: &str) -> String {
     format!("{}{}", &prompt[..start], &prompt[end..])
 }
 
+/// 伺服器提醒的標籤每次請求都隨機（學生才無法冒充）；比對兩組前換成固定字樣。
+fn untagged(text: &str) -> String {
+    regex::Regex::new("system-note-[0-9a-f]{32}")
+        .unwrap()
+        .replace_all(text, "system-note")
+        .into_owned()
+}
+
 #[test]
 fn strategy_prompt_minus_its_layer_is_the_control_prompt() {
     let registry = two_line_registry();
@@ -291,14 +299,14 @@ async fn ab_conversations_get_a_fixed_recorded_arm_and_the_same_base_prompt(pool
     assert!(!c.system.contains("PHASE_A_SEMANTIC_STRATEGY"));
     assert!(s.system.contains("PHASE_A_SEMANTIC_STRATEGY"));
     assert_eq!(
-        without_layer(&s.system),
-        c.system,
+        untagged(&without_layer(&s.system)),
+        untagged(&c.system),
         "the arms differ only by the strategy layer"
     );
     let turns = |r: &socrates_chat_backend::ai::AiRequest| {
         r.messages
             .iter()
-            .map(|m| format!("{:?}:{}", m.role, m.content))
+            .map(|m| format!("{:?}:{}", m.role, untagged(&m.content)))
             .collect::<Vec<_>>()
     };
     assert_eq!(turns(s), turns(c), "both arms see the same history");
