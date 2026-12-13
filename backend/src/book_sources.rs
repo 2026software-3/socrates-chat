@@ -216,9 +216,10 @@ impl HttpBookSource {
         }
 
         let found: Vec<_> = self
-            .lookup_google(query)
+            .google_editions(query)
             .await?
             .into_iter()
+            .map(|edition| edition.book)
             .filter(|b| matches_query(b, query))
             .collect();
         if !found.is_empty() {
@@ -230,15 +231,6 @@ impl HttpBookSource {
             .await?
             .into_iter()
             .map(|e| e.book)
-            .collect())
-    }
-
-    async fn lookup_google(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        Ok(self
-            .google_search(query)
-            .await?
-            .iter()
-            .filter_map(google_candidate)
             .collect())
     }
 
@@ -282,7 +274,7 @@ impl HttpBookSource {
         Ok(items.clone())
     }
 
-    async fn google_recommendations(
+    async fn google_editions(
         &self,
         query: &str,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
@@ -649,7 +641,7 @@ impl BookSource for HttpBookSource {
         query: &str,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
         match source {
-            RecommendationSource::GoogleBooks => self.google_recommendations(query).await,
+            RecommendationSource::GoogleBooks => self.google_editions(query).await,
             RecommendationSource::OpenLibrary => self.openlibrary_with_budget(query, true).await,
         }
     }

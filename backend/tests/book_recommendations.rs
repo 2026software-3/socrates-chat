@@ -1422,6 +1422,17 @@ async fn chinese_discussion_can_recommend_verified_english_external_edition(pool
 
 #[sqlx::test]
 async fn google_detail_language_and_subtitle_are_verified_before_recommendation(pool: PgPool) {
+    assert_google_detail_language_recommendation(pool, "zh-TW").await;
+}
+
+#[sqlx::test]
+async fn google_detail_generic_chinese_is_recommendable_despite_simplified_search_label(
+    pool: PgPool,
+) {
+    assert_google_detail_language_recommendation(pool, "zh").await;
+}
+
+async fn assert_google_detail_language_recommendation(pool: PgPool, language: &'static str) {
     use axum::{Json, extract::Query, routing::get};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1432,10 +1443,10 @@ async fn google_detail_language_and_subtitle_are_verified_before_recommendation(
             assert_eq!(query["q"], "\"選擇：一場價值之旅\" \"Synthetic Author\"");
             Json(json!({"items":[{"id":"synthetic-volume","volumeInfo":{"title":"選擇","language":"zh-CN"}}]}))
         }))
-        .route("/volumes/synthetic-volume", get(|| async { Json(json!({
+        .route("/volumes/synthetic-volume", get(move || async move { Json(json!({
             "id":"synthetic-volume", "volumeInfo": {
                 "title":"選擇", "subtitle":"一場價值之旅【十周年新版，收錄獨家序言】",
-                "authors":["Synthetic Author"], "language":"zh-TW"
+                "authors":["Synthetic Author"], "language":language
             }
         })) }))
         .route("/search.json", get(move || { counted.fetch_add(1, Ordering::SeqCst); async { Json(json!({"docs":[]})) } }));
@@ -1458,7 +1469,7 @@ async fn google_detail_language_and_subtitle_are_verified_before_recommendation(
     let result = settled(&app, &actors, &conv).await;
     assert_eq!(result["status"], "ready");
     let edition = &result["recommendations"][0]["editions"][0];
-    assert_eq!(edition["language"], "zh-TW");
+    assert_eq!(edition["language"], language);
     assert_eq!(
         edition["title"],
         "選擇: 一場價值之旅【十周年新版，收錄獨家序言】"
