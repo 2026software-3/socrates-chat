@@ -9,6 +9,7 @@
 #      AUTO_MERGE (true|false, default false), RECREATE_PR (true|false, default false),
 #      DRY_RUN (true|false, default false), RESULT_FILE (optional path to write key=value results),
 #      CONFLICT_LABEL (deploy-conflict), NOTIFY (GitHub login mentioned in the conflict issue),
+#      BOT_SLUG (app slug used in mention hints, default socrates-staging-sync),
 #      BOT_NAME / BOT_EMAIL (author of the merge commit)
 # Run it from a full checkout (fetch-depth 0) whose credentials can push.
 set -euo pipefail
@@ -23,6 +24,7 @@ DRY_RUN="${DRY_RUN:-false}"
 RESULT_FILE="${RESULT_FILE:-}"
 CONFLICT_LABEL="${CONFLICT_LABEL:-deploy-conflict}"
 NOTIFY="${NOTIFY:-Ray05202006}"
+BOT_SLUG="${BOT_SLUG:-socrates-staging-sync}"
 BOT_NAME="${BOT_NAME:-github-actions[bot]}"
 BOT_EMAIL="${BOT_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
 
@@ -87,7 +89,7 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
     echo "衝突檔案："
     printf -- '- `%s`\n' "${conflicts[@]}"
     echo
-    echo "處理：從 \`$STAGING_BRANCH\` 開分支、合入 \`origin/$MAIN_BRANCH\` 並解衝突，再以 \`chore(merge)\` PR 合進 \`$STAGING_BRANCH\`（用 merge commit，不要 squash）。合入後下次同步會自動關閉這個 issue。"
+    echo "處理：從 \`$STAGING_BRANCH\` 開分支、合入 \`origin/$MAIN_BRANCH\` 並解衝突，再以 \`chore(merge)\` PR 合進 \`$STAGING_BRANCH\`（用 merge commit，不要 squash）。合入後下次同步會自動關閉這個 issue，也可在此留言 \`@${BOT_SLUG}\` 立即重跑。"
   } >"$WORK/conflict.md"
   write "ensure label $CONFLICT_LABEL" gh label create "$CONFLICT_LABEL" --repo "$REPO" --color B60205 --description "main 與 staging 自動同步時有衝突" --force
   issue=$(open_conflict_issue)
@@ -117,6 +119,11 @@ fi
   else
     echo "無新增 migration。"
   fi
+  echo
+  echo "### 手動觸發機器人"
+  echo "GitHub 自建 App 不會出現在 \`@\` 自動補齊清單，可直接複製下方指令留言："
+  echo "- 更新此 PR（或關閉後再開新 PR）：\`@${BOT_SLUG}\`"
+  echo "- 關閉此 PR 並重新開一張新的：\`@${BOT_SLUG} recreate\`"
 } >"$WORK/body.md"
 
 # Push only when the result differs from what the remote branch already holds (a merge commit's hash

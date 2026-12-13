@@ -5,7 +5,8 @@
 #      STAGING_DEPLOY_URL / STAGING_DEPLOYED_AT (shown in the PR body),
 #      RECREATE_PR (true|false, default false), DRY_RUN (true|false),
 #      RESULT_FILE (optional path to write key=value results),
-#      CONFLICT_LABEL (prod-promote-conflict), NOTIFY (login mentioned in the issue), BOT_NAME / BOT_EMAIL
+#      CONFLICT_LABEL (prod-promote-conflict), NOTIFY (login mentioned in the issue),
+#      BOT_SLUG (app slug used in mention hints, default socrates-staging-sync), BOT_NAME / BOT_EMAIL
 # Run it from a full checkout (fetch-depth 0) whose credentials can push.
 set -euo pipefail
 
@@ -18,6 +19,7 @@ DRY_RUN="${DRY_RUN:-false}"
 RESULT_FILE="${RESULT_FILE:-}"
 CONFLICT_LABEL="${CONFLICT_LABEL:-prod-promote-conflict}"
 NOTIFY="${NOTIFY:-Ray05202006}"
+BOT_SLUG="${BOT_SLUG:-socrates-staging-sync}"
 BOT_NAME="${BOT_NAME:-github-actions[bot]}"
 BOT_EMAIL="${BOT_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
 STAGING_DEPLOY_URL="${STAGING_DEPLOY_URL:-}"
@@ -86,7 +88,7 @@ refuse() {
     echo
     cat "$details"
     echo
-    echo "處理：人工以 \`$INTEL_BRANCH\` 為基底合入 \`$STAGING_BRANCH\` 並解決後開 \`chore(release)\` PR（merge commit，不要 squash）。問題消失後下次執行會自動關閉這個 issue。"
+    echo "處理：人工以 \`$INTEL_BRANCH\` 為基底合入 \`$STAGING_BRANCH\` 並解決後開 \`chore(release)\` PR（merge commit，不要 squash）。問題消失後下次執行會自動關閉這個 issue，也可在此留言 \`@${BOT_SLUG}\` 立即重跑。"
   } >"$WORK/issue.md"
   write "ensure label $CONFLICT_LABEL" gh label create "$CONFLICT_LABEL" --repo "$REPO" --color B60205 --description "staging 發布到正式時需要人工處理" --force
   local issue
@@ -169,6 +171,11 @@ title="chore(release): 正式環境更新到 staging 版本（$commit_count 個�
   echo "### 帶進正式的提交（$commit_count 個，不含 merge commit）"
   git log --no-merges --format='- %s' -n 80 "$intel_sha..$staging_sha"
   (( commit_count <= 80 )) || echo "- …另有 $((commit_count - 80)) 個提交"
+  echo
+  echo "### 手動觸發機器人"
+  echo "GitHub 自建 App 不會出現在 \`@\` 自動補齊清單，可直接複製下方指令留言："
+  echo "- 更新此 PR（或關閉後再開新 PR）：\`@${BOT_SLUG}\`"
+  echo "- 關閉此 PR 並重新開一張新的：\`@${BOT_SLUG} recreate\`"
 } >"$WORK/body.md"
 
 # Push only when the result differs from what the remote branch already holds (a merge commit's hash changes
