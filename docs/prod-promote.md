@@ -8,13 +8,21 @@ staging 部署成功後，自動開（或更新）**一個**滾動的發布 PR�
 
 | 項目 | 內容 |
 | --- | --- |
-| Workflow | `.github/workflows/staging-promote.yml`（放在 main，因為 `workflow_run` 只認預設分支） |
-| 腳本 | `.github/scripts/staging-promote.sh`，測試 `.github/scripts/staging-promote.test.sh`（CI 的 `scripts` job 會跑） |
-| 觸發 | 「Staging deploy (msi_cubi)」在 `deploy/msi-cubi-staging` 上**成功**之後；也可手動 `gh workflow run staging-promote.yml -f dry_run=false`（可加 `-f staging_sha=<sha>`） |
+| Workflow | `.github/workflows/staging-promote.yml`（放在 main，因為 `workflow_run` 只認預設分支），另由 `.github/workflows/staging-bot-mention.yml` 處理留言 `@` 觸發 |
+| 腳本 | `.github/scripts/staging-promote.sh`、`staging-bot-mention.sh`，測試 `.github/scripts/staging-promote.test.sh`、`staging-bot-mention.test.sh`（CI 的 `scripts` job 會跑） |
+| 觸發 | 「Staging deploy (msi_cubi)」在 `deploy/msi-cubi-staging` 上**成功**之後；也可手動 `gh workflow run staging-promote.yml -f dry_run=false`（可加 `-f staging_sha=<sha>`、`-f recreate_pr=true`）或在發布 PR／衝突 issue 留言 `@socrates-staging-sync[bot]` |
 | 發布分支 | `auto/staging-into-intel`，每次重建（機器人專用，用 `--force-with-lease` 更新；內容沒變就不重推） |
 | PR | `auto/staging-into-intel` → `deploy/msi-cubi-intel`，標題 `chore(release): 正式環境更新到 staging 版本（N 個提交、M 個 migration）` |
 
 **只發布已部署的 staging commit。** 腳本拿的是那次成功部署的 head SHA，不是 staging 分支現在的 head：部署成功之後才推到 staging 的提交（還在等核准）不會被帶進發布 PR。
+
+## 留言 `@` 觸發
+
+在發布 PR 或 `prod-promote-conflict` 衝突 issue 留言開頭標記 `@socrates-staging-sync[bot]`（或 `@socrates-staging-sync`）即可觸發執行（需具備 repo `write`／`maintain`／`admin` 權限；也可在任意 PR／issue 明確加上 `promote`）：
+
+- `@socrates-staging-sync` / `@socrates-staging-sync promote`：更新既有的發布 PR（若無開啟中的 PR 則開新的）。
+- `@socrates-staging-sync recreate` / `@socrates-staging-sync promote recreate`（也接受 `reopen`、`fresh`、`new`、`重開`、`重新開`、`重開PR`、`重新開PR`）：關掉目前開啟中的發布 PR、重建發布分支並重新開一張新的 PR（仍永不自動合併）。
+- 可在 `promote` 後面附上 40 字元 `staging_sha` 指定要發布的 staging commit。
 
 ## 為什麼不是直接從 staging 開 PR
 
