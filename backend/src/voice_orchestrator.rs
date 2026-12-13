@@ -255,6 +255,8 @@ pub struct DirectVoiceConfig {
     pub tts_url: Option<String>,
     /// 獨立語音節點（S-21）的固定環境節點：`http://host:port`，不含路徑。
     pub node_url: Option<String>,
+    /// 上述環境節點的 bearer 密鑰（`VOICE_NODE_TOKEN`）；節點沒設定時為 `None`。
+    pub node_token: Option<crate::voice_service_nodes::NodeToken>,
     pub asr_model: Option<String>,
     pub tts_model: Option<String>,
     pub tts_voice: Option<String>,

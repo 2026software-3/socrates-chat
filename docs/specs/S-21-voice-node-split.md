@@ -46,7 +46,7 @@
 | 會話端點 | `ws(s)://{host}:{port}/v1/session`，一場語音一條連線 |
 | 健康端點 | 同主機同埠 `GET /health`，回 JSON：`{"protocol":[1],"ready":true,"sessions":0,"max_sessions":4}`。HTTP 2xx 且 `protocol` 含本體支援的版本才算健康 |
 | 版本協商 | 本體只連 `protocol` 含自己支援版本的節點；版本不合就標為不健康（不是靜默壞掉），這是「只改語音不影響本體」的保險 |
-| 驗證 | 主要靠 tailnet ACL 與只綁內網介面（S-19.1 第 6 節）。另有**可選**的 bearer 密鑰：節點與本體各設環境變數 `VOICE_NODE_TOKEN`（同一組值）。設定後 `/v1/session` 與 `/metrics` 要求 `Authorization: Bearer <token>`，不符回 401 且不升級連線；`/health` 不需密鑰。未設定時行為與沒有密鑰相同。密鑰不進資料庫、不進日誌、不在管理頁顯示；比對採常數時間。 |
+| 驗證 | 主要靠 tailnet ACL 與只綁內網介面（S-19.1 第 6 節）。另有**可選**的 bearer 密鑰：節點與本體各設同一組密鑰（節點端為環境變數 `VOICE_NODE_TOKEN`；本體端，環境節點用 `VOICE_NODE_TOKEN`，管理頁登錄的 `session` 節點在表單填入同一組值）。設定後 `/v1/session` 與 `/metrics` 要求 `Authorization: Bearer <token>`，不符回 401 且不升級連線；`/health` 不需密鑰。未設定時行為與沒有密鑰相同。管理頁登錄的密鑰以 `TEACHER_KEY_ENCRYPTION_KEYS` 加密後存入 `voice_service_nodes.token_ciphertext`，只能設定或清除，不回傳明文；管理頁只顯示是否已設定。密鑰不進日誌；比對採常數時間。 |
 | 位址限制 | 沿用 S-19 7.1 的「只允許內網寫法」檢查 |
 
 ### 4.1 本體 → 節點
@@ -88,8 +88,8 @@
 ## 5. 本體的改動
 
 - 新增「節點場次」狀態機（取代 `voice_orchestrator::run_session` 的對話側）：把節點事件接進既有的 `submit_message`、`rejoin_message`、`begin_text_stream`、`record_heard`，其中語音面邏輯（VAD、ASR、斷句、TTS）全部移出。
-- 沿用 S-19 的節點登錄（`voice_nodes`：`realtime_url`、`max_sessions`、`status`、健康探測、選節點、連線失敗改選）。需要的 schema 變更（只往前加 migration）：`token_hash` 改為可為空（新協定不用密鑰），並新增 `protocol` 欄位區分舊 cascade 節點與本規格節點。
-- 健康探測改為讀 `/health` 的 `protocol` 欄位。
+- 沿用語音服務節點登錄（`voice_service_nodes`，種類 `session`：健康探測、選節點、場次名額、連線失敗改選）。schema 變更有兩筆往前加的 migration：`20261212000100` 讓 `kind` 的 CHECK 加入 `session`；`20261214000100` 新增 `token_key_id`、`token_ciphertext`（加密密鑰），並限定只有 `session` 節點可以有密鑰。原先規劃的 `token_hash` 與 `protocol` 欄位不需要：版本由每次健康探測讀取 `/health` 的 `protocol`。
+- 健康探測讀 `/health` 的 `protocol` 欄位（`node_health_ok`）；環境節點（`VOICE_NODE_URL`）帶上 `VOICE_NODE_TOKEN`；管理頁登錄的 `session` 節點帶上自己加密保存的密鑰。401 會標記節點不健康，日誌只寫節點編號，不寫密鑰。
 - 管理頁沿用 `admin/services`：同一個對話框新增「語音節點」（位址、場次上限、暫停）。
 - **移除（最後一步，見第 7 節）**：`voice_vad.rs`、`voice_sentence.rs`、`voice_orchestrator.rs` 的語音面、`voice_service_nodes.rs` 與 `admin_voice_service_nodes.rs`、`VOICE_*` 環境變數、`ort` 與 `rustfft` 依賴、舊 sglang cascade 路徑（`cascade.rs` 的 `relay` 與 `/internal/cascade/*`）。資料表照 forward-only 規則另開 migration 清理。
 

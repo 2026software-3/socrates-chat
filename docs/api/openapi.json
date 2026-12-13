@@ -19660,6 +19660,13 @@
           "name": {
             "type": "string"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。"
+          },
           "url": {
             "type": "string",
             "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。\n`http://` 或 `https://`，主機必須是內網"
@@ -20831,6 +20838,13 @@
             ],
             "description": "`active`／`draining`／`disabled`"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動"
+          },
           "url": {
             "type": [
               "string",
@@ -20849,7 +20863,8 @@
           "status",
           "healthy",
           "in_flight",
-          "read_only"
+          "read_only",
+          "token_set"
         ],
         "properties": {
           "healthy": {
@@ -20879,6 +20894,10 @@
           "status": {
             "type": "string",
             "description": "`active`／`draining`／`disabled`"
+          },
+          "token_set": {
+            "type": "boolean",
+            "description": "是否已設定節點密鑰（只回報有沒有，不回報內容）"
           },
           "url": {
             "type": "string"

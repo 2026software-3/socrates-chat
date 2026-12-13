@@ -902,7 +902,7 @@ pub(crate) async fn list(
     view.voice_service_nodes = service_nodes
         .into_iter()
         .filter_map(|node| {
-            let row = crate::admin_voice_service_nodes::view(&state, &node);
+            let row = crate::admin_voice_service_nodes::view(&state, &node, node.token.is_some());
             Some(ServiceVoiceServiceNode {
                 service: voice.remove(&voice_service_node_name(node.kind, node.id))?,
                 id: row.id,
@@ -1452,6 +1452,7 @@ mod tests {
                 name: "ASR 1".into(),
                 url: "http://100.64.0.1:8101/v1".into(),
                 status: crate::voice_nodes::NodeStatus::Active,
+                token: None,
             }],
         );
         // 兩個語音節點都在檢查中；原本設定的 asr 與 voice-service 同目標，應被去重。

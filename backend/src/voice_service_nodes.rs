@@ -24,6 +24,7 @@ use crate::{
     AppState,
     metrics::Metrics,
     mutex::lock,
+    teacher_key_crypto::KeyCipher,
     voice_nodes::{
         FAILURES_TO_DEGRADE, LIST_TTL, NodeId, NodeStatus, PROBE_INTERVAL, PROBE_TIMEOUT,
     },
@@ -74,6 +75,8 @@ pub struct ServiceNode {
     pub name: String,
     pub url: String,
     pub status: NodeStatus,
+    /// 節點的 bearer 密鑰（S-21）：環境節點來自 `VOICE_NODE_TOKEN`，管理頁登錄的節點來自加密保存的密文。沒有就是 `None`。
+    pub token: Option<NodeToken>,
 }
 
 impl ServiceNode {
@@ -93,6 +96,7 @@ impl ServiceNode {
             .into(),
             url: url.to_string(),
             status: NodeStatus::Active,
+            token: None,
         }
     }
 
@@ -155,7 +159,15 @@ pub fn health_url(kind: Kind, base_url: &str) -> Option<Url> {
     Some(url)
 }
 
-type Row = (Uuid, String, String, String, String);
+type Row = (
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<Vec<u8>>,
+);
 
 #[derive(Default)]
 struct Cache {
@@ -163,8 +175,31 @@ struct Cache {
     checked: Option<Instant>,
 }
 
+/// 語音節點的 bearer 密鑰（`VOICE_NODE_TOKEN`，S-21）。只送給環境的語音節點；`Debug` 不顯示內容，避免進入日誌。
+#[derive(Clone)]
+pub struct NodeToken(Arc<str>);
+
+impl NodeToken {
+    pub fn new(token: String) -> Self {
+        Self(Arc::from(token))
+    }
+
+    /// `Authorization` 標頭的值。
+    pub fn authorization(&self) -> String {
+        format!("Bearer {}", self.0)
+    }
+}
+
+impl std::fmt::Debug for NodeToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NodeToken(<redacted>)")
+    }
+}
+
 pub struct VoiceServiceNodes {
     env: Vec<ServiceNode>,
+    /// 解開節點密鑰密文的金鑰（與教師 key 相同的 `TEACHER_KEY_ENCRYPTION_KEYS`）；沒有就讀不到管理頁設定的密鑰。
+    token_cipher: Option<Arc<KeyCipher>>,
     /// 讀資料庫時持有這把鎖：並行的呼叫會等到新資料，而不是拿到還沒載入的空清單。
     cache: tokio::sync::Mutex<Cache>,
     /// 管理 API 改了節點：下一次讀取一定重讀資料庫。
@@ -189,6 +224,7 @@ impl VoiceServiceNodes {
                 .into_iter()
                 .chain(env_tts.map(|url| ServiceNode::env(Kind::Tts, url)))
                 .collect(),
+            token_cipher: None,
             cache: tokio::sync::Mutex::default(),
             stale: AtomicBool::new(false),
             failures: Mutex::default(),
@@ -197,12 +233,43 @@ impl VoiceServiceNodes {
         }
     }
 
-    /// 設定固定存在的語音節點環境節點（`VOICE_NODE_URL`）。
+    /// 設定固定存在的語音節點環境節點（`VOICE_NODE_URL`）與它的密鑰（`VOICE_NODE_TOKEN`）。
     #[must_use]
-    pub fn with_env_session(mut self, url: Option<&str>) -> Self {
-        self.env
-            .extend(url.map(|url| ServiceNode::env(Kind::Session, url)));
+    pub fn with_env_session(mut self, url: Option<&str>, token: Option<NodeToken>) -> Self {
+        self.env.extend(url.map(|url| {
+            let mut node = ServiceNode::env(Kind::Session, url);
+            node.token = token.clone();
+            node
+        }));
         self
+    }
+
+    /// 設定解開節點密鑰密文的金鑰（`TEACHER_KEY_ENCRYPTION_KEYS`）。
+    #[must_use]
+    pub fn with_token_cipher(mut self, cipher: Option<Arc<KeyCipher>>) -> Self {
+        self.token_cipher = cipher;
+        self
+    }
+
+    /// 管理頁保存的密文 → 節點密鑰。讀不到（沒有金鑰、或金鑰已換）時記下節點編號，節點照常連線（會因缺密鑰被拒，計入不健康）。
+    fn open_token(
+        &self,
+        id: Uuid,
+        key_id: Option<String>,
+        ciphertext: Option<Vec<u8>>,
+    ) -> Option<NodeToken> {
+        let (key_id, ciphertext) = (key_id?, ciphertext?);
+        let opened = self
+            .token_cipher
+            .as_ref()
+            .map(|cipher| cipher.decrypt(&key_id, &ciphertext));
+        match opened {
+            Some(Ok(token)) => Some(NodeToken::new(token)),
+            _ => {
+                tracing::warn!(node = %id, "voice node token cannot be opened");
+                None
+            }
+        }
     }
 
     /// 同 [`Self::new`]，並把每次節點請求的結果記進指標（`socrates_voice_service_requests_total`）。
@@ -233,7 +300,8 @@ impl VoiceServiceNodes {
         let read = tokio::time::timeout(
             Duration::from_secs(1),
             sqlx::query_as::<_, Row>(
-                "SELECT id, name, kind, url, status FROM voice_service_nodes ORDER BY name",
+                "SELECT id, name, kind, url, status, token_key_id, token_ciphertext
+                 FROM voice_service_nodes ORDER BY name",
             )
             .fetch_all(pool),
         )
@@ -242,13 +310,14 @@ impl VoiceServiceNodes {
             Ok(Ok(rows)) => {
                 cache.nodes = rows
                     .into_iter()
-                    .filter_map(|(id, name, kind, url, status)| {
+                    .filter_map(|(id, name, kind, url, status, key_id, ciphertext)| {
                         Some(ServiceNode {
                             id: NodeId::Db(id),
                             kind: Kind::parse(&kind)?,
                             name,
                             url,
                             status: NodeStatus::parse(&status)?,
+                            token: self.open_token(id, key_id, ciphertext),
                         })
                     })
                     .collect();
@@ -663,6 +732,29 @@ mod tests {
         assert_eq!(Kind::parse("llm"), None);
     }
 
+    #[test]
+    fn the_env_session_node_carries_its_token_and_others_do_not() {
+        let nodes = VoiceServiceNodes::new(None, None).with_env_session(
+            Some("http://127.0.0.1:8300"),
+            Some(NodeToken::new("s3cret".into())),
+        );
+        let env = nodes
+            .env
+            .iter()
+            .find(|node| node.kind == Kind::Session)
+            .unwrap();
+        let token = env
+            .token
+            .as_ref()
+            .expect("the env session node carries the token");
+        assert_eq!(token.authorization(), "Bearer s3cret");
+        // Debug 不顯示密鑰內容（節點本身的 Debug 也不會洩漏）
+        assert!(!format!("{token:?}").contains("s3cret"));
+        assert!(!format!("{env:?}").contains("s3cret"));
+        // 管理頁登錄的節點沒有環境的密鑰
+        assert!(node_at("http://10.0.0.5:8300").token.is_none());
+    }
+
     fn node_at(url: &str) -> ServiceNode {
         ServiceNode {
             id: NodeId::Db(Uuid::new_v4()),
@@ -670,6 +762,7 @@ mod tests {
             name: "laptop".into(),
             url: url.into(),
             status: NodeStatus::Active,
+            token: None,
         }
     }
 
@@ -730,6 +823,7 @@ mod tests {
             name: name.into(),
             url: format!("http://{name}/v1"),
             status: NodeStatus::Active,
+            token: None,
         };
         let (a, b) = (mk("a"), mk("b"));
         assert!(env.pick_key(0) < a.pick_key(0));

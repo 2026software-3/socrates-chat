@@ -225,7 +225,11 @@ impl AppState {
                 config.voice_direct.tts_url.as_deref(),
                 metrics.clone(),
             )
-            .with_env_session(config.voice_direct.node_url.as_deref()),
+            .with_env_session(
+                config.voice_direct.node_url.as_deref(),
+                config.voice_direct.node_token.clone(),
+            )
+            .with_token_cipher(config.teacher_key_cipher.clone()),
         );
         Self {
             pool,

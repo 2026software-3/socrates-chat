@@ -6,6 +6,7 @@
 
 mod common;
 
+use socrates_chat_backend::voice_service_nodes::NodeToken;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,7 +16,8 @@ use axum::{
         State, WebSocketUpgrade,
         ws::{Message as NodeMsg, WebSocket},
     },
-    response::Response,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use common::Script::*;
@@ -33,8 +35,29 @@ const FAKE_PCM_BYTES: usize = 960;
 /// 假節點收到的所有事件（文字事件原樣；二進位訊框只記長度）。
 type NodeLog = Arc<Mutex<Vec<Value>>>;
 
-async fn node_session(ws: WebSocketUpgrade, State(log): State<NodeLog>) -> Response {
-    ws.on_upgrade(move |socket| node_side(socket, log))
+/// 假節點的狀態：事件紀錄，與（若設定）它要求的 bearer 密鑰。
+#[derive(Clone)]
+struct FakeNode {
+    log: NodeLog,
+    token: Option<&'static str>,
+}
+
+async fn node_session(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(node): State<FakeNode>,
+) -> Response {
+    // 與真的節點相同：密鑰不符在升級連線之前回 401
+    if let Some(token) = node.token {
+        let expected = format!("Bearer {token}");
+        let given = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok());
+        if given != Some(expected.as_str()) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
+    ws.on_upgrade(move |socket| node_side(socket, node.log))
 }
 
 /// 假節點的行為：`session.start` 後回 `session.ready`；收到第一段音訊就「聽到」`SPOKEN` 並宣告一輪結束；
@@ -96,10 +119,10 @@ async fn node_side(socket: WebSocket, log: NodeLog) {
     }
 }
 
-async fn spawn_node(log: NodeLog) -> u16 {
+async fn spawn_node(log: NodeLog, token: Option<&'static str>) -> u16 {
     let app = Router::new()
         .route("/v1/session", axum::routing::get(node_session))
-        .with_state(log);
+        .with_state(FakeNode { log, token });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -168,13 +191,65 @@ async fn events_until_response_done(rx: &mut BrowserRx) -> Vec<Value> {
 
 #[sqlx::test]
 async fn a_turn_runs_through_the_separate_voice_node(pool: PgPool) {
+    spoken_turn_through_the_node(pool, None, None).await;
+}
+
+/// 節點要求密鑰、本體設定了同一組值：轉接要以 bearer 連上，一輪照常完成。
+#[sqlx::test]
+async fn a_turn_sends_the_node_token_as_a_bearer(pool: PgPool) {
+    spoken_turn_through_the_node(pool, Some("s3cret"), Some("s3cret")).await;
+}
+
+/// 節點要求密鑰、本體沒有設定：節點回 401，這一輪不會經過節點，也不會有任何節點事件。
+#[sqlx::test]
+async fn a_node_that_wants_a_token_refuses_a_backend_without_one(pool: PgPool) {
     register_fixture_pool(&pool);
     let log: NodeLog = Arc::default();
-    let node_port = spawn_node(log.clone()).await;
+    let node_port = spawn_node(log.clone(), Some("s3cret")).await;
+    let mut config = test_config();
+    config.voice_direct.node_url = Some(format!("http://127.0.0.1:{node_port}"));
+    let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    let port = spawn_app(app.clone()).await;
+    let (_tx, mut rx) = connect_browser(port, &conv, &a.student).await;
+    // 節點拒絕密鑰時，本體連不上任何節點，這條語音連線結束；過程中瀏覽器不會收到語音事件
+    let mut kinds: Vec<String> = Vec::new();
+    let ended = timeout(Duration::from_secs(5), async {
+        while let Some(Ok(frame)) = rx.next().await {
+            if let WsMsg::Text(raw) = frame {
+                let event: Value = serde_json::from_str(raw.as_str()).unwrap();
+                kinds.push(event["type"].as_str().unwrap_or_default().to_string());
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the browser socket should end: {kinds:?}");
+    assert!(
+        !kinds
+            .iter()
+            .any(|kind| kind == "conversation.item.input_audio_transcription.completed"),
+        "{kinds:?}"
+    );
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "a refused node sees no session events"
+    );
+}
+
+async fn spoken_turn_through_the_node(
+    pool: PgPool,
+    node_token: Option<&'static str>,
+    backend_token: Option<&str>,
+) {
+    register_fixture_pool(&pool);
+    let log: NodeLog = Arc::default();
+    let node_port = spawn_node(log.clone(), node_token).await;
 
     // 只設定節點，不設定內建 ASR／TTS：語音只能經節點進行
     let mut config = test_config();
     config.voice_direct.node_url = Some(format!("http://127.0.0.1:{node_port}"));
+    config.voice_direct.node_token = backend_token.map(|t| NodeToken::new(t.to_string()));
     let ai = FakeAi::with(vec![Reply(vec![
         "你為什麼這樣認為？",
         "請舉一個例子。<<<META>>>{\"question_type\":\"clarify\"}",

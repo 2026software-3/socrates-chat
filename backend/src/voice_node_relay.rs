@@ -13,7 +13,11 @@ use serde_json::{Value, json};
 use tokio::{net::TcpStream, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
-    tungstenite::{self, Message as NodeFrame, http::StatusCode},
+    tungstenite::{
+        self, Message as NodeFrame,
+        client::IntoClientRequest,
+        http::{HeaderValue, StatusCode, header},
+    },
 };
 use uuid::Uuid;
 
@@ -29,7 +33,7 @@ use crate::{
         ends_with_unanswered_student, funnel, iso_language, new_id, send_json, send_turn_discarded,
         send_turn_failed, send_turn_failed_recoverable,
     },
-    voice_service_nodes::{NODE_PROTOCOL_VERSION, ServiceNode, SessionClaim},
+    voice_service_nodes::{NODE_PROTOCOL_VERSION, NodeToken, ServiceNode, SessionClaim},
 };
 
 pub(crate) type NodeSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -46,15 +50,41 @@ pub(crate) enum ConnectError {
     Unreachable,
     /// 節點回 503（場次已滿）：換一個，不影響健康判斷
     AtCapacity,
+    /// 節點回 401（密鑰不符）：計入不健康，日誌提示檢查 `VOICE_NODE_TOKEN`
+    Unauthorized,
 }
 
-/// 連上節點並完成 `session.start`／`session.ready`。
-async fn connect(node: &ServiceNode, iso_lang: &str) -> Result<NodeSocket, ConnectError> {
+/// 節點事件與語音漏斗階段的對應（節點不計數，由本體依事件彙總）。
+/// `utterance.transcribed` 與 `utterance.discarded` 另有條件（例如辨識結果為空），在各自的分支記錄。
+fn funnel_stage_for(event_type: &str) -> Option<&'static str> {
+    match event_type {
+        "speech.started" => Some(funnel::SPEECH_DETECTED),
+        "speech.stopped" => Some(funnel::ASR_REQUESTED),
+        "utterance.too_short" => Some(funnel::TOO_SHORT),
+        _ => None,
+    }
+}
+
+/// 連上節點並完成 `session.start`／`session.ready`。`token` 為 `Some` 時以 bearer 標頭送出。
+async fn connect(
+    node: &ServiceNode,
+    iso_lang: &str,
+    token: Option<&NodeToken>,
+) -> Result<NodeSocket, ConnectError> {
     let url = node.session_ws_url().ok_or(ConnectError::Unreachable)?;
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|_| ConnectError::Unreachable)?;
+    if let Some(token) = token {
+        let value =
+            HeaderValue::from_str(&token.authorization()).map_err(|_| ConnectError::Unreachable)?;
+        request.headers_mut().insert(header::AUTHORIZATION, value);
+    }
     // 關閉 Nagle：語音事件是小封包，否則每次都會多停頓約 40 ms（與節點端的 TCP_NODELAY 配對）
     let connected = tokio::time::timeout(
         CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(url.as_str(), None, true),
+        tokio_tungstenite::connect_async_with_config(request, None, true),
     )
     .await;
     let (mut socket, _) = match connected {
@@ -63,6 +93,9 @@ async fn connect(node: &ServiceNode, iso_lang: &str) -> Result<NodeSocket, Conne
             if res.status() == StatusCode::SERVICE_UNAVAILABLE =>
         {
             return Err(ConnectError::AtCapacity);
+        }
+        Ok(Err(tungstenite::Error::Http(res))) if res.status() == StatusCode::UNAUTHORIZED => {
+            return Err(ConnectError::Unauthorized);
         }
         _ => return Err(ConnectError::Unreachable),
     };
@@ -296,11 +329,11 @@ impl Relay {
         let reply_id = event["reply_id"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok());
+        if let Some(stage) = funnel_stage_for(event["type"].as_str().unwrap_or_default()) {
+            self.state.metrics.record_voice_turn_stage(stage);
+        }
         match event["type"].as_str() {
             Some("speech.started") => {
-                self.state
-                    .metrics
-                    .record_voice_turn_stage(funnel::SPEECH_DETECTED);
                 if !self
                     .browser(json!({"type": "input_audio_buffer.speech_started"}))
                     .await
@@ -310,9 +343,6 @@ impl Relay {
                 self.cancel_active().await
             }
             Some("speech.stopped") => {
-                self.state
-                    .metrics
-                    .record_voice_turn_stage(funnel::ASR_REQUESTED);
                 self.browser(json!({"type": "input_audio_buffer.speech_stopped"}))
                     .await
             }
@@ -683,12 +713,19 @@ pub(crate) async fn run(
                 }
             },
         };
-        match connect(&node, iso_lang).await {
+        let token = node.token.as_ref();
+        match connect(&node, iso_lang, token).await {
             Ok(socket) => break (node, socket, claim_now),
             Err(err) => {
                 if err == ConnectError::Unreachable {
                     // 日誌只記節點識別，不含網址
                     tracing::warn!(node = %node.id, "cannot reach the voice node");
+                }
+                if matches!(err, ConnectError::Unreachable | ConnectError::Unauthorized) {
+                    if err == ConnectError::Unauthorized {
+                        // 只提示設定名稱，不記密鑰內容
+                        tracing::warn!(node = %node.id, "voice node rejected the session token (check VOICE_NODE_TOKEN)");
+                    }
                     state.voice_service_nodes.mark_session_unhealthy(&node);
                 }
                 excluded.push(node.id);
@@ -780,4 +817,28 @@ pub(crate) async fn run(
     let _ = relay.node_send(json!({"type": "session.end"})).await;
     let _ = relay.to_node.close().await;
     let _ = relay.to_client.send(ClientFrame::Close(None)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_node_events_that_count_toward_the_funnel_map_to_their_stages() {
+        assert_eq!(
+            funnel_stage_for("speech.started"),
+            Some(funnel::SPEECH_DETECTED)
+        );
+        assert_eq!(
+            funnel_stage_for("speech.stopped"),
+            Some(funnel::ASR_REQUESTED)
+        );
+        assert_eq!(
+            funnel_stage_for("utterance.too_short"),
+            Some(funnel::TOO_SHORT)
+        );
+        // 辨識結果與丟棄有各自的條件，不由這張表記錄；其他事件不計入漏斗
+        assert_eq!(funnel_stage_for("utterance.transcribed"), None);
+        assert_eq!(funnel_stage_for("reply.done"), None);
+    }
 }

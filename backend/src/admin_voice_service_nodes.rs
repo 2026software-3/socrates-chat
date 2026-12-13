@@ -48,9 +48,11 @@ pub(crate) struct ServiceNodeView {
     pub(crate) in_flight: usize,
     /// 環境節點由環境變數決定，不能改也不能刪
     pub(crate) read_only: bool,
+    /// 是否已設定節點密鑰（只回報有沒有，不回報內容）
+    pub(crate) token_set: bool,
 }
 
-pub(crate) fn view(state: &AppState, node: &ServiceNode) -> ServiceNodeView {
+pub(crate) fn view(state: &AppState, node: &ServiceNode, token_set: bool) -> ServiceNodeView {
     let (id, read_only) = match node.id {
         NodeId::Env => (node.name.clone(), true),
         NodeId::Db(id) => (id.to_string(), false),
@@ -64,26 +66,30 @@ pub(crate) fn view(state: &AppState, node: &ServiceNode) -> ServiceNodeView {
         healthy: state.voice_service_nodes.is_healthy(node.key()),
         in_flight: state.voice_service_nodes.in_flight(node.key()),
         read_only,
+        token_set,
     }
 }
 
-type Row = (Uuid, String, String, String, String);
+/// 列 = (id, 名稱, 種類, 網址, 狀態, 是否有密鑰)。
+type Row = (Uuid, String, String, String, String, bool);
 
-fn node_of(row: Row) -> Option<ServiceNode> {
-    let (id, name, kind, url, status) = row;
-    Some(ServiceNode {
+fn node_of(row: Row) -> Option<(ServiceNode, bool)> {
+    let (id, name, kind, url, status, token_set) = row;
+    let node = ServiceNode {
         id: NodeId::Db(id),
         kind: Kind::parse(&kind)?,
         name,
         url,
         status: NodeStatus::parse(&status)?,
-    })
+        token: None,
+    };
+    Some((node, token_set))
 }
 
-/// SQL 要是字面字串，欄位清單用巨集展開。
+/// SQL 要是字面字串，欄位清單用巨集展開。密文本身不會被選出，只選「有沒有」。
 macro_rules! columns {
     () => {
-        "id, name, kind, url, status"
+        "id, name, kind, url, status, (token_ciphertext IS NOT NULL)"
     };
 }
 
@@ -109,15 +115,19 @@ pub(crate) async fn list(
     ))
     .fetch_all(&state.pool)
     .await?;
-    let mut nodes: Vec<ServiceNode> = state
+    let mut items: Vec<ServiceNodeView> = state
         .voice_service_nodes
         .all(&state.pool)
         .await
         .into_iter()
         .filter(|n| n.id == NodeId::Env)
+        .map(|n| view(&state, &n, n.token.is_some()))
         .collect();
-    nodes.extend(rows.into_iter().filter_map(node_of));
-    let items: Vec<_> = nodes.iter().map(|n| view(&state, n)).collect();
+    items.extend(
+        rows.into_iter()
+            .filter_map(node_of)
+            .map(|(node, token_set)| view(&state, &node, token_set)),
+    );
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(items)))
 }
 
@@ -129,6 +139,40 @@ pub(crate) struct NewServiceNode {
     /// `asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。
     /// `http://` 或 `https://`，主機必須是內網
     url: String,
+    /// 只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。
+    #[serde(default)]
+    token: Option<String>,
+}
+
+const MAX_TOKEN_CHARS: usize = 512;
+
+fn clean_token(raw: &str) -> Result<String, ApiError> {
+    let token = raw.trim();
+    if token.chars().count() > MAX_TOKEN_CHARS || token.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("invalid_token", "節點密鑰格式不符"));
+    }
+    Ok(token.to_string())
+}
+
+fn token_not_for_kind() -> ApiError {
+    ApiError::bad_request("token_not_for_kind", "只有 session 種類的節點能設定密鑰")
+}
+
+/// 以教師 key 的加密金鑰加密密鑰；沒有加密金鑰時不保存（不退回明文）。
+fn seal_token(
+    state: &AppState,
+    token: &str,
+) -> Result<crate::teacher_key_crypto::Sealed, ApiError> {
+    let cipher = state
+        .config
+        .teacher_key_cipher
+        .as_deref()
+        .ok_or(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "token_encryption_unavailable",
+            "尚未設定加密金鑰，暫時無法保存節點密鑰",
+        ))?;
+    Ok(cipher.encrypt(token))
 }
 
 fn invalid_body(_: JsonRejection) -> ApiError {
@@ -220,14 +264,28 @@ pub(crate) async fn create(
     let name = clean_name(&body.name)?;
     let kind = clean_kind(&body.kind)?;
     let url = clean_url(&body.url)?;
+    let token = match body.token.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => Some(clean_token(raw)?),
+    };
+    if token.is_some() && kind != Kind::Session {
+        return Err(token_not_for_kind());
+    }
+    let sealed = token
+        .as_deref()
+        .map(|t| seal_token(&state, t))
+        .transpose()?;
     let mut tx = state.pool.begin().await?;
     let row: Row = sqlx::query_as(concat!(
-        "INSERT INTO voice_service_nodes (name, kind, url) VALUES ($1, $2, $3) RETURNING ",
+        "INSERT INTO voice_service_nodes (name, kind, url, token_key_id, token_ciphertext)
+         VALUES ($1, $2, $3, $4, $5) RETURNING ",
         columns!()
     ))
     .bind(&name)
     .bind(kind.as_str())
     .bind(&url)
+    .bind(sealed.as_ref().map(|s| s.key_id.as_str()))
+    .bind(sealed.as_ref().map(|s| s.ciphertext.as_slice()))
     .fetch_one(&mut *tx)
     .await
     .map_err(name_taken)?;
@@ -241,11 +299,11 @@ pub(crate) async fn create(
     .await?;
     tx.commit().await?;
     state.voice_service_nodes.invalidate();
-    let node = node_of(row).ok_or_else(ApiError::not_found)?;
+    let (node, token_set) = node_of(row).ok_or_else(ApiError::not_found)?;
     Ok((
         StatusCode::CREATED,
         [(header::CACHE_CONTROL, "no-store")],
-        Json(view(&state, &node)),
+        Json(view(&state, &node, token_set)),
     ))
 }
 
@@ -255,6 +313,8 @@ pub(crate) struct ServiceNodePatch {
     url: Option<String>,
     /// `active`／`draining`／`disabled`
     status: Option<String>,
+    /// 只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動
+    token: Option<String>,
 }
 
 #[utoipa::path(
@@ -282,6 +342,17 @@ pub(crate) async fn update(
     let Json(body) = body.map_err(invalid_body)?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let url = body.url.as_deref().map(clean_url).transpose()?;
+    // None：不動；Some(None)：清除；Some(Some(t))：設定新密鑰
+    let token: Option<Option<String>> = match body.token.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(raw) => Some(Some(clean_token(raw)?)),
+    };
+    let sealed = match &token {
+        Some(Some(t)) => Some(Some(seal_token(&state, t)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
     let status = body
         .status
         .as_deref()
@@ -292,11 +363,31 @@ pub(crate) async fn update(
         })
         .transpose()?;
     let mut tx = state.pool.begin().await?;
+    if token.is_some() {
+        // 密鑰只屬於 session 種類；先檢查，避免靠資料庫的 CHECK 失敗（那會變成 500）
+        let kind: Option<(String,)> =
+            sqlx::query_as("SELECT kind FROM voice_service_nodes WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match kind {
+            None => return Err(ApiError::not_found()),
+            Some((kind,)) if kind != Kind::Session.as_str() => return Err(token_not_for_kind()),
+            Some(_) => {}
+        }
+    }
+    let (token_provided, key_id, ciphertext) = match sealed {
+        Some(Some(s)) => (true, Some(s.key_id), Some(s.ciphertext)),
+        Some(None) => (true, None, None),
+        None => (false, None, None),
+    };
     let row: Option<Row> = sqlx::query_as(concat!(
         "UPDATE voice_service_nodes SET
              name = COALESCE($2, name),
              url = COALESCE($3, url),
              status = COALESCE($4, status),
+             token_key_id = CASE WHEN $5 THEN $6 ELSE token_key_id END,
+             token_ciphertext = CASE WHEN $5 THEN $7 ELSE token_ciphertext END,
              updated_at = now()
          WHERE id = $1 RETURNING ",
         columns!()
@@ -305,20 +396,24 @@ pub(crate) async fn update(
     .bind(name)
     .bind(url.as_deref())
     .bind(status)
+    .bind(token_provided)
+    .bind(key_id)
+    .bind(ciphertext)
     .fetch_optional(&mut *tx)
     .await
     .map_err(name_taken)?;
     let row = row.ok_or_else(ApiError::not_found)?;
     audit(&mut tx, cu.user.id, "voice_service_node_update", id, &row.1).await?;
     tx.commit().await?;
-    let node = node_of(row).ok_or_else(ApiError::not_found)?;
-    if url.is_some() {
+    let (node, token_set) = node_of(row).ok_or_else(ApiError::not_found)?;
+    // 網址或密鑰改了：忘掉舊的連線狀態（例如因密鑰被拒而標記的不健康）
+    if url.is_some() || token_provided {
         state.voice_service_nodes.forget(node.key());
     }
     state.voice_service_nodes.invalidate();
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(view(&state, &node)),
+        Json(view(&state, &node, token_set)),
     ))
 }
 
