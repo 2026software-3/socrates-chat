@@ -14,6 +14,10 @@ on:
         description: Only print what would happen, do not push or touch PRs and issues
         type: boolean
         default: true
+      recreate_pr:
+        description: Close any existing open PR, rebuild the promotion branch, and open a new PR
+        type: boolean
+        default: false
       staging_sha:
         description: Staging commit to promote (default - the head of the latest successful staging deploy)
         type: string
@@ -85,5 +89,6 @@ jobs:
           NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
           BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
           BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
+          RECREATE_PR: ${{ github.event_name == 'workflow_dispatch' && inputs.recreate_pr || 'false' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
         run: .github/scripts/staging-promote.sh

@@ -6,13 +6,20 @@
 
 | 項目 | 內容 |
 | --- | --- |
-| Workflow | `.github/workflows/staging-sync.yml`（放在 main，因為排程只跑預設分支） |
-| 腳本 | `.github/scripts/staging-sync.sh`，測試 `.github/scripts/staging-sync.test.sh`（CI 的 `scripts` job 會跑） |
-| 排程 | 每晚 01:23（Asia/Taipei，UTC `23 17 * * *`），也可手動 `gh workflow run staging-sync.yml -f dry_run=false`。刻意不設整點：GitHub 整點高負載時會延後甚至丟棄排程；這個 repo 的排程本來就常晚數小時，所以隔天早上看不到同步 PR 時，先查 `gh run list --workflow staging-sync.yml` 有沒有 `schedule` 紀錄，沒有就手動補跑 |
+| Workflow | `.github/workflows/staging-sync.yml`（放在 main，因為排程只跑預設分支），另由 `.github/workflows/staging-bot-mention.yml` 處理留言 `@` 觸發 |
+| 腳本 | `.github/scripts/staging-sync.sh`、`staging-bot-mention.sh`，測試 `.github/scripts/staging-sync.test.sh`、`staging-bot-mention.test.sh`（CI 的 `scripts` job 會跑） |
+| 排程 | 每晚 01:23（Asia/Taipei，UTC `23 17 * * *`），也可手動 `gh workflow run staging-sync.yml -f dry_run=false`（要關舊開新可加 `-f recreate_pr=true`）或在 PR／衝突 issue 留言 `@socrates-staging-sync[bot]`。刻意不設整點：GitHub 整點高負載時會延後甚至丟棄排程；這個 repo 的排程本來就常晚數小時，所以隔天早上看不到同步 PR 時，先查 `gh run list --workflow staging-sync.yml` 有沒有 `schedule` 紀錄，沒有就手動補跑 |
 | 同步分支 | `auto/main-into-staging`，每次從 staging 現況重建（機器人專用，用 `--force-with-lease` 更新；內容沒變就不重推） |
 | PR | 從 `auto/main-into-staging` 到 `deploy/msi-cubi-staging`，標題 `chore(merge): 合併 origin/main（到 #N）到 deploy/msi-cubi-staging`，內文列出帶進來的提交與 migration |
 
 合併這個 PR 必須用 **merge commit**，不能 squash，否則 main 的提交不會成為 staging 的祖先，隔天會重複同步同一批。
+
+## 留言 `@` 觸發
+
+在任意 PR 或 issue 留言開頭標記 `@socrates-staging-sync[bot]`（或 `@socrates-staging-sync`）即可觸發執行（由 `.github/workflows/staging-bot-mention.yml` 處理，需具備 repo `write`／`maintain`／`admin` 權限；引用區塊 `>` 與程式碼區塊會略過）：
+
+- **在同步 PR 或 `deploy-conflict` 衝突 issue 上**：直接留言 `@socrates-staging-sync` 會更新既有同步 PR（若無開啟中的 PR 則開新的）；加上 `recreate`（也接受 `reopen`、`fresh`、`new`、`重開`、`重新開`、`重開PR`、`重新開PR`）會先關掉目前開啟中的 PR、重建同步分支並重新開一張新的 PR。
+- **在非同步／非發布相關的 PR 或 issue 上**：加上 `sync`（或 `sync recreate`）指定執行 `main → deploy/msi-cubi-staging` 同步；輸入 `help` 可顯示完整用法。
 
 ## 衝突
 
@@ -38,6 +45,7 @@ wizard 會帶你建立 GitHub App、存私鑰、安裝到 repo、（選用）設
 | `STAGING_SYNC_PRIVATE_KEY` | secret（放在 environment `staging-sync`，只允許 `main` 分支） | App 的私鑰 |
 | `STAGING_SYNC_AUTO_MERGE` | variable | `true` 才開啟自動合併 |
 | `STAGING_SYNC_NOTIFY` | variable（選用） | 衝突 issue @ 的人，預設 `Ray05202006` |
+| `STAGING_SYNC_BOT_SLUG` | variable（選用） | 留言觸發時比對的 App slug，預設 `socrates-staging-sync` |
 
 App 需要的權限：Contents、Issues、Pull requests、Workflows（皆 Read and write）。**Workflows 不能漏**：main 的合併常帶著 `.github/workflows/` 的變更，沒有這項，推送會被 GitHub 拒絕。
 

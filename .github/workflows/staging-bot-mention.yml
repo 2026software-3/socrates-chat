@@ -1,0 +1,287 @@
+name: Staging bot mention
+
+# 透過在 PR 或衝突 issue 留言 @socrates-staging-sync[bot]（或 @socrates-staging-sync）觸發同步或發布 PR。
+# 為什麼放在 main：issue_comment 只會執行預設分支上的 workflow；權限檢查在 parse job 內完成後才進入 staging-sync environment。
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  parse:
+    name: Parse mention and authorize
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.STAGING_SYNC_CLIENT_ID != '' &&
+      github.event.sender.type != 'Bot' &&
+      contains(github.event.comment.body, format('@{0}', vars.STAGING_SYNC_BOT_SLUG || 'socrates-staging-sync'))
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      action: ${{ steps.cmd.outputs.action }}
+      recreate: ${{ steps.cmd.outputs.recreate }}
+      staging_sha: ${{ steps.cmd.outputs.staging_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+      - id: cmd
+        name: Parse command and verify repository write permission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          IS_PR: ${{ github.event.issue.pull_request != null }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_LABELS_JSON: ${{ toJson(github.event.issue.labels) }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
+          SENDER_LOGIN: ${{ github.event.sender.login }}
+          ACTOR: ${{ github.actor }}
+          BOT_SLUG: ${{ vars.STAGING_SYNC_BOT_SLUG || 'socrates-staging-sync' }}
+        run: |
+          set -euo pipefail
+          PR_HEAD_REF=""
+          PR_BASE_REF=""
+          if [[ "$IS_PR" == true ]]; then
+            IFS=$'\t' read -r PR_HEAD_REF PR_BASE_REF < <(
+              gh api "repos/$REPO/pulls/$ISSUE_NUMBER" --jq '[.head.ref, .base.ref] | @tsv'
+            )
+          fi
+          ISSUE_LABELS=$(jq -r '.[].name' <<<"$ISSUE_LABELS_JSON")
+
+          parsed=$(
+            PR_HEAD_REF="$PR_HEAD_REF" \
+            PR_BASE_REF="$PR_BASE_REF" \
+            ISSUE_LABELS="$ISSUE_LABELS" \
+            .github/scripts/staging-bot-mention.sh parse
+          )
+
+          action=""
+          recreate="false"
+          staging_sha=""
+          reason=""
+          while IFS='=' read -r k v; do
+            case "$k" in
+              action) action="$v" ;;
+              recreate) recreate="$v" ;;
+              staging_sha) staging_sha="$v" ;;
+              reason) reason="$v" ;;
+            esac
+          done <<<"$parsed"
+
+          if [[ "$action" == "ignore" ]]; then
+            echo "action=ignore" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          perm=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq '.permission // "none"')
+          if [[ "$perm" != "admin" && "$perm" != "maintain" && "$perm" != "write" ]]; then
+            gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=confused >/dev/null || true
+            reply_file=$(mktemp)
+            MODE="unauthorized" ACTOR="$ACTOR" BOT_SLUG="$BOT_SLUG" \
+              .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+            gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+            rm -f "$reply_file"
+            echo "action=unauthorized" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$action" == "help" || "$action" == "ambiguous" ]]; then
+            reply_file=$(mktemp)
+            MODE="$action" BOT_SLUG="$BOT_SLUG" REASON="$reason" \
+              .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+            gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+            rm -f "$reply_file"
+            echo "action=$action" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes >/dev/null || true
+          {
+            echo "action=$action"
+            echo "recreate=$recreate"
+            echo "staging_sha=$staging_sha"
+          } >>"$GITHUB_OUTPUT"
+
+  sync:
+    name: Sync main into staging (mention)
+    needs: parse
+    if: needs.parse.outputs.action == 'sync' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
+    environment: staging-sync
+    concurrency:
+      group: staging-bot-mention-sync
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.STAGING_SYNC_CLIENT_ID }}
+          private-key: ${{ secrets.STAGING_SYNC_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - id: run
+        name: Merge main into staging and open or recreate the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          AUTO_MERGE: ${{ vars.STAGING_SYNC_AUTO_MERGE == 'true' }}
+          NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
+          BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
+          RECREATE_PR: ${{ needs.parse.outputs.recreate }}
+          DRY_RUN: 'false'
+          RESULT_FILE: ${{ runner.temp }}/sync-result.env
+        run: .github/scripts/staging-sync.sh
+      - if: always() && steps.app.outputs.token != ''
+        name: Reply to trigger comment
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          RESULT_FILE: ${{ runner.temp }}/sync-result.env
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          outcome="" pr_number="" closed_pr="" conflict_issue=""
+          if [[ -f "$RESULT_FILE" ]]; then
+            while IFS='=' read -r k v; do
+              case "$k" in
+                outcome) outcome="$v" ;;
+                pr_number) pr_number="$v" ;;
+                closed_pr) closed_pr="$v" ;;
+                conflict_issue) conflict_issue="$v" ;;
+              esac
+            done <"$RESULT_FILE"
+          fi
+          if [[ "$RUN_OUTCOME" != "success" || -z "$outcome" ]]; then
+            outcome="failed"
+          fi
+
+          reply_file=$(mktemp)
+          MODE="sync" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
+            CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
+            .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+          rm -f "$reply_file"
+
+          reaction="rocket"
+          case "$outcome" in
+            conflict | failed) reaction="confused" ;;
+          esac
+          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true
+
+  promote:
+    name: Open or recreate staging to production PR (mention)
+    needs: parse
+    if: needs.parse.outputs.action == 'promote' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
+    environment: staging-sync
+    concurrency:
+      group: staging-bot-mention-promote
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.STAGING_SYNC_CLIENT_ID }}
+          private-key: ${{ secrets.STAGING_SYNC_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - id: staging
+        name: Pick the staging commit to promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INPUT_SHA: ${{ needs.parse.outputs.staging_sha }}
+        run: |
+          set -euo pipefail
+          sha=""; url=""; at=""
+          if [[ -n "$INPUT_SHA" ]]; then
+            sha="$INPUT_SHA"; url=""; at=""
+          else
+            read -r sha url at < <(gh api "repos/$REPO/actions/runs?branch=deploy%2Fmsi-cubi-staging&event=push&status=success&per_page=30" \
+              --jq '[.workflow_runs[] | select(.name == "Staging deploy (msi_cubi)")][0] | select(. != null) | [.head_sha, .html_url, .updated_at] | @tsv') || true
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::找不到可以發布的 staging commit（得到：$sha）"; exit 1; }
+          { echo "sha=$sha"; echo "url=$url"; echo "at=$at"; } >>"$GITHUB_OUTPUT"
+      - id: run
+        name: Open, update, or recreate the promotion PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          STAGING_SHA: ${{ steps.staging.outputs.sha }}
+          STAGING_DEPLOY_URL: ${{ steps.staging.outputs.url }}
+          STAGING_DEPLOYED_AT: ${{ steps.staging.outputs.at }}
+          NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
+          BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
+          RECREATE_PR: ${{ needs.parse.outputs.recreate }}
+          DRY_RUN: 'false'
+          RESULT_FILE: ${{ runner.temp }}/promote-result.env
+        run: .github/scripts/staging-promote.sh
+      - if: always() && steps.app.outputs.token != ''
+        name: Reply to trigger comment
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          RESULT_FILE: ${{ runner.temp }}/promote-result.env
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          outcome="" pr_number="" closed_pr="" conflict_issue=""
+          if [[ -f "$RESULT_FILE" ]]; then
+            while IFS='=' read -r k v; do
+              case "$k" in
+                outcome) outcome="$v" ;;
+                pr_number) pr_number="$v" ;;
+                closed_pr) closed_pr="$v" ;;
+                conflict_issue) conflict_issue="$v" ;;
+              esac
+            done <"$RESULT_FILE"
+          fi
+          if [[ "$RUN_OUTCOME" != "success" || -z "$outcome" ]]; then
+            outcome="failed"
+          fi
+
+          reply_file=$(mktemp)
+          MODE="promote" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
+            CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
+            .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+          rm -f "$reply_file"
+
+          reaction="rocket"
+          case "$outcome" in
+            conflict | failed) reaction="confused" ;;
+          esac
+          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true

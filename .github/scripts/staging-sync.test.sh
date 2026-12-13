@@ -20,10 +20,24 @@ for arg in "$@"; do
   prev="$arg"
 done
 case "$*" in
-  "pr list "*) echo "${FAKE_OPEN_PR:-}" ;;
-  "issue list "*) echo "${FAKE_OPEN_ISSUE:-}" ;;
+  "pr list "*)
+    if [[ -f "$FAKE_DIR/created" && -n "${FAKE_AFTER_CREATE_PR:-}" ]]; then
+      echo "$FAKE_AFTER_CREATE_PR"
+    else
+      echo "${FAKE_OPEN_PR:-}"
+    fi
+    ;;
+  "issue list "*)
+    if [[ -f "$FAKE_DIR/issue_created" && -n "${FAKE_AFTER_CREATE_ISSUE:-}" ]]; then
+      echo "$FAKE_AFTER_CREATE_ISSUE"
+    else
+      echo "${FAKE_OPEN_ISSUE:-}"
+    fi
+    ;;
   "pr merge "*) [[ -z "${FAKE_MERGE_FAILS:-}" ]] || { echo "auto merge is not allowed" >&2; exit 1; } ;;
-  "pr create "* | "pr edit "* | "issue create "* | "issue comment "* | "issue close "* | "label create "*) ;;
+  "pr create "*) touch "$FAKE_DIR/created" ;;
+  "issue create "*) touch "$FAKE_DIR/issue_created" ;;
+  "pr close "* | "pr edit "* | "issue comment "* | "issue close "* | "label create "*) ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -67,12 +81,14 @@ remote_sha() {
 out="" code=0 calls=""
 run() {
   local env_overrides=("$@")
-  rm -rf "$TMP/runner" "$TMP/calls"
+  rm -rf "$TMP/runner" "$TMP/calls" "$TMP/created" "$TMP/issue_created" "$TMP/result.env"
   git clone -q "$TMP/origin.git" "$TMP/runner" 2>/dev/null
   out=$(cd "$TMP/runner" && env PATH="$TMP/bin:$PATH" FAKE_DIR="$TMP" GH_TOKEN=x REPO=o/r NOTIFY=alice "${env_overrides[@]}" "$HERE/staging-sync.sh" 2>&1)
   code=$?
   calls=""
   [[ -f "$TMP/calls" ]] && calls=$(<"$TMP/calls")
+  result=""
+  [[ -f "$TMP/result.env" ]] && result=$(<"$TMP/result.env")
 }
 
 failures=0
@@ -88,10 +104,11 @@ check() {
 has() { local text="$1"; [[ "$calls" == *"$text"* ]]; echo $?; }
 hasnt() { local text="$1"; [[ "$calls" != *"$text"* ]]; echo $?; }
 outhas() { local text="$1"; [[ "$out" == *"$text"* ]]; echo $?; }
+res_has() { local text="$1"; [[ "$result" == *"$text"* ]]; echo $?; }
 
 setup
-run
-check "up to date: nothing pushed, no PR" $(( code + $(hasnt "pr create") + $(outhas "已是最新") + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) ))
+run RESULT_FILE="$TMP/result.env"
+check "up to date: nothing pushed, no PR" $(( code + $(hasnt "pr create") + $(outhas "已是最新") + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(res_has "outcome=up_to_date") ))
 
 setup
 main_commit a.txt one "feat: one (#101)"
@@ -106,8 +123,17 @@ check "clean merge: PR body lists commits and migrations" $(( $(has "feat: one (
 check "clean merge: auto-merge is off by default" $(hasnt "pr merge")
 
 first_sync=$sync_sha
-run FAKE_OPEN_PR=7
-check "rerun: sync branch not rewritten, PR edited instead of created" $(( code + $([[ "$(remote_sha "$SYNC")" == "$first_sync" ]]; echo $?) + $(hasnt "pr create") + $(has "pr edit 7") ))
+run FAKE_OPEN_PR=7 RESULT_FILE="$TMP/result.env"
+check "rerun: sync branch not rewritten, PR edited instead of created" $(( code + $([[ "$(remote_sha "$SYNC")" == "$first_sync" ]]; echo $?) + $(hasnt "pr create") + $(has "pr edit 7") + $(res_has "outcome=updated") + $(res_has "pr_number=7") ))
+
+run RECREATE_PR=true FAKE_OPEN_PR=7 FAKE_AFTER_CREATE_PR=8 AUTO_MERGE=true RESULT_FILE="$TMP/result.env"
+check "recreate: closes existing PR without deleting branch and opens a new PR" $(( code + $(has "pr close 7 --repo o/r") + $(hasnt "--delete-branch") + $(has "pr create") + $(has "pr merge 8 --repo o/r --auto --merge") + $(res_has "outcome=recreated") + $(res_has "closed_pr=7") + $(res_has "pr_number=8") ))
+
+run RECREATE_PR=true FAKE_AFTER_CREATE_PR=12 RESULT_FILE="$TMP/result.env"
+check "recreate without open PR: creates PR without closing" $(( code + $(hasnt "pr close") + $(has "pr create") + $(res_has "outcome=created") + $(res_has "pr_number=12") ))
+
+run RECREATE_PR=true DRY_RUN=true FAKE_OPEN_PR=7
+check "recreate dry run: no push, no gh write" $(( code + $(hasnt "pr close") + $(hasnt "pr create") + $(outhas "close PR #7") + $(outhas "create PR") ))
 
 staging_commit s.txt s "feat: staging only"
 run FAKE_OPEN_PR=7
@@ -124,8 +150,8 @@ main_commit app.txt "from main" "feat: main edit (#201)"
 staging_commit app.txt "from staging" "feat: staging edit"
 run
 check "conflict: nothing pushed, issue opened with the file and the maintainer" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(has "issue create") + $(has "--label deploy-conflict") + $(has "app.txt") + $(has "@alice") ))
-run FAKE_OPEN_ISSUE=9
-check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") ))
+run FAKE_OPEN_ISSUE=9 RESULT_FILE="$TMP/result.env"
+check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") + $(res_has "outcome=conflict") + $(res_has "conflict_issue=9") ))
 
 git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
 git -C "$TMP/seed" merge -q -X ours --no-edit origin/main

@@ -2,7 +2,9 @@
 # Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; not GITHUB_TOKEN), REPO (owner/name),
 #      STAGING_BRANCH (deploy/msi-cubi-staging), INTEL_BRANCH (deploy/msi-cubi-intel), PROMOTE_BRANCH (auto/staging-into-intel),
 #      STAGING_SHA (default: the head of STAGING_BRANCH; must be on that branch),
-#      STAGING_DEPLOY_URL / STAGING_DEPLOYED_AT (shown in the PR body), DRY_RUN (true|false),
+#      STAGING_DEPLOY_URL / STAGING_DEPLOYED_AT (shown in the PR body),
+#      RECREATE_PR (true|false, default false), DRY_RUN (true|false),
+#      RESULT_FILE (optional path to write key=value results),
 #      CONFLICT_LABEL (prod-promote-conflict), NOTIFY (login mentioned in the issue), BOT_NAME / BOT_EMAIL
 # Run it from a full checkout (fetch-depth 0) whose credentials can push.
 set -euo pipefail
@@ -11,7 +13,9 @@ set -euo pipefail
 STAGING_BRANCH="${STAGING_BRANCH:-deploy/msi-cubi-staging}"
 INTEL_BRANCH="${INTEL_BRANCH:-deploy/msi-cubi-intel}"
 PROMOTE_BRANCH="${PROMOTE_BRANCH:-auto/staging-into-intel}"
+RECREATE_PR="${RECREATE_PR:-false}"
 DRY_RUN="${DRY_RUN:-false}"
+RESULT_FILE="${RESULT_FILE:-}"
 CONFLICT_LABEL="${CONFLICT_LABEL:-prod-promote-conflict}"
 NOTIFY="${NOTIFY:-Ray05202006}"
 BOT_NAME="${BOT_NAME:-github-actions[bot]}"
@@ -31,6 +35,12 @@ write() {
   else
     "$@"
   fi
+}
+
+emit_result() {
+  [[ -n "$RESULT_FILE" ]] || return 0
+  mkdir -p "$(dirname "$RESULT_FILE")"
+  printf '%s\n' "$@" >"$RESULT_FILE"
 }
 
 git fetch --quiet origin "$STAGING_BRANCH" "$INTEL_BRANCH"
@@ -56,11 +66,13 @@ close_conflict_issue() {
 if git merge-base --is-ancestor "$staging_sha" "$intel_sha"; then
   echo "正式環境已含 staging ${staging_sha:0:7}，不需要發布。"
   close_conflict_issue "正式環境已含這個 staging 版本，不需要處理。"
+  emit_result "outcome=up_to_date"
   exit 0
 fi
 if git diff --quiet "$intel_sha" "$staging_sha"; then
   echo "正式環境與 staging ${staging_sha:0:7} 的檔案內容相同（只是歷史不同），不需要發布。"
   close_conflict_issue "檔案內容已相同，不需要處理。"
+  emit_result "outcome=same_content"
   exit 0
 fi
 
@@ -83,7 +95,9 @@ refuse() {
     write "comment on issue #$issue" gh issue comment "$issue" --repo "$REPO" --body-file "$WORK/issue.md"
   else
     write "open issue" gh issue create --repo "$REPO" --label "$CONFLICT_LABEL" --title "staging 發布到正式需要人工處理" --body-file "$WORK/issue.md"
+    [[ "$DRY_RUN" == true ]] || issue=$(open_conflict_issue)
   fi
+  emit_result "outcome=conflict" "conflict_issue=$issue"
   exit 0
 }
 
@@ -160,7 +174,8 @@ title="chore(release): 正式環境更新到 staging 版本（$commit_count 個�
 # Push only when the result differs from what the remote branch already holds (a merge commit's hash changes
 # on every run, so compare the tree and both parents instead).
 remote_ref="refs/remotes/origin/$PROMOTE_BRANCH"
-if git rev-parse -q --verify "$remote_ref" >/dev/null &&
+if [[ "$RECREATE_PR" != true ]] &&
+  git rev-parse -q --verify "$remote_ref" >/dev/null &&
   [[ "$(git rev-parse "$remote_ref^{tree}")" == "$(git rev-parse HEAD^{tree})" ]] &&
   [[ "$(git rev-parse "$remote_ref^1" 2>/dev/null || true)" == "$intel_sha" ]] &&
   [[ "$(git rev-parse "$remote_ref^2" 2>/dev/null || true)" == "$staging_sha" ]]; then
@@ -170,10 +185,25 @@ else
 fi
 
 pr=$(gh pr list --repo "$REPO" --head "$PROMOTE_BRANCH" --base "$INTEL_BRANCH" --state open --json number --jq '.[0].number // empty')
+closed_pr=""
+outcome=""
+if [[ -n "$pr" && "$RECREATE_PR" == true ]]; then
+  closed_pr="$pr"
+  write "close PR #$pr" gh pr close "$pr" --repo "$REPO" --comment "依要求重建發布分支並重新開啟 PR。"
+  pr=""
+fi
 if [[ -z "$pr" ]]; then
   write "create PR" gh pr create --repo "$REPO" --base "$INTEL_BRANCH" --head "$PROMOTE_BRANCH" --title "$title" --body-file "$WORK/body.md"
+  [[ "$DRY_RUN" == true ]] || pr=$(gh pr list --repo "$REPO" --head "$PROMOTE_BRANCH" --base "$INTEL_BRANCH" --state open --json number --jq '.[0].number // empty')
+  if [[ -n "$closed_pr" ]]; then
+    outcome="recreated"
+  else
+    outcome="created"
+  fi
 else
   write "update PR #$pr" gh pr edit "$pr" --repo "$REPO" --title "$title" --body-file "$WORK/body.md"
+  outcome="updated"
 fi
 
 close_conflict_issue "發布 PR 已成功產生，不需要處理。"
+emit_result "outcome=$outcome" "pr_number=$pr" "closed_pr=$closed_pr"
