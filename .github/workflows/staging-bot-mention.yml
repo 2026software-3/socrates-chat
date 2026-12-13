@@ -135,6 +135,8 @@ jobs:
           ref: main
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
+      - name: Cache mention helper script
+        run: install -m 755 .github/scripts/staging-bot-mention.sh "${RUNNER_TEMP}/staging-bot-mention.sh"
       - id: run
         name: Merge main into staging and open or recreate the PR
         env:
@@ -142,6 +144,7 @@ jobs:
           REPO: ${{ github.repository }}
           AUTO_MERGE: ${{ vars.STAGING_SYNC_AUTO_MERGE == 'true' }}
           NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
           BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
           BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
           RECREATE_PR: ${{ needs.parse.outputs.recreate }}
@@ -157,10 +160,12 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
           RUN_OUTCOME: ${{ steps.run.outcome }}
           RESULT_FILE: ${{ runner.temp }}/sync-result.env
+          HELPER: ${{ runner.temp }}/staging-bot-mention.sh
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BOT_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
+          [[ -x "$HELPER" ]] || HELPER=".github/scripts/staging-bot-mention.sh"
           outcome="" pr_number="" closed_pr="" conflict_issue=""
           if [[ -f "$RESULT_FILE" ]]; then
             while IFS='=' read -r k v; do
@@ -179,7 +184,7 @@ jobs:
           reply_file=$(mktemp)
           MODE="sync" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
             CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
-            .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+            "$HELPER" format-reply >"$reply_file"
           gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
           rm -f "$reply_file"
 
@@ -213,6 +218,8 @@ jobs:
           ref: main
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
+      - name: Cache mention helper script
+        run: install -m 755 .github/scripts/staging-bot-mention.sh "${RUNNER_TEMP}/staging-bot-mention.sh"
       - id: staging
         name: Pick the staging commit to promote
         env:
@@ -239,6 +246,7 @@ jobs:
           STAGING_DEPLOY_URL: ${{ steps.staging.outputs.url }}
           STAGING_DEPLOYED_AT: ${{ steps.staging.outputs.at }}
           NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
           BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
           BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
           RECREATE_PR: ${{ needs.parse.outputs.recreate }}
@@ -254,10 +262,12 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
           RUN_OUTCOME: ${{ steps.run.outcome }}
           RESULT_FILE: ${{ runner.temp }}/promote-result.env
+          HELPER: ${{ runner.temp }}/staging-bot-mention.sh
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BOT_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
+          [[ -x "$HELPER" ]] || HELPER=".github/scripts/staging-bot-mention.sh"
           outcome="" pr_number="" closed_pr="" conflict_issue=""
           if [[ -f "$RESULT_FILE" ]]; then
             while IFS='=' read -r k v; do
@@ -276,7 +286,7 @@ jobs:
           reply_file=$(mktemp)
           MODE="promote" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
             CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
-            .github/scripts/staging-bot-mention.sh format-reply >"$reply_file"
+            "$HELPER" format-reply >"$reply_file"
           gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
           rm -f "$reply_file"
 

@@ -120,7 +120,12 @@ check "clean merge: sync branch pushed as a merge of staging and main" $(( code 
 check "clean merge: staging itself is untouched" $(( $([[ "$(remote_sha "$STAGING")" == "$before" ]]; echo $?) ))
 check "clean merge: PR created against staging with a Conventional Commits title" $(( $(has "pr create") + $(has "--base $STAGING") + $(has "--head $SYNC") + $(has "chore(merge): 合併 origin/main（到 #102）到 $STAGING") ))
 check "clean merge: PR body lists commits and migrations" $(( $(has "feat: one (#101)") + $(has "backend/migrations/0001_new.sql") ))
+check "clean merge: PR body includes manual bot mention hints" $(( $(has "### 手動觸發機器人") + $(has "\`@socrates-staging-sync\`") + $(has "\`@socrates-staging-sync recreate\`") ))
 check "clean merge: auto-merge is off by default" $(hasnt "pr merge")
+
+first_sync=$sync_sha
+run FAKE_OPEN_PR=7 BOT_SLUG=custom-bot
+check "clean merge: custom BOT_SLUG is reflected in PR body hints" $(( code + $(has "\`@custom-bot\`") + $(has "\`@custom-bot recreate\`") ))
 
 first_sync=$sync_sha
 run FAKE_OPEN_PR=7 RESULT_FILE="$TMP/result.env"
@@ -149,7 +154,7 @@ setup
 main_commit app.txt "from main" "feat: main edit (#201)"
 staging_commit app.txt "from staging" "feat: staging edit"
 run
-check "conflict: nothing pushed, issue opened with the file and the maintainer" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(has "issue create") + $(has "--label deploy-conflict") + $(has "app.txt") + $(has "@alice") ))
+check "conflict: nothing pushed, issue opened with the file and the maintainer" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(has "issue create") + $(has "--label deploy-conflict") + $(has "app.txt") + $(has "@alice") + $(has "\`@socrates-staging-sync\`") ))
 run FAKE_OPEN_ISSUE=9 RESULT_FILE="$TMP/result.env"
 check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") + $(res_has "outcome=conflict") + $(res_has "conflict_issue=9") ))
 

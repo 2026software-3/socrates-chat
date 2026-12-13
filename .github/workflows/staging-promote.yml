@@ -87,6 +87,7 @@ jobs:
           STAGING_DEPLOY_URL: ${{ steps.staging.outputs.url }}
           STAGING_DEPLOYED_AT: ${{ steps.staging.outputs.at }}
           NOTIFY: ${{ vars.STAGING_SYNC_NOTIFY || 'Ray05202006' }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
           BOT_NAME: ${{ steps.app.outputs.app-slug }}[bot]
           BOT_EMAIL: ${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com
           RECREATE_PR: ${{ github.event_name == 'workflow_dispatch' && inputs.recreate_pr || 'false' }}

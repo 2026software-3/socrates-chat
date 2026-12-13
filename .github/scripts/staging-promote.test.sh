@@ -137,6 +137,7 @@ check "clean: promotion branch is a merge of intel and the staging commit" $(( c
 check "clean: production branch itself is untouched" $(eq "$(remote_sha "$INTEL")" "$intel_head")
 check "clean: PR targets intel with a chore(release) title that counts migrations" $(( $(has "pr create") + $(has "--base $INTEL") + $(has "--head $PROMOTE") + $(has "chore(release): 正式環境更新到 staging 版本") + $(has "1 個 migration") ))
 check "clean: PR body lists commits, migration, staging deploy and the merge-commit warning" $(( $(has "feat: one (#101)") + $(has "backend/migrations/002_b.sql") + $(has "https://example.test/runs/9") + $(has "不要 squash") ))
+check "clean: PR body includes manual bot mention hints" $(( $(has "### 手動觸發機器人") + $(has "\`@socrates-staging-sync\`") + $(has "\`@socrates-staging-sync recreate\`") ))
 check "clean: promotion is never auto-merged" $(( $(hasnt "pr merge") + $(hasnt "--auto") ))
 
 setup
@@ -157,7 +158,7 @@ check "same content: no PR, says there is nothing to deploy" $(( code + $(hasnt 
 setup
 on_staging backend/migrations/001_a.sql "create table a_changed();" "fix: edit an old migration"
 run
-check "modified migration: refused, nothing pushed, conflict issue names the file" $(( code + $(eq "$(remote_sha "$PROMOTE")" "") + $(hasnt "pr create") + $(has "issue create") + $(has "--label prod-promote-conflict") + $(has "backend/migrations/001_a.sql") + $(has "@alice") ))
+check "modified migration: refused, nothing pushed, conflict issue names the file" $(( code + $(eq "$(remote_sha "$PROMOTE")" "") + $(hasnt "pr create") + $(has "issue create") + $(has "--label prod-promote-conflict") + $(has "backend/migrations/001_a.sql") + $(has "@alice") + $(has "\`@socrates-staging-sync\`") ))
 
 setup
 staging_rm backend/migrations/001_a.sql "fix: delete an old migration"
@@ -207,6 +208,9 @@ check "recreate without open PR: creates PR without closing" $(( code + $(hasnt 
 
 run RECREATE_PR=true DRY_RUN=true FAKE_OPEN_PR=7
 check "recreate dry run: no push, no gh write" $(( code + $(hasnt "pr close") + $(hasnt "pr create") + $(outhas "close PR #7") + $(outhas "create PR") ))
+
+run FAKE_OPEN_PR=7 BOT_SLUG=custom-bot
+check "rerun: custom BOT_SLUG is reflected in PR body hints" $(( code + $(has "\`@custom-bot\`") + $(has "\`@custom-bot recreate\`") ))
 
 run FAKE_OPEN_PR=7 FAKE_OPEN_ISSUE=9
 check "resolved: open conflict issue is closed" $(( code + $(has "issue close 9") ))
