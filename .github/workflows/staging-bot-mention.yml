@@ -27,6 +27,7 @@ jobs:
       action: ${{ steps.cmd.outputs.action }}
       recreate: ${{ steps.cmd.outputs.recreate }}
       staging_sha: ${{ steps.cmd.outputs.staging_sha }}
+      eyes_reaction_id: ${{ steps.cmd.outputs.eyes_reaction_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -105,11 +106,12 @@ jobs:
             exit 0
           fi
 
-          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes >/dev/null || true
+          eyes_reaction_id=$(gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes --jq '.id // empty' || true)
           {
             echo "action=$action"
             echo "recreate=$recreate"
             echo "staging_sha=$staging_sha"
+            echo "eyes_reaction_id=$eyes_reaction_id"
           } >>"$GITHUB_OUTPUT"
 
   sync:
@@ -122,6 +124,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      issues: write
+      pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -151,10 +155,12 @@ jobs:
           DRY_RUN: 'false'
           RESULT_FILE: ${{ runner.temp }}/sync-result.env
         run: .github/scripts/staging-sync.sh
-      - if: always() && steps.app.outputs.token != ''
+      - if: always()
         name: Reply to trigger comment
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          ACTIONS_TOKEN: ${{ github.token }}
+          EYES_REACTION_ID: ${{ needs.parse.outputs.eyes_reaction_id }}
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
@@ -162,10 +168,10 @@ jobs:
           RESULT_FILE: ${{ runner.temp }}/sync-result.env
           HELPER: ${{ runner.temp }}/staging-bot-mention.sh
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug || vars.STAGING_SYNC_BOT_SLUG || 'socrates-staging-sync' }}
         run: |
           set -euo pipefail
-          [[ -x "$HELPER" ]] || HELPER=".github/scripts/staging-bot-mention.sh"
+          REPLY_TOKEN="${APP_TOKEN:-$ACTIONS_TOKEN}"
           outcome="" pr_number="" closed_pr="" conflict_issue=""
           if [[ -f "$RESULT_FILE" ]]; then
             while IFS='=' read -r k v; do
@@ -182,17 +188,30 @@ jobs:
           fi
 
           reply_file=$(mktemp)
-          MODE="sync" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
-            CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
-            "$HELPER" format-reply >"$reply_file"
-          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+          helper=""
+          if [[ -x "$HELPER" ]]; then
+            helper="$HELPER"
+          elif [[ -x .github/scripts/staging-bot-mention.sh ]]; then
+            helper=".github/scripts/staging-bot-mention.sh"
+          fi
+          if [[ -n "$helper" ]]; then
+            MODE="sync" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
+              CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
+              "$helper" format-reply >"$reply_file"
+          else
+            printf '執行 staging 同步失敗，請查看執行紀錄。\n\n執行紀錄：%s\n' "$RUN_URL" >"$reply_file"
+          fi
+          GH_TOKEN="$REPLY_TOKEN" gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
           rm -f "$reply_file"
 
           reaction="rocket"
           case "$outcome" in
             conflict | failed) reaction="confused" ;;
           esac
-          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true
+          GH_TOKEN="$REPLY_TOKEN" gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true
+          if [[ "$EYES_REACTION_ID" =~ ^[0-9]+$ ]]; then
+            GH_TOKEN="$ACTIONS_TOKEN" gh api -X DELETE "repos/$REPO/issues/comments/$COMMENT_ID/reactions/$EYES_REACTION_ID" >/dev/null || true
+          fi
 
   promote:
     name: Open or recreate staging to production PR (mention)
@@ -205,6 +224,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: write
+      pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -253,10 +274,12 @@ jobs:
           DRY_RUN: 'false'
           RESULT_FILE: ${{ runner.temp }}/promote-result.env
         run: .github/scripts/staging-promote.sh
-      - if: always() && steps.app.outputs.token != ''
+      - if: always()
         name: Reply to trigger comment
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          ACTIONS_TOKEN: ${{ github.token }}
+          EYES_REACTION_ID: ${{ needs.parse.outputs.eyes_reaction_id }}
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
@@ -264,10 +287,10 @@ jobs:
           RESULT_FILE: ${{ runner.temp }}/promote-result.env
           HELPER: ${{ runner.temp }}/staging-bot-mention.sh
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BOT_SLUG: ${{ steps.app.outputs.app-slug }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug || vars.STAGING_SYNC_BOT_SLUG || 'socrates-staging-sync' }}
         run: |
           set -euo pipefail
-          [[ -x "$HELPER" ]] || HELPER=".github/scripts/staging-bot-mention.sh"
+          REPLY_TOKEN="${APP_TOKEN:-$ACTIONS_TOKEN}"
           outcome="" pr_number="" closed_pr="" conflict_issue=""
           if [[ -f "$RESULT_FILE" ]]; then
             while IFS='=' read -r k v; do
@@ -284,14 +307,27 @@ jobs:
           fi
 
           reply_file=$(mktemp)
-          MODE="promote" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
-            CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
-            "$HELPER" format-reply >"$reply_file"
-          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
+          helper=""
+          if [[ -x "$HELPER" ]]; then
+            helper="$HELPER"
+          elif [[ -x .github/scripts/staging-bot-mention.sh ]]; then
+            helper=".github/scripts/staging-bot-mention.sh"
+          fi
+          if [[ -n "$helper" ]]; then
+            MODE="promote" OUTCOME="$outcome" PR_NUMBER="$pr_number" CLOSED_PR="$closed_pr" \
+              CONFLICT_ISSUE="$conflict_issue" RUN_URL="$RUN_URL" BOT_SLUG="$BOT_SLUG" \
+              "$helper" format-reply >"$reply_file"
+          else
+            printf '執行 staging 發布 PR 失敗，請查看執行紀錄。\n\n執行紀錄：%s\n' "$RUN_URL" >"$reply_file"
+          fi
+          GH_TOKEN="$REPLY_TOKEN" gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$reply_file"
           rm -f "$reply_file"
 
           reaction="rocket"
           case "$outcome" in
             conflict | failed) reaction="confused" ;;
           esac
-          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true
+          GH_TOKEN="$REPLY_TOKEN" gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f "content=$reaction" >/dev/null || true
+          if [[ "$EYES_REACTION_ID" =~ ^[0-9]+$ ]]; then
+            GH_TOKEN="$ACTIONS_TOKEN" gh api -X DELETE "repos/$REPO/issues/comments/$COMMENT_ID/reactions/$EYES_REACTION_ID" >/dev/null || true
+          fi
