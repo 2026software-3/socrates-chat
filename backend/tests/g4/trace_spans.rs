@@ -122,8 +122,14 @@ async fn failed_requests_are_stored_and_fast_successes_are_not(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    for secret in ["missing-trace", "synthetic-secret", "@"] {
-        assert!(!stored.contains(secret), "span 資料不得含 {secret}");
+    for (index, secret) in ["missing-trace", "synthetic-secret", "@"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            !stored.contains(secret),
+            "span 資料不得含第 {index} 組禁止字串"
+        );
     }
 }
 
