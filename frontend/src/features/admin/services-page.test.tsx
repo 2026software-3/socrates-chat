@@ -394,6 +394,33 @@ describe('voice service nodes on the services page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('adds a standalone voice node by host and port and shows the session kind', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes: VoiceServiceNodeRow[] = []
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let posted: unknown
+    server.use(
+      http.post('/api/admin/voice-service-nodes', async ({ request }) => {
+        posted = await request.json()
+        nodes = [serviceNode({ label: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300' })]
+        return HttpResponse.json(nodeBody({ name: 'laptop-node', kind: 'session' }), { status: 201 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
+    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
+    expect(within(dialog).getByText(/只寫主機與埠/)).toBeInTheDocument()
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+
+    await waitFor(() => expect(posted).toEqual({ name: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300' }))
+    await screen.findByText('laptop-node')
+    expect(inCard('laptop-node').getByText('獨立語音節點（S-21）')).toBeInTheDocument()
+  })
+
   it('shows the server error and keeps the dialog open', async () => {
     mockMe(makeMe({ admin: true }))
     mockServices(() => view([DATABASE]))

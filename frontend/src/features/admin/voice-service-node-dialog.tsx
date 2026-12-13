@@ -14,10 +14,11 @@ import { api } from '@/lib/api'
 
 export type NodeDialogTarget = { mode: 'create' } | { mode: 'edit'; node: VoiceServiceNodeRow }
 
-const KINDS: VoiceServiceKind[] = ['asr', 'tts']
+const KINDS: VoiceServiceKind[] = ['asr', 'tts', 'session']
 const KIND_LABEL: Record<VoiceServiceKind, MessageKey> = {
   asr: 'admin.services.nodes.kind.asr',
   tts: 'admin.services.nodes.kind.tts',
+  session: 'admin.services.nodes.kind.session',
 }
 const STATUSES: NodeStatus[] = ['active', 'draining', 'disabled']
 const STATUS_LABEL: Record<NodeStatus, MessageKey> = {
@@ -136,7 +137,7 @@ function NodeForm({
             onChange={(e) => setUrl(e.target.value)}
           />
           <p id="node-url-hint" className="type-note text-ink-soft">
-            {t('admin.services.nodes.urlHint')}
+            {t((editing?.kind ?? kind) === 'session' ? 'admin.services.nodes.urlHintSession' : 'admin.services.nodes.urlHint')}
           </p>
         </div>
 
