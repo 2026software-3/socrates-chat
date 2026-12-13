@@ -95,6 +95,7 @@ fn native_language_matches(value: &str, language: &str) -> bool {
     aliases.contains(&code.as_str()) || prefix.is_some_and(|prefix| code.starts_with(prefix))
 }
 
+#[derive(Clone)]
 pub(super) struct Candidate {
     pub(super) work_id: Option<Uuid>,
     pub(super) category: RecommendationCategory,
@@ -103,6 +104,7 @@ pub(super) struct Candidate {
     proposal: Option<Proposal>,
     verification: Option<Value>,
     source_editions: Vec<RecommendationEdition>,
+    pub(super) web_content: Vec<crate::book_web_search::WebBookPage>,
 }
 
 impl Candidate {
@@ -119,6 +121,7 @@ impl Candidate {
         language: &str,
     ) -> Option<Self> {
         let mut candidate = Self {
+            web_content: Vec::new(),
             proposal: None,
             verification: None,
             source_editions: Vec::new(),
@@ -226,6 +229,7 @@ fn external_candidates(
             groups.push((
                 work_id,
                 Candidate {
+                    web_content: Vec::new(),
                     proposal: None,
                     verification: None,
                     work_id: None,
@@ -261,6 +265,8 @@ struct Pick {
 struct Choices {
     picks: Vec<Pick>,
     proposals: Vec<Proposal>,
+    #[serde(default)]
+    content_requests: Vec<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -338,7 +344,7 @@ fn excerpt(value: &str, limit: usize) -> &str {
     &value[..value.floor_char_boundary(limit)]
 }
 
-fn candidate_input(candidates: &[Candidate]) -> Vec<Value> {
+fn candidate_input(candidates: &[Candidate], content_limit: usize) -> Vec<Value> {
     candidates
         .iter()
         .enumerate()
@@ -359,8 +365,11 @@ fn candidate_input(candidates: &[Candidate]) -> Vec<Value> {
                     _ => edition.title.as_str(),
                 },
                 "authors": edition.authors.as_deref().map(|s| excerpt(s, 100)),
-                "description": edition.description.as_deref().map(|s| excerpt(s, 350)),
-                "teacher_note": edition.teacher_note.as_deref().map(|s| excerpt(s, 120)),
+                "description": edition.description.as_deref().map(|s| excerpt(s, content_limit)),
+                "teacher_note": edition.teacher_note.as_deref().map(|s| excerpt(s, content_limit)),
+                "web_content": candidate.web_content.iter().take(if content_limit == 0 { 0 } else { (content_limit / 1200).clamp(1, 5) }).map(|page| json!({
+                    "title":page.title,"url":page.url,"snippet":excerpt(&page.snippet,content_limit)
+                })).collect::<Vec<_>>(),
             })
         })
         .collect()
@@ -386,12 +395,20 @@ fn make_request(
     let budget = |value: &Value| value.to_string().len() <= MAX_INPUT_BYTES;
     let mut input = json!({
         "context": context,
-        "candidates": candidate_input(candidates),
-        "phase": if external { "external" } else { "catalog" }
+        "candidates": candidate_input(candidates, 16000),
+        "phase": if external { "external" } else { "catalog" },
+        "content_search_available": true,
+        "content_search_complete": false
     });
     if !budget(&input) {
         context.dialogue = None;
         input["context"] = json!(context);
+    }
+    for limit in [8000, 4000, 2000, 1000, 500, 250, 128, 0] {
+        if budget(&input) {
+            break;
+        }
+        input["candidates"] = json!(candidate_input(candidates, limit));
     }
     if !budget(&input) {
         return Err(INVALID_OUTPUT);
@@ -408,13 +425,14 @@ fn make_request(
                     "properties": { "id": {"type":"string"}, "reason": {"type":"string"}, "question": {"type":"string"} },
                     "required":["id","reason","question"]
                 }},
+                "content_requests": {"type":"array","maxItems":5,"items":{"type":"string"}},
                 "proposals": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
                     "properties": {"title": {"type":"string"}, "author": {"type":"string"}},
                     "required": ["title", "author"]
                 }}
             },
-            "required":["picks","proposals"]
+            "required":["picks","proposals","content_requests"]
         }),
     })
 }
@@ -468,15 +486,18 @@ fn materialize(
     Ok((results, choices.proposals))
 }
 
-async fn choose(
+async fn complete_choices(
     state: &AppState,
     source: &Source,
     turns: &[ChatTurn],
     candidates: &[Candidate],
     external: bool,
-) -> Result<(Vec<Recommendation>, Vec<Proposal>), &'static str> {
-    let req = make_request(source, turns, candidates, external)
+    content_complete: bool,
+) -> Result<Choices, &'static str> {
+    let mut req = make_request(source, turns, candidates, external)
         .inspect_err(|code| trace::record("ai_error", json!({"class":code})))?;
+    req.input["content_search_available"] = json!(state.book_web_search.is_some());
+    req.input["content_search_complete"] = json!(content_complete);
     let started = std::time::Instant::now();
     if trace::enabled() {
         trace::record(
@@ -516,6 +537,39 @@ async fn choose(
                 AI_FAILED
             }
         })?;
+    Ok(choices)
+}
+
+async fn choose(
+    state: &AppState,
+    source: &Source,
+    turns: &[ChatTurn],
+    candidates: &[Candidate],
+    external: bool,
+) -> Result<(Vec<Recommendation>, Vec<Proposal>), &'static str> {
+    let mut candidates = candidates.to_vec();
+    super::content::load(state, &source.language, &mut candidates).await;
+    let mut choices = complete_choices(state, source, turns, &candidates, external, false).await?;
+    if choices.content_requests.len() > MAX_RECOMMENDATIONS {
+        return Err(INVALID_OUTPUT);
+    }
+    let indices: Vec<_> = choices
+        .content_requests
+        .iter()
+        .map(|id| {
+            id.parse::<usize>()
+                .ok()
+                .filter(|index| index.to_string() == *id && *index < candidates.len())
+                .ok_or(INVALID_OUTPUT)
+        })
+        .collect::<Result<_, _>>()?;
+    if !indices.is_empty() {
+        super::content::supplement(state, &source.language, &mut candidates, &indices).await;
+        choices = complete_choices(state, source, turns, &candidates, external, true).await?;
+        if !choices.content_requests.is_empty() {
+            return Err(INVALID_OUTPUT);
+        }
+    }
     let picked_ids: Vec<_> = choices
         .picks
         .iter()
@@ -526,7 +580,7 @@ async fn choose(
         })
         .collect();
     let raw_pick_count = choices.picks.len();
-    let result = materialize(choices, candidates)
+    let result = materialize(choices, &candidates)
         .inspect_err(|code| trace::record("ai_error", json!({"class":code})))?;
     if trace::enabled() {
         trace::record(

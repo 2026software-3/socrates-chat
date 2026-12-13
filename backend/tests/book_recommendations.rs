@@ -304,6 +304,396 @@ async fn put_on_activity_list(pool: &PgPool, conversation: &str, work: Uuid) {
     .unwrap();
 }
 
+#[derive(Default)]
+struct ContentSearch {
+    calls: Mutex<Vec<(String, String)>>,
+    fail: bool,
+    pages: Vec<socrates_chat_backend::book_web_search::WebBookPage>,
+    wait: Option<Arc<tokio::sync::Notify>>,
+}
+
+#[async_trait]
+impl socrates_chat_backend::book_web_search::BookWebSearch for ContentSearch {
+    async fn search(
+        &self,
+        query: &str,
+        language: &str,
+    ) -> Result<
+        Vec<socrates_chat_backend::book_web_search::WebBookPage>,
+        socrates_chat_backend::book_web_search::BookSearchError,
+    > {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((query.into(), language.into()));
+        if let Some(wait) = &self.wait {
+            wait.notified().await;
+        }
+        if self.fail {
+            Err(socrates_chat_backend::book_web_search::BookSearchError)
+        } else {
+            Ok(self.pages.clone())
+        }
+    }
+}
+
+const REQUEST_CONTENT: &str = r#"{"picks":[],"proposals":[],"content_requests":["0"]}"#;
+
+#[sqlx::test]
+async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool) {
+    use socrates_chat_backend::book_web_search::WebBookPage;
+    register_fixture_pool(&pool);
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([REQUEST_CONTENT, COVERED, COVERED].into()),
+        ..ScriptedAi::default()
+    });
+    let search = Arc::new(ContentSearch {
+        pages: vec![WebBookPage {
+            title: "公平的原則 — 合成作者".into(),
+            url: "https://publisher.example.test/fairness".into(),
+            snippet:
+                "公平的原則 合成作者。本書比較資源平等與個人責任，探討選擇與機會如何影響公平分配。"
+                    .into(),
+        }],
+        ..ContentSearch::default()
+    });
+    let app = app(AppState::new(
+        pool.clone(),
+        test_config(),
+        Arc::new(FakeIdentity),
+        ai.clone(),
+    )
+    .with_book_source(Arc::new(Sources::default()))
+    .with_book_web_search(search.clone()));
+    let actors = seed_actors(&app).await;
+    book_store::create(
+        &pool,
+        None,
+        &BookData {
+            title: "公平的原則".into(),
+            authors: Some("合成作者".into()),
+            language: Some("zh".into()),
+            ..BookData::default()
+        },
+    )
+    .await
+    .unwrap();
+    let first = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &first, "什麼是公平？private@example.test").await;
+    finish_dialogue(&app, &actors, &first).await;
+    let result = settled(&app, &actors, &first).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    {
+        let calls = search.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].0.contains("公平的原則"));
+        assert!(calls[0].0.contains("合成作者"));
+        assert!(!calls[0].0.contains("private@example.test"));
+        assert!(!calls[0].0.contains("什麼是公平"));
+        assert_eq!(calls[0].1, "zh-TW");
+    }
+    assert_eq!(
+        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"][0]["snippet"],
+        search.pages[0].snippet
+    );
+    sqlx::query(
+        "UPDATE book_content_sources SET retrieved_at = retrieved_at - interval '3650 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    socrates_chat_backend::book_verifications::purge_expired(&pool)
+        .await
+        .unwrap();
+    let second = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &second, "責任如何影響分配？").await;
+    finish_dialogue(&app, &actors, &second).await;
+    assert_eq!(settled(&app, &actors, &second).await["status"], "ready");
+    assert_eq!(search.calls.lock().unwrap().len(), 1);
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[2]["candidates"][0]["web_content"],
+        requests[1]["candidates"][0]["web_content"]
+    );
+}
+
+async fn content_fixture(
+    pool: &PgPool,
+    choices: VecDeque<&'static str>,
+    search: Arc<ContentSearch>,
+) -> (Router, Actors, Arc<ScriptedAi>) {
+    register_fixture_pool(pool);
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new(choices),
+        ..ScriptedAi::default()
+    });
+    let app = app(AppState::new(
+        pool.clone(),
+        test_config(),
+        Arc::new(FakeIdentity),
+        ai.clone(),
+    )
+    .with_book_source(Arc::new(Sources::default()))
+    .with_book_web_search(search));
+    let actors = seed_actors(&app).await;
+    book_store::create(
+        pool,
+        None,
+        &BookData {
+            title: "公平的原則".into(),
+            authors: Some("合成作者".into()),
+            language: Some("zh".into()),
+            ..BookData::default()
+        },
+    )
+    .await
+    .unwrap();
+    (app, actors, ai)
+}
+
+#[sqlx::test]
+async fn content_search_failure_falls_back_without_caching_and_later_retries(pool: PgPool) {
+    let search = Arc::new(ContentSearch {
+        fail: true,
+        ..ContentSearch::default()
+    });
+    let (app, actors, ai) = content_fixture(
+        &pool,
+        [REQUEST_CONTENT, COVERED, REQUEST_CONTENT, COVERED].into(),
+        search.clone(),
+    )
+    .await;
+    for _ in 0..2 {
+        let conversation = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &conversation, "什麼是公平？").await;
+        finish_dialogue(&app, &actors, &conversation).await;
+        let saved = settled(&app, &actors, &conversation).await;
+        assert_eq!(saved["status"], "ready", "{saved}");
+        assert!(saved["error_code"].is_null());
+    }
+    assert_eq!(search.calls.lock().unwrap().len(), 2);
+    {
+        let requests = ai.requests.lock().unwrap();
+        for request in [&requests[1], &requests[3]] {
+            assert_eq!(request["content_search_complete"], true);
+            assert_eq!(request["candidates"][0]["web_content"], json!([]));
+        }
+    }
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM book_content_sources")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+}
+
+#[sqlx::test]
+async fn unrelated_authors_and_unsafe_content_urls_are_not_saved_or_used(pool: PgPool) {
+    use socrates_chat_backend::book_web_search::WebBookPage;
+    let page = |url: &str, text: &str| WebBookPage {
+        title: "公平的原則".into(),
+        url: url.into(),
+        snippet: text.into(),
+    };
+    let search = Arc::new(ContentSearch {
+        pages: vec![
+            page(
+                "https://publisher.example.test/other-author",
+                "公平的原則 另一位作者。本書討論引擎設計。",
+            ),
+            page("file:///private", "公平的原則 合成作者 書籍內容"),
+            page(
+                "https://user:secret@example.test/book",
+                "公平的原則 合成作者 書籍內容",
+            ),
+            page("https://publisher.example.test/empty", ""),
+        ],
+        ..ContentSearch::default()
+    });
+    let (app, actors, ai) = content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search).await;
+    let conversation = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conversation, "什麼是公平？").await;
+    finish_dialogue(&app, &actors, &conversation).await;
+    assert_eq!(
+        settled(&app, &actors, &conversation).await["status"],
+        "ready"
+    );
+    assert_eq!(
+        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"],
+        json!([])
+    );
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM book_content_sources")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(saved, 0);
+}
+
+#[sqlx::test]
+async fn normal_empty_content_search_uses_title_fallback(pool: PgPool) {
+    let search = Arc::new(ContentSearch::default());
+    let (app, actors, ai) =
+        content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search.clone()).await;
+    let conversation = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conversation, "什麼是公平？").await;
+    finish_dialogue(&app, &actors, &conversation).await;
+    assert_eq!(
+        settled(&app, &actors, &conversation).await["status"],
+        "ready"
+    );
+    assert_eq!(search.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        ai.requests.lock().unwrap()[1]["content_search_complete"],
+        true
+    );
+}
+
+#[sqlx::test]
+async fn complete_descriptions_and_teacher_notes_reach_selection_without_search(pool: PgPool) {
+    let search = Arc::new(ContentSearch::default());
+    let (app, actors, ai) = content_fixture(&pool, [COVERED].into(), search.clone()).await;
+    let description = format!("{}書介後段的重要內容", "這是合成書介。".repeat(80));
+    let note = format!(
+        "{}教師說明後段的具體連結",
+        "這是教師的合成說明。".repeat(40)
+    );
+    sqlx::query("UPDATE books SET description=$1, recommendation_note=$2")
+        .bind(&description)
+        .bind(&note)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let conversation = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conversation, "什麼是公平？").await;
+    finish_dialogue(&app, &actors, &conversation).await;
+    assert_eq!(
+        settled(&app, &actors, &conversation).await["status"],
+        "ready"
+    );
+    assert!(search.calls.lock().unwrap().is_empty());
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["candidates"][0]["description"], description);
+    assert_eq!(requests[0]["candidates"][0]["teacher_note"], note);
+}
+
+#[sqlx::test]
+async fn content_storage_failure_still_uses_current_search_results(pool: PgPool) {
+    use socrates_chat_backend::book_web_search::WebBookPage;
+    let search = Arc::new(ContentSearch {
+        pages: vec![WebBookPage {
+            title: "公平的原則 合成作者".into(),
+            url: "https://publisher.example.test/book".into(),
+            snippet: "公平的原則 合成作者。探討選擇與機會如何影響公平分配。".into(),
+        }],
+        ..ContentSearch::default()
+    });
+    let (app, actors, ai) =
+        content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search.clone()).await;
+    sqlx::query("ALTER TABLE book_content_sources RENAME TO unavailable_book_content_sources")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let conversation = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conversation, "什麼是公平？").await;
+    finish_dialogue(&app, &actors, &conversation).await;
+    assert_eq!(
+        settled(&app, &actors, &conversation).await["status"],
+        "ready"
+    );
+    assert_eq!(
+        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"][0]["snippet"],
+        search.pages[0].snippet
+    );
+}
+
+#[sqlx::test]
+async fn author_edits_cannot_reuse_or_overwrite_another_authors_content(pool: PgPool) {
+    use socrates_chat_backend::book_web_search::WebBookPage;
+    let search = Arc::new(ContentSearch {
+        pages: vec![WebBookPage {
+            title: "公平的原則 合成作者".into(),
+            url: "https://publisher.example.test/book".into(),
+            snippet: "公平的原則 合成作者。探討選擇與機會如何影響公平分配。".into(),
+        }],
+        ..ContentSearch::default()
+    });
+    let (app, actors, ai) = content_fixture(
+        &pool,
+        [REQUEST_CONTENT, COVERED, REQUEST_CONTENT, COVERED, COVERED].into(),
+        search.clone(),
+    )
+    .await;
+    for author in ["合成作者", "另一位作者", "合成作者"] {
+        sqlx::query("UPDATE books SET authors=$1")
+            .bind(author)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let conversation = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &conversation, "什麼是公平？").await;
+        finish_dialogue(&app, &actors, &conversation).await;
+        assert_eq!(
+            settled(&app, &actors, &conversation).await["status"],
+            "ready"
+        );
+    }
+    assert_eq!(search.calls.lock().unwrap().len(), 2);
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests[2]["candidates"][0]["web_content"], json!([]));
+    assert_eq!(requests[3]["candidates"][0]["web_content"], json!([]));
+    assert_eq!(
+        requests[4]["candidates"][0]["web_content"],
+        requests[1]["candidates"][0]["web_content"]
+    );
+}
+
+#[sqlx::test]
+async fn concurrent_conversations_share_one_successful_content_search(pool: PgPool) {
+    use socrates_chat_backend::book_web_search::WebBookPage;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let search = Arc::new(ContentSearch {
+        wait: Some(gate.clone()),
+        pages: vec![WebBookPage {
+            title: "公平的原則 合成作者".into(),
+            url: "https://publisher.example.test/book".into(),
+            snippet: "公平的原則 合成作者。探討選擇與機會如何影響公平分配。".into(),
+        }],
+        ..ContentSearch::default()
+    });
+    let (app, actors, ai) = content_fixture(
+        &pool,
+        [REQUEST_CONTENT, REQUEST_CONTENT, COVERED, COVERED].into(),
+        search.clone(),
+    )
+    .await;
+    let first = start_conversation(&app, &actors).await;
+    let second = start_conversation(&app, &actors).await;
+    for conversation in [&first, &second] {
+        seed_student_message(&pool, conversation, "什麼是公平？").await;
+        finish_dialogue(&app, &actors, conversation).await;
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if ai.requests.lock().unwrap().len() >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both conversations must request supplementation");
+    gate.notify_one();
+    for conversation in [&first, &second] {
+        assert_eq!(
+            settled(&app, &actors, conversation).await["status"],
+            "ready"
+        );
+    }
+    assert_eq!(search.calls.lock().unwrap().len(), 1);
+    assert_eq!(ai.requests.lock().unwrap().len(), 4);
+}
+
 #[sqlx::test]
 async fn summary_stays_available_while_books_run_and_snapshot_survives_catalog_changes(
     pool: PgPool,

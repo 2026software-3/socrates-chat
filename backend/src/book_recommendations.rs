@@ -1,4 +1,5 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
+mod content;
 mod selection;
 mod store;
 pub(crate) mod trace;
@@ -27,7 +28,7 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v7";
+const RULES_VERSION: &str = "book-recommendations-v8";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
