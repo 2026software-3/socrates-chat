@@ -400,16 +400,35 @@ fn make_request(
         "content_search_available": true,
         "content_search_complete": false
     });
-    if !budget(&input) {
-        context.dialogue = None;
-        input["context"] = json!(context);
-    }
-    for limit in [8000, 4000, 2000, 1000, 500, 250, 128, 0] {
-        if budget(&input) {
-            break;
+    let initial_input_bytes = input.to_string().len();
+    let mut content_limit = 16000;
+    // A large catalog must not displace a short discussion. Only remove dialogue
+    // when even the minimum candidate metadata leaves insufficient room.
+    'fit: for omit_dialogue in [false, true] {
+        if omit_dialogue {
+            context.dialogue = None;
+            input["context"] = json!(context);
         }
-        input["candidates"] = json!(candidate_input(candidates, limit));
+        for limit in [16000, 8000, 4000, 2000, 1000, 500, 250, 128, 0] {
+            input["candidates"] = json!(candidate_input(candidates, limit));
+            content_limit = limit;
+            if budget(&input) {
+                break 'fit;
+            }
+        }
     }
+    trace::record(
+        "input_budget",
+        json!({
+            "phase":if external {"external"} else {"catalog"},
+            "initial_input_bytes":initial_input_bytes,"final_input_bytes":input.to_string().len(),
+            "max_input_bytes":MAX_INPUT_BYTES,"within_budget":budget(&input),
+            "dialogue_message_count":turns.len(),
+            "dialogue_content_bytes":turns.iter().map(|turn|turn.content.len()).sum::<usize>(),
+            "book_content_limit_bytes":content_limit,"dialogue_included":context.dialogue.is_some(),
+            "dialogue_omission_reason":if context.dialogue.is_none() {Some("input_budget_exceeded")} else {None}
+        }),
+    );
     if !budget(&input) {
         return Err(INVALID_OUTPUT);
     }
@@ -502,7 +521,9 @@ async fn complete_choices(
     if trace::enabled() {
         trace::record(
             "ai_request",
-            json!({"phase":if external {"external"} else {"catalog"},"language":source.language,"dialogue_included":!req.input["context"]["dialogue"].is_null(),"candidates":candidates.iter().enumerate().map(|(id,c)|json!({"id":id,"teacher_recommended":c.teacher_recommended,"proposal":c.proposal,"editions":c.editions.iter().map(trace::edition).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
+            json!({"phase":if external {"external"} else {"catalog"},"language":source.language,
+                "content_search_complete":content_complete,"content_search_available":state.book_web_search.is_some(),
+                "dialogue_included":!req.input["context"]["dialogue"].is_null(),"candidates":candidates.iter().enumerate().map(|(id,c)|json!({"id":id,"teacher_recommended":c.teacher_recommended,"proposal":c.proposal,"editions":c.editions.iter().map(trace::edition).collect::<Vec<_>>()})).collect::<Vec<_>>()}),
         );
     }
     let activity = AiActivity::new(
@@ -564,6 +585,12 @@ async fn choose(
         })
         .collect::<Result<_, _>>()?;
     if !indices.is_empty() {
+        trace::record(
+            "content_supplement_request",
+            json!({
+                "phase":if external {"external"} else {"catalog"},"candidate_ids":indices
+            }),
+        );
         super::content::supplement(state, &source.language, &mut candidates, &indices).await;
         choices = complete_choices(state, source, turns, &candidates, external, true).await?;
         if !choices.content_requests.is_empty() {

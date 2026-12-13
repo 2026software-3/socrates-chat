@@ -104,30 +104,40 @@ fn field_supported(value: &str, limit: usize, text: &str) -> bool {
         && !normalized(value).is_empty()
         && normalized(text).contains(&normalized(value))
 }
-fn supported(choice: Choice, pages: &[WebBookPage]) -> Option<Resolution> {
+fn supported(choice: Choice, pages: &[WebBookPage]) -> Result<Resolution, &'static str> {
+    if choice.status == "author_conflict" {
+        return Err("author_conflict");
+    }
     if choice.status != "confirmed" {
-        return None;
+        return Err("model_uncertain");
     }
-    let page = pages.get(choice.source_index?)?;
+    let page = pages
+        .get(choice.source_index.ok_or("missing_source_index")?)
+        .ok_or("source_index_out_of_range")?;
     let text = format!("{}\n{}", page.title, page.snippet);
-    if choice.quote.is_empty()
-        || choice.quote.chars().count() > 180
-        || !text.contains(&choice.quote)
-    {
-        return None;
+    if choice.quote.is_empty() {
+        return Err("quote_empty");
     }
-    let title = choice.title?;
-    let author = choice.author?;
-    if !field_supported(&title, 240, &choice.quote) || !field_supported(&author, 120, &choice.quote)
-    {
-        return None;
+    if choice.quote.chars().count() > 180 {
+        return Err("quote_too_long");
+    }
+    if !text.contains(&choice.quote) {
+        return Err("quote_not_in_source");
+    }
+    let title = choice.title.ok_or("title_missing")?;
+    let author = choice.author.ok_or("author_missing")?;
+    if !field_supported(&title, 240, &choice.quote) {
+        return Err("title_not_supported");
+    }
+    if !field_supported(&author, 120, &choice.quote) {
+        return Err("author_not_supported");
     }
     let isbn = match choice.isbn {
         Some(value) => {
-            let canonical = isbn13(&value)?;
+            let canonical = isbn13(&value).ok_or("isbn_invalid")?;
             // Check the cited number itself; conversion of ISBN-10 is allowed afterwards.
             if !normalized(&choice.quote).contains(&normalized(&value)) {
-                return None;
+                return Err("isbn_not_in_quote");
             }
             Some(canonical)
         }
@@ -139,8 +149,8 @@ fn supported(choice: Choice, pages: &[WebBookPage]) -> Option<Resolution> {
         isbn,
         evidence: Some(evidence),
     };
-    resolution.query().ok()?;
-    Some(resolution)
+    resolution.query().map_err(|_| "unsafe_query_fields")?;
+    Ok(resolution)
 }
 
 pub(super) async fn resolve(
@@ -183,6 +193,14 @@ pub(super) async fn resolve(
         pages.push(results);
     }
     if pages.iter().all(Vec::is_empty) {
+        for id in 0..proposals.len() {
+            trace::record(
+                "web_verification",
+                json!({"proposal_index":id,"accepted":false,"model_status":null,
+                    "source_count":0,"source_index":null,"quote_chars":0,
+                    "rejection_reason":"no_search_results","isbn":null,"title":null}),
+            );
+        }
         return Ok((0..proposals.len())
             .map(|_| Outcome {
                 resolution: None,
@@ -288,7 +306,12 @@ pub(super) async fn resolve(
             return Err(INVALID_OUTPUT);
         }
         let conflict = choice.status == "author_conflict";
-        let resolution = supported(choice, &pages[id]);
+        let model_status = choice.status.clone();
+        let source_index = choice.source_index;
+        let quote_chars = choice.quote.chars().count();
+        let checked = supported(choice, &pages[id]);
+        let rejection_reason = checked.as_ref().err().copied();
+        let resolution = checked.ok();
         let status = if conflict {
             crate::book_verifications::Status::Conflict
         } else if resolution.is_some() {
@@ -299,7 +322,11 @@ pub(super) async fn resolve(
         resolved[id] = Outcome { resolution, status };
         trace::record(
             "web_verification",
-            json!({"proposal_index":id,"accepted":resolved[id].resolution.is_some(),"isbn":resolved[id].resolution.as_ref().and_then(|r|r.isbn.as_ref()),"title":resolved[id].resolution.as_ref().map(|r|&r.proposal.title)}),
+            json!({"proposal_index":id,"accepted":resolved[id].resolution.is_some(),
+                "model_status":model_status,"source_count":pages[id].len(),
+                "source_index":source_index,"quote_chars":quote_chars,"rejection_reason":rejection_reason,
+                "isbn":resolved[id].resolution.as_ref().and_then(|r|r.isbn.as_ref()),
+                "title":resolved[id].resolution.as_ref().map(|r|&r.proposal.title)}),
         );
     }
     Ok(resolved)

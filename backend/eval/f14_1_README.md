@@ -1,6 +1,6 @@
 # F-14.1 推薦品質評估
 
-對應 #81、#907 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v8/<對話語言>`，評估程式版本為 `f14.1-eval-v4`。
+對應 #81、#907 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v9/<對話語言>`，評估程式版本為 `f14.1-eval-v4`。
 
 繁體中文、英文和西班牙文各有十二個情境，涵蓋公平與責任、立場歸屬、短對話、外部查詢門檻、空書庫提出具體書籍、導讀／原書辨識、搜尋後書名備援、內容不足先請求補查、教師推薦說明、保存書介重用、明確改變觀點，以及只能讀取總結。每個情境用正式流程的提示與 JSON 契約。評分檢查相關性、忠於學生表達與可得書目資料、思考題是否開放、語言是否一致、語氣是否直接且沒有防禦性聲明，以及該情境特有的要求。六項都通過才算該情境通過，評分不依賴固定措辭。
 
@@ -19,7 +19,7 @@ cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 
 整份書單只要有合適的同語言作品，就排除英文備援，不補滿五本；完全沒有才接受英文。一般中文 `zh`、`chi`、`zho` 可用，Google 詳情明確標簡體則排除。同 ISBN 書店網頁標簡體而 Google 詳情標 `zh` 時，依需求方決定採用 Google 的 `zh`。
 
-推薦輸入以 48,000 UTF-8 bytes 為上限，超限改用題目及既有總結。每本書每個書目來源的搜尋與詳情共用十秒預算。來源錯誤與逾時視為失敗，可手動重試；正常無結果及成功結果保存快照，再次開啟直接讀取。
+推薦輸入以 48,000 UTF-8 bytes 為上限，先縮短書介／教師說明／已存摘錄，盡量保留完整逐字對話；必要書目與完整對話仍放不下時才改用題目及既有總結，並重新配置書籍內容預算。這是應用程式的輸入預算，不是模型宣告的 context window。每本書每個書目來源的搜尋與詳情共用十秒預算。來源錯誤與逾時視為失敗，可手動重試；正常無結果及成功結果保存快照，再次開啟直接讀取。
 
 ## 長期書介保存（#907）
 
@@ -69,6 +69,9 @@ FROM book_verifications ORDER BY checked_at DESC LIMIT 20;
 每行一筆事件，依序看：
 
 - `ai_request`／`ai_selection`：交給 AI 的候選書目、選中 ID 與新提議的書名作者；不含完整提示或回應。
+- `input_budget`：調整前後的輸入 byte 數、48,000 bytes 上限、逐字對話筆數／byte 數、書籍內容限額與是否保留對話；`dialogue_omission_reason` 為空代表保留，`input_budget_exceeded` 代表縮短書籍內容後仍無法容納完整對話。`within_budget=false` 表示連總結與必要欄位都放不下，請求不會送出。
+- `content_supplement_request`：該階段第一輪 AI 要求補內容的候選 ID；對照上一筆 `ai_request`，不保存首次選書的個人化理由。
+- `web_verification`：`model_status`、`source_count`、`source_index`、`quote_chars`、`accepted` 與固定 `rejection_reason`。成功時原因為空；拒絕碼包含 `model_uncertain`、`author_conflict`、`missing_source_index`、`source_index_out_of_range`、`quote_empty`、`quote_too_long`、`quote_not_in_source`、`title_missing`、`author_missing`、`title_not_supported`、`author_not_supported`、`isbn_invalid`、`isbn_not_in_quote`、`unsafe_query_fields`、`no_search_results`。不保存拒絕的書名／作者、引用或完整回應；原因是程式第一個未通過的條件，不能視為模型的內部思考。
 - `source_query`／`source_result`：實際查詢字串、來源候選、身分及語言預篩結果。
 - `shared_verification_hit`：命中共用的可靠對應；對應 `source_result` 的 `cached: true` 表示重用公開書目，沒有再次查詢外部服務。
 - `ai_usage`：供應商回報的模型與 token 數量；`null` 表示未提供，不能視為零。供應商重試可能產生多筆。

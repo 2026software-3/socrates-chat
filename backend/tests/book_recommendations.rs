@@ -1723,6 +1723,13 @@ async fn local_diagnostics_record_selection_without_private_content(pool: PgPool
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let events = dir.events();
+    let budget = events
+        .iter()
+        .find(|e| e["event"] == "input_budget")
+        .unwrap();
+    assert!(budget["data"]["final_input_bytes"].as_u64().unwrap() <= 48_000);
+    assert_eq!(budget["data"]["dialogue_included"], true);
+    assert!(budget["data"]["dialogue_omission_reason"].is_null());
     assert!(
         events
             .iter()
@@ -1912,6 +1919,7 @@ async fn assert_web_failure_fallback(pool: &PgPool, web_failure_status: StatusCo
 }
 
 struct VerificationScenario {
+    diagnostics_dir: Option<std::path::PathBuf>,
     fail_verification: bool,
     shared_verification: bool,
     verification: &'static str,
@@ -1926,6 +1934,7 @@ struct VerificationScenario {
 impl Default for VerificationScenario {
     fn default() -> Self {
         Self {
+            diagnostics_dir: None,
             fail_verification: false,
             shared_verification: false,
             verification: VERIFIED_SYNTHETIC_BOOK,
@@ -2004,6 +2013,7 @@ async fn verification_fixture(
         ..ScriptedAi::default()
     });
     let mut config = test_config();
+    config.book_recommendation_diagnostics_dir = scenario.diagnostics_dir;
     config.book_verification_cache_ttl = scenario
         .shared_verification
         .then_some(Duration::from_secs(86400));
@@ -2031,6 +2041,101 @@ async fn verification_fixture(
         web_calls,
         source_calls,
         server,
+    }
+}
+
+#[sqlx::test]
+async fn local_diagnostics_explain_web_verification_rejections_without_quotes(pool: PgPool) {
+    let dir = DiagnosticDir::new();
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            diagnostics_dir: Some(dir.0.clone()),
+            ..VerificationScenario::default()
+        },
+    )
+    .await;
+    for (iteration, (verification, expected)) in [
+        (
+            r#"{"books":[{"id":0,"status":"uncertain","title":null,"author":null,"isbn":null,"source_index":null,"quote":""}]}"#,
+            "model_uncertain",
+        ),
+        (
+            r#"{"books":[{"id":0,"status":"author_conflict","title":null,"author":null,"isbn":null,"source_index":null,"quote":""}]}"#,
+            "author_conflict",
+        ),
+        (
+            r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"合成作者","isbn":null,"source_index":0,"quote":"PRIVATE_QUOTE_SENTINEL"}]}"#,
+            "quote_not_in_source",
+        ),
+        (
+            r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"PRIVATE_AUTHOR_SENTINEL","isbn":null,"source_index":0,"quote":"正义与社会 合成作者"}]}"#,
+            "author_not_supported",
+        ),
+        (
+            r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"合成作者","isbn":"9780306406157","source_index":0,"quote":"正义与社会 合成作者"}]}"#,
+            "isbn_not_in_quote",
+        ),
+        (VERIFIED_SYNTHETIC_BOOK, "accepted"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        *f.ai.choices.lock().unwrap() = [NEEDS_SOURCE, verification, COVERED].into();
+        f.source_calls.lock().unwrap().clear();
+        let conv = if iteration == 0 {
+            f.conv.clone()
+        } else {
+            let conv = start_conversation(&f.app, &f.actors).await;
+            seed_student_message(&pool, &conv, "合成對話 private@example.test").await;
+            conv
+        };
+        finish_dialogue(&f.app, &f.actors, &conv).await;
+        let accepted = expected == "accepted";
+        assert_eq!(
+            settled(&f.app, &f.actors, &conv).await["status"],
+            if accepted { "ready" } else { "no_results" }
+        );
+        diagnostic_result(&dir, iteration + 1).await;
+        let path = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&conv))
+            .unwrap();
+        let events: Vec<Value> = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let event = events
+            .iter()
+            .find(|e| e["event"] == "web_verification")
+            .unwrap();
+        assert_eq!(event["data"]["accepted"], accepted);
+        if accepted {
+            assert!(event["data"]["rejection_reason"].is_null());
+        } else {
+            assert_eq!(event["data"]["rejection_reason"], expected);
+        }
+        assert_eq!(event["data"]["source_count"], 1);
+        assert!(event["data"]["model_status"].is_string());
+        assert!(event["data"]["quote_chars"].is_number());
+        assert_eq!(
+            f.source_calls.lock().unwrap().len(),
+            if accepted { 2 } else { 0 }
+        );
+        let text = serde_json::to_string(&events).unwrap();
+        for private in [
+            "PRIVATE_QUOTE_SENTINEL",
+            "PRIVATE_AUTHOR_SENTINEL",
+            "private@example.test",
+            "synthetic-key",
+        ] {
+            assert!(
+                !text.contains(private),
+                "diagnostics must not retain rejected free text"
+            );
+        }
     }
 }
 

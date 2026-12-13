@@ -265,6 +265,55 @@ fn evaluation_cases_build_production_requests_in_each_language() {
     }
 }
 
+#[test]
+fn large_book_descriptions_are_shortened_before_removing_short_dialogue() {
+    let source = Source {
+        id: Uuid::nil(),
+        user_id: Uuid::nil(),
+        classroom_id: None,
+        activity_id: None,
+        topic_id: None,
+        title: "Synthetic identity question".into(),
+        guiding_questions: Vec::new(),
+        language: "en".into(),
+        stance: None,
+        reasons: None,
+        claim: None,
+        eligible: true,
+    };
+    let description = "synthetic book description ".repeat(120);
+    let candidates = (0..18)
+        .map(|i| fixture_book(&format!("Synthetic book {i}"), Some(&description), "en"))
+        .collect::<Vec<_>>();
+    let turns = vec![ChatTurn {
+        role: ChatRole::User,
+        content: "PRIVATE_SHORT_DIALOGUE_SENTINEL".into(),
+    }];
+
+    let request = make_request(&source, &turns, &candidates, false).unwrap();
+
+    assert_eq!(
+        request.input["context"]["dialogue"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        request.input["context"]["dialogue"][0]["content"],
+        "PRIVATE_SHORT_DIALOGUE_SENTINEL"
+    );
+    assert_eq!(request.input["candidates"].as_array().unwrap().len(), 18);
+    assert!(
+        request.input["candidates"][0]["description"]
+            .as_str()
+            .unwrap()
+            .len()
+            < description.len()
+    );
+    assert!(request.input.to_string().len() <= MAX_INPUT_BYTES);
+}
+
 #[tokio::test]
 #[ignore = "requires an explicitly configured generation and separate evaluation model; uses API quota"]
 #[expect(
