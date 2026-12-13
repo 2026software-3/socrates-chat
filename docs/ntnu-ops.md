@@ -201,6 +201,25 @@ SMTP_PASSWORD=...
 - 寄信失敗不影響提交者；管理者在「客訴」頁看到「寄信失敗」、一直停在「寄送中」（寄送途中後端重啟）或「未寄信」（設定 SMTP 之前送出的）時，可按「重寄通知信」；已寄出的沒有這個按鈕。注意：「寄送中」其實仍在寄的時候按重寄可能寄出兩封。日誌只會有客訴編號與失敗類別（`build`／`timeout`／`transport`），要查原因請直接測 SMTP 連線。
 - 信件不含學號、電子郵件與對話原文；描述的原文只在信件內文與管理者的「客訴」頁。
 
+## 直接存取資料庫
+
+規格要求每次直接存取資料庫都留紀錄（S-09.3）。在能以 docker 操作主機的電腦（主機本身，或 docker context 指向主機）於 repo 根目錄執行：
+
+```bash
+# 登記後開唯讀 psql；-- 之後的參數交給 psql
+scripts/db-access/db-access.sh --admin admin@example.com --reason "排查登入失敗"
+scripts/db-access/db-access.sh --admin admin@example.com --reason "核對筆數" -- -c 'SELECT count(*) FROM conversations'
+
+# 只登記：事後補登（紀錄的時間是存取當時，理由前面註明補登時間）
+scripts/db-access/db-access.sh --admin admin@example.com --reason "核對回饋" --record-only --at '2026-12-14 02:45+08'
+```
+
+- staging 加 `--staging`。紀錄寫在被存取的那個資料庫，從該環境的 `/admin/audit-logs` 看，操作類型是 `database_accessed`。
+- `--admin` 必須是啟用中的系統管理者。它是操作者自己申報的，不做身分驗證：能直接連進資料庫的人本來就能改任何資料列。
+- `--reason` 不寫對話原文、姓名、學號或其他個資。
+- psql 預設唯讀；確實要寫入時在 session 內 `SET default_transaction_read_only = off;`，並在 `--reason` 寫明。
+- 直接 `docker exec … psql`、解密還原備份不經過腳本，**不會自動留紀錄**，要另外用 `--record-only` 登記。
+
 ## 刪除資料庫的限制
 
 - NTNU 是正式環境。不要對 `socrates-ntnu` 執行 `down -v`，除非試用負責人明確同意刪除資料。它會刪掉 `socrates-ntnu_pgdata`。
