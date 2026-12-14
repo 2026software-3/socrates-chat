@@ -136,6 +136,7 @@ impl Modify for SessionCookie {
         catalog::close_activity, catalog::archive_activity, catalog::unarchive_activity,
         catalog::delete_activity, catalog::available,
         chat::create, chat::list, chat::detail, chat::remove, chat::archive, chat::unarchive, chat::send_message,
+        chat::edit_message,
         reply::stream,
         crate::diagnostics::status,
         crate::diagnostics::list,
