@@ -30,3 +30,7 @@ __pycache__/
 skills-lock.json
 
 .impeccable/
+
+# 本機帳號資料與 Cloudflare 快取，不進版控
+/docs/account.csv
+/.cloudflare/cache/
