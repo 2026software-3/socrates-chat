@@ -513,12 +513,12 @@ mod tests {
 
     type Key = Arc<Mutex<Option<(String, Arc<CoreRsaPrivateSigningKey>)>>>;
 
-    const NONCE: &str = "synthetic-nonce";
-
     /// 本機假 issuer：`up` 為 false 時 discovery 回 503；`hits`、`token_hits` 記錄被打幾次。
     /// JWKS 公開 `published`，token 端點用 `signer` 簽 ID token。
     struct Issuer {
         url: String,
+        /// 假 ID token 帶的 nonce；登入時要用同一個值。
+        nonce: String,
         up: Arc<AtomicBool>,
         hits: Arc<AtomicUsize>,
         token_hits: Arc<AtomicUsize>,
@@ -538,7 +538,7 @@ mod tests {
         }
     }
 
-    fn id_token(issuer: &str, kid: &str, key: &CoreRsaPrivateSigningKey) -> String {
+    fn id_token(issuer: &str, nonce: &str, kid: &str, key: &CoreRsaPrivateSigningKey) -> String {
         let header = json!({"alg": "RS256", "kid": kid}).to_string();
         let claims = json!({
             "iss": issuer,
@@ -546,7 +546,7 @@ mod tests {
             "aud": "synthetic-client-id",
             "exp": 9_999_999_999u64,
             "iat": 1_700_000_000u64,
-            "nonce": NONCE,
+            "nonce": nonce,
             "email": "rotation@example.com",
             "email_verified": true
         })
@@ -585,6 +585,8 @@ mod tests {
         let signer = Key::default();
         let (jwks_key, token_key) = (published.clone(), signer.clone());
         let (token_count, token_issuer) = (token_hits.clone(), url.clone());
+        let nonce = format!("synthetic-nonce-{}", uuid::Uuid::new_v4());
+        let token_nonce = nonce.clone();
         let app = Router::new()
             .route(
                 "/.well-known/openid-configuration",
@@ -618,7 +620,7 @@ mod tests {
                 post(move || {
                     token_count.fetch_add(1, Ordering::SeqCst);
                     let (kid, key) = token_key.lock().unwrap().clone().unwrap();
-                    let id_token = id_token(&token_issuer, &kid, &key);
+                    let id_token = id_token(&token_issuer, &token_nonce, &kid, &key);
                     async move {
                         Json(json!({
                             "access_token": "synthetic-access-token",
@@ -631,6 +633,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Issuer {
             url,
+            nonce,
             up,
             hits,
             token_hits,
@@ -669,7 +672,7 @@ mod tests {
         let issuer = fake_issuer(false).await;
         let google = provider(&issuer, Duration::ZERO);
         assert!(google.start().await.is_err());
-        assert!(google.finish("code", "nonce", "verifier").await.is_err());
+        assert!(finish(&google, &issuer).await.is_err());
 
         issuer.up.store(true, Ordering::SeqCst);
         assert!(google.start().await.is_ok());
@@ -688,8 +691,10 @@ mod tests {
         assert_eq!(issuer.hits.load(Ordering::SeqCst), 1);
     }
 
-    async fn finish(google: &GoogleIdentity) -> Result<Identity, IdentityError> {
-        google.finish("synthetic-code", NONCE, "verifier").await
+    async fn finish(google: &GoogleIdentity, issuer: &Issuer) -> Result<Identity, IdentityError> {
+        google
+            .finish("synthetic-code", &issuer.nonce, "verifier")
+            .await
     }
 
     #[tokio::test]
@@ -697,10 +702,10 @@ mod tests {
         let issuer = fake_issuer(true).await;
         issuer.rotate_to("key-a");
         let google = provider(&issuer, DISCOVERY_COOLDOWN);
-        finish(&google).await.unwrap();
+        finish(&google, &issuer).await.unwrap();
 
         issuer.rotate_to("key-b");
-        let identity = finish(&google).await.unwrap();
+        let identity = finish(&google, &issuer).await.unwrap();
         assert_eq!(identity.sub, "synthetic-subject");
         assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
         assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 2);
@@ -711,10 +716,14 @@ mod tests {
         let issuer = fake_issuer(true).await;
         issuer.rotate_to("key-a");
         let google = provider(&issuer, DISCOVERY_COOLDOWN);
-        finish(&google).await.unwrap();
+        finish(&google, &issuer).await.unwrap();
 
         issuer.rotate_to("key-b");
-        let (a, b, c) = tokio::join!(finish(&google), finish(&google), finish(&google));
+        let (a, b, c) = tokio::join!(
+            finish(&google, &issuer),
+            finish(&google, &issuer),
+            finish(&google, &issuer)
+        );
         assert!(a.is_ok() && b.is_ok() && c.is_ok());
         assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
     }
@@ -727,7 +736,7 @@ mod tests {
         google.start().await.unwrap();
 
         issuer.sign_with_unpublished("key-x");
-        assert!(finish(&google).await.is_err());
+        assert!(finish(&google, &issuer).await.is_err());
         assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
         assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 1);
     }
@@ -737,14 +746,14 @@ mod tests {
         let issuer = fake_issuer(true).await;
         issuer.rotate_to("key-a");
         let google = provider(&issuer, Duration::ZERO);
-        finish(&google).await.unwrap();
+        finish(&google, &issuer).await.unwrap();
 
         issuer.rotate_to("key-b");
         issuer.up.store(false, Ordering::SeqCst);
-        assert!(finish(&google).await.is_err());
+        assert!(finish(&google, &issuer).await.is_err());
         assert!(google.start().await.is_ok());
 
         issuer.up.store(true, Ordering::SeqCst);
-        assert!(finish(&google).await.is_ok());
+        assert!(finish(&google, &issuer).await.is_ok());
     }
 }
