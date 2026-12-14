@@ -23,20 +23,18 @@ async fn login_redirects_to_google_and_stores_state(pool: PgPool) {
 #[sqlx::test]
 async fn callback_creates_session_with_secure_cookie(pool: PgPool) {
     let app = test_app(pool.clone());
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let (state, bound) = start_google_login(&app).await;
 
-    let res = send(
-        &app,
-        get(
-            &format!("/api/auth/google/callback?code=ok:sub-1:Alice@Example.com&state={state}"),
-            None,
-        ),
-    )
-    .await;
+    let res = google_callback(&app, Some(&bound), "ok:sub-1:Alice@Example.com", &state).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&res), APP_URL);
-    let set_cookie = res.headers()[header::SET_COOKIE].to_str().unwrap();
+    let set_cookie = res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|v| v.starts_with("sid="))
+        .unwrap();
     for attr in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
         assert!(set_cookie.contains(attr), "missing {attr}: {set_cookie}");
     }
@@ -63,11 +61,11 @@ async fn callback_creates_session_with_secure_cookie(pool: PgPool) {
 #[sqlx::test]
 async fn first_login_uses_accept_language_but_later_logins_keep_the_saved_preference(pool: PgPool) {
     let app = test_app(pool.clone());
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let (state, bound) = start_google_login(&app).await;
     let first = Request::get(format!(
         "/api/auth/google/callback?code=ok:sub-lang:lang@example.com&state={state}"
     ))
+    .header(header::COOKIE, &bound)
     .header(header::ACCEPT_LANGUAGE, "fr-FR, es-MX;q=0.9, en;q=0.8")
     .body(Body::empty())
     .unwrap();
@@ -87,11 +85,11 @@ async fn first_login_uses_accept_language_but_later_logins_keep_the_saved_prefer
     .await;
     assert_eq!(res.status(), StatusCode::OK);
 
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let (state, bound) = start_google_login(&app).await;
     let later = Request::get(format!(
         "/api/auth/google/callback?code=ok:sub-lang:lang@example.com&state={state}"
     ))
+    .header(header::COOKIE, &bound)
     .header(header::ACCEPT_LANGUAGE, "zh-TW")
     .body(Body::empty())
     .unwrap();
@@ -122,12 +120,10 @@ async fn callback_with_unknown_state_is_rejected_without_session(pool: PgPool) {
 #[sqlx::test]
 async fn state_is_single_use(pool: PgPool) {
     let app = test_app(pool);
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    let url = format!("/api/auth/google/callback?code=ok:sub-1:a@example.com&state={state}");
-    let first = send(&app, get(&url, None)).await;
+    let (state, bound) = start_google_login(&app).await;
+    let first = google_callback(&app, Some(&bound), "ok:sub-1:a@example.com", &state).await;
     assert!(session_cookie(&first).is_some());
-    let second = send(&app, get(&url, None)).await;
+    let second = google_callback(&app, Some(&bound), "ok:sub-1:a@example.com", &state).await;
     assert!(session_cookie(&second).is_none());
     assert_eq!(
         location(&second),
@@ -135,19 +131,87 @@ async fn state_is_single_use(pool: PgPool) {
     );
 }
 
+/// state 要綁定發起登入的瀏覽器（RFC 6749 §10.12）：攔下別人的 callback 網址
+/// 傳給受害者時，受害者不能被登入成攻擊者的帳號（登入 CSRF）。
+#[sqlx::test]
+async fn login_binds_the_state_to_this_browser_with_a_short_lived_cookie(pool: PgPool) {
+    let app = test_app(pool);
+    let res = send(&app, get("/api/auth/google/login", None)).await;
+    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let cookie = res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|v| v.starts_with("oauth_state="))
+        .expect("login should bind the state to this browser");
+    assert!(
+        cookie.starts_with(&format!("oauth_state={state};")),
+        "{cookie}"
+    );
+    for attr in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Path=/api/auth/google",
+        "Max-Age=600",
+    ] {
+        assert!(cookie.contains(attr), "missing {attr}: {cookie}");
+    }
+}
+
+#[sqlx::test]
+async fn a_callback_from_another_browser_is_rejected_without_session(pool: PgPool) {
+    let app = test_app(pool.clone());
+    // 攻擊者自己開始登入、攔下 callback 網址
+    let (attacker_state, _) = start_google_login(&app).await;
+    let (other_state, _) = start_google_login(&app).await;
+    // 受害者的瀏覽器：沒有綁定 cookie，或帶著自己另一次登入的 cookie
+    let (_, victim_cookie) = start_google_login(&app).await;
+
+    for (cookie, state) in [
+        (None, &attacker_state),
+        (Some(victim_cookie.as_str()), &other_state),
+    ] {
+        let res = google_callback(&app, cookie, "ok:sub-attacker:x@example.com", state).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            location(&res),
+            format!("{APP_URL}/login?error=invalid_state")
+        );
+        assert!(session_cookie(&res).is_none());
+    }
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[sqlx::test]
+async fn the_callback_clears_the_state_cookie(pool: PgPool) {
+    let app = test_app(pool);
+    let (state, bound) = start_google_login(&app).await;
+    let ok = google_callback(&app, Some(&bound), "ok:sub-1:a@example.com", &state).await;
+    let rejected = google_callback(&app, None, "ok:sub-1:a@example.com", "nope").await;
+    for res in [ok, rejected] {
+        let cleared = res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .find(|v| v.starts_with("oauth_state="))
+            .expect("callback should clear the state cookie");
+        assert!(cleared.starts_with("oauth_state=;"), "{cleared}");
+        assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    }
+}
+
 #[sqlx::test]
 async fn unverified_email_is_rejected(pool: PgPool) {
     let app = test_app(pool.clone());
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    let res = send(
-        &app,
-        get(
-            &format!("/api/auth/google/callback?code=unverified:sub-1:a@example.com&state={state}"),
-            None,
-        ),
-    )
-    .await;
+    let (state, bound) = start_google_login(&app).await;
+    let res = google_callback(&app, Some(&bound), "unverified:sub-1:a@example.com", &state).await;
     assert_eq!(
         location(&res),
         format!("{APP_URL}/login?error=email_not_verified")
@@ -163,16 +227,8 @@ async fn unverified_email_is_rejected(pool: PgPool) {
 #[sqlx::test]
 async fn failed_token_exchange_is_rejected(pool: PgPool) {
     let app = test_app(pool);
-    let res = send(&app, get("/api/auth/google/login", None)).await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    let res = send(
-        &app,
-        get(
-            &format!("/api/auth/google/callback?code=garbage&state={state}"),
-            None,
-        ),
-    )
-    .await;
+    let (state, bound) = start_google_login(&app).await;
+    let res = google_callback(&app, Some(&bound), "garbage", &state).await;
     assert_eq!(
         location(&res),
         format!("{APP_URL}/login?error=login_failed")

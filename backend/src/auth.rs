@@ -75,16 +75,36 @@ fn session_cookie(state: &AppState, token: &str, max_age_secs: i64) -> String {
     format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}")
 }
 
-fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+/// 把 Google 登入的 state 綁在發起登入的瀏覽器上（RFC 6749 §10.12）。
+/// 只送往 Google 登入的路徑，存活時間與資料庫裡的 state 相同。
+const STATE_COOKIE_NAME: &str = "oauth_state";
+const STATE_COOKIE_PATH: &str = "/api/auth/google";
+
+fn state_cookie(state: &AppState, value: &str, max_age_secs: i64) -> String {
+    let secure = if state.config.cookie_secure {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{STATE_COOKIE_NAME}={value}; Path={STATE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
+    )
+}
+
+fn cookie_from_headers<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
         .get(header::COOKIE)?
         .to_str()
         .ok()?
         .split(';')
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE_NAME)
+        .find(|(k, _)| *k == name)
         .map(|(_, v)| v)
         .filter(|v| !v.is_empty())
+}
+
+fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+    cookie_from_headers(headers, COOKIE_NAME)
 }
 
 /// `Accept-Language` 中權重（q）最高的支援語言，同分取先出現的；`q=0` 代表瀏覽器不接受，
@@ -285,7 +305,7 @@ impl FromRequestParts<AppState> for RequireStudent {
     get,
     path = "/api/auth/google/login",
     tag = "auth",
-    summary = "導向 Google 授權頁",
+    summary = "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
     security(()),
     responses((status = 303, description = "重新導向到 Google"))
 )]
@@ -294,7 +314,12 @@ pub(crate) async fn login(State(state): State<AppState>) -> Result<Response, Api
         return Ok(login_error(&state, "login_failed"));
     };
     auth_store::save_login_state(&state.pool, &req.state, &req.nonce, &req.pkce_verifier).await?;
-    Ok(Redirect::to(&req.url).into_response())
+    let bind = state_cookie(
+        &state,
+        &req.state,
+        auth_store::LOGIN_STATE_TTL.num_seconds(),
+    );
+    Ok(([(header::SET_COOKIE, bind)], Redirect::to(&req.url)).into_response())
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -323,6 +348,15 @@ pub(crate) async fn callback(
     headers: HeaderMap,
     Query(p): Query<CallbackParams>,
 ) -> Response {
+    let mut res = callback_response(&state, &headers, p).await;
+    // 綁定用的 cookie 只用一次：不論成功或失敗都清掉
+    if let Ok(clear) = header::HeaderValue::from_str(&state_cookie(&state, "", 0)) {
+        res.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    res
+}
+
+async fn callback_response(state: &AppState, headers: &HeaderMap, p: CallbackParams) -> Response {
     // 連結流程的 state 帶著發起者；先取出判斷，避免走一般登入建立新 session
     let link = match p.state.as_deref() {
         Some(s) => auth_store::peek_link_user(&state.pool, s)
@@ -331,15 +365,19 @@ pub(crate) async fn callback(
         None => None,
     };
     if link.is_some() {
-        return finish_link(&state, &headers, p).await;
+        return finish_link(state, headers, p).await;
     }
-    match finish_login(&state, p, preferred_language(&headers)).await {
+    // 一般登入：state 必須是這個瀏覽器自己開始的那一次（登入 CSRF，S-08.2）。
+    // 連結流程不看這個 cookie，它已要求目前的 session 就是發起連結的人。
+    let bound =
+        p.state.is_some() && cookie_from_headers(headers, STATE_COOKIE_NAME) == p.state.as_deref();
+    match finish_login(state, p, bound, preferred_language(headers)).await {
         Ok((token, user)) => {
-            diagnostics::login_success(&state, "google_login", user);
+            diagnostics::login_success(state, "google_login", user);
             (
                 [(
                     header::SET_COOKIE,
-                    session_cookie(&state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
+                    session_cookie(state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
                 )],
                 Redirect::to(&state.config.app_base_url),
             )
@@ -350,7 +388,7 @@ pub(crate) async fn callback(
             // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
-                    &state,
+                    state,
                     "google_login",
                     error.user,
                     Failure::AccountDisabled,
@@ -358,7 +396,7 @@ pub(crate) async fn callback(
                     error.code,
                 );
             }
-            login_error(&state, error.code)
+            login_error(state, error.code)
         }
     }
 }
@@ -513,9 +551,11 @@ impl From<&'static str> for LoginRejection {
     }
 }
 
+/// `bound`：callback 帶回的綁定 cookie 與 state 相符，即由同一個瀏覽器發起。
 async fn finish_login(
     state: &AppState,
     p: CallbackParams,
+    bound: bool,
     preferred_language: &str,
 ) -> Result<(String, Uuid), LoginRejection> {
     // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
@@ -536,6 +576,10 @@ async fn finish_login(
     let (Some(stored), Some(code)) = (stored, p.code) else {
         return Err("invalid_state".into());
     };
+    // 別的瀏覽器開始的登入（例如被傳來的 callback 網址）：state 已在上面用掉，不兌換 code
+    if !bound {
+        return Err("invalid_state".into());
+    }
     let identity = state
         .identity
         .finish(&code, &stored.nonce, &stored.pkce_verifier)

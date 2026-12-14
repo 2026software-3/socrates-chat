@@ -2,7 +2,7 @@ use crate::common;
 
 use std::time::Duration;
 
-use axum::{body::Body, http::Request, http::StatusCode};
+use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use common::Script::*;
 use common::*;
@@ -719,21 +719,12 @@ async fn non_admins_cannot_log_in_during_maintenance(pool: PgPool) {
     assert!(session_cookie(&res).is_none());
     assert_json_error(res, StatusCode::SERVICE_UNAVAILABLE, "maintenance").await;
 
-    let res = send(
+    let (state, bound) = start_google_login(&app).await;
+    let res = google_callback(
         &app,
-        Request::get("/api/auth/google/login")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    let res = send(
-        &app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:sub-student:student@example.com&state={state}"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        Some(&bound),
+        "ok:sub-student:student@example.com",
+        &state,
     )
     .await;
     assert!(session_cookie(&res).is_none());

@@ -6496,7 +6496,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "導向 Google 授權頁",
+        "summary": "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
         "operationId": "login",
         "responses": {
           "303": {
