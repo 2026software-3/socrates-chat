@@ -12,7 +12,7 @@
 | 提示版本 | `PROMPT_VERSION`：`radar-scoring-v1`；後端整合時寫入 `conversation_radar_results.rules_version` |
 | 評估 runner | `backend/examples/try_f24_1.rs` |
 | 評估程式版本 | `EVALUATOR_VERSION`：`f24.1-eval-v1` |
-| 固定情境 | `backend/eval/f24_1_cases.json`（7 場對話，全為合成資料） |
+| 固定情境 | `backend/eval/cases/f24_1_cases.json`（7 場對話，全為合成資料） |
 
 修改提示或驗證規則時更新 `PROMPT_VERSION`；修改評估邏輯（穩定性、範圍判定）時更新 `EVALUATOR_VERSION`。
 

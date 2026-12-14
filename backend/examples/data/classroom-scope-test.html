@@ -9,7 +9,7 @@
     1. Start a throwaway PostgreSQL, e.g.
          docker run -d --name classroom-test-db -e POSTGRES_USER=manual \
            -e POSTGRES_PASSWORD=manual -e POSTGRES_DB=manual -p 127.0.0.1:5433:5432 postgres:16
-    2. mkdir /tmp/classroom-test && cp backend/examples/classroom-scope-test.html /tmp/classroom-test/index.html
+    2. mkdir /tmp/classroom-test && cp backend/examples/data/classroom-scope-test.html /tmp/classroom-test/index.html
     3. From backend/, run the backend with a free port (here 3100):
          DATABASE_URL=postgres://manual:manual@127.0.0.1:5433/manual \
          APP_BASE_URL=http://127.0.0.1:3100 LISTEN_ADDR=127.0.0.1:3100 COOKIE_SECURE=false \

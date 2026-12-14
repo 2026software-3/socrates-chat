@@ -13,7 +13,7 @@ use socrates_chat_backend::{
     },
 };
 
-const CASES: &str = include_str!("../eval/f03_4_cases.json");
+const CASES: &str = include_str!("../eval/cases/f03_4_cases.json");
 const REVIEW_VERSION: &str = "f03.4-review-v1";
 
 #[derive(Deserialize)]

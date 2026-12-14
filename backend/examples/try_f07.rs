@@ -1,5 +1,5 @@
 //! Run from backend/: cargo run --example try_f07 [-- --lang <zh-TW|en|es>]   (default zh-TW)
-//! Input: backend/eval/f07_1_cases_reviewed.json (zh-TW), f07_1_cases_en.json, f07_1_cases_es.json
+//! Input: backend/eval/cases/f07_1_cases_reviewed.json (zh-TW), f07_1_cases_en.json, f07_1_cases_es.json
 //! (synthetic scenarios only; en/es are translations of the reviewed zh-TW set).
 //! Offline scorer tests: cargo test --example try_f07
 //! Requires OPENAI_MODEL and OPENAI_JUDGE_MODEL; each valid response triggers a judge call.
@@ -76,9 +76,9 @@ fn parse_language(args: impl IntoIterator<Item = String>) -> Result<&'static str
 /// Scenario file (relative to `backend/`) for an evaluation language.
 fn cases_file(language: &str) -> Result<&'static str, String> {
     match language {
-        "zh-TW" => Ok("eval/f07_1_cases_reviewed.json"),
-        "en" => Ok("eval/f07_1_cases_en.json"),
-        "es" => Ok("eval/f07_1_cases_es.json"),
+        "zh-TW" => Ok("eval/cases/f07_1_cases_reviewed.json"),
+        "en" => Ok("eval/cases/f07_1_cases_en.json"),
+        "es" => Ok("eval/cases/f07_1_cases_es.json"),
         other => Err(format!("no scenario file for language {other:?}")),
     }
 }

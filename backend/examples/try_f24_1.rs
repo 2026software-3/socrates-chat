@@ -2,7 +2,7 @@
 //! Run from backend/:
 //!   cargo test --example try_f24_1   offline checks of the scenario set, no API calls
 //!   cargo run --example try_f24_1    real model; needs OPENAI_MODEL and keys, uses API quota
-//! Input: backend/eval/f24_1_cases.json (synthetic conversations only).
+//! Input: backend/eval/cases/f24_1_cases.json (synthetic conversations only).
 //! Output: one JSON record per scenario on stdout, then a summary record.
 
 use std::{collections::BTreeMap, env, error::Error, sync::Arc, time::Duration};
@@ -18,7 +18,7 @@ use socrates_chat_backend::{
     radar_store::{Rubric, Scores},
 };
 
-const CASES: &str = include_str!("../eval/f24_1_cases.json");
+const CASES: &str = include_str!("../eval/cases/f24_1_cases.json");
 const EVALUATOR_VERSION: &str = "f24.1-eval-v1";
 /// S-04.2: scoring the same conversation again may move each dimension by at most 1.
 const MAX_SPREAD: i16 = 1;

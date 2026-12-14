@@ -4,7 +4,7 @@ use sqlx::PgPool;
 
 use crate::{AppState, error::ApiError, password};
 
-const ACCOUNTS: &str = include_str!("demo_accounts.json");
+const ACCOUNTS: &str = include_str!("demo/demo_accounts.json");
 
 #[derive(Deserialize)]
 struct Roster {

@@ -1,5 +1,5 @@
 //! Run from backend/: cargo run --example try_f08
-//! Input: backend/eval/f08_2_cases.json (synthetic scenarios only).
+//! Input: backend/eval/cases/f08_2_cases.json (synthetic scenarios only).
 //! Offline scorer tests: cargo test --example try_f08
 //! Requires OPENAI_MODEL and OPENAI_JUDGE_MODEL; each valid response triggers a judge call.
 //! Output: backend/eval/results/f08_<unique-run-id>/
@@ -349,7 +349,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let base_url =
         env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
 
-    let raw_cases = fs::read_to_string("eval/f08_2_cases.json")?;
+    let raw_cases = fs::read_to_string("eval/cases/f08_2_cases.json")?;
     let cases: Vec<Case> = serde_json::from_str(&raw_cases)?;
 
     let keys = Arc::new(
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn parses_all_f08_test_cases() {
-        let raw = include_str!("../eval/f08_2_cases.json");
+        let raw = include_str!("../eval/cases/f08_2_cases.json");
         let cases: Vec<Case> = serde_json::from_str(raw).expect("valid test cases JSON");
         assert_eq!(cases.len(), 12);
     }
@@ -616,7 +616,7 @@ mod tests {
     fn stage_three_cases_separate_one_counterexample_from_two() {
         // S-03.3：第 3 階段要至少兩個角度不同的反例都得到實質回應才收斂。
         // ONE_xx 只回應了第一個反例（不得收斂、不得收尾）；CONV_xx 是同一段對話再多一輪第二個反例並得到回應。
-        let raw = include_str!("../eval/f08_2_cases.json");
+        let raw = include_str!("../eval/cases/f08_2_cases.json");
         let cases: Vec<Case> = serde_json::from_str(raw).expect("valid test cases JSON");
         let user_turns = |c: &Case| c.conversation.iter().filter(|t| t.role == "user").count();
         let ones: Vec<&Case> = cases.iter().filter(|c| c.id.starts_with("ONE_")).collect();

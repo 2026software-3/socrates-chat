@@ -21,7 +21,7 @@ S-05.1 規定語音辨識文字由學生確認後才送出，但確認後的逐�
 | 評估程式版本 | `EVALUATOR_VERSION`：`f10_1-eval-v2` |
 | 評審準則版本 | `JUDGE_VERSION`：`f10_1-rubric-v2/zh-TW` |
 | 結果格式版本 | `schema_version: 2` |
-| 固定情境 | `backend/eval/f10_1_cases.json`（11 題，全為合成資料） |
+| 固定情境 | `backend/eval/cases/f10_1_cases.json`（11 題，全為合成資料） |
 
 ## 執行方式
 

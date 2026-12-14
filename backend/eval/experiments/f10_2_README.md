@@ -25,7 +25,7 @@ S-05.2 的輪流語音對話（前端 `converse` 模式）有兩個和打字不�
 | 評估程式版本 | `EVALUATOR_VERSION`：`f10_2-eval-v2` |
 | 評審準則版本 | `JUDGE_VERSION`：`f10_2-rubric-v2/zh-TW` |
 | 結果格式版本 | `schema_version: 2` |
-| 固定情境 | `backend/eval/f10_2_cases.json`（12 題，全為合成資料） |
+| 固定情境 | `backend/eval/cases/f10_2_cases.json`（12 題，全為合成資料） |
 
 ## 執行方式
 

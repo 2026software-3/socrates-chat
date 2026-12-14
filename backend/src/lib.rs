@@ -991,7 +991,7 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
 async fn redoc_html() -> impl IntoResponse {
     static HTML: LazyLock<String> = LazyLock::new(|| {
         Redoc::new(openapi::document())
-            .custom_html(include_str!("redoc.html"))
+            .custom_html(include_str!("redoc/redoc.html"))
             .to_html()
     });
     (

@@ -1,4 +1,4 @@
-//! #635 live behaviour evaluation, synthetic input only. See eval/f635_README.md.
+//! #635 live behaviour evaluation, synthetic input only. See eval/experiments/f635_README.md.
 use std::{error::Error, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};

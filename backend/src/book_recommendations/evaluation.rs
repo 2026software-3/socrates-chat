@@ -11,7 +11,7 @@ use crate::{
 
 use super::*;
 
-const FIXTURES: &str = include_str!("../../eval/f14_1_cases.json");
+const FIXTURES: &str = include_str!("../../eval/cases/f14_1_cases.json");
 const EVALUATOR_VERSION: &str = "f14.1-eval-v3";
 
 #[derive(Deserialize)]

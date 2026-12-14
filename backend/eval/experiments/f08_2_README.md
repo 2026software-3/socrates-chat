@@ -25,7 +25,7 @@ Given 固定情境達到收斂條件，When AI 回應，Then 適時收斂，而�
 | 評審準則版本 | `JUDGE_VERSION`：`f08-rubric-v2/zh-TW`（v2 起對齊「至少兩個反例才收斂」與「AI 直接說結束語、不提問」） |
 | 結果格式版本 | `SCHEMA_VERSION`：`1` |
 | 評估語言 | `zh-TW`（`LANGUAGE`）；情境與評審準則目前只有繁體中文版 |
-| 固定情境 | `backend/eval/f08_2_cases.json`（12 題，全為合成資料） |
+| 固定情境 | `backend/eval/cases/f08_2_cases.json`（12 題，全為合成資料） |
 
 修改受測提示詞時更新 `ai.rs` 的 `RULES_VERSION`（及 `rules_version`）；修改評審準則 `JUDGE_PROMPT` 時更新 `JUDGE_VERSION`；修改評估邏輯（評分、重試、通過條件）時更新 `EVALUATOR_VERSION`；結果欄位有不相容變更時更新 `SCHEMA_VERSION`。這四個版本各自獨立：只改其中一個，就只有那個版本號變。
 
