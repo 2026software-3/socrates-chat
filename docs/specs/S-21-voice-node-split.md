@@ -47,7 +47,7 @@
 | 健康端點 | 同主機同埠 `GET /health`，回 JSON：`{"protocol":[1],"ready":true,"sessions":0,"max_sessions":4}`。HTTP 2xx 且 `protocol` 含本體支援的版本才算健康 |
 | 版本協商 | 本體只連 `protocol` 含自己支援版本的節點；版本不合就標為不健康（不是靜默壞掉），這是「只改語音不影響本體」的保險 |
 | 驗證 | 主要靠 tailnet ACL 與只綁內網介面（S-19.1 第 6 節）。另有**可選**的 bearer 密鑰：節點與本體各設同一組密鑰（節點端為環境變數 `VOICE_NODE_TOKEN`；本體端，環境節點用 `VOICE_NODE_TOKEN`，管理頁登錄的 `session` 節點在表單填入同一組值）。設定後 `/v1/session` 與 `/metrics` 要求 `Authorization: Bearer <token>`，不符回 401 且不升級連線；`/health` 不需密鑰。未設定時行為與沒有密鑰相同。管理頁登錄的密鑰以 `TEACHER_KEY_ENCRYPTION_KEYS` 加密後存入 `voice_service_nodes.token_ciphertext`，只能設定或清除，不回傳明文；管理頁只顯示是否已設定。管理頁修改 `session` 節點時，通訊協定、主機或埠改變而沒有同時填入新密鑰，就清除已保存的密鑰，避免把它送到別台主機。傳輸加密見下一列。密鑰不進日誌；比對採常數時間。 |
-| 傳輸加密 | 本體支援 `https://`（以 `wss` 連線，信任公開 CA；不信任自簽或私有 CA）。明文 `http://` 只限本機（loopback、`localhost`）與 tailnet（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）位址；其他位址在管理頁登錄時回 400，寫在 `VOICE_NODE_URL` 則不使用該節點並記警告。節點本身只提供 HTTP，要用 `https` 時在節點前放反向代理。**節點與本體不在同一台主機時，要用 `https` 或 VPN。** |
+| 傳輸加密 | 本體支援 `https://`（以 `wss` 連線，信任公開 CA；不信任自簽或私有 CA）。明文 `http://` 只限本機（loopback、`localhost`）與 tailnet（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）位址；其他位址在管理頁登錄時回 400，寫在 `VOICE_NODE_URL` 則不使用該節點並記警告。節點本身只提供 HTTP，要用 `https` 時在節點前放反向代理。**節點與本體不在同一台主機時，要用 `https` 或 VPN。** 部署者可用環境變數 `VOICE_NODE_ALLOW_INSECURE_HTTP=1`（預設關閉）表示節點所在網路可信（例如同一份 compose 的 `http://voice-node:8300`）：明文 `http://` 不再限本機與 tailnet，密鑰與語音以明文傳送，啟動時記一次警告；管理頁的「只允許內網寫法」限制不受影響。 |
 | 位址限制 | 沿用 S-19 7.1 的「只允許內網寫法」檢查（管理頁登錄的節點；環境變數 `VOICE_NODE_URL` 不受此限） |
 
 ### 4.1 本體 → 節點

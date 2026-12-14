@@ -1120,3 +1120,27 @@ async fn a_session_node_needs_https_outside_loopback_and_the_tailnet(pool: PgPoo
         .unwrap();
     assert_eq!(url.0, "http://100.64.0.5:8300");
 }
+
+#[sqlx::test]
+async fn the_deployer_can_allow_plain_http_to_other_hosts(pool: PgPool) {
+    let mut config = test_config();
+    config.voice_direct.allow_insecure_node_http = true;
+    let r = rig(pool, config);
+    let a = seed_actors(&r.app).await;
+    // 同一份 compose 的服務名稱
+    let node = add(&r, &a.admin, "compose", "session", "http://voice-node:8300").await;
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"url": "http://192.168.1.5:8300"})).await,
+        StatusCode::OK
+    );
+    // 開關只放寬明文 http，不放寬「節點必須是內網」
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "public", "kind": "session", "url": "http://example.com:8300"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(got["error"]["code"], "service_url_not_internal");
+}

@@ -225,6 +225,8 @@ impl AppState {
                 config.voice_direct.tts_url.as_deref(),
                 metrics.clone(),
             )
+            // 要在 `with_env_session` 之前：它依這個開關判斷 `VOICE_NODE_URL` 能不能用
+            .with_insecure_node_http(config.voice_direct.allow_insecure_node_http)
             .with_env_session(
                 config.voice_direct.node_url.as_deref(),
                 config.voice_direct.node_token.clone(),

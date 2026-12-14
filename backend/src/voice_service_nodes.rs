@@ -114,9 +114,9 @@ impl ServiceNode {
 impl ServiceNode {
     /// 語音節點的 WebSocket 位址：`http(s)://host:port` 換成 `ws(s)://host:port/v1/session`。
     /// 不能用的網址（見 `session_url_is_safe`）回 `None`，不連線、也不送密鑰。
-    pub fn session_ws_url(&self) -> Option<Url> {
+    pub fn session_ws_url(&self, insecure_http: bool) -> Option<Url> {
         let mut url = Url::parse(&self.url).ok()?;
-        if !session_url_is_safe(&url) {
+        if !session_url_is_safe(&url, insecure_http) {
             return None;
         }
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
@@ -131,13 +131,16 @@ impl ServiceNode {
 }
 
 /// 語音節點（session）的網址能不能用。`https` 一律可以；`http` 是明文，密鑰與語音只限不出本機
-/// （loopback），或走 tailnet（傳輸已由 WireGuard 加密）的位址。只判斷寫法，不做 DNS 解析。
-pub(crate) fn session_url_is_safe(url: &Url) -> bool {
+/// （loopback），或走 tailnet（傳輸已由 WireGuard 加密）的位址，除非部署者開了
+/// `VOICE_NODE_ALLOW_INSECURE_HTTP`。只判斷寫法，不做 DNS 解析。
+pub(crate) fn session_url_is_safe(url: &Url, insecure_http: bool) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
     match url.scheme() {
         "https" => true,
+        // 部署者明示網路可信
+        "http" if insecure_http => true,
         "http" => match host
             .trim_start_matches('[')
             .trim_end_matches(']')
@@ -175,11 +178,11 @@ pub fn node_health_ok(body: &serde_json::Value) -> bool {
 
 /// 由服務的 base URL 推得健康端點：TTS 與語音節點是 `/health`，ASR（Whisper 的 FastAPI）是 `/openapi.json`；
 /// 與 compose 的 `MONITORED_SERVICES` 預設一致，所以環境節點與同網址的監控項目會被併成一筆。
-pub fn health_url(kind: Kind, base_url: &str) -> Option<Url> {
+pub fn health_url(kind: Kind, base_url: &str, insecure_http: bool) -> Option<Url> {
     let mut url = Url::parse(base_url).ok()?;
     // session 節點不能用的網址不探測，也就不會算健康
     let usable = match kind {
-        Kind::Session => session_url_is_safe(&url),
+        Kind::Session => session_url_is_safe(&url, insecure_http),
         Kind::Asr | Kind::Tts => matches!(url.scheme(), "http" | "https"),
     };
     if !usable {
@@ -238,6 +241,8 @@ pub struct VoiceServiceNodes {
     env: Vec<ServiceNode>,
     /// 解開節點密鑰密文的金鑰（與教師 key 相同的 `TEACHER_KEY_ENCRYPTION_KEYS`）；沒有就讀不到管理頁設定的密鑰。
     token_cipher: Option<Arc<KeyCipher>>,
+    /// `VOICE_NODE_ALLOW_INSECURE_HTTP`：明文 `http://` 的語音節點不限本機與 tailnet。
+    insecure_node_http: bool,
     /// 讀資料庫時持有這把鎖：並行的呼叫會等到新資料，而不是拿到還沒載入的空清單。
     cache: tokio::sync::Mutex<Cache>,
     /// 管理 API 改了節點：下一次讀取一定重讀資料庫。
@@ -263,6 +268,7 @@ impl VoiceServiceNodes {
                 .chain(env_tts.map(|url| ServiceNode::env(Kind::Tts, url)))
                 .collect(),
             token_cipher: None,
+            insecure_node_http: false,
             cache: tokio::sync::Mutex::default(),
             stale: AtomicBool::new(false),
             failures: Mutex::default(),
@@ -271,11 +277,28 @@ impl VoiceServiceNodes {
         }
     }
 
+    /// 部署者表示節點所在網路可信（`VOICE_NODE_ALLOW_INSECURE_HTTP=1`）：明文 `http://` 的
+    /// 語音節點不限本機與 tailnet。
+    #[must_use]
+    pub fn with_insecure_node_http(mut self, allow: bool) -> Self {
+        if allow {
+            tracing::warn!(
+                "VOICE_NODE_ALLOW_INSECURE_HTTP is on: voice node tokens and audio may be sent unencrypted"
+            );
+        }
+        self.insecure_node_http = allow;
+        self
+    }
+
+    pub(crate) fn insecure_node_http(&self) -> bool {
+        self.insecure_node_http
+    }
+
     /// 設定固定存在的語音節點環境節點（`VOICE_NODE_URL`）與它的密鑰（`VOICE_NODE_TOKEN`）。
     #[must_use]
     pub fn with_env_session(mut self, url: Option<&str>, token: Option<NodeToken>) -> Self {
         self.env.extend(url.map(|url| {
-            if health_url(Kind::Session, url).is_none() {
+            if health_url(Kind::Session, url, self.insecure_node_http).is_none() {
                 tracing::warn!(
                     "VOICE_NODE_URL must use https:// unless it is a loopback or tailnet address; the voice node is unusable"
                 );
@@ -500,6 +523,7 @@ impl VoiceServiceNodes {
         if nodes.is_empty() {
             return;
         }
+        let insecure_http = self.insecure_node_http;
         crate::telemetry::in_component_span("background_job", "voice_service_nodes_probe", async {
             let job_metric = state
                 .metrics
@@ -510,7 +534,7 @@ impl VoiceServiceNodes {
                     "voice_service_node_probe",
                     "health_check",
                     Some(&target),
-                    probe(node.kind, &node.url),
+                    probe(node.kind, &node.url, insecure_http),
                 )
                 .await;
                 if !ok {
@@ -556,8 +580,8 @@ static PROBE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .unwrap_or_default()
 });
 
-async fn probe(kind: Kind, url: &str) -> bool {
-    let Some(url) = health_url(kind, url) else {
+async fn probe(kind: Kind, url: &str, insecure_http: bool) -> bool {
+    let Some(url) = health_url(kind, url, insecure_http) else {
         return false;
     };
     let mut req = PROBE_CLIENT.get(url);
@@ -751,7 +775,7 @@ mod tests {
 
     #[test]
     fn the_health_url_depends_on_the_kind() {
-        let url = |kind, base| health_url(kind, base).map(|u| u.to_string());
+        let url = |kind, base| health_url(kind, base, false).map(|u| u.to_string());
         assert_eq!(
             url(Kind::Tts, "http://10.0.0.5:8100/v1"),
             Some("http://10.0.0.5:8100/health".into())
@@ -762,7 +786,7 @@ mod tests {
         );
         assert_eq!(url(Kind::Tts, "ws://10.0.0.5/v1"), None);
         assert_eq!(url(Kind::Tts, "not a url"), None);
-        let with_login = health_url(Kind::Tts, "http://user:pw@10.0.0.5:8100/v1").unwrap();
+        let with_login = health_url(Kind::Tts, "http://user:pw@10.0.0.5:8100/v1", false).unwrap();
         assert_eq!(with_login.username(), "");
         assert_eq!(with_login.password(), None);
     }
@@ -811,7 +835,7 @@ mod tests {
 
     #[test]
     fn the_session_socket_follows_the_base_url_scheme() {
-        let ws = |url| node_at(url).session_ws_url().map(|u| u.to_string());
+        let ws = |url| node_at(url).session_ws_url(false).map(|u| u.to_string());
         assert_eq!(
             ws("http://100.64.0.5:8300"),
             Some("ws://100.64.0.5:8300/v1/session".into())
@@ -827,9 +851,13 @@ mod tests {
     #[test]
     fn plain_http_is_only_for_loopback_and_the_tailnet() {
         let usable = |url: &str| {
-            let socket = node_at(url).session_ws_url().is_some();
+            let socket = node_at(url).session_ws_url(false).is_some();
             // 健康探測與連線用同一條規則
-            assert_eq!(socket, health_url(Kind::Session, url).is_some(), "{url}");
+            assert_eq!(
+                socket,
+                health_url(Kind::Session, url, false).is_some(),
+                "{url}"
+            );
             socket
         };
         for url in [
@@ -861,9 +889,21 @@ mod tests {
     }
 
     #[test]
+    fn the_insecure_http_switch_opens_other_hosts_but_nothing_else() {
+        let url = "http://voice-node:8300";
+        assert_eq!(node_at(url).session_ws_url(false), None);
+        assert_eq!(
+            node_at(url).session_ws_url(true).map(|u| u.to_string()),
+            Some("ws://voice-node:8300/v1/session".into())
+        );
+        assert!(health_url(Kind::Session, url, true).is_some());
+        assert_eq!(node_at("ws://voice-node:8300").session_ws_url(true), None);
+    }
+
+    #[test]
     fn the_session_socket_drops_credentials() {
         let url = node_at("http://user:pw@100.64.0.5:8300/v1")
-            .session_ws_url()
+            .session_ws_url(false)
             .unwrap();
         assert_eq!(url.username(), "");
         assert_eq!(url.password(), None);

@@ -92,8 +92,11 @@ async fn connect(
     node: &ServiceNode,
     iso_lang: &str,
     token: Option<&NodeToken>,
+    insecure_http: bool,
 ) -> Result<NodeSocket, ConnectError> {
-    let url = node.session_ws_url().ok_or(ConnectError::Unreachable)?;
+    let url = node
+        .session_ws_url(insecure_http)
+        .ok_or(ConnectError::Unreachable)?;
     let mut request = url
         .as_str()
         .into_client_request()
@@ -736,7 +739,14 @@ pub(crate) async fn run(
             },
         };
         let token = node.token.as_ref();
-        match connect(&node, iso_lang, token).await {
+        match connect(
+            &node,
+            iso_lang,
+            token,
+            state.voice_service_nodes.insecure_node_http(),
+        )
+        .await
+        {
             Ok(socket) => break (node, socket, claim_now),
             Err(err) => {
                 if err == ConnectError::Unreachable {
@@ -881,7 +891,7 @@ mod tests {
             status: NodeStatus::Active,
             token: None,
         };
-        let dial = connect(&node, "zh", None);
+        let dial = connect(&node, "zh", None, false);
         tokio::pin!(dial);
         let (mut socket, _) = tokio::select! {
             biased;

@@ -19669,7 +19669,7 @@
           },
           "url": {
             "type": "string",
-            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；\n`session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址。主機必須是內網"
+            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；\n`session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址（`VOICE_NODE_ALLOW_INSECURE_HTTP=1` 時不限）。主機必須是內網"
           }
         }
       },

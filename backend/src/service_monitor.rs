@@ -499,6 +499,7 @@ impl Monitor {
         &self,
         nodes: &[crate::voice_nodes::Node],
         service_nodes: &[crate::voice_service_nodes::ServiceNode],
+        insecure_node_http: bool,
     ) {
         let realtime = ServiceText::Translations(BTreeMap::from([
             ("zh-TW".into(), "即時語音".into()),
@@ -528,7 +529,8 @@ impl Monitor {
             })
             .collect();
         wanted.extend(service_nodes.iter().filter_map(|node| {
-            let endpoint = crate::voice_service_nodes::health_url(node.kind, &node.url)?;
+            let endpoint =
+                crate::voice_service_nodes::health_url(node.kind, &node.url, insecure_node_http)?;
             let impact = match node.kind {
                 crate::voice_service_nodes::Kind::Asr => speech_input.clone(),
                 crate::voice_service_nodes::Kind::Tts => speech_output.clone(),
@@ -671,6 +673,7 @@ async fn run_scheduled_cycle(state: &AppState) {
         monitor.sync_voice(
             &state.voice_nodes.all(state).await,
             &state.voice_service_nodes.all(&state.pool).await,
+            state.voice_service_nodes.insecure_node_http(),
         );
         let voice = monitor.voice_services();
         let all = monitor
@@ -878,7 +881,11 @@ pub(crate) async fn list(
     let monitor = &state.service_monitor;
     let nodes = state.voice_nodes.all(&state).await;
     let service_nodes = state.voice_service_nodes.all(&state.pool).await;
-    monitor.sync_voice(&nodes, &service_nodes);
+    monitor.sync_voice(
+        &nodes,
+        &service_nodes,
+        state.voice_service_nodes.insecure_node_http(),
+    );
     let (mut view, mut voice) = tokio::join!(
         monitor.view(&state.pool, period_days),
         monitor.voice_views(&state.pool, period_days)
@@ -931,6 +938,7 @@ pub(crate) async fn check(
     monitor.sync_voice(
         &state.voice_nodes.all(&state).await,
         &state.voice_service_nodes.all(&state.pool).await,
+        state.voice_service_nodes.insecure_node_http(),
     );
     let voice = monitor.voice_services();
     let service = monitor
@@ -1456,6 +1464,7 @@ mod tests {
                 status: crate::voice_nodes::NodeStatus::Active,
                 token: None,
             }],
+            false,
         );
         // 兩個語音節點都在檢查中；原本設定的 asr 與 voice-service 同目標，應被去重。
         let initial = monitor.summary();

@@ -39,6 +39,8 @@ services:
       VOICE_TTS_URL: ${VOICE_TTS_URL:-}
       VOICE_NODE_URL: ${VOICE_NODE_URL:-}
       VOICE_NODE_TOKEN: ${VOICE_NODE_TOKEN:-}
+      # 預設關閉；設成 1 才允許本機與 tailnet 以外的 http 語音節點（明文，見 .env.example）
+      VOICE_NODE_ALLOW_INSECURE_HTTP: ${VOICE_NODE_ALLOW_INSECURE_HTTP:-}
       VOICE_ASR_MODEL: ${VOICE_ASR_MODEL:-}
       VOICE_TTS_MODEL: ${VOICE_TTS_MODEL:-}
       VOICE_TTS_VOICE: ${VOICE_TTS_VOICE:-}

@@ -137,7 +137,7 @@ pub(crate) struct NewServiceNode {
     /// `asr`、`tts` 或 `session`（獨立語音節點，S-21）
     kind: String,
     /// `asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；
-    /// `session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址。主機必須是內網
+    /// `session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址（`VOICE_NODE_ALLOW_INSECURE_HTTP=1` 時不限）。主機必須是內網
     url: String,
     /// 只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。
     #[serde(default)]
@@ -221,8 +221,9 @@ fn clean_url(raw: &str) -> Result<String, ApiError> {
 }
 
 /// 語音節點（session）的明文 `http://` 只限本機與 tailnet 位址。
-fn check_session_url(url: &str) -> Result<(), ApiError> {
-    if Url::parse(url).is_ok_and(|u| session_url_is_safe(&u)) {
+fn check_session_url(state: &AppState, url: &str) -> Result<(), ApiError> {
+    let insecure_http = state.voice_service_nodes.insecure_node_http();
+    if Url::parse(url).is_ok_and(|u| session_url_is_safe(&u, insecure_http)) {
         Ok(())
     } else {
         Err(ApiError::bad_request(
@@ -289,7 +290,7 @@ pub(crate) async fn create(
         return Err(token_not_for_kind());
     }
     if kind == Kind::Session {
-        check_session_url(&url)?;
+        check_session_url(&state, &url)?;
     }
     let sealed = token
         .as_deref()
@@ -397,7 +398,7 @@ pub(crate) async fn update(
             return Err(token_not_for_kind());
         }
         if let Some(new_url) = url.as_deref().filter(|_| is_session) {
-            check_session_url(new_url)?;
+            check_session_url(&state, new_url)?;
             // 換了位址又沒給新密鑰：清除舊密鑰，不把它送到別台主機
             if token.is_none() && !same_origin(&old_url, new_url) {
                 sealed = Some(None);

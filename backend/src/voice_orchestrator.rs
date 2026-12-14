@@ -257,6 +257,8 @@ pub struct DirectVoiceConfig {
     pub node_url: Option<String>,
     /// 上述環境節點的 bearer 密鑰（`VOICE_NODE_TOKEN`）；節點沒設定時為 `None`。
     pub node_token: Option<crate::voice_service_nodes::NodeToken>,
+    /// `VOICE_NODE_ALLOW_INSECURE_HTTP=1`：部署者表示節點所在網路可信，明文 `http://` 不限本機與 tailnet。
+    pub allow_insecure_node_http: bool,
     pub asr_model: Option<String>,
     pub tts_model: Option<String>,
     pub tts_voice: Option<String>,
