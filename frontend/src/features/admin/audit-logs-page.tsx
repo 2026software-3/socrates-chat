@@ -135,6 +135,10 @@ export function AuditLogsPage() {
     })
   }
 
+  // 多數動作直接顯示代碼；代碼同時放在 title，篩選時照代碼輸入
+  const actionLabel = (action: string) =>
+    action === 'database_accessed' ? t('admin.audit.action.database_accessed') : action
+
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -270,7 +274,9 @@ export function AuditLogsPage() {
                         <time dateTime={item.created_at}>{date.format(new Date(item.created_at))}</time>
                       </td>
                       <td className="px-4 py-3">
-                        <AdminStatusBadge tone="inactive">{item.action}</AdminStatusBadge>
+                        <span className="inline-flex" title={item.action}>
+                          <AdminStatusBadge tone="inactive">{actionLabel(item.action)}</AdminStatusBadge>
+                        </span>
                       </td>
                       <td className="type-body break-all px-4 py-3 text-ink">
                         <div>{formatActor(item, t('admin.audit.systemActor'))}</div>
@@ -326,7 +332,9 @@ export function AuditLogsPage() {
                 <li key={item.id}>
                   <AdminCard className="space-y-3 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <AdminStatusBadge tone="inactive">{item.action}</AdminStatusBadge>
+                      <span className="inline-flex" title={item.action}>
+                        <AdminStatusBadge tone="inactive">{actionLabel(item.action)}</AdminStatusBadge>
+                      </span>
                       <time dateTime={item.created_at} className="type-note text-ink-soft">
                         {date.format(new Date(item.created_at))}
                       </time>

@@ -21,9 +21,23 @@ for arg in "$@"; do
   prev="$arg"
 done
 case "$*" in
-  "pr list "*) echo "${FAKE_OPEN_PR:-}" ;;
-  "issue list "*) echo "${FAKE_OPEN_ISSUE:-}" ;;
-  "pr create "* | "pr edit "* | "issue create "* | "issue comment "* | "issue close "* | "label create "*) ;;
+  "pr list "*)
+    if [[ -f "$FAKE_DIR/created" && -n "${FAKE_AFTER_CREATE_PR:-}" ]]; then
+      echo "$FAKE_AFTER_CREATE_PR"
+    else
+      echo "${FAKE_OPEN_PR:-}"
+    fi
+    ;;
+  "issue list "*)
+    if [[ -f "$FAKE_DIR/issue_created" && -n "${FAKE_AFTER_CREATE_ISSUE:-}" ]]; then
+      echo "$FAKE_AFTER_CREATE_ISSUE"
+    else
+      echo "${FAKE_OPEN_ISSUE:-}"
+    fi
+    ;;
+  "pr create "*) touch "$FAKE_DIR/created" ;;
+  "issue create "*) touch "$FAKE_DIR/issue_created" ;;
+  "pr close "* | "pr edit "* | "issue comment "* | "issue close "* | "label create "*) ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -82,12 +96,14 @@ remote_file() {
 out="" code=0 calls=""
 run() {
   local env_overrides=("$@")
-  rm -rf "$TMP/runner" "$TMP/calls"
+  rm -rf "$TMP/runner" "$TMP/calls" "$TMP/created" "$TMP/issue_created" "$TMP/result.env"
   git clone -q "$TMP/origin.git" "$TMP/runner" 2>/dev/null
   out=$(cd "$TMP/runner" && env PATH="$TMP/bin:$PATH" FAKE_DIR="$TMP" GH_TOKEN=x REPO=o/r NOTIFY=alice "${env_overrides[@]}" "$HERE/staging-promote.sh" 2>&1)
   code=$?
   calls=""
   [[ -f "$TMP/calls" ]] && calls=$(<"$TMP/calls")
+  result=""
+  [[ -f "$TMP/result.env" ]] && result=$(<"$TMP/result.env")
 }
 
 failures=0
@@ -104,10 +120,11 @@ has() { local text="$1"; [[ "$calls" == *"$text"* ]]; echo $?; }
 hasnt() { local text="$1"; [[ "$calls" != *"$text"* ]]; echo $?; }
 outhas() { local text="$1"; [[ "$out" == *"$text"* ]]; echo $?; }
 eq() { local actual="$1" expected="$2"; [[ "$actual" == "$expected" ]]; echo $?; }
+res_has() { local text="$1"; [[ "$result" == *"$text"* ]]; echo $?; }
 
 setup
-run
-check "up to date: nothing pushed, no PR" $(( code + $(hasnt "pr create") + $(outhas "已含") + $(eq "$(remote_sha "$PROMOTE")" "") ))
+run RESULT_FILE="$TMP/result.env"
+check "up to date: nothing pushed, no PR" $(( code + $(hasnt "pr create") + $(outhas "已含") + $(eq "$(remote_sha "$PROMOTE")" "") + $(res_has "outcome=up_to_date") ))
 
 setup
 on_staging a.txt one "feat: one (#101)"
@@ -120,6 +137,7 @@ check "clean: promotion branch is a merge of intel and the staging commit" $(( c
 check "clean: production branch itself is untouched" $(eq "$(remote_sha "$INTEL")" "$intel_head")
 check "clean: PR targets intel with a chore(release) title that counts migrations" $(( $(has "pr create") + $(has "--base $INTEL") + $(has "--head $PROMOTE") + $(has "chore(release): 正式環境更新到 staging 版本") + $(has "1 個 migration") ))
 check "clean: PR body lists commits, migration, staging deploy and the merge-commit warning" $(( $(has "feat: one (#101)") + $(has "backend/migrations/002_b.sql") + $(has "https://example.test/runs/9") + $(has "不要 squash") ))
+check "clean: PR body includes manual bot mention hints" $(( $(has "### 手動觸發機器人") + $(has "\`@socrates-staging-sync\`") + $(has "\`@socrates-staging-sync recreate\`") ))
 check "clean: promotion is never auto-merged" $(( $(hasnt "pr merge") + $(hasnt "--auto") ))
 
 setup
@@ -134,13 +152,13 @@ check "diverged: a production-only file survives and is listed as differing from
 setup
 on_staging a.txt same "feat: add a"
 on_intel a.txt same "feat: add a (squashed copy)"
-run
-check "same content: no PR, says there is nothing to deploy" $(( code + $(hasnt "pr create") + $(outhas "內容相同") ))
+run RESULT_FILE="$TMP/result.env"
+check "same content: no PR, says there is nothing to deploy" $(( code + $(hasnt "pr create") + $(outhas "內容相同") + $(res_has "outcome=same_content") ))
 
 setup
 on_staging backend/migrations/001_a.sql "create table a_changed();" "fix: edit an old migration"
 run
-check "modified migration: refused, nothing pushed, conflict issue names the file" $(( code + $(eq "$(remote_sha "$PROMOTE")" "") + $(hasnt "pr create") + $(has "issue create") + $(has "--label prod-promote-conflict") + $(has "backend/migrations/001_a.sql") + $(has "@alice") ))
+check "modified migration: refused, nothing pushed, conflict issue names the file" $(( code + $(eq "$(remote_sha "$PROMOTE")" "") + $(hasnt "pr create") + $(has "issue create") + $(has "--label prod-promote-conflict") + $(has "backend/migrations/001_a.sql") + $(has "@alice") + $(has "\`@socrates-staging-sync\`") ))
 
 setup
 staging_rm backend/migrations/001_a.sql "fix: delete an old migration"
@@ -156,8 +174,8 @@ on_intel f.txt two "fix: intel edits f"
 staging_rm f.txt "feat: staging removes f"
 run
 check "modify/delete conflict: refused with an issue, nothing pushed" $(( code + $(eq "$(remote_sha "$PROMOTE")" "") + $(hasnt "pr create") + $(has "issue create") + $(has "f.txt") ))
-run FAKE_OPEN_ISSUE=9
-check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") ))
+run FAKE_OPEN_ISSUE=9 RESULT_FILE="$TMP/result.env"
+check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") + $(res_has "outcome=conflict") + $(res_has "conflict_issue=9") ))
 
 setup
 on_staging a.txt one "feat: deployed one"
@@ -179,8 +197,20 @@ setup
 on_staging a.txt one "feat: one (#101)"
 run
 first=$(remote_sha "$PROMOTE")
-run FAKE_OPEN_PR=7
-check "rerun: branch not rewritten, PR edited instead of created" $(( code + $(eq "$(remote_sha "$PROMOTE")" "$first") + $(hasnt "pr create") + $(has "pr edit 7") ))
+run FAKE_OPEN_PR=7 RESULT_FILE="$TMP/result.env"
+check "rerun: branch not rewritten, PR edited instead of created" $(( code + $(eq "$(remote_sha "$PROMOTE")" "$first") + $(hasnt "pr create") + $(has "pr edit 7") + $(res_has "outcome=updated") + $(res_has "pr_number=7") ))
+
+run RECREATE_PR=true FAKE_OPEN_PR=7 FAKE_AFTER_CREATE_PR=8 RESULT_FILE="$TMP/result.env"
+check "recreate: closes existing PR without deleting branch and opens a new PR (never auto-merged)" $(( code + $(has "pr close 7 --repo o/r") + $(hasnt "--delete-branch") + $(has "pr create") + $(hasnt "pr merge") + $(res_has "outcome=recreated") + $(res_has "closed_pr=7") + $(res_has "pr_number=8") ))
+
+run RECREATE_PR=true FAKE_AFTER_CREATE_PR=12 RESULT_FILE="$TMP/result.env"
+check "recreate without open PR: creates PR without closing" $(( code + $(hasnt "pr close") + $(has "pr create") + $(res_has "outcome=created") + $(res_has "pr_number=12") ))
+
+run RECREATE_PR=true DRY_RUN=true FAKE_OPEN_PR=7
+check "recreate dry run: no push, no gh write" $(( code + $(hasnt "pr close") + $(hasnt "pr create") + $(outhas "close PR #7") + $(outhas "create PR") ))
+
+run FAKE_OPEN_PR=7 BOT_SLUG=custom-bot
+check "rerun: custom BOT_SLUG is reflected in PR body hints" $(( code + $(has "\`@custom-bot\`") + $(has "\`@custom-bot recreate\`") ))
 
 run FAKE_OPEN_PR=7 FAKE_OPEN_ISSUE=9
 check "resolved: open conflict issue is closed" $(( code + $(has "issue close 9") ))

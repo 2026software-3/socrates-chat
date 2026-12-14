@@ -84,10 +84,10 @@
 從 repo 根目錄執行，輸出放到本機暫存目錄；將 `--provider` 改為 `openlibrary` 可重跑另一來源。Google 金鑰只從本機 `.env` 讀取，不會寫進結果。以下會呼叫外部 API，搜尋結果可能隨時間變動；此次整理未重跑。
 
 ```bash
-python3 scripts/evaluate-book-sources.py \
+python3 scripts/evaluation/evaluate-book-sources.py \
   docs/evaluations/book-sources/en-es-philosophy-2026-10-30.json \
   /tmp/books-google-rerun.json --provider google --key-file .env
-python3 scripts/evaluate-book-concepts.py \
+python3 scripts/evaluation/evaluate-book-concepts.py \
   docs/evaluations/book-sources/concepts-2026-10-30.json \
   /tmp/concepts-google-rerun.json --provider google --key-file .env
 ```

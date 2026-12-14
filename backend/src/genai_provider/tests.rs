@@ -171,7 +171,8 @@ enum Reply {
         body: String,
         headers: Vec<(&'static str, &'static str)>,
     },
-    StreamThenAbort(String),
+    /// 送出第一段後等 gate 被 notify 才斷線；gate 由測試端在讀到文字後放行。
+    StreamThenAbort(String, Arc<tokio::sync::Notify>),
 }
 
 impl Reply {
@@ -237,11 +238,11 @@ async fn handle(State(s): State<Srv>, uri: Uri, headers: HeaderMap, body: Bytes)
             }
             b.body(Body::from(body)).unwrap()
         }
-        Reply::StreamThenAbort(first) => {
-            // 先讓第一段送達再斷線；馬上斷會讓 TCP RST 把客戶端還沒讀的資料丟掉
+        Reply::StreamThenAbort(first, gate) => {
+            // 等客戶端讀到第一段（gate）才斷線；馬上斷會讓 TCP RST 把客戶端還沒讀的資料丟掉
             let body = stream::once(async move { Ok::<_, io::Error>(Bytes::from(first)) }).chain(
-                stream::once(async {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                stream::once(async move {
+                    gate.notified().await;
                     Err(io::Error::other("connection reset"))
                 }),
             );
@@ -293,6 +294,14 @@ fn json_request() -> StructuredRequest {
 }
 
 async fn drain(provider: &GenaiProvider) -> (String, Option<AiError>) {
+    drain_releasing(provider, &tokio::sync::Notify::new()).await
+}
+
+/// 每收到一段文字就 notify，讓假伺服器在客戶端確實讀到內容後才斷線（不靠睡眠）。
+async fn drain_releasing(
+    provider: &GenaiProvider,
+    gate: &tokio::sync::Notify,
+) -> (String, Option<AiError>) {
     let mut stream = match provider.stream_chat(chat_request()).await {
         Ok(s) => s,
         Err(e) => return (String::new(), Some(e)),
@@ -300,7 +309,10 @@ async fn drain(provider: &GenaiProvider) -> (String, Option<AiError>) {
     let mut text = String::new();
     while let Some(item) = stream.next().await {
         match item {
-            Ok(AiChunk::Text(t)) => text.push_str(&t),
+            Ok(AiChunk::Text(t)) => {
+                text.push_str(&t);
+                gate.notify_one();
+            }
             Ok(AiChunk::ReasoningStarted) => {}
             Err(e) => return (text, Some(e)),
         }
@@ -680,8 +692,9 @@ async fn a_connection_cut_mid_stream_is_an_error_after_the_text_already_sent() {
             .collect::<Vec<_>>()
             .join("\n\n")
             + "\n\n";
-        let (endpoint, _) = spawn(Reply::StreamThenAbort(first)).await;
-        let (text, error) = drain(&provider(family, &endpoint)).await;
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (endpoint, _) = spawn(Reply::StreamThenAbort(first, gate.clone())).await;
+        let (text, error) = drain_releasing(&provider(family, &endpoint), &gate).await;
         assert_eq!(text, "你", "{family:?}: text before the cut is delivered");
         let error = error.unwrap_or_else(|| panic!("{family:?}: a cut stream looked complete"));
         assert_ne!(error.class, Failure::InvalidOutput, "{family:?}");
@@ -735,12 +748,18 @@ async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
             .complete_json(json_request())
             .await;
 
-        let (endpoint, _) = spawn(Reply::StreamThenAbort(format!(
-            "data: {}\n\n",
-            json!({"echo": STUDENT_TEXT, "body": PROVIDER_BODY})
-        )))
+        // 這裡只檢查日誌不洩漏，不看第一段是否送達，所以直接放行、不必等文字
+        let gate = Arc::new(tokio::sync::Notify::new());
+        gate.notify_one();
+        let (endpoint, _) = spawn(Reply::StreamThenAbort(
+            format!(
+                "data: {}\n\n",
+                json!({"echo": STUDENT_TEXT, "body": PROVIDER_BODY})
+            ),
+            gate.clone(),
+        ))
         .await;
-        let _ = drain(&provider(family, &endpoint)).await;
+        let _ = drain_releasing(&provider(family, &endpoint), &gate).await;
     }
 
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();

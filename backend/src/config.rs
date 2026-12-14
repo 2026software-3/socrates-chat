@@ -496,6 +496,17 @@ impl Config {
                     .ok()
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty()),
+                node_url: env::var("VOICE_NODE_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                node_token: env::var("VOICE_NODE_TOKEN")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .map(crate::voice_service_nodes::NodeToken::new),
+                allow_insecure_node_http: env::var("VOICE_NODE_ALLOW_INSECURE_HTTP")
+                    .is_ok_and(|v| v.trim() == "1"),
                 asr_model: env::var("VOICE_ASR_MODEL")
                     .ok()
                     .map(|v| v.trim().to_string())
