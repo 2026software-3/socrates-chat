@@ -780,3 +780,35 @@ async fn clarification_does_not_break_later_evidence_and_unobserved_progress_is_
     assert!(report["score_series"][3]["scores"]["f"].is_null());
     assert_eq!(ai.request_count(), 4);
 }
+
+/// 學生要求結束整個討論時 AI 不勸留、請學生按結束按鈕（2026-12-08 規則）。動態維度的提示詞從新版起才有，
+/// 舊版提示詞的對話維持原樣；按鈕文字與前端 `chat.end.button` 相同。
+#[test]
+fn the_current_local_prompt_points_a_stopping_student_to_the_end_button() {
+    let mut registry = Registry::new(Parameters::default()).unwrap();
+    registry.local_autonomy = true;
+    let mut context = socrates_chat_backend::exploration_store::Context {
+        registry,
+        prompt_version: socrates_chat_backend::exploration_store::LOCAL_PROMPT_VERSION.into(),
+        student_id: Uuid::new_v4(),
+        student_text: "我想結束了".into(),
+        previous_question_heard: true,
+    };
+    for (language, label) in [
+        ("zh-TW", "「結束討論」"),
+        ("en", "\"End discussion\""),
+        ("es", "«Terminar discusión»"),
+    ] {
+        let prompt =
+            socrates_chat_backend::exploration_store::local_prompt(&context, "Synthetic", language);
+        assert!(prompt.contains(label), "{language}: {prompt}");
+        assert!(prompt.contains("is not a request to end"), "{language}");
+    }
+    context.prompt_version = "addc-local-v0.2.9".into();
+    let old =
+        socrates_chat_backend::exploration_store::local_prompt(&context, "Synthetic", "zh-TW");
+    assert!(
+        !old.contains("「結束討論」"),
+        "older prompt versions stay unchanged"
+    );
+}

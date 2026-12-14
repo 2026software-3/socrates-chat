@@ -26,17 +26,18 @@ pub async fn initialize(
 
 pub const LOCAL_RULE_VERSION: &str = "addc-local-v0.2.3";
 pub const LEGACY_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.3";
-pub const LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.9";
+pub const LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.10";
 
 fn uses_local_references(context: &Context) -> bool {
     context.registry.local_autonomy
-        && [
+        && ([
             "addc-local-v0.2.7",
             "addc-local-v0.2.8",
+            "addc-local-v0.2.9",
             LOCAL_PROMPT_VERSION,
-            crate::exploration_strategy::PROMPT_VERSION,
         ]
         .contains(&context.prompt_version.as_str())
+            || crate::exploration_strategy::is_prompt_version(&context.prompt_version))
 }
 
 pub async fn initialize_mode(
@@ -55,15 +56,35 @@ pub async fn initialize_with_strategy(
     local: bool,
     strategy: Option<crate::exploration_strategy::Policy>,
 ) -> Result<(), sqlx::Error> {
+    initialize_assigned(tx, id, parameters, local, strategy, None).await
+}
+
+/// `assignment` 是 staging 語意策略 A/B 的分組（#801）：記在狀態裡，事後查得到；策略組必須帶策略設定，對照組不能帶。
+pub async fn initialize_assigned(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    parameters: &Parameters,
+    local: bool,
+    strategy: Option<crate::exploration_strategy::Policy>,
+    assignment: Option<crate::exploration_strategy::Assignment>,
+) -> Result<(), sqlx::Error> {
     if strategy.as_ref().is_some_and(|p| !local || !p.valid()) {
         return Err(sqlx::Error::Protocol(
             "invalid local strategy policy".into(),
+        ));
+    }
+    if assignment.as_ref().is_some_and(|a| {
+        !local || (a.arm == crate::exploration_strategy::Arm::Semantic) != strategy.is_some()
+    }) {
+        return Err(sqlx::Error::Protocol(
+            "strategy A/B arm does not match its policy".into(),
         ));
     }
     let mut state = Registry::new(parameters.clone())
         .map_err(|_| sqlx::Error::Protocol("invalid exploration parameters".into()))?;
     state.local_autonomy = local;
     state.strategy = strategy.map(crate::exploration_strategy::State::new);
+    state.strategy_ab = assignment;
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(if local {"local_active"} else {"shadow"})
         .bind(if local {local_rule_version(&state)} else {RULE_VERSION}).bind(&parameters.version)
@@ -102,7 +123,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
     };
     if registry.local_autonomy
         && ((registry.strategy.is_some()
-            != (prompt_version == crate::exploration_strategy::PROMPT_VERSION))
+            != crate::exploration_strategy::is_prompt_version(&prompt_version))
             || rule_version != local_rule_version(&registry)
             || ![
                 LEGACY_LOCAL_PROMPT_VERSION,
@@ -111,7 +132,9 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
                 "addc-local-v0.2.6",
                 "addc-local-v0.2.7",
                 "addc-local-v0.2.8",
+                "addc-local-v0.2.9",
                 LOCAL_PROMPT_VERSION,
+                crate::exploration_strategy::LEGACY_PROMPT_VERSION,
                 crate::exploration_strategy::PROMPT_VERSION,
             ]
             .contains(&prompt_version.as_str()))
@@ -432,8 +455,52 @@ pub fn context_complete(r: &Registry) -> bool {
     compact.to_string().chars().count() <= 2000
 }
 
+/// 動態維度的系統提示詞。新版提示詞在最後加上學生要求結束時的規則；舊版提示詞的對話維持原樣。
+///
+/// 策略版本 v0.3.1（staging A/B，#801）＝對照組 v0.2.10 的完整提示詞逐字不變（同一份帳本、含結束規則），
+/// 後面接上有頭尾標記的策略層；兩組的差別只在策略層。舊版 v0.3.0 的策略對話維持原樣。
 pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     if context.prompt_version == crate::exploration_strategy::PROMPT_VERSION {
+        let mut base = context.clone();
+        base.prompt_version = LOCAL_PROMPT_VERSION.into();
+        base.registry.strategy = None;
+        let response_language = context
+            .registry
+            .strategy
+            .as_ref()
+            .and_then(|s| s.policy.test_response_language.as_deref())
+            .unwrap_or(language);
+        return format!(
+            "{}{} {}{}{}",
+            local_prompt(&base, title, response_language),
+            crate::exploration_strategy::LAYER_START,
+            crate::exploration_strategy::PROMPT_VERSION,
+            crate::exploration_strategy::prompt(context),
+            crate::exploration_strategy::LAYER_END
+        );
+    }
+    let prompt = local_prompt_layers(context, title, language);
+    if context.prompt_version != LOCAL_PROMPT_VERSION {
+        return prompt;
+    }
+    format!("{prompt}\n{}", stop_request_rule(language))
+}
+
+/// 學生明確要求結束整個討論時 AI 不勸留、請學生按結束按鈕（2026-12-08 規則，2026-12-11 起動態維度也適用）；
+/// 只是不想回答這一題或覺得題目煩不算要求結束。按鈕文字與前端 `chat.end.button` 相同。
+fn stop_request_rule(language: &str) -> String {
+    let button = match language {
+        "es" => "«Terminar discusión»",
+        "en" => "\"End discussion\"",
+        _ => "「結束討論」",
+    };
+    format!(
+        "Stop requests: when the student clearly asks to end the whole discussion, do not try to keep them going. Thank them briefly, tell them to press the {button} button, ask no question, and use question_type wrap_up with engagement end. Declining one question or finding the topic tedious is not a request to end: treat it as a refusal and ask in another way."
+    )
+}
+
+fn local_prompt_layers(context: &Context, title: &str, language: &str) -> String {
+    if context.prompt_version == crate::exploration_strategy::LEGACY_PROMPT_VERSION {
         let mut base = context.clone();
         base.prompt_version = LOCAL_PROMPT_VERSION.into();
         let response_language = context
@@ -444,9 +511,9 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
             .unwrap_or(language);
         return format!(
             "{}{}",
-            local_prompt(&base, title, response_language).replacen(
+            local_prompt_layers(&base, title, response_language).replacen(
                 LOCAL_PROMPT_VERSION,
-                crate::exploration_strategy::PROMPT_VERSION,
+                crate::exploration_strategy::LEGACY_PROMPT_VERSION,
                 1
             ),
             crate::exploration_strategy::prompt(context)
@@ -465,7 +532,13 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     let transport = format!(
         "{prompt}\nReference transport: use exact case-sensitive B1/B2 branch, E1/E2 event, D1/D2 debt and Q1 question references from this turn's ledger, never invent or retype UUIDs. For ADD use a fresh NEW1/NEW2 temporary reference and use it consistently in this response; never ADD with an existing B reference. References are turn-local; read the current ledger.\nAxis semantics: an axis is a distinct student-supported line of argument, not a fixed dimension or every reason sentence. ADD a branch with CORE_CLAIM when the student introduces an independently discussable position or criterion. UPDATE only to clarify the same position; do not overwrite an existing axis with another criterion. Reasons, assumptions and counterexample answers remain events on their relevant branch. Multiple independent student-supported positions may produce multiple ADD operations (respect operation limits); do not invent positions from AI examples or force an axis count. Stance change: when the student abandons an earlier position for a different one (not merely adding a condition or exception to it), ADD the new position with CORE_CLAIM and set supersedes to the earlier line's B reference; the server keeps that line as history, marked revised, and it accepts no further events, questions or debts, so all later content about the new position goes to the new line. Lines under superseded_lines_read_only are only for comparing old and new reasons. Use REVISE only when the student restates the same line in corrected or narrowed form. Otherwise supersedes is null. New aspect: a question that opens a different aspect of the topic sets opens_topic=true and branch=null (it is not part of an existing line). When the student substantively answers such a question with a position or criterion on that aspect, ADD it as a new line with CORE_CLAIM instead of filing it as NEW_REASON on an earlier line; use an earlier line only if the answer merely restates it. Evidence must quote the student's exact text, including typos. next_question.text must match the visible question exactly. If events is empty use NO_PROGRESS."
     );
-    if !["addc-local-v0.2.8", LOCAL_PROMPT_VERSION].contains(&context.prompt_version.as_str()) {
+    if ![
+        "addc-local-v0.2.8",
+        "addc-local-v0.2.9",
+        LOCAL_PROMPT_VERSION,
+    ]
+    .contains(&context.prompt_version.as_str())
+    {
         return transport;
     }
     let example = serde_json::json!({
@@ -480,7 +553,7 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     let binding = format!(
         "{transport}\nQuestion binding: choose exactly one valid debt target: null for an unbound ordinary follow-up; an existing OPEN same-branch D reference from the ledger; or debt:N when debt_operations[N] is OPEN on that branch in THIS response. N counts ALL debt operations from zero, not just OPEN entries. If debt_operations is empty, no debt:N is valid. Never reference a resolved/withdrawn debt or a debt just resolved in this response. Create OPEN explicitly when a new unresolved question needs tracking; never invent an ID or an operation. Counterexample/boundary questions must have a real target debt. Before emitting META check every reference against the ledger or this response's actual arrays. Shape-only synthetic example: student says 'I prefer not to pull' and tutor asks 'Why?'. Adapt actual evidence, claims and language; do not copy this scenario into the conversation.\nOPEN_AND_BIND_EXAMPLE\n{example}\nEND_OPEN_AND_BIND_EXAMPLE"
     );
-    if context.prompt_version != LOCAL_PROMPT_VERSION
+    if !["addc-local-v0.2.9", LOCAL_PROMPT_VERSION].contains(&context.prompt_version.as_str())
         || !context.registry.parameters.validated_evidence_updates
     {
         return binding;

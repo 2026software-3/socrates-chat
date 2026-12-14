@@ -261,12 +261,15 @@ pub(crate) async fn create(
     };
     let dynamic = state.config.exploration_dynamic_for(classroom_id);
     if state.config.exploration_shadow || dynamic {
-        crate::exploration_store::initialize_with_strategy(
+        // staging A/B：分組在建立時決定並寫進狀態，之後的回合照紀錄走，不再看設定
+        let (strategy, assignment) = state.config.strategy_for_new_conversation(c.id);
+        crate::exploration_store::initialize_assigned(
             &mut tx,
             c.id,
             &state.config.exploration_parameters,
             dynamic,
-            state.config.exploration_strategy.clone(),
+            strategy,
+            assignment,
         )
         .await?;
     }

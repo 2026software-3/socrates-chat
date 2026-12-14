@@ -1,5 +1,5 @@
 {
-  "version": "addc-local-p1-uncapped-evidence-v2-20261203",
+  "version": "addc-local-p1-uncapped-evidence-v2-win5-amb2-settle-close-20261210",
   "event_weights": [
     5,
     10,
@@ -28,5 +28,9 @@
   "ready_threshold": 0.7,
   "exit_threshold": null,
   "uncapped_axes": true,
-  "validated_evidence_updates": true
+  "validated_evidence_updates": true,
+  "drill_limit": 5,
+  "ambiguous_limit": 2,
+  "settle_answered": true,
+  "faithful_closing": true
 }
