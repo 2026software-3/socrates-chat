@@ -516,13 +516,19 @@ pub(crate) async fn socket(
         Some(l) if matches!(l.as_str(), "zh-TW" | "en" | "es") => Some(l),
         Some(_) => return Err(ApiError::invalid_language()),
     };
+    // 有健康的獨立語音節點（S-21）就用它；沒有才退回內建協調器或舊的 cascade 節點
+    let use_session_node = state
+        .voice_service_nodes
+        .session_available(&state.pool)
+        .await;
     let direct_engine = state.voice_engine.clone();
-    if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
+    if !use_session_node
+        && direct_engine.as_ref().is_some_and(|e| e.is_pooled())
         && !state.voice_service_nodes.available(&state.pool).await
     {
         return Err(reject(UNAVAILABLE, "no_healthy_service_node"));
     }
-    let candidates = if direct_engine.is_some() {
+    let candidates = if use_session_node || direct_engine.is_some() {
         Vec::new()
     } else {
         let c = state.voice_nodes.candidates(&state, &[]).await;
@@ -547,6 +553,34 @@ pub(crate) async fn socket(
         Ok(upgrade) => upgrade,
         Err(rejection) => return Ok(rejection.into_response()),
     };
+    if use_session_node {
+        // 場次上限由節點自己管（503 `at_capacity`）；這裡只擋「一位學生同時一場」。
+        // 這個場次計在 `open_direct` 的 Env 計數上，與它的 Drop 對稱，不會洩漏。
+        let session = state
+            .voice_sessions
+            .open_direct(cu.user.id, id, None)
+            .map_err(|e| match e {
+                OpenError::UserBusy => reject(
+                    ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                    "session_active",
+                ),
+                OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
+            })?;
+        let claim = state
+            .voice_service_nodes
+            .claim_session(&state.pool, &[])
+            .await
+            .ok_or_else(|| reject(UNAVAILABLE, "no_healthy_service_node"))?;
+        let language = match language {
+            Some(l) => crate::voice_orchestrator::SessionLanguage::Requested(l),
+            None => crate::voice_orchestrator::SessionLanguage::Conversation(conversation.language),
+        };
+        return Ok(upgrade
+            .max_message_size(MAX_FRAME_BYTES)
+            .on_upgrade(move |client| {
+                crate::voice_node_relay::run(client, session, Some(claim), language, state)
+            }));
+    }
     if let Some(engine) = direct_engine {
         let session = state
             .voice_sessions

@@ -92,13 +92,12 @@ async fn main() {
             }
         }
     }
-    let identity = GoogleIdentity::discover(
+    let identity = GoogleIdentity::new(
         &config.google_client_id,
         &config.google_client_secret,
         &config.google_redirect_url,
     )
-    .await
-    .expect("failed to discover Google OIDC configuration");
+    .expect("invalid Google OIDC settings");
 
     let addr = config.listen_addr.clone();
     let ai = SystemAiUnavailable::new(&config.openai_model);

@@ -1,6 +1,6 @@
 # AI 服務與金鑰
 
-教師為教室選擇對話用的 AI 供應商與模型，並自備 API key；本文件定義這個範圍內的詞。規格細節與決策見 [`docs/specs/decisions.md`](docs/specs/decisions.md) 的 S-03.1。
+教師為教室選擇對話用的 AI 供應商與模型，並自備 API key；本文件定義這個範圍內的詞。規格細節與決策見 [`docs/specs/decisions.md`](../specs/decisions.md) 的 S-03.1。
 
 ## Language
 

@@ -1,7 +1,7 @@
 # msi_cubi 上的 staging 環境：只有 app＋db＋proxy，不接語音（沒有 cascade／Whisper／TTS），資料是空庫加合成資料。
 # 與正式環境（專案 socrates-ntnu）完全獨立：專案名 socrates-staging、自己的 db volume（socrates-staging_pgdata_staging）、
 # 自己的網路；獨立檔案，不疊在 docker-compose.yml 上。
-# 使用（在 /var/lib/socrates-staging，要有 .env.staging，不進版控；日常部署走自動部署，見 docs/ntnu-ops.md §4）：
+# 使用（在 /var/lib/socrates-staging，要有 .env.staging，不進版控；日常部署走自動部署，見 docs/ops/ntnu-ops.md §4）：
 #   docker compose -f docker-compose.staging.yml up -d --no-build
 # 非機密設定放在進版控的 deploy/staging.env（於 .env.staging 之後載入）；主機端 .env.staging 僅放機密（見 deploy/staging.secrets.example）。
 # 對外：網址 https://staging.se3socrateschat.ntnu.cc，經 Cloudflare for SaaS 進**同一條** tunnel（正式環境的 cloudflared，
@@ -10,7 +10,7 @@
 # 否則 staging-proxy 同時在兩個網路時，Docker DNS 會把 app 解析到正式環境的容器。
 # 正式環境（socrates-ntnu）沒在跑時 staging-proxy 起不來（網路不存在）。
 # AI key 在介面設定（系統 AI、教師 key），不再有 .apikeylist；SMTP 與客訴信箱都不設（不寄信）。
-# DEMO_MODE 只在匯入合成資料時用 STAGING_DEMO_MODE=true 開一次（見 docs/ntnu-ops.md），平常保持 false。
+# DEMO_MODE 只在匯入合成資料時用 STAGING_DEMO_MODE=true 開一次（見 docs/ops/ntnu-ops.md），平常保持 false。
 name: socrates-staging
 
 services:
@@ -56,12 +56,12 @@ services:
     volumes:
       - voice_models_staging:/models:ro
     # 內部埠只綁 msi_cubi 的 tailnet 位址，對主機是 3002（3001 是正式環境的）；staging 沒有自己的 cascade，
-    # 只有遠端節點會連（docs/ntnu-ops.md §8.5）
+    # 只有遠端節點會連（docs/ops/ntnu-ops.md §8.5）
     ports:
       - "${PROXY_TAILNET_IP:-100.71.164.60}:3002:3001"
     # 固定位址：Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），staging-app 換 IP 時代理要很久才跟上（S-16）。
     # 位址固定在獨立的 edge 網路（只有 staging-app 與 staging-proxy），其他容器只從下方 ip_range 配置，不會佔用這個位址。
-    # 這樣 default 網路（staging-db 在上面）不必為了固定位址而重建，db 不會被停（見 docs/ntnu-ops.md §2）。
+    # 這樣 default 網路（staging-db 在上面）不必為了固定位址而重建，db 不會被停（見 docs/ops/ntnu-ops.md §2）。
     networks:
       default: {}
       edge:
@@ -70,13 +70,13 @@ services:
       staging-db:
         condition: service_healthy
       # 模型沒放好（下載失敗、SHA256 不符）就不啟動 staging-app。注意：compose 會先把 staging-app 換成新容器
-      # 再檢查相依，所以失敗的部署會讓 staging 停擺到修好為止（實測，docs/ntnu-ops.md §12）。
+      # 再檢查相依，所以失敗的部署會讓 staging 停擺到修好為止（實測，docs/ops/ntnu-ops.md §12）。
       # 只有第一次部署與換模型版本需要下載；檔案已在卷裡且雜湊相符時，之後的部署不需要網路。
       staging-voice-models:
         condition: service_completed_successfully
 
   # 一次性：把語音引擎要讀的兩個 ONNX 模型放進 voice_models_staging。固定版本、SHA256 驗證，已就緒就略過
-  # （腳本與雜湊見 docker/staging/fetch-voice-models.sh；docs/ntnu-ops.md §12）。映像固定到 digest：
+  # （腳本與雜湊見 docker/staging/fetch-voice-models.sh；docs/ops/ntnu-ops.md §12）。映像固定到 digest：
   # app 映像為了縮小已清掉 curl，所以用這個只有 curl 的小映像。
   staging-voice-models:
     image: curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69

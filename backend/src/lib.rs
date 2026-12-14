@@ -127,6 +127,7 @@ pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
+pub(crate) mod voice_node_relay;
 pub mod voice_nodes;
 pub mod voice_orchestrator;
 pub mod voice_sentence;
@@ -218,11 +219,20 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
-        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
-            config.voice_direct.asr_url.as_deref(),
-            config.voice_direct.tts_url.as_deref(),
-            metrics.clone(),
-        ));
+        let voice_service_nodes = Arc::new(
+            voice_service_nodes::VoiceServiceNodes::with_metrics(
+                config.voice_direct.asr_url.as_deref(),
+                config.voice_direct.tts_url.as_deref(),
+                metrics.clone(),
+            )
+            // 要在 `with_env_session` 之前：它依這個開關判斷 `VOICE_NODE_URL` 能不能用
+            .with_insecure_node_http(config.voice_direct.allow_insecure_node_http)
+            .with_env_session(
+                config.voice_direct.node_url.as_deref(),
+                config.voice_direct.node_token.clone(),
+            )
+            .with_token_cipher(config.teacher_key_cipher.clone()),
+        );
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
@@ -425,13 +435,13 @@ mod timeout_observability_tests {
     struct DummyId;
     #[async_trait::async_trait]
     impl IdentityProvider for DummyId {
-        fn start(&self) -> AuthRequest {
-            AuthRequest {
+        async fn start(&self) -> Result<AuthRequest, IdentityError> {
+            Ok(AuthRequest {
                 url: String::new(),
                 state: String::new(),
                 nonce: String::new(),
                 pkce_verifier: String::new(),
-            }
+            })
         }
         async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
             Err(IdentityError)
