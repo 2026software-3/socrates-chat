@@ -422,16 +422,28 @@ pub(crate) async fn detail(
         conversation,
         messages,
         generating,
-        voice_realtime: match &state.voice_engine {
-            // 池化的引擎要 ASR 與 TTS 各有健康節點；注入的假實作（測試）沒有池，視為可用
-            Some(engine) => {
-                !engine.is_pooled() || state.voice_service_nodes.available(&state.pool).await
-            }
-            None => state.voice_nodes.any_available(&state).await,
-        },
+        voice_realtime: voice_realtime_available(&state).await,
         guiding_questions,
         suggest_end,
     }))
+}
+
+/// 即時語音可不可用：有健康的獨立語音節點（S-21），或內建引擎／舊 cascade 節點可用。
+async fn voice_realtime_available(state: &AppState) -> bool {
+    if state
+        .voice_service_nodes
+        .session_available(&state.pool)
+        .await
+    {
+        return true;
+    }
+    match &state.voice_engine {
+        // 池化的引擎要 ASR 與 TTS 各有健康節點；注入的假實作（測試）沒有池，視為可用
+        Some(engine) => {
+            !engine.is_pooled() || state.voice_service_nodes.available(&state.pool).await
+        }
+        None => state.voice_nodes.any_available(state).await,
+    }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]

@@ -35,15 +35,15 @@ use crate::{
     },
 };
 
-const SOURCE: &str = "speech-cascade";
+pub(crate) const SOURCE: &str = "speech-cascade";
 /// 24 kHz 16-bit mono PCM，每包約 200 ms（4800 樣本 = 9600 位元組）。
 const AUDIO_CHUNK_BYTES: usize = 9600;
-const REPLY_WAIT_STEP: Duration = Duration::from_millis(25);
+pub(crate) const REPLY_WAIT_STEP: Duration = Duration::from_millis(25);
 /// 瀏覽器每 100 ms 就會上傳一幀音訊（沒說話也送靜音），這麼久沒收到任何訊框就是對方已經不在了
 /// （網路切換、休眠、分頁被殺掉而連線沒正常關閉）。不收掉的話，這一場會一直占著「一位學生一場」的名額，
 /// 學生重新連線只會收到 409 `voice_session_active`。
-const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
-const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
+pub(crate) const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const MIN_REPLY_WAIT_ATTEMPTS: u32 = 400;
 /// 辨識遇到暫時性錯誤（節點逾時、5xx、連不上）時，同一段音訊再試的間隔；用完還失敗才放棄這一句。
 /// 學生說的話不能因為一次網路抖動就丟掉。
 const ASR_RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(800)];
@@ -253,6 +253,12 @@ impl RealtimeTts for HttpRealtimeTts {
 pub struct DirectVoiceConfig {
     pub asr_url: Option<String>,
     pub tts_url: Option<String>,
+    /// 獨立語音節點（S-21）的固定環境節點：`http://host:port`，不含路徑。
+    pub node_url: Option<String>,
+    /// 上述環境節點的 bearer 密鑰（`VOICE_NODE_TOKEN`）；節點沒設定時為 `None`。
+    pub node_token: Option<crate::voice_service_nodes::NodeToken>,
+    /// `VOICE_NODE_ALLOW_INSECURE_HTTP=1`：部署者表示節點所在網路可信，明文 `http://` 不限本機與 tailnet。
+    pub allow_insecure_node_http: bool,
     pub asr_model: Option<String>,
     pub tts_model: Option<String>,
     pub tts_voice: Option<String>,
@@ -389,10 +395,10 @@ pub fn failed_reply(lang: &str) -> &'static str {
     }
 }
 
-struct AbortOnDrop<T>(Option<JoinHandle<T>>);
+pub(crate) struct AbortOnDrop<T>(Option<JoinHandle<T>>);
 
 impl<T> AbortOnDrop<T> {
-    fn new(handle: JoinHandle<T>) -> Self {
+    pub(crate) fn new(handle: JoinHandle<T>) -> Self {
         Self(Some(handle))
     }
 
@@ -450,13 +456,13 @@ pub enum SessionLanguage {
 }
 
 impl SessionLanguage {
-    fn code(&self) -> &str {
+    pub(crate) fn code(&self) -> &str {
         match self {
             Self::Requested(l) | Self::Conversation(l) => l,
         }
     }
 
-    fn for_turn(&self) -> Option<&str> {
+    pub(crate) fn for_turn(&self) -> Option<&str> {
         match self {
             Self::Requested(l) => Some(l),
             Self::Conversation(_) => None,
@@ -519,7 +525,7 @@ impl SessionState<'_> {
     }
 }
 
-async fn send_json<S>(tx: &mut S, value: Value) -> Result<(), ()>
+pub(crate) async fn send_json<S>(tx: &mut S, value: Value) -> Result<(), ()>
 where
     S: SinkExt<ClientFrame> + Unpin,
 {
@@ -541,7 +547,7 @@ pub const AI_FAILED: &str = "ai_failed";
 pub const TTS_FAILED: &str = "tts_failed";
 
 /// 通知瀏覽器這一輪失敗並計入指標。
-async fn send_turn_failed<S>(tx: &mut S, state: &AppState, code: &str)
+pub(crate) async fn send_turn_failed<S>(tx: &mut S, state: &AppState, code: &str)
 where
     S: SinkExt<ClientFrame> + Unpin,
 {
@@ -551,7 +557,11 @@ where
 
 /// 通知瀏覽器這一輪失敗，但會話還在、可以直接再說一次（`recoverable: true`），並計入指標。
 /// 舊版瀏覽器不認得 `recoverable`，會當成一般失敗而結束語音，行為與以前相同。
-async fn send_turn_failed_recoverable<S>(tx: &mut S, state: &AppState, code: &str) -> bool
+pub(crate) async fn send_turn_failed_recoverable<S>(
+    tx: &mut S,
+    state: &AppState,
+    code: &str,
+) -> bool
 where
     S: SinkExt<ClientFrame> + Unpin,
 {
@@ -582,7 +592,7 @@ pub mod funnel {
 }
 
 /// 這一句沒有可用的內容（辨識結果為空），通知瀏覽器回到聆聽並提示再說一次。
-async fn send_turn_discarded<S>(tx: &mut S, state: &AppState, reason: &str) -> bool
+pub(crate) async fn send_turn_discarded<S>(tx: &mut S, state: &AppState, reason: &str) -> bool
 where
     S: SinkExt<ClientFrame> + Unpin,
 {
@@ -597,7 +607,7 @@ where
     .is_ok()
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     Uuid::new_v4().simple().to_string()
 }
 
@@ -890,7 +900,7 @@ pub async fn run_session(
 /// 對話最後一則是還沒有回覆的學生訊息（上一輪 AI 失敗、或連線在回覆前中斷）。
 /// 查不到就當作沒有：多一次併句嘗試不會壞事，少一次才會被 `unanswered_message` 擋下，
 /// 但查詢本身失敗時不該讓會話開不起來。
-async fn ends_with_unanswered_student(pool: &PgPool, conv_id: Uuid) -> bool {
+pub(crate) async fn ends_with_unanswered_student(pool: &PgPool, conv_id: Uuid) -> bool {
     sqlx::query_scalar::<_, String>(
         "SELECT role FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
     )

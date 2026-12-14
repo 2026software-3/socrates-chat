@@ -31,7 +31,10 @@ utoipa = { version = "6.0.0", features = ["uuid", "chrono"] }
 utoipa-redoc = { version = "7.0.0", features = ["axum"] }
 regex = "1.13.1"
 tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+# 語音節點（S-21）可能用 https：TLS 沿用 reqwest 已有的 rustls（ring）與 webpki-roots。
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }
 rustfft = "6"

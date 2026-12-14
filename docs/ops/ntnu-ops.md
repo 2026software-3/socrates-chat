@@ -183,6 +183,14 @@ SKIP_PULL=1 ./scripts/deploy-ntnu.sh > deploy.log 2>&1; echo "exit=$?"
   - `socrates_http_request_errors_total{route="/api/conversations/{id}/voice",error_code=…}` 與 `socrates_http_requests_total{…status_class="4xx"}` 有各錯誤碼的次數，`admin/metrics` 的「HTTP 錯誤」也看得到。
   - 瀏覽器會先換新的 socket 重試兩次（約 1 秒、2 秒後），所以偶發的 `session_active` 通常學生不會察覺；用完重試才改用瀏覽器語音。
 
+## 獨立語音節點（S-21）
+
+在管理頁登錄 `session` 種類的節點，或設環境變數 `VOICE_NODE_URL`（密鑰 `VOICE_NODE_TOKEN`）。
+
+- **節點與本體不在同一台主機時，要用 `https` 或 VPN。** `https` 需要公開 CA 簽發的憑證（自簽與私有 CA 不行），節點本身只提供 HTTP，要在前面放反向代理。
+- 明文 `http://` 預設只接受本機（`127.0.0.1`、`localhost`）與 tailnet（`100.64.0.0/10`、`*.ts.net`）位址。
+- `VOICE_NODE_ALLOW_INSECURE_HTTP=1`（預設關閉）放寬上一項，例如同一份 compose 的 `http://voice-node:8300`。密鑰與語音會以明文傳送，只在確定那段網路可信時開啟；開啟時後端啟動會記一次警告。管理頁登錄的節點仍必須是內網位址。
+
 ## 客訴通知信（SMTP）
 
 客訴表單（`/complaint`）與管理者的「客訴」頁（`/admin/complaints`）不需要設定就能用；沒設定 SMTP 時客訴照常存資料庫，寄信狀態顯示「未寄信（尚未設定 SMTP）」。要讓管理者收到通知信，在 `.env` 加上（變數說明見 `.env.example`）：
