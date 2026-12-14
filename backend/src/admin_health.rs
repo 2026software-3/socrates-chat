@@ -250,7 +250,11 @@ async fn health(
                     state.voice_nodes.all(&state),
                     state.voice_service_nodes.all(&state.pool),
                 );
-                state.service_monitor.sync_voice(&nodes, &service_nodes);
+                state.service_monitor.sync_voice(
+                    &nodes,
+                    &service_nodes,
+                    state.voice_service_nodes.insecure_node_http(),
+                );
             }
         },
     );
