@@ -11,7 +11,7 @@
    ```bash
    echo "<GITHUB_PAT>" | docker login ghcr.io -u <你的_GitHub_帳號> --password-stdin
    ```
-3. **啟動時需對外連網**：後端啟動階段會向 Google OIDC discovery 端點取得設定（`GoogleIdentity::discover`），請確保機器能連外網。
+3. **Google 登入需對外連網**：後端在第一次 Google 登入時才向 Google OIDC discovery 端點取得設定；連不上不影響啟動與密碼登入，只有 Google 登入會失敗。
 
 ---
 

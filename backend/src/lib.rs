@@ -425,13 +425,13 @@ mod timeout_observability_tests {
     struct DummyId;
     #[async_trait::async_trait]
     impl IdentityProvider for DummyId {
-        fn start(&self) -> AuthRequest {
-            AuthRequest {
+        async fn start(&self) -> Result<AuthRequest, IdentityError> {
+            Ok(AuthRequest {
                 url: String::new(),
                 state: String::new(),
                 nonce: String::new(),
                 pkce_verifier: String::new(),
-            }
+            })
         }
         async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
             Err(IdentityError)
