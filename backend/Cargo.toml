@@ -46,12 +46,17 @@ hanconv = "0.6"
 [dev-dependencies]
 dotenvy = "0.15.7"
 http-body-util = "0.1.5"
+# 只給測試用：現場產生 RSA 金鑰簽假的 ID token，避免把私鑰放進版控（版本跟著 openidconnect 既有的相依）
+rsa = { version = "0.9", features = ["getrandom"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 # 測試（繼承 dev profile）裡每次 Argon2 雜湊在未最佳化下要數秒，拖慢所有登入相關測試
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# 測試裡產生 RSA 金鑰，未最佳化時很慢
+[profile.dev.package.num-bigint-dig]
 opt-level = 3
 
 [lints.clippy]
