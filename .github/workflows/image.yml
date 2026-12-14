@@ -72,7 +72,8 @@ jobs:
           load: true
           tags: socrates-chat:ci-test
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # PR 只讀不寫：每個 PR 各存一份中間層會吃掉大半 cache 額度，而原始碼一改那些層就失效
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
       - name: Smoke test distroless runtime and scan compose stack
         run: |
