@@ -2,7 +2,7 @@
 
 本文件只描述在 NTNU 試用機器上的維運做法。部署設定檔 `docker-compose.ntnu.yml` 與 `scripts/deploy-ntnu.sh` 不進版控，只存在這台機器上。
 
-**NTNU 自 2026-11-07 起視為正式環境**（[S-09.3](specs/S-09.3-ops-procedures.md)）：資料要保留，migration 只往前（已套用的 migration 檔不能改，改 schema 一律新增 migration），不再重建資料庫。這不代表正式環境的部署方式已定案（S-09.1 仍待決定）。
+**NTNU 自 2026-11-07 起視為正式環境**（[S-09.3](../specs/S-09.3-ops-procedures.md)）：資料要保留，migration 只往前（已套用的 migration 檔不能改，改 schema 一律新增 migration），不再重建資料庫。這不代表正式環境的部署方式已定案（S-09.1 仍待決定）。
 
 ## 基本資訊
 
@@ -116,7 +116,7 @@ SKIP_PULL=1 ./scripts/deploy-ntnu.sh > deploy.log 2>&1; echo "exit=$?"
 
 ### 部署前檢查（含 migration 的版本）
 
-1. **備份**（只讀，不影響執行中的資料庫）。備份含真實使用者資料：不進版控、權限限本人、用完要刪除（`shred -u`）。每日加密備份與保存方式見 [S-09.3 第 3 節](specs/S-09.3-ops-procedures.md)（是否適用 NTNU 待決定）。
+1. **備份**（只讀，不影響執行中的資料庫）。備份含真實使用者資料：不進版控、權限限本人、用完要刪除（`shred -u`）。每日加密備份與保存方式見 [S-09.3 第 3 節](../specs/S-09.3-ops-procedures.md)（是否適用 NTNU 待決定）。
 
    ```bash
    (umask 077; docker exec socrates-ntnu-db-1 pg_dump -U socrates -d socrates --no-owner > ~/ntnu-backup-$(date +%F).sql)
@@ -166,7 +166,7 @@ SKIP_PULL=1 ./scripts/deploy-ntnu.sh > deploy.log 2>&1; echo "exit=$?"
 
 ## 語音服務節點（ASR／TTS，S-19.1）
 
-後端設了 `VOICE_VAD_MODEL`（Rust 直接協調語音）之後，ASR 與 TTS 的節點可以在管理頁 `admin/services` 直接新增、編輯、暫停、刪除，**不必改環境變數或重啟**（規格見 [S-19.1](specs/S-19.1-voice-service-nodes.md)）。
+後端設了 `VOICE_VAD_MODEL`（Rust 直接協調語音）之後，ASR 與 TTS 的節點可以在管理頁 `admin/services` 直接新增、編輯、暫停、刪除，**不必改環境變數或重啟**（規格見 [S-19.1](../specs/S-19.1-voice-service-nodes.md)）。
 
 - **前提**：後端容器要讀得到 VAD 模型（`VOICE_VAD_MODEL`，選填 `VOICE_TURN_MODEL`）。這兩個檔案是環境設定，不在管理頁；`VOICE_ASR_URL`、`VOICE_TTS_URL` 可以都不設，節點全由管理頁登錄。
 - **網址**：OpenAI 相容的 base URL（含 `/v1`），主機必須是內網（tailnet IP、`.ts.net`、compose 服務名…）。例如筆電節點：`http://100.126.176.102:8201/v1`（Whisper）、`http://100.126.176.102:8200/v1`（Kokoro）。節點的埠只能開給後端所在主機經 tailnet 連到，**沒有驗證，不要綁 0.0.0.0**，學生語音以 HTTP 明文送過去。

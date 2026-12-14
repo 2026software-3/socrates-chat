@@ -34,7 +34,7 @@
 ## 一次性設定
 
 ```bash
-scripts/setup-staging-sync.sh
+scripts/ops/setup-staging-sync.sh
 ```
 
 wizard 會帶你建立 GitHub App、存私鑰、安裝到 repo、（選用）設定 auto-merge 前置條件，最後 dry run 驗證。需要 org owner 權限。

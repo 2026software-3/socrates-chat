@@ -1,6 +1,6 @@
 # 本機弱點掃描指南（Distroless 映像 + 類 Staging/Prod 環境）
 
-本文件說明如何讓組員在自己電腦上直接拉取 GitHub Actions 建置的 **distroless 正式同款映像**，搭配 [docker-compose.scan.yml](../docker-compose.scan.yml) 起一套比照 staging／prod 網路與安全設定的隔離環境，執行容器掃描（Trivy）與網站／API 弱掃（OWASP ZAP）。
+本文件說明如何讓組員在自己電腦上直接拉取 GitHub Actions 建置的 **distroless 正式同款映像**，搭配 [docker-compose.scan.yml](../../docker-compose.scan.yml) 起一套比照 staging／prod 網路與安全設定的隔離環境，執行容器掃描（Trivy）與網站／API 弱掃（OWASP ZAP）。
 
 ---
 

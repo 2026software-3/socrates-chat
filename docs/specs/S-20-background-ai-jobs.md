@@ -80,7 +80,7 @@
 ### 4.1 全域追蹤器
 
 - 在 `app/layout.tsx` 的 provider 層新增 `AiJobsProvider`，所有工作的輪詢都在此持有，不在頁面元件內。切頁、關閉對話框都不中止輪詢。
-- 先實作 `src/lib/use-polling`（`docs/vedute-frontend-plan.md` 的 T-5）：可設定間隔與上限、分頁隱藏時降頻、在 unmount 時清理。總結、雷達、論證樹三個 hook 改用它，保留既有間隔與上限。
+- 先實作 `src/lib/use-polling`（`docs/design/vedute-frontend-plan.md` 的 T-5）：可設定間隔與上限、分頁隱藏時降頻、在 unmount 時清理。總結、雷達、論證樹三個 hook 改用它，保留既有間隔與上限。
 - 重新整理或重新登入後，追蹤器以 `GET /api/ai-jobs/active` 還原進行中的工作；有進行中工作時以 2 秒輪詢，沒有時不輪詢，只在觸發新工作時喚醒。
 - 各功能頁面仍可訂閱自己的工作以更新畫面（例如總結面板），資料來源是追蹤器，不自己 `fetch`。
 

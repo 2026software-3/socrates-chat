@@ -4,7 +4,7 @@
 #   內部端點（/internal/cascade/*）綁在 3001，公開埠固定回 404（S-19）。
 # - 使用本機 HTTP（COOKIE_SECURE=false）與合成佔位憑證，不含任何真實密鑰、外部 AI key 或 SMTP 設定。
 #
-# 用法見 docs/security-scan.md：
+# 用法見 docs/ops/security-scan.md：
 #   docker compose -f docker-compose.scan.yml pull
 #   docker compose -f docker-compose.scan.yml up -d
 name: socrates-scan

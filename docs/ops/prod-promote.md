@@ -28,11 +28,11 @@ staging 部署成功後，自動開（或更新）**一個**滾動的發布 PR�
 
 以前的發布是 squash 合併，staging 的歷史不是 intel 的祖先，直接開 PR 會有幾十個檔案衝突。所以發布分支是 `origin/deploy/msi-cubi-intel` ＋ 一個合入 staging commit 的 merge commit，衝突一律取 staging（`-X theirs`）。這和 #756 當時手動做的一樣。
 
-自動合併偶爾會做出怪結果（例如整段重複），所以 PR 內文有一節「**與 staging 不同的檔案**」：合併結果仍與 staging 不同的檔案全部列出來，請逐一確認。這些通常是正式環境專屬的內容（例如 `docs/ntnu-ops.md`）。**第一次發布**還會看到 `AGENTS.md`（自動合併產生的重複段落，要改回 staging 版）；之後用 merge commit 合併，兩邊歷史收斂，就不會再有這類差異。
+自動合併偶爾會做出怪結果（例如整段重複），所以 PR 內文有一節「**與 staging 不同的檔案**」：合併結果仍與 staging 不同的檔案全部列出來，請逐一確認。這些通常是正式環境專屬的內容（例如 `docs/ops/ntnu-ops.md`）。**第一次發布**還會看到 `AGENTS.md`（自動合併產生的重複段落，要改回 staging 版）；之後用 merge commit 合併，兩邊歷史收斂，就不會再有這類差異。
 
 為什麼不自動把差異檔改回 staging 版：如果有人直接在 intel 上修了 staging 沒有的 hotfix，自動改回 staging 會悄悄把它蓋掉。
 
-**請用 merge commit 合併，不要 squash**，否則歷史又會分叉。`scripts/protect-prod-branch.sh` 可以讓 intel 只接受經 PR 的 merge commit。
+**請用 merge commit 合併，不要 squash**，否則歷史又會分叉。`scripts/ops/protect-prod-branch.sh` 可以讓 intel 只接受經 PR 的 merge commit。
 
 ## 會停下來的情況
 
@@ -45,9 +45,9 @@ staging 部署成功後，自動開（或更新）**一個**滾動的發布 PR�
 
 ## 設定
 
-與 staging-sync 共用同一個 GitHub App 與設定（`scripts/setup-staging-sync.sh`）：variable `STAGING_SYNC_CLIENT_ID`、`STAGING_SYNC_NOTIFY`（選用），secret `STAGING_SYNC_PRIVATE_KEY`（放在 environment `staging-sync`，只允許 `main`）。沒設時 workflow 整個略過。
+與 staging-sync 共用同一個 GitHub App 與設定（`scripts/ops/setup-staging-sync.sh`）：variable `STAGING_SYNC_CLIENT_ID`、`STAGING_SYNC_NOTIFY`（選用），secret `STAGING_SYNC_PRIVATE_KEY`（放在 environment `staging-sync`，只允許 `main`）。沒設時 workflow 整個略過。
 
-App 需要的權限不變（Contents、Issues、Pull requests、Workflows，皆 Read and write）。只動 `auto/staging-into-intel` 與開 PR，不推 `deploy/msi-cubi-intel`；要確保這一點，可以執行 `scripts/protect-prod-branch.sh`（選用）。
+App 需要的權限不變（Contents、Issues、Pull requests、Workflows，皆 Read and write）。只動 `auto/staging-into-intel` 與開 PR，不推 `deploy/msi-cubi-intel`；要確保這一點，可以執行 `scripts/ops/protect-prod-branch.sh`（選用）。
 
 ## 不做的事
 

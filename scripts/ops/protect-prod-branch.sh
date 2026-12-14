@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # staging-sync／staging-promote 用的 GitHub App 有 Contents 寫入權，理論上能直接推這條分支，
 # 而推送會觸發正式部署（雖然還要 prod-deploy environment 核准）。加上「必須經 PR」後，App 只能推 auto/* 分支。
-# 也順便擋掉 squash：發布 PR 一定要用 merge commit，否則 staging 與正式的歷史又會分叉（見 docs/prod-promote.md）。
+# 也順便擋掉 squash：發布 PR 一定要用 merge commit，否則 staging 與正式的歷史又會分叉（見 docs/ops/prod-promote.md）。
 #
 # 需要 repo admin。
 set -euo pipefail
