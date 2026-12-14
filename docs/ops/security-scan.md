@@ -1,6 +1,6 @@
 # 本機弱點掃描指南（Distroless 映像 + 類 Staging/Prod 環境）
 
-本文件說明如何讓組員在自己電腦上直接拉取 GitHub Actions 建置的 **distroless 正式同款映像**，搭配 [docker-compose.scan.yml](../docker-compose.scan.yml) 起一套比照 staging／prod 網路與安全設定的隔離環境，執行容器掃描（Trivy）與網站／API 弱掃（OWASP ZAP）。
+本文件說明如何讓組員在自己電腦上直接拉取 GitHub Actions 建置的 **distroless 正式同款映像**，搭配 [docker-compose.scan.yml](../../docker-compose.scan.yml) 起一套比照 staging／prod 網路與安全設定的隔離環境，執行容器掃描（Trivy）與網站／API 弱掃（OWASP ZAP）。
 
 ---
 
@@ -11,7 +11,7 @@
    ```bash
    echo "<GITHUB_PAT>" | docker login ghcr.io -u <你的_GitHub_帳號> --password-stdin
    ```
-3. **啟動時需對外連網**：後端啟動階段會向 Google OIDC discovery 端點取得設定（`GoogleIdentity::discover`），請確保機器能連外網。
+3. **Google 登入需對外連網**：後端在第一次 Google 登入時才向 Google OIDC discovery 端點取得設定；連不上不影響啟動與密碼登入，只有 Google 登入會失敗。
 
 ---
 

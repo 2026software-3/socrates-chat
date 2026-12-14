@@ -7,6 +7,7 @@ import {
   Clock,
   Gauge,
   Globe,
+  KeyRound,
   Mic,
   Pencil,
   Plus,
@@ -287,11 +288,22 @@ function VoiceServiceNodeFacts({ row }: { row: VoiceServiceNodeRow }) {
         {t(NODE_STATUS_LABEL[row.node_status])}
       </ServiceFact>
       <ServiceFact icon={Mic} label={t('admin.services.nodes.kindFact')}>
-        {t(row.kind === 'asr' ? 'admin.services.nodes.kind.asr' : 'admin.services.nodes.kind.tts')}
+        {t(
+          row.kind === 'session'
+            ? 'admin.services.nodes.kind.session'
+            : row.kind === 'asr'
+              ? 'admin.services.nodes.kind.asr'
+              : 'admin.services.nodes.kind.tts',
+        )}
       </ServiceFact>
       <ServiceFact icon={Users} label={t('admin.services.nodes.inFlight')}>
         {row.in_flight}
       </ServiceFact>
+      {row.kind === 'session' ? (
+        <ServiceFact icon={KeyRound} label={t('admin.services.nodes.tokenFact')}>
+          {t(row.token_set ? 'admin.services.nodes.tokenSet' : 'admin.services.nodes.tokenUnset')}
+        </ServiceFact>
+      ) : null}
     </>
   )
 }

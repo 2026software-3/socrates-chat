@@ -79,7 +79,7 @@ uvx ruff format --check            # 格式檢查（要自動整理改用 uvx ru
 
 ## 前端與設計
 
-前端改動（`frontend/`）在上述流程之外，再遵守以下規則。工具安裝、Figma MCP 與指令範本見 [`docs/agent-setup.md`](docs/agent-setup.md)。
+前端改動（`frontend/`）在上述流程之外，再遵守以下規則。工具安裝、Figma MCP 與指令範本見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)。
 
 - **設計依據分工**（[`DESIGN.md`](DESIGN.md)「設計依據分工」）：版面、文字樣式、元件與狀態、各頁內容、RWD 看 `DESIGN.md`＋Figma（文字規則以 DESIGN.md 為準，畫面以 Figma 為準）；動畫與材質看 HTML 原型（[入口](prototypes/b-roman-forum/vedute.html)、[內頁](prototypes/c-interior/index.html)），數值直接從原型取。載入狀態一律用 skeleton，AI 回覆用思考中閃光＋逐字產出。幾份之間不一致時回報 @whyhugo，不要自行決定。
 - **Figma**：檔案 `zW14xVQcXF8S5rQuD6YzDM`，用 Figma MCP 讀指定節點與變數，不要看截圖猜樣式。路由、功能目錄、測試與節點的對照見 [`docs/design/figma-map.md`](docs/design/figma-map.md)（由 `scripts/figma-map/` 產生，不要手改）。
@@ -88,7 +88,7 @@ uvx ruff format --check            # 格式檢查（要自動整理改用 uvx ru
   - [ ] `frontend/tests/e2e/<畫面>.spec.ts` 的 Playwright 點擊測試涵蓋主要操作與錯誤、空資料狀態，並呼叫 `expectNoA11yViolations`、`expectScreenshot`（寫法見 [`frontend/README.md`](frontend/README.md)）
   - [ ] 375、768、1440 三種寬度的基準截圖與 Figma 節點對照過
   - [ ] axe 沒有 serious、critical 違規（S-11.6）
-  - [ ] 只用 token 與 Vedute 元件，CI 全綠（本機只跑 lint、typecheck、改到的測試與受影響的 e2e spec，見 [`docs/agent-setup.md`](docs/agent-setup.md)「本機跑什麼、交給 CI 跑什麼」）
+  - [ ] 只用 token 與 Vedute 元件，CI 全綠（本機只跑 lint、typecheck、改到的測試與受影響的 e2e spec，見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)「本機跑什麼、交給 CI 跑什麼」）
 - **不能做的事**：新增或更換主要依賴（需先經規格討論）；把 `.claude/` 或個人 agent 設定加進版控（共用規則只寫在本檔與 `docs/`）；照抄原型或 Figma 的示意文字取代真實資料與 i18n。
 
 ## 架構邊界

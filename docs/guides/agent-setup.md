@@ -2,9 +2,9 @@
 
 這份文件寫給用 coding agent（Claude Code、Codex、Cursor）實作 Vedute 前端改版（F-41，#668）的組員。目標是不論用哪個 agent，產出的程式都遵守同一套規則，並能用 lint、測試與截圖自動驗證。
 
-- **硬規則只寫在 [`AGENTS.md`](../AGENTS.md)**（「前端與設計」段落），所有 agent 都會讀；本文件只說明怎麼裝工具與怎麼下指令。
+- **硬規則只寫在 [`AGENTS.md`](../../AGENTS.md)**（「前端與設計」段落），所有 agent 都會讀；本文件只說明怎麼裝工具與怎麼下指令。
 - `.claude/`、`.cursor/`、`.codex/` 等個人 agent 設定**不進版控**，各自在本機設定。
-- 設計依據：[`DESIGN.md`](../DESIGN.md)（開頭的「設計依據分工」決定什麼看 Figma、什麼看 HTML 原型）、Figma 檔案 `zW14xVQcXF8S5rQuD6YzDM`、[`docs/vedute-frontend-plan.md`](vedute-frontend-plan.md)。
+- 設計依據：[`DESIGN.md`](../../DESIGN.md)（開頭的「設計依據分工」決定什麼看 Figma、什麼看 HTML 原型）、Figma 檔案 `zW14xVQcXF8S5rQuD6YzDM`、[`docs/design/vedute-frontend-plan.md`](../design/vedute-frontend-plan.md)。
 
 ## 1. 前置條件
 
@@ -40,7 +40,7 @@ cd frontend && npx playwright install chromium
 
 ## 2. Claude Code 建議安裝的 skills
 
-依 [`docs/vedute-frontend-plan.md`](vedute-frontend-plan.md) §4.3。skills 是 Claude 專用的輔助，不能取代 AGENTS.md 的規則。
+依 [`docs/design/vedute-frontend-plan.md`](../design/vedute-frontend-plan.md) §4.3。skills 是 Claude 專用的輔助，不能取代 AGENTS.md 的規則。
 
 | skill | 建議 | 用途 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ cd frontend && npx playwright install chromium
 | [04] 成果 | `466:702` |
 | [05] 教師與管理者 | `21:243` |
 
-每個畫面在三種寬度、各狀態的 frame 節點，以及對應的路由、功能目錄、測試與 Issue，見 [`docs/design/figma-map.md`](design/figma-map.md)。Figma 連結的 `node-id=21-241` 就是 `21:241`。
+每個畫面在三種寬度、各狀態的 frame 節點，以及對應的路由、功能目錄、測試與 Issue，見 [`docs/design/figma-map.md`](../design/figma-map.md)。Figma 連結的 `node-id=21-241` 就是 `21:241`。
 
 ## 4. Codex 與 Cursor
 
@@ -76,7 +76,7 @@ cd frontend && npx playwright install chromium
 
 ## 5. 驗證畫面
 
-不另外加 `verify:screen` 指令：每個畫面都寫一支 `frontend/tests/e2e/<畫面>.spec.ts`，它就是這個畫面的驗證。寫法見 [`frontend/README.md`](../frontend/README.md)「點擊測試、截圖與無障礙」，重點：
+不另外加 `verify:screen` 指令：每個畫面都寫一支 `frontend/tests/e2e/<畫面>.spec.ts`，它就是這個畫面的驗證。寫法見 [`frontend/README.md`](../../frontend/README.md)「點擊測試、截圖與無障礙」，重點：
 
 - 從 `./fixtures` 匯入 `test`、`expect`，`loginAs(...)` → `page.goto(...)` → 用角色與文字斷言 → `expectNoA11yViolations(page)` → `expectScreenshot(page, '<畫面>.png')`。
 - 畫面要的 API 假資料加在 `src/test/browser.ts` 的 `e2eHandlers`，只用合成資料；不需要後端與資料庫。
@@ -110,7 +110,7 @@ cd frontend && npm run test:e2e:linux -- tests/e2e/<畫面>.spec.ts --update-sna
 
 ## 7. PR 與 review 流程
 
-1. 從最新的 `main` 開分支（`feat/f-41.13-student-classrooms` 這類命名，見 [CONTRIBUTING.md](../CONTRIBUTING.md)）。
+1. 從最新的 `main` 開分支（`feat/f-41.13-student-classrooms` 這類命名，見 [CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 2. commit 遵守 Conventional Commits；agent 產生的 commit 保留它加的 `Co-Authored-By` 行。
 3. 先開 **draft PR**。PR 以 squash 合併，**PR 標題就是 `main` 上的 commit 訊息**，請用英文的 Conventional Commits 標題，例如 `feat(frontend): rebuild student classroom list with Vedute components`。
 4. 填 PR 範本：`Closes #<編號>`、前端與設計段落（Figma 節點連結、三寬度截圖、axe 結果、設計清單）。review 重點是這些驗證產出，不是逐行讀 diff。

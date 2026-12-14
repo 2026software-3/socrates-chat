@@ -86,7 +86,7 @@ CSRF 只認 `APP_BASE_URL` 一個網址，換網址要照順序做：
 
 正式環境 `/var/lib/socrates-prod/.env`（範本見 `deploy/prod.secrets.example`）：
 
-- 應用機密與個資：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ADMIN_EMAILS`、`TEACHER_KEY_ENCRYPTION_KEYS`（**遺失就解不開資料庫裡所有教師 key**，要另外存一份）、`CASCADE_LLM_TOKEN`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`COMPLAINT_TO`，以及選填的 `METRICS_TOKEN`、`GOOGLE_API_KEY`、`BRAVE_SEARCH_API_KEY`。
+- 應用機密與個資：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`ADMIN_EMAILS`、`TEACHER_KEY_ENCRYPTION_KEYS`（**遺失就解不開資料庫裡所有教師 key**，要另外存一份）、`CASCADE_LLM_TOKEN`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`COMPLAINT_TO`，以及選填的 `METRICS_TOKEN`、`GOOGLE_API_KEY`、`BRAVE_SEARCH_API_KEY`、`VOICE_NODE_TOKEN`（§8.7）。
 - 主機／compose 層級參數：`CLOUDFLARE_TUNNEL_TOKEN`（`cloudflared` 用）、`APP_IMAGE_TAG`、`CASCADE_INTEL_TAG`（自動部署時由部署腳本覆寫，§4）、`PROXY_PORT`、`PROXY_TAILNET_IP`、`RENDER_GID`、`WHISPER_OV_DEVICE`。
 
 staging `/var/lib/socrates-staging/.env.staging`（範本見 `deploy/staging.secrets.example`，與正式的 `.env` 分開）：
@@ -382,7 +382,7 @@ scripts/db-access/db-access.sh --admin admin@example.com --reason "核對回饋"
 
 ## 8.6 語音服務節點（ASR／TTS，S-19.1）
 
-後端設了 `VOICE_VAD_MODEL`（Rust 直接協調語音）之後，ASR 與 TTS 的節點可以在管理頁 `admin/services` 直接新增、編輯、暫停、刪除，**不必改環境變數或重啟**（規格見 [S-19.1](specs/S-19.1-voice-service-nodes.md)）。
+後端設了 `VOICE_VAD_MODEL`（Rust 直接協調語音）之後，ASR 與 TTS 的節點可以在管理頁 `admin/services` 直接新增、編輯、暫停、刪除，**不必改環境變數或重啟**（規格見 [S-19.1](../specs/S-19.1-voice-service-nodes.md)）。
 
 - **前提**：後端容器要讀得到 VAD 模型（`VOICE_VAD_MODEL`，選填 `VOICE_TURN_MODEL`）。這兩個檔案是環境設定，不在管理頁；`VOICE_ASR_URL`、`VOICE_TTS_URL` 可以都不設，節點全由管理頁登錄。
 - **網址**：OpenAI 相容的 base URL（含 `/v1`），主機必須是內網（tailnet IP、`.ts.net`、compose 服務名…）。例如筆電節點：`http://100.126.176.102:8201/v1`（Whisper）、`http://100.126.176.102:8200/v1`（Kokoro）。節點的埠只能開給後端所在主機經 tailnet 連到，**沒有驗證，不要綁 0.0.0.0**，學生語音以 HTTP 明文送過去。
@@ -398,6 +398,14 @@ scripts/db-access/db-access.sh --admin admin@example.com --reason "核對回饋"
   - 日誌有 `voice connection rejected`，`reason`＝`session_active`（同一位學生已有一場：上一場還在收尾，或對方沒正常關閉、要等 20 秒存活偵測收掉）、`at_capacity`（超過 `VOICE_MAX_SESSIONS`）、`no_healthy_service_node`（節點池沒有健康的 ASR／TTS）、`no_cascade_node`（舊路徑沒有節點）。不含使用者與對話。
   - `socrates_http_request_errors_total{route="/api/conversations/{id}/voice",error_code=…}` 與 `socrates_http_requests_total{…status_class="4xx"}` 有各錯誤碼的次數，`admin/metrics` 的「HTTP 錯誤」也看得到。
   - 瀏覽器會先換新的 socket 重試兩次（約 1 秒、2 秒後），所以偶發的 `session_active` 通常學生不會察覺；用完重試才改用瀏覽器語音。
+
+## 8.7 獨立語音節點（S-21）
+
+在管理頁登錄 `session` 種類的節點，或設環境變數 `VOICE_NODE_URL`（密鑰 `VOICE_NODE_TOKEN`）。非機密的 `VOICE_NODE_URL`、`VOICE_NODE_ALLOW_INSECURE_HTTP` 寫在進版控的 `deploy/prod.env`／`deploy/staging.env`；`VOICE_NODE_TOKEN` 只放主機端秘密檔（§3）。
+
+- **節點與本體不在同一台主機時，要用 `https` 或 VPN。** `https` 需要公開 CA 簽發的憑證（自簽與私有 CA 不行），節點本身只提供 HTTP，要在前面放反向代理。
+- 明文 `http://` 預設只接受本機（`127.0.0.1`、`localhost`）與 tailnet（`100.64.0.0/10`、`*.ts.net`）位址。
+- `VOICE_NODE_ALLOW_INSECURE_HTTP=1`（預設關閉）放寬上一項，例如同一份 compose 的 `http://voice-node:8300`。密鑰與語音會以明文傳送，只在確定那段網路可信時開啟；開啟時後端啟動會記一次警告。管理頁登錄的節點仍必須是內網位址。
 
 ## 9. 客訴通知信（SMTP）
 

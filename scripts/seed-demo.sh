@@ -5,7 +5,7 @@
 # 前置：後端已用 DEMO_MODE=true 啟動過一次（會建立示範帳號與內建題目）。
 # 可用環境變數：
 #   DEMO_PSQL   執行 SQL 的指令，預設 docker compose exec -T db psql -U socrates -d socrates
-#               NTNU 正式環境不要執行（見 docs/ntnu-ops.md）；staging 用 scripts/seed-staging.sh
+#               NTNU 正式環境不要執行（見 docs/ops/ntnu-ops.md）；staging 用 scripts/seed-staging.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -193,5 +193,5 @@ cat <<'DONE'
   教室  週一班、週三班（含英文／西班牙文學生）、已封存的舊班
   活動  草稿、已發布、已停止開放、預定開放、「自由意志（現場示範）」尚無對話
   對話  已完成、進行中、總結產生中、總結失敗皆有
-講稿與流程見 docs/demo-script.md。
+講稿與流程見 docs/demo/demo-script.md。
 DONE
