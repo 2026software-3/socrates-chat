@@ -85,7 +85,7 @@ export type VoiceNodeRow = ServiceRow & {
   max_sessions: number | null
 }
 
-export type VoiceServiceKind = 'asr' | 'tts'
+export type VoiceServiceKind = 'asr' | 'tts' | 'session'
 export type NodeStatus = 'active' | 'draining' | 'disabled'
 
 /** 語音服務節點（S-19.1）：即時語音用的 ASR／TTS，可在管理頁新增、編輯、刪除。 */
@@ -99,6 +99,8 @@ export type VoiceServiceNodeRow = ServiceRow & {
   in_flight: number
   /** 環境節點由環境變數決定，不能改也不能刪 */
   read_only: boolean
+  /** 是否已設定節點密鑰（密鑰內容不會回傳） */
+  token_set: boolean
 }
 
 export type ServicesView = {

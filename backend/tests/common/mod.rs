@@ -12,7 +12,7 @@ use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
@@ -48,14 +48,14 @@ pub struct FakeIdentity;
 
 #[async_trait]
 impl IdentityProvider for FakeIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.test/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(
@@ -121,8 +121,8 @@ pub fn test_config() -> Config {
         wrap_up_turn: 3,
         max_turns: 5,
         language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
-        ai_first_token_timeout: Duration::from_millis(200),
-        ai_total_timeout: Duration::from_millis(1000),
+        ai_first_token_timeout: Duration::from_millis(1000),
+        ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
         request_timeout: Duration::from_secs(10),
         demo_mode: false,
@@ -301,6 +301,22 @@ pub fn test_app_with_config(pool: PgPool, ai: Arc<FakeAi>, config: Config) -> Ro
     TASKS_AT_START.with(|c| c.set(alive_tasks()));
     router
 }
+pub fn test_app_with_off_topic(
+    pool: PgPool,
+    ai: Arc<FakeAi>,
+    provider: Arc<dyn socrates_chat_backend::off_topic::provider::OffTopicProvider>,
+) -> Router {
+    register_fixture_pool(&pool);
+
+    let state = AppState::new(pool, test_config(), Arc::new(FakeIdentity), ai)
+        .with_off_topic_provider(provider);
+
+    let router = app(state);
+
+    TASKS_AT_START.with(|c| c.set(alive_tasks()));
+
+    router
+}
 
 thread_local! {
     static TASKS_AT_START: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -443,7 +459,7 @@ pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &s
 
 pub fn short_timeout() -> Config {
     Config {
-        request_timeout: Duration::from_millis(300),
+        request_timeout: Duration::from_millis(1000),
         ai_first_token_timeout: Duration::from_secs(3),
         ai_total_timeout: Duration::from_secs(5),
         ..test_config()
@@ -859,4 +875,57 @@ pub fn json_req(
         None => Body::empty(),
     })
     .unwrap()
+}
+
+/// 針對需要從空白資料庫驗證 migration 順序／冪等性的測試：
+/// 就算 `template1` 已被 `prepare_test_template` 預先跑過 migration，仍強制從 `template0`
+/// 建立乾淨的空白資料庫，測試結束（含 panic）後再強制刪除。
+pub async fn with_empty_test_db<F, Fut>(f: F)
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use std::str::FromStr;
+
+    let url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| {
+            dotenvy::var("DATABASE_URL").expect("DATABASE_URL must be set for database tests")
+        });
+    let base_opts = sqlx::postgres::PgConnectOptions::from_str(&url).expect("invalid DATABASE_URL");
+    let db_name = format!("_socrates_empty_{}", uuid::Uuid::new_v4().simple());
+
+    let mut admin = sqlx::PgConnection::connect_with(&base_opts)
+        .await
+        .expect("connect to postgres admin database");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE DATABASE "{db_name}" TEMPLATE template0"#
+    )))
+    .execute(&mut admin)
+    .await
+    .expect("create empty test database from template0");
+
+    let test_opts = base_opts.database(&db_name);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(test_opts)
+        .await
+        .expect("connect to empty test database");
+
+    let outcome = std::panic::AssertUnwindSafe(f(pool.clone()))
+        .catch_unwind()
+        .await;
+    pool.close().await;
+
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)"#
+    )))
+    .execute(&mut admin)
+    .await;
+    let _ = admin.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }

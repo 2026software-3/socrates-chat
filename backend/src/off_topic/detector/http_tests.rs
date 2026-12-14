@@ -129,7 +129,7 @@ async fn test_http_on_topic() {
 
 #[tokio::test]
 async fn test_http_threshold_boundary() {
-    let result = detect_with_response("200 OK", &decision_body(0.30))
+    let result = detect_with_response("200 OK", &decision_body(0.50))
         .await
         .unwrap();
 

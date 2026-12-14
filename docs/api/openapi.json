@@ -5844,7 +5844,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request",
+            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -5998,7 +5998,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request",
+            "description": "invalid_name／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_status／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -11435,6 +11435,120 @@
           },
           "409": {
             "description": "classroom_archived / conversation_ended / reply_in_progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{id}/messages/{message_id}/edit": {
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
+        "description": "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+        "operationId": "edit_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "對話 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "所選的學生訊息 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditedMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_message / invalid_language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：對話或訊息不存在，或不屬於自己",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）",
             "content": {
               "application/json": {
                 "schema": {
@@ -17988,7 +18102,8 @@
               "messages",
               "generating",
               "voice_realtime",
-              "guiding_questions"
+              "guiding_questions",
+              "suggest_end"
             ],
             "properties": {
               "generating": {
@@ -18007,6 +18122,10 @@
                 "items": {
                   "$ref": "#/components/schemas/Message"
                 }
+              },
+              "suggest_end": {
+                "type": "boolean",
+                "description": "請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束"
               },
               "voice_realtime": {
                 "type": "boolean",
@@ -18238,6 +18357,31 @@
           }
         }
       },
+      "EditedMessage": {
+        "type": "object",
+        "required": [
+          "content",
+          "last_message_id"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "修改後的內容；限制與一般送出相同"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "同一般送出：這一回合的對話語言，省略時沿用對話目前的語言"
+          },
+          "last_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "前端畫面上最後一則訊息的 ID。與資料庫不同時拒絕：另一個分頁已經送出或編輯過，畫面已過期"
+          }
+        }
+      },
       "Edition": {
         "type": "object",
         "required": [
@@ -18315,6 +18459,26 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "EnrolledClassroom": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_archived"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_archived": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -19016,12 +19180,19 @@
           "is_admin",
           "must_change_password",
           "can_change_password",
-          "roles"
+          "roles",
+          "classrooms"
         ],
         "properties": {
           "can_change_password": {
             "type": "boolean",
             "description": "能否在個人設定更改密碼（S-18）：有內建密碼，且不是示範模式的示範帳號。\n只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。"
+          },
+          "classrooms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrolledClassroom"
+            }
           },
           "display_name": {
             "type": [
@@ -19623,14 +19794,21 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`asr` 或 `tts`"
+            "description": "`asr`、`tts` 或 `session`（獨立語音節點，S-21）"
           },
           "name": {
             "type": "string"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。"
+          },
           "url": {
             "type": "string",
-            "description": "OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網"
+            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；\n`session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址（`VOICE_NODE_ALLOW_INSECURE_HTTP=1` 時不限）。主機必須是內網"
           }
         }
       },
@@ -20799,6 +20977,13 @@
             ],
             "description": "`active`／`draining`／`disabled`"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動，\n但 `url` 的通訊協定、主機或埠改變時會清除"
+          },
           "url": {
             "type": [
               "string",
@@ -20817,7 +21002,8 @@
           "status",
           "healthy",
           "in_flight",
-          "read_only"
+          "read_only",
+          "token_set"
         ],
         "properties": {
           "healthy": {
@@ -20835,7 +21021,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`asr`／`tts`"
+            "description": "`asr`／`tts`／`session`"
           },
           "name": {
             "type": "string"
@@ -20847,6 +21033,10 @@
           "status": {
             "type": "string",
             "description": "`active`／`draining`／`disabled`"
+          },
+          "token_set": {
+            "type": "boolean",
+            "description": "是否已設定節點密鑰（只回報有沒有，不回報內容）"
           },
           "url": {
             "type": "string"

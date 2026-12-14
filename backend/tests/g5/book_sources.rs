@@ -1,0 +1,722 @@
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::get,
+};
+use serde_json::{Value, json};
+use socrates_chat_backend::book_sources::{BookSource, HttpBookSource};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+async fn server(google_status: StatusCode, google: Value, ol: Value) -> (String, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let app = Router::new()
+        .route(
+            "/volumes",
+            get(move |headers: HeaderMap| {
+                let body = google.clone();
+                async move {
+                    assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+                    (google_status, Json(body))
+                }
+            }),
+        )
+        .route(
+            "/search.json",
+            get(move || {
+                let body = ol.clone();
+                let calls = counted.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Json(body)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, calls)
+}
+
+#[tokio::test]
+async fn usable_google_book_does_not_call_fallback() {
+    let (url,calls)=server(StatusCode::OK,json!({"items":[{"id":"synthetic-volume","volumeInfo":{"title":"Synthetic ethics","authors":["Synthetic Author"],"publishedDate":"2025-02-01","language":"en","industryIdentifiers":[{"type":"ISBN_13","identifier":"9780140449334"}]}}]}),json!({"docs":[]})).await;
+    let provider = HttpBookSource::with_urls(
+        Some("synthetic-test-key".into()),
+        format!("{url}/volumes"),
+        format!("{url}/search.json"),
+    );
+    let books = provider.search("Synthetic ethics").await.unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].source, "Google Books");
+    assert_eq!(books[0].publication_year.as_deref(), Some("2025"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+async fn detailed_server(
+    google_status: StatusCode,
+    google_body: String,
+    ol_status: StatusCode,
+    ol_body: Value,
+    edition: Value,
+) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let google_calls = Arc::new(AtomicUsize::new(0));
+    let ol_calls = Arc::new(AtomicUsize::new(0));
+    let edition_calls = Arc::new(AtomicUsize::new(0));
+    let g = google_calls.clone();
+    let o = ol_calls.clone();
+    let e = edition_calls.clone();
+    let volumes: Value = serde_json::from_str(&google_body).unwrap_or(Value::Null);
+    let app = Router::new()
+        .route(
+            "/volumes/{id}",
+            get(
+                move |axum::extract::Path(id): axum::extract::Path<String>, headers: HeaderMap| {
+                    assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+                    let detail = volumes
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .and_then(|items| items.iter().find(|item| item["id"] == id))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    async { Json(detail) }
+                },
+            ),
+        )
+        .route(
+            "/volumes",
+            get(move |headers: HeaderMap| {
+                let body = google_body.clone();
+                let calls = g.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+                    (google_status, body)
+                }
+            }),
+        )
+        .route(
+            "/search.json",
+            get(move |headers: HeaderMap| {
+                let body = ol_body.clone();
+                let calls = o.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    assert!(headers.get("x-goog-api-key").is_none());
+                    (ol_status, Json(body))
+                }
+            }),
+        )
+        .route(
+            "/books/{edition}",
+            get(move |headers: HeaderMap| {
+                let body = edition.clone();
+                let calls = e.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    assert!(headers.get("x-goog-api-key").is_none());
+                    Json(body)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, google_calls, ol_calls, edition_calls)
+}
+fn provider(url: &str, key: bool) -> HttpBookSource {
+    HttpBookSource::with_urls(
+        key.then(|| "synthetic-test-key".into()),
+        format!("{url}/volumes"),
+        format!("{url}/search.json"),
+    )
+}
+fn ol_result() -> Value {
+    json!({"docs":[{"key":"/works/OL42W","title":"Synthetic ethics","author_name":["WORK author must not become edition author"],"isbn":["9780140449334"],"language":["spa"],"first_publish_year":1900,"editions":{"docs":[{"key":"/books/OL42M"}]}}]})
+}
+fn edition_result() -> Value {
+    json!({"key":"/books/OL42M","title":"Synthetic ethics","publish_date":"2024","isbn_13":["9780306406157"],"languages":[{"key":"/languages/eng"}],"description":{"value":"Synthetic edition description"}})
+}
+
+#[tokio::test]
+async fn zero_unrelated_or_unidentifiable_google_candidates_use_verified_ol_edition() {
+    for google in [
+        json!({"totalItems":0}),
+        json!({"items":[{"id":"other-volume","volumeInfo":{"title":"Synthetic gardening"}}]}),
+        json!({"items":[{"volumeInfo":{"title":"Synthetic ethics"}}]}),
+    ] {
+        let (url, g, o, e) = detailed_server(
+            StatusCode::OK,
+            google.to_string(),
+            StatusCode::OK,
+            ol_result(),
+            edition_result(),
+        )
+        .await;
+        let rows = provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.source, "Open Library");
+        assert_eq!(row.source_id, "/books/OL42M");
+        assert_eq!(row.language.as_deref(), Some("eng"));
+        assert_eq!(row.publication_year.as_deref(), Some("2024"));
+        assert_eq!(row.isbn.as_deref(), Some("9780306406157"));
+        assert!(row.authors.is_none());
+        assert_eq!(g.load(Ordering::SeqCst), 1);
+        assert_eq!(o.load(Ordering::SeqCst), 1);
+        assert_eq!(e.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn google_errors_and_malformed_payloads_do_not_trigger_fallback() {
+    for (status, body) in [
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error":"synthetic quota failure"}).to_string(),
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "synthetic internal failure".into(),
+        ),
+        (StatusCode::OK, "not-json".into()),
+        (StatusCode::OK, json!({"items":{}}).to_string()),
+        (StatusCode::OK, json!({}).to_string()),
+        (StatusCode::OK, json!({"error":{"code":403}}).to_string()),
+    ] {
+        let (url, g, o, e) =
+            detailed_server(status, body, StatusCode::OK, ol_result(), edition_result()).await;
+        assert!(
+            provider(&url, true)
+                .search("Synthetic ethics")
+                .await
+                .is_err()
+        );
+        assert_eq!(g.load(Ordering::SeqCst), 1);
+        assert_eq!(o.load(Ordering::SeqCst), 0);
+        assert_eq!(e.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn missing_key_uses_openlibrary_and_failure_is_not_empty_success() {
+    let (url, g, o, _) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({}),
+        json!({}),
+    )
+    .await;
+    assert!(
+        provider(&url, false)
+            .search("Synthetic ethics")
+            .await
+            .is_err()
+    );
+    assert_eq!(g.load(Ordering::SeqCst), 0);
+    assert_eq!(o.load(Ordering::SeqCst), 1);
+    assert!(
+        provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .is_err()
+    );
+    assert_eq!(g.load(Ordering::SeqCst), 1);
+    assert_eq!(o.load(Ordering::SeqCst), 2);
+    let (url, _, o, _) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::OK,
+        json!({"docs":{}}),
+        json!({}),
+    )
+    .await;
+    assert!(
+        provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .is_err()
+    );
+    assert_eq!(o.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn both_sources_empty_is_normal_and_isbn_queries_verify_requested_version() {
+    let (url, _, o, _) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::OK,
+        json!({"docs":[]}),
+        json!({}),
+    )
+    .await;
+    assert!(
+        provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(o.load(Ordering::SeqCst), 1);
+    let google = json!({"items":[{"id":"synthetic-isbn","volumeInfo":{"title":"Synthetic ethics","industryIdentifiers":[{"type":"ISBN_10","identifier":"0306406152"}]}}]});
+    let (url, _, o, _) = detailed_server(
+        StatusCode::OK,
+        google.to_string(),
+        StatusCode::OK,
+        json!({"docs":[]}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        provider(&url, true)
+            .search("978-0-306-40615-7")
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(o.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn malformed_or_mismatched_ol_edition_ids_are_not_verified_candidates() {
+    let mut result = ol_result();
+    result["docs"][0]["editions"]["docs"][0]["key"] = json!("/books/OLM");
+    let (url, _, _, e) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::OK,
+        result,
+        edition_result(),
+    )
+    .await;
+    assert!(
+        provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        e.load(Ordering::SeqCst),
+        0,
+        "a malformed edition ID must not be fetched"
+    );
+    let mut wrong = edition_result();
+    wrong["key"] = json!("/books/OL99M");
+    let (url, _, _, _) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::OK,
+        ol_result(),
+        wrong,
+    )
+    .await;
+    assert!(
+        provider(&url, true)
+            .search("Synthetic ethics")
+            .await
+            .unwrap()
+            .is_empty(),
+        "a different returned edition must not be relabelled as the requested one"
+    );
+}
+
+async fn delayed_server(
+    google_delay: std::time::Duration,
+    ol_delay: std::time::Duration,
+) -> (String, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let app = Router::new()
+        .route(
+            "/volumes",
+            get(move || async move {
+                tokio::time::sleep(google_delay).await;
+                Json(json!({"totalItems":0}))
+            }),
+        )
+        .route(
+            "/search.json",
+            get(move || {
+                let calls = counted.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(ol_delay).await;
+                    Json(json!({"docs":[]}))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, calls)
+}
+
+#[tokio::test]
+async fn google_timeout_is_failure_and_does_not_start_openlibrary() {
+    use std::time::Duration;
+    let (url, calls) = delayed_server(Duration::from_millis(200), Duration::ZERO).await;
+    let result = provider(&url, true)
+        // flaky-ok: Google 假服務延遲 200ms，遠大於 40ms 預算，預算必定先到期；機器慢時兩者同樣延後，結果不變
+        .with_provider_timeout(Duration::from_millis(40))
+        .search("Synthetic ethics")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn openlibrary_budget_includes_search_edition_verification_and_courtesy_wait() {
+    use std::time::Duration;
+    let (url, _, calls, editions) = detailed_server(
+        StatusCode::OK,
+        json!({"totalItems":0}).to_string(),
+        StatusCode::OK,
+        ol_result(),
+        edition_result(),
+    )
+    .await;
+    // flaky-ok: courtesy 等待約 1.1 秒，遠大於 40ms 預算，預算必定先到期；tokio::time::timeout 會先輪詢內層，外層 500ms 不會搶先
+    let source = provider(&url, true).with_provider_timeout(Duration::from_millis(40));
+    let result = tokio::time::timeout(
+        // flaky-ok: 同上，外層 500ms 只是防卡住的上限，預算先到期時內層先回傳錯誤
+        Duration::from_millis(500),
+        source.search("Synthetic ethics"),
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "the provider budget must include the courtesy queue, not restart for each HTTP request"
+    );
+    assert!(result.unwrap().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        editions.load(Ordering::SeqCst),
+        0,
+        "cancel before sending an edition request after its budget expired"
+    );
+}
+
+#[tokio::test]
+async fn google_and_openlibrary_each_receive_their_own_timeout_budget() {
+    use std::time::Duration;
+    let (url, calls) =
+        delayed_server(Duration::from_millis(1000), Duration::from_millis(1000)).await;
+    let result = provider(&url, true)
+        .with_provider_timeout(Duration::from_millis(1500))
+        .search("Synthetic ethics")
+        .await;
+    assert!(result.unwrap().is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+fn synthetic_related_book() -> socrates_chat_backend::book_store::Book {
+    serde_json::from_value(json!({"id":"00000000-0000-4000-8000-000000000001","work_id":"00000000-0000-4000-8000-000000000001","title":"Synthetic original","authors":"Original Author","language":"en","publication_year":null,"isbn":null,"source_url":null,"description":null,"recommendation_note":null,"created_by":null,"is_active":true,"external_sources":[{"source":"Open Library","source_id":"/books/OL1M"}],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})).unwrap()
+}
+
+#[tokio::test]
+async fn related_editions_use_work_relations_without_google_or_guessing_translated_titles() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let google = calls.clone();
+    let router=Router::new()
+        .route("/volumes",get(move || { google.fetch_add(1,Ordering::SeqCst); async { Json(json!({"items":[]})) } }))
+        .route("/books/OL1M.json",get(||async { Json(json!({"key":"/books/OL1M","works":[{"key":"/works/OL10W"},{"key":"/works/../../evil"}]})) }))
+        .route("/search.json",get(||async {Json(json!({"docs":[{"key":"OL10W","title":"Synthetic work"}]}))}))
+        .route("/works/OL10W/editions.json",get(||async {Json(json!({"entries":[
+            {"key":"/books/OL1M","title":"Synthetic original"},
+            {"key":"/books/OL2M","title":"合成中文譯本","languages":[{"key":"/languages/chi"}],"works":[{"key":"/works/OL10W"}]},
+            {"key":"/books/OL3M","title":"Edición sintética","languages":[{"key":"/languages/spa"}],"works":[{"key":"/works/OL10W"}]},
+            {"key":"/books/OL4M","title":"Wrong work","works":[{"key":"/works/OL99W"}]},
+            {"key":"/books/../../evil","title":"Invalid key"}
+        ]}))}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let source =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let book = synthetic_related_book();
+    let related = source.related(&book).await.unwrap();
+    assert_eq!(related.len(), 2);
+    assert!(
+        related
+            .iter()
+            .any(|r| r.book.title == "合成中文譯本" && r.book.language.as_deref() == Some("chi"))
+    );
+    assert!(
+        related
+            .iter()
+            .all(|r| r.work_id == "/works/OL10W" && r.book.authors.is_none())
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let mut title_only = book.clone();
+    title_only.external_sources.clear();
+    let found = source.related(&title_only).await.unwrap();
+    assert!(found.iter().any(|r| r.book.title == "Edición sintética"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn related_lookup_failure_or_timeout_is_not_empty_success() {
+    let (url, _) = server(StatusCode::OK, json!({"items":[]}), json!({"not_docs":[]})).await;
+    let source =
+        HttpBookSource::with_urls(None, format!("{url}/volumes"), format!("{url}/search.json"));
+    let mut book = synthetic_related_book();
+    book.external_sources.clear();
+    assert!(source.related(&book).await.is_err());
+    // flaky-ok: 逾時或解析失敗都必須是 Err（搜尋回應格式錯誤），這裡要擋的是變成空的成功；結果與機器快慢無關
+    let source = source.with_provider_timeout(std::time::Duration::from_millis(1));
+    assert!(source.related(&book).await.is_err());
+}
+
+#[tokio::test]
+async fn recommendation_lookup_preserves_only_verified_provider_work_ids() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+
+    let mut edition = edition_result();
+    edition["works"] = json!([{"key":"/works/OL42W"}]);
+    let (url, google, ol, _) = detailed_server(
+        StatusCode::OK,
+        json!({"items":[{"id":"relevant-volume","volumeInfo":{
+            "title":"Distributing opportunities","language":"en","description":"An introduction to social justice."
+        }}]}).to_string(),
+        StatusCode::OK,
+        ol_result(),
+        edition,
+    ).await;
+    let provider = provider(&url, true);
+    let books = provider
+        .search_recommendations(
+            RecommendationSource::GoogleBooks,
+            "\"Distributing opportunities\" \"Synthetic Author\"",
+        )
+        .await
+        .unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].book.title, "Distributing opportunities");
+    assert_eq!(ol.load(Ordering::SeqCst), 0);
+    let books = provider
+        .search_recommendations(
+            RecommendationSource::OpenLibrary,
+            "\"Synthetic ethics\" \"Synthetic Author\"",
+        )
+        .await
+        .unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].work_id.as_deref(), Some("/works/OL42W"));
+    assert_eq!(google.load(Ordering::SeqCst), 1);
+    assert_eq!(ol.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn recommendation_resolves_only_authors_linked_by_the_verified_edition() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    let router = Router::new()
+        .route("/search.json", get(|| async { Json(ol_result()) }))
+        .route(
+            "/books/OL42M.json",
+            get(|| async {
+                let mut edition = edition_result();
+                edition["authors"] =
+                    json!([{"key":"/authors/OL7A"}, {"key":"https://invalid.test/author"}]);
+                Json(edition)
+            }),
+        )
+        .route(
+            "/authors/OL7A.json",
+            get(|| async { Json(json!({"key":"/authors/OL7A", "name":"Synthetic Author"})) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let books = provider(&url, true)
+        .search_recommendations(
+            RecommendationSource::OpenLibrary,
+            "\"Synthetic ethics\" \"Synthetic Author\"",
+        )
+        .await
+        .unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].book.authors.as_deref(), Some("Synthetic Author"));
+}
+
+async fn google_detail_server(
+    detail: Value,
+    status: StatusCode,
+    delay: std::time::Duration,
+) -> (String, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    let router = Router::new()
+        .route("/volumes", get(move || async move {
+            tokio::time::sleep(delay).await;
+            Json(json!({"items":[{"id":"synthetic-volume","volumeInfo":{"title":"Search title","authors":["Stale Author"],"language":"zh-CN"}}]}))
+        }))
+        .route("/volumes/synthetic-volume", get(move |headers: HeaderMap| {
+            assert_eq!(headers.get("x-goog-api-key").unwrap(), "synthetic-test-key");
+            let detail = detail.clone();
+            counted.fetch_add(1, Ordering::SeqCst);
+            async move { tokio::time::sleep(delay).await; (status, Json(detail)) }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, requests)
+}
+
+#[tokio::test]
+async fn google_recommendation_details_must_match_id_and_do_not_inherit_search_metadata() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    for (id, count) in [("wrong-volume", 0), ("synthetic-volume", 1)] {
+        let (url, requests) = google_detail_server(json!({"id":id,"volumeInfo":{"title":"Verified title", "subtitle":"Verified subtitle"}}), StatusCode::OK, Duration::ZERO).await;
+        let books = provider(&url, true)
+            .search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title")
+            .await
+            .unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert_eq!(books.len(), count);
+        if let Some(edition) = books.first() {
+            assert_eq!(edition.book.title, "Verified title: Verified subtitle");
+            assert!(edition.book.authors.is_none());
+            assert!(edition.book.language.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn google_recommendation_detail_errors_are_failures_not_empty_results() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    for (status, detail) in [
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error":"synthetic failure"}),
+        ),
+        (StatusCode::OK, json!({"error":{"code":503}})),
+        (StatusCode::OK, json!([])),
+    ] {
+        let (url, _) = google_detail_server(detail, status, Duration::ZERO).await;
+        assert!(
+            provider(&url, true)
+                .search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title")
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn google_recommendation_budget_covers_search_and_detail_together() {
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::time::Duration;
+    let (url, requests) = google_detail_server(
+        json!({"id":"synthetic-volume","volumeInfo":{"title":"Verified title"}}),
+        StatusCode::OK,
+        Duration::from_millis(300),
+    )
+    .await;
+    // flaky-ok: 搜尋＋詳細兩次各 300ms，合計超過 500ms 預算，結果固定是 Err；機器慢時預算計時器同樣先到期，2 秒外層只是防卡住的上限
+    let source = provider(&url, true).with_provider_timeout(Duration::from_millis(500));
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        source.search_recommendations(RecommendationSource::GoogleBooks, "Synthetic title"),
+    )
+    .await;
+    assert!(result.unwrap().is_err());
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_isbn() {
+    use axum::extract::{Path, Query};
+    use socrates_chat_backend::book_sources::RecommendationSource;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let searches = calls.clone();
+    let details = calls.clone();
+    let volume = |id: &str, isbn: &str| {
+        json!({"id":id,"volumeInfo":{
+            "title":"Synthetic ethics","authors":["Synthetic Author"],"language":"en",
+            "industryIdentifiers":[{"identifier":isbn}]
+        }})
+    };
+    let app = Router::new()
+        .route(
+            "/volumes",
+            get(move |Query(params): Query<HashMap<String, String>>| {
+                searches.lock().unwrap().push(params["q"].clone());
+                async move {
+                    Json(json!({"items":[
+                        volume("other", "9780140449334"),
+                        volume("matching", "0306406152"),
+                        volume("stale", "9780306406157"),
+                        {"id":"unknown"}
+                    ]}))
+                }
+            }),
+        )
+        .route(
+            "/volumes/{id}",
+            get(move |Path(id): Path<String>| {
+                details.lock().unwrap().push(id.clone());
+                async move {
+                    Json(volume(
+                        &id,
+                        if id == "matching" {
+                            "9780306406157"
+                        } else {
+                            "9780140449334"
+                        },
+                    ))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let books = provider(&url, true)
+        .search_recommendations(RecommendationSource::GoogleBooks, "0-306-40615-2")
+        .await
+        .unwrap();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["isbn:9780306406157", "matching", "stale"]
+    );
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].book.source_id, "matching");
+    assert_eq!(books[0].book.isbn.as_deref(), Some("9780306406157"));
+}
+
+#[tokio::test]
+async fn absent_or_blank_google_key_uses_verified_openlibrary_editions() {
+    for key in [None, Some("   ".into())] {
+        let (url, g, o, e) = detailed_server(
+            StatusCode::OK,
+            json!({"totalItems":0}).to_string(),
+            StatusCode::OK,
+            ol_result(),
+            edition_result(),
+        )
+        .await;
+        let source =
+            HttpBookSource::with_urls(key, format!("{url}/volumes"), format!("{url}/search.json"));
+        let books = source.search("Synthetic ethics").await.unwrap();
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].source, "Open Library");
+        assert_eq!(books[0].source_id, "/books/OL42M");
+        assert_eq!(g.load(Ordering::SeqCst), 0);
+        assert_eq!(o.load(Ordering::SeqCst), 1);
+        assert_eq!(e.load(Ordering::SeqCst), 1);
+    }
+}

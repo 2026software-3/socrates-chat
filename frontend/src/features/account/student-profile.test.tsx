@@ -11,14 +11,19 @@ import { server } from '@/test/server'
  * 全部使用合成資料。
  */
 
-const activity = (id: string, classroom: string) => ({
-  id, title: id, description: '', status: 'published', classroom_id: `room-${classroom}`, classroom_name: classroom,
-  is_archived: false, opens_at: null, closes_at: null, created_at: '2026-11-01T00:00:00Z', topics: [], topic_ids: [], completed: false,
-  title_pending: false, description_pending: false,
-})
-
 function mockStudent(overrides: Partial<Me> = {}, { patch }: { patch?: (body: { display_name: string }) => Response } = {}) {
-  let me = makeMe({ student: true }, { display_name: '小明', email: 'mine@example.com', ...overrides })
+  let me = makeMe(
+    { student: true },
+    {
+      display_name: '小明',
+      email: 'mine@example.com',
+      classrooms: [
+        { id: 'room-b', name: '合成 B 班', is_archived: false },
+        { id: 'room-a', name: '合成 A 班', is_archived: false },
+      ],
+      ...overrides,
+    },
+  )
   const patches: unknown[] = []
   const deletes: string[] = []
   server.use(
@@ -36,10 +41,6 @@ function mockStudent(overrides: Partial<Me> = {}, { patch }: { patch?: (body: { 
       }),
     ),
     http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
-    http.get('/api/catalog', () => HttpResponse.json({
-      topics: [],
-      activities: [activity('a1', '合成 B 班'), activity('a2', '合成 A 班'), activity('a3', '合成 A 班')],
-    })),
     http.patch('/api/me', async ({ request }) => {
       const body = (await request.json()) as { display_name: string }
       patches.push(body)
@@ -64,15 +65,28 @@ async function open(route = '/account') {
 const toastText = () => screen.getAllByRole('status').map((el) => el.textContent).join(' ')
 
 describe('student profile card', () => {
-  it('shows the display name, email, role and the classrooms from the visible activities', async () => {
-    mockStudent()
+  it('shows the display name, email, role and all enrolled classrooms including archived ones', async () => {
+    mockStudent({
+      classrooms: [
+        { id: 'room-b', name: '合成 B 班', is_archived: true },
+        { id: 'room-a', name: '合成 A 班', is_archived: false },
+      ],
+    })
     const card = await open()
     expect(within(card).getByText('小明')).toBeInTheDocument()
     expect(within(card).getByText('mine@example.com')).toBeInTheDocument()
     expect(within(card).getByText('學生')).toBeInTheDocument()
-    expect(await within(card).findByText('合成 A 班、合成 B 班')).toBeInTheDocument()
+    expect(within(card).getByText(/合成 A 班/)).toBeInTheDocument()
+    expect(within(card).getByText(/合成 B 班/)).toBeInTheDocument()
+    expect(within(card).getByText(/已封存/)).toBeInTheDocument()
     await userEvent.click(screen.getAllByRole('button', { name: '說明' })[0])
     expect((await screen.findAllByText('個人資料僅教師與本人可見。')).length).toBeGreaterThan(0)
+  })
+
+  it('shows an empty message when the student is not enrolled in any classroom', async () => {
+    mockStudent({ classrooms: [] })
+    const card = await open()
+    expect(within(card).getByText('尚未加入任何教室')).toBeInTheDocument()
   })
 
   it('edits the display name in place and confirms with a toast', async () => {

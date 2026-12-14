@@ -6,7 +6,7 @@ pub const API_URL: &str = "https://api.openai.com/v1/decisions";
 
 pub const DEFAULT_MODEL: &str = "gpt-6-luna";
 
-pub const DEFAULT_THRESHOLD: f64 = 0.30;
+pub const DEFAULT_THRESHOLD: f64 = 0.50;
 
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
@@ -71,7 +71,7 @@ mod tests {
         let config = DetectorConfig::default();
 
         assert_eq!(config.model, "gpt-6-luna");
-        assert_eq!(config.threshold, 0.30);
+        assert_eq!(config.threshold, 0.50);
         assert_eq!(config.timeout.as_secs(), 30);
 
         assert_eq!(config.instructions, include_str!("instructions/v2.txt"));
@@ -83,21 +83,22 @@ mod tests {
     fn test_probability_below_threshold() {
         let config = DetectorConfig::default();
 
-        assert!(!config.is_off_topic(0.29).unwrap());
+        assert!(!config.is_off_topic(0.49).unwrap());
+        assert!(!config.is_off_topic(0.30).unwrap());
     }
 
     #[test]
     fn test_probability_equal_threshold() {
         let config = DetectorConfig::default();
 
-        assert!(config.is_off_topic(0.30).unwrap());
+        assert!(config.is_off_topic(0.50).unwrap());
     }
 
     #[test]
     fn test_probability_above_threshold() {
         let config = DetectorConfig::default();
 
-        assert!(config.is_off_topic(0.31).unwrap());
+        assert!(config.is_off_topic(0.51).unwrap());
     }
 
     #[test]

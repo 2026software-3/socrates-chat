@@ -289,10 +289,12 @@ impl FromRequestParts<AppState> for RequireStudent {
     security(()),
     responses((status = 303, description = "重新導向到 Google"))
 )]
-pub(crate) async fn login(State(state): State<AppState>) -> Result<Redirect, ApiError> {
-    let req = state.identity.start();
+pub(crate) async fn login(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let Ok(req) = state.identity.start().await else {
+        return Ok(login_error(&state, "login_failed"));
+    };
     auth_store::save_login_state(&state.pool, &req.state, &req.nonce, &req.pkce_verifier).await?;
-    Ok(Redirect::to(&req.url))
+    Ok(Redirect::to(&req.url).into_response())
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -378,7 +380,7 @@ fn link_redirect(state: &AppState, query: &str) -> Response {
 pub(crate) async fn link_start(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
-) -> Result<Redirect, ApiError> {
+) -> Result<Response, ApiError> {
     let is_student: bool =
         sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1")
             .bind(user.id)
@@ -387,7 +389,9 @@ pub(crate) async fn link_start(
     if !is_student {
         return Err(ApiError::no_permission());
     }
-    let req = state.identity.start();
+    let Ok(req) = state.identity.start().await else {
+        return Ok(link_redirect(&state, "link_error=link_failed"));
+    };
     auth_store::save_link_state(
         &state.pool,
         &req.state,
@@ -396,7 +400,7 @@ pub(crate) async fn link_start(
         user.id,
     )
     .await?;
-    Ok(Redirect::to(&req.url))
+    Ok(Redirect::to(&req.url).into_response())
 }
 
 /// 連結流程的回呼：必須仍是發起連結的那位學生（同一個 session），信箱必須由 Google 驗證過。
@@ -623,6 +627,7 @@ pub(crate) struct MeResponse {
     /// 只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。
     can_change_password: bool,
     roles: Roles,
+    classrooms: Vec<auth_store::EnrolledClassroom>,
 }
 
 /// 示範模式下的示範帳號不能改密碼：密碼是公開的固定值，被改掉其他人就登不進去（S-18）。
@@ -635,10 +640,15 @@ impl MeResponse {
     async fn build(state: &AppState, cu: CurrentUser) -> Result<Self, ApiError> {
         let can_change_password = !is_locked_demo_account(state, &cu.user)
             && auth_store::has_password(&state.pool, cu.user.id).await?;
-        Ok(Self::new(cu, can_change_password))
+        let classrooms = auth_store::enrolled_classrooms(&state.pool, cu.user.id).await?;
+        Ok(Self::new(cu, can_change_password, classrooms))
     }
 
-    fn new(cu: CurrentUser, can_change_password: bool) -> Self {
+    fn new(
+        cu: CurrentUser,
+        can_change_password: bool,
+        classrooms: Vec<auth_store::EnrolledClassroom>,
+    ) -> Self {
         let u = cu.user;
         Self {
             id: u.id,
@@ -650,6 +660,7 @@ impl MeResponse {
             must_change_password: cu.must_change_password,
             can_change_password,
             roles: cu.roles,
+            classrooms,
         }
     }
 }

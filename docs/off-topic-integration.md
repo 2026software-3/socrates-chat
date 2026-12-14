@@ -20,3 +20,22 @@ feat(chat): add opt-in per-turn off-topic statistics
 ## PR review notes
 
 Teacher-owned keys, asynchronous advisory statistics, per-turn request identity, savepoint isolation and migration. Explicitly disclose provisional model quality, deferred rewind endpoint, lazy recovery, and absence of a public statistics API. No issue number is assumed.
+
+## Off-topic guard behavior
+
+- Disabled by default.
+- Threshold: 0.50, inclusive.
+- Block off-topic answers before teaching LLM calls.
+- Return localized warnings.
+- Rejected answers do not consume effective teaching turns.
+- Exclude rejected answers and warnings from teaching history.
+- Fail open on detection errors.
+- Protect generation ownership.
+
+## Validation status
+
+- Cargo check, fmt and Clippy passed.
+- Message claims: 11/11.
+- Rewind regression: 16/16.
+- Voice regression: 29/29.
+- Dedicated concurrency, enabled voice/rewind tests, live API validation and full regression remain pending.

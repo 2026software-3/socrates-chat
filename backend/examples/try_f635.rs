@@ -79,6 +79,7 @@ const CASES: [(&str, &str, bool, [&str; 3]); 6] = [
 fn context(language: &str) -> Conversation {
     let now = chrono::Utc::now();
     Conversation {
+        generation_claim: None,
         id: Uuid::nil(),
         activity_id: None,
         topic_id: None,

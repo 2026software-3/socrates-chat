@@ -453,6 +453,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
           generating: false,
           voice_realtime: false,
           guiding_questions: [],
+          suggest_end: false,
         }),
       ),
     )

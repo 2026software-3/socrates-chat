@@ -1,25 +1,35 @@
-//! Advisory statistics only; no changes to teaching prompts or reply generation.
+//! Off-topic detection, statistics, and pre-reply guard.
 use crate::{
     AppState,
     off_topic::{
         config::DetectorConfig,
         repository::{
-            DatabaseDetectionTicket, DetectionContext, OffTopicRepository, RepositoryError,
+            DatabaseCommitStatus, DatabaseDetectionTicket, DetectionContext, OffTopicRepository,
+            RepositoryError,
         },
     },
 };
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
-
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuardDecision {
+    Allow,
+    Block,
+    Stale,
+}
+fn detection_enabled(state: &AppState) -> bool {
+    state.off_topic_provider.is_some()
+        || std::env::var("OFF_TOPIC_DETECTION_ENABLED").as_deref() == Ok("1")
+}
 /// Called while the existing student-message transaction holds the conversation lock.
 pub(crate) async fn advance_context(
+    state: &AppState,
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     turn: i32,
     message: Uuid,
 ) -> Result<Option<DetectionContext>, sqlx::Error> {
-    let enabled = std::env::var("OFF_TOPIC_DETECTION_ENABLED").as_deref() == Ok("1");
-    reserve_isolated(tx, id, turn, message, enabled).await
+    reserve_isolated(tx, id, turn, message, detection_enabled(state)).await
 }
 
 async fn reserve_isolated(
@@ -80,28 +90,240 @@ async fn reserve_detection(
         context_version: version,
     }))
 }
-
-pub(crate) fn spawn(state: &AppState, context: Option<DetectionContext>) {
-    let Some(context) = context else {
-        return;
-    };
-    // Explicit rollout opt-in: no additional paid calls by default.
-    if std::env::var("OFF_TOPIC_DETECTION_ENABLED").as_deref() != Ok("1") {
-        return;
+/// Evaluate the reserved detection before calling the teaching LLM.
+/// Fail open when detection is disabled or unavailable.
+pub(crate) async fn check_before_reply(
+    state: &AppState,
+    context: Option<DetectionContext>,
+) -> bool {
+    if !detection_enabled(state) {
+        return false;
     }
-    let state = state.clone();
-    tokio::spawn(crate::telemetry::inherit_trace(async move {
-        if evaluate(&state, &context).await.is_err() {
-            tracing::warn!("off-topic statistics operation failed");
-        }
-    }));
-}
+    let Some(context) = context else {
+        return false;
+    };
 
-async fn evaluate(state: &AppState, context: &DetectionContext) -> Result<(), RepositoryError> {
+    match evaluate(state, &context).await {
+        Ok(is_off_topic) => is_off_topic,
+        Err(_) => {
+            tracing::warn!("off-topic guard evaluation failed");
+            false
+        }
+    }
+}
+/// Resolve the detection reserved for the current student message.
+pub(crate) async fn check_current_message(
+    state: &AppState,
+    conversation_id: Uuid,
+    message_id: Uuid,
+    owner: Option<chrono::DateTime<chrono::Utc>>,
+) -> GuardDecision {
+    let enabled = detection_enabled(state);
+
+    let current: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT c.context_version
+             FROM conversations c
+             WHERE c.id = $1
+               AND c.status = 'active'
+               AND c.generating_since = $3
+               AND $2 = (
+                   SELECT m.id
+                   FROM messages m
+                   WHERE m.conversation_id = c.id
+                     AND m.heard_chars IS DISTINCT FROM 0
+                   ORDER BY m.seq DESC
+                   LIMIT 1
+               )",
+    )
+    .bind(conversation_id)
+    .bind(message_id)
+    .bind(owner)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let version = match current {
+        Ok(Some(version)) => version,
+        Ok(None) => return GuardDecision::Stale,
+        Err(_) => {
+            tracing::warn!("off-topic context lookup failed");
+            return GuardDecision::Stale;
+        }
+    };
+
+    if !enabled {
+        return GuardDecision::Allow;
+    }
+
+    let result: Result<Option<(i32, String)>, sqlx::Error> = sqlx::query_as(
+        "SELECT turn_number, status
+             FROM off_topic_detections
+             WHERE conversation_id = $1
+               AND message_id = $2
+               AND context_version = $3",
+    )
+    .bind(conversation_id)
+    .bind(message_id)
+    .bind(version)
+    .fetch_optional(&state.pool)
+    .await;
+
+    match result {
+        Ok(Some((_, status))) if status == "off_topic" => {}
+
+        Ok(Some((turn_number, status))) if status == "pending" => {
+            check_before_reply(
+                state,
+                Some(DetectionContext {
+                    conversation_id,
+                    turn_number,
+                    message_id,
+                    context_version: version,
+                }),
+            )
+            .await;
+        }
+
+        Ok(_) => {}
+
+        Err(_) => {
+            tracing::warn!("off-topic guard lookup failed");
+            return GuardDecision::Stale;
+        }
+    };
+
+    // Read the committed decision, not the result of a competing evaluation.
+    let current: Result<Option<Option<String>>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT d.status FROM conversations c
+         LEFT JOIN off_topic_detections d ON d.conversation_id = c.id
+           AND d.message_id = $2 AND d.context_version = $3
+         WHERE c.id = $1 AND c.context_version = $3
+           AND c.status = 'active' AND c.generating_since = $4
+           AND $2 = (SELECT m.id FROM messages m WHERE m.conversation_id = c.id
+             AND m.heard_chars IS DISTINCT FROM 0 ORDER BY m.seq DESC LIMIT 1)",
+    )
+    .bind(conversation_id)
+    .bind(message_id)
+    .bind(version)
+    .bind(owner)
+    .fetch_optional(&state.pool)
+    .await;
+
+    match current {
+        Ok(Some(Some(status))) if status == "off_topic" => GuardDecision::Block,
+        Ok(Some(_)) => GuardDecision::Allow,
+        _ => GuardDecision::Stale,
+    }
+}
+/// Return messages that must not be included in teaching LLM history.
+/// Count teaching turns without consuming a turn for blocked answers.
+pub(crate) async fn effective_turn_count<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    conversation_id: Uuid,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT GREATEST(
+             0,
+             c.turn_count - (
+                 SELECT count(DISTINCT s.rewind_turn_count)::integer
+                 FROM messages warning
+                 JOIN LATERAL (
+                     SELECT student.rewind_turn_count
+                     FROM messages student
+                     WHERE student.conversation_id = c.id
+                       AND student.role = 'student'
+                       AND student.seq < warning.seq
+                     ORDER BY student.seq DESC
+                     LIMIT 1
+                 ) s ON true
+                 WHERE warning.conversation_id = c.id
+                   AND warning.role = 'ai'
+                   AND warning.rules_version = 'off-topic-guard-v1'
+             )
+         )
+         FROM conversations c
+         WHERE c.id = $1",
+    )
+    .bind(conversation_id)
+    .fetch_one(executor)
+    .await
+}
+pub(crate) async fn excluded_message_ids(
+    pool: &sqlx::PgPool,
+    conversation_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT m.id
+         FROM messages m
+         WHERE m.conversation_id = $1
+           AND (
+               (
+                   m.role = 'ai'
+                   AND m.rules_version = 'off-topic-guard-v1'
+               )
+               OR
+               (
+                   m.role = 'student'
+                   AND (
+                       EXISTS (
+                           SELECT 1
+                           FROM off_topic_detections d
+                           JOIN messages anchor
+                             ON anchor.id = d.message_id
+                            AND anchor.conversation_id = d.conversation_id
+                           WHERE d.conversation_id = m.conversation_id
+                             AND d.turn_number = m.rewind_turn_count
+                             AND d.status = 'off_topic'
+                             AND m.seq <= anchor.seq
+                       )
+                       OR EXISTS (
+                           SELECT 1
+                           FROM messages warning
+                           JOIN LATERAL (
+                               SELECT student.rewind_turn_count
+                               FROM messages student
+                               WHERE student.conversation_id =
+                                     warning.conversation_id
+                                 AND student.role = 'student'
+                                 AND student.seq < warning.seq
+                               ORDER BY student.seq DESC
+                               LIMIT 1
+                           ) blocked ON true
+                           WHERE warning.conversation_id =
+                                 m.conversation_id
+                             AND warning.role = 'ai'
+                             AND warning.rules_version =
+                                 'off-topic-guard-v1'
+                             AND blocked.rewind_turn_count =
+                                 m.rewind_turn_count
+                             AND m.seq < warning.seq
+                       )
+                   )
+               )
+           )",
+    )
+    .bind(conversation_id)
+    .fetch_all(pool)
+    .await
+}
+async fn evaluate(state: &AppState, context: &DetectionContext) -> Result<bool, RepositoryError> {
     evaluate_with(
         &state.pool,
         context,
         |classroom, topic, question, answer| async move {
+            if let Some(provider) = &state.off_topic_provider {
+                let input = crate::off_topic::provider::OffTopicInput {
+                    topic,
+                    question,
+                    answer,
+                };
+
+                return provider
+                    .detect(&input)
+                    .await
+                    .ok()
+                    .map(|result| result.probability);
+            }
+
             match classroom {
                 Some(classroom) => {
                     state
@@ -119,29 +341,30 @@ async fn evaluate_with<F, Fut>(
     pool: &sqlx::PgPool,
     context: &DetectionContext,
     detect: F,
-) -> Result<(), RepositoryError>
+) -> Result<bool, RepositoryError>
 where
     F: FnOnce(Option<Uuid>, String, String, String) -> Fut,
     Fut: std::future::Future<Output = Option<f64>>,
 {
     // Snapshot the same version and anchor; aggregate all student messages in this turn.
-    let snapshot: Option<(Option<Uuid>, String, String, String, Uuid)> = sqlx::query_as(
+    let snapshot: Option<(Option<Uuid>, String, String, String, Uuid, f64)> = sqlx::query_as(
         "SELECT c.classroom_id, concat_ws('\n', c.title, c.description),
            COALESCE((SELECT CASE WHEN q.heard_chars IS NULL THEN q.content ELSE left(q.content, q.heard_chars) END
              FROM messages q WHERE q.conversation_id = c.id AND q.role = 'ai'
+AND q.rules_version IS DISTINCT FROM 'off-topic-guard-v1'
              AND q.heard_chars IS DISTINCT FROM 0 AND q.seq < (
                  SELECT min(s.seq) FROM messages s WHERE s.conversation_id = c.id AND s.role = 'student' AND s.rewind_turn_count = $2
              ) ORDER BY q.seq DESC LIMIT 1), c.title),
            COALESCE((SELECT string_agg(s.content, E'\n' ORDER BY s.seq) FROM messages s
-             WHERE s.conversation_id = c.id AND s.role = 'student' AND s.rewind_turn_count = $2 AND s.seq <= m.seq), ''), d.request_id
+             WHERE s.conversation_id = c.id AND s.role = 'student' AND s.rewind_turn_count = $2 AND s.seq <= m.seq), ''), d.request_id, d.threshold
          FROM conversations c JOIN messages m ON m.conversation_id = c.id
          JOIN off_topic_detections d ON d.conversation_id = c.id AND d.message_id = m.id
          WHERE c.id = $1 AND d.turn_number = $2 AND m.id = $3
            AND d.context_version = $4 AND d.status = 'pending' ",
     ).bind(context.conversation_id).bind(context.turn_number).bind(context.message_id).bind(context.context_version)
         .fetch_optional(pool).await?;
-    let Some((classroom, topic, question, answer, request_id)) = snapshot else {
-        return Ok(());
+    let Some((classroom, topic, question, answer, request_id, threshold)) = snapshot else {
+        return Ok(false);
     };
     let repository = OffTopicRepository::new(pool.clone());
     let ticket = DatabaseDetectionTicket {
@@ -150,20 +373,20 @@ where
     };
     let probability = detect(classroom, topic, question, answer).await;
     match probability {
-        Some(p) => {
-            repository.commit_probability(&ticket, p).await?;
+        Some(p) if p.is_finite() && (0.0..=1.0).contains(&p) => {
+            let status = repository.commit_probability(&ticket, p).await?;
+            Ok(status == DatabaseCommitStatus::Applied && p >= threshold)
         }
-        None => {
+        _ => {
             repository.mark_unavailable(&ticket).await?;
+            Ok(false)
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::off_topic::repository::DatabaseCommitStatus;
     use sqlx::PgPool;
 
     async fn conversation(pool: &PgPool) -> Uuid {
@@ -203,7 +426,137 @@ mod tests {
             request_id,
         }
     }
+    #[sqlx::test]
+    async fn effective_turn_count_excludes_blocked_turns(pool: PgPool) {
+        let id = conversation(&pool).await;
 
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 0);
+
+        // Turn 1: normal answer.
+        reserve(&pool, id, 1).await;
+
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 1);
+
+        // Turn 2: blocked answer.
+        reserve(&pool, id, 2).await;
+
+        sqlx::query(
+            "INSERT INTO messages
+         (conversation_id, role, content, rules_version)
+         VALUES ($1, 'ai', 'Synthetic warning', 'off-topic-guard-v1')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 1);
+
+        // Turn 3: another blocked answer.
+        reserve(&pool, id, 3).await;
+
+        sqlx::query(
+            "INSERT INTO messages
+         (conversation_id, role, content, rules_version)
+         VALUES ($1, 'ai', 'Synthetic warning', 'off-topic-guard-v1')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 1);
+
+        // Turn 4: normal answer.
+        reserve(&pool, id, 4).await;
+
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 2);
+
+        // Original turn count must remain unchanged.
+        let actual: i32 = sqlx::query_scalar("SELECT turn_count FROM conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(actual, 4);
+    }
+    #[sqlx::test]
+    async fn excluded_history_filters_detected_off_topic_answers(pool: PgPool) {
+        let id = conversation(&pool).await;
+
+        let normal = reserve(&pool, id, 1).await;
+        let blocked = reserve(&pool, id, 2).await;
+
+        let repo = OffTopicRepository::new(pool.clone());
+
+        repo.commit_probability(&normal, 0.1).await.unwrap();
+
+        repo.commit_probability(&blocked, 0.9).await.unwrap();
+
+        let excluded = excluded_message_ids(&pool, id).await.unwrap();
+
+        assert!(!excluded.contains(&normal.context.message_id));
+        assert!(excluded.contains(&blocked.context.message_id));
+        assert_eq!(excluded.len(), 1);
+    }
+    #[sqlx::test]
+    async fn excluded_history_preserves_blocked_answers_without_detection(pool: PgPool) {
+        let id = conversation(&pool).await;
+
+        let normal = reserve(&pool, id, 1).await;
+        let blocked = reserve(&pool, id, 2).await;
+
+        let repo = OffTopicRepository::new(pool.clone());
+
+        repo.commit_probability(&normal, 0.1).await.unwrap();
+
+        repo.commit_probability(&blocked, 0.9).await.unwrap();
+
+        let warning: Uuid = sqlx::query_scalar(
+            "INSERT INTO messages (
+             conversation_id,
+             role,
+             content,
+             rules_version
+         )
+         VALUES (
+             $1,
+             'ai',
+             'Synthetic off-topic warning',
+             'off-topic-guard-v1'
+         )
+         RETURNING id",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "DELETE FROM off_topic_detections
+         WHERE conversation_id = $1
+           AND turn_number = 2",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let next = reserve(&pool, id, 3).await;
+
+        repo.commit_probability(&next, 0.1).await.unwrap();
+
+        let excluded = excluded_message_ids(&pool, id).await.unwrap();
+
+        assert!(!excluded.contains(&normal.context.message_id));
+        assert!(excluded.contains(&blocked.context.message_id));
+        assert!(excluded.contains(&warning));
+        assert!(!excluded.contains(&next.context.message_id));
+        assert_eq!(excluded.len(), 2);
+
+        assert_eq!(effective_turn_count(&pool, id).await.unwrap(), 2);
+    }
     #[sqlx::test]
     async fn independent_turns_and_duplicate_completion(pool: PgPool) {
         let id = conversation(&pool).await;
@@ -323,19 +676,21 @@ mod tests {
     async fn worker_snapshot_and_expired_pending(pool: PgPool) {
         let id = conversation(&pool).await;
         let first = reserve(&pool, id, 1).await;
-        evaluate_with(
-            &pool,
-            &first.context,
-            |classroom, topic, question, answer| async move {
-                assert!(classroom.is_none());
-                assert!(topic.contains("Synthetic topic"));
-                assert_eq!(question, "Synthetic topic");
-                assert_eq!(answer, "Synthetic answer");
-                Some(0.9)
-            },
-        )
-        .await
-        .unwrap();
+        assert!(
+            evaluate_with(
+                &pool,
+                &first.context,
+                |classroom, topic, question, answer| async move {
+                    assert!(classroom.is_none());
+                    assert!(topic.contains("Synthetic topic"));
+                    assert_eq!(question, "Synthetic topic");
+                    assert_eq!(answer, "Synthetic answer");
+                    Some(0.9)
+                },
+            )
+            .await
+            .unwrap()
+        );
         let second = reserve(&pool, id, 2).await;
         sqlx::query("UPDATE off_topic_detections SET updated_at=now()-interval '6 minutes' WHERE request_id=$1")
             .bind(second.request_id).execute(&pool).await.unwrap();
@@ -353,10 +708,12 @@ mod tests {
             repo.commit_probability(&second, 0.9).await.unwrap(),
             DatabaseCommitStatus::Stale
         );
-        evaluate_with(&pool, &second.context, |_, _, _, _| async {
-            panic!("expired job must not call provider")
-        })
-        .await
-        .unwrap();
+        assert!(
+            !evaluate_with(&pool, &second.context, |_, _, _, _| async {
+                panic!("expired job must not call provider")
+            })
+            .await
+            .unwrap()
+        );
     }
 }

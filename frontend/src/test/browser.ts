@@ -35,6 +35,7 @@ function me(role: E2eRole): Me {
     must_change_password: false,
     can_change_password: true,
     roles: ROLES[role],
+    classrooms: role === 'student' ? [{ id: 'room-a', name: '合成 A 班', is_archived: false }] : [],
   }
 }
 
@@ -159,6 +160,7 @@ const e2eHandlers = [
       generating: false,
       voice_realtime: false,
       guiding_questions: [],
+      suggest_end: false,
     }),
   ),
   http.get('/api/classrooms', () => HttpResponse.json(CLASSROOMS)),
