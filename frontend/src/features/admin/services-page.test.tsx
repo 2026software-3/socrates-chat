@@ -415,6 +415,7 @@ describe('voice service nodes on the services page', () => {
     await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
     await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
     expect(within(dialog).getByText(/只寫主機與埠/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/其他位址需用 https/)).toBeInTheDocument()
     await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
 
@@ -472,7 +473,7 @@ describe('voice service nodes on the services page', () => {
     renderApp(<ServicesPage />)
     await userEvent.click(await screen.findByRole('button', { name: '編輯 laptop-node' }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('目前已設定密鑰。留空保持不變；輸入新值會更換。')).toBeInTheDocument()
+    expect(within(dialog).getByText('目前已設定密鑰。留空保持不變，但變更主機或埠會清除；輸入新值會更換。')).toBeInTheDocument()
 
     await userEvent.click(within(dialog).getByRole('button', { name: '清除密鑰' }))
     await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))

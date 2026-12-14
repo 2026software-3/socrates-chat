@@ -108,6 +108,7 @@ export const common = defineMessages({
     'error.invalid_status': '節點狀態不正確。',
     'error.invalid_token': '節點密鑰格式不符。',
     'error.token_not_for_kind': '只有 session 種類的節點能設定密鑰。',
+    'error.session_url_requires_https': 'http:// 只能用於本機或 tailnet 位址，其他位址的語音節點請用 https://。',
     'error.token_encryption_unavailable': '尚未設定加密金鑰，暫時無法保存節點密鑰。',
     'error.voice_node_name_taken': '這個節點名稱已被使用。',
     'error.invalid_source': '訊息來源不符合格式。',
@@ -349,6 +350,8 @@ export const common = defineMessages({
     'error.invalid_status': 'The node status is not valid.',
     'error.invalid_token': 'The node token is not in a valid format.',
     'error.token_not_for_kind': 'Only session nodes can have a token.',
+    'error.session_url_requires_https':
+      'http:// is only allowed for loopback or tailnet addresses; use https:// for a voice node anywhere else.',
     'error.token_encryption_unavailable': 'The encryption key is not configured yet, so the node token cannot be saved.',
     'error.voice_node_name_taken': 'This node name is already in use.',
     'error.invalid_source': 'The message source is invalid.',
@@ -590,6 +593,8 @@ export const common = defineMessages({
     'error.invalid_status': 'El estado del nodo no es válido.',
     'error.invalid_token': 'El token del nodo no tiene un formato válido.',
     'error.token_not_for_kind': 'Solo los nodos de sesión pueden tener token.',
+    'error.session_url_requires_https':
+      'http:// solo se admite para direcciones locales o de tailnet; para un nodo de voz en otra dirección use https://.',
     'error.token_encryption_unavailable': 'Aún no hay clave de cifrado configurada, así que el token del nodo no se puede guardar.',
     'error.voice_node_name_taken': 'Este nombre de nodo ya está en uso.',
     'error.invalid_source': 'El origen del mensaje no es válido.',

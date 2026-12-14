@@ -5844,7 +5844,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request",
+            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -5998,7 +5998,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request",
+            "description": "invalid_name／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_status／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -19669,7 +19669,7 @@
           },
           "url": {
             "type": "string",
-            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。\n`http://` 或 `https://`，主機必須是內網"
+            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；\n`session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址。主機必須是內網"
           }
         }
       },
@@ -20843,7 +20843,7 @@
               "string",
               "null"
             ],
-            "description": "只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動"
+            "description": "只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動，\n但 `url` 的通訊協定、主機或埠改變時會清除"
           },
           "url": {
             "type": [

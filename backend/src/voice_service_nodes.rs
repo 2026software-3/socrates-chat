@@ -7,6 +7,7 @@
 
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -112,13 +113,13 @@ impl ServiceNode {
 
 impl ServiceNode {
     /// 語音節點的 WebSocket 位址：`http(s)://host:port` 換成 `ws(s)://host:port/v1/session`。
+    /// 不能用的網址（見 `session_url_is_safe`）回 `None`，不連線、也不送密鑰。
     pub fn session_ws_url(&self) -> Option<Url> {
         let mut url = Url::parse(&self.url).ok()?;
-        let scheme = match url.scheme() {
-            "http" => "ws",
-            "https" => "wss",
-            _ => return None,
-        };
+        if !session_url_is_safe(&url) {
+            return None;
+        }
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme).ok()?;
         url.set_path("/v1/session");
         url.set_query(None);
@@ -126,6 +127,38 @@ impl ServiceNode {
         url.set_username("").ok()?;
         url.set_password(None).ok()?;
         Some(url)
+    }
+}
+
+/// 語音節點（session）的網址能不能用。`https` 一律可以；`http` 是明文，密鑰與語音只限不出本機
+/// （loopback），或走 tailnet（傳輸已由 WireGuard 加密）的位址。只判斷寫法，不做 DNS 解析。
+pub(crate) fn session_url_is_safe(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => true,
+        "http" => match host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+        {
+            // 100.64.0.0/10：tailnet 使用的位址
+            Ok(IpAddr::V4(ip)) => {
+                let [a, b, ..] = ip.octets();
+                ip.is_loopback() || (a == 100 && (64..=127).contains(&b))
+            }
+            // fd7a:115c:a1e0::/48：tailnet 的 IPv6 位址
+            Ok(IpAddr::V6(ip)) => {
+                ip.is_loopback() || ip.segments().starts_with(&[0xfd7a, 0x115c, 0xa1e0])
+            }
+            // `.ts.net` 是 MagicDNS 名稱，解析結果是 tailnet 位址
+            Err(_) => {
+                let name = host.trim_end_matches('.');
+                name == "localhost" || name.ends_with(".ts.net")
+            }
+        },
+        _ => false,
     }
 }
 
@@ -144,7 +177,12 @@ pub fn node_health_ok(body: &serde_json::Value) -> bool {
 /// 與 compose 的 `MONITORED_SERVICES` 預設一致，所以環境節點與同網址的監控項目會被併成一筆。
 pub fn health_url(kind: Kind, base_url: &str) -> Option<Url> {
     let mut url = Url::parse(base_url).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
+    // session 節點不能用的網址不探測，也就不會算健康
+    let usable = match kind {
+        Kind::Session => session_url_is_safe(&url),
+        Kind::Asr | Kind::Tts => matches!(url.scheme(), "http" | "https"),
+    };
+    if !usable {
         return None;
     }
     url.set_path(match kind {
@@ -237,6 +275,11 @@ impl VoiceServiceNodes {
     #[must_use]
     pub fn with_env_session(mut self, url: Option<&str>, token: Option<NodeToken>) -> Self {
         self.env.extend(url.map(|url| {
+            if health_url(Kind::Session, url).is_none() {
+                tracing::warn!(
+                    "VOICE_NODE_URL must use https:// unless it is a loopback or tailnet address; the voice node is unusable"
+                );
+            }
             let mut node = ServiceNode::env(Kind::Session, url);
             node.token = token.clone();
             node
@@ -770,20 +813,56 @@ mod tests {
     fn the_session_socket_follows_the_base_url_scheme() {
         let ws = |url| node_at(url).session_ws_url().map(|u| u.to_string());
         assert_eq!(
-            ws("http://10.0.0.5:8300"),
-            Some("ws://10.0.0.5:8300/v1/session".into())
+            ws("http://100.64.0.5:8300"),
+            Some("ws://100.64.0.5:8300/v1/session".into())
         );
         assert_eq!(
             ws("https://voice.internal/base/?x=1#f"),
             Some("wss://voice.internal/v1/session".into())
         );
-        assert_eq!(ws("ws://10.0.0.5:8300"), None);
+        assert_eq!(ws("ws://100.64.0.5:8300"), None);
         assert_eq!(ws("not a url"), None);
     }
 
     #[test]
+    fn plain_http_is_only_for_loopback_and_the_tailnet() {
+        let usable = |url: &str| {
+            let socket = node_at(url).session_ws_url().is_some();
+            // 健康探測與連線用同一條規則
+            assert_eq!(socket, health_url(Kind::Session, url).is_some(), "{url}");
+            socket
+        };
+        for url in [
+            "http://127.0.0.1:8300",
+            "http://[::1]:8300",
+            "http://localhost:8300",
+            "http://100.64.0.1:8300",
+            "http://100.127.255.254:8300",
+            "http://[fd7a:115c:a1e0::1]:8300",
+            "http://laptop.tail1234.ts.net:8300",
+            "https://10.0.0.5:8300",
+            "https://voice.internal",
+        ] {
+            assert!(usable(url), "{url}");
+        }
+        for url in [
+            "http://10.0.0.5:8300",
+            "http://192.168.1.5:8300",
+            "http://172.17.0.1:8300",
+            "http://100.63.255.255:8300",
+            "http://100.128.0.1:8300",
+            "http://[fd00::1]:8300",
+            "http://voice-node:8300",
+            "http://voice.internal:8300",
+            "http://host.docker.internal:8300",
+        ] {
+            assert!(!usable(url), "{url}");
+        }
+    }
+
+    #[test]
     fn the_session_socket_drops_credentials() {
-        let url = node_at("http://user:pw@10.0.0.5:8300/v1")
+        let url = node_at("http://user:pw@100.64.0.5:8300/v1")
             .session_ws_url()
             .unwrap();
         assert_eq!(url.username(), "");

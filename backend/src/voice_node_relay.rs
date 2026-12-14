@@ -4,15 +4,19 @@
 //! 翻成節點的會話協定（`docs/protocol.md`）。對話面的行為全部留在本體：送出訊息、併句、額度、
 //! AI 回覆串流、聽到字數的保存、維護模式與字數限制。節點只看音訊與文字，不知道使用者與對話。
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use axum::extract::ws::{Message as ClientFrame, WebSocket};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
+use rustls::{ClientConfig, RootCertStore};
 use serde_json::{Value, json};
 use tokio::{net::TcpStream, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
+    Connector, MaybeTlsStream, WebSocketStream,
     tungstenite::{
         self, Message as NodeFrame,
         client::IntoClientRequest,
@@ -65,6 +69,24 @@ fn funnel_stage_for(event_type: &str) -> Option<&'static str> {
     }
 }
 
+/// 連 `wss://` 節點用的 TLS 設定。相依樹同時啟用 rustls 的 ring 與 aws-lc-rs，沒有唯一的預設
+/// provider（讓套件自己挑會 panic），所以明指 ring；信任的根憑證與健康探測（reqwest）一致。
+fn tls_connector() -> Option<Connector> {
+    static CONFIG: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
+        let roots = RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let builder = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .ok()?;
+        Some(Arc::new(
+            builder.with_root_certificates(roots).with_no_client_auth(),
+        ))
+    });
+    CONFIG.clone().map(Connector::Rustls)
+}
+
 /// 連上節點並完成 `session.start`／`session.ready`。`token` 為 `Some` 時以 bearer 標頭送出。
 async fn connect(
     node: &ServiceNode,
@@ -84,7 +106,7 @@ async fn connect(
     // 關閉 Nagle：語音事件是小封包，否則每次都會多停頓約 40 ms（與節點端的 TCP_NODELAY 配對）
     let connected = tokio::time::timeout(
         CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(request, None, true),
+        tokio_tungstenite::connect_async_tls_with_config(request, None, true, tls_connector()),
     )
     .await;
     let (mut socket, _) = match connected {
@@ -822,6 +844,11 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        voice_nodes::{NodeId, NodeStatus},
+        voice_service_nodes::Kind,
+    };
+    use tokio::io::AsyncReadExt;
 
     #[test]
     fn the_node_events_that_count_toward_the_funnel_map_to_their_stages() {
@@ -840,5 +867,35 @@ mod tests {
         // 辨識結果與丟棄有各自的條件，不由這張表記錄；其他事件不計入漏斗
         assert_eq!(funnel_stage_for("utterance.transcribed"), None);
         assert_eq!(funnel_stage_for("reply.done"), None);
+    }
+
+    #[tokio::test]
+    async fn an_https_node_is_dialled_with_tls() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        let node = ServiceNode {
+            id: NodeId::Env,
+            kind: Kind::Session,
+            name: "tls".into(),
+            url,
+            status: NodeStatus::Active,
+            token: None,
+        };
+        let dial = connect(&node, "zh", None);
+        tokio::pin!(dial);
+        let (mut socket, _) = tokio::select! {
+            biased;
+            accepted = listener.accept() => accepted.unwrap(),
+            _ = &mut dial => panic!("gave up without dialling the node"),
+        };
+        let first_byte = async move {
+            let mut first = [0_u8; 1];
+            let read = socket.read(&mut first).await.unwrap();
+            (read == 1).then_some(first[0])
+        };
+        let (first, connected) = tokio::join!(first_byte, &mut dial);
+        // 0x16 是 TLS handshake record：密鑰與語音不會以明文送出
+        assert_eq!(first, Some(0x16));
+        assert!(connected.is_err(), "the listener does not speak TLS");
     }
 }

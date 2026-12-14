@@ -934,7 +934,7 @@ async fn a_session_node_keeps_its_own_token_encrypted_and_never_shows_it(pool: P
     let (status, created) = create_status(
         &r,
         &a.admin,
-        json!({"name": "laptop", "kind": "session", "url": "http://10.0.0.5:8300", "token": "s3cret-token"}),
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -968,8 +968,9 @@ async fn a_session_node_keeps_its_own_token_encrypted_and_never_shows_it(pool: P
     );
     let (rotated, _) = stored_token(&pool, id).await;
     assert_ne!(rotated.as_deref(), Some(ciphertext.as_slice()));
+    // 同一個主機與埠（只差結尾斜線）不算換位址
     assert_eq!(
-        patch(&r, &a.admin, id, json!({"url": "http://10.0.0.6:8300"})).await,
+        patch(&r, &a.admin, id, json!({"url": "http://100.64.0.5:8300/"})).await,
         StatusCode::OK
     );
     assert!(stored_token(&pool, id).await.0.is_some());
@@ -1008,7 +1009,7 @@ async fn saving_a_token_needs_the_encryption_key(pool: PgPool) {
     let (status, got) = create_status(
         &r,
         &a.admin,
-        json!({"name": "laptop", "kind": "session", "url": "http://10.0.0.5:8300", "token": "s3cret-token"}),
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
     )
     .await;
     // 不退回明文保存，也不建立節點
@@ -1020,4 +1021,102 @@ async fn saving_a_token_needs_the_encryption_key(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(count.0, 0);
+}
+
+#[sqlx::test]
+async fn moving_a_session_node_drops_the_token_unless_a_new_one_is_given(pool: PgPool) {
+    let r = rig(pool.clone(), with_token_key(test_config()));
+    let a = seed_actors(&r.app).await;
+    let (status, created) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+
+    // 管理頁每次都送出網址：沒換位址就保留密鑰
+    assert_eq!(
+        patch(
+            &r,
+            &a.admin,
+            id,
+            json!({"name": "laptop2", "url": "http://100.64.0.5:8300"})
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert!(stored_token(&pool, id).await.0.is_some());
+
+    // 換主機、換埠都不能把舊密鑰帶到新位址
+    for url in ["http://100.64.0.6:8300", "http://100.64.0.6:9300"] {
+        assert_eq!(
+            patch(&r, &a.admin, id, json!({"token": "s3cret-token"})).await,
+            StatusCode::OK
+        );
+        let res = send(
+            &r.app,
+            json_req(
+                "PATCH",
+                &format!("{NODES}/{id}"),
+                Some(a.admin.as_str()),
+                Some(json!({"url": url})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["token_set"], false, "{url}");
+        assert_eq!(stored_token(&pool, id).await, (None, None), "{url}");
+    }
+
+    // 換位址時一起給新密鑰：保存新的
+    assert_eq!(
+        patch(
+            &r,
+            &a.admin,
+            id,
+            json!({"url": "http://100.64.0.7:8300", "token": "next-token"})
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert!(stored_token(&pool, id).await.0.is_some());
+}
+
+#[sqlx::test]
+async fn a_session_node_needs_https_outside_loopback_and_the_tailnet(pool: PgPool) {
+    let r = rig(pool.clone(), test_config());
+    let a = seed_actors(&r.app).await;
+    let _ = add(
+        &r,
+        &a.admin,
+        "tls",
+        "session",
+        "https://voice.internal:8300",
+    )
+    .await;
+
+    // 內網位址但不是本機或 tailnet：明文不收
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "lan", "kind": "session", "url": "http://192.168.1.5:8300"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(got["error"]["code"], "session_url_requires_https");
+
+    let node = add(&r, &a.admin, "laptop", "session", "http://100.64.0.5:8300").await;
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"url": "http://10.0.0.5:8300"})).await,
+        StatusCode::BAD_REQUEST
+    );
+    let url: (String,) = sqlx::query_as("SELECT url FROM voice_service_nodes WHERE id = $1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(url.0, "http://100.64.0.5:8300");
 }

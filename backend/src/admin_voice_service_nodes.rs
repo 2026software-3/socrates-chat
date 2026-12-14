@@ -18,7 +18,7 @@ use crate::{
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
     voice_nodes::{ENV_NODE, NodeId, NodeStatus},
-    voice_service_nodes::{ENV_ASR, ENV_SESSION, ENV_TTS, Kind, ServiceNode},
+    voice_service_nodes::{ENV_ASR, ENV_SESSION, ENV_TTS, Kind, ServiceNode, session_url_is_safe},
 };
 
 const MAX_NAME_CHARS: usize = 100;
@@ -136,8 +136,8 @@ pub(crate) struct NewServiceNode {
     name: String,
     /// `asr`、`tts` 或 `session`（獨立語音節點，S-21）
     kind: String,
-    /// `asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`）；`session`：節點的 `http://host:port`（不含路徑）。
-    /// `http://` 或 `https://`，主機必須是內網
+    /// `asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；
+    /// `session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址。主機必須是內網
     url: String,
     /// 只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。
     #[serde(default)]
@@ -220,6 +220,23 @@ fn clean_url(raw: &str) -> Result<String, ApiError> {
     Ok(url.to_string())
 }
 
+/// 語音節點（session）的明文 `http://` 只限本機與 tailnet 位址。
+fn check_session_url(url: &str) -> Result<(), ApiError> {
+    if Url::parse(url).is_ok_and(|u| session_url_is_safe(&u)) {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(
+            "session_url_requires_https",
+            "http:// 只能用於本機或 tailnet 位址，其他位址請用 https://",
+        ))
+    }
+}
+
+/// 兩個網址是否指向同一個通訊協定、主機與埠。
+fn same_origin(a: &str, b: &str) -> bool {
+    matches!((Url::parse(a), Url::parse(b)), (Ok(a), Ok(b)) if a.origin() == b.origin())
+}
+
 fn name_taken(e: sqlx::Error) -> ApiError {
     if e.as_database_error()
         .is_some_and(|d| d.is_unique_violation())
@@ -249,7 +266,7 @@ async fn audit(
     request_body = NewServiceNode,
     responses(
         (status = 201, body = ServiceNodeView),
-        (status = 400, description = "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request", body = ErrorBody),
+        (status = 400, description = "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_request", body = ErrorBody),
         (status = 401, description = "未登入", body = ErrorBody),
         (status = 403, description = "不是管理者", body = ErrorBody),
         (status = 409, description = "voice_service_node_name_taken", body = ErrorBody)
@@ -270,6 +287,9 @@ pub(crate) async fn create(
     };
     if token.is_some() && kind != Kind::Session {
         return Err(token_not_for_kind());
+    }
+    if kind == Kind::Session {
+        check_session_url(&url)?;
     }
     let sealed = token
         .as_deref()
@@ -313,7 +333,8 @@ pub(crate) struct ServiceNodePatch {
     url: Option<String>,
     /// `active`／`draining`／`disabled`
     status: Option<String>,
-    /// 只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動
+    /// 只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動，
+    /// 但 `url` 的通訊協定、主機或埠改變時會清除
     token: Option<String>,
 }
 
@@ -326,7 +347,7 @@ pub(crate) struct ServiceNodePatch {
     request_body = ServiceNodePatch,
     responses(
         (status = 200, body = ServiceNodeView),
-        (status = 400, description = "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request", body = ErrorBody),
+        (status = 400, description = "invalid_name／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_status／invalid_request", body = ErrorBody),
         (status = 401, description = "未登入", body = ErrorBody),
         (status = 403, description = "不是管理者", body = ErrorBody),
         (status = 404, description = "節點不存在", body = ErrorBody),
@@ -348,7 +369,7 @@ pub(crate) async fn update(
         Some("") => Some(None),
         Some(raw) => Some(Some(clean_token(raw)?)),
     };
-    let sealed = match &token {
+    let mut sealed = match &token {
         Some(Some(t)) => Some(Some(seal_token(&state, t)?)),
         Some(None) => Some(None),
         None => None,
@@ -363,17 +384,24 @@ pub(crate) async fn update(
         })
         .transpose()?;
     let mut tx = state.pool.begin().await?;
-    if token.is_some() {
-        // 密鑰只屬於 session 種類；先檢查，避免靠資料庫的 CHECK 失敗（那會變成 500）
-        let kind: Option<(String,)> =
-            sqlx::query_as("SELECT kind FROM voice_service_nodes WHERE id = $1")
+    if token.is_some() || url.is_some() {
+        let current: Option<(String, String)> =
+            sqlx::query_as("SELECT kind, url FROM voice_service_nodes WHERE id = $1 FOR UPDATE")
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        match kind {
-            None => return Err(ApiError::not_found()),
-            Some((kind,)) if kind != Kind::Session.as_str() => return Err(token_not_for_kind()),
-            Some(_) => {}
+        let (kind, old_url) = current.ok_or_else(ApiError::not_found)?;
+        let is_session = kind == Kind::Session.as_str();
+        // 密鑰只屬於 session 種類；先檢查，避免靠資料庫的 CHECK 失敗（那會變成 500）
+        if token.is_some() && !is_session {
+            return Err(token_not_for_kind());
+        }
+        if let Some(new_url) = url.as_deref().filter(|_| is_session) {
+            check_session_url(new_url)?;
+            // 換了位址又沒給新密鑰：清除舊密鑰，不把它送到別台主機
+            if token.is_none() && !same_origin(&old_url, new_url) {
+                sealed = Some(None);
+            }
         }
     }
     let (token_provided, key_id, ciphertext) = match sealed {
