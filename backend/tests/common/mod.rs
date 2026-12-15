@@ -466,26 +466,45 @@ pub fn session_cookie(res: &Response<Body>) -> Option<String> {
         .map(|v| v.split(';').next().unwrap().to_string())
 }
 
-pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
-    let res = send(
-        app,
-        Request::get("/api/auth/google/login")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+/// 回應裡名為 `name` 的 Set-Cookie，只取 `name=value` 部分。
+pub fn set_cookie(res: &Response<Body>, name: &str) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.split_once('=').is_some_and(|(k, _)| k == name))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// 同一個瀏覽器開始 Google 登入：回傳 state，以及 callback 時要帶回去、綁定這個瀏覽器的 cookie。
+pub async fn start_google_login(app: &Router) -> (String, String) {
+    let res = send(app, get("/api/auth/google/login", None)).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    let url = location(&res);
-    let state = url.split("state=").nth(1).unwrap().to_string();
-    let res = send(
+    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let cookie = set_cookie(&res, "oauth_state").expect("login should set the oauth_state cookie");
+    (state, cookie)
+}
+
+/// 用 `cookie`（`None` 表示另一個沒有綁定 cookie 的瀏覽器）送出 Google callback。
+pub async fn google_callback(
+    app: &Router,
+    cookie: Option<&str>,
+    code: &str,
+    state: &str,
+) -> Response<Body> {
+    send(
         app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        get(
+            &format!("/api/auth/google/callback?code={code}&state={state}"),
+            cookie,
+        ),
     )
-    .await;
+    .await
+}
+
+pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
+    let (state, cookie) = start_google_login(app).await;
+    let res = google_callback(app, Some(&cookie), &format!("ok:{sub}:{email}"), &state).await;
     session_cookie(&res).expect("login should set a session cookie")
 }
 

@@ -43,21 +43,12 @@ async fn google_login_is_recorded_only_when_it_succeeds(pool: PgPool) {
         vec![entry("someone@example.com", "login", "someone@example.com")]
     );
 
-    let res = send(
+    let (state, bound) = start_google_login(&app).await;
+    google_callback(
         &app,
-        axum::http::Request::get("/api/auth/google/login")
-            .body(axum::body::Body::empty())
-            .unwrap(),
-    )
-    .await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    send(
-        &app,
-        axum::http::Request::get(format!(
-            "/api/auth/google/callback?code=unverified:sub-2:other@example.com&state={state}"
-        ))
-        .body(axum::body::Body::empty())
-        .unwrap(),
+        Some(&bound),
+        "unverified:sub-2:other@example.com",
+        &state,
     )
     .await;
     assert_eq!(trail(&pool).await.len(), 1);
