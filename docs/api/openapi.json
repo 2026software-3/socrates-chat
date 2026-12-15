@@ -6498,9 +6498,20 @@
         ],
         "summary": "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
         "operationId": "login",
+        "parameters": [
+          {
+            "name": "canonical",
+            "in": "query",
+            "description": "已導到 `GOOGLE_REDIRECT_URL` 的主機（由本端點自己加上，前端不用帶）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "303": {
-            "description": "重新導向到 Google"
+            "description": "重新導向到 Google；從 GOOGLE_REDIRECT_URL 以外的主機開始時，先導到該主機的這個端點"
           },
           "500": {
             "description": "系統錯誤（`internal`）",

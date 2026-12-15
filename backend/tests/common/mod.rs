@@ -481,7 +481,8 @@ pub async fn start_google_login(app: &Router) -> (String, String) {
     let res = send(app, get("/api/auth/google/login", None)).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
     let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    (state, set_cookie(&res, "oauth_state").unwrap_or_default())
+    let cookie = set_cookie(&res, "oauth_state").expect("login should set the oauth_state cookie");
+    (state, cookie)
 }
 
 /// 用 `cookie`（`None` 表示另一個沒有綁定 cookie 的瀏覽器）送出 Google callback。
