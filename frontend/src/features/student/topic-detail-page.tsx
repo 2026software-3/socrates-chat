@@ -1,16 +1,20 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, Calendar, CalendarClock, Eye, Play } from 'lucide-react'
+import { ArrowLeft, BookOpen, Calendar, CalendarClock, ExternalLink, Eye, Play, User } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
+import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
 import { Button } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { safeBookUrl } from '@/features/books/book-validation'
+import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
-import type { Available, Conversation, StudentActivity } from '@/lib/types'
+import type { Available, Conversation, StudentActivity, StudentBook } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 function activityStatusInfo(activity: StudentActivity) {
@@ -39,6 +43,13 @@ export function TopicDetailPage() {
   const [search] = useSearchParams()
   const activityId = search.get('activity')
   const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
+  const topic = data?.topics.find((x) => x.id === topicId)
+  const activity = activityId ? data?.activities.find((a) => a.id === activityId) : undefined
+  const booksPath =
+    activity && topic
+      ? `/api/catalog/activities/${encodeURIComponent(activity.id)}/topics/${encodeURIComponent(topic.id)}/books`
+      : null
+  const books = useFetch<StudentBook[]>(booksPath)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState<unknown>()
 
@@ -83,9 +94,6 @@ export function TopicDetailPage() {
     )
   }
 
-  const topic = data.topics.find((x) => x.id === topicId)
-  const activity = activityId ? data.activities.find((a) => a.id === activityId) : undefined
-
   if (!topic) {
     return (
       <Page
@@ -113,6 +121,9 @@ export function TopicDetailPage() {
     : undefined
   const statusInfo = activity ? activityStatusInfo(activity) : null
   const isActivityClosed = statusInfo?.ended ?? false
+  const publisherName = activity?.publisher_name?.trim()
+  const publisherLabel = publisherName ? t('student.detail.publisher', { name: publisherName }) : null
+  const showBooksSection = Boolean(activity) && (books.loading || Boolean(books.error) || (books.data?.length ?? 0) > 0)
 
   return (
     <Page
@@ -132,10 +143,16 @@ export function TopicDetailPage() {
           </div>
         )}
 
-        {/* R02 活動 Meta 資訊列（教室名稱、發布時間、截止時間；發布人與書單待後端欄位） */}
+        {/* R02 活動 Meta 資訊列：教室名稱、發布人、發布時間、截止時間 */}
         {activity && (
           <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
             <span>{activity.classroom_name}</span>
+            {publisherLabel && (
+              <span className="inline-flex items-center gap-1.5">
+                <User className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {publisherLabel}
+              </span>
+            )}
             {activity.opens_at && (
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -181,6 +198,79 @@ export function TopicDetailPage() {
                 </li>
               ))}
             </ol>
+          </section>
+        )}
+
+        {/* 教師推薦書籍（僅教室活動且有推薦書目時顯示） */}
+        {showBooksSection && (
+          <section
+            aria-labelledby="topic-books-heading"
+            className="space-y-3 border-t border-ink-faint pt-5"
+          >
+            <h2 id="topic-books-heading" className="type-h3 flex items-center gap-2 text-ink">
+              <BookOpen className="size-4.5 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+              {t('student.detail.books')}
+            </h2>
+
+            {books.loading && !books.data ? (
+              <SkeletonRegion loadingLabel={t('student.detail.booksLoading')} className="flex items-center gap-3.5">
+                <BookCoverSkeleton size="sm" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-5 w-1/2" />
+                  <Skeleton className="h-4 w-4/5" />
+                </div>
+              </SkeletonRegion>
+            ) : books.error && !books.data ? (
+              <Alert kind="error" className="flex flex-wrap items-center justify-between gap-3">
+                <span>{errorText(t, books.error)}</span>
+                <Button variant="quiet" onClick={books.reload}>
+                  {t('common.retry')}
+                </Button>
+              </Alert>
+            ) : (
+              <ul className="space-y-5">
+                {(books.data ?? []).map((book) => {
+                  const href = safeBookUrl(book.source_url)
+                  return (
+                    // 書封與「書名＋作者」這一組垂直置中，其餘說明從下一列開始並對齊書名
+                    <li key={book.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2 wrap-break-word">
+                      <BookCover size="sm" src={recommendationCoverUrl({ isbn: book.isbn, external_sources: [] })} />
+                      <div className="space-y-0.5">
+                        <h3 className="type-body-strong text-ink">{book.title}</h3>
+                        {(book.authors || book.isbn) && (
+                          <div className="flex flex-wrap gap-x-4">
+                            {book.authors && <Meta icon={User} variant="bibliographic" value={book.authors} />}
+                            {book.isbn && (
+                              <span className="type-note text-ink-soft">{t('student.detail.bookIsbn', { isbn: book.isbn })}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {(book.description || book.recommendation_note || href) && (
+                        <div className="col-start-2 space-y-1">
+                          {book.description && (
+                            <p className="type-note whitespace-pre-line text-ink-soft">{book.description}</p>
+                          )}
+                          {book.recommendation_note && (
+                            <p className="type-note whitespace-pre-line text-ink">
+                              {t('student.detail.bookNote', { note: book.recommendation_note })}
+                            </p>
+                          )}
+                          {href && (
+                            <Button variant="link" className="-ml-4" asChild>
+                              <a href={href} target="_blank" rel="noreferrer">
+                                {t('student.detail.bookSource')}
+                                <ExternalLink aria-hidden="true" />
+                              </a>
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         )}
 
