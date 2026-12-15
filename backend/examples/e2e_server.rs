@@ -44,14 +44,14 @@ struct StubIdentity;
 
 #[async_trait]
 impl IdentityProvider for StubIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.invalid/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(

@@ -155,6 +155,10 @@ pub(crate) struct ComplaintView {
     category: String,
     description: String,
     conversation_id: Option<Uuid>,
+    /// 提交者內部識別碼，供管理員跳轉診斷紀錄（不含個資）
+    user_id: Uuid,
+    /// 若附有對話編號則帶出所屬教室內部識別碼
+    classroom_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     /// `open` 或 `resolved`
     status: String,
@@ -171,7 +175,8 @@ pub(crate) struct ComplaintView {
 macro_rules! view_select {
     ($tail:literal) => {
         concat!(
-            "SELECT c.id, c.category, c.description, c.conversation_id, c.created_at, c.status, c.mail_status,
+            "SELECT c.id, c.category, c.description, c.conversation_id, c.user_id, cv.classroom_id,
+                    c.created_at, c.status, c.mail_status,
                     ",
             display_name_sql!("u"),
             " AS submitter_name, c.submitter_role, cl.name AS classroom_name

@@ -118,6 +118,8 @@ pub struct AiRequest {
     pub messages: Vec<ChatTurn>,
 }
 
+const SCHEMA_IGNORED: &str = "schema_ignored";
+
 /// 外部 AI 服務錯誤。不帶內部細節，避免被帶到回應或日誌（S-08.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiError {
@@ -142,6 +144,18 @@ impl AiError {
 
     pub const fn invalid_output() -> Self {
         Self::classified(crate::diagnostics::Failure::InvalidOutput)
+    }
+
+    /// 結構化輸出：供應商收下請求，卻沒照 JSON schema 回（純文字，或沒有 `reply` 欄位）。
+    /// 跟請求被 400 拒絕同樣處理：改用分隔標記格式重送。
+    pub(crate) fn schema_ignored() -> Self {
+        let mut error = Self::invalid_output();
+        error.provider_code = Some(SCHEMA_IGNORED.to_string());
+        error
+    }
+
+    pub(crate) fn is_schema_ignored(&self) -> bool {
+        self.provider_code.as_deref() == Some(SCHEMA_IGNORED)
     }
 
     pub const fn classified(class: crate::diagnostics::Failure) -> Self {
@@ -300,9 +314,34 @@ pub struct StructuredCompletion {
     pub model: String,
 }
 
+/// 要求供應商把串流回覆限制成這個 JSON schema（結構化輸出）。
+#[derive(Debug, Clone)]
+pub struct ReplySchema {
+    /// OpenAI 只允許英數、`-` 與 `_`
+    pub name: String,
+    pub schema: serde_json::Value,
+}
+
 #[async_trait]
 pub trait AiProvider: Send + Sync {
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError>;
+
+    /// 能否用 [`AiProvider::stream_chat_structured`] 強制回覆格式。不支援的供應商（或測試用的假 AI）維持預設的 `false`，
+    /// 呼叫端改用分隔標記格式。
+    fn supports_structured_chat(&self) -> bool {
+        false
+    }
+
+    /// 同 [`AiProvider::stream_chat`]，但供應商必須依 `schema` 回一個 JSON 物件，格式由 API 保證，模型不會漏寫。
+    /// 只能在 `supports_structured_chat()` 為真時呼叫；預設實作忽略 schema，只是為了不讓不支援的供應商當掉。
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        _schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.stream_chat(req).await
+    }
+
     /// Providers without structured-output support fail explicitly.
     async fn complete_json(
         &self,
@@ -375,7 +414,7 @@ pub struct TurnMeta {
 
 const MAX_REASON_CHARS: usize = 500;
 
-const QUESTION_TYPES: [&str; 6] = [
+pub(crate) const QUESTION_TYPES: [&str; 6] = [
     "clarify",
     "reason",
     "assumption",
@@ -476,6 +515,21 @@ pub fn language_retry_instruction(language: &str) -> &'static str {
             "Tu intento anterior no estaba en español. Escribe toda la respuesta visible en español."
         }
         _ => "上一次的回覆不是繁體中文。整段正文都必須用繁體中文書寫。",
+    }
+}
+
+/// 結構化輸出時的接續指示：回覆是一個 JSON 物件，已送出的文字不能再寫進 `reply`，其餘欄位仍描述整個回合。
+pub fn continuation_instruction_structured(language: &str) -> &'static str {
+    match language {
+        "en" => {
+            "Your reply above was cut off because part of it was not in English. Return the same JSON object again, but the `reply` field must contain ONLY the rest of the visible reply, continuing exactly where the text above stops, written ONLY in English. Do not repeat what is already written and do not start over. The other fields describe the whole turn as usual."
+        }
+        "es" => {
+            "Tu respuesta de arriba se interrumpió porque una parte no estaba en español. Devuelve de nuevo el mismo objeto JSON, pero el campo `reply` debe contener SOLO el resto de la respuesta visible, continuando exactamente donde se detiene el texto de arriba, escrito SOLO en español. No repitas lo ya escrito ni empieces de nuevo. Los demás campos describen todo el turno como siempre."
+        }
+        _ => {
+            "你上面的回覆因為有一部分不是繁體中文而被中斷。請再回一次同樣的 JSON 物件，但 `reply` 欄位只能放「剩下的」可見回覆，從上面文字停下的地方直接接著寫，只用繁體中文（台灣用字，不用簡體字）。不要重複已經寫過的內容，也不要重新開始。其他欄位照常描述整個回合。"
+        }
     }
 }
 
@@ -1560,6 +1614,10 @@ impl AiProvider for OpenAiProvider {
                     .with_model(&target.model)
                     .add_attempts(attempts)
             })?;
+            crate::book_recommendations::trace::record(
+                "ai_usage",
+                serde_json::json!({"model":target.model,"input_tokens":answer["usage"]["input_tokens"].as_u64(),"output_tokens":answer["usage"]["output_tokens"].as_u64(),"cached_input_tokens":answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"reasoning_tokens":answer["usage"]["output_tokens_details"]["reasoning_tokens"].as_u64()}),
+            );
             let result = crate::main_argument_tree::parse_response(&answer, &target.model, None)
                 .map_err(|_| {
                     AiError::invalid_output()
@@ -1702,6 +1760,32 @@ pub struct Summary {
     pub claim: Option<String>,
 }
 
+/// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
+/// 不交給 AI：交給 AI 時它會被併進最接近的實質主張群（staging 2026-12-08：三位只回「都可以」或附和引導者的學生，
+/// 被歸進「先自己想，再讓 AI 修飾」）。
+const NO_CLEAR_CLAIM: [(&str, &str); 3] = [
+    ("zh-TW", "未明確表態"),
+    ("en", "No clear position"),
+    ("es", "Sin postura clara"),
+];
+
+pub fn no_clear_claim(language: &str) -> &'static str {
+    NO_CLEAR_CLAIM
+        .iter()
+        .find(|(lang, _)| *lang == language)
+        .map_or(NO_CLEAR_CLAIM[0].1, |(_, text)| text)
+}
+
+/// 主張是否為「未明確表態」（任一語言；忽略大小寫、前後空白、引號與句末標點）。
+pub fn is_no_clear_claim(claim: &str) -> bool {
+    let claim = claim.trim().trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '。' | '.' | '「' | '」' | '"' | '“' | '”' | '!' | '！')
+    });
+    NO_CLEAR_CLAIM
+        .iter()
+        .any(|(_, text)| claim.to_lowercase() == text.to_lowercase())
+}
+
 pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language: &str) -> String {
     let topic_extra = guiding_questions_inline(language, guiding_questions);
     match language {
@@ -1712,7 +1796,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Output one JSON object whose stance and reasons values are non-empty strings:\n\
              {{\"stance\":\"the student's main position\",\"reasons\":\"the student's core reasons\",\
              \"claim\":\"one short sentence stating the student's final claim\"}}\n\
-             claim must state only the final position, without reasons, in at most 30 words. Output JSON only."
+             claim must state only the final position, without reasons, in at most 30 words. \
+             Use only what the student said: the facilitator's wording that the student merely echoed or agreed to is not the student's position, \
+             and a position the student later withdrew does not count. If the student never stated a position of their own \
+             (only vague replies such as \"whatever\" or \"it depends\" without a reason, agreement with the facilitator, refusals or off-topic messages), \
+             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position. Output JSON only."
         ),
         "es" => format!(
             "Eres quien registra una discusión filosófica. Escribe el resumen únicamente en español. \
@@ -1721,7 +1809,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Devuelve un objeto JSON cuyos valores stance y reasons sean cadenas no vacías:\n\
              {{\"stance\":\"postura principal del estudiante\",\"reasons\":\"razones centrales del estudiante\",\
              \"claim\":\"una frase breve con la afirmación final del estudiante\"}}\n\
-             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. Devuelve únicamente JSON."
+             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. \
+             Usa solo lo que dijo el estudiante: las palabras del facilitador que solo repitió o aceptó no son su postura, \
+             y una postura que retiró después no cuenta. Si nunca expresó una postura propia \
+             (solo respuestas vagas como «da igual» o «depende» sin razón, acuerdo con el facilitador, rechazos o mensajes fuera de tema), \
+             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara. Devuelve únicamente JSON."
         ),
         _ => format!(
             "你是哲學討論的紀錄整理者，只使用繁體中文。以下是學生與引導者就「{title}」{topic_extra}\
@@ -1730,6 +1822,9 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              {{\"stance\":\"學生的主要立場\",\"reasons\":\"學生提出的核心理由\",\
              \"claim\":\"學生最終主張的一句短句\"}}\n\
              claim：學生最終主張的一句短句（30 字內，不含理由，例如「該拉桿」「不拉桿」「視情況而定」）。\n\
+             只依學生自己說的話：學生只是附和或照抄引導者的說法不算他的立場，學生後來收回的說法也不算。\
+             學生從頭到尾沒有說出自己的立場（只回「都可以」「看情況」這類沒有理由的話、附和引導者、拒答或離題）時，\
+             claim 一律寫「未明確表態」，stance 也要寫明學生沒有表明立場。\n\
              只輸出 JSON。"
         ),
     }
@@ -1935,6 +2030,32 @@ pub fn parse_regroup(raw: &str, claim_count: usize) -> Option<Vec<(String, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_without_a_position_is_recognized_in_every_language() {
+        for claim in [
+            "未明確表態",
+            "「未明確表態」。",
+            " No clear position. ",
+            "no clear position",
+            "Sin postura clara",
+        ] {
+            assert!(is_no_clear_claim(claim), "{claim}");
+        }
+        for claim in [
+            "先自己想，再讓 AI 修飾",
+            "視情況而定",
+            "No clear position on X",
+        ] {
+            assert!(!is_no_clear_claim(claim), "{claim}");
+        }
+        assert_eq!(no_clear_claim("en"), "No clear position");
+        assert_eq!(no_clear_claim("ja"), "未明確表態");
+        for language in ["zh-TW", "en", "es"] {
+            let prompt = build_summary_prompt("t", &[], language);
+            assert!(prompt.contains(no_clear_claim(language)), "{language}");
+        }
+    }
 
     #[test]
     fn parse_summary_requires_all_fields() {

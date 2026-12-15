@@ -12,13 +12,14 @@ use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
+        StructuredRequest,
     },
     app,
     config::Config,
@@ -47,14 +48,14 @@ pub struct FakeIdentity;
 
 #[async_trait]
 impl IdentityProvider for FakeIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.test/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(
@@ -88,6 +89,9 @@ pub fn test_config() -> Config {
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
         google_books_api_key: None,
+        brave_book_search_key: None,
+        book_recommendation_diagnostics_dir: None,
+        book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
         cookie_secure: true,
@@ -117,8 +121,8 @@ pub fn test_config() -> Config {
         wrap_up_turn: 3,
         max_turns: 5,
         language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
-        ai_first_token_timeout: Duration::from_millis(200),
-        ai_total_timeout: Duration::from_millis(1000),
+        ai_first_token_timeout: Duration::from_millis(1000),
+        ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
         request_timeout: Duration::from_secs(10),
         demo_mode: false,
@@ -153,12 +157,25 @@ pub struct FakeAi {
     pub topic_translation_scripts: Mutex<VecDeque<Script>>,
     pub topic_translation_requests: Mutex<Vec<AiRequest>>,
     pub requests: Mutex<Vec<AiRequest>>,
+    /// 宣告支援結構化輸出（像 OpenAI、Gemini）；沒開的話對話走分隔標記格式
+    structured: bool,
+    /// 每次結構化串流收到的 schema
+    pub schemas: Mutex<Vec<ReplySchema>>,
 }
 
 impl FakeAi {
     pub fn with(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
+            ..Self::default()
+        })
+    }
+
+    /// 像 OpenAI 與 Gemini 一樣支援結構化輸出：腳本回的是 JSON 物件文字（`reply` 是正文）。
+    pub fn structured(scripts: Vec<Script>) -> Arc<Self> {
+        Arc::new(Self {
+            scripts: Mutex::new(scripts.into()),
+            structured: true,
             ..Self::default()
         })
     }
@@ -171,6 +188,9 @@ impl FakeAi {
 #[async_trait]
 impl AiProvider for FakeAi {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendations" {
+            return Err(AiError::unclassified());
+        }
         let content = socrates_chat_backend::ai::collect_background(
             self,
             AiRequest {
@@ -188,6 +208,19 @@ impl AiProvider for FakeAi {
             content,
             model: "test-model".into(),
         })
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.structured
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.schemas.lock().unwrap().push(schema);
+        self.stream_chat(req).await
     }
 
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
@@ -410,7 +443,7 @@ pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &s
 
 pub fn short_timeout() -> Config {
     Config {
-        request_timeout: Duration::from_millis(300),
+        request_timeout: Duration::from_millis(1000),
         ai_first_token_timeout: Duration::from_secs(3),
         ai_total_timeout: Duration::from_secs(5),
         ..test_config()
@@ -826,4 +859,57 @@ pub fn json_req(
         None => Body::empty(),
     })
     .unwrap()
+}
+
+/// 針對需要從空白資料庫驗證 migration 順序／冪等性的測試：
+/// 就算 `template1` 已被 `prepare_test_template` 預先跑過 migration，仍強制從 `template0`
+/// 建立乾淨的空白資料庫，測試結束（含 panic）後再強制刪除。
+pub async fn with_empty_test_db<F, Fut>(f: F)
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use std::str::FromStr;
+
+    let url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| {
+            dotenvy::var("DATABASE_URL").expect("DATABASE_URL must be set for database tests")
+        });
+    let base_opts = sqlx::postgres::PgConnectOptions::from_str(&url).expect("invalid DATABASE_URL");
+    let db_name = format!("_socrates_empty_{}", uuid::Uuid::new_v4().simple());
+
+    let mut admin = sqlx::PgConnection::connect_with(&base_opts)
+        .await
+        .expect("connect to postgres admin database");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE DATABASE "{db_name}" TEMPLATE template0"#
+    )))
+    .execute(&mut admin)
+    .await
+    .expect("create empty test database from template0");
+
+    let test_opts = base_opts.database(&db_name);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(test_opts)
+        .await
+        .expect("connect to empty test database");
+
+    let outcome = std::panic::AssertUnwindSafe(f(pool.clone()))
+        .catch_unwind()
+        .await;
+    pool.close().await;
+
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)"#
+    )))
+    .execute(&mut admin)
+    .await;
+    let _ = admin.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }

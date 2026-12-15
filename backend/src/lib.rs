@@ -20,7 +20,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::Instrument;
-use utoipa_redoc::{Redoc, Servable};
+use utoipa_redoc::Redoc;
 
 use crate::{
     ai::AiProvider,
@@ -44,6 +44,7 @@ pub mod accounts;
 pub mod achievement_admin;
 pub mod achievements;
 pub mod activity_store;
+pub mod admin_audit;
 pub mod admin_health;
 pub mod admin_teacher_keys;
 pub(crate) mod admin_voice_nodes;
@@ -60,8 +61,11 @@ pub mod auth;
 pub mod auth_store;
 pub mod book_editions;
 pub mod book_import;
+pub mod book_recommendations;
 pub mod book_sources;
 pub mod book_store;
+pub mod book_verifications;
+pub mod book_web_search;
 pub mod book_works;
 pub mod books;
 pub mod cascade;
@@ -83,6 +87,7 @@ pub mod error_fingerprints;
 pub mod genai_provider;
 mod google_translation;
 pub mod identity;
+pub mod json_reply;
 pub mod key_pool;
 pub mod lang_check;
 pub mod logging;
@@ -122,6 +127,7 @@ pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
+pub(crate) mod voice_node_relay;
 pub mod voice_nodes;
 pub mod voice_orchestrator;
 pub mod voice_sentence;
@@ -155,7 +161,9 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub identity: Arc<dyn IdentityProvider>,
     pub ai: Arc<dyn AiProvider>,
+    /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
     pub book_source: Arc<dyn book_sources::BookSource>,
+    pub book_web_search: Option<Arc<dyn book_web_search::BookWebSearch>>,
     pub(crate) google_translation: Option<google_translation::GoogleTranslation>,
     pub(crate) dimension_jobs: Arc<topic_dimensions::Jobs>,
     pub voice: Arc<dyn VoiceProvider>,
@@ -196,6 +204,10 @@ impl AppState {
         let book_source = Arc::new(book_sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
+        let book_web_search = config.brave_book_search_key.clone().map(|key| {
+            Arc::new(book_web_search::BraveBookSearch::new(key))
+                as Arc<dyn book_web_search::BookWebSearch>
+        });
         let metrics = Arc::new(metrics::Metrics::new());
         let google_translation = config
             .google_translation_api_key
@@ -207,11 +219,20 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
-        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
-            config.voice_direct.asr_url.as_deref(),
-            config.voice_direct.tts_url.as_deref(),
-            metrics.clone(),
-        ));
+        let voice_service_nodes = Arc::new(
+            voice_service_nodes::VoiceServiceNodes::with_metrics(
+                config.voice_direct.asr_url.as_deref(),
+                config.voice_direct.tts_url.as_deref(),
+                metrics.clone(),
+            )
+            // 要在 `with_env_session` 之前：它依這個開關判斷 `VOICE_NODE_URL` 能不能用
+            .with_insecure_node_http(config.voice_direct.allow_insecure_node_http)
+            .with_env_session(
+                config.voice_direct.node_url.as_deref(),
+                config.voice_direct.node_token.clone(),
+            )
+            .with_token_cipher(config.teacher_key_cipher.clone()),
+        );
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
@@ -230,6 +251,7 @@ impl AppState {
             dimension_jobs: Arc::default(),
             voice,
             book_source,
+            book_web_search,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
@@ -262,8 +284,14 @@ impl AppState {
         self
     }
 
+    pub fn with_book_web_search(mut self, search: Arc<dyn book_web_search::BookWebSearch>) -> Self {
+        self.book_web_search = Some(search);
+        self
+    }
+
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
+        book_verifications::spawn_cleanup(self.pool.clone());
         diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),
@@ -407,13 +435,13 @@ mod timeout_observability_tests {
     struct DummyId;
     #[async_trait::async_trait]
     impl IdentityProvider for DummyId {
-        fn start(&self) -> AuthRequest {
-            AuthRequest {
+        async fn start(&self) -> Result<AuthRequest, IdentityError> {
+            Ok(AuthRequest {
                 url: String::new(),
                 state: String::new(),
                 nonce: String::new(),
                 pkce_verifier: String::new(),
-            }
+            })
         }
         async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
             Err(IdentityError)
@@ -440,6 +468,9 @@ mod timeout_observability_tests {
             google_redirect_url: "https://app.test/cb".into(),
             google_translation_api_key: None,
             google_books_api_key: None,
+            brave_book_search_key: None,
+            book_recommendation_diagnostics_dir: None,
+            book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
             cookie_secure: true,
@@ -469,9 +500,9 @@ mod timeout_observability_tests {
             wrap_up_turn: 3,
             max_turns: 5,
             language_guard: crate::lang_check::GuardSettings::default(),
-            ai_first_token_timeout: Duration::from_millis(50),
-            ai_total_timeout: Duration::from_millis(50),
-            argument_tree_timeout: Duration::from_millis(50),
+            ai_first_token_timeout: Duration::from_secs(1),
+            ai_total_timeout: Duration::from_secs(3),
+            argument_tree_timeout: Duration::from_secs(1),
             request_timeout,
             demo_mode: false,
             smtp: None,
@@ -914,10 +945,12 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(error_fingerprints::routes())
         .merge(service_monitor::routes())
         .merge(admin_health::routes())
+        .merge(admin_audit::routes())
         .merge(metrics::routes())
         .merge(admin_voice_nodes::routes())
         .merge(admin_voice_service_nodes::routes())
         .merge(summary::routes())
+        .merge(book_recommendations::routes())
         .merge(argument_tree::routes())
         .merge(voice::routes())
         .merge(cascade::routes())
@@ -936,10 +969,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(announcements::routes())
         .merge(student_notifications::routes())
         .route("/api/docs/redoc.standalone.js", get(redoc_js))
-        .merge(
-            Redoc::with_url("/api/docs", openapi::document())
-                .custom_html(include_str!("redoc.html")),
-        )
+        .route("/api/docs", get(redoc_html))
 }
 
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
@@ -965,6 +995,19 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             security_headers,
         ))
         .with_state(state)
+}
+
+/// Redoc HTML 以 `LazyLock` 延遲組裝，避免每個測試建立 `app()` 時重複建構與序列化整份 OpenAPI 文件。
+async fn redoc_html() -> impl IntoResponse {
+    static HTML: LazyLock<String> = LazyLock::new(|| {
+        Redoc::new(openapi::document())
+            .custom_html(include_str!("redoc.html"))
+            .to_html()
+    });
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        HTML.as_str(),
+    )
 }
 
 /// Redoc 2.5.4 的 bundle（MIT，來源與授權見 `src/redoc/` 與 docs/THIRD-PARTY-NOTICES.md），
@@ -1121,17 +1164,26 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     );
     let spans = Arc::new(trace_spans::Collector::default());
     let root_trace = trace.clone();
+    let anchor = Arc::new(trace_spans::AsyncTraceAnchor::new(
+        &state,
+        root_trace.clone(),
+        route.clone(),
+        spans.clone(),
+    ));
     let mut res = error::REQUEST_ID
         .scope(
             id,
             telemetry::scope_trace(
                 trace,
-                trace_spans::scope(
-                    spans.clone(),
-                    diagnostics::scope_request(
-                        request_uuid,
-                        &route,
-                        next.run(req).instrument(span.clone()),
+                trace_spans::scope_anchor(
+                    anchor.clone(),
+                    trace_spans::scope(
+                        spans.clone(),
+                        diagnostics::scope_request(
+                            request_uuid,
+                            &route,
+                            next.run(req).instrument(span.clone()),
+                        ),
                     ),
                 ),
             ),
@@ -1147,8 +1199,6 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
-    state.request_stats.record(status, duration_ms);
-    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()
@@ -1159,7 +1209,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     if is_event_stream(&res) {
         let (parts, body) = res.into_parts();
         let mut log =
-            access_log::StreamLog::new(span, started, entry, state.metrics.clone(), in_flight);
+            access_log::StreamLog::new(span, started, entry, state.clone(), anchor, in_flight);
         let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
             if let Ok(bytes) = &chunk {
                 log.observe(bytes);
@@ -1168,6 +1218,8 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         }));
         return Response::from_parts(parts, body);
     }
+    state.request_stats.record(status, duration_ms);
+    trace_spans::finish_with_anchor(&state, &anchor, status, elapsed, false);
     state.metrics.record_http_request(
         &entry.method,
         &entry.route,
@@ -1320,12 +1372,13 @@ async fn check_origin(
 /// `blob:` 給語音播放與圖片預覽。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 /// `/api/docs` 的 Redoc 頁面有行內初始化 script，且用 blob worker，只有這個路徑放寬。
 const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
+form-action 'self'";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";

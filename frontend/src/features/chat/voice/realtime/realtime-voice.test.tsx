@@ -300,6 +300,37 @@ describe('server voice conversation', () => {
     expect(await startButton()).toBeEnabled()
   })
 
+  it.each([
+    ['noSpeech', /沒有聽到內容/],
+    ['recognitionFailed', /這句話沒有辨識成功/],
+    ['turnFailed', /AI 這一輪沒有回覆成功，語音還在進行/],
+    ['reconnected', /已自動重新連上/],
+  ] as const)('keeps the voice session on and tells the student about %s', async (notice, text) => {
+    const { cb } = await startLive()
+    act(() => cb.onNotice(notice))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(session.close).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: '結束語音對話' })).toBeInTheDocument()
+  })
+
+  it('clears a “say it again” reminder as soon as the student speaks again', async () => {
+    const { cb } = await startLive()
+    act(() => cb.onNotice('noSpeech'))
+    await screen.findByText(/沒有聽到內容/)
+    act(() => {
+      cb.onPhase('listening')
+      cb.onTranscript('合成的語音發言')
+    })
+    await waitFor(() => expect(screen.queryByText(/沒有聽到內容/)).not.toBeInTheDocument())
+  })
+
+  it('does not clear a real failure notice when the student speaks', async () => {
+    const { cb } = await startLive()
+    act(() => cb.onClosed('lost'))
+    await screen.findByText(/語音連線中斷了/)
+    expect(screen.getByText(/語音連線中斷了/)).toBeInTheDocument()
+  })
+
   it('explains a denied microphone without falling back', async () => {
     const { cb } = await startLive()
     act(() => cb.onClosed('permission'))

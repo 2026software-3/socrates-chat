@@ -23,13 +23,13 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
-        SystemAiUnavailable,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
+        StructuredRequest, SystemAiUnavailable,
     },
     ai_providers::{self, Provider},
     classroom_ai_store,
     diagnostics::Failure,
-    genai_provider::{AiTarget, GenaiClient, GenaiProvider},
+    genai_provider::{AiTarget, GenaiClient, GenaiProvider, adapter_supports_structured_chat},
     pii::MaskingAi,
     system_key_store,
     teacher_key_store::{self as keys, KeyStatus, UsableKey},
@@ -482,9 +482,12 @@ impl Drop for UsageGuard {
     }
 }
 
-#[async_trait]
-impl AiProvider for Routed {
-    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+impl Routed {
+    async fn route_stream(
+        &self,
+        req: AiRequest,
+        schema: Option<ReplySchema>,
+    ) -> Result<AiStream, AiError> {
         // 先試主模型的每把 key，全部因限流、額度用盡或失效不能用，才換下一個備援（F-40.6）；
         // 只在尚未送出任何內容時換，其餘錯誤照原樣回給呼叫端。
         for target in &self.targets {
@@ -497,7 +500,11 @@ impl AiProvider for Routed {
                 }
                 let gp = self.provider_for(target, key);
                 let guard = self.guard(target, key, &gp);
-                let mut stream = match gp.stream_chat(req.clone()).await {
+                let opened = match &schema {
+                    Some(schema) => gp.stream_chat_structured(req.clone(), schema.clone()).await,
+                    None => gp.stream_chat(req.clone()).await,
+                };
+                let mut stream = match opened {
                     Ok(s) => s,
                     Err(e) => match failover_status(&e) {
                         Some(status) => {
@@ -539,6 +546,30 @@ impl AiProvider for Routed {
             }
         }
         Err(self.all_keys_failed())
+    }
+}
+
+#[async_trait]
+impl AiProvider for Routed {
+    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+        self.route_stream(req, None).await
+    }
+
+    /// 備援模型也算：只要有一個目標不支援，就整條路由都用分隔標記格式，不在換模型時才改格式。
+    fn supports_structured_chat(&self) -> bool {
+        !self.targets.is_empty()
+            && self
+                .targets
+                .iter()
+                .all(|target| adapter_supports_structured_chat(target.provider.adapter))
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.route_stream(req, Some(schema)).await
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {

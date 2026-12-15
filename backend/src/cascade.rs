@@ -490,7 +490,7 @@ pub(crate) struct VoiceQuery {
     path = "/api/conversations/{id}/voice",
     tag = "conversations",
     summary = "語音對話 WebSocket（實驗，預設關閉）",
-    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，會中斷整個語音會話）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`（`GET /api/admin/metrics`）。",
+    description = "升級後只放行音訊相關的 realtime 事件。一輪語音回合失敗時，伺服器送出 `socrates.turn.failed`，`code` 是原因碼：`vad_failed`（語音活動偵測出錯）、`asr_failed`（辨識失敗，已重試仍失敗）、`submit_failed`（辨識後送出訊息失敗，例如維護模式）、`ai_failed`（AI 回覆失敗）、`tts_failed`（語音合成失敗）、`classroom_ai_unavailable`（教室的 AI 服務無法使用）。`vad_failed`、`asr_failed`、`ai_failed`、`tts_failed` 帶 `\"recoverable\": true`：只是這一輪失敗，會話還在，可以直接再說一次（連續多次語音活動偵測失敗仍會結束會話）；其餘原因結束會話。辨識結果沒有內容時伺服器送 `socrates.turn.discarded`（`reason: empty_transcript`），不結束會話。舊版節點（`/api/admin/voice-nodes`）送出的 `socrates.turn.failed` 可能不帶 `code`。每次失敗都會計入 `socrates_voice_turn_failures_total{reason}`，每句話走到漏斗的哪一關計入 `socrates_voice_turn_funnel_total{stage}`（`GET /api/admin/metrics`）。",
     params(
         ("id" = Uuid, Path, description = "對話 ID"),
         ("language" = Option<String>, Query, description = "學生目前的介面語言（`zh-TW`／`en`／`es`）。伺服器直接協調的語音以它辨識、合成，這場語音送出的每則訊息也以它為這一回合的對話語言；省略時沿用對話目前的語言")
@@ -516,13 +516,19 @@ pub(crate) async fn socket(
         Some(l) if matches!(l.as_str(), "zh-TW" | "en" | "es") => Some(l),
         Some(_) => return Err(ApiError::invalid_language()),
     };
+    // 有健康的獨立語音節點（S-21）就用它；沒有才退回內建協調器或舊的 cascade 節點
+    let use_session_node = state
+        .voice_service_nodes
+        .session_available(&state.pool)
+        .await;
     let direct_engine = state.voice_engine.clone();
-    if direct_engine.as_ref().is_some_and(|e| e.is_pooled())
+    if !use_session_node
+        && direct_engine.as_ref().is_some_and(|e| e.is_pooled())
         && !state.voice_service_nodes.available(&state.pool).await
     {
         return Err(reject(UNAVAILABLE, "no_healthy_service_node"));
     }
-    let candidates = if direct_engine.is_some() {
+    let candidates = if use_session_node || direct_engine.is_some() {
         Vec::new()
     } else {
         let c = state.voice_nodes.candidates(&state, &[]).await;
@@ -547,6 +553,34 @@ pub(crate) async fn socket(
         Ok(upgrade) => upgrade,
         Err(rejection) => return Ok(rejection.into_response()),
     };
+    if use_session_node {
+        // 場次上限由節點自己管（503 `at_capacity`）；這裡只擋「一位學生同時一場」。
+        // 這個場次計在 `open_direct` 的 Env 計數上，與它的 Drop 對稱，不會洩漏。
+        let session = state
+            .voice_sessions
+            .open_direct(cu.user.id, id, None)
+            .map_err(|e| match e {
+                OpenError::UserBusy => reject(
+                    ApiError::conflict("voice_session_active", "已有進行中的語音對話"),
+                    "session_active",
+                ),
+                OpenError::NoNode => reject(UNAVAILABLE, "at_capacity"),
+            })?;
+        let claim = state
+            .voice_service_nodes
+            .claim_session(&state.pool, &[])
+            .await
+            .ok_or_else(|| reject(UNAVAILABLE, "no_healthy_service_node"))?;
+        let language = match language {
+            Some(l) => crate::voice_orchestrator::SessionLanguage::Requested(l),
+            None => crate::voice_orchestrator::SessionLanguage::Conversation(conversation.language),
+        };
+        return Ok(upgrade
+            .max_message_size(MAX_FRAME_BYTES)
+            .on_upgrade(move |client| {
+                crate::voice_node_relay::run(client, session, Some(claim), language, state)
+            }));
+    }
     if let Some(engine) = direct_engine {
         let session = state
             .voice_sessions

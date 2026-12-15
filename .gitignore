@@ -23,7 +23,14 @@ cascade-refs/
 __pycache__/
 *.pyc
 
+# Local diagnostics and scratch files; never commit real conversation metadata.
+/tmp/
+
 .claude/
 skills-lock.json
 
 .impeccable/
+
+# 本機帳號資料與 Cloudflare 快取，不進版控
+/docs/account.csv
+/.cloudflare/cache/

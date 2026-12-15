@@ -14,13 +14,11 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
-import { Skeleton } from '@/components/vedute/skeleton'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
 import { dictionaries, errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
-import type { Available, Me } from '@/lib/types'
-import { useFetch } from '@/lib/use-fetch'
+import type { EnrolledClassroom, Me } from '@/lib/types'
 
 const DISPLAY_NAME_MAX = 30
 
@@ -87,7 +85,7 @@ function ProfileCard({ me, update, showToast }: { me: Me; update: (me: Me) => vo
         <DisplayNameRow name={name} update={update} showToast={showToast} />
         <InfoRow icon={Mail} label={t('account.email')}>{me.email ?? '—'}</InfoRow>
         <InfoRow icon={ShieldCheck} label={t('account.roles')}>{roles}</InfoRow>
-        <InfoRow icon={School} label={t('account.profile.classrooms')}><Classrooms /></InfoRow>
+        <InfoRow icon={School} label={t('account.profile.classrooms')}><Classrooms classrooms={me.classrooms} /></InfoRow>
       </div>
     </section>
   )
@@ -112,14 +110,27 @@ function InfoRow({ icon, label, children }: { icon: LucideIcon; label: string; c
   )
 }
 
-/** 所屬教室取自學生看得到的教室活動（同「我的教室」），還沒有活動的教室要等後端提供名單。 */
-function Classrooms() {
+/** 所屬教室直接來自 `/api/me`（含尚無活動與已封存教室，排除已移出名單或已刪除教室）。 */
+function Classrooms({ classrooms }: { classrooms: EnrolledClassroom[] }) {
   const t = useT()
   const { lang } = useI18n()
-  const { data, loading } = useFetch<Available>(`/api/catalog?language=${lang}`)
-  if (loading && !data) return <Skeleton className="h-5 w-48" />
-  const names = [...new Set((data?.activities ?? []).map((a) => a.classroom_name))].sort((a, b) => a.localeCompare(b, lang))
-  return names.length > 0 ? names.join('、') : <span className="text-ink-soft">{t('account.profile.noClassrooms')}</span>
+  if (classrooms.length === 0) {
+    return <span className="text-ink-soft">{t('account.profile.noClassrooms')}</span>
+  }
+  const sorted = [...classrooms].sort((a, b) => a.name.localeCompare(b.name, lang))
+  return (
+    <span>
+      {sorted.map((room, i) => (
+        <span key={room.id}>
+          {i > 0 ? '、' : null}
+          {room.name}
+          {room.is_archived ? (
+            <span className="ml-1 text-ink-soft">（{t('archiveView.archived')}）</span>
+          ) : null}
+        </span>
+      ))}
+    </span>
+  )
 }
 
 function DisplayNameRow({ name, update, showToast }: { name: string | null; update: (me: Me) => void; showToast: ShowToast }) {

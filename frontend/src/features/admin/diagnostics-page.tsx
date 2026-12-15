@@ -23,6 +23,8 @@ import {
   AdminEmptyState,
   AdminErrorAlert,
   AdminStatusBadge,
+  AutoRefreshControl,
+  CopyIdButton,
   type AdminTone,
 } from '@/features/admin/admin-ui'
 import {
@@ -105,7 +107,11 @@ export function DiagnosticsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.diag.title')} description={t('admin.diag.intro')} />
+      <PageHeader
+        title={t('admin.diag.title')}
+        description={t('admin.diag.intro')}
+        actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
+      />
 
       <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.diag.lookup')}</p>
 
@@ -340,7 +346,10 @@ export function DiagnosticsPage() {
                           <AdminStatusBadge tone={statusTone(event.status)}>{String(event.status)}</AdminStatusBadge>
                         </td>
                         <td className="type-note max-w-44 break-all px-4 py-3 text-ink-soft tabular-nums">
-                          {event.request_id}
+                          <span className="inline-flex items-center gap-1">
+                            <span>{event.request_id}</span>
+                            <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
+                          </span>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Button
@@ -394,7 +403,12 @@ export function DiagnosticsPage() {
                       <Meta
                         icon={Hash}
                         label={t('admin.diag.requestId')}
-                        value={<span className="break-all tabular-nums">{event.request_id}</span>}
+                        value={
+                          <span className="inline-flex items-center gap-1 break-all tabular-nums">
+                            <span>{event.request_id}</span>
+                            <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
+                          </span>
+                        }
                       />
                     </div>
                     {open ? (
@@ -538,8 +552,10 @@ function EventDetails({
         <Button type="button" variant="quiet" onClick={() => onFilter({ request_id: event.request_id })}>
           {t('admin.diag.sameRequest')}
         </Button>
+        <CopyIdButton value={event.request_id} label={t('admin.copy.requestId')} />
         {event.trace_id ? (
           <>
+            <CopyIdButton value={event.trace_id} label={t('admin.copy.traceId')} />
             <Button type="button" variant="quiet" onClick={() => onFilter({ trace_id: event.trace_id ?? '' })}>
               {t('admin.diag.sameTrace')}
             </Button>

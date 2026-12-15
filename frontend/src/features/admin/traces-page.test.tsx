@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { TracesPage } from '@/features/admin/traces-page'
 import type { TraceSummary } from '@/features/admin/trace-model'
@@ -47,7 +47,7 @@ function mockTraces(respond: (params: URLSearchParams) => Response = () => pageO
 const last = (queries: URLSearchParams[]) => queries[queries.length - 1]
 
 describe('TracesPage', () => {
-  it('lists stored traces with outcome, duration and a link to each waterfall', async () => {
+  it('lists stored traces with outcome, duration, copy button and a link to each waterfall', async () => {
     mockMe(makeMe({ admin: true }))
     mockTraces()
 
@@ -60,12 +60,13 @@ describe('TracesPage', () => {
     expect(within(rows[1]).getByText('/api/conversations/{id}/messages')).toBeInTheDocument()
     expect(within(rows[1]).getByText('500')).toBeInTheDocument()
     expect(within(rows[1]).getByText('3.20 s')).toBeInTheDocument()
+    expect(within(rows[1]).getByRole('button', { name: '複製 Trace ID' })).toBeInTheDocument()
     expect(within(rows[1]).getByRole('link', { name: '查看瀑布圖' })).toHaveAttribute('href', `/admin/traces/${SLOW_ID}`)
     expect(within(rows[2]).getByText('2.10 s')).toBeInTheDocument()
     expect(within(rows[2]).getByText(/已截斷/)).toBeInTheDocument()
   })
 
-  it('sends the route, outcome and minimum duration filters and keeps them in the URL', async () => {
+  it('sends the route, outcome, min duration, time window and sort filters and keeps them in the URL', async () => {
     mockMe(makeMe({ admin: true }))
     const queries = mockTraces()
     const user = userEvent.setup()
@@ -73,26 +74,57 @@ describe('TracesPage', () => {
     renderApp(<TracesPage />, { route: '/admin/traces' })
     await screen.findByRole('table', { name: '追蹤' })
 
+    await user.type(screen.getByLabelText('起（含）'), '2026-12-01T00:00')
+    await user.type(screen.getByLabelText('迄（不含）'), '2026-12-03T12:00')
     await user.type(screen.getByLabelText('路由'), '/api/catalog')
     await user.selectOptions(screen.getByLabelText('結果'), 'error')
     await user.type(screen.getByLabelText('最短耗時（毫秒）'), '1500')
+    await user.selectOptions(screen.getByLabelText('排序'), 'newest')
     await user.click(screen.getByRole('button', { name: '查詢' }))
 
     await waitFor(() => expect(last(queries).get('min_duration_ms')).toBe('1500'))
     expect(last(queries).get('route')).toBe('/api/catalog')
     expect(last(queries).get('status')).toBe('error')
+    expect(last(queries).get('sort')).toBe('newest')
+    expect(last(queries).get('from')).toBe(new Date('2026-12-01T00:00').toISOString())
+    expect(last(queries).get('to')).toBe(new Date('2026-12-03T12:00').toISOString())
     expect(last(queries).get('limit')).toBe('50')
+  })
+
+  it('validates a direct trace ID jump and navigates cleanly when valid', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockTraces()
+    server.use(
+      http.get(`/api/admin/traces/${SLOW_ID}`, () =>
+        HttpResponse.json({ trace_id: SLOW_ID, spans: [] }),
+      ),
+    )
+    const user = userEvent.setup()
+
+    renderApp(null, { route: '/admin/traces' })
+    await screen.findByRole('table', { name: '追蹤' })
+
+    await user.type(screen.getByLabelText('依 Trace ID 直達'), 'not-valid')
+    await user.click(screen.getByRole('button', { name: '前往追蹤' }))
+    expect(await screen.findByText('Trace ID 必須是 32 位小寫十六進位。')).toBeInTheDocument()
+
+    await user.clear(screen.getByLabelText('依 Trace ID 直達'))
+    await user.type(screen.getByLabelText('依 Trace ID 直達'), SLOW_ID)
+    await user.click(screen.getByRole('button', { name: '前往追蹤' }))
+    expect(await screen.findByRole('heading', { name: '追蹤詳情' })).toBeInTheDocument()
   })
 
   it('starts from the filters in the URL, as linked from the metrics page', async () => {
     mockMe(makeMe({ admin: true }))
     const queries = mockTraces()
 
-    renderApp(<TracesPage />, { route: '/admin/traces?route=%2Fapi%2Fcatalog' })
+    renderApp(<TracesPage />, { route: '/admin/traces?route=%2Fapi%2Fcatalog&sort=newest' })
 
     await screen.findByRole('table', { name: '追蹤' })
     expect(queries[0]?.get('route')).toBe('/api/catalog')
+    expect(queries[0]?.get('sort')).toBe('newest')
     expect(screen.getByLabelText('路由')).toHaveValue('/api/catalog')
+    expect(screen.getByLabelText('排序')).toHaveValue('newest')
   })
 
   it('shows different empty states with and without filters', async () => {

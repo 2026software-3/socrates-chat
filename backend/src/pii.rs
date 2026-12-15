@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use regex::Regex;
 
 use crate::ai::{
-    AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion, StructuredRequest,
 };
 
 /// 台灣市話區碼（去掉開頭的 0）；較長的放前面，讓 `037` 不會先被當成 `03`。
@@ -70,6 +70,13 @@ fn replace_isolated(text: &str, re: &Regex, placeholder: &str) -> Option<String>
     Some(out)
 }
 
+fn mask_request(req: &mut AiRequest) {
+    req.system = mask(std::mem::take(&mut req.system));
+    for turn in &mut req.messages {
+        turn.content = mask(std::mem::take(&mut turn.content));
+    }
+}
+
 /// 在送出前遮蔽請求中所有文字（系統提示與每則訊息）的 `AiProvider`。
 pub struct MaskingAi {
     inner: Arc<dyn AiProvider>,
@@ -103,11 +110,21 @@ impl AiProvider for MaskingAi {
     }
 
     async fn stream_chat(&self, mut req: AiRequest) -> Result<AiStream, AiError> {
-        req.system = mask(std::mem::take(&mut req.system));
-        for turn in &mut req.messages {
-            turn.content = mask(std::mem::take(&mut turn.content));
-        }
+        mask_request(&mut req);
         self.inner.stream_chat(req).await
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.inner.supports_structured_chat()
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        mut req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        mask_request(&mut req);
+        self.inner.stream_chat_structured(req, schema).await
     }
 }
 

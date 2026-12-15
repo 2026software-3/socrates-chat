@@ -4,21 +4,39 @@ import { Clock, Hash, Tag } from 'lucide-react'
 import { PageHeader } from '@/components/page'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
+import { TimeSeriesBarChart } from '@/features/admin/admin-charts'
 import {
   AdminCard,
   AdminEmptyState,
   AdminErrorAlert,
   AdminSectionSkeleton,
   AdminStatusBadge,
+  AutoRefreshControl,
   PeriodSelector,
 } from '@/features/admin/admin-ui'
 import { PERIODS, type Period } from '@/features/admin/diagnostics-model'
-import type { ErrorFingerprintItem, ErrorFingerprintList } from '@/features/admin/trace-model'
-import { useI18n, useT } from '@/i18n'
+import {
+  FINGERPRINT_LEVELS,
+  type ErrorFingerprintItem,
+  type ErrorFingerprintList,
+  type FingerprintLevelFilter,
+} from '@/features/admin/trace-model'
+import { useI18n, useT, type MessageKey } from '@/i18n'
 import { useFetch } from '@/lib/use-fetch'
 
 function periodFrom(value: string | null): Period {
   return PERIODS.find((p) => p === value) ?? '24h'
+}
+
+function levelFrom(value: string | null): FingerprintLevelFilter {
+  const normalized = value?.toLowerCase() ?? ''
+  return normalized === 'error' || normalized === 'warn' ? normalized : ''
+}
+
+const LEVEL_FILTER_LABEL: Record<FingerprintLevelFilter, MessageKey> = {
+  '': 'admin.fp.level.all',
+  error: 'admin.fp.level.error',
+  warn: 'admin.fp.level.warn',
 }
 
 export function ErrorFingerprintsPage() {
@@ -26,16 +44,32 @@ export function ErrorFingerprintsPage() {
   const { lang } = useI18n()
   const [params, setParams] = useSearchParams()
   const period = periodFrom(params.get('period'))
-  const list = useFetch<ErrorFingerprintList>(`/api/admin/error-fingerprints?period=${period}`)
+  const level = levelFrom(params.get('level'))
+
+  const query = new URLSearchParams({ period })
+  if (level) query.set('level', level)
+  const list = useFetch<ErrorFingerprintList>(`/api/admin/error-fingerprints?${query.toString()}`)
+
   const date = useMemo(
     () => new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'medium' }),
     [lang],
   )
   const number = useMemo(() => new Intl.NumberFormat(lang), [lang])
 
+  const updateParams = (nextPeriod: Period, nextLevel: FingerprintLevelFilter) => {
+    const next = new URLSearchParams()
+    if (nextPeriod !== '24h') next.set('period', nextPeriod)
+    if (nextLevel) next.set('level', nextLevel)
+    setParams(next)
+  }
+
   return (
     <div className="space-y-6">
-      <PageHeader title={t('admin.fp.title')} description={t('admin.fp.intro')} />
+      <PageHeader
+        title={t('admin.fp.title')}
+        description={t('admin.fp.intro')}
+        actions={<AutoRefreshControl loading={list.loading} onRefresh={list.reload} />}
+      />
 
       <p className="type-note border-l border-caeruleum py-1 pl-3 text-ink-soft">{t('admin.fp.privacy')}</p>
 
@@ -48,7 +82,22 @@ export function ErrorFingerprintsPage() {
         </Button>
       </nav>
 
-      <PeriodSelector value={period} onChange={(next) => setParams(next === '24h' ? {} : { period: next })} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PeriodSelector value={period} onChange={(next) => updateParams(next, level)} />
+        <div role="group" aria-label={t('admin.fp.levelFilter')} className="flex flex-wrap gap-2">
+          {FINGERPRINT_LEVELS.map((opt) => (
+            <Button
+              key={opt || 'all'}
+              type="button"
+              variant={opt === level ? 'primary' : 'quiet'}
+              aria-pressed={opt === level}
+              onClick={() => updateParams(period, opt)}
+            >
+              {t(LEVEL_FILTER_LABEL[opt])}
+            </Button>
+          ))}
+        </div>
+      </div>
 
       {list.loading && !list.data ? <AdminSectionSkeleton rows={3} /> : null}
       {list.error ? <AdminErrorAlert error={list.error} onRetry={list.reload} /> : null}
@@ -79,12 +128,15 @@ function FingerprintCard({
   number: Intl.NumberFormat
 }) {
   const t = useT()
+  const isError = item.level.toLowerCase() === 'error'
   const labels = [item.class, item.error_code].filter(Boolean).join(' · ')
+  const peak = Math.max(...item.trend.map((p) => p.count), 0)
+
   return (
     <AdminCard className="space-y-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <AdminStatusBadge tone={item.level === 'ERROR' ? 'error' : 'draft'}>{item.level}</AdminStatusBadge>
+          <AdminStatusBadge tone={isError ? 'error' : 'draft'}>{item.level.toUpperCase()}</AdminStatusBadge>
           <h2 className="type-body-strong break-all text-ink">{item.location}</h2>
         </div>
         <span className="type-h3 text-ink tabular-nums">
@@ -105,7 +157,15 @@ function FingerprintCard({
           value={<time dateTime={item.last_seen}>{date.format(new Date(item.last_seen))}</time>}
         />
       </div>
-      <Trend item={item} bucket={bucket} number={number} />
+      <TimeSeriesBarChart
+        points={item.trend.map((p) => ({ bucket: p.bucket, total: p.count }))}
+        bucket={bucket}
+        singleTone={isError ? 'error' : 'ochra'}
+        height={72}
+        ariaLabel={t(bucket === 'hour' ? 'admin.fp.trendHour' : 'admin.fp.trendDay', {
+          peak: number.format(peak),
+        })}
+      />
       {item.last_trace_id ? (
         <div>
           <Button asChild variant="quiet">
@@ -114,36 +174,5 @@ function FingerprintCard({
         </div>
       ) : null}
     </AdminCard>
-  )
-}
-
-function Trend({
-  item,
-  bucket,
-  number,
-}: {
-  item: ErrorFingerprintItem
-  bucket: 'hour' | 'day'
-  number: Intl.NumberFormat
-}) {
-  const t = useT()
-  const peak = Math.max(...item.trend.map((p) => p.count), 0)
-  if (item.trend.length === 0 || peak === 0) return null
-  const height = 24
-  return (
-    <svg
-      viewBox={`0 0 ${item.trend.length} ${height}`}
-      preserveAspectRatio="none"
-      className="h-8 w-full"
-      role="img"
-      focusable="false"
-      aria-label={t(bucket === 'hour' ? 'admin.fp.trendHour' : 'admin.fp.trendDay', { peak: number.format(peak) })}
-    >
-      <rect x="0" y={height - 1} width={item.trend.length} height="1" className="fill-ink-faint" />
-      {item.trend.map((point, i) => {
-        const h = Math.max((point.count / peak) * (height - 1), point.count > 0 ? 1 : 0)
-        return <rect key={point.bucket} x={i + 0.1} y={height - 1 - h} width="0.8" height={h} className="fill-caeruleum" />
-      })}
-    </svg>
   )
 }

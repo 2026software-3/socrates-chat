@@ -701,6 +701,8 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/admin/diagnostics/fingerprints` | `admin/error-fingerprints-page.tsx` | 錯誤指紋（F-42.4，尚無 Figma 畫面，待設計確認） |
 | `/admin/traces` | `admin/traces-page.tsx` | 慢請求清單（F-42.4，尚無 Figma 畫面，待設計確認） |
 | `/admin/traces/:traceId` | `admin/trace-detail-page.tsx` | Span 瀑布圖（F-42.4，尚無 Figma 畫面，待設計確認） |
+| `/admin/ai-jobs` | `admin/admin-ai-jobs-page.tsx` | AI 任務監控（沿用 Vedute 元件與殼層） |
+| `/admin/audit-logs` | `admin/audit-logs-page.tsx` | 稽核紀錄（沿用 Vedute 元件與殼層） |
 | `/admin/announcements` | `announcements/admin-announcements-page.tsx` | 公告與維護模式（S-15） |
 | `/admin/system-ai` | `keys/system-ai-page.tsx` | 系統 AI 設定 |
 | `/admin/teachers/keys` | `keys/admin-keys-page.tsx` | 教師金鑰 |

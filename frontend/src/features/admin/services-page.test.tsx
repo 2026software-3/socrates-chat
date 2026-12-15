@@ -12,21 +12,24 @@ import type {
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const row = (overrides: Partial<ServiceRow>): ServiceRow => ({
-  name: 'asr',
-  label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
-  impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
-  target: 'cascade-whisper:8101/openapi.json',
-  status: 'healthy',
-  failure: null,
-  response_time_ms: 42,
-  checked_at: new Date().toISOString(),
-  last_healthy_at: '2026-11-22T01:00:00Z',
-  status_since: new Date(Date.now() - 2 * 3600_000).toISOString(),
-  availability: 0.9987,
-  recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
-  ...overrides,
-})
+const row = (overrides: Partial<ServiceRow>): ServiceRow => {
+  const now = Date.now()
+  return {
+    name: 'asr',
+    label: { 'zh-TW': '語音辨識', en: 'Speech recognition' },
+    impact: { 'zh-TW': '語音輸入', en: 'Voice input' },
+    target: 'cascade-whisper:8101/openapi.json',
+    status: 'healthy',
+    failure: null,
+    response_time_ms: 42,
+    checked_at: new Date(now).toISOString(),
+    last_healthy_at: '2026-11-22T01:00:00Z',
+    status_since: new Date(now - 2 * 3600_000).toISOString(),
+    availability: 0.9987,
+    recent_events: [{ status: 'healthy', occurred_at: '2026-11-22T00:00:00Z', failure: null }],
+    ...overrides,
+  }
+}
 
 const DATABASE = row({
   name: 'database',
@@ -317,6 +320,7 @@ const serviceNode = (overrides: Partial<VoiceServiceNodeRow>): VoiceServiceNodeR
   healthy: true,
   in_flight: 2,
   read_only: false,
+  token_set: false,
   ...overrides,
 })
 
@@ -341,6 +345,7 @@ const nodeBody = (overrides: Record<string, unknown> = {}) => ({
   healthy: true,
   in_flight: 0,
   read_only: false,
+  token_set: false,
   ...overrides,
 })
 
@@ -389,6 +394,93 @@ describe('voice service nodes on the services page', () => {
     await waitFor(() => expect(posted).toEqual({ name: 'new-asr', kind: 'asr', url: 'http://100.64.0.2:8101/v1' }))
     expect(await screen.findByText('new-asr')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('adds a standalone voice node by host and port and shows the session kind', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes: VoiceServiceNodeRow[] = []
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let posted: unknown
+    server.use(
+      http.post('/api/admin/voice-service-nodes', async ({ request }) => {
+        posted = await request.json()
+        nodes = [serviceNode({ label: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300' })]
+        return HttpResponse.json(nodeBody({ name: 'laptop-node', kind: 'session' }), { status: 201 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
+    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
+    expect(within(dialog).getByText(/只寫主機與埠/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/其他位址需用 https/)).toBeInTheDocument()
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+
+    await waitFor(() => expect(posted).toEqual({ name: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300' }))
+    await screen.findByText('laptop-node')
+    expect(inCard('laptop-node').getByText('獨立語音節點（S-21）')).toBeInTheDocument()
+  })
+
+  it('sets the node token when adding a session node and never shows it again', async () => {
+    mockMe(makeMe({ admin: true }))
+    let nodes: VoiceServiceNodeRow[] = []
+    mockServices(() => view([DATABASE], { voice_service_nodes: nodes }))
+    let posted: unknown
+    server.use(
+      http.post('/api/admin/voice-service-nodes', async ({ request }) => {
+        posted = await request.json()
+        nodes = [serviceNode({ label: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300', token_set: true })]
+        return HttpResponse.json(nodeBody({ name: 'laptop-node', kind: 'session', token_set: true }), { status: 201 })
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '新增語音服務節點' }))
+    const dialog = await screen.findByRole('dialog')
+
+    await userEvent.type(within(dialog).getByLabelText('名稱'), 'laptop-node')
+    await userEvent.click(within(dialog).getByRole('button', { name: '獨立語音節點（S-21）' }))
+    await userEvent.type(within(dialog).getByLabelText('網址'), 'http://100.64.0.2:8300')
+    await userEvent.type(within(dialog).getByLabelText('連線密鑰（選填）'), 'laptop-secret')
+    await userEvent.click(within(dialog).getByRole('button', { name: '新增' }))
+
+    await waitFor(() =>
+      expect(posted).toEqual({ name: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300', token: 'laptop-secret' }),
+    )
+    await screen.findByText('laptop-node')
+    expect(inCard('laptop-node').getByText('已設定密鑰')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('laptop-secret')
+  })
+
+  it('clears a session node token from the edit dialog', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() =>
+      view([DATABASE], {
+        voice_service_nodes: [
+          serviceNode({ label: 'laptop-node', kind: 'session', url: 'http://100.64.0.2:8300', token_set: true }),
+        ],
+      }),
+    )
+    let patched: unknown
+    server.use(
+      http.patch('/api/admin/voice-service-nodes/:id', async ({ request }) => {
+        patched = await request.json()
+        return HttpResponse.json(nodeBody({ name: 'laptop-node', kind: 'session' }))
+      }),
+    )
+    renderApp(<ServicesPage />)
+    await userEvent.click(await screen.findByRole('button', { name: '編輯 laptop-node' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('目前已設定密鑰。留空保持不變，但變更主機或埠會清除；輸入新值會更換。')).toBeInTheDocument()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '清除密鑰' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: '儲存' }))
+
+    await waitFor(() =>
+      expect(patched).toEqual({ name: 'laptop-node', url: 'http://100.64.0.2:8300', status: 'active', token: '' }),
+    )
   })
 
   it('shows the server error and keeps the dialog open', async () => {
@@ -468,5 +560,14 @@ describe('voice service nodes on the services page', () => {
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(screen.getByText('gpu-tts')).toBeInTheDocument()
+  })
+
+  it('shows the uptime timeline strip and auto-refresh control', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockServices(() => view([DATABASE, TTS]))
+    renderApp(<ServicesPage />)
+    expect(await screen.findByLabelText('自動更新頻率')).toBeInTheDocument()
+    const timelines = await screen.findAllByRole('img', { name: '狀態時間軸' })
+    expect(timelines).toHaveLength(2)
   })
 })

@@ -156,6 +156,9 @@ export type AreaSubTabsProps = {
 
 export function AreaSubTabs({ tabs, pathname, className }: AreaSubTabsProps) {
   const t = useT()
+  const activeTabTo = tabs
+    .filter((tab) => pathname === tab.to || pathname.startsWith(`${tab.to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0]?.to
   return (
     <nav
       aria-label={t('shell.nav.subPages')}
@@ -165,7 +168,7 @@ export function AreaSubTabs({ tabs, pathname, className }: AreaSubTabsProps) {
       )}
     >
       {tabs.map((tab) => {
-        const isCurrent = pathname === tab.to
+        const isCurrent = tab.to === activeTabTo
         return (
           <Link
             key={tab.to}

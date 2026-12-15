@@ -2,7 +2,11 @@ use std::{sync::Arc, time::Instant};
 
 use tracing::Span;
 
-use crate::metrics::{InFlightGuard, Metrics};
+use crate::{
+    AppState,
+    metrics::{InFlightGuard, Metrics},
+    trace_spans::{self, AsyncTraceAnchor},
+};
 
 pub(crate) const FALLBACK_ROUTE: &str = "<fallback>";
 
@@ -124,7 +128,8 @@ pub(crate) struct StreamLog {
     started: Instant,
     entry: Option<RequestLogEntry>,
     outcome: SseOutcome,
-    metrics: Arc<Metrics>,
+    state: AppState,
+    anchor: Arc<AsyncTraceAnchor>,
     _in_flight: InFlightGuard,
 }
 
@@ -133,7 +138,8 @@ impl StreamLog {
         span: Span,
         started: Instant,
         entry: RequestLogEntry,
-        metrics: Arc<Metrics>,
+        state: AppState,
+        anchor: Arc<AsyncTraceAnchor>,
         in_flight: InFlightGuard,
     ) -> Self {
         Self {
@@ -141,7 +147,8 @@ impl StreamLog {
             started,
             entry: Some(entry),
             outcome: SseOutcome::default(),
-            metrics,
+            state,
+            anchor,
             _in_flight: in_flight,
         }
     }
@@ -159,7 +166,17 @@ impl Drop for StreamLog {
         let elapsed = self.started.elapsed();
         entry.duration_ms = elapsed.as_millis() as u64;
         entry.error_code = self.outcome.error_code().map(str::to_string);
-        self.metrics.record_http_request(
+        self.state
+            .request_stats
+            .record(entry.status, entry.duration_ms);
+        trace_spans::finish_with_anchor(
+            &self.state,
+            &self.anchor,
+            entry.status,
+            elapsed,
+            entry.error_code.is_some(),
+        );
+        self.state.metrics.record_http_request(
             &entry.method,
             &entry.route,
             entry.status,

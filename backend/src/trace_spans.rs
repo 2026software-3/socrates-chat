@@ -11,7 +11,7 @@ use std::{
     future::Future,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -145,6 +145,10 @@ impl Collector {
         self.failure.load(Ordering::Relaxed)
     }
 
+    fn is_empty(&self) -> bool {
+        lock(&self.spans).is_empty()
+    }
+
     fn push(&self, record: SpanRecord) {
         let mut spans = lock(&self.spans);
         // 根 span 另外計算，所以子 span 最多 MAX_SPANS_PER_TRACE - 1 個。
@@ -154,11 +158,62 @@ impl Collector {
         }
         spans.push(record);
     }
+
+    fn merge(&self, other: &Self) {
+        if other.failure_seen() {
+            self.failure.store(true, Ordering::Relaxed);
+        }
+        if other.truncated.load(Ordering::Relaxed) {
+            self.truncated.store(true, Ordering::Relaxed);
+        }
+        let taken = std::mem::take(&mut *lock(&other.spans));
+        for record in taken {
+            self.push(record);
+        }
+    }
+}
+
+/// 跨過 HTTP 回應邊界（SSE 串流與背景 `tokio::spawn` 工作）的追蹤錨點，
+/// 讓衍生工作能把 span 合併回進行中的請求，或在請求結束後補寫進同一條 `trace_id`。
+pub(crate) struct AsyncTraceAnchor {
+    pool: PgPool,
+    capture: CaptureConfig,
+    metrics: Arc<crate::metrics::Metrics>,
+    root_trace: TraceContext,
+    route: String,
+    root_started_at: DateTime<Utc>,
+    root_http_status: AtomicU16,
+    parent_finished: AtomicBool,
+    parent_saved: AtomicBool,
+    parent_collector: Arc<Collector>,
+}
+
+impl AsyncTraceAnchor {
+    pub(crate) fn new(
+        state: &AppState,
+        root_trace: TraceContext,
+        route: String,
+        parent_collector: Arc<Collector>,
+    ) -> Self {
+        Self {
+            pool: state.pool.clone(),
+            capture: state.config.trace_capture,
+            metrics: state.metrics.clone(),
+            root_trace,
+            route,
+            root_started_at: Utc::now(),
+            root_http_status: AtomicU16::new(200),
+            parent_finished: AtomicBool::new(false),
+            parent_saved: AtomicBool::new(false),
+            parent_collector,
+        }
+    }
 }
 
 tokio::task_local! {
     static COLLECTOR: Arc<Collector>;
     static CURRENT_SPAN: Arc<Mutex<Option<&'static str>>>;
+    static ANCHOR: Arc<AsyncTraceAnchor>;
 }
 
 /// 讓 `future` 期間建立的 span 都收進 `collector`。
@@ -167,6 +222,85 @@ pub(crate) fn scope<F: Future>(
     future: F,
 ) -> impl Future<Output = F::Output> {
     COLLECTOR.scope(collector, future)
+}
+
+pub(crate) fn scope_anchor<F: Future>(
+    anchor: Arc<AsyncTraceAnchor>,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    ANCHOR.scope(anchor, future)
+}
+
+/// 讓 `tokio::spawn` 出去的背景／串流工作收集子 span，並沿用同一條請求 `trace_id` 保存。
+pub(crate) fn inherit_span_collector<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let future = Box::pin(future);
+    let anchor = ANCHOR.try_with(Arc::clone).ok();
+    async move {
+        let Some(anchor) = anchor else {
+            return future.await;
+        };
+        let task_collector = Arc::new(Collector::default());
+        let started = Instant::now();
+        let output = ANCHOR
+            .scope(
+                anchor.clone(),
+                COLLECTOR.scope(task_collector.clone(), future),
+            )
+            .await;
+        let elapsed = started.elapsed();
+        if !anchor.parent_finished.load(Ordering::Acquire) {
+            anchor.parent_collector.merge(&task_collector);
+            return output;
+        }
+        let failure = task_collector.failure_seen();
+        let slow = elapsed >= anchor.capture.slow_threshold;
+        let parent_saved = anchor.parent_saved.load(Ordering::Acquire);
+        if IGNORED_ROUTES.contains(&anchor.route.as_str())
+            || (!failure && !slow && (!parent_saved || task_collector.is_empty()))
+        {
+            return output;
+        }
+        if !anchor.parent_saved.swap(true, Ordering::AcqRel) {
+            let hour = u64::try_from(Utc::now().timestamp() / 3600).unwrap_or(0);
+            if !HOURLY_CAP.take(hour, MAX_STORED_TRACES_PER_HOUR) {
+                anchor.metrics.record_trace_span_dropped("hourly_cap");
+                tracing::warn!(class = "hourly_cap", "async trace write dropped");
+                return output;
+            }
+        }
+        let Ok(permit) = PENDING_WRITES.try_acquire() else {
+            anchor.metrics.record_trace_span_dropped("backlog");
+            tracing::warn!(class = "backlog", "async trace write dropped");
+            return output;
+        };
+        let status = anchor.root_http_status.load(Ordering::Relaxed).max(200);
+        let total_duration = (Utc::now() - anchor.root_started_at)
+            .to_std()
+            .unwrap_or(elapsed);
+        let rows = rows_for(
+            &task_collector,
+            &anchor.root_trace,
+            &anchor.route,
+            status,
+            failure,
+            total_duration,
+            Utc::now(),
+        );
+        match tokio::time::timeout(
+            WRITE_TIMEOUT,
+            write(&anchor.pool, &anchor.root_trace.trace_id, rows),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(class = %crate::error::db_error_class(&error), "async trace write failed")
+            }
+            Err(_) => tracing::warn!(class = "timeout", "async trace write failed"),
+        }
+        drop(permit);
+        output
+    }
 }
 
 /// 量測一個元件 span 的耗時並收進目前請求的收集器；不在請求內（背景工作）時不做任何事。
@@ -246,36 +380,57 @@ fn should_keep(
 }
 
 /// 請求結束時呼叫：決定要不要保存這條 trace，要的話在背景寫入。
-pub(crate) fn finish(
+pub(crate) fn finish_with_anchor(
     state: &AppState,
-    collector: &Collector,
-    trace: &TraceContext,
-    route: &str,
+    anchor: &AsyncTraceAnchor,
     status: u16,
     duration: Duration,
+    extra_failure: bool,
 ) {
-    if IGNORED_ROUTES.contains(&route) {
+    let collector = &anchor.parent_collector;
+    if extra_failure {
+        collector.failure.store(true, Ordering::Relaxed);
+    }
+    anchor.root_http_status.store(status, Ordering::Relaxed);
+    if IGNORED_ROUTES.contains(&anchor.route.as_str()) {
+        anchor.parent_finished.store(true, Ordering::Release);
         return;
     }
     let failure = collector.failure_seen();
     let roll = (uuid::Uuid::new_v4().as_u128() % 100) as u8;
-    if !should_keep(&state.config.trace_capture, status, failure, duration, roll) {
+    let keep = should_keep(&state.config.trace_capture, status, failure, duration, roll);
+    anchor.parent_saved.store(keep, Ordering::Release);
+    anchor.parent_finished.store(true, Ordering::Release);
+    if !keep {
         return;
     }
     let now = Utc::now();
     let hour = u64::try_from(now.timestamp() / 3600).unwrap_or(0);
     if !HOURLY_CAP.take(hour, MAX_STORED_TRACES_PER_HOUR) {
+        state.metrics.record_trace_span_dropped("hourly_cap");
         tracing::warn!(class = "hourly_cap", "trace write dropped");
         return;
     }
     let Ok(permit) = PENDING_WRITES.try_acquire() else {
+        state.metrics.record_trace_span_dropped("backlog");
         tracing::warn!(class = "backlog", "trace write dropped");
         return;
     };
-    let rows = rows_for(collector, trace, route, status, failure, duration, now);
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let rows = rows_for(
+        collector,
+        &anchor.root_trace,
+        &anchor.route,
+        status,
+        failure,
+        duration,
+        now,
+    );
     let pool = state.pool.clone();
-    let trace_id = trace.trace_id.clone();
-    tokio::spawn(async move {
+    let trace_id = anchor.root_trace.trace_id.clone();
+    handle.spawn(async move {
         let _permit = permit;
         match tokio::time::timeout(WRITE_TIMEOUT, write(&pool, &trace_id, rows)).await {
             Ok(Ok(())) => {}
@@ -387,7 +542,18 @@ async fn write(pool: &PgPool, trace_id: &str, rows: Vec<Row>) -> Result<(), sqlx
             .push_bind(span.span_count)
             .push_bind(span.truncated);
     });
-    query.push(" ON CONFLICT (trace_id, span_id) DO NOTHING");
+    query.push(
+        " ON CONFLICT (trace_id, span_id) DO UPDATE SET \
+         status = CASE WHEN EXCLUDED.status = 'error' THEN 'error' ELSE trace_spans.status END, \
+         duration_ms = CASE WHEN trace_spans.kind = 'request' \
+            THEN GREATEST(trace_spans.duration_ms, EXCLUDED.duration_ms) \
+            ELSE trace_spans.duration_ms END, \
+         span_count = CASE WHEN trace_spans.kind = 'request' \
+            THEN GREATEST(COALESCE(trace_spans.span_count, 1), \
+                          COALESCE(trace_spans.span_count, 1) + COALESCE(EXCLUDED.span_count, 1) - 1) \
+            ELSE trace_spans.span_count END, \
+         truncated = trace_spans.truncated OR EXCLUDED.truncated",
+    );
     query.build().execute(pool).await.map(|_| ())
 }
 
@@ -428,6 +594,14 @@ impl AdminTraceStatus {
     }
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum AdminTraceSort {
+    #[default]
+    Slowest,
+    Newest,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct Filters {
     from: Option<DateTime<Utc>>,
@@ -435,6 +609,8 @@ struct Filters {
     status: Option<AdminTraceStatus>,
     route: Option<String>,
     min_duration_ms: Option<String>,
+    #[serde(default)]
+    sort: AdminTraceSort,
 }
 
 #[derive(Deserialize)]
@@ -448,6 +624,7 @@ pub(crate) struct ListQuery {
 #[derive(Deserialize, Serialize)]
 struct Cursor {
     duration_ms: i64,
+    started_at: DateTime<Utc>,
     id: i64,
     filter: String,
 }
@@ -508,9 +685,10 @@ fn traces_unavailable() -> ApiError {
         ("status" = Option<AdminTraceStatus>, Query),
         ("route" = Option<String>, Query, description = "路由模板，例如 /api/chat/{id}"),
         ("min_duration_ms" = Option<String>, Query, description = "只列耗時不少於這個毫秒數的請求"),
+        ("sort" = Option<AdminTraceSort>, Query, description = "排序方式：slowest（預設）或 newest"),
         ("limit" = Option<usize>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前一頁的 next_cursor")),
-    responses((status = 200, description = "依耗時由長到短", body = Page<AdminTraceSummary>),
+    responses((status = 200, description = "依排序條件排列的追蹤清單", body = Page<AdminTraceSummary>),
               (status = 400, body = ErrorBody), (status = 401, body = ErrorBody),
               (status = 403, body = ErrorBody), (status = 503, body = ErrorBody)))]
 pub(crate) async fn list(
@@ -574,6 +752,7 @@ pub(crate) async fn list(
     };
     pagination::page(rows, limit, PAGE_RESOURCE, |last| Cursor {
         duration_ms: last.duration_ms,
+        started_at: last.started_at,
         id: last.id,
         filter: fingerprint,
     })
@@ -587,30 +766,60 @@ async fn find(
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<AdminTraceSummary>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, trace_id, started_at, COALESCE(route, '') AS route,
-                COALESCE(http_status, 0::smallint) AS http_status, duration_ms, status,
-                COALESCE(span_count, 1) AS span_count, truncated
-         FROM trace_spans
-         WHERE kind = 'request' AND started_at >= now() - interval '720 hours'
-            AND ($1::timestamptz IS NULL OR started_at >= $1)
-            AND ($2::timestamptz IS NULL OR started_at < $2)
-            AND ($3::text IS NULL OR status = $3)
-            AND ($4::text IS NULL OR route = $4)
-            AND ($5::bigint IS NULL OR duration_ms >= $5)
-            AND ($6::bigint IS NULL OR (duration_ms, id) < ($6, $7::bigint))
-         ORDER BY duration_ms DESC, id DESC LIMIT $8",
-    )
-    .bind(filters.from)
-    .bind(filters.to)
-    .bind(filters.status.map(AdminTraceStatus::code))
-    .bind(filters.route.as_deref())
-    .bind(min_duration)
-    .bind(cursor.map(|cursor| cursor.duration_ms))
-    .bind(cursor.map(|cursor| cursor.id))
-    .bind(limit)
-    .fetch_all(pool)
-    .await
+    match filters.sort {
+        AdminTraceSort::Slowest => {
+            sqlx::query_as(
+                "SELECT id, trace_id, started_at, COALESCE(route, '') AS route,
+                        COALESCE(http_status, 0::smallint) AS http_status, duration_ms, status,
+                        COALESCE(span_count, 1) AS span_count, truncated
+                 FROM trace_spans
+                 WHERE kind = 'request' AND started_at >= now() - interval '720 hours'
+                    AND ($1::timestamptz IS NULL OR started_at >= $1)
+                    AND ($2::timestamptz IS NULL OR started_at < $2)
+                    AND ($3::text IS NULL OR status = $3)
+                    AND ($4::text IS NULL OR route = $4)
+                    AND ($5::bigint IS NULL OR duration_ms >= $5)
+                    AND ($6::bigint IS NULL OR (duration_ms, id) < ($6, $7::bigint))
+                 ORDER BY duration_ms DESC, id DESC LIMIT $8",
+            )
+            .bind(filters.from)
+            .bind(filters.to)
+            .bind(filters.status.map(AdminTraceStatus::code))
+            .bind(filters.route.as_deref())
+            .bind(min_duration)
+            .bind(cursor.map(|cursor| cursor.duration_ms))
+            .bind(cursor.map(|cursor| cursor.id))
+            .bind(limit)
+            .fetch_all(pool)
+            .await
+        }
+        AdminTraceSort::Newest => {
+            sqlx::query_as(
+                "SELECT id, trace_id, started_at, COALESCE(route, '') AS route,
+                        COALESCE(http_status, 0::smallint) AS http_status, duration_ms, status,
+                        COALESCE(span_count, 1) AS span_count, truncated
+                 FROM trace_spans
+                 WHERE kind = 'request' AND started_at >= now() - interval '720 hours'
+                    AND ($1::timestamptz IS NULL OR started_at >= $1)
+                    AND ($2::timestamptz IS NULL OR started_at < $2)
+                    AND ($3::text IS NULL OR status = $3)
+                    AND ($4::text IS NULL OR route = $4)
+                    AND ($5::bigint IS NULL OR duration_ms >= $5)
+                    AND ($6::timestamptz IS NULL OR (started_at, id) < ($6, $7::bigint))
+                 ORDER BY started_at DESC, id DESC LIMIT $8",
+            )
+            .bind(filters.from)
+            .bind(filters.to)
+            .bind(filters.status.map(AdminTraceStatus::code))
+            .bind(filters.route.as_deref())
+            .bind(min_duration)
+            .bind(cursor.map(|cursor| cursor.started_at))
+            .bind(cursor.map(|cursor| cursor.id))
+            .bind(limit)
+            .fetch_all(pool)
+            .await
+        }
+    }
 }
 
 #[utoipa::path(get, path = "/api/admin/traces/{trace_id}", tag = "admin",

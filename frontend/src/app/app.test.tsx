@@ -337,7 +337,12 @@ describe('sidebar stays in view on long pages', () => {
       http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [] })),
       http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })),
       http.get('/api/admin/status', () => HttpResponse.json(opsStatus)),
-      http.get('/api/admin/*', ({ request }) => (new URL(request.url).pathname === '/api/admin/health' ? undefined : HttpResponse.json([]))),
+      http.get('/api/admin/*', ({ request }) => {
+        const path = new URL(request.url).pathname
+        return path === '/api/admin/health' || path === '/api/admin/health/timeseries'
+          ? undefined
+          : HttpResponse.json([])
+      }),
       http.get('/api/dashboard/class', () => HttpResponse.json(emptyClass)),
       http.get('/api/topics', () => HttpResponse.json([])),
     )

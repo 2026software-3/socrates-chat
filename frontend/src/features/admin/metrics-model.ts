@@ -54,6 +54,7 @@ export type OutcomeGroupRow = {
   total: number
   ok: number
   failures: number
+  p95Ms?: number | null
 }
 
 export type MetricsSummary = {
@@ -105,8 +106,51 @@ export type MetricsSummary = {
     voiceService: OutcomeGroupRow[]
     /** 語音回合失敗的原因碼（與 `socrates.turn.failed` 的 `code` 相同），次數多的在前 */
     voiceTurnFailures: { reason: string; count: number }[]
+    /**
+     * 每句話走到語音漏斗的哪一關（`socrates_voice_turn_funnel_total{stage}`），依漏斗順序排列；
+     * 還沒有任何語音回合時 `stages` 是空的。
+     */
+    voiceTurnFunnel: VoiceTurnFunnel
     diagnosticWritesDropped: number
+    traceSpansDropped: number
+    errorFingerprintsDropped: number
   }
+}
+
+/** 語音漏斗的階段，依句子走過的順序（與後端 `voice_orchestrator::funnel` 相同）。 */
+export const VOICE_FUNNEL_STAGES = [
+  'speech_detected',
+  'too_short',
+  'asr_requested',
+  'empty_transcript',
+  'transcribed',
+  'delivered',
+] as const
+
+export type VoiceFunnelStage = (typeof VOICE_FUNNEL_STAGES)[number]
+
+export type VoiceTurnFunnel = {
+  stages: { stage: string; count: number }[]
+  /** 每次講話成功傳到 LLM 的比率：`delivered ÷ speech_detected`；還沒偵測到任何開口時是 `null`。 */
+  deliveryRate: number | null
+}
+
+/**
+ * 已知的階段固定依漏斗順序、零也列出（看得出「卡在哪一關」）；後端日後新增的階段排在後面。
+ * 完全沒有樣本代表還沒有語音回合，回傳空的漏斗。
+ */
+export function summarizeVoiceFunnel(samples: { labels: Record<string, string>; value: number }[]): VoiceTurnFunnel {
+  const counts = new Map<string, number>()
+  for (const s of samples) {
+    const stage = s.labels.stage ?? 'unknown'
+    counts.set(stage, (counts.get(stage) ?? 0) + finiteOrZero(s.value))
+  }
+  if ([...counts.values()].every((n) => n <= 0)) return { stages: [], deliveryRate: null }
+  const known: string[] = [...VOICE_FUNNEL_STAGES]
+  const extra = [...counts.keys()].filter((stage) => !known.includes(stage)).sort()
+  const stages = [...known, ...extra].map((stage) => ({ stage, count: counts.get(stage) ?? 0 }))
+  const detected = counts.get('speech_detected') ?? 0
+  return { stages, deliveryRate: detected > 0 ? (counts.get('delivered') ?? 0) / detected : null }
 }
 
 function parseValue(raw: string): number | null {
@@ -533,6 +577,38 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (acc, s) => acc + finiteOrZero(s.value),
     0,
   )
+  const traceSpansDropped = samplesOf('socrates_trace_spans_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+  const errorFingerprintsDropped = samplesOf('socrates_error_fingerprints_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+
+  const attachDurationP95 = (
+    rows: OutcomeGroupRow[],
+    metricBase: string,
+    labelKey: string,
+  ): OutcomeGroupRow[] => {
+    const hists = collectHistograms(samplesOf(metricBase), metricBase, (l) => l[labelKey] ?? 'unknown')
+    return rows.map((row) => {
+      const hist = hists.get(row.name)
+      const p95Sec = hist ? estimateHistogramQuantile(hist.buckets, 0.95) : null
+      return p95Sec === null ? row : { ...row, p95Ms: Math.round(p95Sec * 1000) }
+    })
+  }
+
+  const serviceProbes = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
+    'socrates_service_probe_duration_seconds',
+    'service',
+  )
+  const translations = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+    'socrates_translation_duration_seconds',
+    'provider',
+  )
 
   return {
     familyCount: families.length,
@@ -574,8 +650,8 @@ export function summarizeMetrics(input: string): MetricsSummary {
       items: jobItems,
     },
     dependencies: {
-      serviceProbes: summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
-      translations: summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+      serviceProbes,
+      translations,
       bookSourceLookups: summarizeOutcomes(samplesOf('socrates_book_source_lookups_total'), 'provider'),
       complaintMails,
       authEvents: summarizeOutcomes(samplesOf('socrates_auth_events_total'), 'method'),
@@ -584,7 +660,10 @@ export function summarizeMetrics(input: string): MetricsSummary {
         .map((s) => ({ reason: s.labels.reason ?? 'unknown', count: finiteOrZero(s.value) }))
         .filter((r) => r.count > 0)
         .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      voiceTurnFunnel: summarizeVoiceFunnel(samplesOf('socrates_voice_turn_funnel_total')),
       diagnosticWritesDropped,
+      traceSpansDropped,
+      errorFingerprintsDropped,
     },
   }
 }

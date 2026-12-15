@@ -841,6 +841,7 @@ mod tests {
         let counter = acquires.clone();
         let counting = PgPoolOptions::new()
             .max_connections(1)
+            // flaky-ok: 只給這個測試用的獨立單連線池（不與背景任務共用），取用次數只來自這裡的語句，與機器快慢無關
             .before_acquire(move |_, _| {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async { Ok(true) })
@@ -857,6 +858,24 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    /// 等到至少一條連線卡在列鎖上（輸家已開始等贏家 commit）。與 tests/common 的同名輔助函式相同。
+    async fn wait_until_blocked_on_lock(pool: &PgPool) {
+        for _ in 0..1000 {
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if blocked > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("沒有任何連線卡在鎖上");
     }
 
     #[sqlx::test]
@@ -891,7 +910,7 @@ mod tests {
             let pool = pool.clone();
             async move { initialize_language(&pool, user, "en").await }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        wait_until_blocked_on_lock(&pool).await;
         winner.commit().await.unwrap();
         assert_eq!(loser.await.unwrap().unwrap(), "es");
     }
@@ -903,4 +922,27 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, sqlx::Error::RowNotFound));
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct EnrolledClassroom {
+    pub id: Uuid,
+    pub name: String,
+    pub is_archived: bool,
+}
+
+pub async fn enrolled_classrooms(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<EnrolledClassroom>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.id, c.name, c.is_archived
+         FROM enrollments e
+         JOIN classrooms c ON c.id = e.classroom_id
+         WHERE e.user_id = $1
+         ORDER BY lower(c.name), c.id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
 }
