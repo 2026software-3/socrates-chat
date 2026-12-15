@@ -3,11 +3,14 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ArrowLeft, BookOpen, Calendar, CalendarClock, ExternalLink, Eye, Play, User } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
+import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
 import { Button } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { safeBookUrl } from '@/features/books/book-validation'
+import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
@@ -28,8 +31,8 @@ function activityStatusInfo(activity: StudentActivity) {
 }
 
 /**
- * 教室活動與題目詳情頁（S-04.8、F-41.17 R02）：
- * - 從教室活動進來時帶 `?activity=<id>`：依 DESIGN.md「教室活動 → 活動詳細」在角色內容區展開；
+ * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17 R02）：
+ * - 從教室活動進來時帶 `?activity=<id>`：依 DESIGN.md「教室活動・活動詳細」在白色內容區排版。
  * - 從個人練習題庫進來時（不帶 `activity`）：顯示題目標題、引導問題與開始討論按鈕。
  */
 export function TopicDetailPage() {
@@ -133,7 +136,7 @@ export function TopicDetailPage() {
       actions={statusInfo ? <StatusChip tone={statusInfo.tone}>{t(statusInfo.labelKey)}</StatusChip> : undefined}
     >
       <div className="flex max-w-3xl flex-col gap-6">
-        {/* 翻譯中提示（題目或活動標題待翻譯） */}
+        {/* 翻譯中狀態提示（題目或活動標題待翻譯） */}
         {(topic.title_pending || activity?.title_pending) && (
           <div>
             <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
@@ -165,7 +168,7 @@ export function TopicDetailPage() {
           </div>
         )}
 
-        {/* 教師填寫的活動說明（DESIGN.md：不用卡片大框，直接用留白內容區塊） */}
+        {/* 教師填寫的活動說明（DESIGN.md：不用底色大卡，直接在白色內容區排） */}
         {activity?.description && (
           <section aria-labelledby="activity-description-heading" className="space-y-2">
             <div className="flex flex-wrap items-baseline gap-2">
@@ -178,7 +181,7 @@ export function TopicDetailPage() {
           </section>
         )}
 
-        {/* 蘇格拉底引導問題 */}
+        {/* 本題引導問題 */}
         {questions.length > 0 && (
           <section
             aria-labelledby="topic-guiding-heading"
@@ -204,14 +207,18 @@ export function TopicDetailPage() {
             aria-labelledby="topic-books-heading"
             className="space-y-3 border-t border-ink-faint pt-5"
           >
-            <h2 id="topic-books-heading" className="type-h3 inline-flex items-center gap-2 text-ink">
-              <BookOpen className="size-4 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
+            <h2 id="topic-books-heading" className="type-h3 flex items-center gap-2 text-ink">
+              <BookOpen className="size-4.5 shrink-0 text-ink-soft" strokeWidth={1.5} aria-hidden="true" />
               {t('student.detail.books')}
             </h2>
 
             {books.loading && !books.data ? (
-              <SkeletonRegion loadingLabel={t('student.detail.booksLoading')} className="space-y-3">
-                <Skeleton className="h-20 w-full" />
+              <SkeletonRegion loadingLabel={t('student.detail.booksLoading')} className="flex items-center gap-3.5">
+                <BookCoverSkeleton size="sm" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-5 w-1/2" />
+                  <Skeleton className="h-4 w-4/5" />
+                </div>
               </SkeletonRegion>
             ) : books.error && !books.data ? (
               <Alert kind="error" className="flex flex-wrap items-center justify-between gap-3">
@@ -221,39 +228,43 @@ export function TopicDetailPage() {
                 </Button>
               </Alert>
             ) : (
-              <ul className="space-y-3">
+              <ul className="space-y-5">
                 {(books.data ?? []).map((book) => {
                   const href = safeBookUrl(book.source_url)
                   return (
-                    <li key={book.id} className="space-y-1.5 border-l-2 border-ink-faint pl-3.5 break-words">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="type-body font-medium text-ink">{book.title}</p>
-                        {href && (
-                          <a
-                            href={href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="type-note inline-flex items-center gap-1 text-ink-soft underline hover:text-ink"
-                          >
-                            {t('student.detail.bookSource')}
-                            <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
-                          </a>
+                    // 書封與「書名＋作者」這一組垂直置中，其餘說明從下一列開始並對齊書名
+                    <li key={book.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2 wrap-break-word">
+                      <BookCover size="sm" src={recommendationCoverUrl({ isbn: book.isbn, external_sources: [] })} />
+                      <div className="space-y-0.5">
+                        <h3 className="type-body-strong text-ink">{book.title}</h3>
+                        {(book.authors || book.isbn) && (
+                          <div className="flex flex-wrap gap-x-4">
+                            {book.authors && <Meta icon={User} variant="bibliographic" value={book.authors} />}
+                            {book.isbn && (
+                              <span className="type-note text-ink-soft">{t('student.detail.bookIsbn', { isbn: book.isbn })}</span>
+                            )}
+                          </div>
                         )}
                       </div>
-                      {(book.authors || book.isbn) && (
-                        <p className="type-note text-ink-soft">
-                          {[book.authors, book.isbn ? t('student.detail.bookIsbn', { isbn: book.isbn }) : null]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
-                      {book.description && (
-                        <p className="type-body whitespace-pre-line text-ink">{book.description}</p>
-                      )}
-                      {book.recommendation_note && (
-                        <p className="type-note whitespace-pre-line text-ink-soft">
-                          {t('student.detail.bookNote', { note: book.recommendation_note })}
-                        </p>
+                      {(book.description || book.recommendation_note || href) && (
+                        <div className="col-start-2 space-y-1">
+                          {book.description && (
+                            <p className="type-note whitespace-pre-line text-ink-soft">{book.description}</p>
+                          )}
+                          {book.recommendation_note && (
+                            <p className="type-note whitespace-pre-line text-ink">
+                              {t('student.detail.bookNote', { note: book.recommendation_note })}
+                            </p>
+                          )}
+                          {href && (
+                            <Button variant="link" className="-ml-4" asChild>
+                              <a href={href} target="_blank" rel="noreferrer">
+                                {t('student.detail.bookSource')}
+                                <ExternalLink aria-hidden="true" />
+                              </a>
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </li>
                   )
@@ -265,7 +276,7 @@ export function TopicDetailPage() {
 
         {startError ? <Alert kind="error">{errorText(t, startError)}</Alert> : null}
 
-        {/* 動作列：桌機「返回活動列表」（Quiet）在左、主要操作在右；手機主要動作在上、滿寬 */}
+        {/* 動作列：桌機「返回活動列表」（Quiet）在左、主要動作靠右；手機主要動作在上、滿寬 */}
         <div className="flex flex-col-reverse gap-3 border-t border-ink-faint pt-4 md:flex-row md:items-center md:justify-end">
           <Button variant="quiet" className="w-full md:w-auto" asChild>
             <Link to="/">

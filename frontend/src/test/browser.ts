@@ -118,6 +118,8 @@ const e2eHandlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  // 封面來自外部網站：一律回 404，截圖固定顯示預設書封，也不連外網
+  http.get('https://covers.openlibrary.org/*', () => new HttpResponse(null, { status: 404 })),
   http.get('/api/catalog/activities/:id/topics/:topicId/books', ({ params }) => {
     if (params.id === 'act-1' && params.topicId === 'topic-justice') {
       return HttpResponse.json([

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
@@ -219,6 +219,28 @@ describe('student topic detail page', () => {
 
     expect(within(booksRegion).getByText('不安全連結書籍')).toBeInTheDocument()
     expect(within(booksRegion).getAllByRole('link', { name: '查看書籍來源' })).toHaveLength(1)
+  })
+
+  it('每本推薦書都有小書封：有 ISBN 時取該版本的封面，沒有 ISBN 或載入失敗時顯示預設書封', async () => {
+    mockCatalog(
+      [topic()],
+      [makeActivity()],
+      [makeBook({ isbn: '978-986-241-301-2' }), makeBook({ id: 'book-2', title: '沒有 ISBN 的書', isbn: null })],
+    )
+    renderDetail('/topics/top-1?activity=act-1')
+
+    const booksRegion = await screen.findByRole('region', { name: '教師推薦書籍' })
+    const [withIsbn, withoutIsbn] = await within(booksRegion).findAllByRole('listitem')
+    const cover = (item: HTMLElement) => item.querySelector('[data-vedute-book-cover]')
+    const image = withIsbn!.querySelector('img')!
+    expect(image).toHaveAttribute('src', 'https://covers.openlibrary.org/b/isbn/9789862413012-M.jpg?default=false')
+    expect(image).toHaveAttribute('referrerpolicy', 'no-referrer')
+    expect(cover(withIsbn!)).toHaveAttribute('data-size', 'sm')
+    expect(cover(withoutIsbn!)).toHaveAttribute('data-placeholder', 'true')
+
+    fireEvent.error(image)
+    expect(cover(withIsbn!)).toHaveAttribute('data-placeholder', 'true')
+    expect(within(withIsbn!).getByText('正義：一場思辨之旅')).toBeInTheDocument()
   })
 
   it('omits teacher recommended books when empty or when viewing from personal topic bank', async () => {

@@ -29,7 +29,7 @@ export const studentMessages = defineMessages({
     'student.available.openNow': '開放中',
     'student.available.searchPlaceholder': '搜尋題目名稱或關鍵字...',
     'student.available.searchLabel': '搜尋題目名稱或關鍵字',
-    'student.available.subtitle': '從教室活動或題目庫選題，與 AI 蘇格拉底對話。',
+    'student.available.subtitle': '從教室活動或題目庫選題，與 AI 逐輪對話。',
     'student.available.title': '選擇題目',
     'student.nav.available': '選擇題目',
     'student.available.activities': '教室活動',
