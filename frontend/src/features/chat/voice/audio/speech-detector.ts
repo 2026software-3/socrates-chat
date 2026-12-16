@@ -6,20 +6,20 @@ export type DetectorConfig = {
 
 export type DetectorFrame = { samples: Float32Array; sampleRate: number }
 
-const LEVEL_WINDOW_MS = 3000
-const SUSTAINED_MS = 300
-const MIN_LEVEL_DB = -50
+const AMBIENT_WINDOW_MS = 3000
+const AMBIENT_SUSTAIN_MS = 300
+const MIN_SPEECH_LEVEL_DB = -50
 const SILENCE_DB = -120
 const MIN_PERIODICITY = 0.5
 const ANALYSIS_RATE = 8000
 const MIN_F0 = 90
 const MAX_F0 = 400
-const PITCH_MARGIN_DB = 8
+const AMBIENT_PITCH_EXTRA_MARGIN_DB = 8
 const PITCH_TOLERANCE = 1.15
 
 type Analysis = { levelDb: number; periodicity: number; f0: number }
 
-function analyze({ samples, sampleRate }: DetectorFrame): Analysis {
+function downsampleAndCenter({ samples, sampleRate }: DetectorFrame): { x: Float32Array; rate: number } {
   const factor = Math.max(1, Math.floor(sampleRate / ANALYSIS_RATE))
   const n = Math.floor(samples.length / factor)
   const x = new Float32Array(n)
@@ -31,15 +31,12 @@ function analyze({ samples, sampleRate }: DetectorFrame): Analysis {
     mean += x[i]
   }
   mean /= n
-  let energy = 0
-  for (let i = 0; i < n; i++) {
-    x[i] -= mean
-    energy += x[i] * x[i]
-  }
-  if (energy === 0) return { levelDb: SILENCE_DB, periodicity: 0, f0: 0 }
-  const levelDb = 10 * Math.log10(energy / n)
+  for (let i = 0; i < n; i++) x[i] -= mean
+  return { x, rate: sampleRate / factor }
+}
 
-  const rate = sampleRate / factor
+function strongestPeriod(x: Float32Array, rate: number): { periodicity: number; f0: number } {
+  const n = x.length
   const minLag = Math.floor(rate / MAX_F0)
   const maxLag = Math.min(Math.ceil(rate / MIN_F0), n - 1)
   let periodicity = 0
@@ -59,65 +56,82 @@ function analyze({ samples, sampleRate }: DetectorFrame): Analysis {
       bestLag = lag
     }
   }
-  return { levelDb, periodicity, f0: bestLag > 0 ? rate / bestLag : 0 }
+  return { periodicity, f0: bestLag > 0 ? rate / bestLag : 0 }
+}
+
+function analyze(frame: DetectorFrame): Analysis {
+  const { x, rate } = downsampleAndCenter(frame)
+  let energy = 0
+  for (const v of x) energy += v * v
+  if (energy === 0) return { levelDb: SILENCE_DB, periodicity: 0, f0: 0 }
+  return { levelDb: 10 * Math.log10(energy / x.length), ...strongestPeriod(x, rate) }
 }
 
 export type SpeechDetector = {
   push: (frame: DetectorFrame) => boolean
 }
 
-export function createSpeechDetector({ calibrationMs, marginDb, minVoicedMs }: DetectorConfig): SpeechDetector {
-  const levels: { at: number; db: number }[] = []
-  const candidates: { at: number; db: number; f0: number; ms: number }[] = []
-  let elapsedMs = 0
-  let candidateMs = 0
-  let fired = false
-  let ambientDb = -Infinity
-  let lowestF0 = Infinity
-  let highestF0 = 0
+type PendingFrame = { at: number; db: number; f0: number; ms: number }
 
-  const remember = (at: number, db: number, f0: number, frameMs: number) => {
-    levels.push({ at, db })
-    while (levels[0].at < elapsedMs - LEVEL_WINDOW_MS) levels.shift()
-    const sorted = levels.map((l) => l.db).sort((a, b) => b - a)
-    const sustained = sorted[Math.min(Math.ceil(SUSTAINED_MS / frameMs), sorted.length) - 1]
-    ambientDb = Math.max(ambientDb, sustained)
-    if (f0 > 0 && db >= MIN_LEVEL_DB) {
-      lowestF0 = Math.min(lowestF0, f0)
-      highestF0 = Math.max(highestF0, f0)
+export function createSpeechDetector({ calibrationMs, marginDb, minVoicedMs }: DetectorConfig): SpeechDetector {
+  const pendingWindowMs = 2 * minVoicedMs
+  const ambientLevels: { at: number; db: number }[] = []
+  const pendingSpeech: PendingFrame[] = []
+  let elapsedMs = 0
+  let pendingSpeechMs = 0
+  let fired = false
+  let ambientPeakDb = -Infinity
+  let ambientLowestF0 = Infinity
+  let ambientHighestF0 = 0
+
+  const learnAmbient = ({ at, db, f0, ms }: PendingFrame) => {
+    ambientLevels.push({ at, db })
+    while (ambientLevels[0].at < elapsedMs - AMBIENT_WINDOW_MS) ambientLevels.shift()
+    const loudestFirst = ambientLevels.map((l) => l.db).sort((a, b) => b - a)
+    const sustainedDb = loudestFirst[Math.min(Math.ceil(AMBIENT_SUSTAIN_MS / ms), loudestFirst.length) - 1]
+    ambientPeakDb = Math.max(ambientPeakDb, sustainedDb)
+    if (f0 > 0 && db >= MIN_SPEECH_LEVEL_DB) {
+      ambientLowestF0 = Math.min(ambientLowestF0, f0)
+      ambientHighestF0 = Math.max(ambientHighestF0, f0)
     }
   }
-  const pitchHeardBefore = (f0: number) => f0 * PITCH_TOLERANCE >= lowestF0 && f0 <= highestF0 * PITCH_TOLERANCE
+  const isAmbientPitch = (f0: number) => f0 * PITCH_TOLERANCE >= ambientLowestF0 && f0 <= ambientHighestF0 * PITCH_TOLERANCE
+  const settleExpiredPendingAsAmbient = () => {
+    while (pendingSpeech.length > 0 && pendingSpeech[0].at < elapsedMs - pendingWindowMs) {
+      const expired = pendingSpeech.shift()
+      if (expired) {
+        pendingSpeechMs -= expired.ms
+        learnAmbient(expired)
+      }
+    }
+  }
+  const standsOutFromAmbient = ({ db, f0 }: PendingFrame) => {
+    const margin = marginDb + (isAmbientPitch(f0) ? AMBIENT_PITCH_EXTRA_MARGIN_DB : 0)
+    return db >= Math.max(ambientPeakDb + margin, MIN_SPEECH_LEVEL_DB)
+  }
 
   return {
     push(frame) {
       if (fired) return false
-      const frameMs = (frame.samples.length / frame.sampleRate) * 1000
-      elapsedMs += frameMs
+      const ms = (frame.samples.length / frame.sampleRate) * 1000
+      elapsedMs += ms
       const { levelDb, periodicity, f0: rawF0 } = analyze(frame)
       const voiced = periodicity >= MIN_PERIODICITY
-      const f0 = voiced ? rawF0 : 0
-      if (elapsedMs <= calibrationMs) {
-        remember(elapsedMs, levelDb, f0, frameMs)
+      const current: PendingFrame = { at: elapsedMs, db: levelDb, f0: voiced ? rawF0 : 0, ms }
+      const calibrating = elapsedMs <= calibrationMs
+      if (calibrating) {
+        learnAmbient(current)
         return false
       }
 
-      while (candidates.length > 0 && candidates[0].at < elapsedMs - 2 * minVoicedMs) {
-        const old = candidates.shift()
-        if (old) {
-          candidateMs -= old.ms
-          remember(old.at, old.db, old.f0, old.ms)
-        }
-      }
-
-      const margin = marginDb + (pitchHeardBefore(f0) ? PITCH_MARGIN_DB : 0)
-      if (!voiced || levelDb < Math.max(ambientDb + margin, MIN_LEVEL_DB)) {
-        remember(elapsedMs, levelDb, f0, frameMs)
+      settleExpiredPendingAsAmbient()
+      if (!voiced || !standsOutFromAmbient(current)) {
+        learnAmbient(current)
         return false
       }
-      candidates.push({ at: elapsedMs, db: levelDb, f0, ms: frameMs })
-      candidateMs += frameMs
-      fired = candidateMs >= minVoicedMs
+      pendingSpeech.push(current)
+      pendingSpeechMs += ms
+      fired = pendingSpeechMs >= minVoicedMs
       return fired
     },
   }

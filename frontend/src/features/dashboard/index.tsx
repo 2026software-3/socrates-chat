@@ -7,6 +7,6 @@ function LegacyDashboardRedirect() {
 }
 
 export const dashboardFeature: Feature = {
-  routes: [{ path: '/dashboard', element: <LegacyDashboardRedirect />, access: 'any' }],
+  routes: [{ path: '/dashboard', element: <LegacyDashboardRedirect />, access: 'anyRole' }],
   nav: [],
 }

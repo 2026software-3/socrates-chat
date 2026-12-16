@@ -8,11 +8,15 @@ import { useFetch } from '@/lib/use-fetch'
 
 export function ConversationPage(timing: SummaryTiming) {
   const { id = '' } = useParams()
+  return <ConversationLoader key={id} id={id} {...timing} />
+}
+
+function ConversationLoader({ id, ...timing }: SummaryTiming & { id: string }) {
   const t = useT()
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<ConversationDetail>(`/api/conversations/${id}?language=${lang}`)
 
-  if (data && data.id === id) return <ConversationView key={data.id} detail={data} {...timing} />
+  if (data) return <ConversationView detail={data} {...timing} />
   if (loading) return <LoadingBlock />
   if (error?.status === 404) {
     return (
