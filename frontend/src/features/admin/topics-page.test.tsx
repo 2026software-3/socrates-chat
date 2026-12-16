@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { TopicsPage } from '@/features/admin/topics-page'
 import type { Topic } from '@/lib/types'
-import { apiError, renderApp } from '@/test/render'
+import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
@@ -21,8 +21,12 @@ const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
 function mockTopics(initial: Topic[]) {
   const topics = [...initial]
   const calls: { method: string; url: string; body: unknown }[] = []
+  const reads: string[] = []
   server.use(
-    http.get('/api/topics', () => HttpResponse.json(topics)),
+    http.get('/api/topics', ({ request }) => {
+      reads.push(new URL(request.url).search)
+      return HttpResponse.json(topics)
+    }),
     http.post('/api/topics', async ({ request }) => {
       const body = (await request.json()) as Partial<Topic>
       calls.push({ method: 'POST', url: '/api/topics', body })
@@ -38,10 +42,148 @@ function mockTopics(initial: Topic[]) {
       return HttpResponse.json(topics[i])
     }),
   )
-  return { calls }
+  return { calls, reads }
 }
 
-const render = () => renderApp(<TopicsPage />)
+function render() {
+  mockMe(makeMe({ admin: true }))
+  return renderApp(<TopicsPage />)
+}
+
+async function selectStatus(name: string) {
+  const status = screen.queryByRole('combobox', { name: '題目狀態' })
+  expect(status).toBeInTheDocument()
+  status?.focus()
+  await userEvent.keyboard('{ArrowDown}')
+  const option = await screen.findByRole('option', { name })
+  option.focus()
+  await userEvent.keyboard('{Enter}')
+}
+
+const numberedTopics = (count: number) => Array.from({ length: count }, (_, i) => topic(String(i + 1)))
+
+describe('E41 Vedute topic list', () => {
+  it('renders topic directory rows with a QVAEST. stamp and the actual topic status', async () => {
+    mockTopics([topic('1'), topic('2', { is_active: false })])
+    render()
+    const active = await screen.findByText('Topic 1')
+    const inactive = screen.getByText('Topic 2')
+    for (const [title, tone, label] of [
+      [active, 'topic', '啟用'],
+      [inactive, 'inactive', '已停用'],
+    ] as const) {
+      const row = title.closest<HTMLElement>('[data-vedute-directory-row]')
+      expect(row).toHaveAttribute('data-variant', 'topic')
+      expect(row).toHaveAttribute('data-tone', tone)
+      expect(row?.querySelector('[data-vedute-stamp]')).toHaveTextContent('QVAEST.')
+      expect(within(row!).getByText(label)).toHaveClass('vedute-status-chip')
+    }
+  })
+
+  it('offers named icon actions and retains the book list and dimensions entries in the more menu', async () => {
+    mockTopics([topic('1'), topic('2', { is_active: false })])
+    server.use(http.get('/api/topics/1/books', () => HttpResponse.json([])))
+    render()
+    await screen.findByText('Topic 1')
+    for (const name of ['編輯「Topic 1」', '停用「Topic 1」', '啟用「Topic 2」', '「Topic 1」的更多操作']) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('data-vedute-variant', 'icon')
+      expect(button).toHaveTextContent(/^$/)
+      expect(button.querySelector('svg')).toBeInTheDocument()
+    }
+    const more = screen.getByRole('button', { name: '「Topic 1」的更多操作' })
+    await userEvent.click(more)
+    expect(screen.getByRole('menuitem', { name: '雷達維度' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('menuitem', { name: '預設書單' }))
+    expect(await screen.findByRole('dialog', { name: '「Topic 1」書單' })).toBeInTheDocument()
+  })
+
+  it('shows a Vedute skeleton region with a topic row placeholder on initial load', () => {
+    mockTopics([])
+    const { container } = render()
+    expect(screen.getByRole('status')).toHaveTextContent(/載入/)
+    const busy = container.querySelector('[aria-busy="true"]')
+    expect(busy).toBeInTheDocument()
+    expect(busy?.querySelectorAll('.vedute-skeleton').length).toBeGreaterThanOrEqual(5)
+  })
+
+  it('uses a Vedute error alert for the initial read failure', async () => {
+    server.use(http.get('/api/topics', () => apiError(500, 'internal')))
+    render()
+    const message = await screen.findByText('系統發生錯誤，請稍後再試。')
+    expect(message.closest('[role="alert"]')).toHaveAttribute('data-kind', 'error')
+    expect(screen.getByRole('button', { name: '重試' })).toBeEnabled()
+  })
+
+  it('combines the existing title and guiding-question search with state filters without re-fetching', async () => {
+    const { reads } = mockTopics([
+      topic('1', { title: 'Justice' }),
+      topic('2', { title: 'Another topic', guiding_questions: ['Justice and fairness'], is_active: false }),
+      topic('3', { title: 'Truth' }),
+    ])
+    render()
+    await screen.findByText('Justice')
+    await userEvent.type(screen.getByRole('searchbox', { name: '搜尋題目' }), ' JUSTICE ')
+    await selectStatus('已停用')
+    expect(screen.getByText('Another topic')).toBeInTheDocument()
+    expect(screen.queryByText('Justice')).not.toBeInTheDocument()
+    expect(screen.queryByText('Truth')).not.toBeInTheDocument()
+    expect(screen.getByText('顯示 1 / 3 個題目')).toBeInTheDocument()
+    await selectStatus('啟用中')
+    expect(screen.getByText('Justice')).toBeInTheDocument()
+    expect(screen.queryByText('Another topic')).not.toBeInTheDocument()
+    await selectStatus('全部')
+    expect(screen.getByText('Another topic')).toBeInTheDocument()
+    expect(reads).toEqual([''])
+  })
+
+  it('pages the fetched array in groups of ten and returns to a valid page after searching', async () => {
+    const { reads } = mockTopics([...numberedTopics(20), topic('21', { is_active: false })])
+    render()
+    await screen.findByText('Topic 1')
+    expect(screen.queryByText('Topic 11')).not.toBeInTheDocument()
+    const nav = within(screen.getByRole('navigation', { name: '題目分頁' }))
+    expect(nav.getByRole('button', { name: '上一頁' })).toBeDisabled()
+    expect(screen.getByText('共 21 個題目')).toBeInTheDocument()
+    expect(screen.getByText('顯示第 1–10 筆')).toBeInTheDocument()
+    await userEvent.click(nav.getByRole('button', { name: '第 3 頁' }))
+    expect(nav.getByRole('button', { name: '第 3 頁' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getByRole('button', { name: '下一頁' })).toBeDisabled()
+    expect(screen.getByText('Topic 21')).toBeInTheDocument()
+    expect(screen.queryByText('Topic 20')).not.toBeInTheDocument()
+    await userEvent.type(screen.getByRole('searchbox', { name: '搜尋題目' }), 'Topic 20')
+    expect(screen.getByText('Topic 20')).toBeInTheDocument()
+    expect(screen.queryByText('Topic 21')).not.toBeInTheDocument()
+    expect(screen.getByText('顯示 1 / 21 個題目')).toBeInTheDocument()
+    await userEvent.clear(screen.getByRole('searchbox', { name: '搜尋題目' }))
+    await userEvent.click(screen.getByRole('button', { name: '第 3 頁' }))
+    await selectStatus('已停用')
+    expect(screen.getByText('Topic 21')).toBeInTheDocument()
+    expect(screen.queryByText('Topic 20')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '第 3 頁' })).not.toBeInTheDocument()
+    expect(reads).toEqual([''])
+  })
+
+  it('keeps the state filter after a toggle and clamps a page that becomes empty', async () => {
+    const { calls, reads } = mockTopics([...numberedTopics(11), topic('12', { is_active: false })])
+    render()
+    await screen.findByText('Topic 1')
+    await selectStatus('啟用中')
+    const nav = within(screen.getByRole('navigation', { name: '題目分頁' }))
+    await userEvent.click(nav.getByRole('button', { name: '第 2 頁' }))
+    await userEvent.click(screen.getByRole('button', { name: '停用「Topic 11」' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: '停用題目' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('combobox', { name: '題目狀態' })).toHaveTextContent('啟用中')
+    expect(screen.getByText('Topic 1')).toBeInTheDocument()
+    expect(screen.queryByText('Topic 11')).not.toBeInTheDocument()
+    expect(screen.queryByText('Topic 12')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '第 2 頁' })).not.toBeInTheDocument()
+    expect(calls).toEqual([{ method: 'PATCH', url: '/api/topics/11', body: { is_active: false } }])
+    expect(reads).toEqual([''])
+  })
+})
 
 async function openCreate() {
   await userEvent.click(screen.getByRole('button', { name: '+ 新增題目' }))
@@ -52,8 +194,8 @@ describe('TopicsPage', () => {
   it('lists all topics including inactive ones, marking inactive ones', async () => {
     mockTopics([topic('1'), topic('2', { is_active: false })])
     render()
-    const table = await screen.findByRole('table', { name: '題目清單' })
-    const rows = within(table).getAllByRole('row').slice(1)
+    const list = await screen.findByRole('list', { name: '題目清單' })
+    const rows = within(list).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(within(rows[0]).getByText('啟用')).toBeInTheDocument()
     expect(within(rows[0]).getByRole('button', { name: '停用「Topic 1」' })).toBeInTheDocument()
@@ -453,7 +595,8 @@ describe('TopicsPage', () => {
   it('uses the same translated title in the list and actions and edits the original', async () => {
     mockTopics([topic('1', { title: '中文原題', translations: { es: { title: 'Título traducido' } } })])
     renderApp(<TopicsPage />, { lang: 'es' })
-    expect(await screen.findByRole('cell', { name: 'Título traducido' })).toBeInTheDocument()
+    const list = await screen.findByRole('list', { name: 'Lista de temas' })
+    expect(within(list).getByText('Título traducido')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Editar.*Título traducido/ }))
     expect(within(await screen.findByRole('dialog')).getByDisplayValue('中文原題')).toBeInTheDocument()
   })

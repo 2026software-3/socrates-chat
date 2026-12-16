@@ -1,0 +1,246 @@
+import type { Locator, Page } from '@playwright/test'
+import { LONG_TOPIC_TITLE, RELEASE_TOPIC_BANK_READ, TOPIC_BANK_RETRY_READY, TOPIC_BANK_SCENARIO, TOPIC_TITLES } from '../../src/test/e2e-topic-bank-data'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+
+const path = (role: 'teacher' | 'admin') => `/${role}/topics`
+const list = (page: Page) => page.getByRole('list', { name: '題目清單' })
+const row = (page: Page, title: string) => list(page).getByRole('listitem').filter({ has: page.getByText(title, { exact: true }) })
+const search = (page: Page) => page.getByRole('searchbox', { name: '搜尋題目' })
+const status = (page: Page) => page.getByRole('combobox', { name: '題目狀態' })
+const pagination = (page: Page) => page.getByRole('navigation', { name: '題目分頁' })
+const more = (entry: Locator) => entry.getByRole('button', { name: /更多操作/ })
+
+async function open(page: Page, role: 'teacher' | 'admin' = 'teacher', scenario = 'list') {
+  await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [TOPIC_BANK_SCENARIO, scenario])
+  await page.goto(path(role))
+}
+
+async function expect44(control: Locator) {
+  await expect(control).toBeVisible()
+  // Measure the CSS layout box without the menu's animated transform.
+  const size = await control.evaluate((element) => {
+    const { width, height } = getComputedStyle(element)
+    return { width: Number.parseFloat(width), height: Number.parseFloat(height) }
+  })
+  expect(size.width).toBeGreaterThanOrEqual(44)
+  expect(size.height).toBeGreaterThanOrEqual(44)
+}
+
+async function selectStatus(page: Page, name: string) {
+  await status(page).press('Enter')
+  const option = page.getByRole('option', { name, exact: true })
+  await expect44(option)
+  await option.focus()
+  await page.keyboard.press('Enter')
+  await expect(status(page)).toHaveText(name)
+}
+
+for (const role of ['teacher', 'admin'] as const) {
+  test(`${role} E41 layout, accessible controls and responsive screenshot`, async ({ page, loginAs }, info) => {
+    await loginAs(role)
+    await open(page, role)
+    await expect(page).toHaveURL(path(role))
+    await expect(page.getByRole('heading', { level: 1, name: '題目庫' })).toBeVisible()
+    const rows = list(page).getByRole('listitem')
+    await expect(rows).toHaveCount(10)
+    await expect(rows.first().locator('[data-vedute-directory-row]')).toHaveAttribute('data-tone', 'topic')
+    await expect(rows.nth(1).locator('[data-vedute-directory-row]')).toHaveAttribute('data-tone', 'inactive')
+    await expect(rows.first().getByText('啟用', { exact: true })).toBeVisible()
+    await expect(rows.nth(1).getByText('已停用', { exact: true })).toBeVisible()
+    const stamp = rows.first().locator('[data-vedute-stamp]')
+    await expect(stamp).toContainText('QVAEST.')
+    const stampSize = info.project.name === 'mobile' ? 48 : 64
+    await expect(stamp).toHaveCSS('width', `${stampSize}px`)
+    await expect(stamp).toHaveCSS('height', `${stampSize}px`)
+
+    const title = row(page, LONG_TOPIC_TITLE).getByText(LONG_TOPIC_TITLE, { exact: true })
+    const titleMetrics = await title.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return {
+        lines: new Set(Array.from(range.getClientRects(), (box) => box.top)).size,
+        overflow: element.scrollWidth - element.clientWidth,
+      }
+    })
+    expect(titleMetrics.lines).toBeGreaterThan(1)
+    expect(titleMetrics.overflow).toBeLessThanOrEqual(0)
+    const longRow = row(page, LONG_TOPIC_TITLE)
+    const titleBounds = (await title.boundingBox())!
+    for (const button of await longRow.getByRole('button').all()) {
+      const bounds = (await button.boundingBox())!
+      const overlaps = bounds.x < titleBounds.x + titleBounds.width && bounds.x + bounds.width > titleBounds.x &&
+        bounds.y < titleBounds.y + titleBounds.height && bounds.y + bounds.height > titleBounds.y
+      expect(overlaps).toBe(false)
+    }
+    await expect(title).toHaveCSS('overflow', 'visible')
+    expect(await page.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+
+    const create = page.getByRole('button', { name: '+ 新增題目' })
+    const pager = pagination(page)
+    for (const target of [create, search(page), status(page), ...await rows.first().getByRole('button').all(), ...await pager.getByRole('button').all()]) {
+      await expect44(target)
+    }
+    if (info.project.name === 'mobile') {
+      const searchBox = (await search(page).boundingBox())!
+      const filterBox = (await status(page).boundingBox())!
+      expect(filterBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height)
+      await expect(page.getByText(/停用後.*已經開始的對話/)).toBeHidden()
+    }
+
+    const edit = rows.first().getByRole('button', { name: /編輯/ })
+    await edit.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(edit).toBeFocused()
+    await expect(edit).toHaveCSS('outline-style', 'solid')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    const menu = more(rows.first())
+    await expect(menu).toBeFocused()
+    await page.keyboard.press('Enter')
+    const menuItem = page.getByRole('menuitem', { name: '預設書單' })
+    await expect44(menuItem)
+    await expect(menuItem).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('menuitem', { name: '雷達維度' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeFocused()
+
+    await expectNoA11yViolations(page)
+    await page.mouse.move(0, 0)
+    await menu.evaluate((el) => { el.blur(); window.scrollTo(0, 0) })
+    await expectScreenshot(page, `topic-bank-${role}.png`)
+
+    if (info.project.name === 'mobile') {
+      const bottomNav = page.getByRole('navigation', { name: '主要區域' })
+      // Trial clicks check hit testing against the fixed navigation without changing any data.
+      const controls = [...await rows.getByRole('button').all(), pager.getByRole('button', { name: '下一頁' })]
+      for (const target of controls) {
+        await target.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+        await target.click({ trial: true })
+        const targetBox = (await target.boundingBox())!
+        const dockBox = (await bottomNav.boundingBox())!
+        expect(targetBox.y + targetBox.height).toBeLessThanOrEqual(dockBox.y)
+      }
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    }
+  })
+}
+
+test.describe('topic bank behavior', () => {
+  test.skip(({ viewport }) => viewport?.width !== 1440, 'Functional flows run on desktop')
+
+  test('search and status share the fetched data with ten-topic pages and bounded navigation', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    const reads: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/topics') reads.push(request.url())
+    })
+    await open(page)
+    const pager = pagination(page)
+    await expect(list(page).getByRole('listitem')).toHaveCount(10)
+    // React StrictMode can issue two initial reads. Changes within the list must add none.
+    const initialReads = [...reads]
+    expect(initialReads.length).toBeGreaterThan(0)
+    await expect(page.getByText('共 12 個題目')).toBeVisible()
+    await expect(page.getByText('顯示第 1–10 筆')).toBeVisible()
+    await expect(pager.getByRole('button', { name: '上一頁' })).toBeDisabled()
+    const second = pager.getByRole('button', { name: '第 2 頁' })
+    await second.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(second).toBeFocused()
+    await expect(second).toHaveCSS('outline-style', 'solid')
+    await page.keyboard.press('Enter')
+    await expect(second).toHaveAttribute('aria-current', 'page')
+    await expect(pager.getByRole('button', { name: '下一頁' })).toBeDisabled()
+    await expect(list(page).getByRole('listitem')).toHaveCount(2)
+    await expect(page.getByText('顯示第 11–12 筆')).toBeVisible()
+    await search(page).fill(' 公平 ')
+    await expect(list(page).getByRole('listitem')).toHaveCount(2)
+    await status(page).press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(status(page)).toBeFocused()
+    await expect(status(page)).toHaveCSS('background-size', /^100% /)
+    await selectStatus(page, '已停用')
+    await expect(row(page, TOPIC_TITLES[1])).toBeVisible()
+    await expect(row(page, TOPIC_TITLES[0])).toHaveCount(0)
+    await expect(page.getByText('顯示 1 / 12 個題目')).toBeVisible()
+    await expect(pager).toHaveCount(0)
+    await search(page).fill('不存在的題目')
+    await expect(page.getByText('沒有符合條件的題目。')).toBeVisible()
+    expect(reads).toEqual(initialReads)
+    expect(reads.map((url) => new URL(url).search)).toEqual(initialReads.map(() => ''))
+  })
+
+  test('existing forms, cancellation, state updates and menu destinations remain reachable', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await open(page)
+    const entry = row(page, TOPIC_TITLES[0])
+    await page.getByRole('button', { name: '+ 新增題目' }).click()
+    await expect(page.getByRole('dialog', { name: '新增題目' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await entry.getByRole('button', { name: /編輯/ }).click()
+    await expect(page.getByRole('dialog').getByLabel('題目名稱')).toHaveValue(TOPIC_TITLES[0])
+    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+
+    const stateButton = (action: string) => entry.getByRole('button', { name: new RegExp(`^${action}「`) })
+    const dialog = page.getByRole('alertdialog')
+    await stateButton('停用').click()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(stateButton('停用')).toBeVisible()
+    for (const action of ['停用', '啟用']) {
+      await stateButton(action).click()
+      await dialog.getByRole('button', { name: `${action}題目` }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(stateButton(action === '停用' ? '啟用' : '停用')).toBeVisible()
+    }
+
+    await more(entry).click()
+    await page.getByRole('menuitem', { name: '預設書單' }).click()
+    await expect(page.getByRole('dialog', { name: `「${TOPIC_TITLES[0]}」書單` })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await more(entry).click()
+    await page.getByRole('menuitem', { name: '雷達維度' }).click()
+    await expect(page.getByRole('dialog', { name: /雷達維度/ })).toBeVisible()
+  })
+
+  test('failed PATCH rolls back the status', async ({ page, loginAs }) => {
+    await loginAs('admin')
+    await open(page, 'admin', 'patch-error')
+    const entry = row(page, TOPIC_TITLES[0])
+    await entry.getByRole('button', { name: /停用「/ }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: '停用題目' }).click()
+    await expect(page.getByRole('alert')).toContainText('系統發生錯誤，請稍後再試。')
+    await expect(entry.getByRole('button', { name: /停用「/ })).toBeEnabled()
+  })
+
+  test('student cannot access either staff route or request the topic list', async ({ page, loginAs }) => {
+    await loginAs('student')
+    const reads: string[] = []
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/topics') reads.push(request.url())
+    })
+    for (const role of ['teacher', 'admin'] as const) {
+      await open(page, role)
+      await expect(page.getByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
+      await expect(list(page)).toHaveCount(0)
+    }
+    expect(reads).toEqual([])
+  })
+
+  test('shows row skeletons, a retryable read error and the distinct empty library', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await open(page, 'teacher', 'retry')
+    await expect(page.locator('[aria-busy="true"] .vedute-skeleton').first()).toBeVisible()
+    await page.evaluate((type) => window.dispatchEvent(new Event(type)), RELEASE_TOPIC_BANK_READ)
+    const alert = page.getByRole('alert')
+    await expect(alert).toHaveAttribute('data-kind', 'error')
+    await expect(alert).toContainText('系統發生錯誤，請稍後再試。')
+    const retry = alert.getByRole('button', { name: '重試' })
+    await expect44(retry)
+    await page.evaluate((key) => sessionStorage.setItem(key, 'true'), TOPIC_BANK_RETRY_READY)
+    await retry.click()
+    await expect(page.getByText('題目庫還沒有題目。請按右上角新增。')).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    await expectNoA11yViolations(page)
+  })
+})
