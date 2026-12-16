@@ -33,7 +33,7 @@ export function ResponsiveStageScale({ stage }: { stage: 1 | 2 | 3 }) {
   const ariaLabel = t('chat.stage.label')
   return (
     <>
-      <div className="lg:hidden">
+      <div className="flex lg:hidden">
         <StageScale variant="compact" stage={stage} labels={labels} ariaLabel={ariaLabel} />
       </div>
       <div className="hidden lg:flex" data-testid="stage-indicator">

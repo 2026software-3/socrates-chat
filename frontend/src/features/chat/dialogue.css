@@ -28,7 +28,7 @@
 }
 
 @media (width < 64rem) {
-  .dialogue-progress { margin-block-start: --spacing(1); }
+  .dialogue-progress { margin-block: --spacing(1.5) --spacing(1); }
 
 }
 
