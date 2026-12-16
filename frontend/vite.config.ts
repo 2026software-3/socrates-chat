@@ -23,6 +23,29 @@ function mswServiceWorker(): Plugin {
   }
 }
 
+const PURE_NODE_TESTS = [
+  'scripts/design-lint.test.ts',
+  'src/components/vedute/scales.test.ts',
+  'src/features/admin/metrics-model.test.ts',
+  'src/features/admin/trace-model.test.ts',
+  'src/features/books/book-works.test.ts',
+  'src/features/chat/stance-labels.test.ts',
+  'src/features/chat/voice/audio/barge-in.test.ts',
+  'src/features/chat/voice/audio/frame-capture.test.ts',
+  'src/features/chat/voice/audio/microphone.test.ts',
+  'src/features/chat/voice/audio/playback-queue.test.ts',
+  'src/features/chat/voice/audio/speech-detector.test.ts',
+  'src/features/chat/voice/realtime/pcm-player.test.ts',
+  'src/features/chat/voice/realtime/pcm.test.ts',
+  'src/features/chat/voice/realtime/voice-turn.test.ts',
+  'src/features/chat/voice/sentence-splitter.test.ts',
+  'src/i18n/i18n.test.ts',
+  'src/lib/browser-translator.test.ts',
+  'src/lib/poll-store.test.ts',
+  'src/styles/contrast.test.ts',
+  'src/styles/tokens.test.ts',
+]
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), mode === 'e2e' && mswServiceWorker()],
@@ -34,10 +57,32 @@ export default defineConfig(({ mode }) => ({
     proxy: { '/api': { target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000', ws: true } },
   },
   test: {
-    environment: 'jsdom',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          environment: 'node',
+          pool: 'threads',
+          isolate: false,
+          setupFiles: [],
+          include: PURE_NODE_TESTS,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'ui',
+          environment: 'happy-dom',
+          pool: 'threads',
+          isolate: true,
+          setupFiles: ['./src/test/setup.ts'],
+          include: ['src/**/*.test.{ts,tsx}'],
+          exclude: PURE_NODE_TESTS,
+        },
+      },
+    ],
     globals: true,
-    setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.{ts,tsx}'],
     css: false,
     // 要比 testing-library 的 asyncUtilTimeout（src/test/setup.ts，5 秒）長，否則等不到就先被單一測試逾時截斷
     testTimeout: 15_000,

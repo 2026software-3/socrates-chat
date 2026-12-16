@@ -1,6 +1,9 @@
 # 後端測試的偶發失敗寫法檢查
 
-`backend/tests/**/*.rs` 裡幾種「機器一慢就偶發失敗」的寫法，由 `lint.mjs` 在 CI 擋下（只用 Node 內建模組，幾秒內跑完）。
+後端測試裡幾種「機器一慢就偶發失敗」的寫法，由 `lint.mjs` 在 CI 擋下（只用 Node 內建模組，幾秒內跑完）。掃描範圍：
+
+- `backend/tests/**/*.rs` 整份。
+- `backend/src` 裡的測試程式：`#[cfg(test)] mod x { ... }` 區塊，以及 `#[cfg(test)] mod x;` 宣告的模組檔案（`x.rs` 或 `x/mod.rs`，連同它底下再宣告的子模組）。一般程式碼不掃。
 
 ```bash
 node scripts/test-flake-lint/lint.mjs                      # 檢查
@@ -16,6 +19,7 @@ node --test scripts/test-flake-lint/lint.test.mjs          # 這支檢查本身�
 | `long-sleep` | `sleep(Duration::from_millis(N))`，N ≥ 100，或 `from_secs` | 等明確的事件：`wait_until_ai_called`、`wait_until_background_idle`、`wait_until_blocked_on_lock`，或輪詢實際結果。100ms 以下的睡眠視為輪詢間隔，不擋 |
 | `elapsed` | `.elapsed()` | 驗證行為而不是時間；真的要量時間，上限要留足餘裕 |
 | `pool-acquire-count` | `before_acquire(`（數連線池取用次數） | 背景任務也會取用連線池，計數會被污染；重複量測取最小值，或改驗行為 |
+| `short-timeout` | 不到 1 秒的 `Duration`，出現在逾時或期限的位置：該行有 `timeout`／`deadline`（含多行呼叫 `timeout(` 的下一行參數），或是具名的 `const`／`static` Duration 常數。`sleep`、`interval` 交給上面的睡眠規則；假服務的延遲、冷卻時間、量測值不算 | 預期成功的路徑用寬鬆的逾時（數秒以上，假服務立即回應時不會變慢）；只用在預期逾時的失敗路徑（例如永遠不回應的假服務）時加 `flaky-ok`。2026-12-12 `ai_providers/tests.rs` 的 300ms 逾時在 CI 覆蓋率模式下讓預期成功的驗證偶發失敗 |
 
 只擋「寫法」，擋不到的偶發問題（例如共用狀態、埠衝突）要靠 code review。
 
@@ -37,4 +41,4 @@ tokio::time::sleep(Duration::from_millis(300)).await;
 - 新增的違規一律失敗，不能往基準檔加。
 - 修掉基準檔裡的項目後，CI 會要求把它移除（`--update-baseline`），所以基準檔只會越來越少。
 
-目前基準檔是空的。
+目前基準檔有 29 項，是 2026-12-12 擴大到 `backend/src` 並新增 `short-timeout` 時既有的違規。

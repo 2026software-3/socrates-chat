@@ -138,3 +138,119 @@ test('nested directories under backend/tests are scanned', () => {
     r.cleanup()
   }
 })
+
+test('timeouts under one second are flagged as short-timeout', () => {
+  assert.deepEqual(rules('const SHORT: Duration = Duration::from_millis(300);'), ['short-timeout'])
+  assert.deepEqual(rules('let r = timeout(Duration::from_millis(50), fut).await;'), ['short-timeout'])
+  assert.deepEqual(rules('client.timeout(std::time::Duration::from_micros(500))'), ['short-timeout'])
+  assert.deepEqual(rules('let deadline = Duration::from_nanos(10);'), ['short-timeout'])
+  assert.deepEqual(rules('request_timeout: Duration::from_secs_f64(0.5),'), ['short-timeout'])
+})
+
+test('a short Duration on its own line as the argument of a multi-line timeout( call is flagged', () => {
+  assert.deepEqual(
+    rules(['let _ = tokio::time::timeout(', '    std::time::Duration::from_millis(10),', '    fut,', ').await;'].join('\n')),
+    ['short-timeout'],
+  )
+})
+
+test('fake-service delays, cooldowns and measured values are not short-timeout', () => {
+  assert.deepEqual(rules('let pace = Duration::from_millis(300);'), [])
+  assert.deepEqual(rules('let ai = FakeAi::with(vec![Paced(vec![GOOD], Duration::from_millis(400))]);'), [])
+  assert.deepEqual(rules('.with_default_cooldown(std::time::Duration::from_millis(10)),'), [])
+  assert.deepEqual(rules('m.record_http_request("GET", "/x", 200, Duration::from_millis(42), None);'), [])
+})
+
+test('timeouts of one second or more are not short-timeout', () => {
+  assert.deepEqual(rules('const STEP: Duration = Duration::from_millis(1_000);'), [])
+  assert.deepEqual(rules('const STEP: Duration = Duration::from_secs(10);'), [])
+  assert.deepEqual(rules('request_timeout: Duration::from_secs_f64(1.5),'), [])
+})
+
+test('sleeps and polling intervals are left to the sleep rules, not short-timeout', () => {
+  assert.deepEqual(rules('tokio::time::sleep(Duration::from_millis(10)).await;'), [])
+  assert.deepEqual(rules('let mut tick = tokio::time::interval(Duration::from_millis(20));'), [])
+})
+
+test('flaky-ok with a reason allows a short timeout', () => {
+  assert.deepEqual(
+    rules(['// flaky-ok: 只用在預期逾時的假服務，變慢只會更早逾時', 'const HANG: Duration = Duration::from_millis(300);'].join('\n')),
+    [],
+  )
+})
+
+function srcRepo(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'flake-lint-src-'))
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(join(dir, name, '..'), { recursive: true })
+    writeFileSync(join(dir, name), content)
+  }
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+const SHORT_LINE = 'const SHORT: Duration = Duration::from_millis(300);'
+
+test('a test module file declared with #[cfg(test)] mod under backend/src is scanned', () => {
+  const r = srcRepo({
+    'backend/src/ai_providers.rs': 'pub fn real() {}\n#[cfg(test)]\nmod tests;\n',
+    'backend/src/ai_providers/tests.rs': `use super::*;\n${SHORT_LINE}\n`,
+  })
+  try {
+    const result = check(r.dir, [])
+    assert.deepEqual(
+      result.newFindings.map((f) => [f.file, f.rule, f.line]),
+      [['backend/src/ai_providers/tests.rs', 'short-timeout', 2]],
+    )
+  } finally {
+    r.cleanup()
+  }
+})
+
+test('mod.rs and lib.rs resolve their test module files', () => {
+  const r = srcRepo({
+    'backend/src/lib.rs': '#[cfg(test)] mod tests;\n',
+    'backend/src/tests.rs': SHORT_LINE,
+    'backend/src/net/mod.rs': '#[cfg(test)]\nmod checks;\n',
+    'backend/src/net/checks/mod.rs': SHORT_LINE,
+  })
+  try {
+    assert.deepEqual(
+      check(r.dir, []).newFindings.map((f) => f.file).sort(),
+      ['backend/src/net/checks/mod.rs', 'backend/src/tests.rs'],
+    )
+  } finally {
+    r.cleanup()
+  }
+})
+
+test('only the inline #[cfg(test)] module of a production file is scanned', () => {
+  const source = [
+    'pub const PROD_TIMEOUT: Duration = Duration::from_millis(300);',
+    'fn real() { let s = "{"; }',
+    '#[cfg(test)]',
+    'mod tests {',
+    '    use super::*;',
+    '    fn helper() { if true { } }',
+    `    ${SHORT_LINE}`,
+    '}',
+    'pub fn after() { std::thread::sleep(d); }',
+  ].join('\n')
+  const r = srcRepo({ 'backend/src/thing.rs': source })
+  try {
+    assert.deepEqual(
+      check(r.dir, []).newFindings.map((f) => [f.rule, f.line]),
+      [['short-timeout', 7]],
+    )
+  } finally {
+    r.cleanup()
+  }
+})
+
+test('production files without test modules under backend/src are not scanned', () => {
+  const r = srcRepo({ 'backend/src/config.rs': `${SHORT_LINE}\nstd::thread::sleep(d);\n` })
+  try {
+    assert.deepEqual(check(r.dir, []).newFindings, [])
+  } finally {
+    r.cleanup()
+  }
+})

@@ -20,7 +20,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::Instrument;
-use utoipa_redoc::{Redoc, Servable};
+use utoipa_redoc::Redoc;
 
 use crate::{
     ai::AiProvider,
@@ -127,6 +127,7 @@ pub mod trace_spans;
 pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
+pub(crate) mod voice_node_relay;
 pub mod voice_nodes;
 pub mod voice_orchestrator;
 pub mod voice_sentence;
@@ -218,11 +219,20 @@ impl AppState {
             config.ai_usage_max,
             config.ai_usage_window,
         ));
-        let voice_service_nodes = Arc::new(voice_service_nodes::VoiceServiceNodes::with_metrics(
-            config.voice_direct.asr_url.as_deref(),
-            config.voice_direct.tts_url.as_deref(),
-            metrics.clone(),
-        ));
+        let voice_service_nodes = Arc::new(
+            voice_service_nodes::VoiceServiceNodes::with_metrics(
+                config.voice_direct.asr_url.as_deref(),
+                config.voice_direct.tts_url.as_deref(),
+                metrics.clone(),
+            )
+            // 要在 `with_env_session` 之前：它依這個開關判斷 `VOICE_NODE_URL` 能不能用
+            .with_insecure_node_http(config.voice_direct.allow_insecure_node_http)
+            .with_env_session(
+                config.voice_direct.node_url.as_deref(),
+                config.voice_direct.node_token.clone(),
+            )
+            .with_token_cipher(config.teacher_key_cipher.clone()),
+        );
         Self {
             pool,
             service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
@@ -425,13 +435,13 @@ mod timeout_observability_tests {
     struct DummyId;
     #[async_trait::async_trait]
     impl IdentityProvider for DummyId {
-        fn start(&self) -> AuthRequest {
-            AuthRequest {
+        async fn start(&self) -> Result<AuthRequest, IdentityError> {
+            Ok(AuthRequest {
                 url: String::new(),
                 state: String::new(),
                 nonce: String::new(),
                 pkce_verifier: String::new(),
-            }
+            })
         }
         async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
             Err(IdentityError)
@@ -490,9 +500,9 @@ mod timeout_observability_tests {
             wrap_up_turn: 3,
             max_turns: 5,
             language_guard: crate::lang_check::GuardSettings::default(),
-            ai_first_token_timeout: Duration::from_millis(50),
-            ai_total_timeout: Duration::from_millis(50),
-            argument_tree_timeout: Duration::from_millis(50),
+            ai_first_token_timeout: Duration::from_secs(1),
+            ai_total_timeout: Duration::from_secs(3),
+            argument_tree_timeout: Duration::from_secs(1),
             request_timeout,
             demo_mode: false,
             smtp: None,
@@ -959,10 +969,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(announcements::routes())
         .merge(student_notifications::routes())
         .route("/api/docs/redoc.standalone.js", get(redoc_js))
-        .merge(
-            Redoc::with_url("/api/docs", openapi::document())
-                .custom_html(include_str!("redoc.html")),
-        )
+        .route("/api/docs", get(redoc_html))
 }
 
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
@@ -988,6 +995,19 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             security_headers,
         ))
         .with_state(state)
+}
+
+/// Redoc HTML 以 `LazyLock` 延遲組裝，避免每個測試建立 `app()` 時重複建構與序列化整份 OpenAPI 文件。
+async fn redoc_html() -> impl IntoResponse {
+    static HTML: LazyLock<String> = LazyLock::new(|| {
+        Redoc::new(openapi::document())
+            .custom_html(include_str!("redoc.html"))
+            .to_html()
+    });
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        HTML.as_str(),
+    )
 }
 
 /// Redoc 2.5.4 的 bundle（MIT，來源與授權見 `src/redoc/` 與 docs/THIRD-PARTY-NOTICES.md），
@@ -1349,15 +1369,18 @@ async fn check_origin(
 }
 
 /// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（React 的 `style` 屬性）；
-/// `blob:` 給語音播放與圖片預覽。
+/// `blob:` 給語音播放與圖片預覽。圖片另外放行推薦書封的來源（S-06.3 §7.1）：Google Books、Open Library，
+/// 以及 Open Library 轉址後的 archive.org（CSP 也檢查轉址後的網域）。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+img-src 'self' data: blob: https://books.google.com https://covers.openlibrary.org \
+https://archive.org https://*.us.archive.org; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
+object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 /// `/api/docs` 的 Redoc 頁面有行內初始化 script，且用 blob worker，只有這個路徑放寬。
 const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
+form-action 'self'";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";
