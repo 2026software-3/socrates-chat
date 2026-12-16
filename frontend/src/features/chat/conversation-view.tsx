@@ -3,7 +3,7 @@ import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMess
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
-import { ArrowRight, ArrowUpRight, Network, Search } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
@@ -179,8 +179,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      {desktop && activeFocusActions ? createPortal(<>{endControl}<VeduteButton variant="quiet" disabled><Search aria-hidden />{t('chat.design.search')}
-      </VeduteButton></>, activeFocusActions) : null}
+      {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
         <header className="dialogue-topic min-w-0">
@@ -193,23 +192,21 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             </div>
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
-          <aside aria-label={t('chat.design.overview')} className="hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            <section className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
-                <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
-              </div>
-              <p className="type-note text-ink-soft">{t(ended ? 'chat.end.treeLocation' : 'chat.design.mapEmpty')}</p>
-              {!ended && (
-                <VeduteButton variant="quiet" className="mt-auto self-start" disabled>
-                  {t('chat.design.expandMap')}<ArrowUpRight aria-hidden />
-                </VeduteButton>
-              )}
-            </section>
+          <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
+            {/* 進行中對話的思考脈絡（#77）與名詞查詢（#64）還沒有資料，完成後再放回入口 */}
+            {ended && (
+              <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
+                  <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
+                </div>
+                <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
+              </aside>
+            )}
             <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
               <img src={companion} alt="" width={351} height={659} className="h-full w-auto max-w-full object-contain" />
             </div>
-          </aside>
+          </div>
         </header>
 
         <div className="dialogue-progress flex items-center gap-2 lg:items-start lg:justify-between">
@@ -223,6 +220,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
         <ChatThread
           opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
+          initialLastId={loaded.messages.at(-1)?.id}
           showComposer={!ended}
           showUnanswered={!hasClosingRemark}
           composerDisabled={ending}
@@ -234,10 +232,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
           viewport={viewport}
-          toolbar={!ended && <>
-            <VeduteButton variant="icon" disabled aria-label={t('chat.design.thinkingMap')}><Network aria-hidden /></VeduteButton>
-            <VeduteButton variant="icon" disabled aria-label={t('chat.design.search')}><Search aria-hidden /></VeduteButton>
-          </>}
         />
       </div>
         {ended ? (

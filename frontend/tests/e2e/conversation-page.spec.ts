@@ -27,8 +27,8 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await expect(log.getByText('待回答')).toHaveCount(1)
   const desktop = testInfo.project.name === 'desktop'
   await expect(page.locator(`[data-vedute-stage-scale][data-variant="${desktop ? 'full' : 'compact'}"]`)).toBeVisible()
-  if (desktop) await expect(page.getByRole('complementary', { name: '摘要' })).toHaveCSS('overflow-y', 'visible')
-  await expect(page.getByRole('button', { name: '搜尋', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '搜尋', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /思考脈絡/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '結束討論' })).toBeVisible()
   const input = page.getByRole('textbox', { name: '訊息輸入' })
   await input.focus()
@@ -50,11 +50,11 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]]) {
     await page.setViewportSize({ width, height })
     await page.goto('/conversations/dialogue-long')
     const topic = page.getByRole('heading', { level: 1, name: /合成主題/ })
-    const sidebar = page.getByRole('complementary', { name: '摘要' })
+    const sidebar = page.locator('.dialogue-aside')
     const image = sidebar.locator('img')
     await expect(sidebar).toHaveCSS('overflow-y', 'visible')
     const frame = (await sidebar.boundingBox())!
-    for (const target of [topic, sidebar.getByRole('heading'), sidebar.getByRole('button'), image]) {
+    for (const target of [topic, image]) {
       await expect(target).toBeInViewport({ ratio: 1 })
     }
     const box = (await image.boundingBox())!
@@ -182,6 +182,5 @@ for (const [lang, topic, awaiting, inputLabel] of [
     await expect(page.getByRole('heading', { name: topic })).toBeVisible()
     await expect(page.getByRole('log').getByText(awaiting)).toBeVisible()
     await expect(page.getByRole('textbox', { name: inputLabel })).toBeEnabled()
-    await expect(page.getByRole('button', { name: lang === 'en' ? 'Search' : 'Buscar', exact: true })).toBeDisabled()
   })
 }

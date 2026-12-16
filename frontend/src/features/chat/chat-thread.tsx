@@ -27,6 +27,7 @@ const MAX_LENGTH = 4000
 
 export function ChatThread({
   opening,
+  initialLastId,
   showComposer,
   showUnanswered = true,
   composerDisabled,
@@ -34,11 +35,12 @@ export function ChatThread({
   onVoiceSource,
   realtime,
   footer,
-  toolbar,
   viewport,
 }: {
   /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
   opening: string
+  /** 載入時已保存的最後一則訊息：直接顯示全文，不逐字重播也不重新報讀 */
+  initialLastId: string | undefined
   showComposer: boolean
   showUnanswered?: boolean
   composerDisabled: boolean
@@ -46,12 +48,9 @@ export function ChatThread({
   onVoiceSource: (source: RecognitionSource) => void
   realtime?: RealtimeHost
   footer?: ReactNode
-  toolbar?: ReactNode
   viewport: RefObject<HTMLDivElement | null>
 }) {
   const t = useT()
-  const aui = useAui()
-  const [initialLastId] = useState(() => aui.thread().getState().messages.at(-1)?.id)
   const latest = useAuiState((s) => s.thread.messages.at(-1))
   const threadRunning = useAuiState((s) => s.thread.isRunning)
   const reply = latest?.role === 'assistant' && latest.id !== initialLastId ? latest : undefined
@@ -67,11 +66,8 @@ export function ChatThread({
   return (
     <ThreadPrimitive.Root className="dialogue-thread flex min-h-0 min-w-0 flex-1 flex-col gap-3 lg:gap-0 lg:border lg:border-ink-faint lg:bg-surface">
       <div className="dialogue-thread-history flex min-h-40 flex-1 flex-col border border-paper-deep bg-surface lg:border-0">
-        <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 lg:sr-only">
+        <div className="flex min-h-11 shrink-0 items-center px-3.5 lg:sr-only">
           <h2 className="type-h3 text-ink">{t('chat.thread.heading')}</h2>
-          <div className="flex items-center lg:hidden">
-            {toolbar}
-          </div>
         </div>
       <ThreadPrimitive.Viewport
         ref={viewport}

@@ -171,6 +171,28 @@ describe('ConversationPage: loading', () => {
     expect(Array.from(scales, (scale) => scale.getAttribute('data-variant'))).toEqual(['compact', 'full'])
   })
 
+  it('shows the saved last AI message in full at once, without replaying or re-announcing it', async () => {
+    const last = '你還有其他理由嗎？'
+    mockDetail(makeDetail({}, [
+      makeMessage({ id: 'student', content: '第一個理由' }),
+      makeMessage({ id: 'ai-last', role: 'ai', content: last }),
+    ]))
+    renderPage()
+    const log = await screen.findByRole('log')
+    const message = within(log).getByText(last).closest('[data-role="ai"]')
+    expect(message).not.toHaveAttribute('aria-busy')
+    expect(screen.queryByText(`蘇格拉底: ${last}`)).not.toBeInTheDocument()
+  })
+
+  it('hides the entries whose data does not exist yet while the conversation is active', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    await screen.findByRole('log')
+    expect(screen.queryByRole('button', { name: '搜尋' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /思考脈絡/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '思考脈絡' })).not.toBeInTheDocument()
+  })
+
   it('marks exactly the last completed AI question as awaiting an answer', async () => {
     mockDetail(makeDetail({}, [
       makeMessage({ id: 'ai-old', role: 'ai', content: '先前的問題' }),
@@ -380,8 +402,13 @@ describe('ConversationPage: sending', () => {
   it('retains partial text with the error and replaces both after a successful retry', async () => {
     mockDetail(makeDetail())
     let streams = 0
+    let reply!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start(c) { reply = c } })
     server.use(
-      http.post('/api/conversations/c1/messages', () => postSse(delta('寫到一半'), errorFrame('ai_unavailable'))),
+      http.post('/api/conversations/c1/messages', () => {
+        reply.enqueue(enc.encode(messageFrame() + delta('寫到一半')))
+        return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }),
       http.get('/api/conversations/c1/stream', () => {
         streams += 1
         return sse(delta('完整的回覆'), doneFrame())
@@ -389,6 +416,10 @@ describe('ConversationPage: sending', () => {
     )
     renderPage()
     await send('新的想法')
+    // 先等文字逐字顯示完，再讓串流中斷
+    expect(await screen.findByText('寫到一半')).toBeInTheDocument()
+    reply.enqueue(enc.encode(errorFrame('ai_unavailable')))
+    reply.close()
     expect(await screen.findByText('AI 暫時無法回覆。')).toBeInTheDocument()
     expect(screen.getByText('寫到一半')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '重試' }))

@@ -45,7 +45,7 @@
   }
 
   .dialogue-topic { grid-area: topic; display: flex; min-height: 0; flex-direction: column; gap: --spacing(2); }
-  .dialogue-topic > :not(aside) { flex-shrink: 0; }
+  .dialogue-topic > :not(.dialogue-aside) { flex-shrink: 0; }
   .dialogue-topic .dialogue-end:empty { display: none; }
   .dialogue-map-summary { flex: 0 1 --spacing(80); min-height: min-content; }
   /* 176 × 330 is the Figma frame. The portrait yields space to the card's content. */
@@ -56,7 +56,7 @@
 @media (width >= 64rem) and (height <= 48rem) {
   .dialogue-topic { gap: --spacing(1); }
   .dialogue-topic > p { margin-block-end: 0; }
-  .dialogue-topic > aside { gap: --spacing(2); }
+  .dialogue-topic > .dialogue-aside { gap: --spacing(2); }
   .dialogue-map-summary { gap: --spacing(1); padding: --spacing(2); }
 }
 
