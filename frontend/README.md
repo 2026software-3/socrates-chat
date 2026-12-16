@@ -77,8 +77,9 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 
 #### 基準截圖
 
-- 只有 `*-linux.png` 進版控；CI（`.github/workflows/ci.yml` 的 frontend job）在同一個 Docker image（`linux/amd64`）裡比對，
-  不會因為作業系統或字型不同而誤判。CI 不會寫入新的基準：缺基準或有差異都會失敗，報告、trace 與差異圖會上傳成 `playwright-report` artifact。
+- 只有 `*-linux.png` 進版控；CI（`.github/workflows/ci.yml` 的 `frontend-e2e` job）在同一個 Docker image（`linux/amd64`）裡比對，
+  不會因為作業系統或字型不同而誤判。CI 不會寫入新的基準：缺基準或有差異都會失敗，報告、trace 與差異圖會上傳成 artifact。
+  CI 把整套分成 3 台並行（`--shard`），artifact 是 `playwright-report-<第幾台>`；多台同時失敗時每一份都要看。
 - 畫面**有意**改變時更新基準，並在 PR 裡說明：
 
   ```bash

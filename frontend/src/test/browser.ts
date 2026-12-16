@@ -11,6 +11,7 @@ import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { explorationHandlers } from '@/test/exploration-handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import { dialogueHandlers } from '@/test/dialogue-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
@@ -27,11 +28,12 @@ function currentRole(): E2eRole | null {
 }
 
 function me(role: E2eRole): Me {
+  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],
     display_name: NAMES[role],
-    language: 'zh-TW',
+    language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
     must_change_password: false,
     can_change_password: true,
@@ -71,6 +73,7 @@ const CATALOG: Available = {
       opens_at: null,
       closes_at: null,
       classroom_id: 'room-a',
+      publisher_name: '蘇格拉底教師',
       classroom_name: '合成 A 班',
       status: 'published',
       is_archived: false,
@@ -118,6 +121,25 @@ const e2eHandlers = [
     return new HttpResponse(null, { status: 204 })
   }),
   http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  // 封面來自外部網站：一律回 404，截圖固定顯示預設書封，也不連外網
+  http.get('https://covers.openlibrary.org/*', () => new HttpResponse(null, { status: 404 })),
+  http.get('/api/catalog/activities/:id/topics/:topicId/books', ({ params }) => {
+    if (params.id === 'act-1' && params.topicId === 'topic-justice') {
+      return HttpResponse.json([
+        {
+          id: 'book-republic',
+          title: '理想國',
+          authors: '柏拉圖',
+          isbn: '9789570841527',
+          source_url: 'https://example.test/republic',
+          description: '探討正義與城邦制度的經典對話錄。',
+          recommendation_note: '建議先讀第一卷角色對正義的辯論。',
+          created_at: CREATED,
+        },
+      ])
+    }
+    return HttpResponse.json([])
+  }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
@@ -479,7 +501,7 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...explorationHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+export const worker = setupWorker(...explorationHandlers, ...dialogueHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
