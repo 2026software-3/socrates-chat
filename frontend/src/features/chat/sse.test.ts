@@ -8,7 +8,6 @@ import { server } from '@/test/server'
 
 const enc = new TextEncoder()
 
-/** 把位元組切成指定的區塊，模擬網路分段。 */
 function streamOf(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(c) {
@@ -76,7 +75,6 @@ describe('SseParser', () => {
 describe('readSseFrames', () => {
   it('decodes a multibyte character split across chunks', async () => {
     const bytes = enc.encode('event: delta\ndata: {"text":"蘇格拉底"}\n\n')
-    // 在「蘇」的三個位元組中間切開
     const cut = bytes.indexOf(0xe8) + 1
     const frames = await collect(readSseFrames(streamOf([bytes.slice(0, cut), bytes.slice(cut)])))
     expect(frames).toEqual([{ event: 'delta', data: '{"text":"蘇格拉底"}' }])

@@ -44,9 +44,9 @@ export function ConfirmDialog({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next) }}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/40" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <DialogPrimitive.Content
-          className="fixed inset-x-4 top-1/2 z-50 mx-auto flex max-h-svh max-w-sm -translate-y-1/2 flex-col gap-3 overflow-auto bg-paper-deep p-4 text-ink outline-none"
+          className="fixed inset-x-6 top-1/2 z-50 mx-auto flex max-h-svh max-w-md -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-5 text-ink outline-none md:p-7"
           onOpenAutoFocus={() => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
           }}
@@ -59,11 +59,11 @@ export function ConfirmDialog({
           }}
           onEscapeKeyDown={(event) => { if (pending) event.preventDefault() }}
         >
-          <DialogPrimitive.Title className="type-h3">{title}</DialogPrimitive.Title>
-          <DialogPrimitive.Description className="type-note text-ink-soft">{description}</DialogPrimitive.Description>
+          <DialogPrimitive.Title className="type-h2 wrap-anywhere">{title}</DialogPrimitive.Title>
+          <DialogPrimitive.Description className="type-body text-ink-soft">{description}</DialogPrimitive.Description>
           {children ? <div className="type-note flex flex-col gap-1 bg-paper p-3">{children}</div> : null}
           {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-col-reverse gap-2 md:flex-row md:justify-end md:gap-3">
             <DialogPrimitive.Cancel asChild>
               <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
             </DialogPrimitive.Cancel>

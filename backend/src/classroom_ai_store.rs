@@ -1,7 +1,3 @@
-//! F-40.4-DB (#596): 教室的 AI 對話模型、備援模型、供應商確認與過渡旗標，與 HTTP 無關。
-//!
-//! 授權與供應商名單驗證在 F-40.4-BE；這裡只守形狀（備援至多三個、供應商與模型非空）。
-
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -109,8 +105,8 @@ pub async fn set(
     }
     // 備援清單換了：各場對話記下的備援位置已對不上新清單，一律從主模型重新開始（F-40.6）
     sqlx::query(
-        "UPDATE conversations SET ai_fallback_position = 0
-          WHERE classroom_id = $1 AND ai_fallback_position <> 0",
+        "UPDATE conversations SET ai_fallback_position = 0, ai_fallback_at = NULL
+          WHERE classroom_id = $1 AND (ai_fallback_position <> 0 OR ai_fallback_at IS NOT NULL)",
     )
     .bind(classroom)
     .execute(&mut *tx)
@@ -175,7 +171,6 @@ pub async fn clear_transitional(pool: &PgPool, classroom: Uuid) -> Result<bool, 
         > 0)
 }
 
-/// 已確認過資料流的供應商，依識別碼排序。
 pub async fn confirmed_providers(
     pool: &PgPool,
     classroom: Uuid,

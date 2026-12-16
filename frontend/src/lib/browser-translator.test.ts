@@ -56,7 +56,6 @@ describe('translateInBrowser', () => {
 
   it('starts the pack download in the background when it is downloadable, but does not wait for it', async () => {
     const stub = stubTranslator('downloadable')
-    // 下載要很久：create() 在這個測試裡永遠不會結束
     stub.create.mockImplementation(() => new Promise(() => {}))
     expect(await translateInBrowser('zh-TW', 'en', ['立場', '理由'])).toBeNull()
     expect(stub.create).toHaveBeenCalledTimes(1)

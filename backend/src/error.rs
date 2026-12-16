@@ -1,6 +1,3 @@
-//! 統一的 API 錯誤格式（S-08.1）：JSON `{ "error": { code, message, request_id } }`。
-//! 不得包含堆疊、金鑰或內部資訊。
-
 use axum::{
     Json,
     http::StatusCode,
@@ -9,11 +6,9 @@ use axum::{
 use serde_json::json;
 
 tokio::task_local! {
-    /// 目前請求的 ID，由 `request_id` middleware 設定。
     pub static REQUEST_ID: String;
 }
 
-/// 供 request logging 使用的安全錯誤分類；只含固定的 API error code。
 #[derive(Clone, Copy)]
 pub(crate) struct ErrorCode(pub &'static str);
 
@@ -22,7 +17,6 @@ pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: &'static str,
-    /// 錯誤指的是請求中的哪一項（例如模型驗證失敗的是主模型還是第幾個備援）；多數錯誤沒有。
     pub target: Option<&'static str>,
 }
 
@@ -60,8 +54,6 @@ impl ApiError {
     pub const fn conflict(code: &'static str, message: &'static str) -> Self {
         Self::new(StatusCode::CONFLICT, code, message)
     }
-
-    // 以下是多個地方共用的錯誤：code 與訊息只在這裡定義一次。
 
     pub const fn no_permission() -> Self {
         Self::forbidden("forbidden", "沒有權限")
@@ -122,7 +114,6 @@ pub fn db_error_class(e: &sqlx::Error) -> String {
 
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
-        // 只記錄錯誤種類，不把內部細節回給前端或日誌
         tracing::error!(class = %db_error_class(&e), "database error");
         Self::internal()
     }

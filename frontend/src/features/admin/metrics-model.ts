@@ -1,8 +1,3 @@
-/**
- * Prometheus Text Exposition Format 0.0.4 解析與彙總（搭配後端 `GET /api/admin/metrics`，S-09.3）。
- * 純函式、零額外依賴；所有指標皆為聚合計數／量表／直方圖，不含任何個資或對話原文（S-02.2）。
- */
-
 export type MetricType = 'counter' | 'gauge' | 'histogram' | 'summary' | 'untyped'
 
 export type MetricSample = {
@@ -59,6 +54,7 @@ export type OutcomeGroupRow = {
   total: number
   ok: number
   failures: number
+  p95Ms?: number | null
 }
 
 export type MetricsSummary = {
@@ -106,8 +102,55 @@ export type MetricsSummary = {
     bookSourceLookups: OutcomeGroupRow[]
     complaintMails: { ok: number; skipped: number; failures: number; total: number }
     authEvents: OutcomeGroupRow[]
+    /** 語音辨識／合成節點的請求（每個節點嘗試算一次）；`name` 是 `asr`／`tts`，非 ok 的結果都算失敗 */
+    voiceService: OutcomeGroupRow[]
+    /** 語音回合失敗的原因碼（與 `socrates.turn.failed` 的 `code` 相同），次數多的在前 */
+    voiceTurnFailures: { reason: string; count: number }[]
+    /**
+     * 每句話走到語音漏斗的哪一關（`socrates_voice_turn_funnel_total{stage}`），依漏斗順序排列；
+     * 還沒有任何語音回合時 `stages` 是空的。
+     */
+    voiceTurnFunnel: VoiceTurnFunnel
     diagnosticWritesDropped: number
+    traceSpansDropped: number
+    errorFingerprintsDropped: number
   }
+}
+
+/** 語音漏斗的階段，依句子走過的順序（與後端 `voice_orchestrator::funnel` 相同）。 */
+export const VOICE_FUNNEL_STAGES = [
+  'speech_detected',
+  'too_short',
+  'asr_requested',
+  'empty_transcript',
+  'transcribed',
+  'delivered',
+] as const
+
+export type VoiceFunnelStage = (typeof VOICE_FUNNEL_STAGES)[number]
+
+export type VoiceTurnFunnel = {
+  stages: { stage: string; count: number }[]
+  /** 每次講話成功傳到 LLM 的比率：`delivered ÷ speech_detected`；還沒偵測到任何開口時是 `null`。 */
+  deliveryRate: number | null
+}
+
+/**
+ * 已知的階段固定依漏斗順序、零也列出（看得出「卡在哪一關」）；後端日後新增的階段排在後面。
+ * 完全沒有樣本代表還沒有語音回合，回傳空的漏斗。
+ */
+export function summarizeVoiceFunnel(samples: { labels: Record<string, string>; value: number }[]): VoiceTurnFunnel {
+  const counts = new Map<string, number>()
+  for (const s of samples) {
+    const stage = s.labels.stage ?? 'unknown'
+    counts.set(stage, (counts.get(stage) ?? 0) + finiteOrZero(s.value))
+  }
+  if ([...counts.values()].every((n) => n <= 0)) return { stages: [], deliveryRate: null }
+  const known: string[] = [...VOICE_FUNNEL_STAGES]
+  const extra = [...counts.keys()].filter((stage) => !known.includes(stage)).sort()
+  const stages = [...known, ...extra].map((stage) => ({ stage, count: counts.get(stage) ?? 0 }))
+  const detected = counts.get('speech_detected') ?? 0
+  return { stages, deliveryRate: detected > 0 ? (counts.get('delivered') ?? 0) / detected : null }
 }
 
 function parseValue(raw: string): number | null {
@@ -164,7 +207,6 @@ function parseLabels(src: string): Record<string, string> | null {
   return labels
 }
 
-/** 解析 Prometheus Text Exposition Format 0.0.4。無法辨識的行會安全忽略。 */
 export function parsePrometheusText(input: string): MetricFamily[] {
   const families = new Map<string, MetricFamily>()
   const ensure = (name: string): MetricFamily => {
@@ -257,7 +299,6 @@ export function parsePrometheusText(input: string): MetricFamily[] {
   return Array.from(families.values())
 }
 
-/** 依 Prometheus 直方圖分桶線性內插估算分位數（單位與 bucket `le` 一致，無資料回傳 `null`）。 */
 export function estimateHistogramQuantile(
   buckets: { le: number; count: number }[],
   quantile: number,
@@ -343,7 +384,6 @@ function summarizeOutcomes(samples: MetricSample[], labelKey: string): OutcomeGr
   return Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
 }
 
-/** 將 Prometheus 原始文字整理成後台「系統指標」頁面需要的結構化摘要。 */
 export function summarizeMetrics(input: string): MetricsSummary {
   const families = parsePrometheusText(input)
   const byName = new Map(families.map((f) => [f.name, f]))
@@ -357,7 +397,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
   const maintenanceRaw = scalarOf('socrates_maintenance_mode')
   const lastCleanupRaw = scalarOf('socrates_last_cleanup_timestamp_seconds')
 
-  // DB pool
   const poolSamples = samplesOf('socrates_db_pool_connections')
   let dbPool: MetricsSummary['live']['dbPool'] = null
   if (poolSamples.length > 0) {
@@ -370,12 +409,10 @@ export function summarizeMetrics(input: string): MetricsSummary {
     }
   }
 
-  // Services up
   const servicesUp = samplesOf('socrates_service_up')
     .map((s) => ({ service: s.labels.service ?? 'unknown', up: s.value >= 1 }))
     .sort((a, b) => Number(a.up) - Number(b.up) || a.service.localeCompare(b.service))
 
-  // HTTP totals & per-route breakdown
   const statusClasses = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, other: 0 }
   const routeMap = new Map<string, RouteMetricRow>()
   const ensureRoute = (method: string, route: string): RouteMetricRow => {
@@ -439,7 +476,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.errors5xx - a.errors5xx || b.total - a.total || a.route.localeCompare(b.route),
   )
 
-  // AI metrics (S-09.3: invalid_output 與供應商失敗分開計算)
   const aiMap = new Map<string, AiMetricRow>()
   const ensureAi = (fn: string): AiMetricRow => {
     let row = aiMap.get(fn)
@@ -488,7 +524,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.failures - a.failures || b.invalidOutputs - a.invalidOutputs || b.total - a.total,
   )
 
-  // Background jobs
   const jobMap = new Map<string, JobMetricRow>()
   const ensureJob = (job: string): JobMetricRow => {
     let row = jobMap.get(job)
@@ -529,7 +564,6 @@ export function summarizeMetrics(input: string): MetricsSummary {
     (a, b) => b.inFlight - a.inFlight || b.failed - a.failed || b.degraded - a.degraded || a.job.localeCompare(b.job),
   )
 
-  // Dependencies
   const complaintMails = { ok: 0, skipped: 0, failures: 0, total: 0 }
   for (const s of samplesOf('socrates_complaint_mails_total')) {
     const v = finiteOrZero(s.value)
@@ -542,6 +576,38 @@ export function summarizeMetrics(input: string): MetricsSummary {
   const diagnosticWritesDropped = samplesOf('socrates_diagnostic_writes_dropped_total').reduce(
     (acc, s) => acc + finiteOrZero(s.value),
     0,
+  )
+  const traceSpansDropped = samplesOf('socrates_trace_spans_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+  const errorFingerprintsDropped = samplesOf('socrates_error_fingerprints_dropped_total').reduce(
+    (acc, s) => acc + finiteOrZero(s.value),
+    0,
+  )
+
+  const attachDurationP95 = (
+    rows: OutcomeGroupRow[],
+    metricBase: string,
+    labelKey: string,
+  ): OutcomeGroupRow[] => {
+    const hists = collectHistograms(samplesOf(metricBase), metricBase, (l) => l[labelKey] ?? 'unknown')
+    return rows.map((row) => {
+      const hist = hists.get(row.name)
+      const p95Sec = hist ? estimateHistogramQuantile(hist.buckets, 0.95) : null
+      return p95Sec === null ? row : { ...row, p95Ms: Math.round(p95Sec * 1000) }
+    })
+  }
+
+  const serviceProbes = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
+    'socrates_service_probe_duration_seconds',
+    'service',
+  )
+  const translations = attachDurationP95(
+    summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+    'socrates_translation_duration_seconds',
+    'provider',
   )
 
   return {
@@ -584,12 +650,20 @@ export function summarizeMetrics(input: string): MetricsSummary {
       items: jobItems,
     },
     dependencies: {
-      serviceProbes: summarizeOutcomes(samplesOf('socrates_service_probes_total'), 'service'),
-      translations: summarizeOutcomes(samplesOf('socrates_translations_total'), 'provider'),
+      serviceProbes,
+      translations,
       bookSourceLookups: summarizeOutcomes(samplesOf('socrates_book_source_lookups_total'), 'provider'),
       complaintMails,
       authEvents: summarizeOutcomes(samplesOf('socrates_auth_events_total'), 'method'),
+      voiceService: summarizeOutcomes(samplesOf('socrates_voice_service_requests_total'), 'kind'),
+      voiceTurnFailures: samplesOf('socrates_voice_turn_failures_total')
+        .map((s) => ({ reason: s.labels.reason ?? 'unknown', count: finiteOrZero(s.value) }))
+        .filter((r) => r.count > 0)
+        .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      voiceTurnFunnel: summarizeVoiceFunnel(samplesOf('socrates_voice_turn_funnel_total')),
       diagnosticWritesDropped,
+      traceSpansDropped,
+      errorFingerprintsDropped,
     },
   }
 }

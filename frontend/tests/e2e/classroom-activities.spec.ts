@@ -1,89 +1,351 @@
-import { expect, expectNoA11yViolations, expectScreenshot, FIXED_NOW, test } from './fixtures'
+import type { Locator, Page } from '@playwright/test'
+import {
+  ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
+} from '../../src/test/e2e-classroom-activities-data'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
-test('shows the next activity, progress and a locked upcoming activity', async ({ page, loginAs }) => {
-  await loginAs('student')
-  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
-  await page.goto('/classrooms/room-a/activities')
-  const next = page.getByRole('region', { name: '下一步' })
-  await expect(next.getByRole('heading', { name: /公平與選擇/ })).toBeVisible()
-  const primary = next.getByRole('button', { name: /開始討論/ })
-  expect((await primary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-  await expect(page.getByRole('button', { name: '尚未開放' })).toBeDisabled()
-  await expect(page.getByRole('list', { name: '追問階段' }).getByText('論證')).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
-  await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'classroom-activities.png')
+const detail = `/teacher/classrooms/${ACTIVITY_ROOM}`
+const draftId = '00000000-0000-4000-8000-000000000330'
+const createdTitle = '合成新增討論'
+const tab = (page: Page) => page.getByRole('tab', { name: '討論活動' })
+const panel = (page: Page) => page.getByRole('tabpanel', { name: '討論活動' })
+const row = (page: Page, title: string) => panel(page).locator('[data-vedute-directory-row]')
+  .filter({ has: page.getByRole('link', { name: title, exact: true }) })
+const button = (root: Page | Locator, name: string) => root.getByRole('button', { name, exact: true })
+const viewTab = (page: Page, name: string) => panel(page).getByRole('tab', { name, exact: true })
+const moreOf = (item: Locator) => item.getByRole('button', { name: /的更多操作$/ })
 
-  const privacy = page.getByRole('button', { name: '說明', exact: true })
-  await privacy.click()
-  await expect(page.getByRole('tooltip')).toContainText('對話會送往教師為該教室選定的 AI 供應商，詳見教室資訊。')
-  await expectNoA11yViolations(page)
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('tooltip')).toHaveCount(0)
+/** Figma E31：次要操作收在列右側的「更多」。 */
+async function choose(page: Page, item: Locator, name: string) {
+  await moreOf(item).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
 
-  const active = page.getByRole('tab', { name: /^進行中/ })
+async function open(page: Page, url = detail, scenario = 'management') {
+  await page.evaluate((value) => sessionStorage.setItem('e2e-activities-scenario', value), scenario)
+  await page.goto(url)
+  await expect(tab(page)).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 })
+}
+
+async function expect44(target: Locator) {
+  await expect(target).toBeVisible()
+  const size = await target.boundingBox()
+  expect(size?.width).toBeGreaterThanOrEqual(44)
+  expect(size?.height).toBeGreaterThanOrEqual(44)
+}
+
+async function expectNoOverflow(root: Locator) {
+  expect(await root.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+}
+
+async function screenshot(page: Page, name: string, dialog?: Locator) {
+  await page.mouse.move(0, 0)
+  await expect(page.locator('button:hover')).toHaveCount(0)
+  if (dialog) {
+    // Keep focus within the modal while capturing the neutral button appearance.
+    await dialog.evaluate((element: HTMLElement) => { element.scrollTop = 0; element.focus() })
+    await expect(dialog.locator('button:focus-visible')).toHaveCount(0)
+  }
+  await expectScreenshot(page, `${name}.png`, { fullPage: !dialog })
+}
+
+async function chooseTopic(page: Page, form: Locator, title: string) {
+  await form.getByRole('combobox', { name: '新增題目' }).press('ArrowDown')
+  await page.getByRole('option', { name: title, exact: true }).click()
+  await button(form, '加入題目').click()
+}
+
+test('E31 shows the activity states, opaque pagination and reachable controls', async ({ page, loginAs }, info) => {
+  await loginAs('teacher')
+  await open(page)
+  const draft = row(page, ACTIVITY_TITLES.draft)
+  const published = row(page, ACTIVITY_TITLES.published)
+  const closed = row(page, ACTIVITY_TITLES.closed)
+  await expect(draft.getByText('草稿', { exact: true })).toBeVisible()
+  await expect(published.getByText('進行中', { exact: true })).toBeVisible()
+  await expect(closed.getByText('已結束', { exact: true })).toBeVisible()
+  for (const [item, action] of [[draft, '發布'], [published, null], [closed, '重新開放']] as const) {
+    // 進行中的列只放「查看」與「更多」，停止開放在選單裡
+    if (action) await expect44(button(item, action))
+    await expect(item.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(action ? 1 : 0)
+    await expect44(moreOf(item))
+    expect(await item.locator('[data-vedute-stamp]').evaluate((stamp) => stamp.getBoundingClientRect().width))
+      .toBe(info.project.name === 'mobile' ? 48 : 64)
+  }
+  const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
+  await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
+  await expect44(titleLink)
+  // Figma E31：全部／進行中／草稿／已結束（＋已封存）頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
+  const active = viewTab(page, '全部')
+  const create = button(panel(page), '+ 建立活動')
   await active.focus()
   await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('tab', { name: /^已結束/ })).toHaveAttribute('aria-selected', 'true')
-  const ended = page.getByRole('tabpanel', { name: /^已結束/ })
-  await page.getByRole('button', { name: '注意' }).click()
-  await expect(page.getByRole('tooltip')).toContainText('目前無法取得完整的已結束活動清單。')
-  await page.keyboard.press('Escape')
-  await expect(ended.getByRole('heading', { name: '已截止的合成活動' })).toBeVisible()
-  await expect(ended.getByRole('button', { name: /開始討論/ })).toHaveCount(0)
+  await expect(viewTab(page, '進行中')).toBeFocused()
+  const archived = viewTab(page, '已封存')
+  await page.keyboard.press('ArrowLeft')
+  await expect(active).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(create).toBeFocused()
+  await expect(create).toHaveCSS('outline-style', 'solid')
+  await create.evaluate((element) => element.blur())
+  if (info.project.name === 'mobile') {
+    const archivePosition = await archived.boundingBox()
+    const createPosition = await create.boundingBox()
+    expect(createPosition!.y).toBeGreaterThanOrEqual(archivePosition!.y + archivePosition!.height)
+  }
+  await expect(draft.getByText('尚未發布', { exact: true })).toBeVisible()
+  const more = button(panel(page), '載入更多')
+  for (const target of [button(panel(page), '+ 建立活動'), more, ...await draft.getByRole('button').all()]) await expect44(target)
+  await expectNoOverflow(page.locator('html'))
   await expectNoA11yViolations(page)
+  await screenshot(page, 'activities-list')
 
-  await primary.click()
-  await expect(page).toHaveURL(/\/conversations\/e2e-classroom-conversation$/)
-  await expect(page.getByRole('link', { name: '返回我的對話' })).toBeVisible()
-})
-
-test('recovers from a catalog error and never exposes another classroom on a deep link', async ({ page, loginAs }) => {
-  await loginAs('student')
-  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'error'))
-  await page.goto('/classrooms/room-a/activities')
-  await expect(page.getByRole('alert')).toContainText('系統發生錯誤')
-  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
-  await page.getByRole('button', { name: '重試' }).click()
-  await expect(page.getByRole('region', { name: '下一步' })).toBeVisible()
-  await page.goto('/classrooms/unknown/activities')
-  await expect(page.getByText('目前無法查看這間教室的可選活動。')).toBeVisible()
-  await page.getByRole('link', { name: '返回我的教室' }).click()
-  await expect(page).toHaveURL(/\/$/)
-})
-
-test('opens the topic with guiding questions and returns to the same classroom before continuing', async ({ page, loginAs }) => {
-  await loginAs('student')
-  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
-  await page.goto('/classrooms/room-a/activities')
-  await page.getByRole('link', { name: '什麼是正義？' }).click()
-  await expect(page.getByRole('heading', { name: '正義是強者的利益嗎？' })).toBeVisible()
-  await expect(page.getByText('誰有權決定什麼是正義？')).toBeVisible()
-  await page.getByRole('link', { name: '返回教室活動' }).click()
-  await expect(page).toHaveURL(/\/classrooms\/room-a\/activities$/)
-  await page.getByRole('link', { name: '繼續對話：正義是強者的利益嗎？' }).click()
-  await expect(page).toHaveURL(/\/conversations\/e2e-conv-1$/)
-})
-
-test('locks a topic detail when its activity deadline passes without navigation', async ({ page, loginAs }) => {
-  await page.clock.install({ time: FIXED_NOW })
-  await loginAs('student')
-  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
-  await page.goto('/topics/topic-courage?activity=next-activity&from=classroom')
-  const start = page.getByRole('button', { name: '開始討論' })
-  await expect(start).toBeEnabled()
-  await start.focus()
-  const created: string[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/conversations') created.push(request.url())
+  const next = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return url.pathname === '/api/activities' && url.searchParams.get('classroom_id') === ACTIVITY_ROOM &&
+      url.searchParams.get('cursor') === ACTIVITY_CURSOR
   })
+  await more.click()
+  await next
+  const long = row(page, ACTIVITY_TITLES.long)
+  await expect(long).toBeVisible()
+  await expect(long.getByRole('listitem')).toHaveCount(5)
+  await expectNoOverflow(page.locator('html'))
+  await expectNoOverflow(long)
 
-  await page.clock.fastForward(4 * 86_400_000)
+  if (info.project.name === 'mobile') {
+    const dock = page.getByRole('navigation', { name: '主要區域' })
+    for (const control of [moreOf(long)]) {
+      await control.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      await expect.poll(async () => {
+        const [target, navigation] = await Promise.all([control.boundingBox(), dock.boundingBox()])
+        return Boolean(target && navigation && target.y >= 0 && target.y + target.height <= navigation.y)
+      }).toBe(true)
+      await control.click({ trial: true })
+    }
+  }
+})
 
-  await expect(page.getByRole('button', { name: '已結束' })).toBeDisabled()
-  await expect(page.getByText('活動已截止，無法開始新的對話。')).toBeVisible()
-  await page.keyboard.press('Enter')
-  expect(created).toHaveLength(0)
-  await expect(page).toHaveURL(/\/topics\/topic-courage\?/)
+test('E32 creates an ordered draft and validates changes to its schedule', async ({ page, loginAs }) => {
+  test.setTimeout(45_000)
+  await loginAs('teacher')
+  await open(page)
+  await button(panel(page), '+ 建立活動').click()
+  const form = page.getByRole('dialog', { name: '建立討論活動' })
+  await form.getByLabel('活動標題').fill(createdTitle)
+  await chooseTopic(page, form, '電車難題')
+  await chooseTopic(page, form, '自由意志與責任')
+  const move = button(form, '上移「自由意志與責任」')
+  await expect44(move)
+  await move.press('Enter')
+  await expect(form.getByRole('listitem').first()).toContainText('自由意志與責任')
+  await expect(button(form, '上移「自由意志與責任」')).toBeDisabled()
+  const start = form.getByLabel('開始時間（選填）')
+  const end = form.getByLabel('結束時間（選填）')
+  await start.fill('2027-01-05T09:00')
+  await end.fill('2027-01-05T10:00')
+  for (const control of [start, end, form.getByLabel('活動標題'), form.getByRole('combobox'), button(form, '取消'), button(form, '儲存草稿')]) await expect44(control)
+  await expectNoOverflow(form)
   await expectNoA11yViolations(page)
+  await screenshot(page, 'activities-create', form)
+  const created = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/activities' && request.method() === 'POST')
+  await button(form, '儲存草稿').click()
+  expect((await created).postDataJSON()).toMatchObject({
+    classroom_id: ACTIVITY_ROOM,
+    topic_ids: ['00000000-0000-4000-8000-000000000321', '00000000-0000-4000-8000-000000000320'],
+    opens_at: '2027-01-05T01:00:00.000Z', closes_at: '2027-01-05T02:00:00.000Z',
+  })
+  const item = row(page, createdTitle)
+  await expect(item.getByText('草稿', { exact: true })).toBeVisible()
+  await expect(page.getByText('活動已建立（草稿）。', { exact: true })).toBeHidden({ timeout: 8000 })
+  await choose(page, item, '編輯')
+  const edit = page.getByRole('dialog', { name: '編輯活動' })
+  await expect(edit.getByLabel('活動標題')).toHaveValue(createdTitle)
+  await screenshot(page, 'activities-edit', edit)
+  await edit.getByLabel('結束時間（選填）').fill('2027-01-05T09:00')
+  await button(edit, '儲存').click()
+  await expect(edit.getByRole('alert')).toContainText('結束時間必須晚於開始時間。')
+  await edit.getByLabel('活動標題').fill('合成編輯完成')
+  await edit.getByLabel('結束時間（選填）').fill('')
+  await button(edit, '儲存').click()
+  await expect(row(page, '合成編輯完成')).toBeVisible()
+})
+
+test('E32 keeps five topics and validation controls reachable on a short mobile viewport', async ({ page, loginAs }, info) => {
+  test.skip(info.project.name !== 'mobile', 'Short viewport check runs in the mobile project')
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 375, height: 568 })
+  await loginAs('teacher')
+  await open(page)
+  await button(panel(page), '+ 建立活動').click()
+  const form = page.getByRole('dialog', { name: '建立討論活動' })
+  const title = form.getByLabel('活動標題')
+  await title.fill(createdTitle)
+  await form.getByLabel('說明（選填）').fill('短視窗的合成說明')
+  for (const topic of ['電車難題', '自由意志與責任', '分配正義', '公共利益', '道德判斷']) {
+    await chooseTopic(page, form, topic)
+  }
+  await expect(form.getByRole('listitem')).toHaveCount(5)
+  await expect(form.getByRole('combobox')).toBeDisabled()
+  await expect(button(form, '上移「電車難題」')).toBeDisabled()
+  await expect(button(form, '下移「道德判斷」')).toBeDisabled()
+  for (const name of ['下移「電車難題」', '上移「道德判斷」', '移除「道德判斷」']) {
+    await expect44(button(form, name))
+    await button(form, name).click({ trial: true })
+  }
+  await expectNoOverflow(form)
+  const start = form.getByLabel('開始時間（選填）')
+  const end = form.getByLabel('結束時間（選填）')
+  await start.fill('2027-01-05T09:00')
+  await end.fill('2027-01-05T09:00')
+  const save = button(form, '儲存草稿')
+  await save.click()
+  const error = form.getByRole('alert')
+  await expect(error).toContainText('結束時間必須晚於開始時間。')
+  await expect(error).toBeInViewport()
+  expect(await form.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await expectNoA11yViolations(page)
+  await end.fill('2027-01-05T10:00')
+  await expect44(save)
+  await save.click()
+  await expect(row(page, createdTitle)).toBeVisible()
+})
+
+for (const [screen, title, action, confirmation, file, status] of [
+  ['E33', ACTIVITY_TITLES.draft, '發布', '確認發布', 'activities-publish', '進行中'],
+  ['E34', ACTIVITY_TITLES.published, '停止開放', '確認停止開放', 'activities-close', '已結束'],
+  ['E35', ACTIVITY_TITLES.closed, '重新開放', '確認重新開放', 'activities-reopen', '進行中'],
+]) {
+  test(`${screen} cancels and confirms the transition ${action}`, async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await open(page)
+    const item = row(page, title)
+    const inMenu = action === '停止開放'
+    const trigger = inMenu ? moreOf(item) : button(item, action)
+    const start = async () => {
+      await trigger.press('Enter')
+      if (inMenu) await page.getByRole('menuitem', { name: action }).press('Enter')
+    }
+    await start()
+    const dialog = page.getByRole('alertdialog')
+    const cancel = button(dialog, '取消')
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(trigger).toBeEnabled()
+    await start()
+    await expectNoA11yViolations(page)
+    await screenshot(page, file, dialog)
+    for (const control of [cancel, button(dialog, confirmation)]) {
+      const box = await control.boundingBox()
+      await test.info().attach(`touch-${file}-${await control.textContent()}`, {
+        body: JSON.stringify(box), contentType: 'application/json',
+      })
+    }
+    await button(dialog, confirmation).click()
+    await expect(item.getByText(status, { exact: true })).toBeVisible()
+  })
+}
+
+test('archives, restores and deletes according to the existing classroom rules', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page)
+  const draft = row(page, ACTIVITY_TITLES.draft)
+  await choose(page, draft, '封存')
+  await button(page.getByRole('alertdialog'), '封存活動').click()
+  await expect(draft).toHaveCount(0)
+  await viewTab(page, '已封存').click()
+  await expect(draft.getByText('已封存', { exact: true })).toBeVisible()
+  await expect(draft.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(0)
+  await expect(row(page, ACTIVITY_TITLES.archived)).toBeVisible()
+  await choose(page, draft, '復原')
+  await expect(draft).toHaveCount(0)
+  await viewTab(page, '全部').click()
+  await expect(button(draft, '發布')).toBeEnabled()
+
+  await open(page, `/teacher/classrooms/${ARCHIVED_ACTIVITY_ROOM}`)
+  await expect(button(draft, '發布')).toBeDisabled()
+  await moreOf(draft).click()
+  for (const label of ['編輯', '封存']) {
+    await expect(page.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true')
+  }
+  await page.keyboard.press('Escape')
+  await expect(draft.getByRole('link', { name: ACTIVITY_TITLES.draft })).toBeVisible()
+  await choose(page, draft, '刪除')
+  const confirmation = page.getByRole('dialog', { name: '永久刪除活動？' })
+  await expect(button(confirmation, '永久刪除')).toBeDisabled()
+  await confirmation.getByRole('textbox').fill(ACTIVITY_TITLES.draft)
+  await button(confirmation, '永久刪除').click()
+  await expect(draft).toHaveCount(0)
+})
+
+test('keeps a failed initial publication as a draft that can be published again', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, detail, 'publish-fails')
+  await button(panel(page), '+ 建立活動').click()
+  const form = page.getByRole('dialog', { name: '建立討論活動' })
+  await form.getByLabel('活動標題').fill(createdTitle)
+  await chooseTopic(page, form, '電車難題')
+  await button(form, '發布活動').click()
+  const draft = row(page, createdTitle)
+  await expect(draft.getByRole('alert')).toContainText('系統發生錯誤')
+  await expect(draft.getByText('草稿', { exact: true })).toBeVisible()
+  await button(draft, '發布').click()
+  await button(page.getByRole('alertdialog'), '確認發布').click()
+  await expect(draft.getByText('進行中', { exact: true })).toBeVisible()
+})
+
+test('shows loading, error, retry and an empty list in order', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  const request = page.waitForRequest((req) => new URL(req.url()).searchParams.get('classroom_id') === ACTIVITY_ROOM &&
+    new URL(req.url()).pathname === '/api/activities')
+  await open(page, detail, 'error-then-empty')
+  await request
+  await expect(panel(page).locator('[aria-busy="true"]')).toBeVisible()
+  await page.evaluate(() => {
+    sessionStorage.setItem('e2e-activities-loading', 'complete')
+    window.dispatchEvent(new Event('e2e-activities-resume'))
+  })
+  const alert = panel(page).getByRole('alert')
+  await expect(alert).toContainText('系統發生錯誤')
+  await expect44(button(alert, '重試'))
+  await page.evaluate(() => sessionStorage.setItem('e2e-activities-retry', 'ready'))
+  await button(alert, '重試').click()
+  await expect(panel(page).getByText('還沒有任何討論活動，請先建立一個。')).toBeVisible()
+  await expect(alert).toHaveCount(0)
+})
+
+test('administrator retains tabs, keyboard navigation, detail and return URLs', async ({ page, loginAs }) => {
+  await loginAs('admin')
+  const adminDetail = `/admin/classrooms/${ACTIVITY_ROOM}`
+  await open(page, adminDetail)
+  const tabs = page.getByRole('tablist').first()
+  await expect(tabs.getByRole('tab')).toHaveCount(3)
+  await tab(page).press('ArrowRight')
+  await expect(tabs.getByRole('tab', { name: /論點分[布佈]/ })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(tabs.getByRole('tab', { name: '學生名單' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(tab(page)).toBeFocused()
+  await page.keyboard.press('Enter')
+  const link = row(page, ACTIVITY_TITLES.draft).getByRole('link', { name: ACTIVITY_TITLES.draft })
+  await expect(link).toHaveAttribute('href', `${adminDetail}/activities/${draftId}`)
+  await link.click()
+  await expect(page).toHaveURL(`${adminDetail}/activities/${draftId}`)
+  await page.getByRole('navigation', { name: 'breadcrumb' }).getByRole('link', { name: '合成討論活動班' }).click()
+  await expect(page).toHaveURL(adminDetail)
+  await moreOf(row(page, ACTIVITY_TITLES.draft)).click()
+  await expect(page.getByRole('menuitem', { name: '編輯', exact: true })).not.toHaveAttribute('aria-disabled', 'true')
+})
+
+test('student cannot open the teacher activity route or fetch its list', async ({ page, loginAs }) => {
+  await loginAs('student')
+  const requests: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/activities') requests.push(request.url())
+  })
+  await page.goto(`${detail}/activities/${draftId}`)
+  await expect(page.getByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
+  await expect(tab(page)).toHaveCount(0)
+  expect(requests).toEqual([])
 })

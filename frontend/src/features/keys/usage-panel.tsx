@@ -8,10 +8,6 @@ import { useFetch } from '@/lib/use-fetch'
 
 const RANGES: UsageRange[] = ['today', '7d', '30d', 'all']
 
-/**
- * 教師 key 或教室的 AI 用量（F-40.8，S-03.1）：依（供應商、模型）細分的請求次數與 token。
- * 不顯示金額；供應商沒回報 token 的請求只標示「供應商未回報」，不顯示估算值。
- */
 export function UsagePanel({ path, providers, idPrefix }: { path: string; providers?: AiProvider[]; idPrefix: string }) {
   const { t, lang } = useI18n()
   const [range, setRange] = useState<UsageRange>('7d')
@@ -83,7 +79,6 @@ export function UsagePanel({ path, providers, idPrefix }: { path: string; provid
 
 function UsageRow({ label, numbers, num, strong }: { label: string; numbers: UsageNumbers; num: Intl.NumberFormat; strong?: boolean }) {
   const { t } = useI18n()
-  // 全部請求都沒回報 token：不顯示 0，標示供應商未回報；部分回報時數字是已回報部分的加總
   const unreportedAll = numbers.requests > 0 && numbers.unreported_requests >= numbers.requests
   const tokenCell = (value: number) => (unreportedAll ? <span className="text-muted-foreground">{t('usage.unreported')}</span> : num.format(value))
   return (

@@ -27,7 +27,6 @@ function Field({ label, value }: { label: string; value: string | null }) {
   )
 }
 
-/** 一場對話的總結卡片；學生姓名預設連到該學生在這間教室的討論情形。 */
 export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; linkStudent?: boolean }) {
   const t = useT()
   const base = useClassroomsBase()
@@ -36,13 +35,11 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
   const [showOriginal, setShowOriginal] = useState(false)
   const [translating, setTranslating] = useState(false)
   const [translationError, setTranslationError] = useState<unknown>(null)
-  // 後端翻譯是背景工作（S-20）：202 後看著工作；切頁回來時從全域進行中清單接回同一個工作
   const { running: jobRunning, watch } = useWatchedJob(
     'summary_translation_view',
     (scope) => scope.conversation_id === row.conversation_id,
     (outcome) => {
       if (!outcome.ok) return setTranslationError(outcome.error)
-      // 譯文已保存；再問一次同一個端點會直接以 200 回傳，不會再翻譯
       api.post<SummaryTranslation>(`/api/summaries/${row.conversation_id}/translation`).then(
         (result) => {
           setTranslation(result)
@@ -147,7 +144,6 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
   )
 }
 
-/** 教師：學生的 AI 總結列表。列表只載入總結，對話原文要點進去才請求（S-02.1）。依後端的不透明游標前後翻頁；搜尋交給後端（`q`），涵蓋所有頁。 */
 export function SummariesPage() {
   const t = useT()
   const accountLanguage = useAccountLanguage()
@@ -157,7 +153,6 @@ export function SummariesPage() {
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   const cursor = cursors[cursors.length - 1]
 
-  // 換搜尋條件時游標失去意義，從第一頁開始
   function submit(e: FormEvent) {
     e.preventDefault()
     setSearch(draft.trim())
@@ -224,7 +219,6 @@ function SummaryList({
   return (
     <>
       {summaries.loading && !data ? <LoadingBlock /> : null}
-      {/* 失效的游標（例如部署後游標版本改變）重試也不會成功，改從第一頁開始 */}
       {summaries.error ? <ErrorBlock error={summaries.error} onRetry={isInvalidCursor(summaries.error) ? onRestart : summaries.reload} /> : null}
       {data && data.length === 0 ? <EmptyBlock>{search ? t('teacher.summaries.noMatch') : t('teacher.summaries.empty')}</EmptyBlock> : null}
       {data && data.length > 0 ? (

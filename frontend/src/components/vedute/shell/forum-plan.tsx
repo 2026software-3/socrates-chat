@@ -29,7 +29,6 @@ type BuildingGeometry = {
   renderPoche: (className?: string) => React.ReactNode
 }
 
-/* Building footprints on a 220x150 Nolli plan (west / Capitoline at left), matching prototypes/c-interior/index.html. */
 const BUILDING_GEOMETRY: BuildingGeometry[] = [
   {
     id: 'tabularium',
@@ -104,10 +103,6 @@ export type ForumPlanProps = {
   className?: string
 }
 
-/**
- * Nolli 1748-style figure-ground Forum plan as inline SVG (Figma Nav/Forum Plan 2267:710).
- * Hidden from assistive tech (`aria-hidden="true"`) so screen readers use the accessible legend list.
- */
 export function ForumPlan({
   areas,
   currentAreaId,
@@ -127,10 +122,8 @@ export function ForumPlan({
       focusable="false"
       className={cn('block h-auto w-full select-none', className)}
     >
-      {/* Pure white Forum plaza ground matching Figma Nav/Forum Plan 2267:710 */}
       <rect x="0.5" y="0.5" width="219" height="149" fill="var(--color-surface)" stroke="var(--color-ink-faint)" />
 
-      {/* Surrounding urban fabric in warm deep paper matching Figma 2267:710 */}
       <g fill="var(--color-paper-deep)" stroke="var(--color-ink)" strokeWidth="0.5">
         <path d="M0 0h70v6H38v4H0z" />
         <path d="M112 0h108v40h-6V12h-60l-8-6h-34z" />
@@ -140,7 +133,6 @@ export function ForumPlan({
         <path d="M118 44h30v20h-30z" />
       </g>
 
-      {/* Via Sacra */}
       <path
         d="M32 66 C 70 70, 120 70, 150 68 S 200 62, 220 60"
         fill="none"
@@ -169,7 +161,6 @@ export function ForumPlan({
         FORVM
       </text>
 
-      {/* Seven Forum buildings */}
       {BUILDING_GEOMETRY.map((geo) => {
         const area = byBuilding.get(geo.id)
         const isHere = area !== undefined && area.id === currentAreaId
@@ -204,7 +195,6 @@ export function ForumPlan({
         )
       })}
 
-      {/* Current building numeral pin */}
       {currentArea && currentGeo && (
         <g
           data-vedute-plan-pin=""
@@ -224,7 +214,6 @@ export function ForumPlan({
         </g>
       )}
 
-      {/* Compass rose */}
       <g transform="translate(206 22)" fill="none" stroke="var(--color-ink)" strokeWidth="0.7">
         <path d="M0 -9 L3 3 L0 1 L-3 3 Z" fill="var(--color-ink)" />
         <text
@@ -239,7 +228,6 @@ export function ForumPlan({
         </text>
       </g>
 
-      {/* Scale bar */}
       <g transform="translate(10 140)" stroke="var(--color-ink)" strokeWidth="0.7">
         <path d="M0 0h40M0 -2v4M20 -2v4M40 -2v4" />
         <text x="44" y="2" fontFamily="var(--font-latin)" fontSize="5.5" stroke="none" fill="var(--color-ink-soft)">

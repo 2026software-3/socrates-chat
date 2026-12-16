@@ -6,7 +6,6 @@ import { TeachersPage } from '@/features/admin/teachers-page'
 import { apiError, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-/** 有狀態的假後端：記錄收到的請求。 */
 function mockTeachers(initial: string[]) {
   const emails = [...initial]
   const calls: { method: string; url: string; body?: unknown }[] = []
@@ -158,7 +157,6 @@ describe('TeachersPage', () => {
     server.use(http.delete('/api/admin/teachers/:email', () => apiError(404, 'not_found')))
     render()
     await screen.findByText('a@example.com')
-    // 列表在移除前已被別人改過
     server.use(http.get('/api/admin/teachers', () => HttpResponse.json({ emails: [] })))
     await userEvent.click(screen.getByRole('button', { name: '移除 a@example.com' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '移除' }))

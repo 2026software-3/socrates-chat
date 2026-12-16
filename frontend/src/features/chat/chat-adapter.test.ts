@@ -28,7 +28,6 @@ function userMsg(id: string, text = '合成問題') {
   return { id, role: 'user', content: [{ type: 'text', text }] }
 }
 
-/** 只提供 adapter 實際用到的欄位。 */
 function runOptions(messages: unknown[], abortSignal = new AbortController().signal): ChatModelRunOptions {
   return { messages, abortSignal } as unknown as ChatModelRunOptions
 }
@@ -51,7 +50,6 @@ const sent: SentMessage = {
 
 const messageFrame = (m: SentMessage = sent) => `event: message\ndata: ${JSON.stringify(m)}\n\n`
 
-/** POST 成功：第一個事件是保存好的學生訊息，其後是 `frames`（AI 回覆事件）。 */
 function mockSend(calls: unknown[], frames: string[] = [], result: SentMessage = sent) {
   server.use(
     http.post('/api/conversations/c1/messages', async ({ request }) => {
@@ -277,5 +275,28 @@ describe('createChatAdapter', () => {
     const adapter = createChatAdapter({ conversationId: 'c1' })
     const out = await drain(adapter.run(runOptions([{ id: 'a1', role: 'assistant', content: [] }])))
     expect(out).toEqual([])
+  })
+})
+
+describe('per-turn language (S-12.1)', () => {
+  it('sends the interface language read at send time', async () => {
+    const calls: unknown[] = []
+    mockSend(calls, [delta('Why?'), doneFrame])
+    let lang = 'zh-TW'
+    const adapter = createChatAdapter({ conversationId: 'c1', takeLanguage: () => lang })
+    await drain(adapter.run(runOptions([userMsg('u1')])))
+    lang = 'en'
+    await drain(adapter.run(runOptions([userMsg('u1'), userMsg('u2', 'Because')])))
+    expect(calls).toEqual([
+      { content: '合成問題', source: 'text', language: 'zh-TW' },
+      { content: 'Because', source: 'text', language: 'en' },
+    ])
+  })
+
+  it('omits the language when none is provided', async () => {
+    const calls: unknown[] = []
+    mockSend(calls, [doneFrame])
+    await drain(createChatAdapter({ conversationId: 'c1' }).run(runOptions([userMsg('u1')])))
+    expect(calls).toEqual([{ content: '合成問題', source: 'text' }])
   })
 })

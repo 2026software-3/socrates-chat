@@ -1,4 +1,3 @@
-//! 整合測試共用工具：假的身分服務、測試設定與登入輔助函式。全部使用合成資料。
 #![allow(dead_code)]
 
 use std::{
@@ -13,12 +12,15 @@ use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
+        StructuredRequest,
+    },
     app,
     config::Config,
     identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
@@ -29,7 +31,6 @@ use tower::ServiceExt;
 
 pub const APP_URL: &str = "https://app.test";
 
-/// `dir` 底下所有 `.rs` 檔（遞迴）；原始碼掃描型的守衛測試共用。
 pub fn rust_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -43,19 +44,18 @@ pub fn rust_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// 假的 Google：授權碼格式為 `ok:<sub>:<email>`、`unverified:<sub>:<email>`，其他一律失敗。
 pub struct FakeIdentity;
 
 #[async_trait]
 impl IdentityProvider for FakeIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.test/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(
@@ -89,6 +89,9 @@ pub fn test_config() -> Config {
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
         google_books_api_key: None,
+        brave_book_search_key: None,
+        book_recommendation_diagnostics_dir: None,
+        book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
         cookie_secure: true,
@@ -113,11 +116,13 @@ pub fn test_config() -> Config {
         openai_stt_model: None,
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
+        openai_tts_fallback_model: None,
+        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
-        // 縮短逾時讓逾時測試很快跑完
-        ai_first_token_timeout: Duration::from_millis(200),
-        ai_total_timeout: Duration::from_millis(1000),
+        language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
+        ai_first_token_timeout: Duration::from_millis(1000),
+        ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
         request_timeout: Duration::from_secs(10),
         demo_mode: false,
@@ -128,38 +133,49 @@ pub fn test_config() -> Config {
         service_probe_interval: socrates_chat_backend::service_monitor::DEFAULT_PROBE_INTERVAL,
         database_max_connections: socrates_chat_backend::config::DEFAULT_DATABASE_MAX_CONNECTIONS,
         metrics_token: None,
+        // 測試預設不隨機取樣，也不把慢請求納入，只有錯誤與診斷失敗事件會保存；要別的取樣就覆寫。
+        trace_capture: socrates_chat_backend::trace_spans::CaptureConfig {
+            slow_threshold: Duration::from_secs(3600),
+            sample_percent: 0,
+        },
     }
 }
 
-/// 一次 AI 呼叫的腳本。
 pub enum Script {
-    /// 依序給出這些片段後正常結束
     Reply(Vec<&'static str>),
-    /// 直接失敗（尚未串流任何內容）
     Fail,
-    /// 給出這些片段後中途失敗
+    FailStatus(u16),
     FailAfter(Vec<&'static str>),
-    /// 永遠不回應
     Hang,
-    /// 每個片段前都先等一段時間，模擬回覆產生到一半
     Paced(Vec<&'static str>, std::time::Duration),
-    /// 閘門打開（`watch` 的值變成 `true`，或發送端被丟棄）之後才給出這些片段；用來讓測試以事件而不是時間決定誰先誰後
     Gated(Vec<&'static str>, tokio::sync::watch::Receiver<bool>),
 }
 
-/// 假的 AI：依序執行腳本（用完後一律失敗），並記錄收到的請求。
 #[derive(Default)]
 pub struct FakeAi {
     scripts: Mutex<VecDeque<Script>>,
     pub topic_translation_scripts: Mutex<VecDeque<Script>>,
     pub topic_translation_requests: Mutex<Vec<AiRequest>>,
     pub requests: Mutex<Vec<AiRequest>>,
+    /// 宣告支援結構化輸出（像 OpenAI、Gemini）；沒開的話對話走分隔標記格式
+    structured: bool,
+    /// 每次結構化串流收到的 schema
+    pub schemas: Mutex<Vec<ReplySchema>>,
 }
 
 impl FakeAi {
     pub fn with(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
+            ..Self::default()
+        })
+    }
+
+    /// 像 OpenAI 與 Gemini 一樣支援結構化輸出：腳本回的是 JSON 物件文字（`reply` 是正文）。
+    pub fn structured(scripts: Vec<Script>) -> Arc<Self> {
+        Arc::new(Self {
+            scripts: Mutex::new(scripts.into()),
+            structured: true,
             ..Self::default()
         })
     }
@@ -172,6 +188,9 @@ impl FakeAi {
 #[async_trait]
 impl AiProvider for FakeAi {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendations" {
+            return Err(AiError::unclassified());
+        }
         let content = socrates_chat_backend::ai::collect_background(
             self,
             AiRequest {
@@ -191,6 +210,19 @@ impl AiProvider for FakeAi {
         })
     }
 
+    fn supports_structured_chat(&self) -> bool {
+        self.structured
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.schemas.lock().unwrap().push(schema);
+        self.stream_chat(req).await
+    }
+
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
         let script = if req.system.starts_with("topic-translation-v1:") {
             self.topic_translation_requests.lock().unwrap().push(req);
@@ -200,13 +232,14 @@ impl AiProvider for FakeAi {
             self.scripts.lock().unwrap().pop_front()
         };
         match script {
-            Some(Script::Reply(chunks)) => {
-                Ok(stream::iter(chunks.into_iter().map(|c| Ok(c.to_string()))).boxed())
-            }
+            Some(Script::Reply(chunks)) => Ok(stream::iter(
+                chunks.into_iter().map(|c| Ok(AiChunk::Text(c.to_string()))),
+            )
+            .boxed()),
             Some(Script::FailAfter(chunks)) => Ok(stream::iter(
                 chunks
                     .into_iter()
-                    .map(|c| Ok(c.to_string()))
+                    .map(|c| Ok(AiChunk::Text(c.to_string())))
                     .chain([Err(AiError::unclassified())]),
             )
             .boxed()),
@@ -214,7 +247,7 @@ impl AiProvider for FakeAi {
             Some(Script::Paced(chunks, delay)) => Ok(stream::iter(chunks)
                 .then(move |c| async move {
                     tokio::time::sleep(delay).await;
-                    Ok(c.to_string())
+                    Ok(AiChunk::Text(c.to_string()))
                 })
                 .boxed()),
             Some(Script::Gated(chunks, mut gate)) => Ok(stream::once(async move {
@@ -222,17 +255,19 @@ impl AiProvider for FakeAi {
                 stream::iter(
                     chunks
                         .into_iter()
-                        .map(|c| Ok::<String, AiError>(c.to_string())),
+                        .map(|c| Ok::<AiChunk, AiError>(AiChunk::Text(c.to_string()))),
                 )
             })
             .flatten()
             .boxed()),
+            Some(Script::FailStatus(status)) => {
+                Err(AiError::unclassified().with_http_status(status))
+            }
             Some(Script::Fail) | None => Err(AiError::unclassified()),
         }
     }
 }
 
-/// 直接寫入一個只有電子郵件的合成帳號，回傳使用者 ID。
 pub async fn seed_user(pool: &PgPool, email: &str) -> uuid::Uuid {
     sqlx::query_scalar("INSERT INTO users (email) VALUES ($1) RETURNING id")
         .bind(email)
@@ -250,14 +285,12 @@ pub fn test_app_with_ai(pool: PgPool, ai: Arc<FakeAi>) -> Router {
 }
 
 thread_local! {
-    /// 這個測試最近一次建立 app 時的資料庫連線設定，給 `import_roster` 夾具模擬「學生自己填了電子郵件」。
     /// 只存連線設定、不存連線池：連線池留在 thread-local 會讓測試資料庫的連線拖到執行緒結束才釋放。
     /// sqlx 測試在自己的執行緒上用單執行緒 runtime 跑，所以不同測試不會互相覆蓋。
     static FIXTURE_DB: std::cell::RefCell<Option<std::sync::Arc<sqlx::postgres::PgConnectOptions>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// 不經 `test_app` 自己組 `AppState` 的測試要先呼叫，讓 `import_roster` 找得到資料庫。
 pub fn register_fixture_pool(pool: &PgPool) {
     FIXTURE_DB.with(|o| *o.borrow_mut() = Some(pool.connect_options()));
 }
@@ -270,8 +303,6 @@ pub fn test_app_with_config(pool: PgPool, ai: Arc<FakeAi>, config: Config) -> Ro
 }
 
 thread_local! {
-    /// 建好 app 之後（常駐的背景迴圈都已啟動）存活的 task 數。
-    /// 之後多出來的 task 就是請求觸發的背景工作；回到這個數字代表它們都跑完了。
     static TASKS_AT_START: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -281,9 +312,6 @@ fn alive_tasks() -> usize {
         .num_alive_tasks()
 }
 
-/// 等到有一個資料庫連線正卡在鎖上（`pg_stat_activity` 的 `wait_event_type = 'Lock'`），最多 10 秒。
-/// 測「請求被另一個尚未提交的交易擋住」時用它確認請求真的卡住了，再提交；
-/// 比「睡一段時間假設它已經卡住」可靠：睡不夠時請求還沒到鎖，測試就沒測到競態。
 pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
     for _ in 0..1000 {
         let blocked: i64 = sqlx::query_scalar(
@@ -301,12 +329,15 @@ pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
     panic!("沒有任何連線卡在鎖上");
 }
 
-/// 等一個背景 AI 工作（`ai_jobs`，S-20）離開 pending／running，回傳它的最終狀態；最多 10 秒，逾時就失敗。
-/// 看的是這個工作本身，比「等所有背景工作結束」穩：後者的基準會受別的背景工作影響。
 pub async fn wait_for_job(app: &Router, cookie: &str, id: &str) -> Value {
     for _ in 0..1000 {
-        let job =
-            json_body(send(app, get(&format!("/api/ai-jobs/{id}"), Some(cookie))).await).await;
+        let res = send(app, get(&format!("/api/ai-jobs/{id}"), Some(cookie))).await;
+        let http = res.status();
+        let job = json_body(res).await;
+        assert!(
+            http == StatusCode::OK && job["status"].is_string(),
+            "輪詢背景工作 {id} 時收到 {http}：{job}"
+        );
         if job["status"] != "pending" {
             return job;
         }
@@ -315,14 +346,10 @@ pub async fn wait_for_job(app: &Router, cookie: &str, id: &str) -> Value {
     panic!("背景工作 {id} 沒有在時限內結束");
 }
 
-/// 等請求觸發的背景工作全部結束（最多 10 秒，逾時就失敗）。比「固定睡一段時間等它寫完」可靠：
-/// 看的是工作有沒有結束，不是時間夠不夠。要用 `test_app*` 建立的 app。
 pub async fn wait_until_background_idle() {
     wait_until_background_tasks_at_most(0).await;
 }
 
-/// 等請求觸發的背景工作剩下不超過 `remaining` 個（最多 10 秒，逾時就失敗）。
-/// 用在「一個背景工作已經結束、另一個故意卡住（例如 `Hang`）」的測試：`remaining` 就是還卡著的個數。
 pub async fn wait_until_background_tasks_at_most(remaining: usize) {
     let baseline = TASKS_AT_START.with(|c| c.get());
     for _ in 0..1000 {
@@ -337,7 +364,6 @@ pub async fn wait_until_background_tasks_at_most(remaining: usize) {
     );
 }
 
-/// 解析 SSE 回應內容為 (event 名稱, data) 清單。
 pub fn parse_sse(body: &str) -> Vec<(String, Value)> {
     body.split("\n\n")
         .filter_map(|block| {
@@ -369,7 +395,6 @@ pub async fn json_body(res: Response<Body>) -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-/// 接著已讀到的第一頁，依 `next_cursor` 讀完其餘各頁，回傳每頁內容（含第一頁）；每頁都必須是 200。
 pub async fn pages_after(app: &Router, base: &str, cookie: &str, first: Value) -> Vec<Value> {
     let sep = if base.contains('?') { '&' } else { '?' };
     let mut pages = vec![first];
@@ -383,14 +408,12 @@ pub async fn pages_after(app: &Router, base: &str, cookie: &str, first: Value) -
     pages
 }
 
-/// 依 `next_cursor` 走完分頁列表的所有頁，回傳每頁內容。
 pub async fn all_pages(app: &Router, base: &str, cookie: &str) -> Vec<Value> {
     let res = send(app, get(base, Some(cookie))).await;
     assert_eq!(res.status(), StatusCode::OK, "{base}");
     pages_after(app, base, cookie, json_body(res).await).await
 }
 
-/// 把各頁的 `items` 攤平成一個陣列。只讀第一頁的測試在測資超過一頁時會靜默漏掉資料。
 pub fn items_of(pages: &[Value]) -> Value {
     Value::Array(
         pages
@@ -400,12 +423,10 @@ pub fn items_of(pages: &[Value]) -> Value {
     )
 }
 
-/// 讀完分頁列表的所有頁，回傳全部項目。
 pub async fn all_items(app: &Router, base: &str, cookie: &str) -> Value {
     items_of(&all_pages(app, base, cookie).await)
 }
 
-/// 錯誤回應必須是統一的 JSON 錯誤格式：指定的狀態碼與 `code`，且 `request_id` 與 `x-request-id` 一致。
 pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &str) {
     assert_eq!(res.status(), status);
     let rid = res.headers()["x-request-id"].to_str().unwrap().to_string();
@@ -420,10 +441,9 @@ pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &s
     assert_eq!(body["error"]["request_id"], rid);
 }
 
-/// 一般請求逾時很短的設定。登入等前置步驟要用一般設定的 app 先做好，再換成這個。
 pub fn short_timeout() -> Config {
     Config {
-        request_timeout: Duration::from_millis(300),
+        request_timeout: Duration::from_millis(1000),
         ai_first_token_timeout: Duration::from_secs(3),
         ai_total_timeout: Duration::from_secs(5),
         ..test_config()
@@ -437,7 +457,6 @@ pub fn location(res: &Response<Body>) -> String {
         .to_string()
 }
 
-/// 取出回應中 `sid` cookie 的 `name=value` 部分，供後續請求帶上。
 pub fn session_cookie(res: &Response<Body>) -> Option<String> {
     res.headers()
         .get_all(header::SET_COOKIE)
@@ -447,27 +466,45 @@ pub fn session_cookie(res: &Response<Body>) -> Option<String> {
         .map(|v| v.split(';').next().unwrap().to_string())
 }
 
-/// 走完整個登入流程，回傳 session cookie（`sid=...`）。
-pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
-    let res = send(
-        app,
-        Request::get("/api/auth/google/login")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+/// 回應裡名為 `name` 的 Set-Cookie，只取 `name=value` 部分。
+pub fn set_cookie(res: &Response<Body>, name: &str) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.split_once('=').is_some_and(|(k, _)| k == name))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// 同一個瀏覽器開始 Google 登入：回傳 state，以及 callback 時要帶回去、綁定這個瀏覽器的 cookie。
+pub async fn start_google_login(app: &Router) -> (String, String) {
+    let res = send(app, get("/api/auth/google/login", None)).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    let url = location(&res);
-    let state = url.split("state=").nth(1).unwrap().to_string();
-    let res = send(
+    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let cookie = set_cookie(&res, "oauth_state").expect("login should set the oauth_state cookie");
+    (state, cookie)
+}
+
+/// 用 `cookie`（`None` 表示另一個沒有綁定 cookie 的瀏覽器）送出 Google callback。
+pub async fn google_callback(
+    app: &Router,
+    cookie: Option<&str>,
+    code: &str,
+    state: &str,
+) -> Response<Body> {
+    send(
         app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        get(
+            &format!("/api/auth/google/callback?code={code}&state={state}"),
+            cookie,
+        ),
     )
-    .await;
+    .await
+}
+
+pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
+    let (state, cookie) = start_google_login(app).await;
+    let res = google_callback(app, Some(&cookie), &format!("ok:{sub}:{email}"), &state).await;
     session_cookie(&res).expect("login should set a session cookie")
 }
 
@@ -479,18 +516,14 @@ pub fn get(path: &str, cookie: Option<&str>) -> Request<Body> {
     b.body(Body::empty()).unwrap()
 }
 
-/// 四種身分的 session cookie（合成資料）。
 pub struct Actors {
     pub admin: String,
     pub teacher: String,
     pub student: String,
-    /// 名單外、非教師、非管理者
     pub outsider: String,
-    /// 教師建立的教室 id；`student` 在這間教室的名單內
     pub classroom: String,
 }
 
-/// 教師建立教室，回傳教室 id。
 pub async fn create_classroom(app: &Router, cookie: &str, name: &str) -> String {
     let res = send(
         app,
@@ -506,21 +539,16 @@ pub async fn create_classroom(app: &Router, cookie: &str, name: &str) -> String 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 把文字名單匯入指定教室（`cookie` 為該教室的教師或管理者），回傳回應。
-/// 匯入只收「姓名,學號」。其他功能的測試夾具仍以信箱列出學生（Google 登入靠信箱比對帳號）：
-/// 單獨一個信箱會產生固定的合成學號，`姓名,學號,信箱` 則原樣使用；匯入成功後，
-/// 直接在資料庫替這些帳號填上信箱，模擬學生自己填寫電子郵件（匯入本身不會設定信箱）。
-pub async fn import_roster(
+pub async fn import_roster_linking_emails(
     app: &Router,
     cookie: &str,
     classroom: &str,
     text: &str,
 ) -> Response<Body> {
-    import_roster_as(app, Some(cookie), classroom, text).await
+    import_roster_linking_emails_as(app, Some(cookie), classroom, text).await
 }
 
-/// 同 `import_roster`，但 `cookie` 可為空（測試未登入的情況）。
-pub async fn import_roster_as(
+pub async fn import_roster_linking_emails_as(
     app: &Router,
     cookie: Option<&str>,
     classroom: &str,
@@ -555,7 +583,6 @@ pub async fn import_roster_as(
     response
 }
 
-/// 夾具由信箱導出的固定合成學號。
 pub fn fixture_student_id(email: &str) -> String {
     use sha2::{Digest, Sha256};
     let email = email.trim().to_ascii_lowercase();
@@ -567,14 +594,12 @@ pub fn fixture_student_id(email: &str) -> String {
     format!("{number:08}A")
 }
 
-/// 回傳送給匯入 API 的兩欄文字，以及要替帳號填上的（學號, 信箱）。
 fn fixture_roster(text: &str) -> (String, Vec<(String, String)>) {
     let mut lines = Vec::new();
     let mut emails = Vec::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split(',').map(str::trim).collect();
         if fields.len() == 1 && !line.contains('@') {
-            // 刻意寫壞的行原樣送出，讓匯入把它當錯誤列
             lines.push(line.to_string());
             continue;
         }
@@ -596,7 +621,6 @@ fn fixture_roster(text: &str) -> (String, Vec<(String, String)>) {
     (lines.join("\n"), emails)
 }
 
-/// 教師建立一個題目，回傳 id。
 pub async fn create_topic(app: &Router, a: &Actors, title: &str) -> String {
     let res = send(
         app,
@@ -612,7 +636,6 @@ pub async fn create_topic(app: &Router, a: &Actors, title: &str) -> String {
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 插入對話測試的題目夾具，避免消耗留給對話或總結的假 AI 回應。
 pub async fn seed_topic(title: &str) -> String {
     let options = FIXTURE_DB
         .with(|options| options.borrow().clone())
@@ -628,7 +651,6 @@ pub async fn seed_topic(title: &str) -> String {
     id.to_string()
 }
 
-/// 教師以指定題目建立活動（草稿），回傳 id。
 pub async fn create_activity(app: &Router, a: &Actors, title: &str, topic_id: &str) -> String {
     let res = send(
         app,
@@ -649,7 +671,6 @@ pub async fn create_activity(app: &Router, a: &Actors, title: &str, topic_id: &s
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 教師以指定題目建立並發布一個活動，回傳 id。
 pub async fn publish_activity(app: &Router, a: &Actors, title: &str, topic_id: &str) -> String {
     let act = create_activity(app, a, title, topic_id).await;
     let res = send(
@@ -666,13 +687,11 @@ pub async fn publish_activity(app: &Router, a: &Actors, title: &str, topic_id: &
     act
 }
 
-/// 教師建立題目與活動並發布，回傳活動 id（題目標題與活動標題相同）。
 pub async fn published_activity_with_topic(app: &Router, a: &Actors, title: &str) -> String {
     let topic = seed_topic(title).await;
     publish_activity(app, a, title, &topic).await
 }
 
-/// 學生從活動開始一場對話，回傳對話 id。
 pub async fn start_from_activity(app: &Router, cookie: &str, activity_id: &str) -> String {
     let res = send(
         app,
@@ -688,22 +707,17 @@ pub async fn start_from_activity(app: &Router, cookie: &str, activity_id: &str) 
     json_body(res).await["id"].as_str().unwrap().to_string()
 }
 
-/// 管理者把另一位學生加進修課名單並讓他登入，回傳 session cookie。
 pub async fn add_student(app: &Router, a: &Actors, sub: &str, email: &str) -> String {
-    let res = import_roster(app, &a.admin, &a.classroom, email).await;
+    let res = import_roster_linking_emails(app, &a.admin, &a.classroom, email).await;
     assert!(res.status().is_success());
     login_as(app, sub, email).await
 }
 
-/// 教師建立並發布一個活動，學生從中開始一場對話，回傳對話 id。
 pub async fn start_conversation(app: &Router, a: &Actors) -> String {
     let act = published_activity_with_topic(app, a, "電車難題").await;
     start_from_activity(app, &a.student, &act).await
 }
 
-/// 學生在對話中送出一則訊息。成功時回應是 SSE：讀完整條串流（等 AI 回覆結束），
-/// 回傳狀態與第一個 `message` 事件的內容；失敗時回傳 JSON 錯誤。
-/// 注意：這會觸發一次 AI 呼叫（消耗假 AI 的腳本）；只想放一則訊息當前置條件時用 `seed_student_message`。
 pub async fn student_says(app: &Router, a: &Actors, conv: &str, text: &str) -> (StatusCode, Value) {
     let (status, events) = student_says_events(app, a, conv, text).await;
     match events {
@@ -719,7 +733,6 @@ pub async fn student_says(app: &Router, a: &Actors, conv: &str, text: &str) -> (
     }
 }
 
-/// 同上，但回傳 SSE 的全部事件（成功）或 JSON 錯誤本文（失敗）。
 pub async fn student_says_events(
     app: &Router,
     a: &Actors,
@@ -744,7 +757,6 @@ pub async fn student_says_events(
     }
 }
 
-/// 輪詢到總結不再是 pending 為止（背景產生），回傳當時的總結。
 pub async fn settled_summary(app: &Router, cookie: &str, conv: &str) -> Value {
     for _ in 0..100 {
         let res = send(
@@ -761,8 +773,6 @@ pub async fn settled_summary(app: &Router, cookie: &str, conv: &str) -> Value {
     panic!("summary stayed pending");
 }
 
-/// 等假 AI 至少收到 `n` 個題目翻譯請求（累計，含先前的）；逾時就讓測試失敗，而不是卡住。
-/// `wait_until_ai_called` 只數對話與其他 AI 呼叫，不含題目翻譯。
 pub async fn wait_until_topic_translations_requested(ai: &FakeAi, n: usize) {
     for _ in 0..500 {
         if ai.topic_translation_requests.lock().unwrap().len() >= n {
@@ -773,7 +783,6 @@ pub async fn wait_until_topic_translations_requested(ai: &FakeAi, n: usize) {
     panic!("topic translation was not requested {n} times");
 }
 
-/// 等假 AI 至少被呼叫 `n` 次；逾時就讓測試失敗，而不是卡住。
 pub async fn wait_until_ai_called(ai: &FakeAi, n: usize) {
     for _ in 0..500 {
         if ai.request_count() >= n {
@@ -784,7 +793,6 @@ pub async fn wait_until_ai_called(ai: &FakeAi, n: usize) {
     panic!("AI was not called {n} times");
 }
 
-/// 學生對自己的對話要求重新產生總結，回傳狀態碼。
 pub async fn retry_summary(app: &Router, cookie: &str, conv: &str) -> StatusCode {
     send(
         app,
@@ -799,7 +807,6 @@ pub async fn retry_summary(app: &Router, cookie: &str, conv: &str) -> StatusCode
     .status()
 }
 
-/// 直接寫入一則學生訊息當作測試前置條件：不經過 API、不呼叫 AI、不佔用假 AI 的腳本。
 pub async fn seed_student_message(pool: &PgPool, conv: &str, text: &str) {
     let id: uuid::Uuid = conv.parse().unwrap();
     sqlx::query("INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'student', $2)")
@@ -815,7 +822,6 @@ pub async fn seed_student_message(pool: &PgPool, conv: &str, text: &str) {
         .unwrap();
 }
 
-/// 管理者新增教師 `teacher@example.com`，教師登入並建立一間教室；回傳教師 cookie 與教室 id。
 pub async fn seed_classroom(app: &Router, admin: &str) -> (String, String) {
     let res = send(
         app,
@@ -833,11 +839,10 @@ pub async fn seed_classroom(app: &Router, admin: &str) -> (String, String) {
     (teacher, classroom)
 }
 
-/// 建立管理者、教師（含一間教室）、教室名單內學生與名單外帳號並登入。
 pub async fn seed_actors(app: &Router) -> Actors {
     let admin = login_as(app, "sub-admin", "admin@example.com").await;
     let (teacher, classroom) = seed_classroom(app, &admin).await;
-    let res = import_roster(
+    let res = import_roster_linking_emails(
         app,
         &admin,
         &classroom,
@@ -854,7 +859,6 @@ pub async fn seed_actors(app: &Router) -> Actors {
     }
 }
 
-/// 帶 `Origin: APP_URL` 的 JSON 請求（符合 CSRF 檢查）。
 pub fn json_req(
     method: &str,
     path: &str,
@@ -874,4 +878,57 @@ pub fn json_req(
         None => Body::empty(),
     })
     .unwrap()
+}
+
+/// 針對需要從空白資料庫驗證 migration 順序／冪等性的測試：
+/// 就算 `template1` 已被 `prepare_test_template` 預先跑過 migration，仍強制從 `template0`
+/// 建立乾淨的空白資料庫，測試結束（含 panic）後再強制刪除。
+pub async fn with_empty_test_db<F, Fut>(f: F)
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use std::str::FromStr;
+
+    let url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| {
+            dotenvy::var("DATABASE_URL").expect("DATABASE_URL must be set for database tests")
+        });
+    let base_opts = sqlx::postgres::PgConnectOptions::from_str(&url).expect("invalid DATABASE_URL");
+    let db_name = format!("_socrates_empty_{}", uuid::Uuid::new_v4().simple());
+
+    let mut admin = sqlx::PgConnection::connect_with(&base_opts)
+        .await
+        .expect("connect to postgres admin database");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE DATABASE "{db_name}" TEMPLATE template0"#
+    )))
+    .execute(&mut admin)
+    .await
+    .expect("create empty test database from template0");
+
+    let test_opts = base_opts.database(&db_name);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(test_opts)
+        .await
+        .expect("connect to empty test database");
+
+    let outcome = std::panic::AssertUnwindSafe(f(pool.clone()))
+        .catch_unwind()
+        .await;
+    pool.close().await;
+
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)"#
+    )))
+    .execute(&mut admin)
+    .await;
+    let _ = admin.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }

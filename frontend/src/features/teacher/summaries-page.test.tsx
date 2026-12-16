@@ -288,7 +288,6 @@ describe('SummariesPage', () => {
       '/teacher/classrooms/room-1/conversations/c1',
     )
     expect(screen.queryByText(/看不到學生的對話原文/)).not.toBeInTheDocument()
-    // 列表本身只載入總結；原文要點進去才會請求
     expect(seen.some((p) => p.includes('/messages') || p.startsWith('/api/conversations'))).toBe(false)
   })
 
@@ -303,7 +302,6 @@ describe('SummariesPage', () => {
     )
     renderTeacherPage(<SummariesPage />)
     await screen.findByText('王小明')
-    // 目前這頁沒有的學生，也要搜得到（結果由後端決定）
     await userEvent.type(screen.getByLabelText('搜尋學生或題目'), '  anon@  {enter}')
     expect(await screen.findByText('anon@example.com')).toBeInTheDocument()
     expect(screen.queryByText('王小明')).not.toBeInTheDocument()

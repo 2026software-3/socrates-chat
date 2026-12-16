@@ -32,10 +32,8 @@ async function translateTopicFields(language: 'en' | 'es', sources: string[]) {
   }
 }
 
-/** 去頭尾空白並略過空白項目。 */
 const cleanQuestions = (qs: string[]) => qs.map((q) => q.trim()).filter(Boolean)
 
-/** 新增與編輯共用的欄位表單；送出中停用按鈕，錯誤以翻譯後的訊息顯示在表單內。 */
 function TopicForm({
   idPrefix,
   initial,
@@ -141,16 +139,11 @@ function TopicForm({
   )
 }
 
-/**
- * 題目庫：新增、編輯、啟用／停用題目。GET、POST、PATCH 統一走 `/api/topics`
- * （教師也能放入題目，S-01.3），畫面相同。
- */
 export function TopicsPage() {
   const t = useT()
   const { lang } = useI18n()
   const { data, error, loading, reload } = useFetch<Topic[]>('/api/topics')
 
-  // 成功的修改先套在本機，不必等重新載入；資料重新載入（data 換了）就作廢，以伺服器為準
   const [patchState, setPatchState] = useState<{ base: Topic[] | undefined; map: Record<string, Partial<Topic>> }>({
     base: undefined,
     map: {},
@@ -211,11 +204,11 @@ export function TopicsPage() {
     if (toggling.has(topic.id)) return
     setActionError(undefined)
     setToggling((s) => new Set(s).add(topic.id))
-    patch(topic.id, { is_active: next }) // 樂觀更新
+    patch(topic.id, { is_active: next })
     try {
       await api.patch(`/api/topics/${encodeURIComponent(topic.id)}`, { is_active: next })
     } catch (err) {
-      patch(topic.id, { is_active: !next }) // 失敗就還原
+      patch(topic.id, { is_active: !next })
       setActionError(err)
     } finally {
       setToggling((s) => {

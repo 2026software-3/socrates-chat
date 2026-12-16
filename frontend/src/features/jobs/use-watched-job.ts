@@ -7,11 +7,6 @@ import type { ActiveJob } from './active-jobs'
 type JobDetail = { status: string; error_code?: string; error_target?: string | null }
 export type JobOutcome = { ok: true } | { ok: false; error: unknown }
 
-/**
- * 看著一個背景工作（`ai_jobs`，S-20）直到結束。`watch(id)` 接上剛登記的工作；
- * 元件在工作進行中被卸載、之後又掛載時，會從全域進行中清單（`kind` 與 `matches` 吻合的那一筆）接回同一個工作。
- * 結束時呼叫 `onSettled` 一次：成功，或帶著錯誤（工作失敗時為固定代碼的 `ApiError`）。
- */
 export function useWatchedJob(
   kind: ActiveJob['kind'],
   matches: (scope: ActiveJob['scope']) => boolean,

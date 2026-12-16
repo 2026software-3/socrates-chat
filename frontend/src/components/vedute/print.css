@@ -1,5 +1,3 @@
-/* Vedute 版畫元件樣式（F-41.3）：印章版痕線、教室版畫淡出與展開控制。 */
-
 .vedute-stamp::after {
   @apply pointer-events-none absolute inset-0.5 border border-surface/60 content-[''];
 }

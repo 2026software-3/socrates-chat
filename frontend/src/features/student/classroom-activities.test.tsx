@@ -298,8 +298,8 @@ it('only exposes review actions when an explicitly authorized archived classroom
 
 it.each([
   [{ opens_at: '2099-01-01T00:00:00Z' }, '尚未開放'],
-  [{ closes_at: '2000-01-01T00:00:00Z' }, '已結束'],
-] as const)('prevents starting an unavailable activity from its topic deep link', async (schedule, label) => {
+  [{ closes_at: '2000-01-01T00:00:00Z' }, '活動已截止，無法開始新的對話。'],
+] as const)('prevents starting an unavailable activity from its topic deep link', async (schedule, reason) => {
   const item = activity('合成題目', { id: 'act', ...schedule })
   mockMe(makeMe({ student: true }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({
@@ -308,9 +308,9 @@ it.each([
       title_pending: false, pending_questions: [], guiding_questions: ['合成引導問題？'],
     }],
   })))
-  renderApp(null, { route: `/topics/${encodeURIComponent(item.topics[0].topic_id)}?activity=act&from=classroom` })
-  expect(await screen.findByRole('button', { name: label })).toBeDisabled()
-  expect(screen.getByRole('link', { name: '返回教室活動' })).toHaveAttribute('href', '/classrooms/room/activities')
+  renderApp(null, { route: `/topics/${encodeURIComponent(item.topics[0].topic_id)}?activity=act` })
+  expect((await screen.findAllByText(reason)).length).toBeGreaterThan(0)
+  expect(screen.getByRole('link', { name: '返回活動列表' })).toHaveAttribute('href', '/classrooms/room/activities')
   expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
 })
 

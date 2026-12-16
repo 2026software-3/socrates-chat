@@ -1,4 +1,3 @@
-/** 數字摘要磚。 */
 export function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="rounded-lg border p-2.5 sm:p-4">

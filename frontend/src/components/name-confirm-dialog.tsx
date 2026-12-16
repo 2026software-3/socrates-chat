@@ -9,13 +9,11 @@ import { errorText, useT } from '@/i18n'
 type Props = {
   title: string
   description: string
-  /** 使用者必須輸入的名稱（比對時去除前後空白）。 */
   name: string
   onConfirm: () => Promise<void>
   onCancel: () => void
 }
 
-/** 永久刪除前的確認：輸入名稱才能按下刪除（S-14）。 */
 export function NameConfirmDialog({ title, description, name, onConfirm, onCancel }: Props) {
   const t = useT()
   const [typed, setTyped] = useState('')

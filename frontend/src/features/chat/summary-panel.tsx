@@ -12,11 +12,9 @@ type Props = {
   conversationId: string
   pollMs?: number
   maxPollMs?: number
-  /** 總結是否已成功；依賴總結的內容（單場雷達圖）據此決定要不要出現 */
   onReadyChange?: (ready: boolean) => void
 }
 
-/** 對話結束後的 AI 總結：產生中輪詢、完成顯示（學生不可編輯）、失敗可重試。 */
 export function SummaryPanel({ conversationId, pollMs, maxPollMs, onReadyChange }: Props) {
   const t = useT()
   const { lang } = useI18n()

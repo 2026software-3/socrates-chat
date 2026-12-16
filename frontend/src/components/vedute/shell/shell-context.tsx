@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect } from 'react'
 import type { ShellArea } from './areas'
 
+export type ConversationWorkspaceMode = 'active' | 'read-only'
+
 export type ShellHeaderContextValue = {
   mode: 'work' | 'focus'
   area?: ShellArea
@@ -8,15 +10,24 @@ export type ShellHeaderContextValue = {
   registerPageHeader: () => () => void
   setFocusTitle: (title: string | null) => void
   setFocusDetail: (detail: string | null) => void
+  focusActions?: HTMLDivElement | null
+  setConversationWorkspace?: (mode: ConversationWorkspaceMode | null) => void
 }
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
 
-/**
- * Connects `<Page>` / `<PageHeader>` to the active Vedute shell:
- * - In Work shell: reserves the full-bleed `PageHeader` portal slot so the shell hides its fallback banner.
- * - In Focus shell: updates the `BackHeader` title string without touching array/JSX dependencies.
- */
+/** Gives student conversations a wide shell, with desktop actions during active discussion. */
+export function useConversationWorkspace(mode: ConversationWorkspaceMode) {
+  const context = useContext(ShellHeaderContext)
+  const setWorkspace = context?.setConversationWorkspace
+  useEffect(() => {
+    if (!setWorkspace) return
+    setWorkspace(mode)
+    return () => setWorkspace(null)
+  }, [mode, setWorkspace])
+  return mode === 'active' ? context?.focusActions : null
+}
+
 export function useShellHeaderBridge(title: string) {
   const ctx = useContext(ShellHeaderContext)
   const mode = ctx?.mode
@@ -37,7 +48,6 @@ export function useShellHeaderBridge(title: string) {
   return ctx
 }
 
-/** Syncs a focus page's title and right-side detail (e.g. live conversation round) into `BackHeader`. */
 export function useFocusHeader(title: string | null, detail?: string | null) {
   const ctx = useContext(ShellHeaderContext)
   const mode = ctx?.mode

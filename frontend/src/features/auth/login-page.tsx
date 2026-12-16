@@ -12,7 +12,6 @@ import { useAnnouncements } from '@/features/announcements/use-announcements'
 import { api } from '@/lib/api'
 import { DemoAccounts } from './demo-accounts'
 
-/** 後端登入失敗時導回 `/login?error=<code>`（S-08.2）。 */
 function loginErrorKey(code: string | null): MessageKey | null {
   if (!code) return null
   const key = `login.error.${code}` as MessageKey
@@ -36,7 +35,6 @@ export function LoginPage() {
     setFormError(null)
     try {
       await api.post('/api/auth/login', { account: account.trim(), password })
-      // 登入成功後讀取登入者；auth 變成 authed 就會導向首頁（需改密碼者再由外框導向改密碼頁）
       await auth.refresh()
     } catch (err) {
       setFormError(err)
@@ -103,7 +101,6 @@ export function LoginPage() {
           {t('login.or')}
           <span className="bg-border h-px flex-1" />
         </div>
-        {/* 整頁導向：由後端與 Google 完成 OAuth，前端不處理任何 token */}
         <Button variant="outline" size="lg" className="w-full" onClick={() => window.location.assign('/api/auth/google/login')}>
           {t('login.google')}
         </Button>

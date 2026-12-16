@@ -1,9 +1,12 @@
-// 教師與管理者的頁面集中成一個 chunk（由 features/staff.ts 延遲載入）：學生不必下載，
-// 教師與管理者第一次進入任一頁時一次載入，之後換頁不再等待。
 export { AdminHome } from '@/features/admin/admin-home'
 export { ServicesPage } from '@/features/admin/services-page'
 export { DiagnosticsPage } from '@/features/admin/diagnostics-page'
 export { MetricsPage } from '@/features/admin/metrics-page'
+export { TracesPage } from '@/features/admin/traces-page'
+export { TraceDetailPage } from '@/features/admin/trace-detail-page'
+export { ErrorFingerprintsPage } from '@/features/admin/error-fingerprints-page'
+export { AuditLogsPage } from '@/features/admin/audit-logs-page'
+export { AdminAiJobsPage } from '@/features/admin/admin-ai-jobs-page'
 export { AdminsPage } from '@/features/admin/admins-page'
 export { TeachersPage } from '@/features/admin/teachers-page'
 export { TopicsPage } from '@/features/admin/topics-page'
@@ -12,7 +15,6 @@ export {
   ClassroomActivityPage,
   ClassroomPage,
   ClassroomStudentPage,
-  ClassroomStudentsPage,
 } from '@/features/classrooms/classroom-pages'
 export { ClassroomsPage } from '@/features/classrooms/classrooms-page'
 export { TranscriptPage } from '@/features/classrooms/transcript-page'

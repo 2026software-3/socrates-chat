@@ -1,5 +1,3 @@
-//! 判定登入請求的來源 IP（S-08.2 登入限流）。
-//!
 //! 預設只信任 TCP 連線的對端位址。只有對端落在 `TRUSTED_PROXIES` 的反向代理網段時，
 //! 才讀 `X-Forwarded-For`，且取「由右往左第一個不屬於受信任代理」的位址：代理自己追加的
 //! 項目在最右邊，左邊的項目可能是用戶端偽造的。
@@ -54,7 +52,6 @@ impl Cidr {
     }
 }
 
-/// 兩個位址的前 `prefix` 個位元（共 `bits` 位元）是否相同。
 fn prefix_matches(a: u128, b: u128, prefix: u8, bits: u8) -> bool {
     if prefix == 0 {
         return true;
@@ -71,7 +68,6 @@ fn normalize(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// 以逗號分隔的 CIDR 清單；空字串得到空清單。
 pub fn parse_cidrs(raw: &str) -> Result<Vec<Cidr>, String> {
     raw.split(',')
         .map(str::trim)
@@ -81,7 +77,6 @@ pub fn parse_cidrs(raw: &str) -> Result<Vec<Cidr>, String> {
 }
 
 /// 來源 IP：`peer` 是 TCP 對端；`forwarded_for` 是 `X-Forwarded-For` 的原始值。
-/// 沒有對端資訊時回 `None`。
 pub fn resolve(
     peer: Option<IpAddr>,
     forwarded_for: Option<&str>,
@@ -164,12 +159,10 @@ mod tests {
 
     #[test]
     fn header_is_ignored_unless_peer_is_a_trusted_proxy() {
-        // 沒設定受信任代理：偽造的標頭完全無效
         assert_eq!(
             resolve(Some(ip("198.51.100.7")), Some("6.6.6.6"), &[]),
             Some(ip("198.51.100.7"))
         );
-        // 有設定，但對端不是代理（直連者自己填標頭）
         assert_eq!(
             resolve(
                 Some(ip("198.51.100.7")),
@@ -187,7 +180,6 @@ mod tests {
             resolve(Some(ip("127.0.0.1")), Some("203.0.113.9"), &t),
             Some(ip("203.0.113.9"))
         );
-        // 沒有標頭：退回對端
         assert_eq!(
             resolve(Some(ip("127.0.0.1")), None, &t),
             Some(ip("127.0.0.1"))
@@ -201,7 +193,6 @@ mod tests {
             resolve(Some(ip("127.0.0.1")), Some("6.6.6.6, 203.0.113.9"), &t),
             Some(ip("203.0.113.9"))
         );
-        // 多層代理：右邊受信任的跳過
         assert_eq!(
             resolve(
                 Some(ip("127.0.0.1")),
@@ -214,14 +205,11 @@ mod tests {
 
     #[test]
     fn compose_proxy_chain_gives_the_real_client_address() {
-        // Funnel → Docker 閘道 → nginx 容器 → app：Funnel 帶來真實來源，nginx 追加它看到的對端（閘道），
-        // app 看到的 TCP 對端是 nginx 容器。兩者都在 172.16.0.0/12 內，所以取到最左邊的真實來源（S-16）
         let t = trusted("172.16.0.0/12");
         assert_eq!(
             resolve(Some(ip("172.18.0.3")), Some("203.0.113.9, 172.18.0.1"), &t),
             Some(ip("203.0.113.9"))
         );
-        // 沒有把代理網段加進 TRUSTED_PROXIES：標頭被忽略，所有人都變成代理的位址
         assert_eq!(
             resolve(Some(ip("172.18.0.3")), Some("203.0.113.9, 172.18.0.1"), &[]),
             Some(ip("172.18.0.3"))
@@ -252,7 +240,6 @@ mod tests {
     fn rate_limit_key_normalises_addresses() {
         assert_eq!(rate_limit_key(ip("203.0.113.9")), "203.0.113.9");
         assert_eq!(rate_limit_key(ip("::ffff:203.0.113.9")), "203.0.113.9");
-        // 同一個 /64 是同一個來源，不同 /64 不同
         assert_eq!(
             rate_limit_key(ip("2001:db8:1:2:aaaa::1")),
             rate_limit_key(ip("2001:db8:1:2:bbbb::2"))

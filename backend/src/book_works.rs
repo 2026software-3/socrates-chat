@@ -1,4 +1,3 @@
-//! Confirmed work grouping is separate from ownership of edition metadata.
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},

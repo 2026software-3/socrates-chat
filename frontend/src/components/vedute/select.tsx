@@ -20,11 +20,6 @@ type SelectProps = FieldLabels & Omit<ComponentProps<typeof SelectPrimitive.Root
   'aria-describedby'?: string
 }
 
-/**
- * Vedute 下拉選單：觸發鈕是「紙上橫線」欄位；選單是壓在紙上的一張紙條（紙底、墨框、內側版痕線，不加投影），
- * 目前指到的選項用深紙底＋左側紅粉筆線，已選的選項用粗體＋右側墨色勾。
- * 直接組 radix 的 Select，不改 shadcn 的 `components/ui/select`。
- */
 export function Select({
   id, label, description, error, className, placeholder, options, disabled,
   'aria-describedby': describedBy, ...props

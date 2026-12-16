@@ -1,7 +1,5 @@
-# 只給離線評估工具用（backend/examples、backend/eval）；後端服務本身已不讀 .apikeylist，AI key 在介面管理。
+# 只給離線評估工具用（backend/examples、backend/eval），後端服務不讀；AI key 在介面管理。
 # AI API key 清單：一行一把，空行與 # 開頭的行會被忽略。
 # 複製成 .apikeylist（已被 .gitignore 排除）並填入真實的 key，不要提交真實 key。
-# 請求會輪流使用這些 key；某把被限流（429）或被拒絕（401/402/403）會先冷卻一段時間再試（429 依 Retry-After，
-# 否則 60 秒；被拒絕 10 分鐘），不會永久停用。全部冷卻時，會等最快恢復的那把（最多 30 秒）。
 # sk-or-v1-xxxxxxxxxxxxxxxx
 # sk-or-v1-yyyyyyyyyyyyyyyy

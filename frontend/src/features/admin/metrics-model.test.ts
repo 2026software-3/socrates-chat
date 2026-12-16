@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { estimateHistogramQuantile, parsePrometheusText, summarizeMetrics } from '@/features/admin/metrics-model'
+import {
+  VOICE_FUNNEL_STAGES,
+  estimateHistogramQuantile,
+  parsePrometheusText,
+  summarizeMetrics,
+  summarizeVoiceFunnel,
+} from '@/features/admin/metrics-model'
 
 const SAMPLE_EXPOSITION = [
   '# HELP socrates_build_info Build version information.',
@@ -66,8 +72,16 @@ const SAMPLE_EXPOSITION = [
   '# TYPE socrates_service_probes_total counter',
   'socrates_service_probes_total{service="asr",outcome="ok"} 12',
   'socrates_service_probes_total{service="tts",outcome="timeout"} 3',
+  '# TYPE socrates_service_probe_duration_seconds histogram',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.05"} 10',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="0.1"} 12',
+  'socrates_service_probe_duration_seconds_bucket{service="asr",le="+Inf"} 12',
   '# TYPE socrates_translations_total counter',
   'socrates_translations_total{provider="google",outcome="ok"} 6',
+  '# TYPE socrates_translation_duration_seconds histogram',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.2"} 5',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="0.4"} 6',
+  'socrates_translation_duration_seconds_bucket{provider="google",le="+Inf"} 6',
   '# TYPE socrates_book_source_lookups_total counter',
   'socrates_book_source_lookups_total{provider="open_library",outcome="ok"} 4',
   '# TYPE socrates_complaint_mails_total counter',
@@ -76,8 +90,27 @@ const SAMPLE_EXPOSITION = [
   '# TYPE socrates_auth_events_total counter',
   'socrates_auth_events_total{method="password_login",outcome="ok"} 15',
   'socrates_auth_events_total{method="password_login",outcome="invalid_credentials"} 3',
+  '# TYPE socrates_voice_service_requests_total counter',
+  'socrates_voice_service_requests_total{kind="asr",outcome="ok"} 40',
+  'socrates_voice_service_requests_total{kind="asr",outcome="server_error"} 2',
+  'socrates_voice_service_requests_total{kind="asr",outcome="no_node"} 1',
+  'socrates_voice_service_requests_total{kind="tts",outcome="ok"} 120',
+  '# TYPE socrates_voice_turn_failures_total counter',
+  'socrates_voice_turn_failures_total{reason="tts_failed"} 1',
+  'socrates_voice_turn_failures_total{reason="asr_failed"} 3',
+  '# TYPE socrates_voice_turn_funnel_total counter',
+  'socrates_voice_turn_funnel_total{stage="speech_detected"} 40',
+  'socrates_voice_turn_funnel_total{stage="too_short"} 2',
+  'socrates_voice_turn_funnel_total{stage="asr_requested"} 38',
+  'socrates_voice_turn_funnel_total{stage="empty_transcript"} 3',
+  'socrates_voice_turn_funnel_total{stage="transcribed"} 35',
+  'socrates_voice_turn_funnel_total{stage="delivered"} 34',
   '# TYPE socrates_diagnostic_writes_dropped_total counter',
   'socrates_diagnostic_writes_dropped_total{anonymous="false"} 2',
+  '# TYPE socrates_trace_spans_dropped_total counter',
+  'socrates_trace_spans_dropped_total{reason="hourly_cap"} 4',
+  '# TYPE socrates_error_fingerprints_dropped_total counter',
+  'socrates_error_fingerprints_dropped_total{reason="bucket_cap"} 5',
 ].join('\n')
 
 describe('parsePrometheusText', () => {
@@ -142,8 +175,48 @@ describe('estimateHistogramQuantile', () => {
       ],
       0.95,
     )
-    // rank = 85.5, inside (0.1, 0.25] with delta 5 -> 0.1 + 0.15 * (0.5 / 5) = 0.115
     expect(p95).toBeCloseTo(0.115, 6)
+  })
+})
+
+describe('summarizeVoiceFunnel', () => {
+  const sample = (stage: string | undefined, value: number): { labels: Record<string, string>; value: number } => ({
+    labels: stage === undefined ? {} : { stage },
+    value,
+  })
+
+  it('is empty, with no rate, before any voice turn happened', () => {
+    expect(summarizeVoiceFunnel([])).toEqual({ stages: [], deliveryRate: null })
+    expect(summarizeVoiceFunnel([sample('speech_detected', 0), sample('delivered', 0)])).toEqual({ stages: [], deliveryRate: null })
+  })
+
+  it('lists every known stage in funnel order, zeros included, whatever order the samples come in', () => {
+    const funnel = summarizeVoiceFunnel([sample('delivered', 3), sample('speech_detected', 4)])
+    expect(funnel.stages.map((s) => s.stage)).toEqual([...VOICE_FUNNEL_STAGES])
+    expect(funnel.stages.find((s) => s.stage === 'too_short')?.count).toBe(0)
+    expect(funnel.deliveryRate).toBe(0.75)
+  })
+
+  it('has no rate when nothing reached later stages without an opening being detected', () => {
+    expect(summarizeVoiceFunnel([sample('delivered', 2)]).deliveryRate).toBeNull()
+  })
+
+  it('reports a rate of zero when speech was detected but none of it reached the AI', () => {
+    expect(summarizeVoiceFunnel([sample('speech_detected', 5), sample('empty_transcript', 5)]).deliveryRate).toBe(0)
+  })
+
+  it('keeps stages the backend adds later after the known ones, and labels a missing stage unknown', () => {
+    const funnel = summarizeVoiceFunnel([sample('speech_detected', 1), sample('zeta', 2), sample('alpha', 3), sample(undefined, 4)])
+    expect(funnel.stages.slice(VOICE_FUNNEL_STAGES.length)).toEqual([
+      { stage: 'alpha', count: 3 },
+      { stage: 'unknown', count: 4 },
+      { stage: 'zeta', count: 2 },
+    ])
+  })
+
+  it('treats non-finite values as zero', () => {
+    const funnel = summarizeVoiceFunnel([sample('speech_detected', 2), sample('delivered', Number.NaN)])
+    expect(funnel.deliveryRate).toBe(0)
   })
 })
 
@@ -161,7 +234,6 @@ describe('summarizeMetrics', () => {
     expect(summary.live.voiceSessionsActive).toBe(1)
     expect(summary.live.backgroundJobsInFlight).toBe(1)
     expect(summary.live.dbPool).toEqual({ active: 2, idle: 6, max: 10, size: 8 })
-    // Unhealthy services sort first
     expect(summary.live.servicesUp).toEqual([
       { service: 'tts', up: false },
       { service: 'asr', up: true },
@@ -173,7 +245,6 @@ describe('summarizeMetrics', () => {
     expect(summary.http.timeoutsTotal).toBe(1)
     expect(summary.http.errorsTotal).toBe(5)
     expect(summary.http.topErrors).toEqual([{ code: 'unauthorized', count: 5 }])
-    // Route with 5xx sorts first
     expect(summary.http.routes[0]).toMatchObject({
       method: 'POST',
       route: '/api/conversations/{id}/messages',
@@ -192,7 +263,33 @@ describe('summarizeMetrics', () => {
 
     expect(summary.dependencies.complaintMails).toEqual({ ok: 2, skipped: 0, failures: 1, total: 3 })
     expect(summary.dependencies.diagnosticWritesDropped).toBe(2)
+    expect(summary.dependencies.traceSpansDropped).toBe(4)
+    expect(summary.dependencies.errorFingerprintsDropped).toBe(5)
+    expect(summary.dependencies.serviceProbes.find((p) => p.name === 'asr')?.p95Ms).toBe(85)
+    expect(summary.dependencies.translations.find((p) => p.name === 'google')?.p95Ms).toBe(340)
     expect(summary.dependencies.authEvents[0]).toEqual({ name: 'password_login', total: 18, ok: 15, failures: 3 })
+    // 語音辨識／合成節點：非 ok 的結果（含沒有可用節點）全算失敗
+    expect(summary.dependencies.voiceService).toEqual([
+      { name: 'tts', total: 120, ok: 120, failures: 0 },
+      { name: 'asr', total: 43, ok: 40, failures: 3 },
+    ])
+    // 語音回合失敗原因：次數多的在前
+    expect(summary.dependencies.voiceTurnFailures).toEqual([
+      { reason: 'asr_failed', count: 3 },
+      { reason: 'tts_failed', count: 1 },
+    ])
+    // 語音漏斗：依漏斗順序，送到 AI 的比率 = delivered ÷ speech_detected
+    expect(summary.dependencies.voiceTurnFunnel).toEqual({
+      stages: [
+        { stage: 'speech_detected', count: 40 },
+        { stage: 'too_short', count: 2 },
+        { stage: 'asr_requested', count: 38 },
+        { stage: 'empty_transcript', count: 3 },
+        { stage: 'transcribed', count: 35 },
+        { stage: 'delivered', count: 34 },
+      ],
+      deliveryRate: 34 / 40,
+    })
   })
 
   it('separates invalid_output, skipped, abandoned, degraded, and 1xx/<overflow> outcomes from failures', () => {

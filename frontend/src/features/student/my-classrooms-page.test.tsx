@@ -140,7 +140,7 @@ it('checks the verified classroom when returning from a scoped activity topic', 
   renderStudent('/classrooms/room-a/activities')
   await userEvent.click(await screen.findByRole('link', { name: '合成活動 a1' }))
   expect(await screen.findByText('合成引導問題？')).toBeInTheDocument()
-  const back = screen.getByRole('link', { name: '返回教室活動' })
+  const back = screen.getByRole('link', { name: '返回活動列表' })
   expect(back).toHaveAttribute('href', '/classrooms/room-a/activities')
   await userEvent.click(back)
   expect(await screen.findByText('合成活動 a1')).toBeInTheDocument()

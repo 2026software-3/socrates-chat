@@ -1,8 +1,3 @@
-//! F-28.3 活動資料存取：活動屬於教室（S-14）；題目是全域的，活動只引用它。
-//!
-//! 教師端的查詢一律經過教室（`JOIN classrooms`）：教師只看得到自己建立的教室，管理者看全部。
-//! 學生端只看得到自己所在教室名單內、已發布的活動。
-
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -30,14 +25,12 @@ pub struct Activity {
     pub created_at: DateTime<Utc>,
 }
 
-/// `topic_ids`（依順序）與相容舊欄位 `topic_id`（第一個題目）兩個輸出欄位；需搭配 `topic_join!`。
 macro_rules! topic_columns {
     () => {
         "COALESCE(tp.ids, ARRAY[]::uuid[]) AS topic_ids, tp.ids[1] AS topic_id"
     };
 }
 
-/// 取得活動（table alias 為 `$alias`）的有序題目陣列 `tp.ids`。
 macro_rules! topic_join {
     ($alias:literal) => {
         concat!(
@@ -189,38 +182,66 @@ pub async fn set_status_writable(
     .await
 }
 
-/// 學生可選的活動：已發布、未封存、在開放期間內（以資料庫時間計算），且所在教室的名單內有這位學生。
+macro_rules! student_visible_where {
+    ($activity:literal, $classroom:literal, $user_param:literal) => {
+        concat!(
+            $activity,
+            ".status = 'published' AND NOT ",
+            $activity,
+            ".is_archived AND NOT ",
+            $classroom,
+            ".is_archived
+             AND (",
+            $activity,
+            ".opens_at IS NULL OR statement_timestamp() >= ",
+            $activity,
+            ".opens_at)
+             AND (",
+            $activity,
+            ".closes_at IS NULL OR statement_timestamp() < ",
+            $activity,
+            ".closes_at)
+             AND EXISTS (SELECT 1 FROM enrollments e
+                         WHERE e.classroom_id = ",
+            $activity,
+            ".classroom_id AND e.user_id = ",
+            $user_param,
+            ")"
+        )
+    };
+}
+
 pub async fn list_published_for_student(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Vec<PublishedActivity>, sqlx::Error> {
-    // 同一個查詢帶出教室名稱：活動都在學生名單內的教室，所以只會有學生自己所在教室的名稱（S-14）
     sqlx::query_as(concat!(
         "SELECT a.id, a.title, a.description, a.translations, ",
         topic_columns!(),
         ", a.classroom_id, a.status, a.is_archived, a.opens_at, a.closes_at, a.created_at,
-           cl.name AS classroom_name
-         FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id ",
+           cl.name AS classroom_name,
+           NULLIF(BTRIM(",
+        crate::auth_store::display_name_sql!("u"),
+        "), '') AS publisher_name
+         FROM activities a
+         JOIN classrooms cl ON cl.id = a.classroom_id
+         LEFT JOIN users u ON u.id = a.created_by ",
         topic_join!("a"),
-        "WHERE a.status = 'published' AND NOT a.is_archived AND NOT cl.is_archived
-           AND (a.opens_at IS NULL OR statement_timestamp() >= a.opens_at)
-           AND (a.closes_at IS NULL OR statement_timestamp() < a.closes_at)
-           AND EXISTS (SELECT 1 FROM enrollments e
-                       WHERE e.classroom_id = a.classroom_id AND e.user_id = $1)
-         ORDER BY a.created_at DESC, a.id"
+        "WHERE ",
+        student_visible_where!("a", "cl", "$1"),
+        " ORDER BY a.created_at DESC, a.id"
     ))
     .bind(user_id)
     .fetch_all(pool)
     .await
 }
 
-/// 學生可選的已發布活動，多帶所屬教室名稱（S-14）。
-/// 學生看得到的教室資訊只有名稱，不含教師、教室說明或其他學生。
 #[derive(Debug, FromRow)]
 pub struct PublishedActivity {
     #[sqlx(flatten)]
     pub activity: Activity,
     pub classroom_name: String,
+    pub publisher_name: Option<String>,
 }
 
 /// 學生在活動中某一題的進度（F-29.6）。
@@ -247,13 +268,14 @@ pub struct StudentActivity {
     pub activity: Activity,
     /// 所屬教室名稱；學生看得到的教室資訊只有名稱
     pub classroom_name: String,
+    /// 活動建立者（發布人）顯示名稱；帳號已刪除或未設定時為 null
+    pub publisher_name: Option<String>,
     /// 依教師排定的順序，每題一筆
     pub topics: Vec<TopicProgress>,
     /// 每一題都有已產生總結的對話才算完成（S-04.7）
     pub completed: bool,
 }
 
-/// 學生可選的活動，附上該學生在每題的對話狀態。
 pub async fn list_published_with_progress(
     pool: &PgPool,
     user_id: Uuid,
@@ -297,6 +319,7 @@ pub async fn list_published_with_progress(
                 description_pending: false,
                 activity: published.activity,
                 classroom_name: published.classroom_name,
+                publisher_name: published.publisher_name,
                 topics,
                 completed,
             }
@@ -304,7 +327,6 @@ pub async fn list_published_with_progress(
         .collect())
 }
 
-/// 學生可以開始對話的活動。
 #[derive(Debug, FromRow)]
 pub struct Startable {
     pub id: Uuid,
@@ -376,5 +398,30 @@ pub async fn set_archived<'e>(
     .bind(id)
     .bind(archived)
     .fetch_one(conn)
+    .await
+}
+
+/// 檢查學生是否可見該活動下的指定題目（與 `list_published_for_student` 相同的發布、封存、時間與入班條件）。
+pub async fn is_activity_topic_visible_to_student(
+    pool: &PgPool,
+    activity_id: Uuid,
+    topic_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(concat!(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM activities a
+            JOIN classrooms cl ON cl.id = a.classroom_id
+            JOIN activity_topics at ON at.activity_id = a.id AND at.topic_id = $2
+            WHERE a.id = $1
+              AND ",
+        student_visible_where!("a", "cl", "$3"),
+        ")"
+    ))
+    .bind(activity_id)
+    .bind(topic_id)
+    .bind(user_id)
+    .fetch_one(pool)
     .await
 }

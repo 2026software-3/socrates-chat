@@ -1,13 +1,7 @@
-//! F-40.1-DB (#591): 教師 API key 的加密保存（S-03.1）。
-//!
-//! **待確認**（需求方尚未決定演算法與輪替，這裡是提案）：
 //! - AES-256-GCM（AEAD），每次加密產生新的 96 位元 nonce，密文格式為 `nonce || ciphertext+tag`。
 //! - 加密金鑰由環境變數 `TEACHER_KEY_ENCRYPTION_KEYS` 提供，格式 `id:base64(32 位元組)`，多把以逗號分隔；
-//!   **第一把用來加密新 key，其餘只用來解密舊資料**。輪替＝在最前面加一把新金鑰；舊 key 在下次更換時才改用新金鑰
-//!   （批次重新加密留給後續）。
+//!   **第一把用來加密新 key，其餘只用來解密舊資料**。輪替＝在最前面加一把新金鑰；舊 key 在下次更換時才改用新金鑰。
 //! - 重複偵測用的指紋是 key 的 SHA-256：API key 熵很高，不需要加鹽，也不依賴加密金鑰，所以輪替不影響重複偵測。
-//!
-//! 金鑰、明文與密文不得出現在日誌、錯誤或 `Debug` 輸出中。
 
 // aes-gcm 0.10 的 `from_slice` 已標為棄用（建議升級 generic-array 1.x），但該版本尚未被 aes-gcm 採用。
 #![allow(deprecated)]
@@ -46,7 +40,6 @@ impl std::error::Error for CipherConfigError {}
 pub struct DecryptError;
 
 pub struct KeyCipher {
-    /// 第一把是目前用來加密的。
     keys: Vec<(String, Aes256Gcm)>,
 }
 

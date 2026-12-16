@@ -1,9 +1,3 @@
-//! API key 池：把請求分散到多把 key，避免單一 key 撞到頻率限制。
-//!
-//! 與供應商無關，只負責「這次用哪把 key」與「哪把暫時不能用」。所有狀態都是記憶體內的冷卻時間，
-//! 後端是單一行程，重啟後清空即可；沒有任何 key 是永久停用的，單一 key 的部署也能自行恢復。
-//! key 不得出現在日誌、錯誤或 `Debug` 輸出中。
-
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -11,8 +5,7 @@ use std::{
 
 /// 收到 429 但沒有 `Retry-After` 時的冷卻時間。
 pub const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
-/// 被拒絕（401/402/403）時的冷卻時間。可能是暫時性的閘道或帳務問題，所以不永久停用，
-/// 但也不要太頻繁地重試一把真的有問題的 key。
+/// 被拒絕（401/402/403）時的冷卻時間。
 pub const DEFAULT_AUTH_COOLDOWN: Duration = Duration::from_secs(600);
 /// `Retry-After` 的上限，避免對方給出離譜的值讓 key 長期不可用。
 const MAX_COOLDOWN: Duration = Duration::from_secs(3600);
@@ -20,9 +13,7 @@ const MAX_COOLDOWN: Duration = Duration::from_secs(3600);
 const MIN_COOLDOWN: Duration = Duration::from_secs(1);
 
 struct Inner {
-    /// 每把 key 何時恢復可用；`None` 表示現在就能用。
     cooling_until: Vec<Option<Instant>>,
-    /// 這把 key 的冷卻是因為被拒絕（401/402/403），而不是被限流；冷卻結束時清掉。
     rejected: Vec<bool>,
     next: usize,
 }
@@ -34,7 +25,6 @@ pub struct KeyPool {
     auth_cooldown: Duration,
 }
 
-/// 取出的一把 key。`index` 用來回報結果；日誌只記序號，不記 key。
 #[derive(Clone)]
 pub struct Lease {
     pub index: usize,
@@ -54,7 +44,6 @@ impl std::fmt::Debug for KeyPool {
 }
 
 impl KeyPool {
-    /// 沒有任何 key 時回傳 `None`。
     pub fn new(keys: Vec<String>) -> Option<Self> {
         if keys.is_empty() {
             return None;
@@ -71,8 +60,6 @@ impl KeyPool {
         })
     }
 
-    /// 沒有任何 key 的池：`acquire` 永遠是 `None`。應用程式不再從主機讀 key（系統 AI），
-    /// 對話用的 key 來自資料庫；語音若走 OpenAI 備援就會因為沒有 key 而失敗。
     pub fn empty() -> Self {
         Self {
             inner: Mutex::new(Inner {
@@ -166,13 +153,11 @@ impl KeyPool {
     fn cool(&self, index: usize, cooldown: Duration) {
         let mut inner = self.lock();
         if let Some(slot) = inner.cooling_until.get_mut(index) {
-            // 只延長、不縮短：較長的冷卻（例如被拒絕）不會被後來的短冷卻覆蓋
             let until = Instant::now() + cooldown;
             *slot = Some(slot.map_or(until, |t| t.max(until)));
         }
     }
 
-    /// 該 key 被限流：依 `Retry-After`（沒有就用預設值）冷卻。
     pub fn mark_rate_limited(&self, index: usize, retry_after: Option<Duration>) {
         let cooldown = match retry_after {
             Some(d) if d.is_zero() => MIN_COOLDOWN,
@@ -187,7 +172,6 @@ impl KeyPool {
         );
     }
 
-    /// 該 key 被拒絕（無效、額度用盡或無權限）：冷卻一段較長的時間後再試，不永久停用。
     pub fn mark_rejected(&self, index: usize) {
         self.cool(index, self.auth_cooldown);
         if let Some(flag) = self.lock().rejected.get_mut(index) {

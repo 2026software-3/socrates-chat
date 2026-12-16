@@ -34,7 +34,6 @@ type Announcement = {
 
 const MAX_TEXT = 1000
 
-/** 按鈕名稱裡帶的公告內容：太長的截短，讀螢幕時才不會整段念出來。 */
 const shorten = (text: string) => (text.length > 30 ? `${text.slice(0, 30)}…` : text)
 
 function statusOf(a: Announcement, now: number): 'active' | 'scheduled' | 'ended' | 'disabled' {
@@ -44,7 +43,6 @@ function statusOf(a: Announcement, now: number): 'active' | 'scheduled' | 'ended
   return 'active'
 }
 
-/** 維護模式開關：開啟前先確認（會讓所有一般使用者立刻被擋下），關閉直接生效。 */
 function MaintenanceSection() {
   const t = useT()
   const { data, error, loading, reload } = useFetch<{ enabled: boolean }>('/api/admin/maintenance')
@@ -119,7 +117,6 @@ function MaintenanceSection() {
   )
 }
 
-/** 公告與維護（S-15）：只有管理者進得來。 */
 export function AdminAnnouncementsPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -175,7 +172,6 @@ export function AdminAnnouncementsPage() {
     }
   }
 
-  /** 立即重試待完成的譯文（自動重試用完或後端重啟後沒排到時用）；仍失敗的語言會繼續標示待完成。 */
   async function retranslate(id: string) {
     if (retranslating) return
     setRetranslating(id)

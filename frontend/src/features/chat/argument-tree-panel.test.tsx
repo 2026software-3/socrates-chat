@@ -24,7 +24,7 @@ function renderPage(ended = true, title?: string) {
 }
 
 describe('saved argument tree button', () => {
-  it('generates only after a click, polls, and renders an escaped tree and optional JSON', async () => {
+  it('generates only after a click, polls, and renders an escaped tree without exposing JSON to the student', async () => {
     let reads = 0
     let posts = 0
     server.use(
@@ -42,8 +42,8 @@ describe('saved argument tree button', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('<img src=x onerror=alert(1)>節省時間')).toBeInTheDocument()
     expect(dialog.querySelector('img')).toBeNull()
-    await userEvent.click(within(dialog).getByText('檢視 JSON'))
-    expect(within(dialog).getByTestId('argument-tree-json')).toHaveTextContent('"node_count": 2')
+    expect(within(dialog).queryByText('檢視 JSON')).not.toBeInTheDocument()
+    expect(within(dialog).queryByTestId('argument-tree-json')).not.toBeInTheDocument()
   })
 
   it('uses the current conversation title for a saved tree', async () => {

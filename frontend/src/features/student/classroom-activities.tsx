@@ -257,7 +257,7 @@ export function ClassroomActivityList({
 function TopicTitleLink({ activity, topic, children }: { activity: StudentActivity; topic: TopicProgress; children: ReactNode }) {
   return (
     <Link
-      to={`/topics/${encodeURIComponent(topic.topic_id)}?${new URLSearchParams({ activity: activity.id, from: 'classroom' })}`}
+      to={`/topics/${encodeURIComponent(topic.topic_id)}?${new URLSearchParams({ activity: activity.id })}`}
       className="vedute-title-link"
     >
       {children}

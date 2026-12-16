@@ -13,7 +13,6 @@ export type TopbarProps = {
   me: Me
   role: ShellRole
   area?: ShellArea
-  /** Student points balance; omitted or null hides the points indicator (never falls back to 0 on error). */
   points?: number | null
   drawerOpen: boolean
   sheetOpen: boolean
@@ -25,12 +24,6 @@ export type TopbarProps = {
   onLogout?: () => void
 }
 
-/**
- * Work-shell Topbar (Figma Page/Topbar 2269:1558):
- * Left: ☰ (768–1023 only) + brand (≥768) + Latin subtitle (≥1024).
- * Center: numeral pin (≥768) + carved Latin inscription + ⌄ (<768 to open PlanSheet) + area label (≥1024).
- * Right: student points (≥768) + avatar account menu.
- */
 export function Topbar({
   me,
   role,
@@ -57,7 +50,6 @@ export function Topbar({
 
   return (
     <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-ink bg-paper px-4 md:px-6">
-      {/* Left: hamburger (tablet only) + brand (≥768) + Latin subtitle (≥1024) */}
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
         <Button
           ref={menuButtonRef}
@@ -82,7 +74,6 @@ export function Topbar({
         </Link>
       </div>
 
-      {/* Center: carved location (interactive button on phones <768 to open PlanSheet) */}
       {area && building && (
         <div
           aria-live="polite"
@@ -112,7 +103,6 @@ export function Topbar({
         </div>
       )}
 
-      {/* Right: student points (≥768) + avatar account menu */}
       <div className="relative flex shrink-0 items-center gap-4">
         {role === 'student' && points !== undefined && points !== null && (
           <div className="hidden items-baseline gap-1.5 whitespace-nowrap md:inline-flex">

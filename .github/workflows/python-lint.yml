@@ -1,0 +1,35 @@
+name: Python lint
+
+# docker/ 與 scripts/ 的 Python 檔用 ruff 做 lint 與格式檢查（設定在根目錄的 ruff.toml）。
+# ruff 版本固定，升版時改這裡並順手處理新規則的違規。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.py"
+      - "ruff.toml"
+      - ".github/workflows/python-lint.yml"
+  pull_request:
+    paths:
+      - "**/*.py"
+      - "ruff.toml"
+      - ".github/workflows/python-lint.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUFF_VERSION: "0.17.6"
+
+jobs:
+  ruff:
+    name: Ruff (check, format)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run "ruff==$RUFF_VERSION" check --output-format=github
+      - run: pipx run "ruff==$RUFF_VERSION" format --check

@@ -1,4 +1,3 @@
-//! Student-owned, on-demand summary trees. The persisted format is distinct from S-04.4.
 use std::time::Instant;
 
 use axum::{
@@ -141,7 +140,6 @@ pub(crate) async fn create(
     .map_err(|_| ApiError::conflict("argument_tree_input_invalid", "對話格式無法分析"))?;
     let input = sanitized_transcript(&input).map_err(|_| ApiError::internal())?;
     let mut tx = state.pool.begin().await?;
-    // Keep the archive check and the generation claim in one short transaction.
     crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
     let attempt: Option<i32> = sqlx::query_scalar(
         "INSERT INTO conversation_argument_trees (conversation_id, status, attempt, prompt_version)
@@ -233,11 +231,8 @@ impl Drop for AiCharge {
 /// 失敗發生在哪一步；寫進診斷事件的 `error_code`，不含任何對話內容。
 #[derive(Clone, Copy)]
 enum Stage {
-    /// 組不出送給模型的請求
     Input,
-    /// 呼叫模型：逾時、供應商錯誤、供應商回傳的格式無法解析
     Provider,
-    /// 模型輸出可解析，但沒通過樹的驗證（例如引文不是逐字出自對應輪次）
     Validation,
 }
 
@@ -254,17 +249,24 @@ impl Stage {
 struct GenerationFailure {
     stage: Stage,
     error: AiError,
+    /// 驗證沒過時是哪一條規則（固定字串，不含任何對話或模型輸出的內容）
+    rule: Option<&'static str>,
 }
 
-/// 呼叫模型並驗證結果；回傳（模型、可保存的樹）。
 async fn produce(
     state: &AppState,
     conversation: Uuid,
     input: &Transcript,
     language: &str,
     classroom: Option<Uuid>,
-) -> Result<(String, Value), GenerationFailure> {
-    let fail = |stage, error| GenerationFailure { stage, error };
+) -> Result<(String, Value), Box<GenerationFailure>> {
+    let fail = |stage, error| {
+        Box::new(GenerationFailure {
+            stage,
+            error,
+            rule: None,
+        })
+    };
     let model_input =
         model_input(input).map_err(|_| fail(Stage::Input, AiError::unclassified()))?;
     let schema = serde_json::from_str(OUTPUT_SCHEMA)
@@ -277,7 +279,6 @@ async fn produce(
         schema,
         name: "main_argument_tree".into(),
     };
-    // 教室內的對話只用教室建立者的 key（F-40.5）
     let route = state
         .ai_for_conversation(classroom, Some(conversation))
         .await
@@ -289,15 +290,29 @@ async fn produce(
     .await
     .map_err(|_| fail(Stage::Provider, AiError::classified(Failure::Timeout)))?
     .map_err(|error| fail(Stage::Provider, error))?;
-    let invalid = || {
-        fail(
-            Stage::Validation,
-            AiError::invalid_output().with_model(&completion.model),
-        )
+    let invalid = |rule: &'static str| {
+        Box::new(GenerationFailure {
+            rule: Some(rule),
+            ..*fail(
+                Stage::Validation,
+                AiError::invalid_output().with_model(&completion.model),
+            )
+        })
     };
-    let (_, tree) = parse_and_build(input, &completion.content).map_err(|_| invalid())?;
-    let tree = serde_json::to_value(tree).map_err(|_| invalid())?;
+    let (_, tree) =
+        parse_and_build(input, &completion.content).map_err(|error| invalid(error.rule_code()))?;
+    let tree = serde_json::to_value(tree).map_err(|_| invalid("tree_serialization"))?;
     Ok((completion.model, tree))
+}
+
+fn log_failure(failure: &GenerationFailure) {
+    tracing::warn!(
+        class = failure.error.class.code(),
+        code = failure.stage.error_code(),
+        http_status = failure.error.http_status(),
+        rule = failure.rule,
+        "argument tree generation failed"
+    );
 }
 
 async fn generate(
@@ -332,12 +347,7 @@ async fn generate(
         Err(failure) => {
             // A visible failure must already have its quota returned for immediate retries.
             charge.refund();
-            // 只記分類與階段，不記任何對話或模型輸出的內容
-            tracing::warn!(
-                class = failure.error.class.code(),
-                code = failure.stage.error_code(),
-                "argument tree generation failed"
-            );
+            log_failure(&failure);
             activity.failure_code(failure.stage.error_code()).record(
                 state,
                 None,

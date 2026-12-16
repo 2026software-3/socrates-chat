@@ -105,10 +105,6 @@ export type SidebarProps = {
   className?: string
 }
 
-/**
- * Work-shell sidebar panel (Figma Nav/Sidebar 2268:1842):
- * Nolli forum plan on top, numbered legend navigation below, role footnote at bottom.
- */
 export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, className }: SidebarProps) {
   const t = useT()
   const navigate = useNavigate()
@@ -175,7 +171,6 @@ export type SidebarDrawerProps = {
 
 const DRAWER_TRANSITION_MS = 260
 
-/** Tablet (768–1023) slide-in drawer hosting the same 216px Sidebar panel with focus trap. */
 export function SidebarDrawer({
   open,
   onClose,

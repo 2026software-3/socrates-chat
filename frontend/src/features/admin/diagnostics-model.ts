@@ -1,6 +1,5 @@
 import type { MessageKey } from '@/i18n'
 
-/** 後端診斷 API 的契約（F-33.1，`GET /api/admin/status`、`GET /api/admin/diagnostics`）。 */
 export type DiagnosticKind = 'ai' | 'book_source' | 'login' | 'account_lock'
 
 export type FailureClass =
@@ -19,6 +18,7 @@ export type FailureClass =
 export type DiagnosticEvent = {
   occurred_at: string
   request_id: string
+  trace_id?: string | null
   kind: DiagnosticKind
   failure_class: FailureClass
   function: string
@@ -57,7 +57,6 @@ export type SystemStatus = {
 
 export const KINDS: DiagnosticKind[] = ['ai', 'book_source', 'login', 'account_lock']
 
-/** 每種事件類型可能出現的失敗分類，用來限縮篩選選項。 */
 export const CLASSES_BY_KIND: Record<DiagnosticKind, FailureClass[]> = {
   ai: [
     'connection_failed',
@@ -130,13 +129,13 @@ export function isUuid(value: string): boolean {
   return UUID.test(value)
 }
 
-/** 診斷頁的篩選條件；每個欄位都是網址上的查詢參數，所以能從別的頁面直接連過來。 */
 export type Filters = {
   from: string
   to: string
   kind: '' | DiagnosticKind
   failure_class: '' | FailureClass
   request_id: string
+  trace_id: string
   user_id: string
   classroom_id: string
 }
@@ -147,6 +146,7 @@ export const EMPTY_FILTERS: Filters = {
   kind: '',
   failure_class: '',
   request_id: '',
+  trace_id: '',
   user_id: '',
   classroom_id: '',
 }
@@ -170,14 +170,12 @@ export function filtersToParams(filters: Filters): URLSearchParams {
   return params
 }
 
-/** `<input type="datetime-local">` 的值（本地時間）轉成 API 用的 RFC 3339；空白或無法解析回傳 `null`。 */
 export function localToIso(value: string): string | null {
   if (!value) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-/** 網址上的 RFC 3339 轉回 `datetime-local` 的值。 */
 export function isoToLocal(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''

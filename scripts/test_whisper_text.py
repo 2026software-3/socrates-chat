@@ -1,4 +1,3 @@
-"""whisper_text 的單元測試（中文一律輸出臺灣繁體）。執行：python3 scripts/test_whisper_text.py"""
 import unittest
 
 from whisper_text import keep_segment, normalize, strip_credits
@@ -15,7 +14,12 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(normalize("这樣的行為", "zh"), "這樣的行為")
 
     def test_traditional_chinese_is_unchanged(self):
-        for text in ["這樣的行為和為了得到獎勵而做的行為有什麼不同?", "蘇格拉底的產婆術", "著作與後來的皇后", ""]:
+        for text in [
+            "這樣的行為和為了得到獎勵而做的行為有什麼不同?",
+            "蘇格拉底的產婆術",
+            "著作與後來的皇后",
+            "",
+        ]:
             self.assertEqual(normalize(text, "zh"), text)
 
     def test_other_languages_are_unchanged(self):
@@ -33,8 +37,35 @@ class CreditsTest(unittest.TestCase):
             "這是你自己決定要不要留下來的 把他選擇",
         )
 
+    def test_english_and_spanish_outros_are_dropped(self):
+        for outro in [
+            "Thank you for watching.",
+            "Thanks for watching this video!",
+            "Please like and subscribe!",
+            "Gracias por ver este video.",
+            "Suscríbete al canal!",
+        ]:
+            with self.subTest(outro=outro):
+                self.assertEqual(strip_credits(outro), "")
+        self.assertEqual(
+            strip_credits("I think justice matters. Subtitles by Amara.org"),
+            "I think justice matters.",
+        )
+        self.assertEqual(
+            strip_credits("La justicia es importante. Subtítulos realizados por Comunidad."),
+            "La justicia es importante.",
+        )
+
     def test_real_speech_about_these_topics_stays(self):
-        for text in ["我覺得訂閱制不公平", "他不吝嗇自己的時間", "字幕讓我更容易理解", "謝謝你的觀看建議"]:
+        for text in [
+            "我覺得訂閱制不公平",
+            "他不吝嗇自己的時間",
+            "字幕讓我更容易理解",
+            "謝謝你的觀看建議",
+            "I subscribe to the utilitarian view.",
+            "We need to watch how power is distributed.",
+            "No debemos suscribir cualquier contrato injusto.",
+        ]:
             self.assertEqual(strip_credits(text), text)
 
 

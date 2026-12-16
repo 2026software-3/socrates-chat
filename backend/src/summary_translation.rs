@@ -1,5 +1,3 @@
-//! Translation providers receive only the two permitted summary fields (S-12.1).
-
 use std::time::Duration;
 
 use sqlx::FromRow;
@@ -72,8 +70,6 @@ struct Job {
 }
 
 async fn process_next(state: &AppState, retry_delay: Duration) -> Result<bool, sqlx::Error> {
-    // Claim the version for longer than the bounded provider calls. Deletion can proceed
-    // during translation, and a crashed worker's claim expires without startup cleanup.
     let token = Uuid::new_v4();
     let lease = GOOGLE_TIMEOUT + state.config.ai_total_timeout + Duration::from_secs(5);
     let job: Option<Job> = sqlx::query_as(

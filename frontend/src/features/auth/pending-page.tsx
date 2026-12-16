@@ -3,7 +3,6 @@ import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/i18n'
 
-/** 名單外、非教師、非管理者的帳號看到的「尚未開通」頁（S-01.4、S-08.2）。 */
 export function PendingPage() {
   const t = useT()
   const me = useMe()

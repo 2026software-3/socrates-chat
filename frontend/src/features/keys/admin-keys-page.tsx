@@ -18,10 +18,6 @@ import { api, isApiError } from '@/lib/api'
 import type { AdminTeacherKey } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/**
- * 管理者檢視各教師 key 的設定狀態並刪除（F-40.9，S-03.1）：
- * 看不到用量與完整 key，也不能新增或更換；刪除會通知教師並寫入稽核紀錄。
- */
 export function AdminKeysPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -45,7 +41,6 @@ export function AdminKeysPage() {
       keys.reload()
     } catch (err) {
       setError(err)
-      // 404：已經不在了，關閉對話框並重新載入；其他錯誤留在對話框內方便重試
       if (isApiError(err) && err.status === 404) {
         setToDelete(undefined)
         keys.reload()

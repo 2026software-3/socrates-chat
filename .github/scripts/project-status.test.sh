@@ -1,23 +1,18 @@
 #!/usr/bin/env bash
-# Tests project-status.sh against a fake `gh`, including transient and permanent API failures.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir "$TMP/bin"
 
-# Fake gh. It answers by looking for a marker in its arguments.
-#   FAKE_ISSUE_FAILS=n   the first n issue queries return a non-JSON body (-1: always)
-#   FAKE_MUTATION_FAILS=n  same for the status mutation
-#   FAKE_STATUS          Status of issue #7 on the Project (default Backlog)
 cat >"$TMP/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 args="$*"
-count() { # counter name, failures allowed (-1 = always) -> exit 0 when this call should fail
-  local f="$FAKE_DIR/$1" n=0
-  [[ -f "$f" ]] && n=$(<"$f")
-  echo $((n + 1)) >"$f"
-  [[ "$2" -lt 0 || "$n" -lt "$2" ]]
+should_fail() {
+  local counter="$FAKE_DIR/$1" failures_allowed="$2" calls=0
+  [[ -f "$counter" ]] && calls=$(<"$counter")
+  echo $((calls + 1)) >"$counter"
+  [[ "$failures_allowed" -lt 0 || "$calls" -lt "$failures_allowed" ]]
 }
 case "$args" in
   *"projectV2(number"*)
@@ -25,11 +20,11 @@ case "$args" in
       {"id":"o-backlog","name":"Backlog"},{"id":"o-ready","name":"Ready"},
       {"id":"o-progress","name":"In progress"},{"id":"o-review","name":"In review"},{"id":"o-done","name":"Done"}]}}}}}' ;;
   *"issue(number"*)
-    if count issue "${FAKE_ISSUE_FAILS:-0}"; then echo "HTTP 502 Bad Gateway"; exit 0; fi
+    if should_fail issue "${FAKE_ISSUE_FAILS:-0}"; then echo "HTTP 502 Bad Gateway"; exit 0; fi
     echo '{"data":{"repository":{"issue":{"state":"OPEN","issueType":{"name":"Task"},"projectItems":{"nodes":[
       {"id":"I1","project":{"id":"P1"},"fieldValueByName":{"name":"'"${FAKE_STATUS:-Backlog}"'"}}]}}}}}' ;;
   *"updateProjectV2ItemFieldValue"*)
-    if count mutation "${FAKE_MUTATION_FAILS:-0}"; then echo '{"errors":[{"message":"boom"}]}'; exit 0; fi
+    if should_fail mutation "${FAKE_MUTATION_FAILS:-0}"; then echo '{"errors":[{"message":"boom"}]}'; exit 0; fi
     echo "$args" | grep -o 'opt=[^ ]*' >>"$FAKE_DIR/mutations"
     echo '{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{"id":"I1"}}}}' ;;
   *) echo "unexpected gh call: $args" >&2; exit 1 ;;
@@ -38,7 +33,7 @@ FAKE
 chmod +x "$TMP/bin/gh"
 
 failures=0
-run() { # name, expected exit, expected output regex, expected mutation count, env...
+run() {
   local name="$1" want_exit="$2" want_out="$3" want_mut="$4" out code muts=0
   shift 4
   rm -f "$TMP"/issue "$TMP"/mutation "$TMP"/mutations
