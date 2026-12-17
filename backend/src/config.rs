@@ -208,6 +208,30 @@ pub fn parse_database_max_connections_or(
 
 /// 回合設定必須是 `1 <= 引導收尾 <= 上限 <= 1000`；資料庫以 `i32` 計數，
 /// 同時避免 `0` 或過大的值讓對話在第一則訊息就結束。
+/// Google callback 設定的 `sid` 與登入綁定的 `oauth_state` cookie 都只屬於 callback 的主機，
+/// 所以 `GOOGLE_REDIRECT_URL` 必須和 `APP_BASE_URL` 同一個主機（連接埠可不同，cookie 不分連接埠）。
+/// 不一致時所有 Google 登入都會失敗，啟動時就擋下。
+pub fn validate_google_redirect_url(
+    app_base_url: &str,
+    google_redirect_url: &str,
+) -> Result<(), ConfigError> {
+    let host = |name: &str, raw: &str| {
+        reqwest::Url::parse(raw)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .ok_or_else(|| ConfigError(format!("{name} must be an absolute http(s) URL")))
+    };
+    let app = host("APP_BASE_URL", app_base_url)?;
+    let redirect = host("GOOGLE_REDIRECT_URL", google_redirect_url)?;
+    if app != redirect {
+        return Err(ConfigError(format!(
+            "GOOGLE_REDIRECT_URL host ({redirect}) must match APP_BASE_URL host ({app}); \
+             login cookies are scoped to the callback host"
+        )));
+    }
+    Ok(())
+}
+
 pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigError> {
     if wrap_up_turn >= 1 && wrap_up_turn <= max_turns && max_turns <= 1000 {
         Ok(())
@@ -445,6 +469,9 @@ impl Config {
             &listen_addr,
             &app_base_url,
         )?;
+        let google_redirect_url = env::var("GOOGLE_REDIRECT_URL")
+            .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback"));
+        validate_google_redirect_url(&app_base_url, &google_redirect_url)?;
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
@@ -513,8 +540,7 @@ impl Config {
             database_url: required("DATABASE_URL")?,
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
-            google_redirect_url: env::var("GOOGLE_REDIRECT_URL")
-                .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback")),
+            google_redirect_url,
             brave_book_search_key: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
                 false,
@@ -981,6 +1007,45 @@ mod tests {
         assert!(validate_turns(20, 20).is_ok());
         for (wrap, max) in [(0, 20), (21, 20), (15, 0), (5, 1001), (5, u32::MAX)] {
             assert!(validate_turns(wrap, max).is_err(), "{wrap}/{max}");
+        }
+    }
+
+    #[test]
+    fn google_redirect_url_must_be_on_the_app_host() {
+        for (app, redirect) in [
+            (
+                "https://app.test",
+                "https://app.test/api/auth/google/callback",
+            ),
+            (
+                "https://App.Test",
+                "https://app.test/prefix/api/auth/google/callback",
+            ),
+            (
+                "http://localhost:5173",
+                "http://localhost:3000/api/auth/google/callback",
+            ),
+        ] {
+            assert!(
+                validate_google_redirect_url(app, redirect).is_ok(),
+                "{app} {redirect}"
+            );
+        }
+        for (app, redirect) in [
+            (
+                "https://app.test",
+                "https://api.app.test/api/auth/google/callback",
+            ),
+            (
+                "http://localhost:3000",
+                "http://127.0.0.1:3000/api/auth/google/callback",
+            ),
+            ("https://app.test", "/api/auth/google/callback"),
+        ] {
+            assert!(
+                validate_google_redirect_url(app, redirect).is_err(),
+                "{app} {redirect}"
+            );
         }
     }
 
