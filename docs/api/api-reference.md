@@ -234,6 +234,14 @@
 - `GET /api/points` 只回自己的餘額（帳本 `delta` 加總），不提供帳本明細，也沒有查詢他人點數的路徑；教師（含助教）與管理者 `403`（S-07.2 2.5）。
 - 沒有寫入點數的 API：發點、任務領取與購買扣點都在後端事件內完成（F-19.2–19.4），同一事件只入帳一次（帳本 UNIQUE 約束）。
 
+## 成就（只有修課名單內的學生）
+
+- `GET /api/achievements` 只回本人的進度與解鎖時間，沒有查詢他人的路徑；教師（含助教）與管理者 `403`（S-07.3 第 6 節）。沒有任何成就時回 `[]`。
+- 啟用中的成就全部回傳；已停用的只在本人解鎖過時回傳，且 `levels` 只含已解鎖的等級。
+- `progress` 與解鎖判定用同一套計算：累積場數、最長連續天數（不是目前連續天數）、仍存在的對話中最高的維度分數（立場刻度不計），首次類為 0 或 1。是否解鎖一律看 `levels[].unlocked_at`，不要用 `progress` 推算。
+- `description` 的 `{n}` 由前端以該級的 `threshold` 代入；`points` 是目前設定的點數，不是實際入帳紀錄。
+- 沒有寫入 API，解鎖由後端事件觸發。
+
 ## 規劃中的端點（尚未實作）
 
 > 以下路徑是依 open issues 與規格整理的**提案**，不是規格；實作前要依 CONTRIBUTING 走規格決策流程。實作後以 OpenAPI 為準，並從這張表移除。
@@ -243,7 +251,6 @@
 | F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
 | F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
-| F-18 | 成就 | `GET /api/achievements` | 解鎖由後端事件觸發，無寫入 API；S-07.3 未定 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |
 | F-12 | 邏輯樹 | `GET /api/conversations/{id}/logic-tree` | S-04.4 未定 |
 | F-13 | 思辨標籤 | `GET /api/conversations/{id}/labels` | S-04.5 未定 |
