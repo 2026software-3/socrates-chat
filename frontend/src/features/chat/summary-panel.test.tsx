@@ -52,7 +52,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
     expect(backLink).toHaveAttribute('href', '/conversations')
     expect(backLink).toHaveAttribute('data-vedute-variant', 'primary')
 
-    expect(within(region).getByText('TAV.')).toBeInTheDocument()
+    expect(within(region).queryByText('TAV.')).not.toBeInTheDocument()
     expect(within(region).getByText('合成題目：電車難題')).toBeInTheDocument()
     expect(within(region).getByText('合成 A 班')).toBeInTheDocument()
     expect(within(region).getByText('回合：4')).toBeInTheDocument()

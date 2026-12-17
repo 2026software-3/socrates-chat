@@ -15,7 +15,6 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { Stamp } from '@/components/vedute/stamp'
 import { useSummary } from '@/features/chat/use-summary'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
@@ -27,7 +26,6 @@ type Props = {
   turnCount?: number
   classroomName?: string | null
   endedAt?: string | null
-  plateNumeral?: string | number
   pollMs?: number
   maxPollMs?: number
   onReadyChange?: (ready: boolean) => void
@@ -39,7 +37,6 @@ export function SummaryPanel({
   turnCount,
   classroomName,
   endedAt,
-  plateNumeral = 'I',
   pollMs,
   maxPollMs,
   onReadyChange,
@@ -57,7 +54,6 @@ export function SummaryPanel({
   const completedSource = state.kind === 'ready' ? (state.summary.completed_at ?? endedAt ?? null) : (endedAt ?? null)
   const completed = completedSource ? formatDate(completedSource, lang) : ''
   const translation = state.kind === 'ready' && state.summary.translation?.language === lang ? state.summary.translation : null
-  const formattedNumeral = String(plateNumeral)
 
   return (
     <section
@@ -67,13 +63,6 @@ export function SummaryPanel({
     >
       <header className="space-y-4">
         <div className="flex items-start gap-3.5 md:gap-4">
-          <Stamp
-            prefix="TAV."
-            numeral={plateNumeral}
-            tone="paper"
-            size="responsive"
-            ariaLabel={t('chat.summary.stampLabel', { numeral: formattedNumeral })}
-          />
           <div className="min-w-0 flex-1 space-y-1">
             <h2 id={titleId} className="type-h2 text-ink">
               {t('chat.summary.title')}

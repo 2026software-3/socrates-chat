@@ -64,9 +64,9 @@ test.describe('profile tabs (settings, stats, privacy) and activity detail', () 
 
   test('student opens classroom activity detail from home with a11y and screenshots', async ({ page, loginAs }) => {
     await loginAs('student')
-    await expect(page.getByRole('heading', { level: 1, name: '選擇題目' })).toBeVisible()
+    await page.getByRole('link', { name: '進入教室：合成 A 班' }).click()
 
-    // 點擊首頁教室活動「什麼是正義？」底下的題目進入活動詳細頁
+    // 點擊教室活動「什麼是正義？」底下的題目進入活動詳細頁
     await page.getByRole('link', { name: /正義是強者的利益嗎？/ }).first().click()
     await expect(page).toHaveURL(/\/topics\/topic-justice\?activity=act-1$/)
 
