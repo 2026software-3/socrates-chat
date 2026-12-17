@@ -221,7 +221,7 @@ function ConversationRow({
     <DirectoryRow
       tone={ended ? 'ended' : 'active'}
       stamp={<Stamp prefix="TAV." numeral={numeral} tone={ended ? 'paper' : 'aerugo'} />}
-      title={<h2>{c.title}{c.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}</h2>}
+      title={<h2>{editing ? c.title : <ConversationTitleLink conversation={c} />}{c.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}</h2>}
       status={<StatusChip tone={ended ? 'inactive' : 'active'}>{t(`chat.status.${c.status}`)}</StatusChip>}
       meta={
         <>
@@ -259,5 +259,17 @@ function ConversationRow({
         )
       }
     />
+  )
+}
+
+/** 和列上的按鈕去同一處：只給滑鼠與觸控，鍵盤與螢幕閱讀器用按鈕，不重複停留。 */
+function ConversationTitleLink({ conversation }: { conversation: Conversation }) {
+  return (
+    <>
+      <span className="sr-only">{conversation.title}</span>
+      <Link to={`/conversations/${conversation.id}`} className="vedute-title-link" tabIndex={-1} aria-hidden>
+        {conversation.title}
+      </Link>
+    </>
   )
 }

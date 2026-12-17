@@ -28,6 +28,20 @@ describe('ConversationListPage', () => {
     expect(screen.getByRole('link', { name: /繼續對話/ })).toBeInTheDocument()
   })
 
+  it('links the title to the same place as the row button, outside edit mode only', async () => {
+    setup([makeConversation()])
+    renderApp(null, { route: '/conversations' })
+    const heading = await screen.findByRole('heading', { name: '合成題目：電車難題' })
+    const button = screen.getByRole('link', { name: /繼續對話/ })
+    const title = within(heading).getByRole('link', { hidden: true })
+    expect(title).toHaveAttribute('href', button.getAttribute('href'))
+    // 鍵盤與螢幕閱讀器只停在按鈕
+    expect(title).toHaveAttribute('tabindex', '-1')
+    expect(within(heading).queryByRole('link')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '編輯對話' }))
+    expect(within(screen.getByRole('heading', { name: '合成題目：電車難題' })).queryByRole('link', { hidden: true })).not.toBeInTheDocument()
+  })
+
   it('lists conversations with title, status, turns, date and a link', async () => {
     setup([
       makeConversation({ updated_at: new Date().toISOString() }),
