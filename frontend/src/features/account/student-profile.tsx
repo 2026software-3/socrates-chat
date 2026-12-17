@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { KeyRound, Link2, LogIn, MailX, RotateCcw, School, type LucideIcon } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'

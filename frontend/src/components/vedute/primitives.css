@@ -62,6 +62,14 @@
   @apply border-ink;
 }
 
+.vedute-button[data-vedute-variant="destructive"] {
+  @apply border-error bg-error text-paper;
+}
+
+.vedute-button[data-vedute-variant="destructive"]:not(:disabled):is(:hover, :active) {
+  @apply border-chalk-deep bg-chalk-deep text-paper;
+}
+
 .vedute-button[data-vedute-variant="link"] {
   @apply underline decoration-chalk underline-offset-5;
   text-decoration-thickness: var(--stroke-emphasis);
@@ -234,6 +242,57 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
 
 textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
+}
+
+/* Dialogue widths and side rules follow the Dialogue specification. */
+.vedute-dialogue-bubble {
+  max-width: min(84%, --spacing(140));
+}
+
+.vedute-dialogue-bubble[data-speaker="student"] {
+  border-inline-end: var(--stroke-emphasis) solid var(--color-ink-faint);
+}
+
+.vedute-dialogue-bubble[data-speaker="socrates"] {
+  border-inline-start: --spacing(0.75) solid var(--color-caeruleum);
+  background: color-mix(in srgb, var(--color-caeruleum-wash) 50%, var(--color-surface));
+}
+
+.vedute-dialogue-bubble[data-current] {
+  border-inline-start-color: var(--color-chalk);
+  background: var(--color-caeruleum-wash);
+}
+
+textarea.vedute-dialogue-input {
+  @apply type-body max-h-40 min-w-0 flex-1 resize-none;
+  --vedute-field-base: var(--color-paper-deep);
+  --vedute-field-line: var(--color-caeruleum);
+}
+
+.vedute-button.vedute-dialogue-mic,
+.vedute-button.vedute-dialogue-send {
+  @apply size-11 shrink-0 rounded-full;
+}
+
+.vedute-button.vedute-dialogue-mic:not(:disabled) {
+  @apply border border-ink bg-surface text-ink;
+}
+
+.vedute-button.vedute-dialogue-send {
+  @apply border-transparent bg-chalk text-surface;
+}
+
+.vedute-button.vedute-dialogue-send[data-locked] {
+  @apply bg-paper-deep text-ink-soft;
+}
+
+.vedute-button.vedute-dialogue-send svg,
+.vedute-button.vedute-dialogue-mic svg {
+  @apply size-5;
+}
+
+.vedute-button.vedute-dialogue-send:hover:not(:disabled) {
+  @apply bg-chalk-deep text-surface;
 }
 
 .vedute-select-trigger {
@@ -526,4 +585,10 @@ textarea.vedute-input {
 
 .vedute-info-hint-content {
   @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+}
+
+.vedute-title-link {
+  /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
+     行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
+  @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
 }

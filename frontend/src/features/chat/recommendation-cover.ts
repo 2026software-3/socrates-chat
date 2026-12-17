@@ -1,7 +1,7 @@
 import type { RecommendationEdition } from '@/lib/types'
 
 /** Use this edition's existing identity; never search by title or borrow another edition's cover. */
-export function recommendationCoverUrl(edition: RecommendationEdition): string | undefined {
+export function recommendationCoverUrl(edition: Pick<RecommendationEdition, 'isbn' | 'external_sources'>): string | undefined {
   const google = edition.external_sources.find((ref) => ref.source === 'Google Books' && /^[A-Za-z0-9_-]{1,128}$/.test(ref.source_id))
   if (google) {
     const query = new URLSearchParams({ id: google.source_id, printsec: 'frontcover', img: '1', zoom: '1', source: 'gbs_api' })

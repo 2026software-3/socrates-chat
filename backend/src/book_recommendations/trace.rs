@@ -56,8 +56,11 @@ fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
 }
 
 /// Only allowlisted metadata is passed here; additionally mask recognized PII and bound strings.
+/// A whole UUID is an identifier, never personal data; masking it would drop run ids whose
+/// digit runs happen to look like a phone number.
 fn sanitize(value: &mut Value) {
     match value {
+        Value::String(s) if Uuid::try_parse(s).is_ok() => {}
         Value::String(s) => *s = crate::pii::mask(s.chars().take(600).collect()),
         Value::Array(a) => {
             for v in a {
@@ -205,6 +208,17 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn uuids_are_kept_while_other_strings_are_masked() {
+        // 首段是 0 加台灣區碼加 6 位數字，單獨套用電話規則會被整段遮蔽。
+        let id = Uuid::parse_str("02345678-0000-4000-8000-000000000000").unwrap();
+        assert_ne!(crate::pii::mask(id.to_string()), id.to_string());
+        let mut value = json!({"owner": id, "contact": "0912345678"});
+        sanitize(&mut value);
+        assert_eq!(value["owner"], json!(id));
+        assert_eq!(value["contact"], "[PHONE]");
+    }
+
     #[tokio::test]
     async fn disabled_scope_has_no_recorder() {
         scope(None, Uuid::new_v4(), 1, async {
@@ -220,20 +234,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("recommendation-trace-{}", Uuid::new_v4()));
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
+        let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel();
+        // 以事件而非時間取消：第二個 scope 寫完 marker 就通知，收到後丟棄（取消）它，
+        // 所以不依賴任何逾時長短。
+        let cancelled = scope(Some(&dir), second, 1, async {
+            record("marker", json!({"owner":second}));
+            let _ = recorded_tx.send(());
+            std::future::pending::<()>().await;
+        });
         tokio::join!(
             scope(Some(&dir), first, 1, async {
                 tokio::task::yield_now().await;
                 record("marker", json!({"owner":first}));
             }),
             async {
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(10),
-                    scope(Some(&dir), second, 1, async {
-                        record("marker", json!({"owner":second}));
-                        std::future::pending::<()>().await;
-                    }),
-                )
-                .await;
+                tokio::select! {
+                    () = cancelled => unreachable!("pending future never completes"),
+                    _ = recorded_rx => {}
+                }
             }
         );
         let files: Vec<_> = fs::read_dir(&dir).unwrap().map(Result::unwrap).collect();

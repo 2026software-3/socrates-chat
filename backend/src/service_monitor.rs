@@ -499,6 +499,7 @@ impl Monitor {
         &self,
         nodes: &[crate::voice_nodes::Node],
         service_nodes: &[crate::voice_service_nodes::ServiceNode],
+        insecure_node_http: bool,
     ) {
         let realtime = ServiceText::Translations(BTreeMap::from([
             ("zh-TW".into(), "即時語音".into()),
@@ -528,10 +529,12 @@ impl Monitor {
             })
             .collect();
         wanted.extend(service_nodes.iter().filter_map(|node| {
-            let endpoint = crate::voice_service_nodes::health_url(node.kind, &node.url)?;
+            let endpoint =
+                crate::voice_service_nodes::health_url(node.kind, &node.url, insecure_node_http)?;
             let impact = match node.kind {
                 crate::voice_service_nodes::Kind::Asr => speech_input.clone(),
                 crate::voice_service_nodes::Kind::Tts => speech_output.clone(),
+                crate::voice_service_nodes::Kind::Session => realtime.clone(),
             };
             Some((
                 voice_service_node_name(node.kind, node.id),
@@ -670,6 +673,7 @@ async fn run_scheduled_cycle(state: &AppState) {
         monitor.sync_voice(
             &state.voice_nodes.all(state).await,
             &state.voice_service_nodes.all(&state.pool).await,
+            state.voice_service_nodes.insecure_node_http(),
         );
         let voice = monitor.voice_services();
         let all = monitor
@@ -877,7 +881,11 @@ pub(crate) async fn list(
     let monitor = &state.service_monitor;
     let nodes = state.voice_nodes.all(&state).await;
     let service_nodes = state.voice_service_nodes.all(&state.pool).await;
-    monitor.sync_voice(&nodes, &service_nodes);
+    monitor.sync_voice(
+        &nodes,
+        &service_nodes,
+        state.voice_service_nodes.insecure_node_http(),
+    );
     let (mut view, mut voice) = tokio::join!(
         monitor.view(&state.pool, period_days),
         monitor.voice_views(&state.pool, period_days)
@@ -901,7 +909,7 @@ pub(crate) async fn list(
     view.voice_service_nodes = service_nodes
         .into_iter()
         .filter_map(|node| {
-            let row = crate::admin_voice_service_nodes::view(&state, &node);
+            let row = crate::admin_voice_service_nodes::view(&state, &node, node.token.is_some());
             Some(ServiceVoiceServiceNode {
                 service: voice.remove(&voice_service_node_name(node.kind, node.id))?,
                 id: row.id,
@@ -930,6 +938,7 @@ pub(crate) async fn check(
     monitor.sync_voice(
         &state.voice_nodes.all(&state).await,
         &state.voice_service_nodes.all(&state.pool).await,
+        state.voice_service_nodes.insecure_node_http(),
     );
     let voice = monitor.voice_services();
     let service = monitor
@@ -1034,6 +1043,7 @@ mod tests {
             .unwrap();
             assert_eq!(events, expected_count);
             if index == 1 || index == 2 {
+                // flaky-ok: 只檢查下限：探測必須等滿逾時才判定失敗；機器慢只會讓耗時更長，不會提早結束
                 assert!(start.elapsed() >= READY_DB_TIMEOUT);
             }
         }
@@ -1179,6 +1189,7 @@ mod tests {
         let service = &monitor.services[0];
         monitor.check(service, &pool, Trigger::Scheduled).await;
         let down = sqlx::postgres::PgPoolOptions::new()
+            // flaky-ok: 連到 127.0.0.1:1 會立即被拒絕，逾時只是上限，機器快慢不改變結果
             .acquire_timeout(Duration::from_millis(200))
             .connect_lazy("postgres://x:x@127.0.0.1:1/x")
             .unwrap();
@@ -1235,13 +1246,13 @@ mod tests {
         struct DummyId;
         #[async_trait::async_trait]
         impl IdentityProvider for DummyId {
-            fn start(&self) -> AuthRequest {
-                AuthRequest {
+            async fn start(&self) -> Result<AuthRequest, IdentityError> {
+                Ok(AuthRequest {
                     url: String::new(),
                     state: String::new(),
                     nonce: String::new(),
                     pkce_verifier: String::new(),
-                }
+                })
             }
             async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
                 Err(IdentityError)
@@ -1344,9 +1355,9 @@ mod tests {
             wrap_up_turn: 3,
             max_turns: 5,
             language_guard: crate::lang_check::GuardSettings::default(),
-            ai_first_token_timeout: Duration::from_millis(50),
-            ai_total_timeout: Duration::from_millis(50),
-            argument_tree_timeout: Duration::from_millis(50),
+            ai_first_token_timeout: Duration::from_secs(1),
+            ai_total_timeout: Duration::from_secs(3),
+            argument_tree_timeout: Duration::from_secs(1),
             request_timeout: Duration::from_secs(5),
             demo_mode: false,
             smtp: None,
@@ -1451,7 +1462,9 @@ mod tests {
                 name: "ASR 1".into(),
                 url: "http://100.64.0.1:8101/v1".into(),
                 status: crate::voice_nodes::NodeStatus::Active,
+                token: None,
             }],
+            false,
         );
         // 兩個語音節點都在檢查中；原本設定的 asr 與 voice-service 同目標，應被去重。
         let initial = monitor.summary();

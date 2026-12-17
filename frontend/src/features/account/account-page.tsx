@@ -1,4 +1,4 @@
-﻿import { useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { Page } from '@/components/page'
 import { InfoHint } from '@/components/vedute/info-hint'
