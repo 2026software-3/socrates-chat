@@ -72,6 +72,8 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
+  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  conversation_number: number
   activity_id: string | null
   activity_title: string | null
   topic_id: string | null

@@ -227,6 +227,7 @@ const e2eHandlers = [
   http.get('/api/conversations/e2e-conv-1', () =>
     HttpResponse.json({
       id: 'e2e-conv-1',
+      conversation_number: 1,
       activity_id: 'act-1',
       activity_title: '什麼是正義？',
       topic_id: 'topic-justice',
