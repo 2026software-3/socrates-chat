@@ -1,6 +1,3 @@
-//! 示範模式：發表用的固定帳號。密碼是公開的，所以只在 `DEMO_MODE=true` 時建立與列出，
-//! 且不含管理者；既有的管理者帳號即使信箱相同也不會被改動。
-
 use axum::{Json, Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -35,7 +32,7 @@ fn roster() -> Roster {
 }
 
 /// 這個帳號是否為示範帳號（教師信箱或學號在 `demo_accounts.json` 內）。只看名單，
-/// 是否受示範限制還要看有沒有開 `DEMO_MODE`（S-18：公開的固定密碼不能被改掉）。
+/// 是否受示範限制還要看有沒有開 `DEMO_MODE`。
 pub fn is_demo_account(email: Option<&str>, student_number: Option<&str>) -> bool {
     let r = roster();
     email.is_some_and(|e| r.teacher.email.eq_ignore_ascii_case(e.trim()))

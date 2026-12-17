@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# 驗證反向代理（S-16）：用假後端起一個獨立的 compose 專案，檢查
-#   後端在線：一般轉發、X-Forwarded-For／Host／協定、後端自己的 503 原樣轉發、SSE 不緩衝、WebSocket 升級、大請求
-#   後端停掉：503 靜態停機頁（三語、不快取），之後後端回來能自動恢復
-# 代理是 Pingap（見 docs/specs/decisions.md S-16）。需要 docker compose 與 python3。專案名稱固定為 socrates-proxy-verify，不碰任何其他 compose 專案（含 socrates-ntnu）。
+# 需要 docker compose 與 python3。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,7 +12,6 @@ compose=(docker compose -p "$project" -f docker-compose.yml -f docker/proxy/veri
 cleanup() { "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-# 等 $base$1 回 $2
 wait_for() {
   local path="$1" want="$2" i code=""
   for i in $(seq 1 60); do
@@ -40,7 +36,6 @@ echo "==> 啟動代理與假後端（專案 $project，埠 $port）"
 wait_for /proxy-health 200
 wait_for /health 200
 
-# 設定檔要通過 Pingap 自己的檢查（pingap -t），並確認逾時與本文大小的設定確實在檔案裡。
 # Pingap 轉發本來就是串流、沒有 nginx 的 proxy_buffering 開關，SSE 逐段送達由下面的行為檢查把關。
 echo "==> 設定檔檢查"
 "${compose[@]}" exec -T proxy pingap -t -c /opt/pingap/pingap.toml >/dev/null 2>&1 || {

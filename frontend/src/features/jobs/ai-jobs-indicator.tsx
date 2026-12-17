@@ -14,7 +14,6 @@ function elapsedText(t: TFunction, startedAt: string, now: number) {
   return secs < 60 ? t('jobs.elapsed', { n: secs }) : t('jobs.elapsedMinutes', { n: Math.floor(secs / 60) })
 }
 
-/** 每秒更新的目前時間，只在工作清單打開時才需要。 */
 function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -25,10 +24,6 @@ function useNow(active: boolean) {
   return now
 }
 
-/**
- * 工作從進行中變成完成或失敗時通知使用者（S-20 §4.2）。第一次載入就已結束的工作不通知；
- * 使用者還在來源頁面時只更新畫面、不重複跳通知。
- */
 function useFinishedToasts(jobs: ActiveJob[], pathname: string) {
   const t = useT()
   const navigate = useNavigate()
@@ -49,10 +44,6 @@ function useFinishedToasts(jobs: ActiveJob[], pathname: string) {
   }, [jobs, pathname, t, navigate])
 }
 
-/**
- * 全域 AI 工作進度（S-20 §4.2）：有進行中的工作時顯示「AI 工作中（N）」，點開看每個工作與經過時間，
- * 並提示可以離開此頁。沒有進行中的工作時不佔位置；結束時由 toast 通知。
- */
 export function AiJobsIndicator() {
   const t = useT()
   const { pathname } = useLocation()

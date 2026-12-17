@@ -1,18 +1,15 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
-// Vedute 設計 token（F-41.1）：數值來自 Figma [00] Guideline 的 Vedute 變數與文字樣式，規則見 DESIGN.md。
 const read = (file: string) => readFileSync(path.resolve(import.meta.dirname, file), 'utf8')
 const tokens = read('./tokens.css')
 const index = read('../index.css')
 
-/** 取出 `--name: value;` 的值（去掉前後空白），找不到回傳 undefined。 */
 function declared(css: string, name: string) {
   const match = new RegExp(`--${name}\\s*:\\s*([^;]+);`).exec(css)
   return match?.[1]?.trim()
 }
 
-/** 取出 `@utility name { ... }` 的內容。 */
 function utility(css: string, name: string) {
   const match = new RegExp(`@utility\\s+${name}\\s*\\{([^}]*)\\}`).exec(css)
   return match?.[1]
@@ -102,7 +99,6 @@ describe('字型', () => {
 
 describe('文字樣式（Figma Title/Text/Latin）', () => {
   const STYLES: Array<[string, string, string, string]> = [
-    // utility、字級、行高、字重
     ['type-h1', '28px', '36px', '900'],
     ['type-h2', '22px', '31px', '700'],
     ['type-h3', '18px', '27px', '700'],

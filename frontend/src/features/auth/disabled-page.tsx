@@ -3,7 +3,6 @@ import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/i18n'
 
-/** 帳號已被管理者停用（S-01.3）：只看得到說明與登出，其他功能一律不可用。 */
 export function DisabledPage() {
   const t = useT()
   const auth = useAuth()

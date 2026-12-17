@@ -20,6 +20,7 @@ import {
   resolveCurrentArea,
   resolveFocusConfig,
   resolveShellRole,
+  type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
 import { WorkspaceContext } from '@/components/page'
@@ -35,11 +36,6 @@ import { api } from '@/lib/api'
 import type { Me } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/**
- * Vedute 工作情境與專注情境殼層（F-41.4，取代舊 AppShell）。
- * - 工作情境：Topbar + 側欄（≥1024 常駐 / 768–1023 抽屜 / <768 底部分頁列＋平面圖面板）+ PageHeader + 白色內容區 + Colophon。
- * - 專注情境（對話、對話原文、學生總結）：BackHeader + 置中內容區，無側欄、分頁列與頁尾。
- */
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
   const auth = useAuth()
@@ -63,8 +59,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const [pageHeaderCount, setPageHeaderCount] = useState(0)
   const [focusTitle, setFocusTitle] = useState<string | null>(null)
   const [focusDetail, setFocusDetail] = useState<string | null>(null)
+  const [focusActions, setFocusActions] = useState<HTMLDivElement | null>(null)
+  const [conversationWorkspace, setConversationWorkspace] = useState<ConversationWorkspaceMode | null>(null)
 
-  // 跨斷點（如手機旋轉成平板、平板拉寬成桌機）時清除對應面板狀態，避免隱藏後的 focus trap 繼續攔截鍵盤
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
     const mqMobile = window.matchMedia('(max-width: 767px)')
@@ -144,8 +141,10 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
       registerPageHeader,
       setFocusTitle,
       setFocusDetail,
+      focusActions,
+      setConversationWorkspace,
     }),
-    [focusConfig, currentArea, headerSlot, registerPageHeader],
+    [focusConfig, currentArea, headerSlot, registerPageHeader, focusActions],
   )
 
   const showNotifications = me.roles.student || me.roles.teacher
@@ -154,10 +153,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   if (focusConfig) {
     const focusBuilding = BUILDINGS[focusConfig.building]
     const isConversation = pathname.startsWith('/conversations/')
+    const wideConversation = isConversation && conversationWorkspace !== null
+    const activeConversation = wideConversation && conversationWorkspace === 'active'
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
-          <div className="flex min-h-svh flex-col bg-surface">
+          <div className={activeConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
               backLabel={t(focusConfig.backLabelKey)}
@@ -165,6 +166,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               numeral={focusConfig.numeral}
               latin={focusBuilding.latin}
               detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
+              trailing={activeConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />
             <AiJobsIndicator />
             <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 px-4 pt-3 empty:hidden">
@@ -173,7 +176,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             </div>
             <main
               className={
-                isConversation
+                wideConversation
+                  ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
+                  : isConversation
                   ? 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
                   : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
               }
@@ -212,7 +217,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           />
 
           <div className="flex min-h-0 flex-1">
-            {/* Desktop (≥1024): persistent 216px sidebar */}
             <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
               <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-y-auto">
                 <Sidebar
@@ -225,7 +229,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               </aside>
             </div>
 
-            {/* Tablet (768–1023): slide-in drawer */}
             <SidebarDrawer
               open={drawerOpen}
               onClose={handleCloseDrawer}
@@ -236,7 +239,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               footerExtra={sidebarExtra}
             />
 
-            {/* Work area (white surface + full-bleed PageHeader + optional area sub-tabs + content + Colophon) */}
             <div className="vedute-work-main flex min-w-0 flex-1 flex-col bg-surface">
               <main className="flex min-w-0 flex-1 flex-col">
                 <AiJobsIndicator />
@@ -267,7 +269,6 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             </div>
           </div>
 
-          {/* Mobile (<768): bottom TabBar + PlanSheet */}
           <TabBar
             role={role}
             areas={areas}

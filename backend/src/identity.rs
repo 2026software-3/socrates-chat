@@ -1,4 +1,5 @@
-//! 身分服務（Google OIDC，S-08.2）。以 trait 包裝，測試時換成假實作。
+use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use openidconnect::core::{CoreClient, CoreProviderMetadata, CoreResponseType};
@@ -8,6 +9,13 @@ use openidconnect::{
     EndpointNotSet, EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
     RedirectUrl, Scope, TokenResponse,
 };
+use openidconnect::{ClaimsVerificationError, DiscoveryError};
+
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+/// discovery 與換 token 的單次請求上限；不設的話連不上時會讓登入請求一直掛著。
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// discovery 失敗後，這段時間內直接回失敗，避免排隊中的登入逐一再等一次逾時。
+const DISCOVERY_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// 導向 Google 授權頁所需的資料；`state`、`nonce`、`pkce_verifier` 需暫存到資料庫。
 #[derive(Debug, Clone)]
@@ -18,7 +26,6 @@ pub struct AuthRequest {
     pub pkce_verifier: String,
 }
 
-/// 通過 ID token 驗證後的 Google 身分。
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub sub: String,
@@ -32,7 +39,8 @@ pub struct IdentityError;
 
 #[async_trait]
 pub trait IdentityProvider: Send + Sync {
-    fn start(&self) -> AuthRequest;
+    /// 供應者暫時連不上時回 `Err`，下一次呼叫會再試。
+    async fn start(&self) -> Result<AuthRequest, IdentityError>;
     /// 以授權碼換 token 並驗證 ID token（簽章、iss、aud、exp、nonce）。
     async fn finish(
         &self,
@@ -51,14 +59,23 @@ type GoogleClient = CoreClient<
     EndpointMaybeSet,
 >;
 
+/// Google 登入。OIDC discovery 延到第一次使用時才做，Google 暫時連不上不會擋住服務啟動；
+/// Google 輪替簽章金鑰後，驗章失敗時重新抓取。
 pub struct GoogleIdentity {
-    client: GoogleClient,
+    issuer: IssuerUrl,
+    client_id: ClientId,
+    client_secret: ClientSecret,
+    redirect_url: RedirectUrl,
     http: reqwest::Client,
+    cached: RwLock<Option<Arc<GoogleClient>>>,
+    /// 同時間只讓一個 discovery 進行；值是上次失敗的時間。
+    discovery: tokio::sync::Mutex<Option<Instant>>,
+    cooldown: Duration,
 }
 
 impl GoogleIdentity {
-    /// 啟動時探索 Google 的 OIDC 設定；失敗就不該啟動服務。
-    pub async fn discover(
+    /// 只檢查本機設定，不連網路。
+    pub fn new(
         client_id: &str,
         client_secret: &str,
         redirect_url: &str,
@@ -66,25 +83,83 @@ impl GoogleIdentity {
         // 不跟隨轉址，避免 SSRF
         let http = reqwest::ClientBuilder::new()
             .redirect(reqwest::redirect::Policy::none())
+            .timeout(REQUEST_TIMEOUT)
             .build()?;
-        let issuer = IssuerUrl::new("https://accounts.google.com".to_string())?;
-        let metadata = CoreProviderMetadata::discover_async(issuer, &http).await?;
-        let client = CoreClient::from_provider_metadata(
-            metadata,
-            ClientId::new(client_id.to_string()),
-            Some(ClientSecret::new(client_secret.to_string())),
-        )
-        .set_redirect_uri(RedirectUrl::new(redirect_url.to_string())?);
-        Ok(Self { client, http })
+        Ok(Self {
+            issuer: IssuerUrl::new(GOOGLE_ISSUER.to_string())?,
+            client_id: ClientId::new(client_id.to_string()),
+            client_secret: ClientSecret::new(client_secret.to_string()),
+            redirect_url: RedirectUrl::new(redirect_url.to_string())?,
+            http,
+            cached: RwLock::default(),
+            discovery: Default::default(),
+            cooldown: DISCOVERY_COOLDOWN,
+        })
+    }
+
+    fn cached(&self) -> Option<Arc<GoogleClient>> {
+        self.cached
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    async fn client(&self) -> Result<Arc<GoogleClient>, IdentityError> {
+        match self.cached() {
+            Some(client) => Ok(client),
+            None => self.discover(None).await,
+        }
+    }
+
+    /// 重新抓 metadata 與 JWKS。`stale` 是剛才驗章失敗的那份，別的請求已經換掉時直接用新的。
+    /// 失敗不快取也不清掉舊的，之後的呼叫再試。
+    async fn discover(
+        &self,
+        stale: Option<&Arc<GoogleClient>>,
+    ) -> Result<Arc<GoogleClient>, IdentityError> {
+        let mut last_failure = self.discovery.lock().await;
+        if let Some(current) = self.cached()
+            && stale.is_none_or(|stale| !Arc::ptr_eq(&current, stale))
+        {
+            return Ok(current);
+        }
+        if last_failure.is_some_and(|at| at.elapsed() < self.cooldown) {
+            return Err(IdentityError);
+        }
+        let metadata = CoreProviderMetadata::discover_async(self.issuer.clone(), &self.http)
+            .await
+            .map_err(|error| {
+                *last_failure = Some(Instant::now());
+                // 只記分類；上游回應內容不進日誌
+                let class = match error {
+                    DiscoveryError::Request(_) => "request",
+                    DiscoveryError::Response(..) => "response",
+                    DiscoveryError::Parse(_) => "parse",
+                    DiscoveryError::Validation(_) => "validation",
+                    _ => "other",
+                };
+                tracing::warn!(stage = "discovery", class, "google oidc discovery failed");
+                IdentityError
+            })?;
+        let client = Arc::new(
+            CoreClient::from_provider_metadata(
+                metadata,
+                self.client_id.clone(),
+                Some(self.client_secret.clone()),
+            )
+            .set_redirect_uri(self.redirect_url.clone()),
+        );
+        *self.cached.write().unwrap_or_else(PoisonError::into_inner) = Some(client.clone());
+        Ok(client)
     }
 }
 
 #[async_trait]
 impl IdentityProvider for GoogleIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
+        let client = self.client().await?;
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-        let (url, state, nonce) = self
-            .client
+        let (url, state, nonce) = client
             .authorize_url(
                 AuthenticationFlow::<CoreResponseType>::AuthorizationCode,
                 CsrfToken::new_random,
@@ -94,12 +169,12 @@ impl IdentityProvider for GoogleIdentity {
             .add_scope(Scope::new("profile".to_string()))
             .set_pkce_challenge(challenge)
             .url();
-        AuthRequest {
+        Ok(AuthRequest {
             url: url.to_string(),
             state: state.secret().clone(),
             nonce: nonce.secret().clone(),
             pkce_verifier: verifier.secret().clone(),
-        }
+        })
     }
 
     async fn finish(
@@ -109,8 +184,8 @@ impl IdentityProvider for GoogleIdentity {
         pkce_verifier: &str,
     ) -> Result<Identity, IdentityError> {
         crate::telemetry::in_component_span("auth", "google_oidc_exchange", async {
-            let token = self
-                .client
+            let client = self.client().await?;
+            let token = client
                 .exchange_code(AuthorizationCode::new(code.to_string()))
                 .map_err(|_| {
                     tracing::warn!(
@@ -130,16 +205,29 @@ impl IdentityProvider for GoogleIdentity {
                 tracing::warn!(stage = "missing_id_token", "google oidc exchange failed");
                 IdentityError
             })?;
-            let verifier = self.client.id_token_verifier();
-            let claims = id_token
-                .claims(&verifier, &Nonce::new(nonce.to_string()))
-                .map_err(|_| {
-                    tracing::warn!(
-                        stage = "id_token_verification",
-                        "google oidc exchange failed"
-                    );
-                    IdentityError
-                })?;
+            let nonce = Nonce::new(nonce.to_string());
+            let verifier = client.id_token_verifier();
+            let refreshed;
+            let verified = match id_token.claims(&verifier, &nonce) {
+                // 供應者可能換了簽章金鑰：重抓後用同一個 ID token 再驗一次（授權碼只能換一次）
+                Err(error @ ClaimsVerificationError::SignatureVerification(_)) => {
+                    match self.discover(Some(&client)).await {
+                        Ok(client) => {
+                            refreshed = client;
+                            id_token.claims(&refreshed.id_token_verifier(), &nonce)
+                        }
+                        Err(_) => Err(error),
+                    }
+                }
+                verified => verified,
+            };
+            let claims = verified.map_err(|_| {
+                tracing::warn!(
+                    stage = "id_token_verification",
+                    "google oidc exchange failed"
+                );
+                IdentityError
+            })?;
             let email = claims.email().map(|e| e.to_string()).ok_or_else(|| {
                 tracing::warn!(stage = "missing_email", "google oidc exchange failed");
                 IdentityError
@@ -162,10 +250,20 @@ impl IdentityProvider for GoogleIdentity {
 mod tests {
     use std::{
         io,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
     };
 
-    use axum::{Router, http::StatusCode, routing::post};
+    use axum::{
+        Json, Router,
+        http::StatusCode,
+        routing::{get, post},
+    };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use openidconnect::core::{CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey};
+    use openidconnect::{JsonWebKeyId, PrivateSigningKey};
     use serde_json::{Value, json};
     use tracing::Instrument;
     use tracing_subscriber::fmt::MakeWriter;
@@ -193,8 +291,7 @@ mod tests {
 
     #[tokio::test]
     async fn finish_runs_in_auth_component_span_and_never_logs_oauth_secrets() {
-        use axum::{Json, response::IntoResponse};
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use axum::response::IntoResponse;
 
         let captured = Captured::default();
         let subscriber = crate::logging::json_subscriber()
@@ -295,7 +392,17 @@ mod tests {
                 .no_proxy()
                 .build()
                 .unwrap();
-            GoogleIdentity { client, http }
+            GoogleIdentity {
+                issuer: IssuerUrl::new(format!("http://{addr}")).unwrap(),
+                client_id: ClientId::new("synthetic-client-id".to_string()),
+                client_secret: ClientSecret::new(client_secret.clone()),
+                redirect_url: RedirectUrl::new("https://app.test/api/auth/google/callback".into())
+                    .unwrap(),
+                http,
+                cached: RwLock::new(Some(Arc::new(client))),
+                discovery: Default::default(),
+                cooldown: DISCOVERY_COOLDOWN,
+            }
         };
 
         let parent_trace = crate::telemetry::TraceContext::new_root();
@@ -364,12 +471,18 @@ mod tests {
             "token_endpoint_missing",
             "token_exchange",
             "missing_id_token",
+            "discovery",
             "id_token_verification",
         ];
         assert_eq!(entries.len(), expected_stages.len());
         for (entry, expected_stage) in entries.iter().zip(expected_stages) {
             assert_eq!(entry["level"], "WARN");
-            assert_eq!(entry["fields"]["message"], "google oidc exchange failed");
+            let message = if expected_stage == "discovery" {
+                "google oidc discovery failed"
+            } else {
+                "google oidc exchange failed"
+            };
+            assert_eq!(entry["fields"]["message"], message);
             assert_eq!(entry["fields"]["stage"], expected_stage);
             assert_eq!(entry["span"]["component"], "auth");
             assert_eq!(entry["span"]["operation"], "google_oidc_exchange");
@@ -383,5 +496,264 @@ mod tests {
             assert_eq!(spans[1]["name"], "component");
             assert_eq!(spans[1]["component"], "auth");
         }
+    }
+
+    fn new_key(kid: &str) -> (String, Arc<CoreRsaPrivateSigningKey>) {
+        use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
+
+        let pem = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
+            .unwrap()
+            .to_pkcs1_pem(LineEnding::LF)
+            .unwrap();
+        let key =
+            CoreRsaPrivateSigningKey::from_pem(&pem, Some(JsonWebKeyId::new(kid.to_string())))
+                .unwrap();
+        (kid.to_string(), Arc::new(key))
+    }
+
+    type Key = Arc<Mutex<Option<(String, Arc<CoreRsaPrivateSigningKey>)>>>;
+
+    /// 本機假 issuer：`up` 為 false 時 discovery 回 503；`hits`、`token_hits` 記錄被打幾次。
+    /// JWKS 公開 `published`，token 端點用 `signer` 簽 ID token。
+    struct Issuer {
+        url: String,
+        /// 假 ID token 帶的 nonce；登入時要用同一個值。
+        nonce: String,
+        up: Arc<AtomicBool>,
+        hits: Arc<AtomicUsize>,
+        token_hits: Arc<AtomicUsize>,
+        published: Key,
+        signer: Key,
+    }
+
+    impl Issuer {
+        fn rotate_to(&self, kid: &str) {
+            let key = new_key(kid);
+            *self.published.lock().unwrap() = Some(key.clone());
+            *self.signer.lock().unwrap() = Some(key);
+        }
+
+        fn sign_with_unpublished(&self, kid: &str) {
+            *self.signer.lock().unwrap() = Some(new_key(kid));
+        }
+    }
+
+    fn id_token(issuer: &str, nonce: &str, kid: &str, key: &CoreRsaPrivateSigningKey) -> String {
+        let header = json!({"alg": "RS256", "kid": kid}).to_string();
+        let claims = json!({
+            "iss": issuer,
+            "sub": "synthetic-subject",
+            "aud": "synthetic-client-id",
+            "exp": 9_999_999_999u64,
+            "iat": 1_700_000_000u64,
+            "nonce": nonce,
+            "email": "rotation@example.com",
+            "email_verified": true
+        })
+        .to_string();
+        let message = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header),
+            URL_SAFE_NO_PAD.encode(claims)
+        );
+        let signature = key
+            .sign(
+                &CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
+                message.as_bytes(),
+            )
+            .unwrap();
+        format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    async fn fake_issuer(up: bool) -> Issuer {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let up = Arc::new(AtomicBool::new(up));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let metadata = json!({
+            "issuer": url,
+            "authorization_endpoint": format!("{url}/auth"),
+            "token_endpoint": format!("{url}/token"),
+            "jwks_uri": format!("{url}/jwks"),
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"]
+        });
+        let (is_up, count) = (up.clone(), hits.clone());
+        let token_hits = Arc::new(AtomicUsize::new(0));
+        let published = Key::default();
+        let signer = Key::default();
+        let (jwks_key, token_key) = (published.clone(), signer.clone());
+        let (token_count, token_issuer) = (token_hits.clone(), url.clone());
+        let nonce = format!("synthetic-nonce-{}", uuid::Uuid::new_v4());
+        let token_nonce = nonce.clone();
+        let app = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let ok = is_up.load(Ordering::SeqCst);
+                    let metadata = metadata.clone();
+                    async move {
+                        if ok {
+                            Ok(Json(metadata))
+                        } else {
+                            Err(StatusCode::SERVICE_UNAVAILABLE)
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                get(move || {
+                    let keys: Vec<_> = jwks_key
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(_, key)| key.as_verification_key())
+                        .collect();
+                    async move { Json(json!({"keys": keys})) }
+                }),
+            )
+            .route(
+                "/token",
+                post(move || {
+                    token_count.fetch_add(1, Ordering::SeqCst);
+                    let (kid, key) = token_key.lock().unwrap().clone().unwrap();
+                    let id_token = id_token(&token_issuer, &token_nonce, &kid, &key);
+                    async move {
+                        Json(json!({
+                            "access_token": "synthetic-access-token",
+                            "token_type": "Bearer",
+                            "id_token": id_token
+                        }))
+                    }
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Issuer {
+            url,
+            nonce,
+            up,
+            hits,
+            token_hits,
+            published,
+            signer,
+        }
+    }
+
+    fn provider(issuer: &Issuer, cooldown: Duration) -> GoogleIdentity {
+        let mut provider = GoogleIdentity::new(
+            "synthetic-client-id",
+            "synthetic-client-secret",
+            "https://app.test/api/auth/google/callback",
+        )
+        .unwrap();
+        provider.issuer = IssuerUrl::new(issuer.url.clone()).unwrap();
+        provider.http = reqwest::ClientBuilder::new().no_proxy().build().unwrap();
+        provider.cooldown = cooldown;
+        provider
+    }
+
+    #[tokio::test]
+    async fn discovery_is_not_attempted_until_first_use_and_is_then_cached() {
+        let issuer = fake_issuer(true).await;
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 0);
+
+        let first = google.start().await.unwrap();
+        assert!(first.url.starts_with(&format!("{}/auth?", issuer.url)));
+        google.start().await.unwrap();
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn discovery_failure_is_retried_once_the_issuer_recovers() {
+        let issuer = fake_issuer(false).await;
+        let google = provider(&issuer, Duration::ZERO);
+        assert!(google.start().await.is_err());
+        assert!(finish(&google, &issuer).await.is_err());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(google.start().await.is_ok());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn logins_during_the_cooldown_fail_without_calling_the_issuer_again() {
+        let issuer = fake_issuer(false).await;
+        let google = provider(&issuer, Duration::from_secs(3600));
+        let (a, b, c) = tokio::join!(google.start(), google.start(), google.start());
+        assert!(a.is_err() && b.is_err() && c.is_err());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(google.start().await.is_err());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 1);
+    }
+
+    async fn finish(google: &GoogleIdentity, issuer: &Issuer) -> Result<Identity, IdentityError> {
+        google
+            .finish("synthetic-code", &issuer.nonce, "verifier")
+            .await
+    }
+
+    #[tokio::test]
+    async fn rotated_signing_keys_are_refetched_without_exchanging_the_code_again() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        let identity = finish(&google, &issuer).await.unwrap();
+        assert_eq!(identity.sub, "synthetic-subject");
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_logins_after_a_rotation_refetch_once() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        let (a, b, c) = tokio::join!(
+            finish(&google, &issuer),
+            finish(&google, &issuer),
+            finish(&google, &issuer)
+        );
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_signature_no_published_key_matches_is_rejected_after_one_refetch() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        google.start().await.unwrap();
+
+        issuer.sign_with_unpublished("key-x");
+        assert!(finish(&google, &issuer).await.is_err());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_refetch_keeps_the_cached_keys_and_is_retried_later() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, Duration::ZERO);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        issuer.up.store(false, Ordering::SeqCst);
+        assert!(finish(&google, &issuer).await.is_err());
+        assert!(google.start().await.is_ok());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(finish(&google, &issuer).await.is_ok());
     }
 }

@@ -44,7 +44,6 @@ const status = (overrides: Partial<SystemStatus> = {}): SystemStatus => ({
   ...overrides,
 })
 
-/** 記錄每次狀態請求用的期間。 */
 function mockStatus(build: (period: string) => SystemStatus | Response = () => status()) {
   const periods: string[] = []
   server.use(
@@ -101,6 +100,43 @@ describe('system overview', () => {
     expect(within(card('帳號鎖定')).getByText('2')).toBeInTheDocument()
     expect(within(card('AI 輸出無法解析')).getByText('1')).toBeInTheDocument()
     expect(screen.getAllByText('正常').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('資料庫')).toHaveLength(1)
+  })
+
+  it('renders traffic timeseries and clickable diagnostic breakdown charts when available', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockStatus()
+    server.use(
+      http.get('/api/admin/health/timeseries', () =>
+        HttpResponse.json({
+          period_days: 1,
+          bucket: 'hour',
+          requests_available: true,
+          requests: [
+            {
+              bucket: '2026-12-03T01:00:00Z',
+              total: 50,
+              status_2xx: 45,
+              status_3xx: 2,
+              status_4xx: 2,
+              status_5xx: 1,
+              p95_ms: 420,
+            },
+          ],
+          diagnostics_available: true,
+          diagnostic_breakdown: [{ kind: 'ai', failure_class: 'rate_limited', count: 7 }],
+        }),
+      ),
+    )
+
+    renderApp(<AdminHome />)
+
+    expect(await screen.findByRole('img', { name: '請求與延遲趨勢' })).toBeInTheDocument()
+    const breakdownLink = await screen.findByRole('link', { name: /頻率限制/ })
+    const url = new URL(breakdownLink.getAttribute('href') ?? '', 'http://localhost')
+    expect(url.pathname).toBe('/admin/diagnostics')
+    expect(url.searchParams.get('kind')).toBe('ai')
+    expect(url.searchParams.get('failure_class')).toBe('rate_limited')
   })
 
   it('switches the statistics period to 7 or 30 days', async () => {
@@ -139,7 +175,6 @@ describe('system overview', () => {
 
     expect(await screen.findByText('尚無資料')).toBeInTheDocument()
     expect(screen.getByText('這段期間沒有錯誤。')).toBeInTheDocument()
-    // 沒有失敗就沒有詳情連結
     expect(screen.queryByRole('link', { name: /查看詳情/ })).not.toBeInTheDocument()
   })
 
@@ -201,7 +236,6 @@ describe('system overview', () => {
     const fallback = screen.getByText('無法讀取系統狀態；以下是公開健康檢查的結果。').closest('[data-slot="card"]')
     expect(within(fallback as HTMLElement).getByText('異常')).toBeInTheDocument()
     expect(within(fallback as HTMLElement).getByText('正常')).toBeInTheDocument()
-    // 其餘維運入口仍可用
     expect(screen.getByText('啟用中的題目')).toBeInTheDocument()
   })
 

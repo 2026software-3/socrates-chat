@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkAllowlist, lintSource, type Violation } from './design-lint.ts'
 
-// 測試資料都是合成的程式片段，不是真實頁面。
 const lint = (source: string, file = 'src/features/demo/demo.tsx') => lintSource(file, source)
 const rules = (violations: Violation[]) => violations.map((v) => v.rule)
 

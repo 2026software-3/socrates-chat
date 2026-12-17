@@ -1,6 +1,4 @@
-//! F-40.1-DB (#591): 教師 API key 的資料存取，與 HTTP 無關。
-//!
-//! 授權（誰能新增、更換、刪除）由呼叫端（F-40.1-BE）負責；這裡的「依擁有者」函式只是把範圍限制在該教師。
+//! 授權（誰能新增、更換、刪除）由呼叫端負責；這裡的「依擁有者」函式只是把範圍限制在該教師。
 //! 任何回傳型別的 `Debug` 都不含 key。
 
 use std::fmt;
@@ -101,7 +99,6 @@ impl UsableKey {
         &self.secret
     }
 
-    /// 給系統 key 的資料存取組出同一種型別（路由共用）。
     pub(crate) fn from_parts(
         id: Uuid,
         status: KeyStatus,
@@ -222,7 +219,7 @@ pub async fn delete(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<bool, sqlx::
     )
 }
 
-/// 管理者刪除任一把 key（F-40.9）：回傳被刪項目的公開資訊，供通知與稽核；不存在回 `None`。
+/// 管理者刪除任一把 key：回傳被刪項目的公開資訊，供通知與稽核；不存在回 `None`。
 pub async fn delete_any(
     db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
@@ -367,7 +364,6 @@ pub async fn get_secret(
     }))
 }
 
-/// 這把 key 是否屬於該教師。
 pub async fn owns(pool: &PgPool, owner: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM teacher_api_keys WHERE id = $1 AND owner_id = $2)",

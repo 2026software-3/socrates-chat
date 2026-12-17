@@ -27,10 +27,6 @@ export function HealthBadge({ state }: { state: Health }) {
   return <AdminStatusBadge tone={HEALTH_TONE[state]}>{t(HEALTH_LABEL[state])}</AdminStatusBadge>
 }
 
-/**
- * 資料庫故障時管理者 session 驗證不了，狀態端點會失敗；這時改讀公開的 `/health` 與 `/ready`，
- * 至少顯示服務與資料庫是否正常，整頁不會失敗（S-09.3）。
- */
 export function useBasicHealth(enabled: boolean): { service: Health; database: Health } | undefined {
   const [state, setState] = useState<{ service: Health; database: Health }>()
   useEffect(() => {

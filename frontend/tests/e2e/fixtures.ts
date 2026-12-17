@@ -16,7 +16,6 @@ type Fixtures = {
 // fixture 的第二個參數照 Playwright 文件慣例叫 `use`，但會被 oxlint 誤認成 React 的 use()，所以改叫 run
 export const test = base.extend<Fixtures>({
   page: async ({ page }, run) => {
-    // 沒有假資料的 /api 請求（src/test/browser.ts 的 onUnhandledRequest）與未捕捉的例外都讓測試失敗
     const problems: string[] = []
     page.on('console', (msg) => {
       if (msg.type() === 'error' && msg.text().includes('[MSW]')) problems.push(msg.text())

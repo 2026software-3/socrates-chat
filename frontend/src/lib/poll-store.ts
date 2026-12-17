@@ -1,9 +1,5 @@
 import { isAbortError } from '@/lib/api'
 
-/**
- * 下一步：`done` 停止；`poll` 一直輪詢；`poll-limited` 輪詢，但從開始算起超過 `maxMs` 就視為逾時。
- * 逾時只代表「畫面不再等」，工作本身由後端繼續（S-20）。
- */
 export type PollNext = 'done' | 'poll' | 'poll-limited'
 
 export type PollSpec<T> = {
@@ -29,10 +25,6 @@ type Entry = {
   timer?: ReturnType<typeof setTimeout>
 }
 
-/**
- * 輪詢工作的全域登記處（S-20 §4.1）：輪詢由這裡持有，不綁元件生命週期，
- * 元件切頁或關閉對話框只是取消訂閱，輪詢照常進行；回來時直接讀到目前的狀態。
- */
 export class PollStore {
   private entries = new Map<string, Entry>()
   private listeners = new Set<() => void>()
@@ -48,15 +40,10 @@ export class PollStore {
     return ((key !== null && this.entries.get(key)?.state) || IDLE) as PollState<T>
   }
 
-  /** 仍在輪詢的 key。 */
   pollingKeys(): string[] {
     return [...this.entries].filter(([, e]) => e.state.polling).map(([k]) => k)
   }
 
-  /**
-   * 開始輪詢 `key`。已在輪詢就沿用（不開第二個迴圈）；`refresh` 時，已停止的登記會重新讀取一次。
-   * 已有結果但沒有 `refresh` 時不重打。
-   */
   watch<T>(key: string, spec: PollSpec<T>, { refresh = false }: { refresh?: boolean } = {}) {
     const existing = this.entries.get(key)
     if (existing) {
@@ -70,10 +57,6 @@ export class PollStore {
     this.run(entry)
   }
 
-  /**
-   * 重新開始（逾時、失敗後再檢查，或重試）；可用 `data` 先塞入剛從 POST 回來的結果。
-   * 預設清掉舊資料；`keep` 保留舊資料直到新資料回來（背景刷新用，畫面不閃）。
-   */
   restart<T>(key: string, { data, spec, keep = false }: { data?: T; spec?: PollSpec<T>; keep?: boolean } = {}) {
     const entry = this.entries.get(key)
     if (!entry) return
@@ -81,7 +64,6 @@ export class PollStore {
     this.run(entry, data !== undefined ? { data } : keep ? undefined : { data: undefined })
   }
 
-  /** 登出等情況：中止所有輪詢並清空。 */
   dispose() {
     for (const entry of this.entries.values()) this.halt(entry)
     this.entries.clear()

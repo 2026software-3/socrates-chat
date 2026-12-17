@@ -1,11 +1,14 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { ArrowRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { useFocusHeader } from '@/components/vedute/shell'
+import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
+import { Button as VeduteButton } from '@/components/vedute/button'
+import companion from '@/assets/dialogue-companion.png'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { useMessageSource } from '@/features/chat/use-message-source'
@@ -13,19 +16,20 @@ import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-v
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
-import { ConfirmDialog } from '@/features/chat/confirm-dialog'
-import { StageIndicator } from '@/features/chat/stage-indicator'
+import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
+import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
-import { useT } from '@/i18n'
+import { RecommendationsPanel } from '@/features/chat/recommendations-panel'
+import { translate, useI18n, useT } from '@/i18n'
+import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
-/** 後端訊息 → assistant-ui 的初始訊息（只取文字；question_type 等中繼資料不進畫面）。 */
 function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
   return detail.messages.map((m) => ({
     id: m.id,
@@ -36,32 +40,36 @@ function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
   }))
 }
 
-/** 單一對話：標題與階段、對話串、結束討論與總結。`detail` 只在載入時使用，之後狀態由本元件維護。 */
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
+  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
+  const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [stage, setStage] = useState(detail.stage)
-  const [suggestEnd, setSuggestEnd] = useState(detail.converge_ready)
+  const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
+  const [completionOpen, setCompletionOpen] = useState(false)
+  const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
     Math.max(0, detail.messages.filter((m) => m.role === 'student').length - detail.turn_count),
   )
 
-  // 下一則學生訊息的輸入來源：語音輸入後送出時記錄為語音（S-05.4），送出後回到文字
   const messageSource = useMessageSource()
+  const { lang } = useI18n()
+  const language = useLatestLanguage(lang)
 
   const voiceTurns = useMemo(() => createVoiceTurns(), [])
 
   const adapter = useMemo(
     () =>
       createChatAdapter({
-        conversationId: detail.id,
+        conversationId: loaded.id,
         takeSource: messageSource.take,
+        takeLanguage: language.take,
         takeVoiceTurn: voiceTurns.take,
-        persistedIds: detail.messages.filter((m) => m.role === 'student').map((m) => m.id),
-        // 達回合上限：對話已自動結束、總結產生中，不會有串流
+        persistedIds: loaded.messages.filter((m) => m.role === 'student').map((m) => m.id),
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
@@ -69,29 +77,30 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         onDone: (done) => {
           setStage(done.stage)
           setSuggestEnd(done.suggest_end)
+          setHasClosingRemark(done.question_type === 'wrap_up' && Boolean(done.ended))
           // AI 的結束語：討論已結束、總結產生中
           if (done.ended) setStatus('ended')
         },
       }),
-    [detail, messageSource, voiceTurns],
+    [loaded, messageSource, language, voiceTurns],
   )
-  const initialMessages = useMemo(() => toInitialMessages(detail), [detail])
+  const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
 
-  // 離開對話頁時回覆還在產生：回來後直接接上（只重開串流），不必按重試
   const resumed = useRef(false)
   useEffect(() => {
-    const last = detail.messages.at(-1)
-    if (resumed.current || !detail.generating || last?.role !== 'student') return
+    const last = loaded.messages.at(-1)
+    if (resumed.current || loaded.status === 'ended' || !loaded.generating || last?.role !== 'student') return
     resumed.current = true
     runtime.thread.startRun({ parentId: last.id })
-  }, [detail, runtime])
+  }, [loaded, runtime])
 
-  // 伺服器端語音的辨識與聲音目前只有中文（見 docs/specs/cascade-voice-spike.md）
+  // 伺服器端即時語音支援繁中、英文與西文三語（見 docs/specs/cascade-voice-spike.md）
   const realtime = useMemo<RealtimeHost | undefined>(() => {
-    if (!detail.voice_realtime || detail.language !== 'zh-TW') return undefined
+    if (!loaded.voice_realtime || !['zh-TW', 'en', 'es'].includes(loaded.language)) return undefined
     return {
-      conversationId: detail.id,
+      conversationId: loaded.id,
+      language: lang,
       turns: voiceTurns,
       appendStudent(text, { followUp }) {
         if (followUp) setUncounted((n) => n + 1)
@@ -99,28 +108,32 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       },
       onSettled() {
         markAiUsageStale()
-        // 語音回合沒有 SSE 的 done 事件；達回合上限而結束時也靠這裡切成唯讀
         api
-          .get<ConversationDetail>(`/api/conversations/${detail.id}`)
+          .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
             setStage(d.stage)
-            setSuggestEnd(d.converge_ready)
+            setSuggestEnd(d.suggest_end)
+            setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
             setStatus(d.status)
-            // 回合數以後端為準：多出來的學生訊息是後端沒算回合的接話
             const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
             setUncounted(Math.max(0, students - d.turn_count))
           })
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [detail, runtime, voiceTurns])
+  }, [loaded, lang, runtime, voiceTurns])
 
   const ended = status === 'ended'
+  const desktop = useMediaQuery('(min-width: 1024px)', false)
+  const activeFocusActions = useConversationWorkspace(ended ? 'read-only' : 'active')
+  const viewport = useRef<HTMLDivElement>(null)
+  const endedTitle = useRef<HTMLHeadingElement>(null)
+  const endedSummary = useRef<HTMLElement>(null)
+  const completionTarget = useRef<'review' | 'summary'>('review')
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
     [detail.id, detail.guiding_questions],
   )
-  // 單場雷達圖依賴總結：總結成功後才顯示它的計算狀態
   const [summaryReady, setSummaryReady] = useState(false)
 
   async function endDiscussion() {
@@ -128,10 +141,10 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     setEnding(true)
     setEndError(undefined)
     try {
-      // 202 開始產生總結；已結束時為 200
       await api.post(`/api/conversations/${detail.id}/end`)
       wakeAiJobs()
       setStatus('ended')
+      setCompletionOpen(true)
     } catch (e) {
       setEndError(e)
     } finally {
@@ -139,75 +152,109 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     }
   }
 
+  function goToSummary() {
+    endedSummary.current?.scrollIntoView?.({ block: 'start' })
+    endedSummary.current?.focus({ preventScroll: true })
+  }
+
+  function dismissCompletion(target: 'review' | 'summary') {
+    completionTarget.current = target
+    setCompletionOpen(false)
+  }
+
+  function restoreCompletionFocus() {
+    if (completionTarget.current === 'summary') goToSummary()
+    else endedTitle.current?.focus({ preventScroll: true })
+  }
+
+  const endControl = (
+    <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
+      onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+  )
+  const report = (
+    <VeduteButton variant="link" className="dialogue-report" asChild>
+      <Link to={`/complaint?conversation=${encodeURIComponent(detail.id)}`}>{t('complaints.report')}</Link>
+    </VeduteButton>
+  )
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <FocusHeaderSync title={detail.title} uncounted={uncounted} />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b px-4 pt-6 pb-4 md:px-8">
-          <div className="flex min-w-0 flex-col gap-1">
+      {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
+      <div className={ended ? 'min-w-0' : 'contents'}>
+      <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
+        <header className="dialogue-topic min-w-0">
+          <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
+          <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl leading-8 font-medium break-words">{detail.title}</h1>
+              <h1 ref={endedTitle} tabIndex={ended ? -1 : undefined} className="type-h3 text-ink wrap-anywhere lg:type-h1"><span aria-hidden="true" className="lg:hidden">{t('chat.design.topic')}: </span>{detail.title}</h1>
               {detail.title_pending && <small>{t('admin.dimensions.translationPending')}</small>}
-              <Badge variant={ended ? 'secondary' : 'default'}>{t(`chat.status.${status}`)}</Badge>
-            </div>
-            {guidingQuestion ? (
-              <p data-testid="guiding-question" className="text-muted-foreground text-sm break-words whitespace-pre-line">
-                {guidingQuestion}
-              </p>
-            ) : null}
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <RoundCount uncounted={uncounted} />
-              <StageIndicator stage={stage} />
+              <Badge className="sr-only">{t(`chat.status.${status}`)}</Badge>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
-              <Link to={`/complaint?conversation=${encodeURIComponent(detail.id)}`}>{t('complaints.report')}</Link>
-            </Button>
-            <EndDiscussion
-              ended={ended}
-              suggestEnd={suggestEnd}
-              pending={ending}
-              error={endError}
-              onClearError={() => setEndError(undefined)}
-              onConfirm={endDiscussion}
-            />
+          {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
+          <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
+            {/* 進行中對話的思考脈絡（#77）與名詞查詢（#64）還沒有資料，完成後再放回入口 */}
+            {ended && (
+              <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="type-h2">{t('chat.design.thinkingMap')}</h2>
+                  <span className="type-note text-ink-soft">{t('chat.design.overview')}</span>
+                </div>
+                <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
+              </aside>
+            )}
+            <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
+              <img src={companion} alt="" width={351} height={659} className="h-full w-auto max-w-full object-contain" />
+            </div>
           </div>
         </header>
 
+        <div className="dialogue-progress flex items-center gap-2 lg:items-start lg:justify-between">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <RoundCount uncounted={uncounted} />
+            {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
+            {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
+          </div>
+          <ResponsiveStageScale stage={stage} />
+        </div>
+
         <ChatThread
+          opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
+          initialLastId={loaded.messages.at(-1)?.id}
           showComposer={!ended}
+          showUnanswered={!hasClosingRemark}
           composerDisabled={ending}
-          language={detail.language}
+          language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
+          footer={!ended ? report : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+            <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
+            <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
+          </div>}
+          viewport={viewport}
         />
+      </div>
         {ended ? (
-          <div className="space-y-4 px-4 pb-6 md:px-8">
-            <p className="text-muted-foreground text-sm">{t('chat.ended.readonly')}</p>
+          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
             <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
+            {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} />
-          </div>
+            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+            {report}
+          </section>
         ) : null}
       </div>
+      {completionOpen && <DiscussionCompleted title={detail.title} onReview={() => dismissCompletion('review')}
+        onSummary={() => dismissCompletion('summary')} onRestore={restoreCompletionFocus} />}
     </AssistantRuntimeProvider>
   )
 }
 
-/** 把對話題名與即時回合數同步到專注殼層的 BackHeader（F-41.4）。 */
-function FocusHeaderSync({ title, uncounted }: { title: string; uncounted: number }) {
-  const t = useT()
-  const count = Math.max(0, useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted)
-  useFocusHeader(title, t('shell.focus.rostraRound', { count }))
-  return null
-}
-
-/** 回合數：學生送出幾則訊息就是第幾回合（扣掉後端不算回合的接話）；跟著對話串即時更新。 */
+/** 回合數扣掉後端沒計入的接話，並跟著對話串即時更新。 */
 function RoundCount({ uncounted }: { uncounted: number }) {
   const t = useT()
   const count = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
-  return <span className="text-xs font-medium">{t('chat.round', { count })}</span>
+  return <span className="type-note text-ink-soft lg:type-h3 lg:font-medium">{t('chat.round', { count })}</span>
 }
 
 type EndProps = {
@@ -219,17 +266,18 @@ type EndProps = {
   onConfirm: () => Promise<void>
 }
 
-/** 結束討論：按鈕（AI 回覆中停用）＋確認對話框＋建議收斂的提示。 */
 function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConfirm }: EndProps) {
   const t = useT()
   const running = useAuiState((s) => s.thread.isRunning)
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
 
   if (ended) return null
 
   const endButton = (
-    <Button
-      variant={suggestEnd ? 'default' : 'outline'}
+    <VeduteButton
+      variant={suggestEnd ? 'primary' : 'quiet'}
+      ref={trigger}
       disabled={running || pending}
       onClick={() => {
         onClearError()
@@ -237,33 +285,37 @@ function EndDiscussion({ ended, suggestEnd, pending, error, onClearError, onConf
       }}
     >
       {pending ? t('chat.end.ending') : t('chat.end.button')}
-    </Button>
+    </VeduteButton>
   )
 
   return (
     <>
       {suggestEnd ? (
-        <Alert role="status" data-testid="suggest-end" className="w-full md:w-auto md:max-w-sm">
-          <AlertTitle>{t('chat.suggestEnd.title')}</AlertTitle>
-          <AlertDescription>
+        <div data-testid="suggest-end" className="flex flex-col items-end">
+          <div role="status" className="sr-only">
+            <p>{t('chat.suggestEnd.title')}</p>
             <p>{t('chat.suggestEnd.body')}</p>
-            <div className="mt-2">{endButton}</div>
-          </AlertDescription>
-        </Alert>
-      ) : (
-        endButton
-      )}
-      <ConfirmDialog
+          </div>
+          {endButton}
+        </div>
+      ) : endButton}
+      <EndConfirmation
         open={open}
-        onOpenChange={setOpen}
-        title={t('chat.end.confirmTitle')}
-        description={t('chat.end.confirmBody')}
-        confirmLabel={t('chat.end.confirm')}
+        onDismiss={() => setOpen(false)}
+        onRestore={() => trigger.current?.focus({ preventScroll: true })}
         pending={pending}
         error={error}
-        // 成功後對話變成 ended，整個元件卸載；失敗則保持開啟並顯示錯誤
         onConfirm={() => void onConfirm()}
       />
     </>
   )
+}
+
+/** 切換介面語言時不必重建 adapter。 */
+function useLatestLanguage(lang: string) {
+  const ref = useRef(lang)
+  useEffect(() => {
+    ref.current = lang
+  }, [lang])
+  return useMemo(() => ({ take: () => ref.current }), [])
 }

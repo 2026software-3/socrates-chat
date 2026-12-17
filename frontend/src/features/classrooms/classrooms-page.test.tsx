@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 import type { Classroom } from '@/lib/types'
-import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
+import { apiError, chooseMenuItem, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const existing: Classroom = {
@@ -16,13 +16,79 @@ const existing: Classroom = {
   updated_at: '2026-10-01T00:00:00Z',
   ai_model_missing: false,
 }
-// 新增與更新教室的回應（ClassroomDetail）多帶人數統計
 const counts = { student_count: 0, joined_count: 0, never_logged_in_count: 0 }
 
 function renderTeacher() {
   mockMe(makeMe({ teacher: true }))
-  renderApp(null, { route: '/teacher/classrooms' })
+  return renderApp(null, { route: '/teacher/classrooms' })
 }
+
+describe('Vedute classroom list', () => {
+  it('shows a classroom in a plate card with a link to its details', async () => {
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([existing])))
+    renderTeacher()
+
+    const title = await screen.findByText(existing.name)
+    const card = title.closest<HTMLElement>('[data-vedute-plate-card]')
+    assert(card, 'The classroom name should be inside a Vedute PlateCard')
+    expect(within(card).getByRole('link', { name: /進入教室/ })).toHaveAttribute(
+      'href', `/teacher/classrooms/${existing.id}`,
+    )
+  })
+
+  it('lets a teacher reach the empty archived view with the keyboard', async () => {
+    const user = userEvent.setup()
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([existing])))
+    renderTeacher()
+
+    await screen.findByText(existing.name)
+    const tabs = within(screen.getByRole('tablist'))
+    const active = tabs.getByRole('tab', { name: /使用中/, selected: true })
+    const archived = tabs.getByRole('tab', { name: /已封存/ })
+    active.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(archived).toHaveFocus()
+    await user.keyboard('{Enter}')
+
+    expect(archived).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('沒有已封存的教室。')).toBeInTheDocument()
+    expect(screen.queryByText(existing.name)).not.toBeInTheDocument()
+  })
+
+  it('displays a Vedute skeleton until the empty classroom list arrives', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    server.use(http.get('/api/classrooms', async () => {
+      await gate
+      return HttpResponse.json([])
+    }))
+    const { container } = renderTeacher()
+
+    const emptyMessage = '你還沒有教室，先建立一間吧。'
+    await screen.findByRole('heading', { name: '我的教室' }).catch((error: unknown) => {
+      release()
+      throw error
+    })
+    const showedSkeleton = container.querySelector('.vedute-skeleton') !== null
+    const showedEmptyMessage = screen.queryByText(emptyMessage) !== null
+    release()
+
+    expect(await screen.findByText(emptyMessage)).toBeInTheDocument()
+    expect(showedSkeleton, 'A pending classroom request should show a Vedute skeleton').toBe(true)
+    expect(showedEmptyMessage).toBe(false)
+    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+  })
+
+  it('presents a failed classroom request as a Vedute error alert', async () => {
+    server.use(http.get('/api/classrooms', () => apiError(500, 'internal')))
+    renderTeacher()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveClass('vedute-alert')
+    expect(alert).toHaveAttribute('data-kind', 'error')
+    expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument()
+  })
+})
 
 describe('classroom management', () => {
   it('shows the teacher classrooms, creates another, and refreshes the list', async () => {
@@ -111,8 +177,10 @@ describe('classroom management', () => {
       }),
     )
     renderTeacher()
-    const row = await screen.findByRole('row', { name: /2026 春季班/ })
-    await userEvent.click(within(row).getByRole('button', { name: '編輯 2026 春季班' }))
+    const title = await screen.findByRole('heading', { name: existing.name })
+    const card = title.closest<HTMLElement>('[data-vedute-plate-card]')
+    assert(card, 'The edit action should be inside the matching classroom card')
+    await chooseMenuItem(within(card).getByRole('button', { name: '2026 春季班的更多操作' }), '編輯教室')
     const dialog = await screen.findByRole('dialog')
     await userEvent.clear(within(dialog).getByLabelText('教室名稱'))
     await userEvent.type(within(dialog).getByLabelText('教室名稱'), '2026 春季哲學班')
@@ -146,7 +214,7 @@ describe('classroom management', () => {
     server.use(http.get('/api/classrooms', () => HttpResponse.json([existing])))
     renderApp(null, { route: '/admin/classrooms' })
     expect(await screen.findByText('2026 春季班')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '建立教室' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /建立教室/ })).not.toBeInTheDocument()
   })
 
   it('shows a neutral empty state to an admin who cannot create classrooms', async () => {
@@ -169,16 +237,17 @@ it('archives a classroom, moves it to the archived view and restores it', async 
   )
   renderTeacher()
   await screen.findByText(existing.name)
-  await userEvent.click(screen.getByRole('button', { name: '封存教室' }))
+  await chooseMenuItem(screen.getByRole('button', { name: `${existing.name}的更多操作` }), '封存教室')
   const confirm = await screen.findByRole('alertdialog')
   expect(confirm).toHaveTextContent(`確定要封存「${existing.name}」嗎？`)
   await userEvent.click(within(confirm).getByRole('button', { name: '封存' }))
-  // 封存後從預設清單隱藏，改在「已封存」檢視
   await waitFor(() => expect(screen.queryByText(existing.name)).not.toBeInTheDocument())
-  await userEvent.click(screen.getByRole('button', { name: '已封存' }))
+  await userEvent.click(screen.getByRole('tab', { name: /已封存/ }))
   expect(await screen.findByText('已封存（唯讀）')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: `編輯 ${existing.name}` })).toBeDisabled()
-  await userEvent.click(screen.getByRole('button', { name: '復原教室' }))
+  await userEvent.click(screen.getByRole('button', { name: `${existing.name}的更多操作` }))
+  // 已封存的教室唯讀：選單裡沒有編輯
+  expect(screen.queryByRole('menuitem', { name: '編輯教室' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitem', { name: '復原教室' }))
   await waitFor(() => expect(screen.queryByText('已封存（唯讀）')).not.toBeInTheDocument())
   expect(row.is_archived).toBe(false)
 })
@@ -196,8 +265,8 @@ it('deletes a classroom only after its name is typed, even when archived', async
   )
   renderTeacher()
   await screen.findByText('你還沒有教室，先建立一間吧。')
-  await userEvent.click(screen.getByRole('button', { name: '已封存' }))
-  await userEvent.click(await screen.findByRole('button', { name: '刪除教室' }))
+  await userEvent.click(screen.getByRole('tab', { name: /已封存/ }))
+  await chooseMenuItem(await screen.findByRole('button', { name: `${existing.name}的更多操作` }), '刪除教室')
   const confirm = screen.getByRole('button', { name: '永久刪除' })
   expect(confirm).toBeDisabled()
   await userEvent.type(screen.getByLabelText(`請輸入「${existing.name}」以確認`), existing.name)

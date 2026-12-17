@@ -15,12 +15,9 @@ const QUOTA_REASONS: [&str; 2] = ["dailyLimitExceeded", "userRateLimitExceeded"]
 /// 同一 403 的 `error.message`（人類可讀，作為後備比對）。
 const QUOTA_MESSAGES: [&str; 2] = ["Daily Limit Exceeded", "User Rate Limit Exceeded"];
 
-/// 翻譯失敗的種類。兩種失敗都會回退到 AI；記錄只含失敗種類，不含譯文或回應內容。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
-    /// 每日或每分鐘配額用盡（HTTP 403）。
     Quota,
-    /// 其他失敗：網路、逾時、非 403 的錯誤、回應格式錯誤或佔位符不一致。
     Other,
 }
 
@@ -43,7 +40,6 @@ struct ApiErrorItem {
     reason: String,
 }
 
-/// 只有 403 且符合配額的 reason 或 message 才算配額錯誤；回應不是預期 JSON 時歸為其他失敗。
 fn classify_forbidden(body: &str) -> Failure {
     let Ok(parsed) = serde_json::from_str::<ErrorResponse>(body) else {
         return Failure::Other;

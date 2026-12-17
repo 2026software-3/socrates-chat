@@ -1,5 +1,3 @@
-//! 登入、登出與 session 驗證（F-01.1，規格見 S-08.2）。
-
 use std::net::SocketAddr;
 
 use axum::{
@@ -31,7 +29,6 @@ use crate::diagnostics::{self, Failure};
 
 const COOKIE_NAME: &str = "sid";
 
-/// 帳號已被管理者停用（S-01.3）：登入後看到「帳號已停用」。
 const ACCOUNT_DISABLED: ApiError = ApiError::forbidden("account_disabled", "帳號已停用");
 
 pub fn routes(
@@ -59,14 +56,12 @@ pub fn routes(
         .route("/api/me/google-link", delete(unlink_google))
 }
 
-/// 256 位元隨機 token（base64url）。
 fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// 資料庫只存 token 的 SHA-256 雜湊。
 pub fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
@@ -80,16 +75,49 @@ fn session_cookie(state: &AppState, token: &str, max_age_secs: i64) -> String {
     format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}")
 }
 
-fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+/// 把 Google 登入的 state 綁在發起登入的瀏覽器上（RFC 6749 §10.12）。
+/// 存活時間與資料庫裡的 state 相同。
+const STATE_COOKIE_NAME: &str = "oauth_state";
+/// 開始登入的網址帶這個參數，表示已經導到 `GOOGLE_REDIRECT_URL` 的主機，不再導一次。
+const CANONICAL_HOST_PARAM: &str = "canonical";
+
+/// `GOOGLE_REDIRECT_URL` 的路徑。啟動時已驗證可解析（`config::validate_google_redirect_url`）；
+/// 解析失敗只會發生在測試直接組的設定，退回預設路徑。
+fn google_callback_path(state: &AppState) -> String {
+    reqwest::Url::parse(&state.config.google_redirect_url).map_or_else(
+        |_| "/api/auth/google/callback".to_owned(),
+        |u| u.path().to_owned(),
+    )
+}
+
+/// cookie 只送往 Google 會導回的 callback 路徑（取自 `GOOGLE_REDIRECT_URL`，含代理加的前綴）。
+fn state_cookie(state: &AppState, value: &str, max_age_secs: i64) -> String {
+    let secure = if state.config.cookie_secure {
+        "; Secure"
+    } else {
+        ""
+    };
+    let path = google_callback_path(state);
+    format!(
+        "{STATE_COOKIE_NAME}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
+    )
+}
+
+/// HTTP/2 可能把 cookie 拆成好幾個 `Cookie` header（RFC 9113 §8.2.3），每個都要看。
+fn cookie_from_headers<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE_NAME)
+        .find(|(k, _)| *k == name)
         .map(|(_, v)| v)
         .filter(|v| !v.is_empty())
+}
+
+fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+    cookie_from_headers(headers, COOKIE_NAME)
 }
 
 /// `Accept-Language` 中權重（q）最高的支援語言，同分取先出現的；`q=0` 代表瀏覽器不接受，
@@ -140,7 +168,6 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// 教師或管理者。
     pub fn can_teach(&self) -> bool {
         self.admin || self.teacher
     }
@@ -158,7 +185,6 @@ impl Roles {
 pub struct CurrentUser {
     pub user: auth_store::User,
     pub roles: Roles,
-    /// 這個 session 是用臨時密碼登入、尚未更改密碼。
     pub must_change_password: bool,
 }
 
@@ -206,7 +232,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
         }
 
         let token = token_from_headers(&parts.headers).ok_or_else(ApiError::unauthorized)?;
-        // 學生：在任一教室的修課名單內即可（S-14）；不在任何名單內則是「尚未開通」
         let SessionUser {
             user,
             session,
@@ -232,7 +257,6 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
     }
 }
 
-/// 只有管理者可通過，否則 403。
 pub struct RequireAdmin(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireAdmin {
@@ -250,7 +274,6 @@ impl FromRequestParts<AppState> for RequireAdmin {
     }
 }
 
-/// 教師或管理者可通過，否則 403。
 pub struct RequireTeacher(pub CurrentUser);
 
 impl FromRequestParts<AppState> for RequireTeacher {
@@ -295,14 +318,71 @@ impl FromRequestParts<AppState> for RequireStudent {
     get,
     path = "/api/auth/google/login",
     tag = "auth",
-    summary = "導向 Google 授權頁",
+    summary = "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
+    params(LoginParams),
     security(()),
-    responses((status = 303, description = "重新導向到 Google"))
+    responses((
+        status = 303,
+        description = "重新導向到 Google；從 GOOGLE_REDIRECT_URL 以外的主機開始時，先導到該主機的這個端點"
+    ))
 )]
-pub(crate) async fn login(State(state): State<AppState>) -> Result<Redirect, ApiError> {
-    let req = state.identity.start();
+pub(crate) async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<LoginParams>,
+) -> Result<Response, ApiError> {
+    // 綁定 cookie 只能設在瀏覽器目前的主機。從別名網域（或 localhost／127.0.0.1 混用）開始時，
+    // 先導到 Google 會導回的那個主機再開始，否則 callback 收不到 cookie。只導一次，
+    // 代理改寫 Host 時也不會無限導向。
+    if p.canonical.is_none()
+        && let Some(url) = canonical_login_url(&state, &headers)
+    {
+        return Ok(Redirect::to(&url).into_response());
+    }
+    let Ok(req) = state.identity.start().await else {
+        return Ok(login_error(&state, "login_failed"));
+    };
     auth_store::save_login_state(&state.pool, &req.state, &req.nonce, &req.pkce_verifier).await?;
-    Ok(Redirect::to(&req.url))
+    let bind = state_cookie(
+        &state,
+        &req.state,
+        auth_store::LOGIN_STATE_TTL.num_seconds(),
+    );
+    Ok(([(header::SET_COOKIE, bind)], Redirect::to(&req.url)).into_response())
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LoginParams {
+    /// 已導到 `GOOGLE_REDIRECT_URL` 的主機（由本端點自己加上，前端不用帶）
+    canonical: Option<String>,
+}
+
+/// 請求的主機（`Host`）與 `GOOGLE_REDIRECT_URL` 的主機不同時，回傳該主機上開始登入的網址。
+/// 沒有 `Host`（例如測試直接呼叫 router）或比對不出來時不導。
+fn canonical_login_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = headers
+        .get(header::HOST)?
+        .to_str()
+        .ok()?
+        .parse::<axum::http::uri::Authority>()
+        .ok()?;
+    let mut url = reqwest::Url::parse(&state.config.google_redirect_url).ok()?;
+    let target = url.host_str()?;
+    // cookie 不分連接埠，只比主機名稱；IPv6 的 Host 帶中括號
+    let requested = host.host().trim_start_matches('[').trim_end_matches(']');
+    let target_bare = target.trim_start_matches('[').trim_end_matches(']');
+    if requested.eq_ignore_ascii_case(target_bare) {
+        return None;
+    }
+    let path = url.path().strip_suffix("/callback").map_or_else(
+        || "/api/auth/google/login".to_owned(),
+        |p| format!("{p}/login"),
+    );
+    url.set_path(&path);
+    url.set_query(Some(&format!("{CANONICAL_HOST_PARAM}=1")));
+    url.set_fragment(None);
+    Some(url.into())
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -331,6 +411,24 @@ pub(crate) async fn callback(
     headers: HeaderMap,
     Query(p): Query<CallbackParams>,
 ) -> Response {
+    // 一般登入：state 必須是這個瀏覽器自己開始的那一次（登入 CSRF，S-08.2）
+    let bound =
+        p.state.is_some() && cookie_from_headers(&headers, STATE_COOKIE_NAME) == p.state.as_deref();
+    let mut res = callback_response(&state, &headers, p, bound).await;
+    // 綁定用的 cookie 只用一次，但只在它屬於這次 callback 時才清：否則別的網站把人導到
+    // `callback?state=亂填` 就能讓進行中的登入失敗
+    if bound && let Ok(clear) = header::HeaderValue::from_str(&state_cookie(&state, "", 0)) {
+        res.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    res
+}
+
+async fn callback_response(
+    state: &AppState,
+    headers: &HeaderMap,
+    p: CallbackParams,
+    bound: bool,
+) -> Response {
     // 連結流程的 state 帶著發起者；先取出判斷，避免走一般登入建立新 session
     let link = match p.state.as_deref() {
         Some(s) => auth_store::peek_link_user(&state.pool, s)
@@ -338,16 +436,17 @@ pub(crate) async fn callback(
             .unwrap_or(None),
         None => None,
     };
+    // 連結流程不看綁定 cookie：它已要求目前的 session 就是發起連結的人。
     if link.is_some() {
-        return finish_link(&state, &headers, p).await;
+        return finish_link(state, headers, p).await;
     }
-    match finish_login(&state, p, preferred_language(&headers)).await {
+    match finish_login(state, p, bound, preferred_language(headers)).await {
         Ok((token, user)) => {
-            diagnostics::login_success(&state, "google_login", user);
+            diagnostics::login_success(state, "google_login", user);
             (
                 [(
                     header::SET_COOKIE,
-                    session_cookie(&state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
+                    session_cookie(state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
                 )],
                 Redirect::to(&state.config.app_base_url),
             )
@@ -358,7 +457,7 @@ pub(crate) async fn callback(
             // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
-                    &state,
+                    state,
                     "google_login",
                     error.user,
                     Failure::AccountDisabled,
@@ -366,7 +465,7 @@ pub(crate) async fn callback(
                     error.code,
                 );
             }
-            login_error(&state, error.code)
+            login_error(state, error.code)
         }
     }
 }
@@ -388,7 +487,7 @@ fn link_redirect(state: &AppState, query: &str) -> Response {
 pub(crate) async fn link_start(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
-) -> Result<Redirect, ApiError> {
+) -> Result<Response, ApiError> {
     let is_student: bool =
         sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1")
             .bind(user.id)
@@ -397,7 +496,9 @@ pub(crate) async fn link_start(
     if !is_student {
         return Err(ApiError::no_permission());
     }
-    let req = state.identity.start();
+    let Ok(req) = state.identity.start().await else {
+        return Ok(link_redirect(&state, "link_error=link_failed"));
+    };
     auth_store::save_link_state(
         &state.pool,
         &req.state,
@@ -406,7 +507,7 @@ pub(crate) async fn link_start(
         user.id,
     )
     .await?;
-    Ok(Redirect::to(&req.url))
+    Ok(Redirect::to(&req.url).into_response())
 }
 
 /// 連結流程的回呼：必須仍是發起連結的那位學生（同一個 session），信箱必須由 Google 驗證過。
@@ -508,7 +609,6 @@ pub(crate) async fn unlink_google(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 成功時回傳新 session 的 token；失敗時回傳導回前端的錯誤代碼。
 struct LoginRejection {
     code: &'static str,
     user: Option<Uuid>,
@@ -520,9 +620,11 @@ impl From<&'static str> for LoginRejection {
     }
 }
 
+/// `bound`：callback 帶回的綁定 cookie 與 state 相符，即由同一個瀏覽器發起。
 async fn finish_login(
     state: &AppState,
     p: CallbackParams,
+    bound: bool,
     preferred_language: &str,
 ) -> Result<(String, Uuid), LoginRejection> {
     // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
@@ -543,6 +645,10 @@ async fn finish_login(
     let (Some(stored), Some(code)) = (stored, p.code) else {
         return Err("invalid_state".into());
     };
+    // 別的瀏覽器開始的登入（例如被傳來的 callback 網址）：state 已在上面用掉，不兌換 code
+    if !bound {
+        return Err("invalid_state".into());
+    }
     let identity = state
         .identity
         .finish(&code, &stored.nonce, &stored.pkce_verifier)
@@ -634,6 +740,7 @@ pub(crate) struct MeResponse {
     /// 只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。
     can_change_password: bool,
     roles: Roles,
+    classrooms: Vec<auth_store::EnrolledClassroom>,
 }
 
 /// 示範模式下的示範帳號不能改密碼：密碼是公開的固定值，被改掉其他人就登不進去（S-18）。
@@ -646,10 +753,15 @@ impl MeResponse {
     async fn build(state: &AppState, cu: CurrentUser) -> Result<Self, ApiError> {
         let can_change_password = !is_locked_demo_account(state, &cu.user)
             && auth_store::has_password(&state.pool, cu.user.id).await?;
-        Ok(Self::new(cu, can_change_password))
+        let classrooms = auth_store::enrolled_classrooms(&state.pool, cu.user.id).await?;
+        Ok(Self::new(cu, can_change_password, classrooms))
     }
 
-    fn new(cu: CurrentUser, can_change_password: bool) -> Self {
+    fn new(
+        cu: CurrentUser,
+        can_change_password: bool,
+        classrooms: Vec<auth_store::EnrolledClassroom>,
+    ) -> Self {
         let u = cu.user;
         Self {
             id: u.id,
@@ -661,6 +773,7 @@ impl MeResponse {
             must_change_password: cu.must_change_password,
             can_change_password,
             roles: cu.roles,
+            classrooms,
         }
     }
 }
@@ -679,10 +792,8 @@ pub(crate) async fn me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-/// 顯示名稱的長度上限（Unicode 字元數，去頭尾空白後計算；S-08.2 第 3 節）。
 const DISPLAY_NAME_MAX_CHARS: usize = 30;
 
-/// 去頭尾空白後的名稱是否可用：不超過上限，且不含控制字元（換行、tab、NUL 等）。
 /// U+2028／U+2029（行／段落分隔，類別 Zl／Zp）不屬於 `is_control`，但同樣會破壞清單排版，一併拒絕。
 fn valid_display_name(name: &str) -> bool {
     let breaks_layout = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
@@ -715,7 +826,6 @@ pub(crate) async fn update_me(
     State(state): State<AppState>,
     Json(p): Json<MePatch>,
 ) -> Result<Json<MeResponse>, ApiError> {
-    // 學生、教師與管理者都能改（S-08.2，2026-11-12 開放教師與管理者）；沒有任何角色（尚未開通）的帳號不行
     if p.display_name.is_some() && !(cu.roles.student || cu.roles.teacher || cu.roles.admin) {
         return Err(ApiError::forbidden(
             "forbidden",
@@ -741,7 +851,6 @@ pub(crate) async fn update_me(
         return Ok(Json(MeResponse::build(&state, cu).await?));
     }
     // 兩個欄位用同一條 UPDATE 寫入，一個 PATCH 不會只套用一半
-    // 清除名稱時存 NULL，回應的名稱由 display_name_sql! 解析（學生會回到匯入姓名）
     let (display_name, language): (Option<String>, String) = sqlx::query_as(concat!(
         "UPDATE users SET
              display_name = CASE WHEN $2 THEN $3 ELSE display_name END,
@@ -763,17 +872,15 @@ pub(crate) async fn update_me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-// ---- 內建帳號密碼登入（S-08.2 第 1 節）----
-
 /// 帳號不存在時也做一次雜湊比對，讓回應時間不洩漏帳號是否存在。
 fn dummy_hash() -> &'static str {
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HASH.get_or_init(|| password::hash(&password::generate_temporary()).unwrap_or_default())
 }
 
-/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在 blocking 執行緒上完成）。
+/// `hash` 為 `None` 時改比對 `dummy_hash`（第一次呼叫時的雜湊也在雜湊執行緒上完成）。
 async fn verify_blocking(password: String, hash: Option<String>) -> bool {
-    tokio::task::spawn_blocking(move || {
+    password::run_hashing(move || {
         password::verify(&password, hash.as_deref().unwrap_or_else(|| dummy_hash()))
     })
     .await
@@ -781,9 +888,8 @@ async fn verify_blocking(password: String, hash: Option<String>) -> bool {
 }
 
 pub async fn hash_blocking(password: String) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || password::hash(&password))
+    password::run_hashing(move || password::hash(&password))
         .await
-        .ok()
         .and_then(Result::ok)
         .ok_or_else(ApiError::internal)
 }
@@ -960,7 +1066,6 @@ pub(crate) async fn change_password(
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
     auth_store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
-    // 保留目前登入，其他裝置的 session 全部失效
     let keep = token_from_headers(&headers).map(hash_token);
     auth_store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..]))
         .await?;
@@ -985,14 +1090,12 @@ pub(crate) struct ResetBody {
     student_number: Option<String>,
 }
 
-/// 驗證並正規化後的重設目標。
 enum ResetTarget {
     Email(String),
     StudentNumber(String),
 }
 
 impl ResetBody {
-    /// `email` 與 `student_number` 必須恰好一個；格式錯誤在這裡就擋下，不碰資料庫。
     fn into_target(self) -> Result<ResetTarget, ApiError> {
         match (self.email, self.student_number) {
             (Some(email), None) => crate::roster::normalize_email(&email)
@@ -1106,7 +1209,6 @@ mod tests {
 
     #[test]
     fn accept_language_picks_the_highest_q_supported_language() {
-        // 沒有 q 視為 1，同分取先出現的
         assert_eq!(pick("en, es"), "en");
         assert_eq!(pick("fr-FR, es-MX;q=0.9, en;q=0.8"), "es");
         assert_eq!(pick("en;q=0.1, es;q=0.9"), "es");
@@ -1116,10 +1218,8 @@ mod tests {
 
     #[test]
     fn accept_language_ignores_languages_the_browser_refuses() {
-        // q=0 代表「不接受」，即使排在前面也不能選
         assert_eq!(pick("es;q=0, en"), "en");
         assert_eq!(pick("en;q=0.000, es;q=0.1"), "es");
-        // 沒有可接受的支援語言時回到繁體中文
         assert_eq!(pick("es;q=0"), "zh-TW");
         assert_eq!(pick("fr, *;q=0.5"), "zh-TW");
     }

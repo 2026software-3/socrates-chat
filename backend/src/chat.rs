@@ -1,8 +1,3 @@
-//! 對話與訊息（F-06.1、F-06.3、F-06.5；規格見 S-02.5、S-03.3、S-08.1）。
-//!
-//! 對話內容只有擁有者能讀寫，其他人存取一律回 404，不洩漏對話是否存在。
-//! 教師唯讀檢視自己教室已結束的活動對話走 `summary::transcript`（S-02.1）；管理者看不到原文。
-
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -24,8 +19,9 @@ use crate::{
     summary,
 };
 
-/// 單則訊息的長度上限（字元），避免單次請求過大。
 pub const MAX_MESSAGE_CHARS: usize = 4000;
+/// 還沒有回覆的學生訊息最多疊幾則（語音併句或沒能開始這一輪、先存下來的那種）。
+const MAX_UNANSWERED_STACK: i64 = 5;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -34,6 +30,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/conversations/{id}/archive", post(archive))
         .route("/api/conversations/{id}/unarchive", post(unarchive))
         .route("/api/conversations/{id}/messages", post(send_message))
+        .route(
+            "/api/conversations/{id}/messages/{message_id}/edit",
+            post(edit_message),
+        )
 }
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
@@ -147,14 +147,12 @@ pub(crate) struct ConversationPage {
     next_cursor: Option<String>,
 }
 
-/// 分頁參數加上封存篩選。
 #[derive(Deserialize)]
 pub(crate) struct ConversationQuery {
     language: Option<String>,
     #[serde(flatten)]
     page: Pagination,
     archived: Option<String>,
-    /// 只列這個活動的對話
     activity_id: Option<String>,
 }
 
@@ -177,6 +175,8 @@ pub(crate) struct Detail {
     voice_realtime: bool,
     /// 該題目目前的引導問題（S-04.8）；題目已不存在或沒有引導問題時為空
     guiding_questions: Vec<String>,
+    /// 請學生考慮結束討論（與 SSE `done` 的 `suggest_end` 相同）：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束
+    suggest_end: bool,
 }
 
 #[utoipa::path(
@@ -192,12 +192,10 @@ pub(crate) async fn create(
     State(state): State<AppState>,
     Json(b): Json<NewConversation>,
 ) -> Result<(StatusCode, Json<Conversation>), ApiError> {
-    // 來源必須是已發布的活動，或已啟用的題目。
     // 活動列以 FOR SHARE 鎖住到交易結束：教師修改活動題目清單時會鎖同一列再檢查有沒有對話，
     // 所以新對話與題目變更不會同時成立（S-04.7）。
     let mut tx = state.pool.begin().await?;
     // 活動必須在學生所屬教室的名單內；不在名單內與不存在的活動回應相同（不外露資源是否存在，S-14）。
-    // 活動對話的教室取自活動；從題目庫開始的個人練習沒有教室。
     type Source = (Option<Uuid>, Option<Uuid>, Option<Uuid>, String, String);
     let source: Option<Source> =
         match (b.activity_id, b.topic_id) {
@@ -340,7 +338,6 @@ pub async fn owned_conversation(
     owned_conversation_in(&state.pool, user_id, id).await
 }
 
-/// 同 [`owned_conversation`]，可在交易或指定連線中執行。
 pub(crate) async fn owned_conversation_in<'e>(
     conn: impl sqlx::PgExecutor<'e>,
     user_id: Uuid,
@@ -422,14 +419,35 @@ pub(crate) async fn detail(
     // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
     let generating = state.live.is_live(id);
     let messages = load_messages(&state, id).await?;
+    let suggest_end =
+        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,
         messages,
         generating,
-        voice_realtime: state.voice_nodes.any_available(&state).await,
+        voice_realtime: voice_realtime_available(&state).await,
         guiding_questions,
+        suggest_end,
     }))
+}
+
+/// 即時語音可不可用：有健康的獨立語音節點（S-21），或內建引擎／舊 cascade 節點可用。
+async fn voice_realtime_available(state: &AppState) -> bool {
+    if state
+        .voice_service_nodes
+        .session_available(&state.pool)
+        .await
+    {
+        return true;
+    }
+    match &state.voice_engine {
+        // 池化的引擎要 ASR 與 TTS 各有健康節點；注入的假實作（測試）沒有池，視為可用
+        Some(engine) => {
+            !engine.is_pooled() || state.voice_service_nodes.available(&state.pool).await
+        }
+        None => state.voice_nodes.any_available(state).await,
+    }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -437,6 +455,10 @@ pub(crate) struct NewMessage {
     content: String,
     #[serde(default)]
     source: Option<String>,
+    /// 這一回合的對話語言（`zh-TW`／`en`／`es`），通常是學生目前的介面語言；AI 從這一回合起改用它回覆，
+    /// 前面的訊息不翻譯。省略時沿用對話目前的語言。
+    #[serde(default)]
+    language: Option<String>,
 }
 
 #[utoipa::path(
@@ -446,7 +468,7 @@ pub(crate) struct NewMessage {
     summary = "送出學生訊息並以 SSE 串流 AI 回覆",
     params(("id" = Uuid, Path, description = "對話 ID")),
     request_body = NewMessage,
-    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
+    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn send_message(
     RequireStudent(cu): RequireStudent,
@@ -454,17 +476,15 @@ pub(crate) async fn send_message(
     Path(id): Path<Uuid>,
     Json(b): Json<NewMessage>,
 ) -> Result<EventStream, ApiError> {
-    let content = b.content.trim();
-    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(ApiError::invalid_message());
-    }
+    let content = checked_content(&b.content)?;
     let source = match b.source.as_deref() {
         None | Some("text") => "text",
         Some("speech-browser") => "speech-browser",
         Some("speech-openai") => "speech-openai",
         Some(_) => return Err(ApiError::bad_request("invalid_source", "訊息來源不正確")),
     };
-    match submit_message(&state, cu.user.id, id, content, source, false).await? {
+    let language = checked_language(b.language.as_deref())?;
+    match submit_message(&state, cu.user.id, id, content, source, language, false).await? {
         Submitted::Ended(first) => Ok(reply::single_event(first)),
         Submitted::Reply {
             conversation,
@@ -473,7 +493,195 @@ pub(crate) async fn send_message(
     }
 }
 
-/// `submit_message` 的結果。
+/// 學生訊息的內容限制：去掉前後空白後不可空白、最多 [`MAX_MESSAGE_CHARS`] 字。
+fn checked_content(content: &str) -> Result<&str, ApiError> {
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError::invalid_message());
+    }
+    Ok(content)
+}
+
+/// 這一回合的對話語言；省略時沿用對話目前的語言。
+fn checked_language(language: Option<&str>) -> Result<Option<&str>, ApiError> {
+    match language {
+        None => Ok(None),
+        Some(l @ ("zh-TW" | "en" | "es")) => Ok(Some(l)),
+        Some(_) => Err(ApiError::invalid_language()),
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct EditedMessage {
+    /// 修改後的內容；限制與一般送出相同
+    content: String,
+    /// 前端畫面上最後一則訊息的 ID。與資料庫不同時拒絕：另一個分頁已經送出或編輯過，畫面已過期
+    last_message_id: Uuid,
+    /// 同一般送出：這一回合的對話語言，省略時沿用對話目前的語言
+    #[serde(default)]
+    language: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/conversations/{id}/messages/{message_id}/edit",
+    tag = "conversations",
+    summary = "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
+    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+    params(
+        ("id" = Uuid, Path, description = "對話 ID"),
+        ("message_id" = Uuid, Path, description = "所選的學生訊息 ID")
+    ),
+    request_body = EditedMessage,
+    responses(
+        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
+        (status = 400, description = "invalid_message / invalid_language", body = crate::error::ErrorBody),
+        (status = 404, description = "not_found：對話或訊息不存在，或不屬於自己", body = crate::error::ErrorBody),
+        (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody)
+    )
+)]
+pub(crate) async fn edit_message(
+    RequireStudent(cu): RequireStudent,
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(Uuid, Uuid)>,
+    Json(b): Json<EditedMessage>,
+) -> Result<EventStream, ApiError> {
+    let content = checked_content(&b.content)?;
+    let language = checked_language(b.language.as_deref())?;
+    let edit = Edit {
+        message_id,
+        last_seen: b.last_message_id,
+        content,
+        language,
+    };
+    let (conversation, first) = rewind(&state, cu.user.id, id, edit).await?;
+    reply::begin_stream(state, cu.user.id, conversation, first).await
+}
+
+struct Edit<'a> {
+    message_id: Uuid,
+    last_seen: Uuid,
+    content: &'a str,
+    language: Option<&'a str>,
+}
+
+/// 所選訊息的位置與送出它當時的對話狀態（F-43.1）。狀態為空值即功能上線前送出，或是 AI 訊息
+/// （資料庫限制只有學生訊息能存狀態，且四欄一起存）。
+#[derive(FromRow)]
+struct RewindTarget {
+    seq: i64,
+    rewind_stage: Option<i16>,
+    rewind_converge_ready: Option<bool>,
+    rewind_covered_dimensions: Option<Vec<String>>,
+    rewind_turn_count: Option<i32>,
+}
+
+/// 回退＝編輯（S-02.5）：在同一個交易內取得產生回覆的權利、刪除所選訊息之後的所有訊息、
+/// 恢復送出所選訊息當時的對話狀態與回合數，並改寫所選訊息。回傳已反映恢復後狀態的對話，
+/// 與串流的第一個事件（改寫好的學生訊息）。任何檢查失敗都整個回滾，不刪除訊息、也不佔住回覆。
+async fn rewind(
+    state: &AppState,
+    user: Uuid,
+    id: Uuid,
+    edit: Edit<'_>,
+) -> Result<(Conversation, Event), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let mut conversation = crate::classrooms::writable_conversation(&mut tx, user, id).await?;
+    if conversation.status != "active" {
+        return Err(ApiError::conversation_ended());
+    }
+    // 與一般送出共用「同一時間只有一條回覆」；這個 UPDATE 也鎖住對話列，之後的檢查不會被別的送出插隊
+    let claimed = sqlx::query(concat!(
+        "UPDATE conversations SET generating_since = now()
+         WHERE id = $1 AND status = 'active' AND ",
+        generation_unclaimed!(),
+    ))
+    .bind(id)
+    .bind(state.config.generation_stale_secs())
+    .execute(&mut *tx)
+    .await?;
+    if claimed.rows_affected() == 0 {
+        return Err(ApiError::reply_in_progress());
+    }
+    let target: RewindTarget = sqlx::query_as(
+        "SELECT seq, rewind_stage, rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count
+         FROM messages WHERE id = $1 AND conversation_id = $2",
+    )
+    .bind(edit.message_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let (Some(stage), Some(converge_ready), Some(covered), Some(turn)) = (
+        target.rewind_stage,
+        target.rewind_converge_ready,
+        target.rewind_covered_dimensions,
+        target.rewind_turn_count,
+    ) else {
+        return Err(ApiError::conflict(
+            "message_not_editable",
+            "這則訊息不能編輯",
+        ));
+    };
+    // 前端只看得到畫面上顯示的訊息，所以和最後一則「會顯示的」訊息比對
+    let last: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND ",
+        heard_only!(),
+        " ORDER BY seq DESC LIMIT 1",
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if last != Some(edit.last_seen) {
+        return Err(ApiError::conflict(
+            "conversation_changed",
+            "對話已更新，請重新載入",
+        ));
+    }
+    // 之後的訊息以順序判斷，包含畫面上不顯示的列，才不會留下看不到、卻進入 AI 上下文的內容
+    sqlx::query("DELETE FROM messages WHERE conversation_id = $1 AND seq > $2")
+        .bind(id)
+        .bind(target.seq)
+        .execute(&mut *tx)
+        .await?;
+    let message: Message = sqlx::query_as(
+        "UPDATE messages SET content = $2, source = 'text', created_at = now() WHERE id = $1
+         RETURNING id, role, content, source, question_type, created_at",
+    )
+    .bind(edit.message_id)
+    .bind(edit.content)
+    .fetch_one(&mut *tx)
+    .await?;
+    // 回合數取自訊息上存下的值：修改後的訊息就是那一回合，不加 1，也就不會觸發舊規則的回合上限
+    let language: String = sqlx::query_scalar(
+        "UPDATE conversations SET stage = $2, converge_ready = $3, covered_dimensions = $4,
+                turn_count = $5, language = COALESCE($6, language)
+         WHERE id = $1 RETURNING language",
+    )
+    .bind(id)
+    .bind(stage)
+    .bind(converge_ready)
+    .bind(&covered)
+    .bind(turn)
+    .bind(edit.language)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let first = reply::event(
+        "message",
+        serde_json::to_value(SentMessage {
+            message,
+            auto_ended: false,
+        })
+        .map_err(|_| ApiError::internal())?,
+    );
+    conversation.stage = stage;
+    conversation.converge_ready = converge_ready;
+    conversation.turn_count = turn;
+    conversation.language = language;
+    Ok((conversation, first))
+}
+
 pub(crate) enum Submitted {
     /// 達回合上限：對話已結束，不產生回覆。
     Ended(Event),
@@ -484,16 +692,15 @@ pub(crate) enum Submitted {
     },
 }
 
-/// 保存學生訊息並更新回合數；文字與語音對話共用。`answered_only` 時，上一則學生訊息
-/// 還沒有回覆就拒絕：語音對話沒有重試的畫面，不能把新的發言疊上去。
-///
-/// 資料庫往返（不含教室的封存檢查）：`BEGIN`、查詢對話、claim 回合與寫入（一個語句）、`COMMIT`。
+/// 保存學生訊息並更新回合數；文字與語音對話共用。`language` 為 `None` 時沿用對話目前的語言。
+/// `answered_only` 時，上一則學生訊息還沒有回覆就拒絕：語音對話沒有重試的畫面，不能把新的發言疊上去。
 pub(crate) async fn submit_message(
     state: &AppState,
     user: Uuid,
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
     answered_only: bool,
 ) -> Result<Submitted, ApiError> {
     // 封存檢查與寫入在同一個交易內，教室列的共享鎖持續到提交
@@ -503,13 +710,14 @@ pub(crate) async fn submit_message(
         return Err(ApiError::conversation_ended());
     }
     let claimed = if answered_only {
-        claim_answered_turn(&mut tx, state, id, content, source).await?
+        claim_answered_turn(&mut tx, state, id, content, source, language).await?
     } else {
-        claim_turn(&mut tx, state, id, content, source).await?
+        claim_turn(&mut tx, state, id, content, source, language).await?
     };
     let Some(Claimed {
         turn_count: turn,
         stage,
+        language,
         message: m,
         auto_ended,
     }) = claimed
@@ -530,20 +738,40 @@ pub(crate) async fn submit_message(
         summary::spawn_generation(state.clone(), id, 1);
         return Ok(Submitted::Ended(first));
     }
-    // 回合數與階段取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
+    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
     conversation.turn_count = turn;
     conversation.stage = stage;
+    conversation.language = language;
     Ok(Submitted::Reply {
         conversation: Box::new(conversation),
         first,
     })
 }
 
-/// claim 回合並保存學生訊息的結果。
+/// 送出學生訊息時對話的狀態，取自 claim 這一輪時鎖住對話列的 `UPDATE`；
+/// 存進該則訊息，回退到這則時恢復成這些值（S-02.5）。
+#[derive(FromRow)]
+struct TurnState {
+    turn_count: i32,
+    stage: i16,
+    dimension_rules: bool,
+    converge_ready: bool,
+    covered_dimensions: Vec<String>,
+    language: String,
+}
+
+/// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
+macro_rules! turn_state_columns {
+    () => {
+        "turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language"
+    };
+}
+
 #[derive(FromRow)]
 struct Claimed {
     turn_count: i32,
     stage: i16,
+    language: String,
     #[sqlx(flatten)]
     message: Message,
     /// 到達回合上限，對話已在同一個交易內結束並建立總結列
@@ -561,24 +789,27 @@ async fn claim_turn(
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
 ) -> Result<Option<Claimed>, sqlx::Error> {
     sqlx::query_as(concat!(
         "WITH c AS (
              UPDATE conversations SET turn_count = turn_count + 1,
+                    language = COALESCE($6, language),
                     generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
                     status = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
                     ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules
+        "    RETURNING turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language
          ), s AS (
              INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
          ), m AS (
-             INSERT INTO messages (conversation_id, role, content, source)
-             SELECT $1, 'student', $4, $5 FROM c
+             INSERT INTO messages (conversation_id, role, content, source, rewind_stage,
+                                   rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
+             SELECT $1, 'student', $4, $5, c.stage, c.converge_ready, c.covered_dimensions, c.turn_count FROM c
              RETURNING id, role, content, source, question_type, created_at
          )
-         SELECT c.turn_count, c.stage, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
+         SELECT c.turn_count, c.stage, c.language, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
                 m.id, m.role, m.content, m.source, m.question_type, m.created_at
          FROM c, m",
     ))
@@ -587,6 +818,7 @@ async fn claim_turn(
     .bind(state.config.max_turns as i32)
     .bind(content)
     .bind(source)
+    .bind(language)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -599,21 +831,25 @@ async fn claim_answered_turn(
     id: Uuid,
     content: &str,
     source: &str,
+    language: Option<&str>,
 ) -> Result<Option<Claimed>, ApiError> {
     // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
-    let turn: Option<(i32, i16, bool)> = sqlx::query_as(concat!(
+    let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
+                language = COALESCE($4, language),
                 generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, dimension_rules",
+        " RETURNING ",
+        turn_state_columns!(),
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
     .bind(state.config.max_turns as i32)
+    .bind(language)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((turn, stage, dimension_rules)) = turn else {
+    let Some(turn) = turn else {
         return Ok(None);
     };
     // 上面的 UPDATE 鎖住對話列，檢查與寫入之間不會有別的訊息。沒被聽到的回覆也算回覆過
@@ -629,26 +865,41 @@ async fn claim_answered_turn(
             "上一則訊息還沒有回覆",
         ));
     }
-    let message = sqlx::query_as(
-        "INSERT INTO messages (conversation_id, role, content, source)
-         VALUES ($1, 'student', $2, $3)
+    let message = insert_student_message(conn, id, content, source, &turn).await?;
+    let auto_ended = !turn.dimension_rules
+        && turn.turn_count >= state.config.max_turns as i32
+        && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
+    Ok(Some(Claimed {
+        turn_count: turn.turn_count,
+        stage: turn.stage,
+        language: turn.language,
+        message,
+        auto_ended,
+    }))
+}
+
+async fn insert_student_message(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    content: &str,
+    source: &str,
+    turn: &TurnState,
+) -> Result<Message, sqlx::Error> {
+    sqlx::query_as(
+        "INSERT INTO messages (conversation_id, role, content, source, rewind_stage,
+                               rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
+         VALUES ($1, 'student', $2, $3, $4, $5, $6, $7)
          RETURNING id, role, content, source, question_type, created_at",
     )
     .bind(id)
     .bind(content)
     .bind(source)
+    .bind(turn.stage)
+    .bind(turn.converge_ready)
+    .bind(&turn.covered_dimensions)
+    .bind(turn.turn_count)
     .fetch_one(&mut *conn)
-    .await?;
-    // 到達回合上限：不再追問，直接產生總結並結束（S-03.3）
-    let auto_ended = !dimension_rules
-        && turn >= state.config.max_turns as i32
-        && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
-    Ok(Some(Claimed {
-        turn_count: turn,
-        stage,
-        message,
-        auto_ended,
-    }))
+    .await
 }
 
 /// 學生在上一則回覆沒被聽到時接著說的話：存成獨立的一則學生訊息，回合數不變，並取得產生回覆的權利。
@@ -666,17 +917,18 @@ pub(crate) async fn rejoin_message(
     if conversation.status != "active" {
         return Err(ApiError::conversation_ended());
     }
-    let turn: Option<(i32, i16, bool)> = sqlx::query_as(concat!(
+    let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET generating_since = now()
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING turn_count, stage, dimension_rules",
+        " RETURNING ",
+        turn_state_columns!(),
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((turn, stage, _dimension_rules)) = turn else {
+    let Some(turn) = turn else {
         return Err(ApiError::reply_in_progress());
     };
     let last: Option<(String, Option<i32>)> = sqlx::query_as(
@@ -689,16 +941,24 @@ pub(crate) async fn rejoin_message(
     if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
         return Ok(None);
     }
-    let m = sqlx::query_as(
-        "INSERT INTO messages (conversation_id, role, content, source)
-         VALUES ($1, 'student', $2, $3)
-         RETURNING id, role, content, source, question_type, created_at",
+    // 疊在未回覆訊息後面的學生訊息要有上限，避免靠反覆失敗無限累積
+    let unanswered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages
+         WHERE conversation_id = $1 AND role = 'student'
+           AND seq > COALESCE((SELECT max(seq) FROM messages
+                               WHERE conversation_id = $1 AND role <> 'student'), 0)",
     )
     .bind(id)
-    .bind(content)
-    .bind(source)
     .fetch_one(&mut *tx)
     .await?;
+    if unanswered >= MAX_UNANSWERED_STACK {
+        return Err(ApiError::conflict(
+            "unanswered_message",
+            "上一則訊息還沒有回覆",
+        ));
+    }
+    // 回合數不變：接著說的這則與上一則同一回合
+    let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
     tx.commit().await?;
     let first = reply::event(
         "message",
@@ -708,12 +968,41 @@ pub(crate) async fn rejoin_message(
         })
         .map_err(|_| ApiError::internal())?,
     );
-    conversation.turn_count = turn;
-    conversation.stage = stage;
+    conversation.turn_count = turn.turn_count;
+    conversation.stage = turn.stage;
     Ok(Some(Submitted::Reply {
         conversation: Box::new(conversation),
         first,
     }))
+}
+
+/// 語音辨識出來、這一輪卻沒能開始（送出被拒、辨識失敗、連線結束）的發言：存成沒有回覆的學生訊息，
+/// 不產生回覆。這句話已經顯示在學生的畫面上，不存的話重整頁面就消失；存下來之後，學生可以在對話裡按「重試」。
+/// 上一則學生訊息還沒有回覆時疊在後面，回合數不變（同 [`rejoin_message`]）。
+pub(crate) async fn save_unsent_message(
+    state: &AppState,
+    user: Uuid,
+    id: Uuid,
+    content: &str,
+    source: &str,
+    language: Option<&str>,
+) -> Result<(), ApiError> {
+    // 與送出訊息同樣的長度規則；呼叫端不必各自檢查
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError::invalid_message());
+    }
+    let saved = match submit_message(state, user, id, content, source, language, true).await {
+        Err(e) if e.code == "unanswered_message" => {
+            rejoin_message(state, user, id, content, source).await?
+        }
+        other => Some(other?),
+    };
+    // 兩條路徑都順便取得了產生回覆的權利；這裡只存訊息，馬上還回去，重試才拿得到
+    if let Some(Submitted::Reply { conversation, .. }) = saved {
+        reply::release_generation(state, conversation.id).await;
+    }
+    Ok(())
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -738,7 +1027,6 @@ pub(crate) async fn remove(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     // 刪除自己的對話不受教室封存限制（S-14）
-    // 該場的訊息（以及之後的總結與分析）一併刪除
     let r = sqlx::query("DELETE FROM conversations WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(cu.user.id)

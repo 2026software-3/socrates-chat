@@ -7,7 +7,6 @@ import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 /**
- * `--mode e2e`（Playwright）時由 dev server 提供 MSW 的 service worker 腳本。
  * 直接讀 node_modules 裡的檔案，版本永遠與 msw 套件一致，也不必放進 public/（正式建置不會帶到）。
  */
 function mswServiceWorker(): Plugin {
@@ -24,6 +23,29 @@ function mswServiceWorker(): Plugin {
   }
 }
 
+const PURE_NODE_TESTS = [
+  'scripts/design-lint.test.ts',
+  'src/components/vedute/scales.test.ts',
+  'src/features/admin/metrics-model.test.ts',
+  'src/features/admin/trace-model.test.ts',
+  'src/features/books/book-works.test.ts',
+  'src/features/chat/stance-labels.test.ts',
+  'src/features/chat/voice/audio/barge-in.test.ts',
+  'src/features/chat/voice/audio/frame-capture.test.ts',
+  'src/features/chat/voice/audio/microphone.test.ts',
+  'src/features/chat/voice/audio/playback-queue.test.ts',
+  'src/features/chat/voice/audio/speech-detector.test.ts',
+  'src/features/chat/voice/realtime/pcm-player.test.ts',
+  'src/features/chat/voice/realtime/pcm.test.ts',
+  'src/features/chat/voice/realtime/voice-turn.test.ts',
+  'src/features/chat/voice/sentence-splitter.test.ts',
+  'src/i18n/i18n.test.ts',
+  'src/lib/browser-translator.test.ts',
+  'src/lib/poll-store.test.ts',
+  'src/styles/contrast.test.ts',
+  'src/styles/tokens.test.ts',
+]
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), mode === 'e2e' && mswServiceWorker()],
@@ -31,19 +53,39 @@ export default defineConfig(({ mode }) => ({
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
   server: {
-    // 前端與 API 同網域部署（S-08.1）；開發時把 /api 轉給本機的 Rust 後端
-    proxy: { '/api': { target: 'http://127.0.0.1:3000', ws: true } },
+    // 真後端 E2E（playwright.fullstack.config.ts）用 API_PROXY_TARGET 指向它自己的後端
+    proxy: { '/api': { target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000', ws: true } },
   },
   test: {
-    environment: 'jsdom',
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          environment: 'node',
+          pool: 'threads',
+          isolate: false,
+          setupFiles: [],
+          include: PURE_NODE_TESTS,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'ui',
+          environment: 'happy-dom',
+          pool: 'threads',
+          isolate: true,
+          setupFiles: ['./src/test/setup.ts'],
+          include: ['src/**/*.test.{ts,tsx}'],
+          exclude: PURE_NODE_TESTS,
+        },
+      },
+    ],
     globals: true,
-    setupFiles: ['./src/test/setup.ts'],
-    // tests/e2e/ 是 Playwright（npm run test:e2e），不歸 Vitest 跑
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.{ts,tsx}'],
     css: false,
     // 要比 testing-library 的 asyncUtilTimeout（src/test/setup.ts，5 秒）長，否則等不到就先被單一測試逾時截斷
     testTimeout: 15_000,
-    // 固定時區，避免日期斷言隨機器時區而變
     env: { TZ: 'UTC' },
   },
 }))

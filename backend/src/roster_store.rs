@@ -1,5 +1,3 @@
-//! F-28.2 修課名單資料存取：名單屬於教室，同一電子郵件可在多個教室（S-14、S-01.4）。
-//!
 //! 電子郵件一律小寫；呼叫端負責驗證教室的可見性（見 `classroom_store::get_visible`）。
 
 use serde::Serialize;
@@ -270,7 +268,6 @@ pub async fn count_students_matching(
     .await
 }
 
-/// 單一教室名單上的學生人數。
 pub async fn count_in_classroom(pool: &PgPool, classroom_id: Uuid) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM enrollments WHERE classroom_id = $1")
         .bind(classroom_id)

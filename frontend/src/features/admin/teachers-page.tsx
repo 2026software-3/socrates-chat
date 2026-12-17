@@ -21,7 +21,6 @@ import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
 import type { EmailList } from '@/lib/types'
 
-/** 教師管理：新增／移除教師身分（只有管理者進得來）。 */
 export function TeachersPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -76,7 +75,6 @@ export function TeachersPage() {
       reload()
     } catch (err) {
       setRemoveError(err)
-      // 404：已經不在清單裡，關閉對話框並重新載入；其他錯誤留在對話框內，方便重試
       if (isApiError(err) && err.status === 404) {
         setToRemove(undefined)
         reload()

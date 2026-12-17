@@ -1,9 +1,4 @@
-//! 教師 key 路徑的 AI 轉接層（S-03.1「多供應商與教師選模型」、#594）。
-//!
-//! 以 genai 呼叫多家供應商；每次呼叫都用明確的目標（協定家族、端點、模型、key），
-//! 不讀環境變數。系統 key 路徑的 `OpenAiProvider` 不受影響。
-//!
-//! 日誌規則：genai 的錯誤（含 `Display`）可能帶請求內容與回應本文，也就是學生對話原文。
+//! genai 的錯誤（含 `Display`）可能帶請求內容與回應本文，也就是學生對話原文。
 //! 這一層把它轉成自己的 `AiError` 後就丟掉，不記錄、不轉印；genai 自己寫的日誌由
 //! `logging::env_filter` 整個關掉。
 
@@ -25,12 +20,32 @@ use genai::{
 
 use crate::{
     ai::{
-        AiError, AiProvider, AiRequest, AiStream, ChatRole, StructuredCompletion, StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ChatRole, ReplySchema,
+        StructuredCompletion, StructuredRequest,
     },
     diagnostics::Failure,
 };
 
-/// 一次呼叫的目標。`endpoint` 由呼叫端（供應商名單，F-40.3）提供固定端點，這一層不驗證。
+/// 串流時能用 JSON schema 強制回覆格式的供應商（依各家文件）：
+/// OpenAI、xAI、Mistral 走 Chat Completions 的 `response_format: json_schema`；
+/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。
+///
+/// 不納入：Groq（文件寫明結構化輸出不支援串流）、DeepSeek（`response_format` 只有 `json_object`，
+/// 不是 schema）、Together 與 Fireworks（文件沒說明串流下的行為）。這些維持分隔標記格式。
+///
+/// 支援與否有的看模型（Anthropic、Mistral 的少數模型）。模型不接受時請求會被 400／422 拒絕，
+/// 或收下了卻沒照格式回；兩種情況 `reply::generate` 都會改用分隔標記格式重送。
+pub fn adapter_supports_structured_chat(adapter: AdapterKind) -> bool {
+    matches!(
+        adapter,
+        AdapterKind::OpenAI
+            | AdapterKind::Gemini
+            | AdapterKind::Anthropic
+            | AdapterKind::Xai
+            | AdapterKind::Mistral
+    )
+}
+
 #[derive(Clone)]
 pub struct AiTarget {
     adapter: AdapterKind,
@@ -52,6 +67,11 @@ impl AiTarget {
             model: model.into(),
             api_key: api_key.into(),
         }
+    }
+
+    /// 這個目標的供應商串流時能不能用 JSON schema 強制格式，見 [`adapter_supports_structured_chat`]。
+    pub fn supports_structured_chat(&self) -> bool {
+        adapter_supports_structured_chat(self.adapter)
     }
 
     fn service_target(&self) -> ServiceTarget {
@@ -96,7 +116,6 @@ impl From<&Usage> for TokenUsage {
     }
 }
 
-/// 共用的 genai client；每次呼叫再以 `provider` 綁上目標。
 #[derive(Clone)]
 pub struct GenaiClient {
     inner: genai::Client,
@@ -126,15 +145,17 @@ pub struct GenaiProvider {
 }
 
 impl GenaiProvider {
-    /// 最近一次呼叫的用量；沒有回報時兩欄都是 `None`。
     pub fn last_usage(&self) -> TokenUsage {
         *self.usage.lock().expect("usage lock poisoned")
     }
 }
 
-#[async_trait]
-impl AiProvider for GenaiProvider {
-    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+impl GenaiProvider {
+    async fn stream(
+        &self,
+        req: AiRequest,
+        schema: Option<ReplySchema>,
+    ) -> Result<AiStream, AiError> {
         let messages = req
             .messages
             .into_iter()
@@ -144,7 +165,10 @@ impl AiProvider for GenaiProvider {
             })
             .collect();
         let chat_req = ChatRequest::new(messages).with_system(req.system);
-        let options = ChatOptions::default().with_capture_usage(true);
+        let mut options = ChatOptions::default().with_capture_usage(true);
+        if let Some(schema) = schema {
+            options = options.with_response_format(JsonSpec::new(schema.name, schema.schema));
+        }
         let model = self.target.model.clone();
 
         let response = self
@@ -163,9 +187,8 @@ impl AiProvider for GenaiProvider {
             let model = model.clone();
             async move {
                 match event {
-                    Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(chunk.content)),
-                    // 模型開始推理、還沒有正文：算作首個 token，但不帶文字（S-03.5）
-                    Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(String::new())),
+                    Ok(ChatStreamEvent::Chunk(chunk)) => Some(Ok(AiChunk::Text(chunk.content))),
+                    Ok(ChatStreamEvent::ReasoningChunk(_)) => Some(Ok(AiChunk::ReasoningStarted)),
                     Ok(ChatStreamEvent::End(end)) => {
                         if let Some(u) = end.captured_usage {
                             *usage.lock().expect("usage lock poisoned") = TokenUsage::from(&u);
@@ -178,6 +201,25 @@ impl AiProvider for GenaiProvider {
             }
         });
         Ok(stream.boxed())
+    }
+}
+
+#[async_trait]
+impl AiProvider for GenaiProvider {
+    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+        self.stream(req, None).await
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.target.supports_structured_chat()
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.stream(req, Some(schema)).await
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
@@ -200,6 +242,10 @@ impl AiProvider for GenaiProvider {
 
         *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
         let used_model = response.provider_model_iden.model_name.to_string();
+        crate::book_recommendations::trace::record(
+            "ai_usage",
+            serde_json::json!({"model":used_model,"input_tokens":response.usage.prompt_tokens,"output_tokens":response.usage.completion_tokens,"cached_input_tokens":response.usage.prompt_tokens_details.as_ref().and_then(|d|d.cached_tokens),"cache_write_tokens":response.usage.prompt_tokens_details.as_ref().and_then(|d|d.cache_creation_tokens),"reasoning_tokens":response.usage.completion_tokens_details.as_ref().and_then(|d|d.reasoning_tokens)}),
+        );
         let content = response
             .into_first_text()
             .filter(|text| !text.trim().is_empty())
@@ -210,8 +256,6 @@ impl AiProvider for GenaiProvider {
         })
     }
 }
-
-// ---- 錯誤轉換：只留分類與 Retry-After，其餘（含本文）一律丟掉 ----
 
 fn classify(error: &genai::Error) -> AiError {
     if let Some(status) = error.status() {
@@ -225,7 +269,6 @@ fn classify(error: &genai::Error) -> AiError {
                 .and_then(|v| v.trim().parse::<u64>().ok())
         };
         let retry_after = header_number("retry-after").map(Duration::from_secs);
-        // 只取 `error.code` 的字串值；本文其餘部分（含 message）不看也不留
         let code = body_json(body).and_then(|v| {
             v.pointer("/error/code")
                 .and_then(|c| c.as_str())
@@ -245,7 +288,6 @@ fn classify(error: &genai::Error) -> AiError {
         | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
             webc::Error::Reqwest(e) if e.is_timeout() => Failure::Timeout,
             webc::Error::Reqwest(e) if e.is_connect() => Failure::ConnectionFailed,
-            // 供應商正常回應，但內容不是 JSON
             webc::Error::ResponseFailedNotJson { .. }
             | webc::Error::ResponseFailedInvalidJson { .. } => Failure::InvalidOutput,
             _ => Failure::ServiceError,
@@ -261,7 +303,6 @@ fn classify(error: &genai::Error) -> AiError {
                 Failure::ServiceError
             }
         }
-        // 供應商正常回應，但內容無法解析成預期格式
         genai::Error::NoChatResponse { .. }
         | genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
@@ -311,7 +352,7 @@ fn status_class(status: u16, body: Option<&str>) -> Failure {
         408 | 504 => Failure::Timeout,
         429 if is_quota_body(body) => Failure::QuotaExceeded,
         429 => Failure::RateLimited,
-        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型（S-03.1）
+        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
         529 => Failure::RateLimited,
         _ if body_error_type(body, "overloaded_error") => Failure::RateLimited,
         _ => Failure::ServiceError,
@@ -322,7 +363,6 @@ fn body_json(body: Option<&str>) -> Option<serde_json::Value> {
     body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
 }
 
-/// 只比對固定的錯誤類型代碼，本文其餘部分不看也不留。
 fn body_error_type(body: Option<&str>, kind: &str) -> bool {
     body_json(body).is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
 }
@@ -339,7 +379,6 @@ fn body_reason(body: Option<&str>, reason: &str) -> bool {
     })
 }
 
-/// 只認固定的供應商代碼 `insufficient_quota`，本文其餘部分不看也不留。
 fn is_quota_body(body: Option<&str>) -> bool {
     let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
         return false;

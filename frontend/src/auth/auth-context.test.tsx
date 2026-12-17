@@ -7,8 +7,6 @@ import { apiError, makeMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 describe('language picked before logging in', () => {
-  // 伺服器在帳號第一次登入時依 Accept-Language 決定語言（這裡是 en）；
-  // 使用者先在登入頁選了 Español，登入後不能被改回 en
   async function loginAfterPicking(serverLanguage: 'en' | 'es') {
     let loggedIn = false
     const patches: unknown[] = []

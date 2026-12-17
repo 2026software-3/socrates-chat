@@ -18,7 +18,6 @@ const topic = (id: string, over: Partial<Topic> = {}): Topic => ({
   ...over,
 })
 
-/** 有狀態的假後端：記錄 POST／PATCH 的 body。 */
 function mockTopics(initial: Topic[]) {
   const topics = [...initial]
   const calls: { method: string; url: string; body: unknown }[] = []
@@ -44,7 +43,6 @@ function mockTopics(initial: Topic[]) {
 
 const render = () => renderApp(<TopicsPage />)
 
-/** 開啟「新增題目」對話框並回傳它。 */
 async function openCreate() {
   await userEvent.click(screen.getByRole('button', { name: '+ 新增題目' }))
   return screen.findByRole('dialog', { name: '新增題目' })
@@ -420,7 +418,6 @@ describe('TopicsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '停用「Topic 1」' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '停用題目' }))
     await screen.findByText('已停用')
-    // 別的管理者把它改回啟用、改了標題，然後這裡新增題目觸發重新載入
     server.use(http.get('/api/topics', () => HttpResponse.json([topic('1', { title: 'Server title' }), topic('2')])))
     const dialog = await openCreate()
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'N')

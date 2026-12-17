@@ -1,5 +1,3 @@
-//! F-30.6：只儲存通知類型和時間。更正學號的流程可在同一個交易中建立通知。
-
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -36,7 +34,6 @@ pub(crate) struct StudentNotification {
     created_at: DateTime<Utc>,
 }
 
-/// 學生與教師會收到站內通知；只有管理者身分或尚未開通的帳號沒有。
 fn require_recipient(cu: &CurrentUser) -> Result<(), ApiError> {
     if cu.roles.student || cu.roles.teacher {
         Ok(())

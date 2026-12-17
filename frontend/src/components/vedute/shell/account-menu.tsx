@@ -22,10 +22,6 @@ const WORKSPACE_LABEL_KEY = {
   admin: 'nav.workspace.admin',
 } as const
 
-/**
- * Account popover menu anchored below the Topbar right edge (Figma Nav/Account Menu 2063:718):
- * name, role, optional account settings link, multi-role workspace switcher, language, logout.
- */
 export function AccountMenu({
   open,
   me,

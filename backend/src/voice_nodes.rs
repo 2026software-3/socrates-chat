@@ -1,9 +1,4 @@
-//! 語音節點登錄（S-19）：伺服器端語音（cascade）可以有多個節點，管理者不必重啟後端就能新增、
-//! 暫停或移除。這裡放節點清單的記憶體快取、健康探測與選節點的規則；場次數在 `cascade::VoiceSessions`，
-//! 因為「選節點」與「場次加一」必須在同一把鎖內完成。
-//!
-//! 環境變數 `CASCADE_REALTIME_URL`／`CASCADE_LLM_TOKEN` 是固定存在的「環境節點」，不在資料庫。
-//! 健康狀態與場次數都不存資料庫：重啟後每個節點先視為健康，直到探測失敗才降級。
+//! 場次數在 `cascade::VoiceSessions`，因為「選節點」與「場次加一」必須在同一把鎖內完成。
 
 use std::{
     collections::HashMap,
@@ -21,17 +16,15 @@ use crate::{AppState, mutex::lock};
 
 /// 管理 API 的列表以這個固定字串表示環境節點；它也是保留的節點名稱。
 pub const ENV_NODE: &str = "env";
-/// 每次連線嘗試的逾時。瀏覽器 10 秒沒回應就放棄，兩次嘗試加 `session.update` 要放得進去（暫定）。
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-/// 背景探測的間隔與單次逾時（暫定）。
+/// 背景探測的間隔，也是單次探測的逾時。
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(10);
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-/// 連續失敗這麼多次才標為不健康（暫定）；一次成功即恢復。
+/// 連續失敗這麼多次才標為不健康；一次成功即恢復。
 pub const FAILURES_TO_DEGRADE: u32 = 3;
 /// 節點清單的快取時間，也是 `disabled`／刪除之後進行中的場次最慢多久結束。
 pub const LIST_TTL: Duration = Duration::from_secs(2);
 
-/// 節點的識別：環境節點，或登錄表的一列。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NodeId {
     Env,
@@ -39,7 +32,6 @@ pub enum NodeId {
 }
 
 impl fmt::Display for NodeId {
-    /// 日誌只用這個識別，不含網址或名稱以外的內容。
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Env => f.write_str(ENV_NODE),
@@ -130,15 +122,12 @@ pub fn health_url(realtime_url: &str) -> Option<Url> {
 struct Cache {
     nodes: Vec<Node>,
     checked: Option<Instant>,
-    /// 每次 `invalidate()` 加一：讀取開始前記下版本，回來時版本變了就丟棄這次讀到的舊值。
     version: u64,
 }
 
-/// 節點清單的快取與各節點的健康狀態。
 #[derive(Default)]
 pub struct VoiceNodes {
     cache: Mutex<Cache>,
-    /// 連續失敗次數；沒有紀錄代表健康（啟動時先視為健康）
     failures: Mutex<HashMap<NodeId, u32>>,
 }
 
@@ -150,7 +139,6 @@ impl VoiceNodes {
             if cache.checked.is_some_and(|at| at.elapsed() < LIST_TTL) {
                 return cache.nodes.clone();
             }
-            // 先記下檢查時間：資料庫讀不到時也只每個 TTL 重試一次
             cache.checked = Some(Instant::now());
             cache.version
         };
@@ -258,7 +246,6 @@ impl VoiceNodes {
             .any(|n| n.id == id && n.status != NodeStatus::Disabled)
     }
 
-    /// 探測一次所有 `active` 與 `draining` 節點。
     pub async fn probe_all(&self, state: &AppState) {
         let nodes: Vec<_> = self
             .all(state)
@@ -281,7 +268,6 @@ impl VoiceNodes {
                 )
                 .await;
                 if !ok {
-                    // 只記節點識別與原因類別，不記網址
                     tracing::warn!(node = %node.id, "voice node health probe failed");
                 }
                 self.record_probe(node.id, ok);
@@ -298,13 +284,11 @@ impl VoiceNodes {
 static PROBE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(PROBE_TIMEOUT)
-        // 3xx 不算健康，也不要被導去別處
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap_or_default()
 });
 
-/// 健康端點回 2xx 才算健康。
 async fn probe(realtime_url: &str) -> bool {
     let Some(url) = health_url(realtime_url) else {
         return false;
@@ -316,7 +300,6 @@ async fn probe(realtime_url: &str) -> bool {
     req.send().await.is_ok_and(|res| res.status().is_success())
 }
 
-/// 背景探測：每 10 秒一輪。
 pub fn spawn(state: &AppState) {
     let state = state.clone();
     tokio::spawn(async move {

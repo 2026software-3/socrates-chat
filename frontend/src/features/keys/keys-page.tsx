@@ -24,13 +24,11 @@ import { useAbortOnUnmount } from '@/lib/use-abort-on-unmount'
 import type { AiProvider, KeyStatus, TeacherKey } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
-/** 狀態徽章：`ok` 之外都是無法使用或受限制的原因類別。 */
 export function StatusBadge({ status }: { status: KeyStatus }) {
   const t = useT()
   return <Badge variant={status === 'ok' ? 'secondary' : 'destructive'}>{t(`keys.status.${status}` as MessageKey)}</Badge>
 }
 
-/** 教師管理自己的 API key：新增、更換、刪除、測試、看用量（F-40.1，S-03.1）。 */
 export function KeysPage() {
   const t = useT()
   const { lang } = useI18n()
@@ -85,7 +83,6 @@ export function KeysPage() {
     try {
       await api.put(`/api/teacher/keys/${encodeURIComponent(toReplace.id)}`, { key: replaceSecret })
       setNotice(t('keys.replace.done', { provider: nameOf(toReplace.provider) }))
-      // 舊 key 的測試結果不適用於新 key
       const replaced = toReplace.id
       setResults((r) => {
         const next = { ...r }
@@ -126,10 +123,8 @@ export function KeysPage() {
     try {
       const res = await api.post<{ result: 'usable' | 'connection_failed' }>(`/api/teacher/keys/${encodeURIComponent(key.id)}/test`, undefined, signal)
       setResults((r) => ({ ...r, [key.id]: res.result }))
-      // 測試可用時後端會清掉先前記下的失敗狀態：重新載入清單，狀態標籤才會更新
       if (res.result === 'usable') keys.reload()
     } catch (err) {
-      // 離開頁面時請求被中止：不更新畫面
       if (isAbortError(err) || signal?.aborted) return
       setResults((r) => ({ ...r, [key.id]: { error: err } }))
     } finally {

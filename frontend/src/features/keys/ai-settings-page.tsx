@@ -18,7 +18,6 @@ import { useFetch } from '@/lib/use-fetch'
 const MAX_FALLBACKS = 3
 const EMPTY: ModelRef = { provider: '', model: '' }
 
-/** 教室的 AI 模型與備援設定（F-40.4，S-03.1）：只有教室建立者（教師）進得來。 */
 export function ClassroomAiSettingsPage() {
   const t = useT()
   const { classroomId = '' } = useParams()
@@ -69,7 +68,7 @@ export function ClassroomAiSettingsPage() {
   )
 }
 
-function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
+export function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
   if (target === 'primary') return t('aiSettings.primary')
   const m = /^fallback_(\d)$/.exec(target ?? '')
   return m ? t('aiSettings.fallbackN', { n: m[1] }) : undefined
@@ -97,7 +96,6 @@ function SettingsForm({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<unknown>()
   const [saved, setSaved] = useState(false)
-  // 驗證是背景工作（S-20）：通過才套用；可離開此頁，回來時從全域進行中清單接回同一個工作
   const { running: verifying, watch } = useWatchedJob(
     'classroom_ai_verify',
     (scope) => scope.classroom_id === classroomId,
@@ -117,7 +115,6 @@ function SettingsForm({
   const chosen = [primary, ...fallbacks]
   const filled = chosen.every((m) => m.provider && m.model.trim())
   const missingKey = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !haveKey.has(p)))]
-  // 第一次為教室選定某家供應商（含備援）時要確認學生的對話內容會送往它
   const needConfirm = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !settings.confirmed_providers.includes(p)))]
   const canSave = !archived && !saving && filled && missingKey.length === 0 && (needConfirm.length === 0 || confirmed)
 
@@ -286,7 +283,6 @@ function SettingsForm({
   )
 }
 
-/** 供應商＋模型欄位；模型欄位有供應商的清單時可挑選，取不到時退回純文字輸入。 */
 export function ModelFields({
   listPath = '/api/teacher/keys/models',
   legend,
@@ -296,7 +292,6 @@ export function ModelFields({
   disabled,
   onChange,
 }: {
-  /** 取得模型清單的端點（加上 `?provider=`）；教師用自己的 key，管理者的系統 AI 頁用系統 key */
   listPath?: string
   legend?: string
   idPrefix: string
@@ -306,7 +301,6 @@ export function ModelFields({
   onChange: (patch: Partial<ModelRef>) => void
 }) {
   const t = useT()
-  // 模型清單只是輸入建議：取不到（沒有 key、供應商不提供、逾時）就是純文字輸入，儲存時仍由後端驗證
   const list = useFetch<ModelList>(
     value.provider ? `${listPath}?provider=${encodeURIComponent(value.provider)}` : null,
   )

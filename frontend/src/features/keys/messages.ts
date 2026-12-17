@@ -1,6 +1,5 @@
 import { defineMessages } from '@/i18n/define'
 
-/** 教師自備 API key、AI 用量、教室 AI 設定與管理者的 key 檢視（F-40，S-03.1）。 */
 export const keysMessages = defineMessages({
   'zh-TW': {
     'keys.nav': 'API key',
@@ -123,7 +122,9 @@ export const keysMessages = defineMessages({
     'systemAi.model.save': '驗證並儲存',
     'systemAi.model.saving': '驗證中…',
     'systemAi.model.clear': '清除設定',
-    'systemAi.model.note': '儲存前會用該供應商的一把系統 key 送一次最小請求驗證，會產生少量費用。',
+    'systemAi.model.note': '儲存前會對主模型與每個備援，各用該供應商的一把系統 key 送一次最小請求驗證，會產生少量費用；每個用到的供應商都要先新增系統 key。',
+    'systemAi.fallbackHelp': '主模型的 key 受限制、額度用盡或失效時，依序改用備援；備援可以是其他供應商，使用該供應商的系統 key。最多 3 個。',
+    'systemAi.source.fallbacks': '備援：{list}。',
     'systemAi.modelSaved': '已儲存系統模型。',
     'systemAi.modelCleared': '已清除，系統用途的 AI 暫時無法使用，直到重新設定。',
     'systemAi.keys.title': '系統 key',
@@ -260,7 +261,9 @@ export const keysMessages = defineMessages({
     'systemAi.model.save': 'Verify and save',
     'systemAi.model.saving': 'Verifying…',
     'systemAi.model.clear': 'Clear configuration',
-    'systemAi.model.note': 'Before saving, one system key of that provider is used for a minimal request, which costs a little.',
+    'systemAi.model.note': 'Before saving, the primary model and every fallback each get a minimal request using one system key of their provider, which costs a little. Add a system key for every provider you use first.',
+    'systemAi.fallbackHelp': 'When the primary model’s keys are rate limited, out of quota or invalid, fallbacks are used in order. A fallback can be another provider and uses that provider’s system keys. Up to 3.',
+    'systemAi.source.fallbacks': 'Fallbacks: {list}.',
     'systemAi.modelSaved': 'System model saved.',
     'systemAi.modelCleared': 'Cleared. AI for system purposes is unavailable until you configure it again.',
     'systemAi.keys.title': 'System keys',
@@ -397,7 +400,9 @@ export const keysMessages = defineMessages({
     'systemAi.model.save': 'Verificar y guardar',
     'systemAi.model.saving': 'Verificando…',
     'systemAi.model.clear': 'Borrar configuración',
-    'systemAi.model.note': 'Antes de guardar se envía una solicitud mínima con una clave de sistema de ese proveedor, lo que cuesta un poco.',
+    'systemAi.model.note': 'Antes de guardar, el modelo principal y cada respaldo reciben una solicitud mínima con una clave de sistema de su proveedor, lo que cuesta un poco. Añade primero una clave de sistema para cada proveedor que uses.',
+    'systemAi.fallbackHelp': 'Cuando las claves del modelo principal están limitadas, sin cuota o inválidas, se usan los respaldos en orden. Un respaldo puede ser de otro proveedor y usa las claves de sistema de ese proveedor. Hasta 3.',
+    'systemAi.source.fallbacks': 'Respaldos: {list}.',
     'systemAi.modelSaved': 'Modelo del sistema guardado.',
     'systemAi.modelCleared': 'Borrado. La IA para usos del sistema no estará disponible hasta que la configures de nuevo.',
     'systemAi.keys.title': 'Claves del sistema',

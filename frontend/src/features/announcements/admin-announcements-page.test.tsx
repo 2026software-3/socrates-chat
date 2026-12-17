@@ -31,7 +31,6 @@ const row = (over: Partial<Row> = {}): Row => ({
   ...over,
 })
 
-/** 有狀態的假後端：記錄寫入請求。 */
 function mockBackend(initial: Row[], maintenance = false) {
   const rows = [...initial]
   const state = { maintenance }
@@ -102,7 +101,6 @@ describe('AdminAnnouncementsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '發佈公告' }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0].body).toMatchObject({ kind: 'downtime', text_zh_tw: '明晚停機更新' })
-    // 沒填起訖時不送，由後端預設為立即開始、不結束
     expect(calls[0].body).not.toHaveProperty('ends_at')
     expect(calls[0].body).not.toHaveProperty('starts_at')
     expect(await screen.findByText('明晚停機更新')).toBeInTheDocument()
@@ -198,7 +196,6 @@ describe('AdminAnnouncementsPage', () => {
     render()
     await userEvent.click(await screen.findByRole('button', { name: '重新翻譯「翻譯中的公告」' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
-    // 仍標示待完成，可以再按一次
     expect(screen.getByRole('button', { name: '重新翻譯「翻譯中的公告」' })).toBeEnabled()
   })
 })

@@ -12,9 +12,7 @@ export type BuildingMeta = {
   id: BuildingId
   latin: string
   plate: PlateId
-  /** Focal point matching prototypes/c-interior/index.html POS & ISSUES.md §2.3. */
   pos: string
-  /** Pigment wash matching DESIGN.md 頁首淡彩. */
   wash: HeaderWash
 }
 
@@ -31,6 +29,7 @@ export const BUILDINGS: Record<BuildingId, BuildingMeta> = {
 export type AreaSubTab = {
   to: string
   labelKey: MessageKey
+  matchPrefix?: boolean
 }
 
 export type ShellArea = {
@@ -38,17 +37,15 @@ export type ShellArea = {
   numeral: string
   to: string
   labelKey: MessageKey
-  /** Compact label used on the mobile Plaza tab when this non-frequent area is current. */
   shortLabelKey?: MessageKey
   building: BuildingId
-  /** Grouped sub-pages shown as a Nav/Tab Item row under PageHeader. */
   subTabs?: AreaSubTab[]
 }
 
 export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
   student: [
     { id: 'classrooms', numeral: 'I', to: '/', labelKey: 'shell.area.student.classrooms', building: 'basilica' },
-    { id: 'practice', numeral: 'II', to: '/#practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
+    { id: 'practice', numeral: 'II', to: '/practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
     { id: 'conversations', numeral: 'III', to: '/conversations', labelKey: 'shell.area.student.conversations', building: 'rostra' },
     {
       id: 'tasks',
@@ -165,15 +162,18 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
       building: 'rostra',
       subTabs: [
         { to: '/admin/diagnostics', labelKey: 'admin.nav.diagnostics' },
+        { to: '/admin/diagnostics/fingerprints', labelKey: 'admin.fp.link' },
+        { to: '/admin/traces', labelKey: 'admin.trace.link', matchPrefix: true },
         { to: '/admin/services', labelKey: 'admin.nav.services' },
         { to: '/admin/metrics', labelKey: 'admin.nav.metrics' },
+        { to: '/admin/ai-jobs', labelKey: 'admin.nav.aiJobs' },
+        { to: '/admin/audit-logs', labelKey: 'admin.nav.auditLogs' },
         { to: '/admin/complaints', labelKey: 'complaints.admin.nav' },
       ],
     },
   ],
 }
 
-/** Three frequent areas shown in the mobile bottom TabBar, always in plate numeral order. */
 export const FREQUENT_AREA_IDS: Record<ShellRole, readonly string[]> = {
   student: ['classrooms', 'practice', 'conversations'],
   teacher: ['classrooms', 'topics', 'summaries'],
@@ -196,10 +196,6 @@ function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
 }
 
-/**
- * Resolves which role's legend to display: follows the current route path
- * (`/admin/*` → admin, `/teacher/*` → teacher, otherwise student → teacher → admin).
- */
 export function resolveShellRole(pathname: string, roles: Roles): ShellRole {
   if (matchesPrefix(pathname, '/admin') && roles.admin) return 'admin'
   if (matchesPrefix(pathname, '/teacher') && roles.teacher) return 'teacher'
@@ -214,6 +210,8 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
 
   if (role === 'student') {
     if (pathname === '/') return hash === '#practice' ? byId('practice') : byId('classrooms')
+    if (matchesPrefix(pathname, '/classrooms')) return byId('classrooms')
+    if (matchesPrefix(pathname, '/practice')) return byId('practice')
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')
     if (matchesPrefix(pathname, '/tasks')) return byId('tasks')
@@ -246,8 +244,11 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
   }
   if (
     matchesPrefix(pathname, '/admin/diagnostics') ||
+    matchesPrefix(pathname, '/admin/traces') ||
     matchesPrefix(pathname, '/admin/services') ||
     matchesPrefix(pathname, '/admin/metrics') ||
+    matchesPrefix(pathname, '/admin/ai-jobs') ||
+    matchesPrefix(pathname, '/admin/audit-logs') ||
     matchesPrefix(pathname, '/admin/complaints')
   ) {
     return byId('logs')
@@ -255,10 +256,13 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
   return undefined
 }
 
-/** Shows the area's grouped sub-tabs only on its top-level sub-page routes, not deep detail pages. */
 export function resolveAreaSubTabs(area: ShellArea | undefined, pathname: string): AreaSubTab[] | undefined {
   if (!area?.subTabs?.length) return undefined
-  return area.subTabs.some((tab) => pathname === tab.to) ? area.subTabs : undefined
+  return area.subTabs.some(
+    (tab) => tab.to === pathname || (tab.matchPrefix === true && pathname.startsWith(`${tab.to}/`)),
+  )
+    ? area.subTabs
+    : undefined
 }
 
 export type FocusConfig = {
@@ -273,7 +277,6 @@ const CONVERSATION_RE = /^\/conversations\/([^/]+)$/
 const TRANSCRIPT_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/conversations\/([^/]+)$/
 const STUDENT_SUMMARY_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/students\/([^/]+)$/
 
-/** Focus shell applies to single-document reading/writing pages: conversation, transcript, and student summary. */
 export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConfig | null {
   if (CONVERSATION_RE.test(pathname)) {
     return {
@@ -309,7 +312,6 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
   return null
 }
 
-/** Other workspace roles a multi-role user can switch into via Nav/Account Menu. */
 export function availableSwitchRoles(roles: Roles, current: ShellRole): ShellRole[] {
   const all: ShellRole[] = []
   if (roles.student) all.push('student')

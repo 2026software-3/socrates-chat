@@ -24,32 +24,21 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
   Element.prototype.scrollIntoView = () => {}
 }
 
-// 前後端契約：每個 MSW 假回應與前端送出的 JSON 請求本文，都用 docs/api/openapi.json 驗證，有不符就讓該測試失敗。
-// 限制：只檢查 JSON（非 JSON 的回應、語音音檔等請求本文不檢查），也不涵蓋 Playwright 用的瀏覽器 MSW（src/test/browser.ts）。
-// 契約檢查器（19k 行的快照＋Ajv）等到第一個 /api JSON 請求才載入，不碰 API 的測試檔不用付這筆啟動成本。
-
-/** 不檢查的測試檔：用虛構端點（`/api/x`、`/api/ok`…）測 HTTP 客戶端本身，不是真實 API。 */
 const CONTRACT_EXEMPT_FILE = 'src/lib/api.test.ts'
 
 type Contract = typeof import('@/test/contract')
 const pendingChecks: Promise<string[]>[] = []
-// 只在要檢查的測試內收集；測試結束、元件卸載之後才完成的回應（被中止的請求）不歸給任何測試，否則會算到下一個測試頭上
 let accepting = false
 beforeEach(() => {
   const testPath = expect.getState().testPath
-  // 取不到測試檔路徑就無法判斷要不要檢查；寧可大聲失敗，不能悄悄略過
   if (testPath === undefined) throw new Error('取不到 testPath，無法套用 MSW 契約檢查')
   accepting = !testPath.replaceAll('\\', '/').endsWith(CONTRACT_EXEMPT_FILE)
 })
 
-/** 這個請求（或回應）要不要檢查：收集中、是 `/api/` 底下、且本文宣告為 JSON。 */
 const shouldCheck = (pathname: string, headers: Headers) =>
   accepting && pathname.startsWith('/api/') && (headers.get('content-type') ?? '').includes('json')
 
-/**
- * 在 handler 讀走本文之前就複製，之後才解析並驗證。檢查器自己丟的例外（契約或程式本身的問題）
- * 當成違反回報，不可悄悄通過。
- */
+/** 在 handler 讀走本文之前就複製，之後才解析並驗證。 */
 function queueCheck(source: Request | Response, label: string, validate: (contract: Contract, body: unknown) => string[]) {
   const copy = source.clone()
   pendingChecks.push(
@@ -78,7 +67,6 @@ server.events.on('response:mocked', ({ request, response }) => {
   queueCheck(response, `${request.method} ${pathname} 的回應`, (c, body) => c.contractViolations(request.method, pathname, response.status, body))
 })
 
-// 沒有被處理的請求一律報錯，避免測試悄悄打到真的網路
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(async () => {
   const violations = [...new Set((await Promise.all(pendingChecks.splice(0))).flat())]

@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// 產生 docs/design/figma-map.md（Figma 節點對照表與功能地圖）。不需安裝任何套件。
-//
 //   node scripts/figma-map/build.mjs          # 重新產生文件
 //   node scripts/figma-map/build.mjs --check  # 只檢查：文件是否最新、每個 frame 都有歸屬、列出的檔案都存在
-//
-// 輸入：frames/*.txt（用 dump-frames.figma.js 從 Figma 唯讀匯出）與 screens.mjs（人工維護的對照）。
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -136,7 +132,6 @@ for (const page of pages) {
     const states = byScreen.get(s)
     if (states.size === 0) problems.push(`${page.title}：畫面「${s.name}」沒有任何 frame`)
     const statuses = [...states.keys()].map((st) => statusOf(s, st))
-    // 有「· 管理者」版本的畫面，已有路由時必須同時列出 /admin（尚無路由的不檢查）
     if (s.route && [...states.keys()].some((st) => st.endsWith(' · 管理者')) && !s.route.includes('/admin'))
       problems.push(`${page.title}：「${s.name}」有管理者版本的 frame，但路由沒有列出 /admin`)
     out(`| ${s.name} | ${routeCell(s)} | ${s.feature ? code(s.feature.replace(/^features\//, '')) : '—'} | ${testsCell(s)} | ${issueLink(s.issue)}${s.unclear ? '（待確認）' : ''} | ${summarize(statuses)} |`)
@@ -182,10 +177,10 @@ for (const [route, file, what] of routesWithoutFigma) {
 }
 out('')
 
-/** 從 idx 起找第一個 open 字元，跳過註解與字串，回傳配對 close 之間的內容。 */
-function blockAfter(src, idx, open, close) {
+function firstBracketContents(src, searchFrom, open, close) {
   let depth = 0
-  for (let i = idx; i < src.length; i++) {
+  let contentStart = -1
+  for (let i = searchFrom; i < src.length; i++) {
     const ch = src[i]
     if (ch === '/' && src[i + 1] === '/') {
       i = src.indexOf('\n', i + 2)
@@ -203,9 +198,9 @@ function blockAfter(src, idx, open, close) {
       continue
     }
     if (ch === open) {
-      if (depth++ === 0) idx = i + 1
+      if (depth++ === 0) contentStart = i + 1
     } else if (ch === close && depth > 0 && --depth === 0) {
-      return src.slice(idx, i)
+      return src.slice(contentStart, i)
     }
   }
   return null
@@ -222,10 +217,6 @@ function resolveFeatureFile(spec) {
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/.*/g, '')
 
-/**
- * 從前端原始碼讀出實際註冊的路由：app/routes.tsx 的 <Route path>（導向舊網址的 Navigate 不算）與 index route、
- * app/routes.tsx 的 features 陣列所註冊各功能模組的 `path: '...'`，以及 classroomRoutes(prefix) 展開的教室路由。
- */
 function frontendRoutes() {
   const read = (p) => readFileSync(join(srcRoot, p), 'utf8')
   const routes = new Set()
@@ -260,7 +251,7 @@ function frontendRoutes() {
     }
   }
   const featuresDecl = app.match(/\bconst\s+features\b[^=]*=/)
-  const featuresBody = featuresDecl ? blockAfter(app, featuresDecl.index + featuresDecl[0].length, '[', ']') : null
+  const featuresBody = featuresDecl ? firstBracketContents(app, featuresDecl.index + featuresDecl[0].length, '[', ']') : null
   const featureIds = featuresBody ? stripComments(featuresBody).match(/[A-Za-z_$][\w$]*/g) ?? [] : []
   if (featureIds.length === 0) problems.push('讀不到 app/routes.tsx 的 features 陣列，請更新 build.mjs 的 frontendRoutes()')
 
@@ -274,9 +265,9 @@ function frontendRoutes() {
     }
     const src = read(file)
     const decl = src.match(new RegExp(`\\bconst\\s+${exportName}\\b[^=]*=`))
-    const obj = decl ? blockAfter(src, decl.index + decl[0].length, '{', '}') : null
+    const obj = decl ? firstBracketContents(src, decl.index + decl[0].length, '{', '}') : null
     const routesField = obj?.match(/\broutes\s*:/)
-    const routesArr = routesField ? blockAfter(obj, routesField.index + routesField[0].length, '[', ']') : null
+    const routesArr = routesField ? firstBracketContents(obj, routesField.index + routesField[0].length, '[', ']') : null
     if (routesArr === null) {
       problems.push(`讀不到 ${file} 中 ${exportName}.routes，請更新 build.mjs 的 frontendRoutes()`)
       continue
@@ -295,7 +286,6 @@ function frontendRoutes() {
   return routes
 }
 
-/** 從路由欄位文字取出路徑（例如「`/teacher/classrooms`、`/admin/classrooms`（對話框）」）。 */
 const pathsIn = (text) => (text ?? '').match(/\/[A-Za-z0-9_/:.-]*/g) ?? []
 
 const actualRoutes = frontendRoutes()

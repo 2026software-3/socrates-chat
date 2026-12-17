@@ -12,7 +12,6 @@ import { server } from '@/test/server'
 const RADAR = '/api/conversations/c1/radar'
 const RETRY = '/api/conversations/c1/radar/retry'
 
-/** 依序回傳雷達圖狀態；最後一個會一直重複。 */
 function mockRadar(...list: RadarView[]) {
   let i = 0
   const calls = { count: 0 }
@@ -26,7 +25,6 @@ function mockRadar(...list: RadarView[]) {
 }
 
 function renderPanel(opts: { lang?: Lang; maxPollMs?: number } = {}) {
-  // 介面語言跟著帳號語言
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(<RadarPanel conversationId="c1" pollMs={5} maxPollMs={opts.maxPollMs ?? 2000} />)
 }
@@ -39,7 +37,6 @@ describe('RadarPanel: calculation status', () => {
     expect(await screen.findByText('正在計算雷達圖…')).toBeInTheDocument()
     expect(await screen.findByTestId('radar-chart')).toBeInTheDocument()
     expect(screen.queryByText('正在計算雷達圖…')).not.toBeInTheDocument()
-    // 完成後不再輪詢
     const settled = calls.count
     await delay(40)
     expect(calls.count).toBe(settled)
@@ -109,7 +106,6 @@ describe('RadarPanel: manual retry', () => {
 
     const button = screen.getByRole('button', { name: '重新計算雷達圖' })
     mockRadar(makeRadarState('pending'), makeRadar())
-    // 等待中重複點擊不會重複送出
     await userEvent.click(button)
     await userEvent.click(button)
     expect(await screen.findByTestId('radar-chart')).toBeInTheDocument()
@@ -151,7 +147,6 @@ describe('RadarPanel: manual retry', () => {
     expect(await screen.findByText(/這個題目的分析維度尚未完成/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '計算雷達圖' })).not.toBeInTheDocument()
 
-    // 維度完成後再檢查：可以手動觸發補算
     mockRadar(makeRadarState('not_started', true))
     await userEvent.click(screen.getByRole('button', { name: '再檢查一次' }))
     expect(await screen.findByText('這場對話的雷達圖還沒有計算。')).toBeInTheDocument()

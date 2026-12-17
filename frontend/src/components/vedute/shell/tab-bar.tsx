@@ -25,11 +25,6 @@ function PlazaMiniIcon() {
   )
 }
 
-/**
- * Mobile (<768) bottom TabBar (Figma Nav/Tab Bar 2884:2655):
- * 60px interactive row + 3px double ink top rule + env(safe-area-inset-bottom) paper fill.
- * Nothing tappable sits inside the home-indicator safe area.
- */
 export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: TabBarProps) {
   const t = useT()
   const plazaBtnRef = useRef<HTMLButtonElement>(null)

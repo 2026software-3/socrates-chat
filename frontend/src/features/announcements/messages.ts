@@ -2,7 +2,6 @@ import { defineMessages } from '@/i18n/define'
 
 export const announcementsMessages = defineMessages({
   'zh-TW': {
-    // 橫幅與維護頁
     'announcements.region': '公告',
     'announcements.dismiss': '關閉公告',
     'maintenance.title': '系統維護中',
@@ -12,7 +11,6 @@ export const announcementsMessages = defineMessages({
     'login.maintenanceNotice': '系統維護中，目前僅管理者可登入。',
     'login.error.maintenance': '系統維護中，目前僅管理者可登入。',
     'error.maintenance': '系統維護中，請稍後再試。',
-    // 管理者頁面
     'admin.nav.announcements': '公告與維護',
     'admin.announcements.title': '公告與維護',
     'admin.maintenance.title': '維護模式',

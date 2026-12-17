@@ -1,5 +1,3 @@
-//! 開放給教師的 AI 供應商名單與驗證探測（F-40.3，#595；S-03.1「多供應商與教師選模型」）。
-//!
 //! 名單寫死在程式裡，不跟著 genai 升級增加，也不開放自訂 base URL：每家只用「單一 API key＋固定 https 端點」。
 //! 排除 ollama 與 ollama_cloud、omlx（本機端點，SSRF）、vertex、bedrock、github_copilot、opencode_go（不是單一 key），
 //! `openai_resp` 併入 OpenAI（名單只用 Chat Completions）。cohere 走自己的協定，這一版不納入。
@@ -20,7 +18,6 @@ use crate::{
 
 #[derive(Debug, Clone, Copy)]
 pub struct Provider {
-    /// 識別碼：小寫英數、底線、連字號（與資料庫的格式限制一致）。
     pub id: &'static str,
     pub name: &'static str,
     pub adapter: AdapterKind,
@@ -89,12 +86,10 @@ pub fn providers() -> &'static [Provider] {
     &PROVIDERS
 }
 
-/// 依識別碼精確查找（區分大小寫）。
 pub fn find(id: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.id == id)
 }
 
-/// 探測的逾時：key 認證測試整體、以及模型驗證的每一步。
 pub const KEY_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MODEL_STEP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -110,13 +105,11 @@ pub async fn verify_key(provider: &Provider, key: &str) -> KeyCheck {
     verify_key_at(provider.endpoint, provider.adapter, key, KEY_CHECK_TIMEOUT).await
 }
 
-/// 讓路由可以在測試中換掉真正的對外探測。
 #[async_trait::async_trait]
 pub trait KeyVerifier: Send + Sync {
     async fn verify_key(&self, provider: &Provider, key: &str) -> KeyCheck;
 }
 
-/// 實際呼叫供應商模型清單端點的探測。
 pub struct HttpKeyVerifier;
 
 #[async_trait::async_trait]
@@ -126,7 +119,6 @@ impl KeyVerifier for HttpKeyVerifier {
     }
 }
 
-/// 讓路由可以在測試中換掉真正的模型驗證（會對供應商送出少量請求）。
 #[async_trait::async_trait]
 pub trait ModelVerifier: Send + Sync {
     async fn verify_model(
@@ -193,12 +185,10 @@ fn authenticated(
     }
 }
 
-/// 模型清單最多回傳幾個、單一 ID 最長幾個字元（與儲存時的模型名稱上限一致）、回應最大位元組數。
 pub const MODEL_LIST_MAX: usize = 500;
 const MODEL_ID_MAX_CHARS: usize = 200;
 const MODEL_LIST_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-/// 取不到模型清單（key 無效、供應商不支援清單端點、逾時、回應異常）。不分原因：前端一律退回手動輸入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListUnavailable;
 
@@ -207,7 +197,6 @@ pub async fn list_models(provider: &Provider, key: &str) -> Result<Vec<String>, 
     list_models_at(provider.endpoint, provider.adapter, key, KEY_CHECK_TIMEOUT).await
 }
 
-/// 讓路由可以在測試中換掉真正的清單查詢。
 #[async_trait::async_trait]
 pub trait ModelLister: Send + Sync {
     async fn list_models(
@@ -329,7 +318,6 @@ fn parse_models(adapter: AdapterKind, body: &serde_json::Value) -> Vec<String> {
     ids
 }
 
-/// 模型驗證失敗的原因碼；前端再翻成文字。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelCheckError {
     AuthFailed,
@@ -367,7 +355,6 @@ pub async fn verify_model(
     .await
 }
 
-/// 區分原因靠 HTTP 狀態碼與錯誤分類；各家細節以假服務測試固定，實際供應商的行為待實測（PR 標示）。
 async fn verify_model_at(
     endpoint: &str,
     adapter: AdapterKind,
@@ -385,14 +372,12 @@ async fn verify_model_at(
 }
 
 const PROBE_ATTEMPTS: usize = 3;
-/// 重試前的等待；測試裡不等，讓失敗情境不拖慢測試。
 const PROBE_RETRY_DELAY: Duration = if cfg!(test) {
     Duration::ZERO
 } else {
     Duration::from_millis(800)
 };
 
-/// 一次探測的失敗：驗證原因，以及是否為值得重試的暫時性錯誤。
 struct ProbeFailure {
     reason: ModelCheckError,
     transient: bool,
@@ -433,7 +418,6 @@ where
     }
 }
 
-/// 串流探測：要有事件串流與至少一段文字。
 async fn probe_stream(
     provider: &crate::genai_provider::GenaiProvider,
     step_timeout: Duration,
@@ -450,7 +434,7 @@ async fn probe_stream(
             .await?;
         let mut got_text = false;
         while let Some(item) = stream.next().await {
-            if !item?.is_empty() {
+            if matches!(item?, crate::ai::AiChunk::Text(t) if !t.is_empty()) {
                 got_text = true;
             }
         }
@@ -459,7 +443,6 @@ async fn probe_stream(
     match tokio::time::timeout(step_timeout, step).await {
         Err(_) => Err(ProbeFailure::definitive(ModelCheckError::Other)),
         Ok(Ok(true)) => Ok(()),
-        // 串流結束卻沒有任何文字：視為不支援串流
         Ok(Ok(false)) => Err(ProbeFailure::definitive(
             ModelCheckError::StreamingUnsupported,
         )),
@@ -476,7 +459,6 @@ async fn probe_stream(
     }
 }
 
-/// JSON 結構化輸出探測。
 async fn probe_json(
     provider: &crate::genai_provider::GenaiProvider,
     step_timeout: Duration,

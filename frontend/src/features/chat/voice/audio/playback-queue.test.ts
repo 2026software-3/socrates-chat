@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPlaybackQueue } from '@/features/chat/voice/audio/playback-queue'
 
-/** 可手動結束每個片段的播放端。 */
 function sink() {
   const played: string[] = []
   const signals: AbortSignal[] = []
@@ -176,7 +175,7 @@ describe('playback queue', () => {
     await expect(first).resolves.toBe('interrupted')
     expect(q.enqueue('r1', 'stale')).toBe(false)
     expect(q.enqueue('r2', 'new')).toBe(true)
-    await s.endCurrent() // 舊片段這時才結束
+    await s.endCurrent()
     await s.tick()
     expect(s.played).toEqual(['old', 'new'])
   })

@@ -17,10 +17,6 @@ export type BackHeaderProps = {
   className?: string
 }
 
-/**
- * Focus-shell sticky header (Figma Page/Back Header 2269:1853):
- * used for single-document reading/writing pages (conversation, transcript, summary).
- */
 export function BackHeader({
   backTo,
   backLabel,

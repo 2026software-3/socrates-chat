@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat/test-data'
 
-/** Synthetic browser-only scenarios for #635. Never imported by the production build. */
 export const stanceRadarHandlers = [
   http.get('/api/conversations/stance-:scenario', ({ params }) => HttpResponse.json(makeDetail({
     id: `stance-${String(params.scenario)}`, title: '合成立場討論', status: 'ended', stage: 3,

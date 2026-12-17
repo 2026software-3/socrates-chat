@@ -1,8 +1,3 @@
-//! F-40.8-DB (#602): 教師 key 的 AI 用量累計與彙總，與 HTTP 無關。
-//!
-//! 只存次數與 token，不存金額、內容或 key。授權由呼叫端（F-40.8-BE）負責。
-//! 「日」以 Asia/Taipei 日曆日計（待需求方確認）。
-
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -15,7 +10,6 @@ pub enum Range {
 }
 
 impl Range {
-    /// 起算日往前幾天（含今天）；`All` 不設限。
     pub(crate) fn days(self) -> Option<i32> {
         match self {
             Self::Today => Some(1),
@@ -36,7 +30,7 @@ pub struct Totals {
 
 /// 記用量失敗時的日誌；只記 SQLSTATE，不含內容。
 ///
-/// 外鍵錯誤（23503）代表 AI 呼叫途中管理者刪了這把 key（F-40.9）；用量本來就隨 key 一併刪除，
+/// 外鍵錯誤（23503）代表 AI 呼叫途中管理者刪了這把 key；用量本來就隨 key 一併刪除，
 /// 是預期情況，只留 debug，避免被誤判成資料庫問題。其他失敗仍是 warn。
 pub fn log_record_failure(e: &sqlx::Error) {
     let class = crate::error::db_error_class(e);

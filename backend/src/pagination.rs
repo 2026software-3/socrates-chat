@@ -1,4 +1,3 @@
-//! 共用的 keyset 分頁契約（#284）：limit 1–200，預設 50，cursor 為不透明字串。
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -71,7 +70,6 @@ pub fn page<T, K: Serialize>(
     })
 }
 
-/// 搜尋字串長度上限（字元數）。
 pub const MAX_SEARCH_CHARS: usize = 100;
 
 /// 驗證並正規化 `?q=`：去前後空白；空白或超過上限回 `400 invalid_filter`。
