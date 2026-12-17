@@ -1,6 +1,6 @@
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
-test('shows progress and confirms deletion from edit mode', async ({ page, loginAs }) => {
+test('shows progress and confirms deletion from edit mode', async ({ page, loginAs }, testInfo) => {
   await loginAs('student')
   await page.evaluate(() => sessionStorage.setItem('socrates:e2e-conversation-list', 'list'))
   await page.goto('/conversations')
@@ -12,6 +12,16 @@ test('shows progress and confirms deletion from edit mode', async ({ page, login
   const continueBox = await row.getByRole('link', { name: /繼續對話/ }).boundingBox()
   expect(progressBox!.y).toBeLessThan(continueBox!.y + continueBox!.height)
   expect(continueBox!.y).toBeLessThan(progressBox!.y + progressBox!.height)
+  if (testInfo.project.name === 'mobile') {
+    // 標題一行：印章對齊標題＋第一行資訊
+    const [stamp, heading, source] = await Promise.all([
+      row.locator('[data-vedute-stamp]').boundingBox(), row.locator('.type-h3').boundingBox(),
+      row.getByText('個人練習', { exact: true }).boundingBox(),
+    ])
+    expect(heading!.height).toBe(27)
+    const center = (heading!.y + source!.y + source!.height) / 2
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - center)).toBeLessThanOrEqual(1)
+  }
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-list.png')
 

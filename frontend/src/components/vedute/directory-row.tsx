@@ -33,6 +33,12 @@ function rowFrameClass(variant: DirectoryRowVariant, tone: DirectoryRowTone) {
   return cn('border-l-3 py-3.5 pl-4 pr-3 md:px-4', statusToneClasses[tone])
 }
 
+/**
+ * Mobile: the stamp stays at the top left, centered on the first 54px of text. That is either a
+ * two-line title (27 + 27) or a one-line title with its first meta line (27 + 6 + 21).
+ */
+const stampClass = 'my-0.75 shrink-0 self-start md:my-0 md:self-auto'
+
 export type DirectoryRowProps = {
   variant?: DirectoryRowVariant
   tone?: DirectoryRowTone
@@ -59,7 +65,6 @@ export function DirectoryRow({
   className,
 }: DirectoryRowProps) {
   const resolvedTone = tone ?? (variant === 'topic' ? 'topic' : 'active')
-  // On mobile the actions sit on their own grid row, so the stamp centers on the text only.
   const column = stamp ? 'col-start-2' : 'col-span-full'
 
   return (
@@ -74,7 +79,7 @@ export function DirectoryRow({
         className,
       )}
     >
-      {stamp && <div className="shrink-0">{stamp}</div>}
+      {stamp && <div className={stampClass}>{stamp}</div>}
       <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
         <div className={cn(column, 'flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
           <div className="flex items-center gap-x-2.5">
@@ -126,7 +131,7 @@ export function DirectoryRowSkeleton({
         className,
       )}
     >
-      <StampSkeleton />
+      <div className={stampClass}><StampSkeleton /></div>
       <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
         <div className="col-start-2 flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex items-center gap-2.5">

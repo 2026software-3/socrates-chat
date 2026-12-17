@@ -72,6 +72,15 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     expect(await item.locator('[data-vedute-stamp]').evaluate((stamp) => stamp.getBoundingClientRect().width))
       .toBe(info.project.name === 'mobile' ? 48 : 64)
   }
+  if (info.project.name === 'mobile') {
+    // 標題兩行：印章對齊標題，下面的資訊有幾行都不影響
+    await page.evaluate(() => document.fonts.ready)
+    const [stamp, heading] = await Promise.all([
+      closed.locator('[data-vedute-stamp]').boundingBox(), closed.locator('.type-h3').boundingBox(),
+    ])
+    expect(heading!.height).toBe(54)
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - (heading!.y + heading!.height / 2))).toBeLessThanOrEqual(1)
+  }
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)
