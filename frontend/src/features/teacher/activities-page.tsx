@@ -289,12 +289,6 @@ function ActivityRow({
       )}
       actions={(
         <>
-          {canLifecycle && activity.status === 'draft' ? (
-            <Button onClick={onToggle} disabled={busy}>
-              {t('teacher.activities.publish')}
-              <Send aria-hidden="true" />
-            </Button>
-          ) : null}
           {href && activity.status !== 'draft' ? (
             <Button asChild variant="icon" aria-label={t('teacher.activities.viewResultsOf', { title })}>
               <Link to={href}><Eye aria-hidden="true" /></Link>
@@ -319,6 +313,12 @@ function ActivityRow({
               { label: t('teacher.activities.delete'), icon: Trash2, onSelect: onDelete, destructive: true },
             ]}
           />
+          {canLifecycle && activity.status === 'draft' ? (
+            <Button onClick={onToggle} disabled={busy}>
+              {t('teacher.activities.publish')}
+              <Send aria-hidden="true" />
+            </Button>
+          ) : null}
         </>
       )}
     />

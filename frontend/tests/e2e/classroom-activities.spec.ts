@@ -81,6 +81,9 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     expect(heading!.height).toBe(54)
     expect(Math.abs(stamp!.y + stamp!.height / 2 - (heading!.y + heading!.height / 2))).toBeLessThanOrEqual(1)
   }
+  // 有字的按鈕在最右，純圖示在它左邊
+  const [publishBox, moreBox] = await Promise.all([button(draft, '發布').boundingBox(), moreOf(draft).boundingBox()])
+  expect(moreBox!.x + moreBox!.width).toBeLessThanOrEqual(publishBox!.x)
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)

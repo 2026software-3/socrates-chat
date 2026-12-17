@@ -97,12 +97,12 @@ export function DirectoryRow({
             {trailing && <div className="shrink-0">{trailing}</div>}
             {(actions || secondaryAction) && (
               <div className={cn('flex shrink-0 items-center gap-1', !trailing && 'ml-auto')}>
-                {actions}
                 {secondaryAction && (
                   <div className="max-md:absolute max-md:top-3.5 max-md:right-3">
                     {secondaryAction}
                   </div>
                 )}
+                {actions}
               </div>
             )}
           </div>
