@@ -80,7 +80,7 @@ export function TranscriptPage() {
             {/* 學生名稱連回同一間教室的學生頁（原本的麵包屑只留這一個必要連結） */}
             <Link
               to={`${base}/${classroomId ?? data.classroom_id}/students/${data.student_user_id}`}
-              className="inline-flex min-h-11 items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk"
+              className="vedute-title-link"
             >
               {studentName}
             </Link>

@@ -87,6 +87,12 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)
+  // 標題平常沒有底線，滑鼠移上才出現紅粉筆底線
+  await expect(titleLink).toHaveCSS('text-decoration-line', 'none')
+  await titleLink.hover()
+  await expect(titleLink).toHaveCSS('text-decoration-line', 'underline')
+  await expect(titleLink).toHaveCSS('text-decoration-color', 'rgb(169, 68, 43)')
+  await page.mouse.move(0, 0)
   // Figma E31：全部／進行中／草稿／已結束（＋已封存）頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
   const active = viewTab(page, '全部')
   const create = button(panel(page), '+ 建立活動')

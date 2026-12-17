@@ -256,7 +256,7 @@ function ActivityRow({
       tone={tone}
       stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
-        <Link to={href} className="vedute-title-link wrap-anywhere underline decoration-chalk decoration-1">
+        <Link to={href} className="vedute-title-link wrap-anywhere">
           {title}
         </Link>
       ) : <span className="wrap-anywhere">{title}</span>}
