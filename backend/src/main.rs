@@ -1,16 +1,26 @@
 #![warn(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
 
-use std::{num::NonZeroU32, sync::Arc, time::Duration};
+use std::{num::NonZeroU32, process::ExitCode, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
     AppState, ai::SystemAiUnavailable, ai_job_store, app, auth_store, catalog, complaints,
-    config::Config, demo, error, identity::GoogleIdentity, logging, password, radar_store,
-    service_monitor, summary, summary_translation,
+    config::Config, demo, error, healthcheck, identity::GoogleIdentity, logging, password,
+    radar_store, service_monitor, startup_retry, summary, summary_translation,
 };
-use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
+    // 容器健康檢查（compose 的 healthcheck 呼叫）。放在日誌初始化之前，只回傳退出碼。
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let listen = std::env::var("LISTEN_ADDR").ok();
+        let target = healthcheck::target_from_listen_addr(listen.as_deref());
+        return if healthcheck::probe(target).await {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     logging::init_from_env().expect("invalid logging configuration");
     logging::install_panic_hook();
 
@@ -24,11 +34,19 @@ async fn main() {
             "host API key settings are no longer used; manage AI keys in the admin and teacher UI"
         );
     }
-    let pool = PgPoolOptions::new()
-        .max_connections(config.database_max_connections)
-        .connect(&config.database_url)
-        .await
-        .expect("failed to connect to database");
+    // 主機重開機時網路或 DNS 可能還沒就緒：有上限地重試，超過預算才以錯誤結束（見 startup_retry）。
+    let pool = match startup_retry::connect_database(
+        &config.database_url,
+        config.database_max_connections,
+    )
+    .await
+    {
+        Ok(pool) => pool,
+        Err(class) => {
+            tracing::error!(class = %class, "giving up: database unavailable at startup");
+            return ExitCode::FAILURE;
+        }
+    };
     if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true") {
         sqlx::migrate!()
             .run(&pool)
@@ -153,4 +171,5 @@ async fn main() {
     )
     .await
     .expect("server error");
+    ExitCode::SUCCESS
 }
