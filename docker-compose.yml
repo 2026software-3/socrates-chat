@@ -56,6 +56,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # 打本機 /ready（資料庫可連線才算健康）。映像是 distroless，沒有 shell 與 curl，
+    # 所以呼叫 binary 自己的 healthcheck 子命令。只標示狀態，不會因此重啟容器。
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/socrates-chat-backend", "healthcheck"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      # 啟動時資料庫重試最長約 2 分鐘（backend/src/startup_retry.rs），這段期間的失敗不計入
+      start_period: 150s
     ports:
       - "127.0.0.1:3000:3000"
 
