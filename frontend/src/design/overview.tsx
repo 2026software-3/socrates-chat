@@ -270,12 +270,12 @@ export function DesignOverview() {
             }
             actions={
               <>
+                <Button variant="icon" aria-label="活動更多操作">
+                  <Ellipsis aria-hidden="true" />
+                </Button>
                 <Button>
                   發布
                   <Send aria-hidden="true" />
-                </Button>
-                <Button variant="icon" aria-label="活動更多操作">
-                  <Ellipsis aria-hidden="true" />
                 </Button>
               </>
             }

@@ -37,7 +37,7 @@ import { UptimeTimelineStrip } from '@/features/admin/admin-charts'
 import type { Period } from '@/features/admin/diagnostics-model'
 import { formatDuration } from '@/features/admin/duration'
 import { VoiceServiceNodeDialog, type NodeDialogTarget } from '@/features/admin/voice-service-node-dialog'
-import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import {
   PERIOD_DAYS,
   serviceText,

@@ -62,6 +62,14 @@
   @apply border-ink;
 }
 
+.vedute-button[data-vedute-variant="destructive"] {
+  @apply border-error bg-error text-paper;
+}
+
+.vedute-button[data-vedute-variant="destructive"]:not(:disabled):is(:hover, :active) {
+  @apply border-chalk-deep bg-chalk-deep text-paper;
+}
+
 .vedute-button[data-vedute-variant="link"] {
   @apply underline decoration-chalk underline-offset-5;
   text-decoration-thickness: var(--stroke-emphasis);
@@ -577,4 +585,10 @@ textarea.vedute-dialogue-input {
 
 .vedute-info-hint-content {
   @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+}
+
+.vedute-title-link {
+  /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
+     行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
+  @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
 }

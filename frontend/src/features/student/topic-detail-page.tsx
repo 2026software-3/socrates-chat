@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, Calendar, CalendarClock, ExternalLink, Eye, Play, User } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
+import { ArrowLeft, BookOpen, Calendar, CalendarClock, ExternalLink, Eye, Lock, Play, User } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
@@ -13,19 +13,26 @@ import { safeBookUrl } from '@/features/books/book-validation'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
-import { api } from '@/lib/api'
-import type { Available, Conversation, StudentActivity, StudentBook } from '@/lib/types'
+import type { Available, StudentActivity, StudentBook } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+import { studentActivityStatus } from './activity-availability'
+import { useTopicStart } from './use-topic-start'
 
-function activityStatusInfo(activity: StudentActivity) {
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+function activityStatusInfo(activity: StudentActivity, now: number) {
   if (activity.completed) {
     return { tone: 'inactive' as const, labelKey: 'student.available.completed' as const, ended: true }
   }
-  if (activity.status === 'closed') {
+  const status = studentActivityStatus(activity, now)
+  if (status === 'ended') {
     return { tone: 'inactive' as const, labelKey: 'student.detail.statusClosed' as const, ended: true }
   }
   if (activity.status === 'draft') {
     return { tone: 'draft' as const, labelKey: 'student.detail.statusDraft' as const, ended: false }
+  }
+  if (status === 'upcoming') {
+    return { tone: 'draft' as const, labelKey: 'student.activities.upcoming' as const, ended: false }
   }
   return { tone: 'active' as const, labelKey: 'student.detail.statusOpen' as const, ended: false }
 }
@@ -33,7 +40,7 @@ function activityStatusInfo(activity: StudentActivity) {
 /**
  * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17 R02）：
  * - 從教室活動進來時帶 `?activity=<id>`：依 DESIGN.md「教室活動・活動詳細」在白色內容區排版。
- * - 從個人練習題庫進來時（不帶 `activity`）：顯示題目標題、引導問題與開始討論按鈕。
+ * - 從個人練習題庫進來時（`/practice/:topicId`，不帶 `activity`）：顯示題目標題、引導問題與開始按鈕。
  */
 export function TopicDetailPage() {
   const t = useT()
@@ -41,7 +48,9 @@ export function TopicDetailPage() {
   const navigate = useNavigate()
   const { topicId = '' } = useParams()
   const [search] = useSearchParams()
-  const activityId = search.get('activity')
+  const fromPractice = useMatch('/practice/:topicId') !== null
+  const activityId = fromPractice ? null : search.get('activity')
+  const query = search.get('q')
   const { data, error, loading, reload } = useFetch<Available>(`/api/catalog?language=${lang}`)
   const topic = data?.topics.find((x) => x.id === topicId)
   const activity = activityId ? data?.activities.find((a) => a.id === activityId) : undefined
@@ -50,28 +59,52 @@ export function TopicDetailPage() {
       ? `/api/catalog/activities/${encodeURIComponent(activity.id)}/topics/${encodeURIComponent(topic.id)}/books`
       : null
   const books = useFetch<StudentBook[]>(booksPath)
-  const [starting, setStarting] = useState(false)
-  const [startError, setStartError] = useState<unknown>()
+  const [now, setNow] = useState(Date.now)
+  const { startingId, error: startError, start } = useTopicStart(() => setNow(Date.now()))
+  const starting = startingId !== undefined
+  const progress = activity?.topics.find((p) => p.topic_id === topicId)
+  const activityStatus = activity ? studentActivityStatus(activity, now) : undefined
+  const transitionAt = activityStatus === 'upcoming' ? activity?.opens_at : activityStatus === 'open' ? activity?.closes_at : null
 
-  async function start() {
-    if (starting) return
-    setStarting(true)
-    setStartError(undefined)
-    try {
-      const created = await api.post<Conversation>(
-        '/api/conversations',
-        activityId ? { activity_id: activityId, topic_id: topicId } : { topic_id: topicId },
-      )
-      navigate(`/conversations/${created.id}`)
-    } catch (e) {
-      setStartError(e)
-      setStarting(false)
+  useEffect(() => {
+    if (!transitionAt) return
+    const boundary = Date.parse(transitionAt)
+    if (!Number.isFinite(boundary)) return
+    const refreshClock = () => setNow(Date.now())
+    // 以實際排程時的時間計算，涵蓋 Catalog 已載入但頁面時間尚未更新的情況。
+    const remaining = boundary - Math.max(now, Date.now())
+    const timer = window.setTimeout(refreshClock, Math.min(Math.max(0, remaining), MAX_TIMEOUT_MS))
+    window.addEventListener('focus', refreshClock)
+    document.addEventListener('visibilitychange', refreshClock)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refreshClock)
+      document.removeEventListener('visibilitychange', refreshClock)
     }
+  }, [transitionAt, now])
+
+  function startDiscussion() {
+    if (activity) {
+      // 背景分頁的計時器可能延後，送出前再確認一次活動仍在開放時間內
+      const currentTime = Date.now()
+      if (studentActivityStatus(activity, currentTime) !== 'open') {
+        setNow(currentTime)
+        return
+      }
+    }
+    void start(topicId, activityId)
   }
+
+  const sectionTitle = t(activityId ? 'student.available.activities' : 'student.available.topics')
+  const back = activity
+    ? { to: `/classrooms/${encodeURIComponent(activity.classroom_id)}/activities`, label: t('student.detail.backToActivities') }
+    : fromPractice
+      ? { to: query ? `/practice?${new URLSearchParams({ q: query })}` : '/practice', label: t('student.practice.back') }
+      : { to: '/', label: t('student.detail.back') }
 
   if (!data && loading) {
     return (
-      <Page title={t('student.available.title')}>
+      <Page title={sectionTitle}>
         <SkeletonRegion loadingLabel={t('student.detail.loading')} className="max-w-3xl space-y-5">
           <Skeleton className="h-5 w-48" />
           <Skeleton className="h-24 w-full" />
@@ -83,7 +116,7 @@ export function TopicDetailPage() {
 
   if (!data) {
     return (
-      <Page title={t('student.available.title')}>
+      <Page title={sectionTitle}>
         <Alert kind="error" className="flex flex-wrap items-center justify-between gap-3">
           <span>{errorText(t, error)}</span>
           <Button variant="quiet" onClick={reload}>
@@ -97,13 +130,13 @@ export function TopicDetailPage() {
   if (!topic) {
     return (
       <Page
-        title={t('student.available.title')}
-        crumbs={[{ label: t('student.detail.back'), to: '/' }]}
+        title={sectionTitle}
+        crumbs={[{ label: fromPractice ? sectionTitle : back.label, to: back.to }]}
       >
         <div className="max-w-3xl space-y-4">
-          <Link to="/" className="type-body inline-flex min-h-11 items-center gap-1.5 text-ink-soft underline hover:text-chalk">
+          <Link to={back.to} className="type-body inline-flex min-h-11 items-center gap-1.5 text-ink-soft underline hover:text-chalk">
             <ArrowLeft className="size-4" aria-hidden="true" />
-            {t('student.detail.back')}
+            {back.label}
           </Link>
           <EmptyBlock>{t('student.detail.notFound')}</EmptyBlock>
         </div>
@@ -112,15 +145,15 @@ export function TopicDetailPage() {
   }
 
   const questions = topic.guiding_questions ?? []
-  const progress = activity?.topics.find((p) => p.topic_id === topicId)
   const existing = progress?.conversation_id
     ? {
         conversation_id: progress.conversation_id,
         ended: progress.conversation_status === 'ended',
       }
     : undefined
-  const statusInfo = activity ? activityStatusInfo(activity) : null
+  const statusInfo = activity ? activityStatusInfo(activity, now) : null
   const isActivityClosed = statusInfo?.ended ?? false
+  const isLocked = activityId !== null && (!progress || activityStatus === 'upcoming' || activityStatus === 'hidden')
   const publisherName = activity?.publisher_name?.trim()
   const publisherLabel = publisherName ? t('student.detail.publisher', { name: publisherName }) : null
   const showBooksSection = Boolean(activity) && (books.loading || Boolean(books.error) || (books.data?.length ?? 0) > 0)
@@ -130,7 +163,7 @@ export function TopicDetailPage() {
       title={topic.title}
       description={activity ? activity.title : undefined}
       crumbs={[
-        { label: activity ? activity.classroom_name : t('student.detail.back'), to: '/' },
+        { label: activity ? activity.classroom_name : fromPractice ? sectionTitle : back.label, to: back.to },
         ...(activity ? [{ label: activity.title }] : []),
       ]}
       actions={statusInfo ? <StatusChip tone={statusInfo.tone}>{t(statusInfo.labelKey)}</StatusChip> : undefined}
@@ -276,12 +309,24 @@ export function TopicDetailPage() {
 
         {startError ? <Alert kind="error">{errorText(t, startError)}</Alert> : null}
 
+        {/* 截止前先保留空的通知區，停在頁面上跨過截止時間時螢幕閱讀器才會報讀 */}
+        {progress && !existing && (
+          <Alert className={isActivityClosed ? 'border-ink-faint bg-paper p-3' : 'sr-only'}>
+            {isActivityClosed && (
+              <span className="flex items-center gap-2">
+                <Lock className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                {t('student.activities.deadlinePassed')}
+              </span>
+            )}
+          </Alert>
+        )}
+
         {/* 動作列：桌機「返回活動列表」（Quiet）在左、主要動作靠右；手機主要動作在上、滿寬 */}
         <div className="flex flex-col-reverse gap-3 border-t border-ink-faint pt-4 md:flex-row md:items-center md:justify-end">
           <Button variant="quiet" className="w-full md:w-auto" asChild>
-            <Link to="/">
+            <Link to={back.to}>
               <ArrowLeft aria-hidden="true" />
-              {activity ? t('student.detail.backToActivities') : t('student.detail.back')}
+              {back.label}
             </Link>
           </Button>
 
@@ -306,9 +351,14 @@ export function TopicDetailPage() {
                     : 'student.available.continue',
               )}
             </Button>
+          ) : isLocked ? (
+            <Button variant="quiet" className="w-full md:w-auto" disabled>
+              <Lock aria-hidden="true" />
+              {t(activityStatus === 'upcoming' ? 'student.activities.upcoming' : 'student.classrooms.unavailable')}
+            </Button>
           ) : !isActivityClosed ? (
-            <Button className="w-full md:w-auto" onClick={() => void start()} disabled={starting}>
-              {starting ? t('student.available.starting') : t('student.available.start')}
+            <Button className="w-full md:w-auto" onClick={startDiscussion} disabled={starting}>
+              {t(starting ? 'student.available.starting' : fromPractice ? 'student.available.startPractice' : 'student.available.start')}
               <Play aria-hidden="true" />
             </Button>
           ) : null}

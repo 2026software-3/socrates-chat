@@ -149,9 +149,9 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| S01 我的教室 | 尚無路由（目前 `/` 依教室分組列出活動） | `student` | `student/available-page.test.tsx` | #681 | 已重畫 |
-| S02 教室活動 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681 | 已重畫 |
-| S03 個人練習 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681 | 已重畫 |
+| S01 我的教室 | `/` | `student/my-classrooms-page.tsx` | `student/my-classrooms-page.test.tsx` | #681 | 已重畫 |
+| S02 教室活動 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681 | 已重畫 |
+| S03 個人練習 | `/practice` | `student/practice-page.tsx` | `student/practice-page.test.tsx` | #681 | 已重畫 |
 | S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | `chat/conversation-list-page.test.tsx` | #681 | 已重畫 |
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
 | S06 成就圖鑑 | 尚無路由 | — | — | #682（待確認） | 已重畫 |
@@ -258,7 +258,7 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| R01 教室活動列表 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681（待確認） | 已重畫 |
+| R01 教室活動列表 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681（待確認） | 已重畫 |
 | R02 活動詳細 | `/topics/:topicId`（暫對應題目詳情頁） | `student/topic-detail-page.tsx` | `student/topic-detail-page.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
 | R03 使用指引 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`account/student-profile.test.tsx`<br>`dashboard/profile-form.test.tsx`<br>`dashboard/change-password.test.tsx` | #685 | 已重畫 |
@@ -692,6 +692,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 路由 | 檔案 | 用途 |
 | --- | --- | --- |
+| `/practice/:topicId` | `student/topic-detail-page.tsx` | 個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿 |
 | `/complaint` | `complaints/complaint-page.tsx` | 客訴（S-17） |
 | `/admin/admins` | `admin/admins-page.tsx` | 管理者管理（S-08.2） |
 | `/admin/complaints` | `complaints/admin-complaints-page.tsx` | 管理者客訴列表 |

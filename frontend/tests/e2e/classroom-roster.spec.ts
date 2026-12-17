@@ -20,6 +20,8 @@ async function expect44(target: Locator) {
   await expect(target).toBeVisible()
   const { width, height } = await target.evaluate((element) => {
     const style = getComputedStyle(element)
+    // 行內連結沒有 CSS 寬高，量實際範圍
+    if (style.display === 'inline') return { width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height }
     return { width: Number.parseFloat(style.width), height: Number.parseFloat(style.height) }
   })
   expect(width).toBeGreaterThanOrEqual(44)
@@ -69,7 +71,7 @@ test('opens the roster with the keyboard and fits long student data at every wid
   await expect(panel.getByRole('searchbox')).toHaveAttribute('placeholder', '搜尋姓名或電子郵件')
   await expect(panel.getByRole('button', { name: '搜尋' })).toHaveCount(0)
 
-  for (const text of [name, link.locator('span')]) {
+  for (const text of [name, link.locator('..')]) {
     expect(await text.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
   }
   for (const text of [panel.getByText('合成待加入學生'), panel.getByText('pending@example.com')]) {

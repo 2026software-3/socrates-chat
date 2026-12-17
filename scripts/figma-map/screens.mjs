@@ -141,26 +141,25 @@ export const pages = [
       {
         name: 'S01 我的教室',
         match: /^S01 /,
-        route: null,
-        routeNote: '目前 `/` 依教室分組列出活動',
-        feature: 'features/student',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/',
+        feature: 'features/student/my-classrooms-page.tsx',
+        tests: ['features/student/my-classrooms-page.test.tsx'],
         issue: 681,
       },
       {
         name: 'S02 教室活動',
         match: /^S02 /,
-        route: '/',
-        feature: 'features/student/available-page.tsx',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/classrooms/:classroomId/activities',
+        feature: 'features/student/classroom-activities.tsx',
+        tests: ['features/student/classroom-activities.test.tsx'],
         issue: 681,
       },
       {
         name: 'S03 個人練習',
         match: /^S03 /,
-        route: '/',
-        feature: 'features/student/available-page.tsx',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/practice',
+        feature: 'features/student/practice-page.tsx',
+        tests: ['features/student/practice-page.test.tsx'],
         issue: 681,
       },
       {
@@ -233,9 +232,9 @@ export const pages = [
       {
         name: 'R01 教室活動列表',
         match: /^R01 /,
-        route: '/',
-        feature: 'features/student/available-page.tsx',
-        tests: ['features/student/available-page.test.tsx'],
+        route: '/classrooms/:classroomId/activities',
+        feature: 'features/student/classroom-activities.tsx',
+        tests: ['features/student/classroom-activities.test.tsx'],
         issue: 681,
         unclear: '與 [03] S02 教室活動重疊；#685 沒有點名 R01，暫歸 #681，需確認以哪一份為準。',
       },
@@ -575,6 +574,7 @@ export const overlaySectionIssue = 672
 
 /** 現有路由中沒有 Figma 畫面的（實作時沿用 Vedute 元件與殼層，不另畫）。 */
 export const routesWithoutFigma = [
+  ['/practice/:topicId', 'features/student/topic-detail-page.tsx', '個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿'],
   ['/complaint', 'features/complaints/complaint-page.tsx', '客訴（S-17）'],
   ['/admin/admins', 'features/admin/admins-page.tsx', '管理者管理（S-08.2）'],
   ['/admin/complaints', 'features/complaints/admin-complaints-page.tsx', '管理者客訴列表'],
