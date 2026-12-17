@@ -2,17 +2,10 @@ import { http, HttpResponse } from 'msw'
 
 export const STUDENT_TASK_SCENARIO = 'socrates:e2e-student-tasks'
 const CLAIMED = 'socrates:e2e-task-claimed'
-const TASKS = ['daily', 'weekly'].flatMap((period) =>
-  [3, 0, 3, 3, 1].map((progress, i) => ({
-    id: `${period}-${i}`,
-    period,
-    period_start: '2026-11-02',
-    goal: 3,
-    reward: 10 + i,
-    progress,
-    claimed: i === 2 || i === 3,
-  })),
-)
+const TASKS = [
+  { id: 'daily-0', period: 'daily', period_start: '2026-11-02', goal: 1, reward: 10, progress: 1, claimed: false },
+  { id: 'weekly-0', period: 'weekly', period_start: '2026-11-02', goal: 5, reward: 20, progress: 2, claimed: false },
+]
 
 function scenario() {
   return localStorage.getItem(STUDENT_TASK_SCENARIO)

@@ -1,4 +1,4 @@
-import { useContext, useId, useRef, useState } from 'react'
+import { useContext, useId, useRef, useState, type ReactNode } from 'react'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -9,6 +9,7 @@ import { TaskCard, TaskCardSkeleton, TaskProgress } from '@/components/vedute/ta
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
 import { AchievementsPreview, PointsHistoryPreview } from './task-previews'
 
@@ -16,6 +17,8 @@ export type Task = { id: string; period: 'daily' | 'weekly'; goal: number; rewar
 type TaskView = Task & { period_start: string; progress: number; claimed: boolean }
 
 const periods = ['daily', 'weekly'] as const
+const hasTabs = openScreens.achievements || openScreens.pointsHistory
+const taskList = 'grid gap-3'
 const taskGrid = 'grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5 lg:border lg:border-ink-faint lg:bg-paper lg:p-4'
 
 function TasksSkeleton({ label }: { label: string }) {
@@ -27,11 +30,17 @@ function TasksSkeleton({ label }: { label: string }) {
             <Skeleton className="h-7 w-24" />
             <Skeleton className="h-2 w-3/4 max-w-md" />
           </div>
-          <div className={taskGrid}><TaskCardSkeleton /></div>
+          <div className={taskList}><TaskCardSkeleton /></div>
         </div>
       ))}
     </SkeletonRegion>
   )
+}
+
+function TasksPanel({ className, children }: { className: string; children: ReactNode }) {
+  return hasTabs
+    ? <TabsContent value="tasks" className={className}>{children}</TabsContent>
+    : <div className={className}>{children}</div>
 }
 
 function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
@@ -46,6 +55,8 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
   const title = t(period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')
   const taskName = t(period === 'daily' ? 'tasks.daily' : 'tasks.weekly')
   const numbers = new Intl.NumberFormat(lang)
+  // One or two tasks would leave most of the five-column grid empty.
+  const asRows = tasks.length < 3
   // The group meter counts tasks that have reached their goal, whether or not the reward was claimed.
   const completed = tasks.filter((task) => task.progress >= task.goal).length
 
@@ -58,9 +69,10 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
           <TaskProgress label={t('tasks.groupProgressLabel', { period: title })} value={completed} total={tasks.length} />
         </div>
       </div>
-      <div className={taskGrid}>
+      <div className={asRows ? taskList : taskGrid}>
         {tasks.map((task) => (
           <TaskCard key={task.id}
+            row={asRows}
             title={taskName}
             progress={t('tasks.progress', { current: numbers.format(task.progress), goal: numbers.format(task.goal) })}
             reward={t('tasks.reward', { points: numbers.format(task.reward) })}
@@ -122,11 +134,13 @@ export function TasksPage() {
       <PageHeader title={title} description={t('tasks.description')} />
       <Tabs value={activeTab} onValueChange={setActiveTab} className="max-w-5xl gap-5 md:-mx-1 lg:-mx-2 lg:-mt-3 lg:gap-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <TabsList aria-label={title}>
-            <TabsTrigger value="tasks">{t('tasks.nav')}</TabsTrigger>
-            <TabsTrigger value="achievements">{t('tasks.achievementsTab')}</TabsTrigger>
-            <TabsTrigger value="history">{t('tasks.historyTab')}</TabsTrigger>
-          </TabsList>
+          {hasTabs && (
+            <TabsList aria-label={title}>
+              <TabsTrigger value="tasks">{t('tasks.nav')}</TabsTrigger>
+              {openScreens.achievements && <TabsTrigger value="achievements">{t('tasks.achievementsTab')}</TabsTrigger>}
+              {openScreens.pointsHistory && <TabsTrigger value="history">{t('tasks.historyTab')}</TabsTrigger>}
+            </TabsList>
+          )}
           {activeTab === 'tasks' && balance?.loading && !balance.data ? (
             <div className="md:hidden">
               <SkeletonRegion loadingLabel={t('common.loading')}><Skeleton className="h-5 w-24" /></SkeletonRegion>
@@ -138,7 +152,7 @@ export function TasksPage() {
             </p>
           )}
         </div>
-        <TabsContent value="tasks" className="space-y-4">
+        <TasksPanel className="space-y-4">
           {balance?.error && (
             <Alert kind="error">
               <span>{t('tasks.balanceError')}</span>
@@ -163,9 +177,9 @@ export function TasksPage() {
                 onClaim={(task) => void claim(task)} />
             )
           })}
-        </TabsContent>
-        <TabsContent value="achievements"><AchievementsPreview /></TabsContent>
-        <TabsContent value="history"><PointsHistoryPreview balance={balance} /></TabsContent>
+        </TasksPanel>
+        {openScreens.achievements && <TabsContent value="achievements"><AchievementsPreview /></TabsContent>}
+        {openScreens.pointsHistory && <TabsContent value="history"><PointsHistoryPreview balance={balance} /></TabsContent>}
       </Tabs>
       <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)

@@ -1,3 +1,4 @@
+import { openScreens } from '@/lib/open-screens'
 import type { MessageKey } from '@/i18n'
 import type { Roles } from '@/lib/types'
 import type { PlateId } from './plates'
@@ -58,15 +59,15 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     {
       id: 'companion',
       numeral: 'V',
-      to: '/companion',
+      to: openScreens.companion ? '/companion' : '/parts',
       labelKey: 'shell.area.student.companion',
       shortLabelKey: 'shell.area.student.companion.short',
       building: 'castor',
-      subTabs: [
+      subTabs: openScreens.companion ? [
         { to: '/companion', labelKey: 'companion.looks' },
         { to: '/companion/dress', labelKey: 'companion.dress' },
         { to: '/parts', labelKey: 'companion.store' },
-      ],
+      ] : undefined,
     },
     {
       id: 'profile',

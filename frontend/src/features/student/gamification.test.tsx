@@ -6,6 +6,10 @@ import { Layout } from '@/app/layout'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
+vi.mock('@/lib/open-screens', () => ({
+  openScreens: { achievements: true, pointsHistory: true, companion: true },
+}))
+
 it('opens the achievement and points history previews and uses only the real balance', async () => {
   mockMe(makeMe({ student: true }))
   const getBalance = vi.fn(() => HttpResponse.json({ balance: 0 }))

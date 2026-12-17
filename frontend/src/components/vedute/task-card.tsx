@@ -5,6 +5,7 @@ import { Skeleton } from './skeleton'
 import './task-card.css'
 
 type TaskCardProps = {
+  row?: boolean
   title: string
   progress: string
   reward: string
@@ -15,10 +16,10 @@ type TaskCardProps = {
   onClaim: () => void
 }
 
-export function TaskCard({ title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
+export function TaskCard({ row = false, title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
   const titleId = useId()
   return (
-    <article className="vedute-task-card" data-state={state}>
+    <article className="vedute-task-card" data-state={state} data-row={row || undefined}>
       <h3 id={titleId} className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <div className="type-note flex flex-wrap gap-x-2 text-ink-soft lg:flex-col-reverse">
         <p>{progress}</p>
@@ -43,10 +44,10 @@ export function TaskCard({ title, progress, reward, state, statusLabel, actionLa
 
 export function TaskCardSkeleton() {
   return (
-    <div className="vedute-task-card" data-skeleton="">
-      <Skeleton className="h-6 w-3/4" />
-      <Skeleton className="h-5 w-1/2" />
-      <Skeleton className="h-11 w-full md:w-28 lg:w-3/4" />
+    <div className="vedute-task-card" data-skeleton="" data-row="">
+      <Skeleton className="h-6 w-24" />
+      <div><Skeleton className="h-5 w-32" /></div>
+      <div data-skeleton-action=""><Skeleton className="h-11 w-28" /></div>
     </div>
   )
 }

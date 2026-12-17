@@ -24,6 +24,22 @@ describe('tasks', () => {
     expect(within(weekly).getByRole('button', { name: '領取獎勵' })).toBeDisabled()
   })
 
+  it('hides the screens that have no data yet', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json(tasks)))
+    renderApp(null, { route: '/tasks' })
+
+    expect(await screen.findByRole('region', { name: '每日任務' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
+  })
+
+  it('does not serve the companion screens by URL', async () => {
+    renderApp(null, { route: '/companion' })
+
+    expect(await screen.findByRole('navigation', { name: '主導覽' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: '蘇格拉底預設造型' })).not.toBeInTheDocument()
+  })
+
   it('refreshes the existing balance and announces the reward after claiming', async () => {
     let claimed = false
     server.use(

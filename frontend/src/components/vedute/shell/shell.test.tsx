@@ -85,7 +85,7 @@ describe('shell area definitions and route resolution', () => {
       ['II', 'vesta', '/practice'],
       ['III', 'rostra', '/conversations'],
       ['IV', 'saturn', '/tasks'],
-      ['V', 'castor', '/companion'],
+      ['V', 'castor', '/parts'],
       ['VI', 'tabularium', '/account'],
     ])
     expect(AREAS_BY_ROLE.teacher.map((a) => [a.numeral, a.building, a.to])).toEqual([
