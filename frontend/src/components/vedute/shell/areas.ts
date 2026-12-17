@@ -1,3 +1,4 @@
+import { openScreens } from '@/lib/open-screens'
 import type { MessageKey } from '@/i18n'
 import type { Roles } from '@/lib/types'
 import type { PlateId } from './plates'
@@ -58,10 +59,15 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     {
       id: 'companion',
       numeral: 'V',
-      to: '/parts',
+      to: openScreens.companion ? '/companion' : '/parts',
       labelKey: 'shell.area.student.companion',
       shortLabelKey: 'shell.area.student.companion.short',
       building: 'castor',
+      subTabs: openScreens.companion ? [
+        { to: '/companion', labelKey: 'companion.looks' },
+        { to: '/companion/dress', labelKey: 'companion.dress' },
+        { to: '/parts', labelKey: 'companion.store' },
+      ] : undefined,
     },
     {
       id: 'profile',
@@ -210,7 +216,7 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')
     if (matchesPrefix(pathname, '/tasks')) return byId('tasks')
-    if (matchesPrefix(pathname, '/parts')) return byId('companion')
+    if (matchesPrefix(pathname, '/companion') || matchesPrefix(pathname, '/parts')) return byId('companion')
     if (matchesPrefix(pathname, '/account')) return byId('profile')
     return undefined
   }

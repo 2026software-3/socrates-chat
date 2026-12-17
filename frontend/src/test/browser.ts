@@ -10,6 +10,7 @@ import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import { studentTaskHandlers } from '@/test/student-task-handlers'
 import { conversationListHandlers } from '@/test/conversation-list-handlers'
 import { practiceHandlers } from '@/test/practice-handlers'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
@@ -581,7 +582,7 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...practiceHandlers, ...conversationListHandlers, ...dialogueHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+export const worker = setupWorker(...practiceHandlers, ...conversationListHandlers, ...dialogueHandlers, ...stanceRadarHandlers, ...studentTaskHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
