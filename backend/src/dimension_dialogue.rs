@@ -642,6 +642,7 @@ mod tests {
             classroom_name: None,
             classroom_archived: false,
             guiding_questions: vec![],
+            generation_claim: None,
         }
     }
 

@@ -69,7 +69,76 @@ pub async fn end_conversation(
         .await?;
     Ok(true)
 }
+/// End a claimed teaching turn only after the off-topic guard
+/// has allowed the current answer.
+pub(crate) async fn end_at_effective_turn_limit(
+    state: &AppState,
+    id: Uuid,
+    message_id: Uuid,
+    owner: Option<DateTime<Utc>>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
 
+    let current: Option<(String, bool, Option<bool>)> = sqlx::query_as(
+        "SELECT status, dimension_rules,
+                    generating_since = $2
+             FROM conversations
+             WHERE id = $1
+             FOR UPDATE",
+    )
+    .bind(id)
+    .bind(owner)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((status, dimension_rules, claimed)) = current else {
+        return Ok(false);
+    };
+
+    if status != "active" || dimension_rules || claimed != Some(true) {
+        return Ok(false);
+    }
+
+    let latest: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM messages
+         WHERE conversation_id = $1
+           AND heard_chars IS DISTINCT FROM 0
+         ORDER BY seq DESC
+         LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if latest != Some(message_id) {
+        return Ok(false);
+    }
+
+    let effective_turn = crate::off_topic_runtime::effective_turn_count(&mut *tx, id).await?;
+
+    if effective_turn < state.config.max_turns as i32 {
+        return Ok(false);
+    }
+
+    sqlx::query(
+        "UPDATE conversations
+         SET generating_since = NULL
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+
+    let ended = end_conversation(&mut tx, id, state.config.generation_stale_secs()).await?;
+
+    if !ended {
+        return Ok(false);
+    }
+
+    tx.commit().await?;
+
+    Ok(true)
+}
 /// 服務啟動時呼叫：背景任務不會跨重啟存活，所以此時還是 pending 的總結都是孤兒，
 /// 標記為 failed 讓學生可以重試。
 pub async fn recover_orphaned(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
@@ -241,16 +310,21 @@ pub(crate) async fn load_messages_for(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ChatTurn>, sqlx::Error> {
+    let excluded_ids = crate::off_topic_runtime::excluded_message_ids(&state.pool, id).await?;
+
     let rows: Vec<(String, String)> = sqlx::query_as(concat!(
         "SELECT role, ",
         crate::chat::heard_content!(),
         " FROM messages WHERE conversation_id = $1 AND ",
         crate::chat::heard_only!(),
+        " AND NOT (id = ANY($2::uuid[]))",
         " ORDER BY seq",
     ))
     .bind(id)
+    .bind(&excluded_ids)
     .fetch_all(&state.pool)
     .await?;
+
     Ok(rows
         .into_iter()
         .map(|(role, content)| ChatTurn {

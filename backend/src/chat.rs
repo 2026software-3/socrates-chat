@@ -1,3 +1,4 @@
+use crate::off_topic_runtime::GuardDecision;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -73,6 +74,10 @@ pub struct Conversation {
     #[schema(ignore)]
     #[sqlx(default)]
     pub guiding_questions: Vec<String>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[sqlx(default)]
+    pub generation_claim: Option<DateTime<Utc>>,
 }
 
 /// 來源教室名稱與封存旗標：以一次 LATERAL JOIN 取同一列教室。子查詢只輸出這兩欄，
@@ -666,6 +671,14 @@ async fn rewind(
     .bind(edit.language)
     .fetch_one(&mut *tx)
     .await?;
+
+    crate::off_topic_runtime::advance_context(state, &mut tx, id, turn, message.id).await?;
+    conversation.generation_claim =
+        sqlx::query_scalar("SELECT generating_since FROM conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+
     tx.commit().await?;
     let first = reply::event(
         "message",
@@ -724,7 +737,40 @@ pub(crate) async fn submit_message(
     else {
         return Err(ApiError::reply_in_progress());
     };
+    crate::off_topic_runtime::advance_context(state, &mut tx, id, turn, m.id).await?;
+    conversation.generation_claim =
+        sqlx::query_scalar("SELECT generating_since FROM conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     tx.commit().await?;
+    let auto_ended = if !auto_ended
+        && !conversation.dimension_rules
+        && crate::off_topic_runtime::effective_turn_count(&state.pool, id).await?
+            >= state.config.max_turns as i32
+    {
+        match crate::off_topic_runtime::check_current_message(
+            state,
+            id,
+            m.id,
+            conversation.generation_claim,
+        )
+        .await
+        {
+            GuardDecision::Block => false,
+
+            GuardDecision::Allow => {
+                summary::end_at_effective_turn_limit(state, id, m.id, conversation.generation_claim)
+                    .await?
+            }
+
+            GuardDecision::Stale => {
+                return Err(ApiError::reply_in_progress());
+            }
+        }
+    } else {
+        auto_ended
+    };
     // 第一個事件是保存好的學生訊息；之後才是 AI 回覆的 delta／done／error
     let first = reply::event(
         "message",
@@ -754,7 +800,6 @@ pub(crate) async fn submit_message(
 struct TurnState {
     turn_count: i32,
     stage: i16,
-    dimension_rules: bool,
     converge_ready: bool,
     covered_dimensions: Vec<String>,
     language: String,
@@ -763,7 +808,7 @@ struct TurnState {
 /// [`TurnState`] 的欄位，接在 `RETURNING` 後面。
 macro_rules! turn_state_columns {
     () => {
-        "turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language"
+        "turn_count, stage, converge_ready, covered_dimensions, language"
     };
 }
 
@@ -793,29 +838,35 @@ async fn claim_turn(
 ) -> Result<Option<Claimed>, sqlx::Error> {
     sqlx::query_as(concat!(
         "WITH c AS (
-             UPDATE conversations SET turn_count = turn_count + 1,
-                    language = COALESCE($6, language),
-                    generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END,
-                    status = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN 'ended' ELSE status END,
-                    ended_at = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN now() ELSE ended_at END
+             UPDATE conversations
+             SET turn_count = turn_count + 1,
+                 language = COALESCE($5, language),
+                 generating_since = now()
              WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        "    RETURNING turn_count, stage, dimension_rules, converge_ready, covered_dimensions, language
-         ), s AS (
-             INSERT INTO summaries (conversation_id) SELECT $1 FROM c WHERE NOT c.dimension_rules AND c.turn_count >= $3
+        " RETURNING turn_count, stage, converge_ready,
+                    covered_dimensions, language
          ), m AS (
-             INSERT INTO messages (conversation_id, role, content, source, rewind_stage,
-                                   rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count)
-             SELECT $1, 'student', $4, $5, c.stage, c.converge_ready, c.covered_dimensions, c.turn_count FROM c
-             RETURNING id, role, content, source, question_type, created_at
+             INSERT INTO messages (
+                 conversation_id, role, content, source,
+                 rewind_stage, rewind_converge_ready,
+                 rewind_covered_dimensions, rewind_turn_count
+             )
+             SELECT $1, 'student', $3, $4,
+                    c.stage, c.converge_ready,
+                    c.covered_dimensions, c.turn_count
+             FROM c
+             RETURNING id, role, content, source,
+                       question_type, created_at
          )
-         SELECT c.turn_count, c.stage, c.language, NOT c.dimension_rules AND c.turn_count >= $3 AS auto_ended,
-                m.id, m.role, m.content, m.source, m.question_type, m.created_at
+         SELECT c.turn_count, c.stage, c.language,
+                false AS auto_ended,
+                m.id, m.role, m.content, m.source,
+                m.question_type, m.created_at
          FROM c, m",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
-    .bind(state.config.max_turns as i32)
     .bind(content)
     .bind(source)
     .bind(language)
@@ -835,17 +886,17 @@ async fn claim_answered_turn(
 ) -> Result<Option<Claimed>, ApiError> {
     // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
     let turn: Option<TurnState> = sqlx::query_as(concat!(
-        "UPDATE conversations SET turn_count = turn_count + 1,
-                language = COALESCE($4, language),
-                generating_since = CASE WHEN NOT dimension_rules AND turn_count + 1 >= $3 THEN NULL ELSE now() END
-         WHERE id = $1 AND status = 'active' AND ",
+        "UPDATE conversations
+     SET turn_count = turn_count + 1,
+         language = COALESCE($3, language),
+         generating_since = now()
+     WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
         " RETURNING ",
         turn_state_columns!(),
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
-    .bind(state.config.max_turns as i32)
     .bind(language)
     .fetch_optional(&mut *conn)
     .await?;
@@ -866,9 +917,7 @@ async fn claim_answered_turn(
         ));
     }
     let message = insert_student_message(conn, id, content, source, &turn).await?;
-    let auto_ended = !turn.dimension_rules
-        && turn.turn_count >= state.config.max_turns as i32
-        && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
+    let auto_ended = false;
     Ok(Some(Claimed {
         turn_count: turn.turn_count,
         stage: turn.stage,
@@ -903,7 +952,8 @@ async fn insert_student_message(
 }
 
 /// 學生在上一則回覆沒被聽到時接著說的話：存成獨立的一則學生訊息，回合數不變，並取得產生回覆的權利。
-/// 上一則 AI 回覆確定有被聽到（`heard_chars` 大於 0）時回傳 `None`：那是新的一輪。
+/// 上一則 AI 回覆確定有被聽到，或為離題警告時，回傳 `None`：那是新的一輪。
+/// 離題警告即使尚未被聽到，也不可將下一則學生回答併入已攔截的回合。
 /// 還沒有紀錄不算聽到：cascade 併句代表它已移除回覆，回報可能還在路上。
 pub(crate) async fn rejoin_message(
     state: &AppState,
@@ -931,14 +981,21 @@ pub(crate) async fn rejoin_message(
     let Some(turn) = turn else {
         return Err(ApiError::reply_in_progress());
     };
-    let last: Option<(String, Option<i32>)> = sqlx::query_as(
-        "SELECT role, heard_chars FROM messages
-         WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
+    let last: Option<(String, Option<i32>, Option<String>)> = sqlx::query_as(
+        "SELECT role, heard_chars, rules_version
+         FROM messages
+         WHERE conversation_id = $1
+         ORDER BY seq DESC LIMIT 1",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
+
+    if last.is_some_and(|(role, heard, rules_version)| {
+        role == "ai"
+            && (heard.is_some_and(|h| h > 0)
+                || rules_version.as_deref() == Some("off-topic-guard-v1"))
+    }) {
         return Ok(None);
     }
     // 疊在未回覆訊息後面的學生訊息要有上限，避免靠反覆失敗無限累積
@@ -959,6 +1016,13 @@ pub(crate) async fn rejoin_message(
     }
     // 回合數不變：接著說的這則與上一則同一回合
     let m = insert_student_message(&mut tx, id, content, source, &turn).await?;
+    crate::off_topic_runtime::advance_context(state, &mut tx, id, turn.turn_count, m.id).await?;
+    conversation.generation_claim =
+        sqlx::query_scalar("SELECT generating_since FROM conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+
     tx.commit().await?;
     let first = reply::event(
         "message",
@@ -1000,7 +1064,7 @@ pub(crate) async fn save_unsent_message(
     };
     // 兩條路徑都順便取得了產生回覆的權利；這裡只存訊息，馬上還回去，重試才拿得到
     if let Some(Submitted::Reply { conversation, .. }) = saved {
-        reply::release_generation(state, conversation.id).await;
+        reply::release_generation(state, conversation.id, conversation.generation_claim).await;
     }
     Ok(())
 }

@@ -301,6 +301,22 @@ pub fn test_app_with_config(pool: PgPool, ai: Arc<FakeAi>, config: Config) -> Ro
     TASKS_AT_START.with(|c| c.set(alive_tasks()));
     router
 }
+pub fn test_app_with_off_topic(
+    pool: PgPool,
+    ai: Arc<FakeAi>,
+    provider: Arc<dyn socrates_chat_backend::off_topic::provider::OffTopicProvider>,
+) -> Router {
+    register_fixture_pool(&pool);
+
+    let state = AppState::new(pool, test_config(), Arc::new(FakeIdentity), ai)
+        .with_off_topic_provider(provider);
+
+    let router = app(state);
+
+    TASKS_AT_START.with(|c| c.set(alive_tasks()));
+
+    router
+}
 
 thread_local! {
     static TASKS_AT_START: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

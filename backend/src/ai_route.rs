@@ -190,6 +190,58 @@ impl AppState {
         })
     }
 
+    /// Decisions uses only the classroom owner's OpenAI key, never a system key.
+    pub(crate) async fn off_topic_probability(
+        &self,
+        classroom: Uuid,
+        topic: String,
+        question: String,
+        answer: String,
+    ) -> Option<f64> {
+        let (owner, transitional, disabled, is_teacher): (Uuid, bool, bool, bool) = sqlx::query_as(
+            "SELECT c.created_by, c.ai_transitional, u.disabled_at IS NOT NULL,
+                        EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
+                 FROM classrooms c JOIN users u ON u.id = c.created_by WHERE c.id = $1",
+        )
+        .bind(classroom)
+        .fetch_optional(&self.pool)
+        .await
+        .ok()??;
+        if transitional || disabled || !is_teacher || !self.config.classroom_ai_routing {
+            return None;
+        }
+        let cipher = self.config.teacher_key_cipher.as_deref()?;
+        let mut usable: Vec<UsableKey> = keys::keys_for(&self.pool, cipher, owner, "openai")
+            .await
+            .ok()?
+            .into_iter()
+            .filter(is_eligible)
+            .collect();
+        if usable.is_empty() {
+            return None;
+        }
+        let start = self.key_rotation.fetch_add(1, Ordering::Relaxed) % usable.len();
+        usable.rotate_left(start);
+        let key = usable.first()?;
+        let config = crate::off_topic::config::DetectorConfig::default();
+        let model = config.model.clone();
+        let detector =
+            crate::off_topic::detector::OffTopicDetector::new(key.secret(), config).ok()?;
+        let result = detector
+            .detect(
+                &crate::pii::mask(topic),
+                &crate::pii::mask(question),
+                &crate::pii::mask(answer),
+            )
+            .await;
+        if let Err(e) =
+            teacher_key_usage::record(&self.pool, key.id, classroom, "openai", &model, None).await
+        {
+            teacher_key_usage::log_record_failure(&e);
+        }
+        result.ok().map(|r| r.probability)
+    }
+
     pub(crate) async fn system_route(&self) -> Route {
         match self.configured_system_route().await {
             Some(route) => route,

@@ -97,6 +97,8 @@ pub mod mail;
 pub mod main_argument_tree;
 pub mod metrics;
 pub(crate) mod mutex;
+pub mod off_topic;
+mod off_topic_runtime;
 pub mod openapi;
 pub mod pagination;
 pub mod password;
@@ -187,6 +189,7 @@ pub struct AppState {
     pub(crate) model_list_limit: Arc<user_limit::UserLimiter>,
     pub(crate) key_rotation: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) route_endpoint: Option<String>,
+    pub(crate) off_topic_provider: Option<Arc<dyn off_topic::provider::OffTopicProvider>>,
     pub(crate) service_monitor: Arc<service_monitor::Monitor>,
     pub(crate) request_stats: Arc<request_stats::RequestStats>,
     pub(crate) metrics: Arc<metrics::Metrics>,
@@ -278,6 +281,7 @@ impl AppState {
             )),
             key_rotation: Arc::default(),
             route_endpoint: None,
+            off_topic_provider: None,
         }
     }
 
@@ -355,6 +359,14 @@ impl AppState {
 
     pub fn with_translation_limit(mut self, max: usize, window: std::time::Duration) -> Self {
         self.translation_limit = Arc::new(user_limit::UserLimiter::new(max, window));
+        self
+    }
+
+    pub fn with_off_topic_provider(
+        mut self,
+        provider: Arc<dyn off_topic::provider::OffTopicProvider>,
+    ) -> Self {
+        self.off_topic_provider = Some(provider);
         self
     }
 }
