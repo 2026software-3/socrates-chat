@@ -590,5 +590,5 @@ textarea.vedute-dialogue-input {
 .vedute-title-link {
   /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
      行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
-  @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 outline-none hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
+  @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
 }
