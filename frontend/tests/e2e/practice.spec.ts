@@ -8,6 +8,13 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await expect(page.getByRole('heading', { name: '個人練習', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: '注意' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
+  await page.evaluate(() => document.fonts.ready)
+  const offsets = await page.locator('[data-vedute-directory-row]').evaluateAll((rows) => rows.map((row) => {
+    const center = (node: Element) => { const { y, height } = node.getBoundingClientRect(); return y + height / 2 }
+    return Math.abs(center(row.firstElementChild!) - center(row.querySelector('h2')!.parentElement!))
+  }))
+  expect(offsets).toHaveLength(3)
+  for (const offset of offsets) expect(offset).toBeLessThanOrEqual(1)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'practice.png')
 
