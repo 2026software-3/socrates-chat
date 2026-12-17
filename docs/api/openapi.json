@@ -21697,6 +21697,40 @@
           }
         }
       },
+      "StudentSummaryTranslation": {
+        "type": "object",
+        "description": "學生看自己總結時的譯文。教師端的 `SummaryTranslation` 不含後兩欄（#989 不含教師端顯示）。",
+        "required": [
+          "language",
+          "stance",
+          "reasons"
+        ],
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "string"
+          },
+          "stance": {
+            "type": "string"
+          },
+          "starting_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原文為 null，或譯文產生於此欄位加入之前時為 null"
+          },
+          "take_away_question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "同 `starting_point`"
+          }
+        }
+      },
       "SummaryPage": {
         "type": "object",
         "description": "總結分頁；只給 OpenAPI 描述（泛型的 `Page<T>` 會把項目欄位展開，無法 `$ref`）。",
@@ -21868,6 +21902,13 @@
             ],
             "format": "date-time"
           },
+          "key_question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，維持對話原句、不翻譯"
+          },
           "reasons": {
             "type": [
               "string",
@@ -21880,13 +21921,27 @@
               "null"
             ]
           },
+          "starting_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "思考軌跡的起點：學生最初的想法。舊總結、AI 沒給或對話太短時為 null，以下兩欄同"
+          },
           "status": {
             "type": "string"
+          },
+          "take_away_question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "留給學生繼續想的問題，沒有答案"
           },
           "translation": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/SummaryTranslation"
+                "$ref": "#/components/schemas/StudentSummaryTranslation"
               },
               {
                 "type": "null"

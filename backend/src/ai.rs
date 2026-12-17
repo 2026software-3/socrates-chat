@@ -10,12 +10,12 @@ use crate::key_pool::{KeyPool, parse_retry_after};
 
 /// 提示與規則的版本；記錄在每則 AI 回覆上（S-03.2），修改提示時一併更新。
 /// 送出前的個資遮蔽規則（`pii`，S-02.6）也併入這個版本，遮蔽規則變動時同樣遞增。
-pub const RULES_VERSION: &str = "v1.24/zh-TW";
+pub const RULES_VERSION: &str = "v1.25/zh-TW";
 
 pub fn rules_version(language: &str) -> &'static str {
     match language {
-        "en" => "v1.24/en",
-        "es" => "v1.24/es",
+        "en" => "v1.25/en",
+        "es" => "v1.25/es",
         _ => RULES_VERSION,
     }
 }
@@ -1734,6 +1734,56 @@ const MAX_CLAIM_HARD_CHARS: usize = 10 * MAX_CLAIM_CHARS;
 /// 群組名稱的硬性字元上限；名稱有唯一索引，過長會讓寫入失敗。
 const MAX_GROUP_NAME_HARD_CHARS: usize = 10 * MAX_GROUP_NAME_CHARS;
 
+/// 起點的長度上限（單位同主張）。
+const MAX_STARTING_POINT_UNITS: usize = 60;
+/// 關鍵追問與帶走的問題的長度上限（單位同上）。
+const MAX_QUESTION_UNITS: usize = 120;
+
+/// 去掉前後空白；空白或超過 `max` 個單位時回傳 `None`，不截斷成半句。
+fn within_units(s: &str, max: usize) -> Option<String> {
+    let s = s.trim();
+    (clip_units(s, max)? == s && s.chars().count() <= 10 * max).then(|| s.to_string())
+}
+
+fn is_question(s: &str) -> bool {
+    s.ends_with(['?', '？']) && s.contains(char::is_alphanumeric)
+}
+
+/// 全形標點視為半形，模型抄寫時標點寬度不同仍算同一句。
+fn fold_width(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
+    }
+}
+
+/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句；從半句中間開始的不算。
+fn find_in_facilitator_turns(quote: &str, turns: &[ChatTurn]) -> Option<String> {
+    let visible = |s: &str| -> Vec<(usize, char)> {
+        s.char_indices()
+            .filter(|(_, c)| !c.is_whitespace())
+            .map(|(i, c)| (i, fold_width(c)))
+            .collect()
+    };
+    let needle = visible(quote);
+    if needle.is_empty() {
+        return None;
+    }
+    turns
+        .iter()
+        .filter(|t| t.role == ChatRole::Assistant)
+        .find_map(|t| {
+            let said = visible(&t.content);
+            let found = said.windows(needle.len()).find(|w| {
+                w.iter().map(|(_, c)| c).eq(needle.iter().map(|(_, c)| c))
+                    && !t.content[..w[0].0].ends_with(char::is_alphanumeric)
+            })?;
+            let (last, _) = *found.last()?;
+            let end = last + t.content[last..].chars().next()?.len_utf8();
+            Some(t.content[found[0].0..end].to_string())
+        })
+}
+
 fn clip_claim(s: &str) -> Option<String> {
     clip(&clip_units(s, MAX_CLAIM_CHARS)?, MAX_CLAIM_HARD_CHARS)
 }
@@ -1745,11 +1795,50 @@ fn clip_group_name(s: &str) -> Option<String> {
     )
 }
 
-/// 譯成另一種語言的總結欄位（不含主張，主張不翻譯）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TranslatedSummary {
+/// 總結中會翻譯的欄位，翻譯前後共用；空的欄位不送出，也不會有譯文。
+/// 不含主張，也不含關鍵追問：後者是對話原文，翻譯請求不得帶對話原文（S-12.1）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslatableSummary {
     pub stance: String,
     pub reasons: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starting_point: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_away_question: Option<String>,
+}
+
+impl TranslatableSummary {
+    /// 依固定順序列出有內容的欄位。
+    pub(crate) fn texts(&self) -> Vec<&str> {
+        [
+            Some(&self.stance),
+            Some(&self.reasons),
+            self.starting_point.as_ref(),
+            self.take_away_question.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect()
+    }
+
+    /// 以 `translated`（順序同 `texts`）換掉有內容的欄位；數量不符時回傳 `None`。
+    pub(crate) fn with_texts(&self, translated: Vec<String>) -> Option<Self> {
+        let mut texts = translated.into_iter();
+        let result = Self {
+            stance: texts.next()?,
+            reasons: texts.next()?,
+            starting_point: match self.starting_point {
+                Some(_) => Some(texts.next()?),
+                None => None,
+            },
+            take_away_question: match self.take_away_question {
+                Some(_) => Some(texts.next()?),
+                None => None,
+            },
+        };
+        texts.next().is_none().then_some(result)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1758,6 +1847,30 @@ pub struct Summary {
     pub reasons: String,
     /// 學生最終主張的一句短句（分組用）；沒給時為 `None`，不影響總結本身。
     pub claim: Option<String>,
+    /// 學生最初的想法；沒給或格式不符時為 `None`，以下兩欄同。
+    pub starting_point: Option<String>,
+    /// 引導者問過的一句提問；模型給的是抄寫，要經 `check_questions` 換成對話裡的原句。
+    pub key_question: Option<String>,
+    /// 留給學生繼續想的問題。
+    pub take_away_question: Option<String>,
+}
+
+impl Summary {
+    /// 對照對話檢查兩個問題：關鍵追問必須真的問過，否則為空；帶走的問題若是照抄引導者的話也為空，
+    /// 因為它要是新問題，而且會送去翻譯，不得是對話原文。
+    pub fn check_questions(mut self, turns: &[ChatTurn]) -> Self {
+        self.key_question = self.key_question.and_then(|q| {
+            let unquoted = q.trim_matches(['「', '」', '"', '“', '”', '«', '»']);
+            [q.as_str(), unquoted]
+                .into_iter()
+                .filter(|q| is_question(q))
+                .find_map(|q| find_in_facilitator_turns(q, turns))
+        });
+        self.take_away_question = self
+            .take_away_question
+            .filter(|q| find_in_facilitator_turns(q, turns).is_none());
+        self
+    }
 }
 
 /// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
@@ -1795,12 +1908,22 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Summarize only the student's argument from the transcript. Do not add your own views or judge whether the argument is correct.\n\
              Output one JSON object whose stance and reasons values are non-empty strings:\n\
              {{\"stance\":\"the student's main position\",\"reasons\":\"the student's core reasons\",\
-             \"claim\":\"one short sentence stating the student's final claim\"}}\n\
+             \"claim\":\"one short sentence stating the student's final claim\",\
+             \"starting_point\":\"the student's initial idea, or null\",\
+             \"key_question\":\"one question the facilitator asked, copied word for word, or null\",\
+             \"take_away_question\":\"one question for the student to keep thinking about, or null\"}}\n\
              claim must state only the final position, without reasons, in at most 30 words. \
              Use only what the student said: the facilitator's wording that the student merely echoed or agreed to is not the student's position, \
              and a position the student later withdrew does not count. If the student never stated a position of their own \
              (only vague replies such as \"whatever\" or \"it depends\" without a reason, agreement with the facilitator, refusals or off-topic messages), \
-             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position. Output JSON only."
+             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position.\n\
+             starting_point: the student's own idea at the start, before the facilitator's questions changed it, restated in your words in one sentence of at most 30 words. \
+             Do not copy the student's sentences. Use null if the student never stated an idea of their own.\n\
+             key_question: the one facilitator question that did most to make the student rethink. Copy that question word for word, including its question mark; \
+             never reword, merge, or invent one. Use null if there is none.\n\
+             take_away_question: one new question, at most 40 words and ending with a question mark, that continues this discussion. \
+             Only ask: do not give or hint at an answer, do not evaluate or grade the student, and do not repeat a question the facilitator already asked.\n\
+             If the discussion is too short or does not show the student's idea changing, being refined, or deepening, use null for all three of these fields; do not make anything up. Output JSON only."
         ),
         "es" => format!(
             "Eres quien registra una discusión filosófica. Escribe el resumen únicamente en español. \
@@ -1808,35 +1931,55 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Resume solo el argumento del estudiante según la conversación. No añadas opiniones propias ni juzgues si el argumento es correcto.\n\
              Devuelve un objeto JSON cuyos valores stance y reasons sean cadenas no vacías:\n\
              {{\"stance\":\"postura principal del estudiante\",\"reasons\":\"razones centrales del estudiante\",\
-             \"claim\":\"una frase breve con la afirmación final del estudiante\"}}\n\
+             \"claim\":\"una frase breve con la afirmación final del estudiante\",\
+             \"starting_point\":\"la idea inicial del estudiante, o null\",\
+             \"key_question\":\"una pregunta que hizo el facilitador, copiada literalmente, o null\",\
+             \"take_away_question\":\"una pregunta para que el estudiante siga pensando, o null\"}}\n\
              claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. \
              Usa solo lo que dijo el estudiante: las palabras del facilitador que solo repitió o aceptó no son su postura, \
              y una postura que retiró después no cuenta. Si nunca expresó una postura propia \
              (solo respuestas vagas como «da igual» o «depende» sin razón, acuerdo con el facilitador, rechazos o mensajes fuera de tema), \
-             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara. Devuelve únicamente JSON."
+             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara.\n\
+             starting_point: la idea propia del estudiante al principio, antes de que las preguntas del facilitador la cambiaran, reformulada con tus palabras en una frase de hasta 30 palabras. \
+             No copies las frases del estudiante. Usa null si nunca expresó una idea propia.\n\
+             key_question: la pregunta del facilitador que más hizo replantearse su idea al estudiante. Cópiala literalmente, con sus signos de interrogación; \
+             no la reformules, no combines varias y no inventes ninguna. Usa null si no la hay.\n\
+             take_away_question: una pregunta nueva, de hasta 40 palabras y terminada en signo de interrogación, que continúe esta discusión. \
+             Solo pregunta: no des ni insinúes una respuesta, no evalúes ni califiques al estudiante y no repitas una pregunta que el facilitador ya hizo.\n\
+             Si la conversación es demasiado corta o no muestra que la idea del estudiante cambie, se matice o se profundice, usa null en estos tres campos; no inventes nada. Devuelve únicamente JSON."
         ),
         _ => format!(
             "你是哲學討論的紀錄整理者，只使用繁體中文。以下是學生與引導者就「{title}」{topic_extra}\
              的完整對話。請只依對話內容整理學生的論點，不加入你自己的看法，也不評論論點的對錯。\n\
              輸出一個 JSON 物件，stance、reasons 為不可為空的字串：\n\
              {{\"stance\":\"學生的主要立場\",\"reasons\":\"學生提出的核心理由\",\
-             \"claim\":\"學生最終主張的一句短句\"}}\n\
+             \"claim\":\"學生最終主張的一句短句\",\
+             \"starting_point\":\"學生最初的想法，或 null\",\
+             \"key_question\":\"引導者問過的一句提問，逐字照抄，或 null\",\
+             \"take_away_question\":\"留給學生繼續想的一個問題，或 null\"}}\n\
              claim：學生最終主張的一句短句（30 字內，不含理由，例如「該拉桿」「不拉桿」「視情況而定」）。\n\
              只依學生自己說的話：學生只是附和或照抄引導者的說法不算他的立場，學生後來收回的說法也不算。\
              學生從頭到尾沒有說出自己的立場（只回「都可以」「看情況」這類沒有理由的話、附和引導者、拒答或離題）時，\
              claim 一律寫「未明確表態」，stance 也要寫明學生沒有表明立場。\n\
+             starting_point：學生一開始、還沒因追問而改變前的想法，用你的話改寫成一句（30 字內），不照抄學生的句子；\
+             學生從頭到尾沒有說出自己的想法時寫 null。\n\
+             key_question：引導者問過的提問中，最能讓學生重新思考的一句。逐字照抄那個問句（含問號），\
+             不改寫、不合併、不自己編；沒有就寫 null。\n\
+             take_away_question：接續這場討論的一個新問題（50 字內，以問號結尾）。只提問：不給答案、不暗示答案，\
+             不評價學生也不打分數，不重複引導者問過的問題。\n\
+             對話太短，或看不出學生的想法有改變、修正或加深時，這三欄都寫 null，不要編造。\n\
              只輸出 JSON。"
         ),
     }
 }
 
-/// Translate only the two teacher-visible summary fields. The source text is supplied as JSON in
+/// Translate only the `TranslatableSummary` fields. The source text is supplied as JSON in
 /// the user message so no student identity or conversation transcript is needed.
 pub fn build_summary_translation_prompt(language: &str) -> String {
     match language {
-        "en" => "Translate the summary into English. Preserve its meaning without adding, removing, or judging any claim. Return JSON only, with exactly two non-empty string fields: {\"stance\":\"translated stance\",\"reasons\":\"translated reasons\"}.".into(),
-        "es" => "Traduce el resumen al español de España. Conserva su significado sin añadir, eliminar ni juzgar ninguna afirmación. Devuelve únicamente JSON con exactamente dos cadenas no vacías: {\"stance\":\"postura traducida\",\"reasons\":\"razones traducidas\"}.".into(),
-        _ => "將總結翻譯成繁體中文。保留原意，不得增加、刪除或評斷任何主張。只輸出 JSON，且只能包含兩個非空字串欄位：{\"stance\":\"翻譯後的主要立場\",\"reasons\":\"翻譯後的核心理由\"}。".into(),
+        "en" => "Translate the summary into English. Preserve its meaning without adding, removing, or judging any claim. Keep a question as a question and do not answer it. Return JSON only, with exactly the same fields as the input and a non-empty translated string for each: {\"stance\":\"translated stance\",\"reasons\":\"translated reasons\"}, plus starting_point and take_away_question when the input has them.".into(),
+        "es" => "Traduce el resumen al español de España. Conserva su significado sin añadir, eliminar ni juzgar ninguna afirmación. Las preguntas siguen siendo preguntas; no las respondas. Devuelve únicamente JSON con exactamente los mismos campos de la entrada y una cadena traducida no vacía en cada uno: {\"stance\":\"postura traducida\",\"reasons\":\"razones traducidas\"}, más starting_point y take_away_question cuando la entrada los tenga.".into(),
+        _ => "將總結翻譯成繁體中文。保留原意，不得增加、刪除或評斷任何主張。問句仍譯成問句，不要回答。只輸出 JSON，欄位與輸入完全相同，每欄都是非空的譯文字串：{\"stance\":\"翻譯後的主要立場\",\"reasons\":\"翻譯後的核心理由\"}；輸入有 starting_point、take_away_question 時也要翻譯。".into(),
     }
 }
 
@@ -1858,42 +2001,62 @@ pub fn format_transcript(turns: &[ChatTurn], language: &str) -> String {
         .join("\n\n")
 }
 
-/// 解析翻譯結果 `(立場, 核心理由)`：缺欄位、空白或格式錯誤回傳 `None`；
-/// 任一欄位超過 `MAX_TRANSLATED_FIELD_CHARS` 也回傳 `None`，不截斷。
-pub fn parse_summary_translation(raw: &str) -> Option<TranslatedSummary> {
-    #[derive(Deserialize)]
-    struct Raw {
-        stance: String,
-        reasons: String,
+/// 解析翻譯結果：`source` 有的欄位缺少、空白或格式錯誤時回傳 `None`；
+/// 任一欄位超過 `MAX_TRANSLATED_FIELD_CHARS` 也回傳 `None`，不截斷。`source` 沒有的欄位一律忽略。
+pub fn parse_summary_translation(
+    raw: &str,
+    source: &TranslatableSummary,
+) -> Option<TranslatableSummary> {
+    let mut translated: TranslatableSummary = extract_json(raw)?;
+    if source.starting_point.is_none() {
+        translated.starting_point = None;
     }
-    let r: Raw = extract_json(raw)?;
-    validated_summary_translation(r.stance, r.reasons)
+    if source.take_away_question.is_none() {
+        translated.take_away_question = None;
+    }
+    let texts = translated.texts().into_iter().map(String::from).collect();
+    validated_summary_translation(source, texts)
 }
 
 pub(crate) fn validated_summary_translation(
-    stance: String,
-    reasons: String,
-) -> Option<TranslatedSummary> {
-    let fits =
-        |s: &str| !s.trim().is_empty() && s.trim().chars().count() <= MAX_TRANSLATED_FIELD_CHARS;
-    (fits(&stance) && fits(&reasons)).then(|| TranslatedSummary {
-        stance: stance.trim().to_string(),
-        reasons: reasons.trim().to_string(),
-    })
+    source: &TranslatableSummary,
+    translated: Vec<String>,
+) -> Option<TranslatableSummary> {
+    let fits = |s: &str| !s.is_empty() && s.chars().count() <= MAX_TRANSLATED_FIELD_CHARS;
+    let texts: Vec<String> = translated.iter().map(|s| s.trim().to_string()).collect();
+    if !texts.iter().all(|s| fits(s)) {
+        return None;
+    }
+    source.with_texts(texts)
 }
 
+/// 思考軌跡與帶走的問題不合格時為 `None`，不讓整份總結失敗；兩個問題另外要經 `check_questions`。
 pub fn parse_summary(raw: &str) -> Option<Summary> {
     #[derive(Deserialize)]
     struct Raw {
         stance: String,
         reasons: String,
         claim: Option<String>,
+        #[serde(default)]
+        starting_point: serde_json::Value,
+        #[serde(default)]
+        key_question: serde_json::Value,
+        #[serde(default)]
+        take_away_question: serde_json::Value,
     }
     let r: Raw = extract_json(raw)?;
+    let question = |v: &serde_json::Value| within_units(v.as_str()?, MAX_QUESTION_UNITS);
     Some(Summary {
         stance: clip(&r.stance, MAX_SUMMARY_FIELD_CHARS)?,
         reasons: clip(&r.reasons, MAX_SUMMARY_FIELD_CHARS)?,
         claim: r.claim.and_then(|c| clip_claim(&c)),
+        starting_point: r
+            .starting_point
+            .as_str()
+            .and_then(|s| within_units(s, MAX_STARTING_POINT_UNITS))
+            .filter(|s| !is_no_clear_claim(s) && !s.eq_ignore_ascii_case("null")),
+        key_question: question(&r.key_question),
+        take_away_question: question(&r.take_away_question).filter(|q| is_question(q)),
     })
 }
 
@@ -2077,6 +2240,144 @@ mod tests {
             "} reversed {",
         ] {
             assert!(parse_summary(bad).is_none(), "{bad}");
+        }
+    }
+
+    fn turn(role: ChatRole, content: &str) -> ChatTurn {
+        ChatTurn {
+            role,
+            content: content.into(),
+        }
+    }
+
+    fn checked_key_question(quote: &str, turns: &[ChatTurn]) -> Option<String> {
+        let raw = serde_json::json!({"stance": "a", "reasons": "b", "key_question": quote});
+        parse_summary(&raw.to_string())
+            .unwrap()
+            .check_questions(turns)
+            .key_question
+    }
+
+    #[test]
+    fn a_key_question_must_have_been_asked_by_the_facilitator() {
+        let turns = [
+            turn(ChatRole::User, "Why not save everyone?"),
+            turn(
+                ChatRole::Assistant,
+                "You count lives.\nWould you  still pull it, if the one were a friend?",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "Dices «salvar a más». ¿Salvar a más es siempre justo?",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "真的嗎！？「公平」對你來說是什麼意思？",
+            ),
+        ];
+        for (quote, expected) in [
+            (
+                "Would you still pull it, if the one were a friend?",
+                Some("Would you  still pull it, if the one were a friend?"),
+            ),
+            (
+                "¿Salvar a más es siempre justo?",
+                Some("¿Salvar a más es siempre justo?"),
+            ),
+            (
+                "「公平」對你來說是什麼意思?",
+                Some("「公平」對你來說是什麼意思？"),
+            ),
+            (
+                "“Would you still pull it, if the one were a friend?”",
+                Some("Would you  still pull it, if the one were a friend?"),
+            ),
+            ("Would you still pull it, if the one were a child?", None),
+            ("ould you still pull it, if the one were a friend?", None),
+            ("Why not save everyone?", None),
+            ("You count lives.", None),
+            ("？", None),
+        ] {
+            assert_eq!(
+                checked_key_question(quote, &turns).as_deref(),
+                expected,
+                "{quote}"
+            );
+        }
+        assert_eq!(checked_key_question("Why?", &[]), None);
+    }
+
+    #[test]
+    fn trajectory_fields_are_dropped_instead_of_cut_when_they_do_not_fit() {
+        let parse = |start: &str, question: &str| {
+            let raw = serde_json::json!({
+                "stance": "a", "reasons": "b", "starting_point": start, "take_away_question": question,
+            });
+            let s = parse_summary(&raw.to_string()).unwrap();
+            (s.starting_point, s.take_away_question)
+        };
+        let words = |n: usize| vec!["wording"; n].join(" ");
+        let (start, question) = parse(
+            &words(MAX_STARTING_POINT_UNITS),
+            &(words(MAX_QUESTION_UNITS) + "?"),
+        );
+        assert!(start.is_some() && question.is_some());
+        let (start, question) = parse(
+            &words(MAX_STARTING_POINT_UNITS + 1),
+            &(words(MAX_QUESTION_UNITS + 1) + "?"),
+        );
+        assert_eq!((start, question), (None, None));
+        assert_eq!(parse(&"x".repeat(5000), "No question here."), (None, None));
+        assert_eq!(parse("", "？").1, None);
+        for empty in ["null", "No clear position", "未明確表態"] {
+            assert_eq!(parse(empty, "").0, None, "{empty}");
+        }
+    }
+
+    #[test]
+    fn summary_prompts_ask_for_the_trajectory_and_allow_null_in_every_language() {
+        for (language, too_short) in [
+            ("zh-TW", "對話太短"),
+            ("en", "too short"),
+            ("es", "demasiado corta"),
+        ] {
+            let prompt = build_summary_prompt("t", &[], language);
+            for expected in [
+                "starting_point",
+                "key_question",
+                "take_away_question",
+                too_short,
+            ] {
+                assert!(prompt.contains(expected), "{language}: {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_summary_translation_must_cover_exactly_the_fields_it_was_given() {
+        let source = TranslatableSummary {
+            stance: "立場".into(),
+            reasons: "理由".into(),
+            starting_point: None,
+            take_away_question: Some("為什麼？".into()),
+        };
+        assert_eq!(
+            serde_json::json!(source),
+            serde_json::json!({"stance": "立場", "reasons": "理由", "take_away_question": "為什麼？"})
+        );
+        let got = parse_summary_translation(
+            r#"{"stance":"a","reasons":"b","starting_point":"invented","take_away_question":" Why? "}"#,
+            &source,
+        )
+        .unwrap();
+        assert_eq!(got.texts(), ["a", "b", "Why?"]);
+        assert_eq!(got.starting_point, None);
+        for bad in [
+            r#"{"stance":"a","reasons":"b"}"#,
+            r#"{"stance":"a","reasons":"b","starting_point":"c"}"#,
+            r#"{"stance":"a","reasons":"b","take_away_question":" "}"#,
+        ] {
+            assert!(parse_summary_translation(bad, &source).is_none(), "{bad}");
         }
     }
 
@@ -2968,8 +3269,8 @@ mod tests {
                 assert!(p.contains(rule), "{language} 缺少語音對話規則：{rule}");
             }
         }
-        assert_eq!(rules_version("en"), "v1.24/en");
-        assert_eq!(rules_version("es"), "v1.24/es");
+        assert_eq!(rules_version("en"), "v1.25/en");
+        assert_eq!(rules_version("es"), "v1.25/es");
     }
 
     #[test]

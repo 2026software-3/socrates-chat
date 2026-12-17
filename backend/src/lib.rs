@@ -875,14 +875,19 @@ mod timeout_observability_tests {
         state.ai = Arc::new(StubAi(Ok(
             r#"{"stance":"Keep rule","reasons":"Fairness"}"#.into()
         )));
-        let translated = summary_translation::via_ai(&state, "en", ["守規則", "公平"])
+        let source = crate::ai::TranslatableSummary {
+            stance: "守規則".into(),
+            reasons: "公平".into(),
+            ..Default::default()
+        };
+        let translated = summary_translation::via_ai(&state, "en", &source)
             .await
             .expect("ok AI summary translation");
         assert_eq!(translated.stance, "Keep rule");
 
         state.ai = Arc::new(StubAi(Err(AiError::unclassified())));
         assert!(
-            summary_translation::via_ai(&state, "en", ["守規則", "公平"])
+            summary_translation::via_ai(&state, "en", &source)
                 .await
                 .is_err()
         );
