@@ -433,8 +433,8 @@ async fn logs_never_contain_the_new_fields(pool: PgPool) {
 
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(text.contains("/api/conversations/"), "沒有收到任何請求日誌");
-    for secret in ["MARKER-", ASKED, "起初的原文"] {
-        assert!(!text.contains(secret), "日誌不得含 {secret}");
+    for (idx, secret) in ["MARKER-", ASKED, "起初的原文"].iter().enumerate() {
+        assert!(!text.contains(secret), "日誌不得含敏感內容（index={idx}）");
     }
 }
 
