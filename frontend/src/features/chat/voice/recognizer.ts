@@ -1,6 +1,6 @@
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { MicrophoneError, openMicrophone, type Microphone } from '@/features/chat/voice/audio/microphone'
-import { ApiError, apiErrorFrom } from '@/lib/api'
+import { api, ApiError, apiErrorFrom } from '@/lib/api'
 
 export type RecognitionSource = 'speech-browser' | 'speech-openai'
 
@@ -152,14 +152,11 @@ export function createBrowserRecognizer(lang: string, ev: RecognizerEvents): Rec
 export async function transcribeViaBackend(blob: Blob, conversationLang: string): Promise<string> {
   let res: Response
   try {
-    res = await fetch(`/api/voice/transcribe?language=${encodeURIComponent(conversationLang)}`, {
+    res = await api.requestResponse(`/api/voice/transcribe?language=${encodeURIComponent(conversationLang)}`, {
       method: 'POST',
-      credentials: 'same-origin',
       headers: { 'Content-Type': blob.type || 'audio/webm', Accept: 'application/json' },
       body: blob,
     })
-  } catch {
-    throw new ApiError(0, 'network', '')
   } finally {
     markAiUsageStale()
   }
