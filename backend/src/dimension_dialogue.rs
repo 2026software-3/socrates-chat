@@ -622,6 +622,7 @@ mod tests {
         let now = chrono::Utc::now();
         crate::chat::Conversation {
             id: uuid::Uuid::nil(),
+            conversation_number: 1,
             activity_id: None,
             topic_id: None,
             classroom_id: None,
