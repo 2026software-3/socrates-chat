@@ -47,6 +47,8 @@ lingua = { version = "1.8", default-features = false, features = ["chinese", "en
 hanconv = "0.6"
 
 [dev-dependencies]
+# start_paused：重試測試用虛擬時鐘，不靠真實等待
+tokio = { version = "1.53.1", features = ["test-util"] }
 dotenvy = "0.15.7"
 http-body-util = "0.1.5"
 # 只給測試用：現場產生 RSA 金鑰簽假的 ID token，避免把私鑰放進版控（版本跟著 openidconnect 既有的相依）
