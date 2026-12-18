@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -7,9 +7,9 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 /**
- * `/account`（F-37、S-18、F-41.17）：
+ * `/account`（F-37、S-18、F-41.17、#867）：
  * - 學生：主標題為「個人檔案」，分成「個人檔案」「統計資料」「隱私設定」三個頁籤。
- * - 教師與管理者：主標題維持「帳號」，更改密碼與檢視唯讀帳號資訊的地方；全部使用合成資料。
+ * - 教師與管理者：主標題為「帳號」，沿用學生個人檔案的 Vedute 名片與「安全設定」（更改密碼）；全部使用合成資料。
  */
 
 const emptyDashboard = {
@@ -22,6 +22,7 @@ const emptyDashboard = {
   points_earned: 0,
   recent: [],
 }
+
 /** 學生的個人檔案（統計資料頁籤）會讀個人儀表板與點數；教師與管理者不會（見下面的測試）。 */
 function mockDashboard(data: object = emptyDashboard, balance = 120) {
   server.use(
@@ -47,95 +48,154 @@ const openStudent = async (overrides: Partial<Me> = {}, dashboard: object = empt
 /** 「更改密碼」是頁面上的一個按鈕，表單在按下後的彈出視窗裡（S-18）。 */
 const changeButton = () => screen.getByRole('button', { name: '更改密碼' })
 const noChangeButton = () => expect(screen.queryByRole('button', { name: '更改密碼' })).not.toBeInTheDocument()
+const dialogForm = () => screen.getByRole('dialog', { name: '更改密碼' })
+
 async function openDialog() {
   await userEvent.click(changeButton())
   return within(await screen.findByRole('dialog', { name: '更改密碼' }))
 }
 
-const settingsCard = () => screen.getByRole('form', { name: '個人設定' })
+async function fillPasswordDialog(current: string, next: string, confirm: string) {
+  const form = await openDialog()
+  await userEvent.type(form.getByLabelText('目前密碼'), current)
+  await userEvent.type(form.getByLabelText('新密碼'), next)
+  await userEvent.type(form.getByLabelText('確認新密碼'), confirm)
+  await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
+  return form
+}
 
-function mockProfileApi(roles: Partial<Roles>, initial: string | null) {
+const staffCard = () => screen.getByRole('region', { name: '帳號' })
+const securitySection = () => screen.getByRole('region', { name: '安全設定' })
+
+function mockStaffProfileApi(roles: Partial<Roles>, initial: string | null) {
   let name = initial
   const patches: unknown[] = []
   server.use(
     http.get('/api/me', () => HttpResponse.json(makeMe(roles, { display_name: name }))),
     http.patch('/api/me', async ({ request }) => {
-      const body = (await request.json()) as { display_name: string | null }
+      const body = (await request.json()) as { display_name: string }
       patches.push(body)
-      name = body.display_name?.trim() || null
+      name = body.display_name.trim()
       return HttpResponse.json(makeMe(roles, { display_name: name }))
     }),
   )
   return patches
 }
 
-describe('the account page for teachers and admins', () => {
+describe('the account page for teachers and admins (Vedute layout)', () => {
   it.each<[string, Partial<Roles>, string]>([
     ['a teacher', { teacher: true }, '教師'],
     ['an admin-only account', { admin: true }, '管理者'],
-    ['a teacher who is also an admin', { teacher: true, admin: true }, '管理者 / 教師'],
-  ])('gives %s the same 個人設定 form as students, plus read-only account info', async (_label, roles, roleText) => {
+    ['a teacher who is also an admin', { teacher: true, admin: true }, '管理者、教師'],
+  ])('renders the Vedute profile card and security settings for %s without tabs, classrooms, or Google link', async (_label, roles, roleText) => {
     await openStaff(roles)
-    const card = within(settingsCard())
-    expect(card.getByRole('heading', { level: 2, name: '個人設定' })).toBeInTheDocument()
-    expect(card.getByLabelText('顯示名稱')).toHaveValue('Test User')
-    expect(card.getByRole('button', { name: '儲存' })).toBeInTheDocument()
-    expect(card.getByRole('button', { name: '更改密碼' })).toBeInTheDocument()
+    const card = within(staffCard())
+    expect(card.getByText('Test User')).toBeInTheDocument()
+    expect(card.getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
     expect(card.getByText('電子郵件')).toBeInTheDocument()
     expect(card.getByText('user@example.com')).toBeInTheDocument()
     expect(card.getByText('角色')).toBeInTheDocument()
     expect(card.getByText(roleText)).toBeInTheDocument()
-    expect(card.getAllByRole('textbox')).toHaveLength(1)
+    expect(card.queryByText('所屬教室')).not.toBeInTheDocument()
+
+    const security = within(securitySection())
+    expect(security.getByRole('heading', { level: 2, name: '安全設定' })).toBeInTheDocument()
+    expect(security.getByRole('button', { name: '更改密碼' })).toHaveAttribute('type', 'button')
+    expect(security.queryByRole('heading', { name: 'Google 帳號' })).not.toBeInTheDocument()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Google 帳號' })).not.toBeInTheDocument()
   })
 
   it.each<[string, Partial<Roles>]>([
     ['a teacher', { teacher: true }],
     ['an admin-only account', { admin: true }],
-  ])('lets %s rename themselves, and the header follows', async (_label, roles) => {
-    const patches = mockProfileApi(roles, '舊名稱')
+  ])('lets %s edit their display name in place and updates the topbar', async (_label, roles) => {
+    const patches = mockStaffProfileApi(roles, '舊名稱')
     renderApp(null, { route: '/account' })
-    const input = await screen.findByLabelText('顯示名稱')
+    const card = await screen.findByRole('region', { name: '帳號' })
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    const input = within(card).getByLabelText('顯示名稱')
+    expect(input).toHaveValue('舊名稱')
     await userEvent.clear(input)
-    await userEvent.type(input, '王老師')
-    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('已儲存')
+    await userEvent.type(input, '  王老師  ')
+    await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
+
+    expect(await within(card).findByText('王老師')).toBeInTheDocument()
+    expect(within(card).queryByLabelText('顯示名稱')).not.toBeInTheDocument()
     expect(patches).toEqual([{ display_name: '王老師' }])
     expect(within(screen.getByRole('banner')).getByRole('button', { name: '王老師' })).toBeInTheDocument()
   })
 
-  it('clearing a teacher name sends null and the header falls back to the email', async () => {
-    const patches = mockProfileApi({ teacher: true }, '王老師')
+  it('refuses an empty display name on the staff profile card, matching the student card', async () => {
+    const patches = mockStaffProfileApi({ teacher: true }, '王老師')
     renderApp(null, { route: '/account' })
-    await userEvent.clear(await screen.findByLabelText('顯示名稱'))
-    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('已儲存')
-    expect(patches).toEqual([{ display_name: null }])
-    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'user@example.com' })).toBeInTheDocument()
-    expect(screen.getByLabelText('顯示名稱')).toHaveValue('')
+    const card = await screen.findByRole('region', { name: '帳號' })
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    await userEvent.clear(within(card).getByLabelText('顯示名稱'))
+    await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
+
+    expect(within(card).getByText('名稱不可空白，請重新輸入。')).toBeInTheDocument()
+    expect(within(card).getByLabelText('顯示名稱')).toHaveAttribute('aria-invalid', 'true')
+    expect(patches).toEqual([])
   })
 
-  it('applies the same 30-character limit to teachers', async () => {
-    mockProfileApi({ teacher: true }, null)
+  it('shows placeholder instead of email when a staff account has no display name yet', async () => {
+    await openStaff({ teacher: true }, { display_name: null })
+    expect(within(staffCard()).getByText('尚未設定顯示名稱')).toBeInTheDocument()
+  })
+
+  it('counts Unicode characters like the backend and applies the 30-character limit to staff', async () => {
+    const patches = mockStaffProfileApi({ teacher: true }, null)
     renderApp(null, { route: '/account' })
-    const input = await screen.findByLabelText('顯示名稱')
-    await userEvent.click(input)
-    await userEvent.paste('字'.repeat(31))
-    expect(screen.getByText('31 / 30')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '儲存' })).toBeDisabled()
+    const card = await screen.findByRole('region', { name: '帳號' })
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    const input = within(card).getByLabelText('顯示名稱')
+    await userEvent.type(input, '😀'.repeat(30))
+    expect(within(card).queryByText(/最多 30 個字元/)).not.toBeInTheDocument()
+
+    await userEvent.type(input, '😀')
+    expect((input as HTMLInputElement).value).toBe('😀'.repeat(31))
+    expect(within(card).getByText('顯示名稱最多 30 個字元，請縮短後再儲存。')).toBeInTheDocument()
+    await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
+    expect(patches).toEqual([])
+  })
+
+  it('stays in edit mode and keeps typed text when saving fails', async () => {
+    mockStaffProfileApi({ admin: true }, '管理員')
+    server.use(http.patch('/api/me', () => apiError(400, 'invalid_display_name')))
+    renderApp(null, { route: '/account' })
+    const card = await screen.findByRole('region', { name: '帳號' })
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    const input = within(card).getByLabelText('顯示名稱')
+    await userEvent.clear(input)
+    await userEvent.type(input, '新名稱')
+    await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('顯示名稱太長或含有不允許的字元')
+    expect(within(card).getByLabelText('顯示名稱')).toHaveValue('新名稱')
+  })
+
+  it('cancels in-place name editing with Escape or cancel button without saving', async () => {
+    const patches = mockStaffProfileApi({ teacher: true }, '王老師')
+    renderApp(null, { route: '/account' })
+    const card = await screen.findByRole('region', { name: '帳號' })
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    await userEvent.type(within(card).getByLabelText('顯示名稱'), '改了')
+    await userEvent.click(within(card).getByRole('button', { name: '取消' }))
+    expect(within(card).getByText('王老師')).toBeInTheDocument()
+
+    await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
+    await userEvent.type(within(card).getByLabelText('顯示名稱'), '{Escape}')
+    expect(within(card).queryByLabelText('顯示名稱')).not.toBeInTheDocument()
+    expect(patches).toEqual([])
   })
 
   it('changing the password never saves the display name of a teacher either', async () => {
-    const patches = mockProfileApi({ teacher: true }, '王老師')
+    const patches = mockStaffProfileApi({ teacher: true }, '王老師')
     server.use(http.post('/api/auth/change-password', () => new HttpResponse(null, { status: 204 })))
     renderApp(null, { route: '/account' })
-    await screen.findByLabelText('顯示名稱')
-    const form = await openDialog()
-    await userEvent.type(form.getByLabelText('目前密碼'), 'old-pass-123')
-    await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
-    await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456{Enter}')
-    expect(await screen.findByText('密碼已更改，其他裝置已登出。')).toBeInTheDocument()
+    await screen.findByRole('region', { name: '帳號' })
+    await fillPasswordDialog('old-pass-123', 'new-pass-456', 'new-pass-456')
+    expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(patches).toEqual([])
   })
 
@@ -144,10 +204,11 @@ describe('the account page for teachers and admins', () => {
     ['an admin-only account', { admin: true }],
   ])('keeps the change-password form out of the page for %s until the button is pressed', async (_label, roles) => {
     await openStaff(roles)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
     const form = await openDialog()
     expect(form.getByLabelText('目前密碼')).toHaveAttribute('autocomplete', 'current-password')
-    expect(form.getByLabelText('新密碼')).toBeInTheDocument()
+    expect(form.getByLabelText('新密碼')).toHaveAttribute('autocomplete', 'new-password')
     expect(form.getByLabelText('確認新密碼')).toBeInTheDocument()
   })
 
@@ -157,7 +218,7 @@ describe('the account page for teachers and admins', () => {
     expect(changeButton()).toBeInTheDocument()
   })
 
-  it('changes the password from /account', async () => {
+  it('changes the password from /account, clears fields on reopen, and dismisses prior toast', async () => {
     const posts: unknown[] = []
     server.use(
       http.post('/api/auth/change-password', async ({ request }) => {
@@ -166,38 +227,72 @@ describe('the account page for teachers and admins', () => {
       }),
     )
     await openStaff({ teacher: true })
-    const form = await openDialog()
-    await userEvent.type(form.getByLabelText('目前密碼'), 'old-pass-123')
-    await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
-    await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456')
-    await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
+    await fillPasswordDialog('old-pass-123', 'new-pass-456', 'new-pass-456')
     expect(await screen.findByRole('status')).toHaveTextContent('密碼已更改，其他裝置已登出。')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(posts).toEqual([{ current_password: 'old-pass-123', new_password: 'new-pass-456' }])
+
+    const reopened = await openDialog()
+    expect(reopened.getByLabelText('目前密碼')).toHaveValue('')
+    expect(reopened.getByLabelText('新密碼')).toHaveValue('')
+    expect(reopened.getByLabelText('確認新密碼')).toHaveValue('')
   })
 
-  it('shows localized backend errors', async () => {
-    server.use(http.post('/api/auth/change-password', () => apiError(400, 'invalid_current_password')))
+  it('does not call the backend when the two new passwords differ', async () => {
+    let called = false
+    server.use(
+      http.post('/api/auth/change-password', () => {
+        called = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await openStaff({ teacher: true })
+    const form = await fillPasswordDialog('old-pass-123', 'new-pass-456', 'new-pass-457')
+    expect(await form.findByRole('alert')).toHaveTextContent('兩次輸入的新密碼不一致。')
+    expect(called).toBe(false)
+  })
+
+  it.each([
+    [400, 'invalid_current_password', '目前密碼不正確。'],
+    [400, 'invalid_new_password', '新密碼長度需介於 8 到 128 個字元。'],
+    [400, 'password_unchanged', '新密碼不能與目前密碼相同。'],
+    [429, 'too_many_attempts', '嘗試次數過多，請 15 分鐘後再試。'],
+    [403, 'demo_account', '示範帳號的密碼不能更改。'],
+  ])('shows localized backend error for %i %s, keeps typed input, and resets on Escape', async (status, code, text) => {
+    server.use(http.post('/api/auth/change-password', () => apiError(status, code)))
     await openStaff({ admin: true })
-    const form = await openDialog()
-    await userEvent.type(form.getByLabelText('目前密碼'), 'wrong-pass-1')
-    await userEvent.type(form.getByLabelText('新密碼'), 'new-pass-456')
-    await userEvent.type(form.getByLabelText('確認新密碼'), 'new-pass-456')
-    await userEvent.click(form.getByRole('button', { name: '更改密碼' }))
-    expect(await form.findByRole('alert')).toHaveTextContent('目前密碼不正確。')
+    const form = await fillPasswordDialog('wrong-pass-1', 'new-pass-456', 'new-pass-456')
+    expect(await form.findByRole('alert')).toHaveTextContent(text)
+    await waitFor(() => expect(within(dialogForm()).getByLabelText('新密碼')).toHaveValue('new-pass-456'))
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const reopened = await openDialog()
+    expect(reopened.getByLabelText('目前密碼')).toHaveValue('')
+    expect(reopened.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it.each<[string, Partial<Roles>]>([
     ['a teacher', { teacher: true }],
     ['an admin-only account', { admin: true }],
-  ])('explains inside the card that %s without a built-in password cannot change it here', async (_label, roles) => {
+  ])('explains in security settings that %s without a built-in password cannot change it here', async (_label, roles) => {
     await openStaff(roles, { can_change_password: false })
-    expect(within(settingsCard()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
-    expect(within(settingsCard()).getByLabelText('顯示名稱')).toBeInTheDocument()
-    expect(within(settingsCard()).getByText('user@example.com')).toBeInTheDocument()
+    expect(within(securitySection()).getByText('這個帳號不能在這裡更改密碼。')).toBeInTheDocument()
+    expect(within(staffCard()).getByRole('button', { name: '編輯顯示名稱' })).toBeInTheDocument()
+    expect(within(staffCard()).getByText('user@example.com')).toBeInTheDocument()
     noChangeButton()
     expect(screen.queryByLabelText('目前密碼')).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(securitySection()).queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('alert').map((el) => el.textContent)).toEqual([''])
+  })
+
+  it.each([
+    ['English', 'en', 'This account cannot change its password here.'],
+    ['Spanish', 'es', 'Esta cuenta no puede cambiar su contraseña aquí.'],
+  ] as const)('explains password unavailability in %s too', async (_name, lang, text) => {
+    mockMe(makeMe({ teacher: true }, { can_change_password: false, language: lang }))
+    renderApp(null, { route: '/account', lang })
+    expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
   it('shows only the "not enabled yet" page to an account without a role', async () => {

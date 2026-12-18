@@ -17881,6 +17881,7 @@
         "type": "object",
         "required": [
           "id",
+          "conversation_number",
           "title_pending",
           "title",
           "description",
@@ -17930,6 +17931,11 @@
           },
           "converge_ready": {
             "type": "boolean"
+          },
+          "conversation_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "這位學生的第幾場對話（「TAV.」版號），從 1 起算；建立時由資料庫編號，之後不變，號碼可能不連續"
           },
           "created_at": {
             "type": "string",
