@@ -1785,18 +1785,72 @@ fn starts_a_sentence(before: &str) -> bool {
         .is_none_or(|c| matches!(fold_width(c), '\n' | '.' | '!' | '?' | '。' | '…'))
 }
 
-/// `text` 是否照抄了對話裡任何一方的話：只比對文字與數字（不分大小寫、全半形），
-/// 所以只差空白、標點或引號的也算照抄。
+/// 欄位裡和某則訊息共有的連續片段達到這個長度（中日韓文字，一字算一個）就算照抄。
+/// 8 字約是一個子句；改寫時共用的多半是「公平」「人數」「你認為」這類 2 到 4 字的詞，不會被誤判。
+const MIN_COPIED_CJK_CHARS: usize = 8;
+/// 同上，用於以空白分詞的語言（英文、西班牙文），單位是詞。6 個詞約是一個子句；
+/// 常見的問句開頭（「what do you think about」「¿qué piensas de」）在 5 個詞以內，改寫不會被誤判。
+const MIN_COPIED_WORDS: usize = 6;
+
+/// 只留文字與數字（不分大小寫、全半形）切成單位：中日韓文字一字一個，其他連續的字母與數字一個詞一個。
+fn copy_units(s: &str) -> Vec<String> {
+    let mut units = Vec::new();
+    let mut word = String::new();
+    for c in s.chars().map(fold_width) {
+        let cjk = c.is_alphanumeric() && u32::from(c) >= 0x2E80;
+        if c.is_alphanumeric() && !cjk {
+            word.extend(c.to_lowercase());
+            continue;
+        }
+        if !word.is_empty() {
+            units.push(std::mem::take(&mut word));
+        }
+        if cjk {
+            units.push(c.to_string());
+        }
+    }
+    if !word.is_empty() {
+        units.push(word);
+    }
+    units
+}
+
+fn is_cjk_unit(u: &str) -> bool {
+    u.chars().next().is_some_and(|c| u32::from(c) >= 0x2E80)
+}
+
+/// `text` 是否照抄了對話裡任何一方的話：整段出現在某則訊息裡，或含有某則訊息中夠長的連續片段
+/// （見 `MIN_COPIED_CJK_CHARS`、`MIN_COPIED_WORDS`）。只比對文字與數字，所以只差空白、標點或引號的也算。
 fn copies_a_turn(text: &str, turns: &[ChatTurn]) -> bool {
-    let letters = |s: &str| -> String {
-        s.chars()
-            .map(fold_width)
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let needle = letters(text);
-    !needle.is_empty() && turns.iter().any(|t| letters(&t.content).contains(&needle))
+    let needle = copy_units(text);
+    if needle.is_empty() {
+        return false;
+    }
+    turns.iter().any(|t| {
+        let said = copy_units(&t.content);
+        if said.windows(needle.len()).any(|w| w == needle.as_slice()) {
+            return true;
+        }
+        (0..needle.len()).any(|i| {
+            (0..said.len()).any(|j| {
+                let (mut cjk, mut words) = (0, 0);
+                for (a, b) in needle[i..].iter().zip(&said[j..]) {
+                    if a != b {
+                        break;
+                    }
+                    if is_cjk_unit(a) {
+                        cjk += 1;
+                    } else {
+                        words += 1;
+                    }
+                    if cjk >= MIN_COPIED_CJK_CHARS || words >= MIN_COPIED_WORDS {
+                        return true;
+                    }
+                }
+                false
+            })
+        })
+    })
 }
 
 /// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句；
@@ -2378,6 +2432,63 @@ mod tests {
         assert_eq!(
             take_away("Is an equal vote always fair?").as_deref(),
             Some("Is an equal vote always fair?")
+        );
+    }
+
+    #[test]
+    fn a_long_enough_quote_embedded_in_a_trajectory_field_counts_as_a_copy() {
+        let turns = [
+            turn(
+                ChatRole::User,
+                "I think we should always save the larger group of people.",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "What do you think about the one person?",
+            ),
+            turn(ChatRole::User, "我覺得救五個人比救一個人好。"),
+        ];
+        let checked = |start: &str, question: &str| {
+            let raw = serde_json::json!({
+                "stance": "a", "reasons": "b", "starting_point": start, "take_away_question": question,
+            });
+            let s = parse_summary(&raw.to_string())
+                .unwrap()
+                .check_questions(&turns);
+            (s.starting_point, s.take_away_question)
+        };
+        // 嵌進較長的句子裡：中文 8 字、英文 6 個詞以上的連續片段就算照抄。
+        assert_eq!(
+            checked(
+                "The student said: I think we should always save the larger group.",
+                "You said we should always save the larger group; why?",
+            ),
+            (None, None)
+        );
+        assert_eq!(
+            checked(
+                "學生表示：救五個人比救一個人好",
+                "你說救五個人比救一個好，那價值呢？"
+            ),
+            (None, None)
+        );
+        // 一般改寫只共用關鍵詞或常見的問句開頭，不算照抄。
+        assert_eq!(
+            checked(
+                "At first, the size of the group mattered most.",
+                "What do you think makes a larger group count for more?",
+            ),
+            (
+                Some("At first, the size of the group mattered most.".into()),
+                Some("What do you think makes a larger group count for more?".into())
+            )
+        );
+        assert_eq!(
+            checked("一開始認為人多的一方該優先", "救五個人一定比較好嗎？"),
+            (
+                Some("一開始認為人多的一方該優先".into()),
+                Some("救五個人一定比較好嗎？".into())
+            )
         );
     }
 

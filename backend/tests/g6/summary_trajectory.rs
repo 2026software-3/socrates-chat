@@ -176,6 +176,16 @@ async fn unusable_new_fields_become_null_without_failing_the_summary(pool: PgPoo
             [None, None, None],
         ),
         (
+            "起點把學生原句嵌在較長的句子裡",
+            json!({"starting_point": "學生表示：我覺得救五個人比救一個人好"}),
+            [None, None, None],
+        ),
+        (
+            "帶走的問題引用學生的半句",
+            json!({"starting_point": "應該優先救人數較多的一方", "take_away_question": "你說救五個人比救一個人好，那一個人的價值呢？"}),
+            [Some("應該優先救人數較多的一方"), None, None],
+        ),
+        (
             "帶走的問題照抄學生說的話",
             json!({"starting_point": "人數優先", "take_away_question": "那我會猶豫，關係也很重要？"}),
             [Some("人數優先"), None, None],
