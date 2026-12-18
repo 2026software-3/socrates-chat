@@ -444,7 +444,7 @@ pub(crate) async fn list(
          LEFT JOIN achievement_unlocks u
            ON u.achievement_id = a.id AND u.level = a.level AND u.user_id = $1
          WHERE a.enabled OR u.user_id IS NOT NULL
-         ORDER BY a.sort_order, a.id, a.level",
+         ORDER BY (SELECT min(b.sort_order) FROM achievements b WHERE b.id = a.id), a.id, a.level",
     )
     .bind(cu.user.id)
     .fetch_all(&mut *tx)
@@ -458,6 +458,8 @@ pub(crate) async fn list(
             points: row.points,
             unlocked_at: row.unlocked_at,
         };
+        // Rows are ordered by the achievement's smallest sort_order (as `achievement_admin::fold`),
+        // so all levels of one achievement are adjacent even when their own orders interleave.
         if let Some(last) = views.last_mut()
             && last.id == row.id
         {

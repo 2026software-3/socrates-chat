@@ -448,3 +448,36 @@ async fn only_enrolled_students_can_read_achievements(pool: PgPool) {
         assert_json_error(res, status, code).await;
     }
 }
+
+#[sqlx::test]
+async fn levels_stay_together_when_another_achievement_sorts_between_them(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    // 種子資料的 dialogue_path 三個等級各有自己的 sort_order（2、3、4），
+    // 管理者把別的成就排到中間時，同一個成就仍要合成一筆。
+    let res = send(
+        &app,
+        json_req(
+            "PATCH",
+            "/api/admin/achievements/first_dialogue",
+            Some(&a.admin),
+            Some(json!({ "sort_order": 3 })),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let list = catalogue(&app, &a.student).await;
+    let ids: Vec<&str> = list
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    let unique: BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(
+        ids.len(),
+        unique.len(),
+        "each achievement appears once: {ids:?}"
+    );
+    let path = find(&list, "dialogue_path").unwrap();
+    assert_eq!(path["levels"].as_array().unwrap().len(), 3);
+}
