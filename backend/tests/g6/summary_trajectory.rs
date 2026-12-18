@@ -166,6 +166,21 @@ async fn unusable_new_fields_become_null_without_failing_the_summary(pool: PgPoo
             [Some("人數優先"), None, None],
         ),
         (
+            "起點照抄學生的整句",
+            json!({"starting_point": FIRST_IDEA, "take_away_question": "人數重要嗎？"}),
+            [None, None, Some("人數重要嗎？")],
+        ),
+        (
+            "起點照抄學生的半句，只差標點與空白",
+            json!({"starting_point": "我覺得 救五個人比救一個人好。"}),
+            [None, None, None],
+        ),
+        (
+            "帶走的問題照抄學生說的話",
+            json!({"starting_point": "人數優先", "take_away_question": "那我會猶豫，關係也很重要？"}),
+            [Some("人數優先"), None, None],
+        ),
+        (
             "關鍵追問是模型編的",
             json!({"starting_point": "人數優先", "key_question": "如果是一百個人呢？", "take_away_question": "人數重要嗎？"}),
             [Some("人數優先"), None, Some("人數重要嗎？")],

@@ -1785,13 +1785,23 @@ fn starts_a_sentence(before: &str) -> bool {
         .is_none_or(|c| matches!(fold_width(c), '\n' | '.' | '!' | '?' | '。' | '…'))
 }
 
-/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句。
-/// `whole_sentence` 為真時，從半句中間開始的不算（見 `starts_a_sentence`）；檢查是否照抄時傳假，任何片段都算。
-fn find_in_facilitator_turns(
-    quote: &str,
-    turns: &[ChatTurn],
-    whole_sentence: bool,
-) -> Option<String> {
+/// `text` 是否照抄了對話裡任何一方的話：只比對文字與數字（不分大小寫、全半形），
+/// 所以只差空白、標點或引號的也算照抄。
+fn copies_a_turn(text: &str, turns: &[ChatTurn]) -> bool {
+    let letters = |s: &str| -> String {
+        s.chars()
+            .map(fold_width)
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let needle = letters(text);
+    !needle.is_empty() && turns.iter().any(|t| letters(&t.content).contains(&needle))
+}
+
+/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句；
+/// 從半句中間開始的不算（見 `starts_a_sentence`）。
+fn find_in_facilitator_turns(quote: &str, turns: &[ChatTurn]) -> Option<String> {
     let visible = |s: &str| -> Vec<(usize, char)> {
         s.char_indices()
             .filter(|(_, c)| !c.is_whitespace())
@@ -1809,7 +1819,7 @@ fn find_in_facilitator_turns(
             let said = visible(&t.content);
             let found = said.windows(needle.len()).find(|w| {
                 w.iter().map(|(_, c)| c).eq(needle.iter().map(|(_, c)| c))
-                    && (!whole_sentence || starts_a_sentence(&t.content[..w[0].0]))
+                    && starts_a_sentence(&t.content[..w[0].0])
             })?;
             let (last, _) = *found.last()?;
             let end = last + t.content[last..].chars().next()?.len_utf8();
@@ -1889,19 +1899,18 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// 對照對話檢查兩個問題：關鍵追問必須真的問過，否則為空；帶走的問題若是照抄引導者的話也為空，
-    /// 因為它要是新問題，而且會送去翻譯，不得是對話原文。
+    /// 對照對話檢查：關鍵追問必須是引導者真的問過的原句，否則為空。起點與帶走的問題會送去翻譯，
+    /// 翻譯請求不得帶對話原文（S-12.1），所以照抄任何一方的話（含片段）時為空；帶走的問題也因此不會重複引導者問過的話。
     pub fn check_questions(mut self, turns: &[ChatTurn]) -> Self {
         self.key_question = self.key_question.and_then(|q| {
             let unquoted = q.trim_matches(['「', '」', '"', '“', '”', '«', '»']);
             [q.as_str(), unquoted]
                 .into_iter()
                 .filter(|q| is_question(q))
-                .find_map(|q| find_in_facilitator_turns(q, turns, true))
+                .find_map(|q| find_in_facilitator_turns(q, turns))
         });
-        self.take_away_question = self
-            .take_away_question
-            .filter(|q| find_in_facilitator_turns(q, turns, false).is_none());
+        self.starting_point = self.starting_point.filter(|s| !copies_a_turn(s, turns));
+        self.take_away_question = self.take_away_question.filter(|q| !copies_a_turn(q, turns));
         self
     }
 }
