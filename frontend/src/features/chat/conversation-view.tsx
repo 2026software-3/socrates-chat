@@ -236,11 +236,27 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       </div>
         {ended ? (
           <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
-            <SummaryPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} onReadyChange={setSummaryReady} />
+            <SummaryPanel
+              conversationId={detail.id}
+              topicTitle={detail.title}
+              turnCount={detail.turn_count}
+              classroomName={detail.classroom_name}
+              endedAt={detail.ended_at}
+              pollMs={pollMs}
+              maxPollMs={maxPollMs}
+              onReadyChange={setSummaryReady}
+            />
             {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
             {report}
+            {summaryReady ? (
+              <div className="flex justify-end pt-2">
+                <VeduteButton asChild variant="primary" className="w-full sm:w-auto">
+                  <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
+                </VeduteButton>
+              </div>
+            ) : null}
           </section>
         ) : null}
       </div>
