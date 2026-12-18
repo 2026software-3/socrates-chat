@@ -1,19 +1,20 @@
 // Start a fresh schedule whenever the document becomes visible.
-export function whileVisible(start: () => () => void): () => void {
+export function whileVisible(start: (resumed: boolean) => () => void): () => void {
   let stop: (() => void) | undefined
-  const sync = () => {
+  const sync = (resumed: boolean) => {
     if (document.hidden) {
       stop?.()
       stop = undefined
     } else {
-      stop ??= start()
+      stop ??= start(resumed)
     }
   }
 
-  document.addEventListener('visibilitychange', sync)
-  sync()
+  const onVisibilityChange = () => sync(true)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  sync(false)
   return () => {
-    document.removeEventListener('visibilitychange', sync)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     stop?.()
   }
 }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isAbortError } from './api'
-import { whileVisible } from './while-visible'
 
 type Loader<T> = (key: string, signal: AbortSignal) => Promise<T>
 
@@ -18,30 +17,24 @@ export function useServerResource<T>(key: string | null, load: Loader<T>) {
 
   useEffect(() => {
     if (request === null) return
-    let settled = false
-
-    return whileVisible(() => {
-      const ctrl = new AbortController()
-      const read = async () => {
-        try {
-          const data = await request.load(request.key, ctrl.signal)
-          if (ctrl.signal.aborted) return
-          settled = true
-          setResult({ request, data, error: undefined })
-        } catch (error) {
-          if (ctrl.signal.aborted) return
-          settled = true
-          setResult((previous) => ({
-            request,
-            data: previous?.data,
-            error: isAbortError(error) ? previous?.error : error,
-          }))
-        }
+    const ctrl = new AbortController()
+    const read = async () => {
+      try {
+        const data = await request.load(request.key, ctrl.signal)
+        if (ctrl.signal.aborted) return
+        setResult({ request, data, error: undefined })
+      } catch (error) {
+        if (ctrl.signal.aborted) return
+        setResult((previous) => ({
+          request,
+          data: previous?.data,
+          error: isAbortError(error) ? previous?.error : error,
+        }))
       }
+    }
 
-      if (!settled) void read()
-      return () => ctrl.abort()
-    })
+    void read()
+    return () => ctrl.abort()
   }, [request])
 
   const reload = useCallback(() => {

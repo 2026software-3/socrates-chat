@@ -27,22 +27,28 @@ describe('server synchronization', () => {
     vi.useRealTimers()
   })
 
-  it('pauses interval ticks while hidden and stops when disabled', async () => {
+  it('pauses interval ticks while hidden, ticks on resume and stops when disabled', async () => {
     const callback = vi.fn()
     const { rerender } = renderHook(({ delay }) => useInterval(callback, delay), {
       initialProps: { delay: 100 as number | null },
     })
+    expect(callback).not.toHaveBeenCalled()
     await advance(100)
     expect(callback).toHaveBeenCalledTimes(1)
     setHidden(true)
     await advance(500)
     expect(callback).toHaveBeenCalledTimes(1)
     setHidden(false)
+    expect(callback).toHaveBeenCalledTimes(2)
+    setHidden(false)
+    expect(callback).toHaveBeenCalledTimes(2)
     await advance(100)
-    expect(callback).toHaveBeenCalledTimes(2)
+    expect(callback).toHaveBeenCalledTimes(3)
     rerender({ delay: null })
+    setHidden(true)
+    setHidden(false)
     await advance(500)
-    expect(callback).toHaveBeenCalledTimes(2)
+    expect(callback).toHaveBeenCalledTimes(3)
   })
 
   it('polls serially, reports errors and retries', async () => {
@@ -79,23 +85,23 @@ describe('server synchronization', () => {
     expect(poll.mock.calls[1][0].aborted).toBe(true)
   })
 
-  it('defers a resource while hidden and resumes only unfinished reads', async () => {
+  it('starts one-time reads while hidden and completes them across visibility changes', async () => {
     hidden = true
-    const load = vi.fn<(key: string, signal: AbortSignal) => Promise<string[]>>()
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValue([])
+    let resolve!: (value: string[]) => void
+    const load = vi.fn((_key: string, _signal: AbortSignal) =>
+      new Promise<string[]>((done) => { resolve = done }),
+    )
     const { result } = renderHook(() => useServerResource('items', load))
-    expect(load).not.toHaveBeenCalled()
-    setHidden(false)
+
     expect(load).toHaveBeenCalledTimes(1)
-    setHidden(true)
-    expect(load.mock.calls[0][1].aborted).toBe(true)
     setHidden(false)
+    setHidden(true)
+    expect(load.mock.calls[0][1].aborted).toBe(false)
+    resolve([])
     await advance(0)
     expect(result.current).toMatchObject({ loading: false, data: [] })
-    setHidden(true)
     setHidden(false)
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it('ignores stale results on key changes, reports errors and reloads empty data', async () => {

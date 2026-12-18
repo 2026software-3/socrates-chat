@@ -6,7 +6,8 @@ export function useInterval(callback: () => void, delay: number | null) {
 
   useEffect(() => {
     if (delay === null) return
-    return whileVisible(() => {
+    return whileVisible((resumed) => {
+      if (resumed) tick()
       const timer = setInterval(() => tick(), delay)
       return () => clearInterval(timer)
     })
