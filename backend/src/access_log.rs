@@ -22,7 +22,16 @@ pub(crate) struct RequestLogEntry {
     pub error_code: Option<String>,
 }
 
+/// `/ready` 的成功探測（容器健康檢查每 30 秒一次）不寫 access log，否則每天約 2,880 行。
+/// 失敗的探測仍照常記錄，方便排查。
+pub(crate) fn is_quiet_probe(route: &str, status: u16) -> bool {
+    route == "/ready" && (200..300).contains(&status)
+}
+
 pub(crate) fn record(span: &Span, entry: &RequestLogEntry) {
+    if is_quiet_probe(&entry.route, entry.status) {
+        return;
+    }
     span.in_scope(|| {
         if entry.status >= 500 {
             tracing::error!(
@@ -335,6 +344,14 @@ mod tests {
         outcome.observe(b": keep-alive\n\n");
         outcome.observe(b"event: done\ndata: {}\n\n");
         assert_eq!(outcome.error_code(), None);
+    }
+
+    #[test]
+    fn successful_ready_probes_are_not_logged() {
+        assert!(is_quiet_probe("/ready", 200));
+        assert!(!is_quiet_probe("/ready", 503));
+        assert!(!is_quiet_probe("/health", 200));
+        assert!(!is_quiet_probe("/api/conversations/{id}", 200));
     }
 
     #[test]

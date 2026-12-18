@@ -47,11 +47,11 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true") {
-        sqlx::migrate!()
-            .run(&pool)
-            .await
-            .expect("failed to run migrations");
+    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true")
+        && let Err(class) = startup_retry::run_migrations(&pool).await
+    {
+        tracing::error!(class = %class, "giving up: migrations failed at startup");
+        return ExitCode::FAILURE;
     }
     match summary::recover_orphaned(&pool).await {
         Ok(0) => {}
