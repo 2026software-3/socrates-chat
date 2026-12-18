@@ -1757,8 +1757,41 @@ fn fold_width(c: char) -> char {
     }
 }
 
-/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句；從半句中間開始的不算。
-fn find_in_facilitator_turns(quote: &str, turns: &[ChatTurn]) -> Option<String> {
+/// `before` 結束在句子或行的開頭：中間只隔空白、引號與 `¿`、`¡`，前面是訊息開頭、換行或句末標點。
+/// 從逗號後面開始的半句（例如前面還有「如果……」的條件）不算完整的提問。
+fn starts_a_sentence(before: &str) -> bool {
+    before
+        .chars()
+        .rev()
+        .find(|c| {
+            !(*c != '\n' && c.is_whitespace()
+                || matches!(
+                    fold_width(*c),
+                    '"' | '\''
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '«'
+                        | '»'
+                        | '¿'
+                        | '¡'
+                ))
+        })
+        .is_none_or(|c| matches!(fold_width(c), '\n' | '.' | '!' | '?' | '。' | '…'))
+}
+
+/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句。
+/// `whole_sentence` 為真時，從半句中間開始的不算（見 `starts_a_sentence`）；檢查是否照抄時傳假，任何片段都算。
+fn find_in_facilitator_turns(
+    quote: &str,
+    turns: &[ChatTurn],
+    whole_sentence: bool,
+) -> Option<String> {
     let visible = |s: &str| -> Vec<(usize, char)> {
         s.char_indices()
             .filter(|(_, c)| !c.is_whitespace())
@@ -1776,7 +1809,7 @@ fn find_in_facilitator_turns(quote: &str, turns: &[ChatTurn]) -> Option<String> 
             let said = visible(&t.content);
             let found = said.windows(needle.len()).find(|w| {
                 w.iter().map(|(_, c)| c).eq(needle.iter().map(|(_, c)| c))
-                    && !t.content[..w[0].0].ends_with(char::is_alphanumeric)
+                    && (!whole_sentence || starts_a_sentence(&t.content[..w[0].0]))
             })?;
             let (last, _) = *found.last()?;
             let end = last + t.content[last..].chars().next()?.len_utf8();
@@ -1864,11 +1897,11 @@ impl Summary {
             [q.as_str(), unquoted]
                 .into_iter()
                 .filter(|q| is_question(q))
-                .find_map(|q| find_in_facilitator_turns(q, turns))
+                .find_map(|q| find_in_facilitator_turns(q, turns, true))
         });
         self.take_away_question = self
             .take_away_question
-            .filter(|q| find_in_facilitator_turns(q, turns).is_none());
+            .filter(|q| find_in_facilitator_turns(q, turns, false).is_none());
         self
     }
 }
@@ -2274,6 +2307,15 @@ mod tests {
                 ChatRole::Assistant,
                 "真的嗎！？「公平」對你來說是什麼意思？",
             ),
+            turn(
+                ChatRole::Assistant,
+                "If you value fairness, should everyone get an equal vote?",
+            ),
+            turn(ChatRole::Assistant, "你說要公平，那公平是什麼？"),
+            turn(
+                ChatRole::Assistant,
+                "Let me ask again:\n  \"Is a lie ever kind?\"",
+            ),
         ];
         for (quote, expected) in [
             (
@@ -2297,6 +2339,9 @@ mod tests {
             ("Why not save everyone?", None),
             ("You count lives.", None),
             ("？", None),
+            ("should everyone get an equal vote?", None),
+            ("那公平是什麼？", None),
+            ("Is a lie ever kind?", Some("Is a lie ever kind?")),
         ] {
             assert_eq!(
                 checked_key_question(quote, &turns).as_deref(),
@@ -2305,6 +2350,26 @@ mod tests {
             );
         }
         assert_eq!(checked_key_question("Why?", &[]), None);
+    }
+
+    #[test]
+    fn a_take_away_question_must_not_copy_any_part_of_a_facilitator_turn() {
+        let turns = [turn(
+            ChatRole::Assistant,
+            "If you value fairness, should everyone get an equal vote?",
+        )];
+        let take_away = |q: &str| {
+            let raw = serde_json::json!({"stance": "a", "reasons": "b", "take_away_question": q});
+            parse_summary(&raw.to_string())
+                .unwrap()
+                .check_questions(&turns)
+                .take_away_question
+        };
+        assert_eq!(take_away("should everyone get an equal vote?"), None);
+        assert_eq!(
+            take_away("Is an equal vote always fair?").as_deref(),
+            Some("Is an equal vote always fair?")
+        );
     }
 
     #[test]
