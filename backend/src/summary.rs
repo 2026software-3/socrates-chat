@@ -16,8 +16,8 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{
-        AiError, AiRequest, ChatRole, ChatTurn, TranslatableSummary, build_summary_prompt,
-        collect_background, format_transcript, parse_summary, rules_version,
+        AiError, AiRequest, ChatRole, ChatTurn, build_summary_prompt, collect_background,
+        format_transcript, parse_summary, rules_version,
     },
     ai_job_store,
     auth::{RequireStudent, RequireTeacher},
@@ -28,7 +28,7 @@ use crate::{
     error::{ApiError, db_error_class},
     pagination::{self, Page, Pagination},
     points,
-    summary_translation::{masked, via_ai, via_google},
+    summary_translation::{via_ai, via_google},
 };
 
 pub const MASKED: &str = "message";
@@ -271,28 +271,19 @@ pub struct SummaryView {
     pub reasons: Option<String>,
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
-    /// 思考軌跡的起點：學生最初的想法。舊總結、AI 沒給或對話太短時為 null，以下兩欄同
+    /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
+    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
     pub starting_point: Option<String>,
-    /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，維持對話原句、不翻譯
+    /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
     pub key_question: Option<String>,
-    /// 留給學生繼續想的問題，沒有答案
+    /// 留給學生繼續想的問題，沒有答案。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
     pub take_away_question: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
     #[sqlx(json(nullable))]
-    pub translation: Option<StudentSummaryTranslation>,
+    pub translation: Option<SummaryTranslation>,
     pub translation_pending: bool,
-}
-
-/// 學生看自己總結時的譯文。教師端的 `SummaryTranslation` 不含後兩欄（#989 不含教師端顯示）。
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
-pub struct StudentSummaryTranslation {
-    language: String,
-    stance: String,
-    reasons: String,
-    /// 原文為 null，或譯文產生於此欄位加入之前時為 null
-    starting_point: Option<String>,
-    /// 同 `starting_point`
-    take_away_question: Option<String>,
 }
 
 async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView, ApiError> {
@@ -300,9 +291,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
         "SELECT s.status, s.stance, s.reasons, s.claim, s.starting_point, s.key_question,
                 s.take_away_question, s.completed_at,
                 CASE WHEN t.stance IS NOT NULL THEN
-                    jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons,
-                                       'starting_point', t.starting_point,
-                                       'take_away_question', t.take_away_question)
+                    jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
                 (s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
@@ -457,7 +446,7 @@ pub struct SummaryTranslation {
     reasons: String,
 }
 
-/// 教師明確要求時，僅把自己教室內既有總結翻成教師目前的介面語言，只回傳立場與理由。
+/// 教師明確要求時，僅把自己教室內既有總結的兩個欄位翻成教師目前的介面語言。
 /// 不讀取也不送出對話原文、學生姓名或電子郵件；管理者介面維持敏感欄位遮蔽，不提供翻譯。
 ///
 /// 翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，
@@ -485,9 +474,8 @@ pub(crate) async fn translate(
     if cu.roles.admin {
         return Err(ApiError::no_permission());
     }
-    let source: Option<TranslationSource> = sqlx::query_as(
-        "SELECT s.stance, s.reasons, s.starting_point, s.take_away_question, c.language,
-                cl.id AS classroom
+    let source: Option<(String, String, String, Uuid)> = sqlx::query_as(
+        "SELECT s.stance, s.reasons, c.language, cl.id
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          JOIN classrooms cl ON cl.id = c.classroom_id AND cl.created_by = $2
@@ -497,16 +485,15 @@ pub(crate) async fn translate(
     .bind(cu.user.id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some(source) = source else {
+    let Some((stance, reasons, source_language, classroom)) = source else {
         return Err(ApiError::not_found());
     };
-    let classroom = source.classroom;
     let language = cu.user.language;
-    if language == source.language {
+    if language == source_language {
         return Ok(Json(SummaryTranslation {
             language,
-            stance: source.stance,
-            reasons: source.reasons,
+            stance,
+            reasons,
         })
         .into_response());
     }
@@ -551,14 +538,10 @@ pub(crate) async fn translate(
         user: cu.user.id,
         classroom,
         conversation: id,
-        source_language: source.language,
+        source_language,
         language,
-        fields: masked(TranslatableSummary {
-            stance: source.stance,
-            reasons: source.reasons,
-            starting_point: source.starting_point,
-            take_away_question: source.take_away_question,
-        }),
+        stance,
+        reasons,
         slot,
     };
     tokio::spawn(diagnostics::inherit_request(run_translation(state, task)));
@@ -584,16 +567,6 @@ async fn stored_translation(
     .await
 }
 
-#[derive(FromRow)]
-struct TranslationSource {
-    stance: String,
-    reasons: String,
-    starting_point: Option<String>,
-    take_away_question: Option<String>,
-    language: String,
-    classroom: Uuid,
-}
-
 struct TranslateTask {
     job: Uuid,
     user: Uuid,
@@ -601,8 +574,8 @@ struct TranslateTask {
     conversation: Uuid,
     source_language: String,
     language: String,
-    /// 已遮蔽個資。譯文列由學生與教師共用，所以也翻只有學生看得到的欄位，否則學生會拿到不完整的譯文
-    fields: TranslatableSummary,
+    stance: String,
+    reasons: String,
     slot: std::time::Instant,
 }
 
@@ -630,7 +603,8 @@ async fn run_translation(state: AppState, task: TranslateTask) {
 }
 
 async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(), &'static str> {
-    let fields = &task.fields;
+    let [stance, reasons] = [task.stance.clone(), task.reasons.clone()].map(crate::pii::mask);
+    let fields = [&*stance, &*reasons];
     let language = task.language.as_str();
     let translated = if let Some(translation) =
         via_google(state, &task.source_language, language, fields).await
@@ -653,22 +627,17 @@ async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(
         translation
     };
     sqlx::query(
-        "INSERT INTO summary_translations
-             (conversation_id, language, stance, reasons, starting_point, take_away_question)
-         SELECT conversation_id, $2, $3, $4, $5, $6 FROM summaries
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
+         SELECT conversation_id, $2, $3, $4 FROM summaries
          WHERE conversation_id = $1 AND status = 'ready'
          ON CONFLICT (conversation_id, language) DO UPDATE
-         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons,
-             starting_point = EXCLUDED.starting_point,
-             take_away_question = EXCLUDED.take_away_question, attempt_token = NULL
+         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
          WHERE summary_translations.stance IS NULL",
     )
     .bind(task.conversation)
     .bind(language)
     .bind(translated.stance)
     .bind(translated.reasons)
-    .bind(translated.starting_point)
-    .bind(translated.take_away_question)
     .execute(&state.pool)
     .await
     .map_err(|e| {

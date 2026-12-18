@@ -295,18 +295,17 @@ async fn teacher_and_admin_lists_do_not_carry_the_new_fields(pool: PgPool) {
     }
 }
 
+/// 三欄都保留對話語言、不送翻譯：翻譯請求不得帶對話原文（S-12.1），而照抄檢查擋不住所有原句。
 #[sqlx::test]
-async fn new_fields_are_translated_with_the_summary_but_the_quoted_question_is_not_sent(
+async fn trajectory_fields_keep_the_conversation_language_and_are_never_sent_for_translation(
     pool: PgPool,
 ) {
-    let missing = r#"{"stance":"Would hesitate","reasons":"Ties matter too","starting_point":"The larger group comes first"}"#;
-    let english = r#"{"stance":"Would hesitate","reasons":"Ties matter too","starting_point":"The larger group comes first","take_away_question":"Should one measure fit both?"}"#;
-    let spanish = r#"{"stance":"Dudaría","reasons":"Los vínculos importan","starting_point":"Primero el grupo mayor","take_away_question":"¿Sirve la misma medida?"}"#;
+    let english = r#"{"stance":"Would hesitate","reasons":"Ties matter too"}"#;
+    let spanish = r#"{"stance":"Dudaría","reasons":"Los vínculos importan"}"#;
     let ai = FakeAi::with(vec![
         Reply(vec![FULL]),
-        Reply(vec![missing]),
-        Reply(vec![spanish]),
         Reply(vec![english]),
+        Reply(vec![spanish]),
     ]);
     let state = state_with(&pool, &ai);
     let app = socrates_chat_backend::app(state.clone());
@@ -320,46 +319,28 @@ async fn new_fields_are_translated_with_the_summary_but_the_quoted_question_is_n
         socrates_chat_backend::summary_translation::process_batch(&state, Duration::from_secs(60))
     };
     assert_eq!(pass().await.unwrap(), 2);
-    let pending = settled_summary(&app, &a.student, &conv).await;
-    assert_eq!(
-        pending["translation_pending"], true,
-        "漏了欄位的譯文不保存，等下次重試"
-    );
-    assert!(pending["translation"].is_null());
-    assert_eq!(pending["starting_point"], "人數多的一方應該優先");
-
-    sqlx::query("UPDATE summary_translations SET available_at = now() WHERE stance IS NULL")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(pass().await.unwrap(), 1);
     let s = settled_summary(&app, &a.student, &conv).await;
     assert_eq!(
         s["translation"],
-        json!({
-            "language": "en",
-            "stance": "Would hesitate",
-            "reasons": "Ties matter too",
-            "starting_point": "The larger group comes first",
-            "take_away_question": "Should one measure fit both?",
-        })
+        json!({"language": "en", "stance": "Would hesitate", "reasons": "Ties matter too"}),
+        "譯文只有立場與理由"
     );
-    assert_eq!(s["key_question"], ASKED, "關鍵追問維持對話原句");
+    assert_eq!(s["starting_point"], "人數多的一方應該優先");
+    assert_eq!(s["key_question"], ASKED);
+    assert_eq!(
+        s["take_away_question"],
+        "親近的人和陌生人，該不該用同一把尺衡量？"
+    );
 
     {
         let requests = ai.requests.lock().unwrap();
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 3);
         for request in &requests[1..] {
             let fields: Value = serde_json::from_str(&request.messages[0].content).unwrap();
             assert_eq!(
                 fields,
-                json!({
-                    "stance": "會猶豫",
-                    "reasons": "關係也重要",
-                    "starting_point": "人數多的一方應該優先",
-                    "take_away_question": "親近的人和陌生人，該不該用同一把尺衡量？",
-                }),
-                "翻譯請求只帶整理過的欄位，不帶對話原文"
+                json!({"stance": "會猶豫", "reasons": "關係也重要"}),
+                "翻譯請求只帶立場與理由"
             );
         }
     }
@@ -377,12 +358,10 @@ async fn new_fields_are_translated_with_the_summary_but_the_quoted_question_is_n
 }
 
 #[sqlx::test]
-async fn a_translation_requested_by_a_teacher_is_complete_for_the_student_but_hidden_from_the_teacher(
-    pool: PgPool,
-) {
-    let english = r#"{"stance":"Would hesitate","reasons":"Ties matter too","starting_point":"The larger group comes first","take_away_question":"Should one measure fit both?"}"#;
+async fn a_translation_requested_by_a_teacher_does_not_send_the_new_fields(pool: PgPool) {
+    let english = r#"{"stance":"Would hesitate","reasons":"Ties matter too"}"#;
     let ai = FakeAi::with(vec![Reply(vec![FULL]), Reply(vec![english])]);
-    let app = test_app_with_ai(pool.clone(), ai);
+    let app = test_app_with_ai(pool.clone(), ai.clone());
     let a = seed_actors(&app).await;
     let conv = discussed(&app, &pool, &a).await;
     end(&app, &a.student, &conv).await;
@@ -400,16 +379,18 @@ async fn a_translation_requested_by_a_teacher_is_complete_for_the_student_but_hi
         json_body(res).await,
         json!({"language": "en", "stance": "Would hesitate", "reasons": "Ties matter too"})
     );
+    {
+        let requests = ai.requests.lock().unwrap();
+        let fields: Value = serde_json::from_str(&requests[1].messages[0].content).unwrap();
+        assert_eq!(fields, json!({"stance": "會猶豫", "reasons": "關係也重要"}));
+    }
 
     let s = settled_summary(&app, &a.student, &conv).await;
     assert_eq!(
-        s["translation"]["starting_point"],
-        "The larger group comes first"
+        s["translation"],
+        json!({"language": "en", "stance": "Would hesitate", "reasons": "Ties matter too"})
     );
-    assert_eq!(
-        s["translation"]["take_away_question"],
-        "Should one measure fit both?"
-    );
+    assert_eq!(s["starting_point"], "人數多的一方應該優先");
 }
 
 #[derive(Clone, Default)]
@@ -517,13 +498,21 @@ async fn the_migration_keeps_existing_summaries_and_still_accepts_writes_from_th
         let kept: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM summaries s JOIN summary_translations t USING (conversation_id)
              WHERE s.stance = '立場' AND t.stance = 'Position'
-               AND s.starting_point IS NULL AND s.key_question IS NULL AND s.take_away_question IS NULL
-               AND t.starting_point IS NULL AND t.take_away_question IS NULL",
+               AND s.starting_point IS NULL AND s.key_question IS NULL AND s.take_away_question IS NULL",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
         assert_eq!(kept, 2);
+        let translated_columns: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM information_schema.columns
+             WHERE table_name = 'summary_translations'
+               AND column_name IN ('starting_point', 'key_question', 'take_away_question')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(translated_columns, 0, "三欄都不翻譯，譯文表沒有對應欄位");
     })
     .await;
 }

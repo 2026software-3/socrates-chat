@@ -1819,7 +1819,7 @@ fn is_cjk_unit(u: &str) -> bool {
     u.chars().next().is_some_and(|c| u32::from(c) >= 0x2E80)
 }
 
-/// `text` 是否照抄了對話裡任何一方的話：整段出現在某則訊息裡，或含有某則訊息中夠長的連續片段
+/// `text` 是否照抄了對話裡任何一方的話（品質把關，見 `Summary::check_questions`）：整段出現在某則訊息裡，或含有某則訊息中夠長的連續片段
 /// （見 `MIN_COPIED_CJK_CHARS`、`MIN_COPIED_WORDS`）。只比對文字與數字，所以只差空白、標點或引號的也算。
 fn copies_a_turn(text: &str, turns: &[ChatTurn]) -> bool {
     let needle = copy_units(text);
@@ -1892,50 +1892,11 @@ fn clip_group_name(s: &str) -> Option<String> {
     )
 }
 
-/// 總結中會翻譯的欄位，翻譯前後共用；空的欄位不送出，也不會有譯文。
-/// 不含主張，也不含關鍵追問：後者是對話原文，翻譯請求不得帶對話原文（S-12.1）。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TranslatableSummary {
+/// 譯成另一種語言的總結欄位（不含主張，主張不翻譯）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranslatedSummary {
     pub stance: String,
     pub reasons: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub starting_point: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub take_away_question: Option<String>,
-}
-
-impl TranslatableSummary {
-    /// 依固定順序列出有內容的欄位。
-    pub(crate) fn texts(&self) -> Vec<&str> {
-        [
-            Some(&self.stance),
-            Some(&self.reasons),
-            self.starting_point.as_ref(),
-            self.take_away_question.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect()
-    }
-
-    /// 以 `translated`（順序同 `texts`）換掉有內容的欄位；數量不符時回傳 `None`。
-    pub(crate) fn with_texts(&self, translated: Vec<String>) -> Option<Self> {
-        let mut texts = translated.into_iter();
-        let result = Self {
-            stance: texts.next()?,
-            reasons: texts.next()?,
-            starting_point: match self.starting_point {
-                Some(_) => Some(texts.next()?),
-                None => None,
-            },
-            take_away_question: match self.take_away_question {
-                Some(_) => Some(texts.next()?),
-                None => None,
-            },
-        };
-        texts.next().is_none().then_some(result)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1953,8 +1914,9 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// 對照對話檢查：關鍵追問必須是引導者真的問過的原句，否則為空。起點與帶走的問題會送去翻譯，
-    /// 翻譯請求不得帶對話原文（S-12.1），所以照抄任何一方的話（含片段）時為空；帶走的問題也因此不會重複引導者問過的話。
+    /// 對照對話檢查：關鍵追問必須是引導者真的問過的原句，否則為空。起點與帶走的問題照抄任何一方的話
+    /// （含夠長的片段）時為空，這是品質把關：提示要求起點用自己的話改寫、帶走的問題是新問題。
+    /// 三欄都不送翻譯（S-12.1），所以不靠這項檢查擋原文外送。
     pub fn check_questions(mut self, turns: &[ChatTurn]) -> Self {
         self.key_question = self.key_question.and_then(|q| {
             let unquoted = q.trim_matches(['「', '」', '"', '“', '”', '«', '»']);
@@ -2069,13 +2031,13 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
     }
 }
 
-/// Translate only the `TranslatableSummary` fields. The source text is supplied as JSON in
+/// Translate only the two teacher-visible summary fields. The source text is supplied as JSON in
 /// the user message so no student identity or conversation transcript is needed.
 pub fn build_summary_translation_prompt(language: &str) -> String {
     match language {
-        "en" => "Translate the summary into English. Preserve its meaning without adding, removing, or judging any claim. Keep a question as a question and do not answer it. Return JSON only, with exactly the same fields as the input and a non-empty translated string for each: {\"stance\":\"translated stance\",\"reasons\":\"translated reasons\"}, plus starting_point and take_away_question when the input has them.".into(),
-        "es" => "Traduce el resumen al español de España. Conserva su significado sin añadir, eliminar ni juzgar ninguna afirmación. Las preguntas siguen siendo preguntas; no las respondas. Devuelve únicamente JSON con exactamente los mismos campos de la entrada y una cadena traducida no vacía en cada uno: {\"stance\":\"postura traducida\",\"reasons\":\"razones traducidas\"}, más starting_point y take_away_question cuando la entrada los tenga.".into(),
-        _ => "將總結翻譯成繁體中文。保留原意，不得增加、刪除或評斷任何主張。問句仍譯成問句，不要回答。只輸出 JSON，欄位與輸入完全相同，每欄都是非空的譯文字串：{\"stance\":\"翻譯後的主要立場\",\"reasons\":\"翻譯後的核心理由\"}；輸入有 starting_point、take_away_question 時也要翻譯。".into(),
+        "en" => "Translate the summary into English. Preserve its meaning without adding, removing, or judging any claim. Return JSON only, with exactly two non-empty string fields: {\"stance\":\"translated stance\",\"reasons\":\"translated reasons\"}.".into(),
+        "es" => "Traduce el resumen al español de España. Conserva su significado sin añadir, eliminar ni juzgar ninguna afirmación. Devuelve únicamente JSON con exactamente dos cadenas no vacías: {\"stance\":\"postura traducida\",\"reasons\":\"razones traducidas\"}.".into(),
+        _ => "將總結翻譯成繁體中文。保留原意，不得增加、刪除或評斷任何主張。只輸出 JSON，且只能包含兩個非空字串欄位：{\"stance\":\"翻譯後的主要立場\",\"reasons\":\"翻譯後的核心理由\"}。".into(),
     }
 }
 
@@ -2097,33 +2059,28 @@ pub fn format_transcript(turns: &[ChatTurn], language: &str) -> String {
         .join("\n\n")
 }
 
-/// 解析翻譯結果：`source` 有的欄位缺少、空白或格式錯誤時回傳 `None`；
-/// 任一欄位超過 `MAX_TRANSLATED_FIELD_CHARS` 也回傳 `None`，不截斷。`source` 沒有的欄位一律忽略。
-pub fn parse_summary_translation(
-    raw: &str,
-    source: &TranslatableSummary,
-) -> Option<TranslatableSummary> {
-    let mut translated: TranslatableSummary = extract_json(raw)?;
-    if source.starting_point.is_none() {
-        translated.starting_point = None;
+/// 解析翻譯結果 `(立場, 核心理由)`：缺欄位、空白或格式錯誤回傳 `None`；
+/// 任一欄位超過 `MAX_TRANSLATED_FIELD_CHARS` 也回傳 `None`，不截斷。
+pub fn parse_summary_translation(raw: &str) -> Option<TranslatedSummary> {
+    #[derive(Deserialize)]
+    struct Raw {
+        stance: String,
+        reasons: String,
     }
-    if source.take_away_question.is_none() {
-        translated.take_away_question = None;
-    }
-    let texts = translated.texts().into_iter().map(String::from).collect();
-    validated_summary_translation(source, texts)
+    let r: Raw = extract_json(raw)?;
+    validated_summary_translation(r.stance, r.reasons)
 }
 
 pub(crate) fn validated_summary_translation(
-    source: &TranslatableSummary,
-    translated: Vec<String>,
-) -> Option<TranslatableSummary> {
-    let fits = |s: &str| !s.is_empty() && s.chars().count() <= MAX_TRANSLATED_FIELD_CHARS;
-    let texts: Vec<String> = translated.iter().map(|s| s.trim().to_string()).collect();
-    if !texts.iter().all(|s| fits(s)) {
-        return None;
-    }
-    source.with_texts(texts)
+    stance: String,
+    reasons: String,
+) -> Option<TranslatedSummary> {
+    let fits =
+        |s: &str| !s.trim().is_empty() && s.trim().chars().count() <= MAX_TRANSLATED_FIELD_CHARS;
+    (fits(&stance) && fits(&reasons)).then(|| TranslatedSummary {
+        stance: stance.trim().to_string(),
+        reasons: reasons.trim().to_string(),
+    })
 }
 
 /// 思考軌跡與帶走的問題不合格時為 `None`，不讓整份總結失敗；兩個問題另外要經 `check_questions`。
@@ -2535,34 +2492,6 @@ mod tests {
             ] {
                 assert!(prompt.contains(expected), "{language}: {expected}");
             }
-        }
-    }
-
-    #[test]
-    fn a_summary_translation_must_cover_exactly_the_fields_it_was_given() {
-        let source = TranslatableSummary {
-            stance: "立場".into(),
-            reasons: "理由".into(),
-            starting_point: None,
-            take_away_question: Some("為什麼？".into()),
-        };
-        assert_eq!(
-            serde_json::json!(source),
-            serde_json::json!({"stance": "立場", "reasons": "理由", "take_away_question": "為什麼？"})
-        );
-        let got = parse_summary_translation(
-            r#"{"stance":"a","reasons":"b","starting_point":"invented","take_away_question":" Why? "}"#,
-            &source,
-        )
-        .unwrap();
-        assert_eq!(got.texts(), ["a", "b", "Why?"]);
-        assert_eq!(got.starting_point, None);
-        for bad in [
-            r#"{"stance":"a","reasons":"b"}"#,
-            r#"{"stance":"a","reasons":"b","starting_point":"c"}"#,
-            r#"{"stance":"a","reasons":"b","take_away_question":" "}"#,
-        ] {
-            assert!(parse_summary_translation(bad, &source).is_none(), "{bad}");
         }
     }
 
