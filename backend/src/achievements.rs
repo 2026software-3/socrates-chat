@@ -350,6 +350,13 @@ pub async fn backfill_in_tx(
         "first_purchase" => {
             "SELECT DISTINCT user_id FROM point_ledger WHERE source_type = 'purchase' ORDER BY user_id"
         }
+        // Same scope as `best_dimension_score`: conversations that still exist, stance excluded.
+        "dimension_score" => {
+            "SELECT DISTINCT c.user_id FROM conversation_radar_results r
+             JOIN conversations c ON c.id = r.conversation_id
+             WHERE r.status = 'ready' AND r.rules_version NOT LIKE 'radar-stance-%'
+             ORDER BY c.user_id"
+        }
         _ => return Ok(vec![]),
     };
     let candidates: Vec<Uuid> = sqlx::query_scalar(candidates_sql)
