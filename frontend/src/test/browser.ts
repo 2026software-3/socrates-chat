@@ -1,7 +1,7 @@
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
 import { mockClassrooms } from '@/test/e2e-classrooms'
@@ -9,12 +9,7 @@ import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
-import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
-import { studentTaskHandlers } from '@/test/student-task-handlers'
-import { conversationListHandlers } from '@/test/conversation-list-handlers'
-import { practiceHandlers } from '@/test/practice-handlers'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import { dialogueHandlers } from '@/test/dialogue-handlers'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
@@ -582,7 +577,17 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...practiceHandlers, ...conversationListHandlers, ...dialogueHandlers, ...stanceRadarHandlers, ...studentTaskHandlers, ...e2eHandlers, ...defaultHandlers)
+// 每個 src/test/*-handlers.ts 匯出的 `xxxHandlers` 陣列都會自動註冊，新增情境不必改這個檔案。
+// 這些 handler 都以情境或專用 id 為條件、不符合就放行，所以彼此的先後不影響結果；
+// 只有 e2eHandlers 與 defaultHandlers 這兩組通用 handler 必須排在最後。
+const scenarioModules = import.meta.glob<Record<string, unknown>>('./*-handlers.ts', { eager: true })
+const scenarioHandlers = Object.keys(scenarioModules)
+  .sort()
+  .flatMap((path) => Object.entries(scenarioModules[path]))
+  .filter(([name, value]) => name.endsWith('Handlers') && Array.isArray(value))
+  .flatMap(([, value]) => value as RequestHandler[])
+
+export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
