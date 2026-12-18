@@ -13,7 +13,10 @@ test.describe('student AI learning summary (Vedute)', () => {
     await expect(region.getByText('合成立場：反對色拉敘馬霍斯的強權即正義論')).toBeVisible()
     await expect(region.getByText('這份總結由 AI 產生，你無法編輯。')).toBeVisible()
     await expect(region.getByText('它整理立場脈絡，不是成績或正誤評判。')).toBeVisible()
-    await expect(region.getByRole('link', { name: '回到我的對話' })).toHaveAttribute('href', '/conversations')
+    // 主要動作放在整頁最後、靠右，在推薦書單與其他區塊之後
+    const back = page.getByRole('link', { name: '回到我的對話' })
+    await expect(back).toHaveAttribute('href', '/conversations')
+    await expect(region.getByRole('link', { name: '回到我的對話' })).toHaveCount(0)
 
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'student-summary.png')

@@ -1,7 +1,5 @@
 import { useEffect, useId } from 'react'
-import { Link } from 'react-router'
 import {
-  ArrowRight,
   Calendar,
   Lightbulb,
   MessageSquare,
@@ -188,14 +186,6 @@ export function SummaryPanel({
               </p>
             </div>
 
-            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
-              <Button asChild variant="primary" className="w-full sm:w-auto">
-                <Link to="/conversations">
-                  {t('chat.summary.backToConversations')}
-                  <ArrowRight aria-hidden="true" strokeWidth={1.5} />
-                </Link>
-              </Button>
-            </div>
           </>
         ) : null}
       </div>

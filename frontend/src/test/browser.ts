@@ -605,6 +605,7 @@ export function startWorker() {
       http.get('/api/conversations/e2e-summary-conv', () =>
         HttpResponse.json({
           id: 'e2e-summary-conv',
+          conversation_number: 3,
           activity_id: 'act-1',
           activity_title: '什麼是正義？',
           topic_id: 'topic-justice',

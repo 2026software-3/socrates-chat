@@ -48,9 +48,9 @@ describe('SummaryPanel: Vedute layout and states', () => {
     renderPanel()
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
-    const backLink = await within(region).findByRole('link', { name: '回到我的對話' })
-    expect(backLink).toHaveAttribute('href', '/conversations')
-    expect(backLink).toHaveAttribute('data-vedute-variant', 'primary')
+    await within(region).findByText('你的最終主張')
+    // 「回到我的對話」移到整頁最後，由 ConversationView 放置
+    expect(within(region).queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
 
     expect(within(region).queryByText('TAV.')).not.toBeInTheDocument()
     expect(within(region).getByText('合成題目：電車難題')).toBeInTheDocument()
@@ -133,8 +133,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
     renderPanel()
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
-    const backLink = await within(region).findByRole('link', { name: '回到我的對話' })
-    expect(backLink).toBeInTheDocument()
+    await within(region).findByText('這份總結由 AI 產生，你無法編輯。')
     expect(region.querySelector('[data-vedute-claim]')).toBeNull()
     expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(0)
     expect(within(region).getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
@@ -145,12 +144,12 @@ describe('SummaryPanel: Vedute layout and states', () => {
     const enView = renderPanel({}, 'en')
     expect(await screen.findByRole('region', { name: 'AI learning summary' })).toBeInTheDocument()
     expect(await screen.findByText('It organizes your reasoning without grading or judging right or wrong.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to my conversations' })).toHaveAttribute('href', '/conversations')
+    expect(screen.getByText('Your final claim')).toBeInTheDocument()
     enView.unmount()
 
     renderPanel({}, 'es')
     expect(await screen.findByRole('region', { name: 'Resumen de aprendizaje de la IA' })).toBeInTheDocument()
     expect(await screen.findByText('Organiza tu postura y argumentos; no es una calificación ni un juicio de acierto o error.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Volver a mis conversaciones' })).toHaveAttribute('href', '/conversations')
+    expect(screen.getByText('Tu afirmación final')).toBeInTheDocument()
   })
 })

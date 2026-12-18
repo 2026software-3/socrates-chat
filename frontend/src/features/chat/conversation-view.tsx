@@ -250,6 +250,13 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
             <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
             {report}
+            {summaryReady ? (
+              <div className="flex justify-end pt-2">
+                <VeduteButton asChild variant="primary" className="w-full sm:w-auto">
+                  <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
+                </VeduteButton>
+              </div>
+            ) : null}
           </section>
         ) : null}
       </div>
