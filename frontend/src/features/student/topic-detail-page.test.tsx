@@ -208,7 +208,7 @@ describe('student topic detail page', () => {
     renderDetail('/topics/top-1?activity=act-1')
 
     const booksRegion = await screen.findByRole('region', { name: '教師推薦書籍' })
-    expect(within(booksRegion).getByText('正義：一場思辨之旅')).toBeInTheDocument()
+    expect(await within(booksRegion).findByText('正義：一場思辨之旅')).toBeInTheDocument()
     expect(within(booksRegion).getByText(/Michael J\. Sandel/)).toBeInTheDocument()
     expect(within(booksRegion).getByText(/9789862413012/)).toBeInTheDocument()
     expect(within(booksRegion).getByText('透過電車難題與日常案例探討功利主義與義務論。')).toBeInTheDocument()
@@ -254,8 +254,10 @@ describe('student topic detail page', () => {
 
     const view = renderDetail('/topics/top-1?activity=act-1')
     await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })
-    expect(bookRequests).toBe(1)
-    expect(screen.queryByRole('region', { name: '教師推薦書籍' })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(bookRequests).toBe(1)
+      expect(screen.queryByRole('region', { name: '教師推薦書籍' })).not.toBeInTheDocument()
+    })
     view.unmount()
 
     renderDetail('/topics/top-1')
@@ -276,7 +278,7 @@ describe('student topic detail page', () => {
 
     renderDetail('/topics/top-1?activity=act-1')
     const booksRegion = await screen.findByRole('region', { name: '教師推薦書籍' })
-    expect(within(booksRegion).getByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
+    expect(await within(booksRegion).findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '開始討論' })).toBeEnabled()
 
     await userEvent.click(within(booksRegion).getByRole('button', { name: '重試' }))
