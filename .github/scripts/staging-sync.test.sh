@@ -34,6 +34,7 @@ case "$*" in
       echo "${FAKE_OPEN_ISSUE:-}"
     fi
     ;;
+  "issue view "*) echo "${FAKE_LAST_ISSUE_REPORT:-}" ;;
   "pr merge "*) [[ -z "${FAKE_MERGE_FAILS:-}" ]] || { echo "auto merge is not allowed" >&2; exit 1; } ;;
   "pr create "*) touch "$FAKE_DIR/created" ;;
   "issue create "*) touch "$FAKE_DIR/issue_created" ;;
@@ -157,6 +158,12 @@ run
 check "conflict: nothing pushed, issue opened with the file and the maintainer" $(( code + $([[ -z "$(remote_sha "$SYNC")" ]]; echo $?) + $(hasnt "pr create") + $(has "issue create") + $(has "--label deploy-conflict") + $(has "app.txt") + $(has "@alice") + $(has "\`@socrates-staging-sync\`") ))
 run FAKE_OPEN_ISSUE=9 RESULT_FILE="$TMP/result.env"
 check "conflict: an existing issue gets a comment, not a duplicate" $(( code + $(hasnt "issue create") + $(has "issue comment 9") + $(res_has "outcome=conflict") + $(res_has "conflict_issue=9") ))
+
+check "conflict: the report carries the conflict signature" $(has "<!-- staging-sync-conflicts: app.txt -->")
+run FAKE_OPEN_ISSUE=9 FAKE_LAST_ISSUE_REPORT="earlier report <!-- staging-sync-conflicts: app.txt -->"
+check "conflict: same files as the last report, no repeated comment" $(( code + $(hasnt "issue comment") + $(hasnt "issue create") + $(outhas "不重複留言") ))
+run FAKE_OPEN_ISSUE=9 FAKE_LAST_ISSUE_REPORT="earlier report <!-- staging-sync-conflicts: other.txt -->"
+check "conflict: different files from the last report get a new comment" $(( code + $(has "issue comment 9") ))
 
 git -C "$TMP/seed" switch -q -C staging-work "origin/$STAGING"
 git -C "$TMP/seed" merge -q -X ours --no-edit origin/main

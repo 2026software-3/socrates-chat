@@ -7,8 +7,8 @@
 | 項目 | 內容 |
 | --- | --- |
 | Workflow | `.github/workflows/staging-sync.yml`（放在 main，因為排程只跑預設分支），另由 `.github/workflows/staging-bot-mention.yml` 處理留言 `@` 觸發 |
-| 腳本 | `.github/scripts/staging-sync.sh`、`staging-bot-mention.sh`，測試 `.github/scripts/staging-sync.test.sh`、`staging-bot-mention.test.sh`（CI 的 `scripts` job 會跑） |
-| 排程 | 每晚 01:23（Asia/Taipei，UTC `23 17 * * *`），也可手動 `gh workflow run staging-sync.yml -f dry_run=false`（要關舊開新可加 `-f recreate_pr=true`）或在 PR／衝突 issue 留言 `@socrates-staging-sync[bot]`。刻意不設整點：GitHub 整點高負載時會延後甚至丟棄排程；這個 repo 的排程本來就常晚數小時，所以隔天早上看不到同步 PR 時，先查 `gh run list --workflow staging-sync.yml` 有沒有 `schedule` 紀錄，沒有就手動補跑 |
+| 腳本 | `.github/scripts/staging-sync.sh`、`staging-bot-mention.sh`、`staging-conflict-check.sh`，測試 `.github/scripts/staging-sync.test.sh`、`staging-bot-mention.test.sh`、`staging-conflict-check.test.sh`（CI 的 `scripts` job 會跑） |
+| 觸發 | 每次推送到 `main`（也就是每個 PR 合併後）就跑，另有每晚 01:23（Asia/Taipei，UTC `23 17 * * *`）的排程補漏。連續合併時只保留最新一次排隊，每次都從 staging 現況重建、合入當下的 main。也可手動 `gh workflow run staging-sync.yml -f dry_run=false`（要關舊開新可加 `-f recreate_pr=true`）或在 PR／衝突 issue 留言 `@socrates-staging-sync[bot]`。刻意不設整點：GitHub 整點高負載時會延後甚至丟棄排程；這個 repo 的排程本來就常晚數小時，所以隔天早上看不到同步 PR 時，先查 `gh run list --workflow staging-sync.yml` 有沒有 `schedule` 紀錄，沒有就手動補跑 |
 | 同步分支 | `auto/main-into-staging`，每次從 staging 現況重建（機器人專用，用 `--force-with-lease` 更新；內容沒變就不重推） |
 | PR | 從 `auto/main-into-staging` 到 `deploy/msi-cubi-staging`，標題 `chore(merge): 合併 origin/main（到 #N）到 deploy/msi-cubi-staging`，內文列出帶進來的提交與 migration |
 
@@ -24,6 +24,20 @@
 ## 衝突
 
 腳本合不起來時，不推任何東西，改開（或在既有的那張追加留言）一個帶 `deploy-conflict` 標籤的 issue，列出衝突檔案並 @ 維護者。staging 有自己的功能堆疊（例如 F-32），所以衝突是預期內的事，不會讓 workflow 失敗。解法：從 staging 開分支、合入 `origin/main`、解衝突，再以 `chore(merge)` PR 合進 staging。下次同步發現 main 已在 staging 內，會自動關掉那張 issue。
+
+因為每次合併進 main 都會跑，衝突檔案與 issue 上一次回報相同時不再留言，避免一直通知；衝突檔案有變（多了或少了）才追加留言。
+
+## main 的 PR 衝突提醒
+
+`.github/workflows/staging-conflict-check.yml` 在每個要合進 `main` 的 PR 上，把「main ＋ 這個 PR」試合併到 `deploy/msi-cubi-staging`（`git merge-tree`，不寫入任何分支），再扣掉 main 本身就已經有的衝突。這個 PR 會讓同步多出衝突的檔案，會出現在 PR 的檢查註記與執行摘要。它只是提醒，永遠不會失敗，也不是 required check：作者可以先看 staging 在那些檔案改了什麼，把改動放在不重疊的位置；真的避不開就照常合併，合併後由同步 PR 處理。
+
+## 減少衝突的做法
+
+衝突幾乎都發生在兩邊都會改的檔案。目前的分工：
+
+- **部署專屬的內容只放部署分支**：NTNU 的維運文件 `docs/ops/ntnu-ops.md`、`deploy/*.env`、`docker-compose.staging.yml`、`docker-compose.msi-prod.yml` 等只在部署分支。main 上與部署無關的維運說明寫在 `docs/ops/operations.md`，main 的 PR 不要改 `ntnu-ops.md`（main 上已經沒有這份）。
+- **共用的基礎設定兩邊一致**：`docker-compose.yml`、`.gitignore` 這類檔案以 main 為準，部署分支的差異寫在 override 檔（`docker-compose.<環境>.yml`）。compose 的 `app` 用 `env_file` 讀 `.env`，不在 `environment` 逐一轉傳變數，新增環境變數只要改 `.env.example`。
+- **測試的 MSW 註冊自動收集**：`frontend/src/test/browser.ts` 會自動註冊 `src/test/*-handlers.ts` 匯出的所有 `xxxHandlers`，新增情境只要加檔案，不必改 `browser.ts`。
 
 ## 自動合併（選用）
 
