@@ -1,12 +1,12 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { TopicDetailPage } from '@/features/student/topic-detail-page'
-import { AvailablePage } from '@/features/student/available-page'
 import { makeConversation } from '@/features/chat/test-data'
+import { api } from '@/lib/api'
 import type { Available, StudentActivity, StudentBook, Topic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
@@ -30,7 +30,7 @@ const makeActivity = (over: Partial<StudentActivity> = {}): StudentActivity => (
   description_pending: false,
   topic_ids: ['top-1'],
   opens_at: '2026-11-01T08:00:00Z',
-  closes_at: '2026-11-30T23:59:00Z',
+  closes_at: '2099-11-30T23:59:00Z',
   classroom_id: 'room-a',
   classroom_name: '哲學概論 A 班',
   publisher_name: '林老師',
@@ -73,7 +73,6 @@ function renderDetail(route = '/topics/top-1') {
   mockMe(makeMe({ student: true }))
   return renderApp(
     <Routes>
-      <Route path="/" element={<AvailablePage />} />
       <Route path="/topics/:topicId" element={<TopicDetailPage />} />
       <Route path="/conversations/:id" element={<p>chat page</p>} />
     </Routes>,
@@ -178,7 +177,7 @@ describe('student topic detail page', () => {
     expect(screen.getByText(/發布時間/)).toBeInTheDocument()
     expect(screen.getByText(/截止時間/)).toBeInTheDocument()
     expect(screen.getByText('請閱讀參考資料後，選擇一個立場並說明你的理由。')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /返回活動列表/ })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: /返回活動列表/ })).toHaveAttribute('href', '/classrooms/room-a/activities')
   })
 
   it('hides publisher item when publisher_name is null', async () => {
@@ -334,20 +333,32 @@ describe('student topic detail page', () => {
     expect(screen.getByRole('button', { name: '開始討論' })).toBeEnabled()
   })
 
-  it('is reachable from the practice card on the available page', async () => {
+  it('is reachable from the personal practice directory', async () => {
     mockCatalog([topic()])
-    renderDetail('/')
-    const bank = await screen.findByRole('region', { name: '個人練習' })
-    await userEvent.click(within(bank).getByRole('link', { name: '查看題目：Trolley problem' }))
+    mockMe(makeMe({ student: true }))
+    renderApp(null, { route: '/practice' })
+    const bank = await screen.findByRole('list', { name: '個人練習' })
+    await userEvent.click(within(bank).getByRole('link', { name: 'Trolley problem' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '引導問題' })).toBeInTheDocument()
   })
 
-  it('is reachable from an activity topic row, keeping the activity', async () => {
+  it('opens from the classroom activity directory and returns to the same classroom', async () => {
     mockCatalog([topic()], [makeActivity()])
-    renderDetail('/')
-    const act = await screen.findByRole('region', { name: '教室活動' })
-    expect(within(act).getByRole('link', { name: '查看題目：Trolley problem' })).toHaveAttribute('href', '/topics/top-1?activity=act-1')
+    mockMe(makeMe({ student: true }))
+    renderApp(null, { route: '/classrooms/room-a/activities' })
+    const link = await screen.findByRole('link', { name: '倫理學第一次討論' })
+    expect(link).toHaveAttribute('href', '/topics/top-1?activity=act-1')
+    await userEvent.click(link)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '返回活動列表' })).toHaveAttribute('href', '/classrooms/room-a/activities')
+  })
+
+  it('does not start a discussion for an activity the student cannot access', async () => {
+    mockCatalog([topic()])
+    renderDetail('/topics/top-1?activity=unknown')
+    expect(await screen.findByRole('button', { name: '目前無法查看這間教室的可選活動。' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
   })
 
   it('offers to continue instead of starting again when this activity topic already has a conversation', async () => {
@@ -364,5 +375,123 @@ describe('student topic detail page', () => {
     expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Trolley problem/ }))
     expect(await screen.findByText('chat page')).toBeInTheDocument()
+  })
+})
+describe('S02 activity deadline on the topic detail page', () => {
+  const initiallyOpen = new Date('2026-11-02T01:00:00Z')
+  const deadline = new Date('2026-11-02T01:01:00Z')
+  const timeToDeadline = deadline.getTime() - initiallyOpen.getTime()
+
+  function openTopic(status?: 'active' | 'ended') {
+    const activity = makeActivity({
+      closes_at: deadline.toISOString(),
+      topics: [{
+        topic_id: 'top-1', title: 'Trolley problem', title_pending: false,
+        conversation_id: status ? 'c1' : null, conversation_status: status ?? null, summary_ready: status === 'ended',
+      }],
+    })
+    mockCatalog([topic()], [activity])
+    vi.setSystemTime(initiallyOpen)
+    return renderDetail('/topics/top-1?activity=act-1')
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('can start a discussion in the selected activity before its deadline', async () => {
+    let body: unknown
+    server.use(http.post('/api/conversations', async ({ request }) => {
+      body = await request.json()
+      return HttpResponse.json(makeConversation({ id: 'c1' }), { status: 201 })
+    }))
+    openTopic()
+
+    await userEvent.click(await screen.findByRole('button', { name: '開始討論' }))
+    expect(await screen.findByText('chat page')).toBeInTheDocument()
+    expect(body).toEqual({ activity_id: 'act-1', topic_id: 'top-1' })
+  })
+
+  it('removes starting and announces the deadline while the topic stays open', async () => {
+    const post = vi.spyOn(api, 'post')
+    const setTimer = vi.spyOn(window, 'setTimeout')
+    openTopic()
+    const start = await screen.findByRole('button', { name: '開始討論' })
+    await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
+    const scheduled = setTimer.mock.calls.find(([, delay]) => delay === timeToDeadline)
+
+    vi.setSystemTime(deadline.getTime() - 1)
+    expect(start).toBeEnabled()
+    vi.setSystemTime(deadline)
+    act(scheduled![0] as () => void)
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+    expect(screen.getByText('已結束')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('explains a deadline reached at click time before the scheduled UI update', async () => {
+    const post = vi.spyOn(api, 'post')
+    openTopic()
+    const start = await screen.findByRole('button', { name: '開始討論' })
+
+    // 設定系統時鐘不執行計時器，模擬背景分頁或事件競態。
+    vi.setSystemTime(deadline)
+    expect(start).toBeEnabled()
+    fireEvent.click(start)
+
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('shows the deadline if the server rejects a request made just before it', async () => {
+    const post = vi.spyOn(api, 'post')
+    server.use(http.post('/api/conversations', () => {
+      vi.setSystemTime(deadline)
+      return apiError(400, 'invalid_conversation_source')
+    }))
+    openTopic()
+    fireEvent.click(await screen.findByRole('button', { name: '開始討論' }))
+
+    expect(await screen.findByText('已結束')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('活動已截止，無法開始新的對話。')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['active', '繼續：Trolley problem'],
+    ['ended', '查看總結：Trolley problem'],
+  ] as const)('keeps the %s conversation action after the activity deadline', async (status, label) => {
+    const post = vi.spyOn(api, 'post')
+    openTopic(status)
+    await screen.findByRole('button', { name: label })
+
+    vi.setSystemTime(deadline)
+    const action = await waitFor(() => {
+      fireEvent.focus(window)
+      return screen.getByText('查看我的對話')
+    })
+    expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
+    fireEvent.click(action)
+
+    expect(await screen.findByText('chat page')).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('clears the activity timer when leaving the topic detail page', async () => {
+    const setTimer = vi.spyOn(window, 'setTimeout')
+    const clearTimer = vi.spyOn(window, 'clearTimeout')
+    const detail = openTopic()
+    await screen.findByRole('button', { name: '開始討論' })
+    await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
+
+    const deadlineTimer = setTimer.mock.calls.findIndex(([, delay]) => delay === timeToDeadline)
+    const handle = setTimer.mock.results[deadlineTimer].value
+    expect(clearTimer).not.toHaveBeenCalledWith(handle)
+    detail.unmount()
+    expect(clearTimer).toHaveBeenCalledWith(handle)
   })
 })

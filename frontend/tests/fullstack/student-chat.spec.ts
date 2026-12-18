@@ -4,7 +4,8 @@ import { expect, test } from './fixtures'
 test.describe('學生：登入 → 選活動 → 對話', () => {
   test('送出訊息後，串流回覆經由真後端出現，重新整理仍在', async ({ page, loginAs }) => {
     await loginAs('student')
-    await expect(page.getByRole('heading', { level: 1, name: '選擇題目' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
+    await page.getByRole('link', { name: /^進入教室/ }).first().click()
     await expect(page.getByText(ACTIVITY).first()).toBeVisible()
 
     await page.getByRole('button', { name: /開始討論/ }).first().click()

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect } from 'react'
+import type { FetchState } from '@/lib/use-fetch'
 import type { ShellArea } from './areas'
 
 export type ConversationWorkspaceMode = 'active' | 'read-only'
@@ -15,6 +16,7 @@ export type ShellHeaderContextValue = {
 }
 
 export const ShellHeaderContext = createContext<ShellHeaderContextValue | null>(null)
+export const StudentPointsContext = createContext<FetchState<{ balance: number }> | null>(null)
 
 /** Gives student conversations a wide shell, with desktop actions during active discussion. */
 export function useConversationWorkspace(mode: ConversationWorkspaceMode) {
