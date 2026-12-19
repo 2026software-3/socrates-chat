@@ -42,9 +42,9 @@ pub fn routes() -> Router<AppState> {
 /// 三語文字。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub(crate) struct Localized {
-    zh_tw: String,
-    en: String,
-    es: String,
+    pub(crate) zh_tw: String,
+    pub(crate) en: String,
+    pub(crate) es: String,
 }
 
 /// 相容既有呼叫端的三語輸入。
