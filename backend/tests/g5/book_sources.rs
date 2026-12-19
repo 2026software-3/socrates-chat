@@ -4,7 +4,7 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use socrates_chat_backend::book_sources::{BookSource, HttpBookSource};
+use socrates_chat_backend::books::sources::{BookSource, HttpBookSource};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -418,7 +418,7 @@ async fn google_and_openlibrary_each_receive_their_own_timeout_budget() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-fn synthetic_related_book() -> socrates_chat_backend::book_store::Book {
+fn synthetic_related_book() -> socrates_chat_backend::books::store::Book {
     serde_json::from_value(json!({"id":"00000000-0000-4000-8000-000000000001","work_id":"00000000-0000-4000-8000-000000000001","title":"Synthetic original","authors":"Original Author","language":"en","publication_year":null,"isbn":null,"source_url":null,"description":null,"recommendation_note":null,"created_by":null,"is_active":true,"external_sources":[{"source":"Open Library","source_id":"/books/OL1M"}],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"})).unwrap()
 }
 
@@ -478,7 +478,7 @@ async fn related_lookup_failure_or_timeout_is_not_empty_success() {
 
 #[tokio::test]
 async fn recommendation_lookup_preserves_only_verified_provider_work_ids() {
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
 
     let mut edition = edition_result();
     edition["works"] = json!([{"key":"/works/OL42W"}]);
@@ -517,7 +517,7 @@ async fn recommendation_lookup_preserves_only_verified_provider_work_ids() {
 
 #[tokio::test]
 async fn recommendation_resolves_only_authors_linked_by_the_verified_edition() {
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
     let router = Router::new()
         .route("/search.json", get(|| async { Json(ol_result()) }))
         .route(
@@ -573,7 +573,7 @@ async fn google_detail_server(
 
 #[tokio::test]
 async fn google_recommendation_details_must_match_id_and_do_not_inherit_search_metadata() {
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
     use std::time::Duration;
     for (id, count) in [("wrong-volume", 0), ("synthetic-volume", 1)] {
         let (url, requests) = google_detail_server(json!({"id":id,"volumeInfo":{"title":"Verified title", "subtitle":"Verified subtitle"}}), StatusCode::OK, Duration::ZERO).await;
@@ -593,7 +593,7 @@ async fn google_recommendation_details_must_match_id_and_do_not_inherit_search_m
 
 #[tokio::test]
 async fn google_recommendation_detail_errors_are_failures_not_empty_results() {
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
     use std::time::Duration;
     for (status, detail) in [
         (
@@ -615,7 +615,7 @@ async fn google_recommendation_detail_errors_are_failures_not_empty_results() {
 
 #[tokio::test]
 async fn google_recommendation_budget_covers_search_and_detail_together() {
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
     use std::time::Duration;
     let (url, requests) = google_detail_server(
         json!({"id":"synthetic-volume","volumeInfo":{"title":"Verified title"}}),
@@ -637,7 +637,7 @@ async fn google_recommendation_budget_covers_search_and_detail_together() {
 #[tokio::test]
 async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_isbn() {
     use axum::extract::{Path, Query};
-    use socrates_chat_backend::book_sources::RecommendationSource;
+    use socrates_chat_backend::books::sources::RecommendationSource;
     use std::collections::HashMap;
     use std::sync::Mutex;
 

@@ -6,7 +6,7 @@ AI 行為評估的資料與紀錄。執行方式與版本規則寫在各實驗�
 | --- | --- |
 | [`cases/`](cases/) | 固定測資（JSON）。執行器（`backend/examples/try_*.rs`）與離線測試讀取這裡的檔案 |
 | [`experiments/`](experiments/) | 每個實驗的說明、版本紀錄與結果摘要，一個實驗一個檔案 |
-| [`main_argument_tree/`](main_argument_tree/) | 論證樹的提示、輸出 schema 與 fixtures，由 `src/main_argument_tree.rs` 以 `include_str!` 編入執行檔 |
+| [`main_argument_tree/`](main_argument_tree/) | 論證樹的提示、輸出 schema 與 fixtures，由 `src/summary/main_argument_tree.rs` 以 `include_str!` 編入執行檔 |
 | `results/`（本機產生，不進版控） | 執行器的輸出，Git 忽略 |
 
 ## 實驗索引

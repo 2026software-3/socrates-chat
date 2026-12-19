@@ -10,12 +10,12 @@ use std::{collections::BTreeMap, env, error::Error, sync::Arc, time::Duration};
 use serde::Deserialize;
 use serde_json::json;
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{AiRequest, ChatRole, ChatTurn, OpenAiProvider},
     config::load_openai_keys,
-    key_pool::KeyPool,
-    pii::MaskingAi,
-    radar_scoring::{Dimension, PROMPT_VERSION, build_request, rubric_for, score},
-    radar_store::{Rubric, Scores},
+    radar::scoring::{Dimension, PROMPT_VERSION, build_request, rubric_for, score},
+    radar::store::{Rubric, Scores},
 };
 
 const CASES: &str = include_str!("../eval/cases/f24_1_cases.json");

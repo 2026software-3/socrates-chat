@@ -1,4 +1,4 @@
-use socrates_chat_backend::roster::parse_student_roster;
+use socrates_chat_backend::classrooms::roster::parse_student_roster;
 
 use crate::common;
 use common::*;
@@ -45,7 +45,7 @@ async fn database_enforces_student_identifier_and_name_invariants(pool: PgPool) 
     .unwrap();
     let mut conn = pool.acquire().await.unwrap();
     assert!(
-        socrates_chat_backend::roster_store::add_user(&mut conn, room, owner)
+        socrates_chat_backend::classrooms::roster_store::add_user(&mut conn, room, owner)
             .await
             .is_err()
     );

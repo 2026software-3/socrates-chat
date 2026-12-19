@@ -6,9 +6,9 @@ use axum::{body::Body, extract::ConnectInfo, http::StatusCode};
 use common::*;
 use serde_json::json;
 use socrates_chat_backend::{
-    auth_store::MAX_EMAIL_LOGIN_FAILURES,
+    auth::login_rate_limit::{DEFAULT_BURST, DEFAULT_REPLENISH},
+    auth::store::MAX_EMAIL_LOGIN_FAILURES,
     client_ip::parse_cidrs,
-    login_rate_limit::{DEFAULT_BURST, DEFAULT_REPLENISH},
 };
 use sqlx::PgPool;
 

@@ -1,4 +1,4 @@
-use socrates_chat_backend::classroom_store::{self, ClassroomStoreError};
+use socrates_chat_backend::classrooms::store::{self, ClassroomStoreError};
 use sqlx::PgPool;
 
 use crate::common;
@@ -8,8 +8,8 @@ async fn classroom_store_database_index_serializes_concurrent_duplicate_names(po
     let owner = common::seed_user(&pool, "concurrent-owner@example.com").await;
 
     let (first, second) = tokio::join!(
-        classroom_store::create(&pool, owner, "  Concurrent Room  ", None, None),
-        classroom_store::create(&pool, owner, "concurrent room", None, None),
+        store::create(&pool, owner, "  Concurrent Room  ", None, None),
+        store::create(&pool, owner, "concurrent room", None, None),
     );
 
     let outcomes = [first, second];

@@ -17,12 +17,12 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
     ai::{
         AiRequest, ChatRole, ChatTurn, META_DELIM, OpenAiProvider, PromptContext,
         build_system_prompt, collect, rules_version,
     },
     config::load_openai_keys,
-    key_pool::KeyPool,
 };
 
 #[derive(Deserialize, Debug)]

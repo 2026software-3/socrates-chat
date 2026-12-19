@@ -8,7 +8,7 @@
 
 | 項目 | 位置／目前版本 |
 | --- | --- |
-| 評分提示與結果驗證 | `backend/src/radar_scoring.rs`（`build_request`、`parse_scores`、`score`） |
+| 評分提示與結果驗證 | `backend/src/radar/scoring.rs`（`build_request`、`parse_scores`、`score`） |
 | 提示版本 | `PROMPT_VERSION`：`radar-scoring-v1`；後端整合時寫入 `conversation_radar_results.rules_version` |
 | 評估 runner | `backend/examples/try_f24_1.rs` |
 | 評估程式版本 | `EVALUATOR_VERSION`：`f24.1-eval-v1` |

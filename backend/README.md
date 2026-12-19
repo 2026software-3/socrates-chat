@@ -18,37 +18,31 @@ Rust + Axum 後端。啟動與測試指令見根目錄 [README](../README.md) �
 
 ## `src/` 模組索引
 
-`src/` 目前是扁平的模組結構。下表依領域列出各模組，方便找程式；**表中只是分類，檔案尚未搬進子目錄**。新增模組時請同步更新這張表。
+`src/` 依領域分組：每個領域有一個根模組（`books.rs`），子模組放在同名資料夾（`books/`），子模組名稱不再重複領域前綴（`books::store`，不是 `book_store`）。HTTP 路由與 handler 通常寫在根模組，資料存取、外部呼叫與純邏輯放在子模組。新增模組時放進所屬領域，並同步更新這張表。
 
-### 入口與共用基礎
-`main.rs`、`lib.rs`、`config.rs`、`error.rs`、`mutex.rs`、`pagination.rs`、`logging.rs`、`telemetry.rs`、`trace_spans.rs`、`metrics.rs`、`openapi.rs`、`client_ip.rs`、`request_stats.rs`、`access_log.rs`
+| 領域（根模組） | 子模組 | 內容 |
+| --- | --- | --- |
+| `auth` | `store`、`identity`、`password`、`login_rate_limit` | 電子郵件／Google 登入、session、目前使用者與角色、密碼雜湊、登入限流 |
+| `classrooms` | `store`、`roster`、`roster_store`、`ai_settings`、`ai_store` | 教室、修課名單、教室層級的 AI 模型設定 |
+| `catalog` | `activity_store`、`topic_dimensions`、`topic_translations` | 題目與討論活動（`/api/topics`、`/api/activities`） |
+| `chat` | `reply`、`dimension_dialogue` | 對話與 SSE 串流回覆、維度對話提示 |
+| `summary` | `translation`、`google_translation`、`claims`、`argument_tree`、`main_argument_tree` | 對話總結、總結翻譯、主張與論證樹 |
+| `ai` | `route`、`providers`、`genai_provider`、`key_pool`、`jobs`、`job_store`、`usage`、`usage_api`、`json_reply`、`lang_check`、`pii` | AI 呼叫介面與提示、供應商與模型路由、金鑰池、背景 AI 工作、用量統計、回覆解析、語言與個資檢查 |
+| `teacher_keys` | `store`、`crypto`、`usage`、`admin` | 教師自備 AI 金鑰：加密保存、用量、管理介面 |
+| `system_ai` | `key_store` | 系統 AI 設定與系統金鑰 |
+| `voice` | `orchestrator`、`sentence`、`vad`、`cascade`、`nodes`、`service_nodes`、`node_relay`、`admin_nodes`、`admin_service_nodes` | 即時語音：串接流程、斷句、VAD、語音節點登錄與轉送 |
+| `books` | `store`、`works`、`editions`、`import`、`sources`、`web_search`、`verifications`、`recommendations`（含 `recommendations/`） | 書單、作品與版本、匯入、書目來源查證、AI 書目推薦 |
+| `radar` | `scoring`、`store` | 能力雷達的 AI 評分與保存 |
+| `achievements` | `admin` | 成就與成就管理 |
+| `observability` | `logging`、`telemetry`、`trace_spans`、`metrics`、`error_fingerprints`、`request_stats`、`access_log`、`diagnostics`、`health`、`service_monitor`、`audit` | 日誌、追蹤、指標、錯誤指紋、請求統計、後台健康度與服務監控、稽核紀錄 |
 
-### 身分、登入與權限
-`auth.rs`、`auth_store.rs`、`identity.rs`、`password.rs`、`login_rate_limit.rs`、`accounts.rs`、`roster.rs`、`roster_store.rs`、`admin_audit.rs`
+不分組的頂層模組：
 
-### 教室與題目
-`classrooms.rs`、`classroom_store.rs`、`classroom_ai_settings.rs`、`classroom_ai_store.rs`、`catalog.rs`、`activity_store.rs`、`topic_dimensions.rs`、`topic_translations.rs`
-
-### 對話與回覆
-`chat.rs`、`reply.rs`、`dimension_dialogue.rs`、`json_reply.rs`、`lang_check.rs`、`pii.rs`、`claims.rs`、`summary.rs`、`summary_translation.rs`、`argument_tree.rs`、`main_argument_tree.rs`
-
-### AI 供應商與金鑰
-`ai.rs`、`ai_route.rs`、`ai_providers.rs`（含 `ai_providers/tests.rs`）、`genai_provider.rs`（含 `genai_provider/tests.rs`）、`key_pool.rs`、`system_ai.rs`、`system_key_store.rs`、`teacher_keys.rs`、`teacher_key_store.rs`、`teacher_key_crypto.rs`、`teacher_key_usage.rs`、`admin_teacher_keys.rs`、`google_translation.rs`
-
-### AI 工作與用量
-`ai_jobs.rs`、`ai_job_store.rs`、`ai_usage.rs`、`usage_api.rs`、`user_limit.rs`
-
-### 語音
-`voice.rs`、`voice_orchestrator.rs`、`voice_sentence.rs`、`voice_vad.rs`、`voice_nodes.rs`、`voice_service_nodes.rs`、`cascade.rs`、`admin_voice_nodes.rs`、`admin_voice_service_nodes.rs`
-
-### 書目與推薦
-`books.rs`、`book_store.rs`、`book_works.rs`、`book_editions.rs`、`book_import.rs`、`book_sources.rs`、`book_web_search.rs`、`book_verifications.rs`、`book_recommendations.rs`（含 `book_recommendations/`：`evaluation.rs`、`selection.rs`、`selection_prompt.txt`、`store.rs`、`trace.rs`、`verification.rs`、`verification_prompt.txt`）
-
-### 雷達、點數與成就
-`radar.rs`、`radar_scoring.rs`、`radar_store.rs`、`dashboard.rs`、`points.rs`、`tasks.rs`、`purchase.rs`、`achievements.rs`、`achievement_admin.rs`、`student_notifications.rs`
-
-### 公告、客訴、示範與維運
-`announcements.rs`、`complaints.rs`、`mail.rs`、`demo.rs`、`admin_health.rs`、`service_monitor.rs`、`diagnostics.rs`、`error_fingerprints.rs`
+| 類別 | 模組 |
+| --- | --- |
+| 入口與共用基礎 | `main.rs`、`lib.rs`（`app()` router 與 `AppState`）、`config.rs`、`error.rs`、`mutex.rs`、`pagination.rs`、`client_ip.rs`、`user_limit.rs`（每位使用者的呼叫次數限制）、`openapi.rs`、`healthcheck.rs`、`startup_retry.rs`、`mail.rs` |
+| 帳號與學生端功能 | `accounts.rs`、`dashboard.rs`、`points.rs`、`tasks.rs`、`purchase.rs`、`student_notifications.rs` |
+| 公告、客訴與示範 | `announcements.rs`、`complaints.rs`、`demo.rs`（含 `demo/`） |
 
 ## 慣例
 
