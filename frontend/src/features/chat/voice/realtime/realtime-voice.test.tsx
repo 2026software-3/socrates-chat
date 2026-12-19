@@ -243,7 +243,7 @@ describe('server voice conversation', () => {
 
   it('ends with the button and frees the input', async () => {
     const { user } = await startLive()
-    await user.click(screen.getByRole('button', { name: '結束語音對話' }))
+    await user.click(screen.getByRole('button', { name: '語音對話', pressed: true }))
     expect(session.close).toHaveBeenCalled()
     expect(screen.getByRole('textbox')).toBeEnabled()
   })
@@ -289,7 +289,7 @@ describe('server voice conversation', () => {
       cb.onReplyEnd()
       cb.onClosed('classroomUnavailable')
     })
-    expect(await screen.findByText(/教室的 AI 服務暫時無法使用/)).toBeInTheDocument()
+    expect(await screen.findByText(/這個教室的蘇格拉底暫時無法使用/)).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: '重試' })).toBeInTheDocument()
   })
   it('offers a restart after a dropped connection', async () => {
@@ -303,14 +303,14 @@ describe('server voice conversation', () => {
   it.each([
     ['noSpeech', /沒有聽到內容/],
     ['recognitionFailed', /這句話沒有辨識成功/],
-    ['turnFailed', /AI 這一輪沒有回覆成功，語音還在進行/],
+    ['turnFailed', /蘇格拉底這一輪沒有回覆成功，語音還在進行/],
     ['reconnected', /已自動重新連上/],
   ] as const)('keeps the voice session on and tells the student about %s', async (notice, text) => {
     const { cb } = await startLive()
     act(() => cb.onNotice(notice))
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(session.close).not.toHaveBeenCalled()
-    expect(await screen.findByRole('button', { name: '結束語音對話' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '語音對話', pressed: true })).toBeInTheDocument()
   })
 
   it('clears a “say it again” reminder as soon as the student speaks again', async () => {

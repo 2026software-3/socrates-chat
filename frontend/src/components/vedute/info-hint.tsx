@@ -1,11 +1,11 @@
-import { Info, TriangleAlert } from 'lucide-react'
+import { Info, Lock, TriangleAlert } from 'lucide-react'
 import { Tooltip } from 'radix-ui'
 import { useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 
 export type InfoHintProps = {
-  /** info：一般說明；warn：需要留意的狀態（例如翻譯尚待完成）。 */
-  kind?: 'info' | 'warn'
+  /** info：一般說明；warn：需要留意的狀態（例如翻譯尚待完成）；privacy：誰看得到這些內容（鎖頭）。 */
+  kind?: 'info' | 'warn' | 'privacy'
   /** 圖示按鈕的可及名稱，例如「說明」。 */
   label: string
   children: ReactNode
@@ -18,7 +18,7 @@ export type InfoHintProps = {
  */
 export function InfoHint({ kind = 'info', label, children, className }: InfoHintProps) {
   const [open, setOpen] = useState(false)
-  const Icon = kind === 'warn' ? TriangleAlert : Info
+  const Icon = kind === 'warn' ? TriangleAlert : kind === 'privacy' ? Lock : Info
   return (
     <Tooltip.Provider delayDuration={150}>
       <Tooltip.Root open={open} onOpenChange={setOpen}>

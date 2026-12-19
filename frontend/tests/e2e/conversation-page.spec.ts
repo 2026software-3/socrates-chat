@@ -40,7 +40,9 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await input.focus()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '語音對話' })).toBeFocused()
-  for (const button of [page.getByRole('button', { name: '語音對話' }), page.getByRole('button', { name: '送出' }), page.getByRole('button', { name: '結束討論' })]) {
+  await expect(page.getByRole('button', { name: '語音對話' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')).toHaveCount(0)
+  for (const button of [page.getByRole('button', { name: '語音對話' }), page.getByRole('button', { name: '送出' }), page.getByRole('button', { name: '結束討論' }), page.getByRole('button', { name: '隱私說明' })]) {
     const box = await button.boundingBox()
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
@@ -48,6 +50,17 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await page.getByRole('button', { name: '語音對話' }).blur()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation.png')
+})
+
+test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
+  await page.goto('/conversations/dialogue-normal')
+  const lock = page.getByRole('button', { name: '隱私說明' })
+  await lock.click()
+  await expect(page.getByRole('tooltip')).toHaveText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-privacy.png')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
 })
 
 for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]]) {

@@ -286,6 +286,11 @@ textarea.vedute-dialogue-input {
   @apply bg-paper-deep text-ink-soft;
 }
 
+/* 語音對話模式切換：開啟時龐貝藍（蘇格拉底的顏色），關閉時同一般圖示鈕 */
+.vedute-button.vedute-dialogue-converse[aria-pressed="true"]:not(:disabled) {
+  @apply border border-caeruleum bg-caeruleum-wash text-caeruleum;
+}
+
 .vedute-button.vedute-dialogue-send svg,
 .vedute-button.vedute-dialogue-mic svg {
   @apply size-5;

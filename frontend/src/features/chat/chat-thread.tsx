@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
 import './dialogue.css'
@@ -109,8 +110,8 @@ export function ChatThread({
           }}><ArrowDown aria-hidden />{t('chat.design.newReply')}</VeduteButton>}
           <PendingReply />
           <ChatComposer disabled={composerDisabled} running={busy} language={language} onVoiceSource={onVoiceSource} realtime={realtime} />
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-            <p className="type-note text-ink-soft">{t('chat.privacy')}</p>
+          <div className="flex flex-wrap items-center justify-between gap-x-3">
+            <InfoHint kind="privacy" label={t('chat.privacyLabel')}>{t('chat.privacy')}</InfoHint>
             {footer}
           </div>
         </div>

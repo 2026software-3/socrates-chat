@@ -218,7 +218,17 @@ describe('ConversationPage: loading', () => {
     expect(screen.getByText('你說的「應該」是依據什麼原則呢？')).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeInTheDocument()
     expect(screen.getByText('回合：1')).toBeInTheDocument()
-    expect(screen.getByText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')).toBeInTheDocument()
+  })
+
+  it('keeps the privacy notice behind a lock icon that opens on tap or focus', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    const notice = '教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。'
+    const lock = await screen.findByRole('button', { name: '隱私說明' })
+    expect(lock).toHaveAttribute('data-vedute-info-hint', 'privacy')
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    await userEvent.click(lock)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(notice)
   })
 
   it('counts a follow-up the server did not count as a turn only once, as the server does after a refresh', async () => {
@@ -336,7 +346,7 @@ describe('ConversationPage: sending', () => {
     server.use(http.post('/api/conversations/c1/messages', () => apiError(409, 'reply_in_progress')))
     renderPage()
     await send('新的想法')
-    expect(await screen.findByText('AI 正在回覆，請稍候。')).toBeInTheDocument()
+    expect(await screen.findByText('蘇格拉底正在回覆，請稍候。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument()
   })
 
@@ -351,7 +361,7 @@ describe('ConversationPage: sending', () => {
     )
     renderPage()
     await send('第一則')
-    await screen.findByText('AI 正在回覆，請稍候。')
+    await screen.findByText('蘇格拉底正在回覆，請稍候。')
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeDisabled()
     expect(screen.getByText('請先重試上一則訊息，再繼續輸入。')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
@@ -517,11 +527,11 @@ describe('ConversationPage: sending', () => {
       }),
     )
     renderPage()
-    expect(await screen.findByText('AI 還沒有回覆你的最後一則訊息。')).toBeInTheDocument()
+    expect(await screen.findByText('蘇格拉底還沒有回覆你的最後一則訊息。')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
     expect(await screen.findByText('補上的回覆')).toBeInTheDocument()
     expect(streams).toBe(1)
-    await waitFor(() => expect(screen.queryByText('AI 還沒有回覆你的最後一則訊息。')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('蘇格拉底還沒有回覆你的最後一則訊息。')).not.toBeInTheDocument())
   })
 })
 
@@ -642,7 +652,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     renderPage()
     expect(await screen.findByText('已產生的部分，接著的部分')).toBeInTheDocument()
     expect(streams).toBe(1)
-    expect(screen.queryByText('AI 還沒有回覆你的最後一則訊息。')).not.toBeInTheDocument()
+    expect(screen.queryByText('蘇格拉底還沒有回覆你的最後一則訊息。')).not.toBeInTheDocument()
     const stage = screen.getByTestId('stage-indicator')
     await waitFor(() => expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step'))
   })
@@ -677,7 +687,7 @@ describe('ConversationPage: coming back mid-reply', () => {
       }),
     )
     renderPage()
-    expect(await screen.findByText('AI 還沒有回覆你的最後一則訊息。')).toBeInTheDocument()
+    expect(await screen.findByText('蘇格拉底還沒有回覆你的最後一則訊息。')).toBeInTheDocument()
     expect(streams).toBe(0)
   })
 })
@@ -798,7 +808,7 @@ describe('ConversationPage: ending', () => {
     await userEvent.click(await screen.findByRole('button', { name: '結束討論' }))
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: '結束並產生總結' }))
-    expect(await within(dialog).findByText('AI 正在回覆，請稍候。')).toBeInTheDocument()
+    expect(await within(dialog).findByText('蘇格拉底正在回覆，請稍候。')).toBeInTheDocument()
   })
 
   it('does not double submit while ending is pending', async () => {

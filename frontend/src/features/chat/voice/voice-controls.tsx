@@ -161,6 +161,14 @@ export function VoiceControls({
     else v.dismissNotice()
   }
 
+  // 語音對話是一種模式：同一顆喇叭切換開關，名稱不變，以 aria-pressed 與樣式表示開啟（#1025）
+  const converseToggle = (
+    <VeduteButton variant="icon" className="vedute-dialogue-converse" aria-label={t('voice.converse.start')}
+      aria-pressed={converse} disabled={disabled || (rt.available && !live && replyPending)} onClick={toggleConversation}>
+      <Volume2 aria-hidden />
+    </VeduteButton>
+  )
+
   return (
     <div
       className="w-full min-w-0 space-y-2"
@@ -176,10 +184,7 @@ export function VoiceControls({
       {textMode ? (
         <div className="flex items-end gap-1.5 md:gap-3">
           {textComposer.input}
-          <VeduteButton variant="icon" aria-label={t('voice.converse.start')} onClick={toggleConversation}
-            disabled={disabled || (rt.available && replyPending)}>
-            <Volume2 aria-hidden />
-          </VeduteButton>
+          {converseToggle}
           <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.dictate.start')}
             disabled={disabled} onClick={v.toggleDictate}>
             <Mic aria-hidden />
@@ -190,19 +195,7 @@ export function VoiceControls({
         <fieldset disabled={live} className="contents">
           {input}
         </fieldset>
-        <Button
-          type="button"
-          size="lg"
-          variant={converse ? 'default' : 'ghost'}
-          className="shrink-0 rounded-full px-3"
-          aria-label={converse ? t('voice.converse.stop') : t('voice.converse.start')}
-          aria-pressed={converse}
-          disabled={disabled || (rt.available && !live && replyPending)}
-          onClick={toggleConversation}
-        >
-          <Volume2 aria-hidden />
-          <span className="text-sm">{converse ? t('voice.converse.shortStop') : t('voice.converse.short')}</span>
-        </Button>
+        {converseToggle}
         <Button
           type="button"
           size="icon-lg"
@@ -239,7 +232,8 @@ export function VoiceControls({
       ) : null}
 
       {status ? (
-        <p role="status" aria-live="polite" className="text-muted-foreground text-sm">
+        // 狀態只給螢幕閱讀器：畫面上靠圖示與按鈕狀態表達，不寫說明文字（DESIGN.md 各情境）
+        <p role="status" aria-live="polite" className="sr-only">
           {status}
         </p>
       ) : null}
