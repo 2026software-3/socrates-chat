@@ -133,6 +133,20 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   await expectScreenshot(page, 'conversation-voice.png')
   await page.getByRole('button', { name: '語音設定' }).click()
   await expect(page.getByRole('switch', { name: '自動送出' })).toBeVisible()
+  // 小卡內容離內側版痕線至少 12px，字不貼邊（#1025）
+  const gaps = await page.locator('.vedute-popover-content').evaluate((card) => {
+    const frame = card.getBoundingClientRect()
+    const inset = 4 + 1 // ::before inset-1 加 1px 線
+    const items = [...card.querySelectorAll('label, h3, li')].map((el) => el.getBoundingClientRect())
+    return {
+      left: Math.min(...items.map((r) => r.left - frame.left - inset)),
+      right: Math.min(...items.map((r) => frame.right - inset - r.right)),
+      top: Math.min(...items.map((r) => r.top - frame.top - inset)),
+      bottom: Math.min(...items.map((r) => frame.bottom - inset - r.bottom)),
+    }
+  })
+  console.log(`[${testInfo.project.name}] popover gaps`, gaps)
+  for (const gap of Object.values(gaps)) expect(gap).toBeGreaterThanOrEqual(12)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice-settings.png')
 })

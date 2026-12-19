@@ -1,7 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Popover as RadixPopover } from 'radix-ui'
-import { cn } from 'cn'
 import { Button } from './button'
 
 /**
@@ -25,7 +24,7 @@ export function IconPopover({ label, icon: Icon, children, className, disabled }
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content aria-label={label} align="end" side="top" sideOffset={4} collisionPadding={8}
-          className={cn('vedute-menu-content', 'flex w-max max-w-72 flex-col gap-3 p-4')}>
+          className="vedute-popover-content">
           {children}
         </RadixPopover.Content>
       </RadixPopover.Portal>
