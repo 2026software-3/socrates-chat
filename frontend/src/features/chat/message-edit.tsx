@@ -42,7 +42,7 @@ export function StudentMessage({ locked }: { locked: boolean }) {
   }
 
   return (
-    <MessagePrimitive.Root data-role="student" className="flex items-start justify-end gap-1">
+    <MessagePrimitive.Root data-role="student" className="flex items-center justify-end gap-1">
       {editable && edit ? (
         <Button ref={trigger} variant="icon" className="vedute-dialogue-edit" aria-label={t('chat.edit.button')}
           disabled={locked || (edit.editingId !== null && edit.editingId !== id)}

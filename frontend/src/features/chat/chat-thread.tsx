@@ -169,7 +169,7 @@ function AiMessage({ active, replay, presentation, animateInk, showUnanswered }:
       className="flex flex-col items-start gap-1"
     >
       {/* 重播比照學生訊息的編輯鈕放在氣泡側邊，一直顯示，切換語音模式時版面不位移（2026-12-20） */}
-      <div className="flex max-w-full items-start gap-1">
+      <div className="flex max-w-full items-center gap-1">
         {hasText || (active && running) ? (
           <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
             ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>

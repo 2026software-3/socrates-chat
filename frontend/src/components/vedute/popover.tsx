@@ -25,7 +25,7 @@ export function IconPopover({ label, icon: Icon, children, className, disabled }
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content aria-label={label} align="end" side="top" sideOffset={4} collisionPadding={8}
-          className={cn('vedute-menu-content', 'flex w-64 max-w-full flex-col px-4 py-2')}>
+          className={cn('vedute-menu-content', 'flex w-max max-w-72 flex-col gap-3 p-4')}>
           {children}
         </RadixPopover.Content>
       </RadixPopover.Portal>

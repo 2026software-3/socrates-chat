@@ -75,9 +75,9 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   const t = useT()
   const { microphone, echoRisk, failure } = status
   return (
-    <details className="type-note text-ink-soft" data-testid="voice-audio-diagnostics">
-      <summary className="flex min-h-11 cursor-pointer items-center">{t('voice.audio.title')}</summary>
-      <ul className="mt-2 flex flex-col gap-1">
+    <section className="type-note flex flex-col gap-1 text-ink-soft" aria-label={t('voice.audio.title')} data-testid="voice-audio-diagnostics">
+      <h3 className="type-note text-ink">{t('voice.audio.title')}</h3>
+      <ul className="flex flex-col gap-0.5">
         <li>
           {t('voice.audio.monitor')}: {t(MONITOR_STATE[status.state])}
           {failure ? ` (${failure})` : ''}
@@ -91,7 +91,7 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
           : null}
         {echoRisk === 'high' ? <li>{t('voice.audio.echoHigh')}</li> : null}
       </ul>
-    </details>
+    </section>
   )
 }
 
