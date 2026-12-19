@@ -209,7 +209,7 @@ describe('message edit: sending', () => {
     mockDetail(makeDetail({}, history.slice(0, 3)))
     const calls = mockEdit()
     renderPage()
-    await screen.findByText('AI 還沒有回覆你的最後一則訊息。')
+    await screen.findByText('蘇格拉底還沒有回覆你的最後一則訊息。')
     const input = await startEditing('第二個回答')
     await replaceWith(input, '重寫的第二個回答{Enter}')
     expect(await screen.findByText('新的追問')).toBeInTheDocument()
