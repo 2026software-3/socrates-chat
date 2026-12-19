@@ -16,6 +16,7 @@ import { Button as VeduteButton } from '@/components/vedute/button'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
+import { StudentMessage } from './message-edit'
 import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { DemoReplies } from '@/features/chat/demo-replies'
@@ -63,6 +64,7 @@ export function ChatThread({
   const failed = reply?.status?.type === 'incomplete'
   const presentation = useReplyPresentation(reply?.id, rawText, threadRunning, failed, typeof window.matchMedia === 'function')
   const busy = threadRunning || presentation.pending
+  const [voiceActive, setVoiceActive] = useState(false)
   const completed = reply?.status?.type === 'complete' && !busy
   const animateInk = useMediaQuery('(prefers-reduced-motion: no-preference)', false)
   const [readingEarlier, setReadingEarlier] = useState<{ id?: string; text: string } | null>(null)
@@ -98,7 +100,7 @@ export function ChatThread({
             </DialogueBubble>
           </div>
           <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id}
-            presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
+            editLocked={busy || voiceActive || composerDisabled} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
       </div>
@@ -114,7 +116,8 @@ export function ChatThread({
           }}><ArrowDown aria-hidden />{t('chat.design.newReply')}</VeduteButton>}
           <PendingReply />
           <DemoReplies topicId={topicId} disabled={composerDisabled} />
-          <ChatComposer disabled={composerDisabled} running={busy} language={language} onVoiceSource={onVoiceSource} realtime={realtime} />
+          <ChatComposer disabled={composerDisabled} running={busy} language={language} onVoiceSource={onVoiceSource} realtime={realtime}
+            onConverseChange={setVoiceActive} />
           <div className="flex flex-wrap items-baseline justify-between gap-x-3">
             <p className="type-note text-ink-soft">{t('chat.privacy')}</p>
             {footer}
@@ -129,24 +132,13 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, presentation, animateInk, showUnanswered }: {
-  active: boolean; replyId?: string; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function ChatMessage({ active, replyId, editLocked, presentation, animateInk, showUnanswered }: {
+  active: boolean; replyId?: string; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
-  return role === 'user' ? <StudentMessage /> : (
+  return role === 'user' ? <StudentMessage locked={editLocked} /> : (
     <AiMessage active={active} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
-  )
-}
-
-function StudentMessage() {
-  const t = useT()
-  return (
-    <MessagePrimitive.Root data-role="student" className="flex flex-col">
-      <DialogueBubble speaker="student" label={t('chat.thread.you')}>
-        <MessagePrimitive.Parts components={{ Text: PlainText }} />
-      </DialogueBubble>
-    </MessagePrimitive.Root>
   )
 }
 
@@ -243,12 +235,14 @@ function ChatComposer({
   language,
   onVoiceSource,
   realtime,
+  onConverseChange,
 }: {
   disabled: boolean
   running: boolean
   language: string
   onVoiceSource: (source: RecognitionSource) => void
   realtime?: RealtimeHost
+  onConverseChange: (active: boolean) => void
 }) {
   const t = useT()
   const lastFailed = useAuiState((s) => {
@@ -273,6 +267,7 @@ function ChatComposer({
         onSource={onVoiceSource}
         disabled={disabled}
         realtime={realtime}
+        onConverseChange={onConverseChange}
         textComposer={{
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>

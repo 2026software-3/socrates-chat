@@ -1393,6 +1393,7 @@ pub mod exploration;
 pub mod exploration_debug;
 pub mod exploration_events;
 pub mod exploration_references;
+pub mod exploration_socratic;
 pub mod exploration_store;
 pub mod exploration_strategy;
 pub mod exploration_structured;

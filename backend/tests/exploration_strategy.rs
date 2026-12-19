@@ -1169,3 +1169,165 @@ fn loop_parameters_are_off_by_default_and_absent_from_serialized_state() {
         assert!(p.validate().is_err(), "ambiguous_limit {bad}");
     }
 }
+
+/// 新版蘇格拉底提示（2026-12-20）把防繞圈寫在「這回合」一段：伺服器不再另外附加，提示裡有同樣的資訊，
+/// 而且學生剛露出的矛盾仍優先。舊版對話照舊附加。
+#[test]
+fn the_socratic_prompt_carries_the_loop_guard_itself() {
+    use socrates_chat_backend::exploration_store::{
+        LOCAL_PROMPT_VERSION, local_prompt, loop_guard,
+    };
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let branch = r.branches[0].id.clone();
+    for (n, strategy) in [(1, "DEEPEN"), (2, "COUNTEREXAMPLE"), (3, "CLARIFY")] {
+        line_turn(
+            &mut r,
+            strategy,
+            Some(&branch),
+            n,
+            Answer::Substantive,
+            true,
+        );
+    }
+    assert_eq!(r.circling_line(), Some(branch.as_str()));
+    let mut context = guard_context(&r);
+    assert!(
+        loop_guard(&context).is_some(),
+        "legacy conversations keep the appended guard"
+    );
+    context.prompt_version = LOCAL_PROMPT_VERSION.into();
+    assert!(loop_guard(&context).is_none());
+    let prompt = local_prompt(&context, "Synthetic topic", "en");
+    assert!(
+        prompt.contains("Loop guard: 3 of your last 4 questions"),
+        "{prompt}"
+    );
+    assert!(prompt.contains(&format!("{:?}", r.branches[0].label)));
+    assert!(prompt.contains("move 1 still comes first"));
+    assert!(!prompt.contains("LOOP GUARD (server)"));
+}
+
+/// 只有伺服器這回合可能收尾時，才允許不提問的收尾回覆；否則一定要以一個問題結尾
+/// （staging 2026-12-19 學生被「了解，……」的無問句回覆卡住，只好問「不問我問題？」）。
+#[test]
+fn the_socratic_prompt_only_allows_a_questionless_reply_when_the_server_may_close() {
+    use socrates_chat_backend::{
+        argument_registry::Candidate,
+        exploration_store::{LOCAL_PROMPT_VERSION, closing_guard, local_prompt},
+    };
+    let mut r = seeded();
+    r.parameters.faithful_closing = true;
+    r.candidate = Candidate::Exploring;
+    let mut context = guard_context(&r);
+    context.prompt_version = LOCAL_PROMPT_VERSION.into();
+    let open = local_prompt(&context, "Synthetic topic", "zh-TW");
+    assert!(open.contains("End your reply with exactly one question"));
+    assert!(!open.contains("close this turn by default"));
+    context.registry.candidate = Candidate::ConvergeReady;
+    let closing = local_prompt(&context, "Synthetic topic", "zh-TW");
+    assert!(closing.contains("close this turn by default"));
+    assert!(closing.contains("restate only what the student actually said"));
+    assert!(!closing.contains("End your reply with exactly one question"));
+    assert!(
+        closing_guard(&context).is_none(),
+        "the closing rules are already in the prompt"
+    );
+    for prompt in [&open, &closing] {
+        assert!(
+            prompt.contains("「結束討論」"),
+            "the stop-request rule is always present"
+        );
+    }
+}
+
+/// 帳本用這回合的短代號（不出現 UUID），每個未答問題附上能結清它的事件種類；結構化傳輸換掉分隔標記的格式段。
+#[test]
+fn the_socratic_prompt_uses_turn_local_references_and_a_swappable_format() {
+    use socrates_chat_backend::{
+        exploration_socratic::STRUCTURED_FORMAT,
+        exploration_store::{LOCAL_PROMPT_VERSION, local_prompt, structured_transport},
+        exploration_structured::STREAM_SCHEMA_NAME,
+    };
+    let mut r = seeded();
+    r.strategy = None;
+    let mut context = guard_context(&r);
+    context.prompt_version = LOCAL_PROMPT_VERSION.into();
+    let prompt = local_prompt(&context, "Synthetic topic", "es");
+    assert!(prompt.contains("\"id\":\"B1\""), "{prompt}");
+    assert!(
+        !prompt.contains(&r.branches[0].id),
+        "no UUIDs in the prompt"
+    );
+    assert!(prompt.contains("<<<META>>>"));
+    let structured = structured_transport(&prompt);
+    assert!(!structured.contains("<<<META>>>"), "{structured}");
+    assert!(structured.contains(STRUCTURED_FORMAT));
+    assert!(structured.ends_with(&format!("Transport: {STREAM_SCHEMA_NAME}")));
+    assert!(structured.contains("LEDGER (data)"));
+}
+
+/// 伺服器說這回合可以收尾、模型也照做（不提問、標已釐清），但學生這則訊息的新證據讓評分退回探索時，
+/// 新版提示的對話照已送出的收尾回覆結束；否則學生會收到一則沒有問題、對話又沒結束的回覆
+/// （離線模擬 2026-12-20：12 場裡 7 回合這樣卡住）。舊版提示的對話與沒被允許收尾的回合不變。
+#[test]
+fn a_close_the_server_offered_ends_the_discussion_even_if_new_evidence_revokes_readiness() {
+    use socrates_chat_backend::{
+        argument_registry::Candidate,
+        exploration_store::{LOCAL_PROMPT_VERSION, honor_offered_close},
+    };
+    let r = seeded();
+    let branch = r.branches[0].id.clone();
+    let close = Batch::parse(&json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"branch":branch,"kind":"NEW_REASON","proposition":"Pleasure matters to people","evidence":"because harm matters","previous_question_id":null}],"debt_operations":[],"progress_class":"NEW_REASON","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false})).unwrap();
+    let mut asks = close.clone();
+    asks.next_question = Batch::parse(&json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":{"text":"Why?","branch":null,"debt":null,"opens_topic":false,"pending_label":null},"current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false})).unwrap().next_question;
+    let run = |version: &str, offered: Candidate, batch: &Batch| {
+        let mut context = guard_context(&r);
+        context.prompt_version = version.into();
+        context.registry.candidate = offered;
+        let mut after = context.registry.clone();
+        let mut evaluation = after
+            .apply(
+                batch,
+                TurnEvidence {
+                    student_id: context.student_id,
+                    student_text: &context.student_text,
+                    reply_text: "You weigh harm.",
+                    previous_question_heard: true,
+                },
+            )
+            .unwrap();
+        // 新證據讓分數掉回門檻以下
+        after.candidate = Candidate::Exploring;
+        evaluation.candidate = Candidate::Exploring;
+        evaluation.reason = "MODEL_THRESHOLD_REVOKED".into();
+        honor_offered_close(&context, batch, &mut after, &mut evaluation);
+        (after.candidate, evaluation)
+    };
+    let (candidate, evaluation) = run(LOCAL_PROMPT_VERSION, Candidate::ConvergeReady, &close);
+    assert_eq!(candidate, Candidate::WrappingUp);
+    assert_eq!(evaluation.candidate, Candidate::WrappingUp);
+    assert_eq!(evaluation.reason, "OFFERED_CLOSE_TAKEN");
+    assert_eq!(
+        run(LOCAL_PROMPT_VERSION, Candidate::Exploring, &close).0,
+        Candidate::Exploring,
+        "a close the server did not offer is not honored"
+    );
+    assert_eq!(
+        run(LOCAL_PROMPT_VERSION, Candidate::ConvergeReady, &asks).0,
+        Candidate::Exploring,
+        "a reply that asks a question keeps the discussion going"
+    );
+    let mut opens = close.clone();
+    opens.debt_operations = Batch::parse(&json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[{"branch":branch,"kind":"NEW_REASON","proposition":"Pleasure matters to people","evidence":"because harm matters","previous_question_id":null}],"debt_operations":[{"op":"OPEN","branch":branch,"kind":"PREMISE_UNCONFIRMED","question":"What supports it?","evidence":"because harm matters","source_event":"event:0","critical":false}],"progress_class":"NEW_REASON","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false})).unwrap().debt_operations;
+    assert_eq!(
+        run(LOCAL_PROMPT_VERSION, Candidate::ConvergeReady, &opens).0,
+        Candidate::Exploring,
+        "a debt opened this turn still revokes the close"
+    );
+    assert_eq!(
+        run("addc-local-v0.2.11", Candidate::ConvergeReady, &close).0,
+        Candidate::Exploring,
+        "legacy conversations keep their original scoring"
+    );
+}
