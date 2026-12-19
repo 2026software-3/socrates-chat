@@ -419,15 +419,16 @@ fn local_prompt_exposes_typed_debt_requirements_without_changing_scores() {
         student_text: "prefer".into(),
         previous_question_heard: true,
     };
+    // 新版提示：帳本是一份 JSON，未答問題附上能結清它的事件種類，事件也在同一份裡供參照與語意比對
     let prompt = exploration_store::local_prompt(&context, "Synthetic topic", "en");
-    let payload = prompt
-        .split("DEBT_REQUIREMENTS\n")
-        .nth(1)
-        .expect("typed resolution context")
-        .lines()
-        .next()
-        .unwrap();
-    let debts: Value = serde_json::from_str(payload).unwrap();
+    let ledger: Value = serde_json::from_str(
+        prompt
+            .split("LEDGER (data)\n")
+            .nth(1)
+            .expect("typed resolution context"),
+    )
+    .unwrap();
+    let debts = &ledger["open_debts"];
     assert_eq!(debts[0]["kind"], "COUNTEREXAMPLE_UNANSWERED");
     assert_eq!(
         debts[0]["required_events"],
@@ -435,20 +436,26 @@ fn local_prompt_exposes_typed_debt_requirements_without_changing_scores() {
     );
     assert_eq!(debts[0]["id"], "D1");
     assert!(prompt.contains("Do not relabel"));
-    let payload = prompt
-        .split("ACTIVE_EVENT_LEDGER\n")
-        .nth(1)
-        .expect("existing events must be available for references and semantic comparison")
-        .lines()
-        .next()
-        .unwrap();
-    let events: Value = serde_json::from_str(payload).unwrap();
+    let events = &ledger["events"];
     assert_eq!(events[0]["id"], "E1");
     assert_eq!(
         events[0]["proposition"],
         context.registry.events[0].proposition
     );
     assert_eq!(events[0]["kind"], "CORE_CLAIM");
+    // 改版前的對話（v0.2.11）照舊分成兩段
+    context.prompt_version = exploration_store::OPEN_QUESTION_LOCAL_PROMPT_VERSION.into();
+    let legacy = exploration_store::local_prompt(&context, "Synthetic topic", "en");
+    let payload = legacy
+        .split("DEBT_REQUIREMENTS\n")
+        .nth(1)
+        .expect("legacy typed resolution context")
+        .lines()
+        .next()
+        .unwrap();
+    let legacy_debts: Value = serde_json::from_str(payload).unwrap();
+    assert_eq!(legacy_debts[0]["id"], "D1");
+    assert!(legacy.contains("ACTIVE_EVENT_LEDGER"));
     assert!(prompt.contains("events is empty"));
     assert_eq!(context.registry, before);
     context.prompt_version = "addc-local-v0.2.5".into();
