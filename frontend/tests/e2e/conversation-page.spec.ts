@@ -52,6 +52,68 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await expectScreenshot(page, 'conversation.png')
 })
 
+/**
+ * 單行時字形離框上下緣的距離：textarea 裡的字無法用 Range 量，改用 CSS 的半行距與字型度量算出字形位置。
+ * frame 是看得到的外框（語音輸入時的膠囊）；沒有外框時用輸入框本身，底部扣掉底線。
+ */
+function glyphGaps(page: Page, text: string, frameSelector?: string) {
+  return page.getByRole('textbox', { name: '訊息輸入' }).evaluate(async (element, [sample, selector]) => {
+    await document.fonts.ready
+    const style = getComputedStyle(element)
+    const context = document.createElement('canvas').getContext('2d')!
+    context.font = style.font
+    const metrics = context.measureText(sample)
+    const box = element.getBoundingClientRect()
+    const contentTop = box.top + parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth)
+    const baseline = contentTop + (parseFloat(style.lineHeight) - metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
+      + metrics.fontBoundingBoxAscent
+    const frame = selector ? element.closest(selector)!.getBoundingClientRect() : box
+    const rule = selector ? 0 : parseFloat(style.getPropertyValue('--vedute-field-rule'))
+    return {
+      top: baseline - metrics.actualBoundingBoxAscent - frame.top,
+      bottom: frame.bottom - rule - (baseline + metrics.actualBoundingBoxDescent),
+    }
+  }, [text, frameSelector] as const)
+}
+
+async function expectCentered(page: Page, frameSelector?: string) {
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  for (const text of ['輸入你的想法…', '我認為應該扳動拉桿']) {
+    await input.fill(text === '輸入你的想法…' ? '' : text)
+    const { top, bottom } = await glyphGaps(page, text, frameSelector)
+    expect(Math.abs(top - bottom), `top ${top}, bottom ${bottom}`).toBeLessThanOrEqual(2)
+  }
+  const single = (await input.boundingBox())!.height
+  await input.fill('第一行\n第二行\n第三行')
+  expect((await input.boundingBox())!.height).toBeGreaterThan(single)
+  await input.fill('')
+}
+
+test('a single line sits in the vertical middle of the message input', async ({ page }) => {
+  await page.goto('/conversations/dialogue-normal')
+  await expectCentered(page)
+})
+
+test('a single line sits in the vertical middle of the voice input capsule', async ({ page }) => {
+  // 測試瀏覽器沒有 Web Speech API：放一個不會結束的假辨識器，讓輸入列停在語音輸入的膠囊
+  await page.addInitScript(() => {
+    class FakeRecognition extends EventTarget {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onstart: (() => void) | null = null
+      start() { setTimeout(() => this.onstart?.(), 0) }
+      stop() {}
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition })
+  })
+  await page.goto('/conversations/dialogue-normal')
+  await page.getByRole('button', { name: '語音輸入' }).click()
+  await expect(page.getByRole('button', { name: '結束錄音' })).toBeVisible()
+  await expectCentered(page, '.rounded-3xl')
+})
+
 test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
   await page.goto('/conversations/dialogue-normal')
   const lock = page.getByRole('button', { name: '隱私說明' })

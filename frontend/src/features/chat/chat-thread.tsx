@@ -278,7 +278,8 @@ function ChatComposer({
         input={
           <ComposerPrimitive.Input
             {...inputProps}
-            className="max-h-40 min-h-10 min-w-0 flex-1 resize-none self-center bg-transparent py-1.5 text-base outline-none disabled:opacity-50 md:text-sm"
+            // 單行高度＝上下內距＋行高＝min-h-10（8＋24＋8），字才會在膠囊裡垂直置中；多行照常往下長
+            className="max-h-40 min-h-10 min-w-0 flex-1 resize-none self-center bg-transparent py-2 text-base leading-6 outline-none disabled:opacity-50 md:text-sm md:leading-6"
           />
         }
         sendButton={
