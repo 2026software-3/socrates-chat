@@ -16,6 +16,7 @@ mod patch_null;
 mod points;
 mod radar_store;
 mod service_monitor;
+mod student_achievements;
 mod student_notifications;
 mod tasks;
 mod topic_description_migration;
