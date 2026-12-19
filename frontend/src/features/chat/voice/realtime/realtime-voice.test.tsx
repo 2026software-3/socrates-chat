@@ -12,6 +12,9 @@ import { useI18n } from '@/i18n'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
+// 一次性的語音提示用 Toast：畫面那份之外還有一份給螢幕閱讀器，退場動畫期間也還在 DOM 裡；查提示時只看畫面上那份
+const NOTICE_IGNORE = '.sr-only, .vedute-toast[data-exiting] p, script, style'
+
 vi.mock('@/features/chat/voice/realtime/realtime-session', async (original) => ({
   ...(await original<typeof import('@/features/chat/voice/realtime/realtime-session')>()),
   createRealtimeSession: vi.fn(),
@@ -37,7 +40,7 @@ function renderPage(detail: ConversationDetail) {
   )
 }
 
-const startButton = () => screen.findByRole('tab', { name: '語音對話' })
+const startButton = () => screen.findByRole('button', { name: '切換到語音對話' })
 const callbacks = (): RealtimeCallbacks => vi.mocked(createRealtimeSession).mock.calls.at(-1)![2]
 
 async function startLive() {
@@ -113,20 +116,20 @@ describe('server voice conversation', () => {
     await user.click(screen.getByRole('button', { name: 'switch-to-en' }))
     await waitFor(() => expect(session.close).toHaveBeenCalled())
 
-    await user.click(await screen.findByRole('tab', { name: 'Voice conversation' }))
+    await user.click(await screen.findByRole('button', { name: 'Switch to voice conversation' }))
     expect(createRealtimeSession).toHaveBeenLastCalledWith('c1', 'en', expect.anything(), true)
   })
 
   it('tells the student where the voice goes and locks typing while connected', async () => {
     await startLive()
     expect(createRealtimeSession).toHaveBeenCalledWith('c1', 'zh-TW', expect.anything(), true)
-    expect(screen.queryByText(/即時傳到本系統的伺服器/)).not.toBeInTheDocument()
-    const lock = screen.getByRole('button', { name: '語音隱私說明' })
-    expect(lock).toHaveAttribute('data-vedute-info-hint', 'privacy')
-    await userEvent.click(lock)
+    expect(screen.queryByText(/即時傳到本系統的伺服器/, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
+    // 即時語音的隱私說明併進頁首那顆鎖頭，只在即時語音進行中多顯示一段；不另放「語音隱私說明」鎖頭（#1025）
+    expect(screen.queryByRole('button', { name: '語音隱私說明' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '隱私說明' }))
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/即時傳到本系統的伺服器/)
-    expect(screen.getByRole('textbox')).toBeDisabled()
-    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    // 語音模式只佔一列，沒有輸入框
+    expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
   })
 
   it('shows a voice turn in the thread without posting it', async () => {
@@ -236,7 +239,7 @@ describe('server voice conversation', () => {
   it('the speak button interrupts the AI', async () => {
     const { user, cb } = await startLive()
     act(() => cb.onPhase('speaking'))
-    await user.click(screen.getByRole('button', { name: '說話' }))
+    await user.click(screen.getByRole('button', { name: '停止播放' }))
     expect(session.interrupt).toHaveBeenCalled()
   })
 
@@ -247,7 +250,7 @@ describe('server voice conversation', () => {
 
   it('ends with the button and frees the input', async () => {
     const { user } = await startLive()
-    await user.click(screen.getByRole('tab', { name: '文字' }))
+    await user.click(screen.getByRole('button', { name: '切換到文字' }))
     expect(session.close).toHaveBeenCalled()
     expect(screen.getByRole('textbox')).toBeEnabled()
   })
@@ -255,7 +258,7 @@ describe('server voice conversation', () => {
   it('falls back to browser voice when the service cannot be reached, and stops trying', async () => {
     const { user, cb } = await startLive()
     act(() => cb.onClosed('unreachable'))
-    expect(await screen.findByText(/已改用瀏覽器語音/)).toBeInTheDocument()
+    expect(await screen.findByText(/已改用瀏覽器語音/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     // jsdom 沒有語音辨識，瀏覽器語音會直接結束；再按一次也不會重連
     await user.click(await startButton())
     expect(createRealtimeSession).toHaveBeenCalledTimes(1)
@@ -275,7 +278,7 @@ describe('server voice conversation', () => {
       cb.onReplyEnd()
       cb.onClosed('replyFailed')
     })
-    expect(await screen.findByText(/這一輪沒有成功/)).toBeInTheDocument()
+    expect(await screen.findByText(/這一輪沒有成功/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: '重試' })).toBeInTheDocument()
     expect(await startButton()).toBeDisabled()
   })
@@ -293,13 +296,13 @@ describe('server voice conversation', () => {
       cb.onReplyEnd()
       cb.onClosed('classroomUnavailable')
     })
-    expect(await screen.findByText(/這個教室的蘇格拉底暫時無法使用/)).toBeInTheDocument()
+    expect(await screen.findByText(/這個教室的蘇格拉底暫時無法使用/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: '重試' })).toBeInTheDocument()
   })
   it('offers a restart after a dropped connection', async () => {
     const { cb } = await startLive()
     act(() => cb.onClosed('lost'))
-    expect(await screen.findByText(/語音連線中斷了/)).toBeInTheDocument()
+    expect(await screen.findByText(/語音連線中斷了/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(screen.getByRole('textbox')).toBeEnabled()
     expect(await startButton()).toBeEnabled()
   })
@@ -312,34 +315,34 @@ describe('server voice conversation', () => {
   ] as const)('keeps the voice session on and tells the student about %s', async (notice, text) => {
     const { cb } = await startLive()
     act(() => cb.onNotice(notice))
-    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(await screen.findByText(text, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(session.close).not.toHaveBeenCalled()
-    expect(await screen.findByRole('tab', { name: '語音對話', selected: true })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '切換到文字' })).toBeInTheDocument()
   })
 
   it('clears a “say it again” reminder as soon as the student speaks again', async () => {
     const { cb } = await startLive()
     act(() => cb.onNotice('noSpeech'))
-    await screen.findByText(/沒有聽到內容/)
+    await screen.findByText(/沒有聽到內容/, { ignore: NOTICE_IGNORE })
     act(() => {
       cb.onPhase('listening')
       cb.onTranscript('合成的語音發言')
     })
-    await waitFor(() => expect(screen.queryByText(/沒有聽到內容/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/沒有聽到內容/, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument())
   })
 
   it('does not clear a real failure notice when the student speaks', async () => {
     const { cb } = await startLive()
     act(() => cb.onClosed('lost'))
-    await screen.findByText(/語音連線中斷了/)
-    expect(screen.getByText(/語音連線中斷了/)).toBeInTheDocument()
+    await screen.findByText(/語音連線中斷了/, { ignore: NOTICE_IGNORE })
+    expect(screen.getByText(/語音連線中斷了/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
   })
 
   it('explains a denied microphone without falling back', async () => {
     const { cb } = await startLive()
     act(() => cb.onClosed('permission'))
-    expect(await screen.findByText(/請在瀏覽器允許麥克風權限/)).toBeInTheDocument()
-    expect(screen.queryByText(/已改用瀏覽器語音/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/請在瀏覽器允許麥克風權限/, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
+    expect(screen.queryByText(/已改用瀏覽器語音/, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
   })
 
 })

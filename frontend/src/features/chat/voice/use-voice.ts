@@ -437,6 +437,10 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
       const r = lastReplyRef.current
       if (r) void speakReply((onStart) => ensureSpeaker().speak(r.text, onStart))
     },
+    /** 重播任一則蘇格拉底訊息（訊息旁的小喇叭，#1025）。 */
+    replayText(text: string) {
+      void speakReply((onStart) => ensureSpeaker().speak(text, onStart))
+    },
     setAutoSend(on: boolean) {
       autoSendRef.current = on
       setAutoSendState(on)

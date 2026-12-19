@@ -41,23 +41,25 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: '語音輸入' })).toBeFocused()
   await expect(page.getByRole('button', { name: '語音輸入' })).toHaveAttribute('aria-pressed', 'false')
-  // 文字與語音對話是頁籤，預設文字（#1025）
-  await expect(page.getByRole('tab', { name: '文字' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('tab', { name: '語音對話' })).toHaveAttribute('aria-selected', 'false')
+  // 預設文字模式：輸入框空白時，送出鈕的位置是「切換到語音對話」；沒有頁籤（#1025）
+  await expect(page.getByRole('tablist')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '送出' })).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '切換到語音對話' })).toBeFocused()
   await expect(page.getByText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')).toHaveCount(0)
-  for (const button of [page.getByRole('button', { name: '語音輸入' }), page.getByRole('button', { name: '送出' }), page.getByRole('button', { name: '結束討論' }), page.getByRole('button', { name: '隱私說明' })]) {
+  for (const button of [page.getByRole('button', { name: '語音輸入' }), page.getByRole('button', { name: '切換到語音對話' }), page.getByRole('button', { name: '結束討論' }), page.getByRole('button', { name: '隱私說明' }), page.getByRole('button', { name: '更多操作' })]) {
     const box = await button.boundingBox()
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
   }
-  await page.getByRole('button', { name: '語音輸入' }).blur()
+  await page.getByRole('button', { name: '切換到語音對話' }).blur()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation.png')
 })
 
 /**
  * 單行時字形離框上下緣的距離：textarea 裡的字無法用 Range 量，改用 CSS 的半行距與字型度量算出字形位置。
- * frame 是看得到的外框（語音對話時的膠囊）；沒有外框時用輸入框本身，底部扣掉底線。
+ * frame 是看得到的外框；沒有外框時用輸入框本身，底部扣掉底線。
  */
 function glyphGaps(page: Page, text: string, frameSelector?: string) {
   return page.getByRole('textbox', { name: '訊息輸入' }).evaluate(async (element, [sample, selector]) => {
@@ -97,8 +99,8 @@ test('a single line sits in the vertical middle of the message input', async ({ 
   await expectCentered(page)
 })
 
-test('a single line sits in the vertical middle of the voice conversation capsule', async ({ page }) => {
-  // 測試瀏覽器沒有 Web Speech API：放一個不會結束的假辨識器，讓輸入列停在語音對話的膠囊
+test('the input area is a single row in text and voice mode (#1025)', async ({ page }, testInfo) => {
+  // 語音對話需要瀏覽器語音辨識：放一個不會結束的假辨識器
   await page.addInitScript(() => {
     class FakeRecognition extends EventTarget {
       lang = ''
@@ -112,19 +114,23 @@ test('a single line sits in the vertical middle of the voice conversation capsul
     Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition })
   })
   await page.goto('/conversations/dialogue-normal')
-  await page.getByRole('tab', { name: '語音對話' }).click()
-  await expect(page.getByRole('tab', { name: '語音對話' })).toHaveAttribute('aria-selected', 'true')
-  await expectCentered(page, '.rounded-3xl')
-  // 膠囊右側兩顆圓鈕（說話、送出）同大小、中心等高
-  const boxes = await Promise.all(['說話', '送出'].map(async (name) => {
-    const box = await page.locator('.rounded-3xl').getByRole('button', { name }).boundingBox()
-    if (!box) throw new Error(`${String(name)} 沒有畫在畫面上`)
-    return box
-  }))
-  for (const box of boxes) {
-    expect(Math.abs(box.height - boxes[1].height)).toBeLessThanOrEqual(0.5)
-    expect(Math.abs(box.y + box.height / 2 - (boxes[1].y + boxes[1].height / 2))).toBeLessThanOrEqual(0.5)
+  const area = page.getByTestId('composer-area')
+  await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeVisible()
+  const limit = testInfo.project.name === 'desktop' ? Number.POSITIVE_INFINITY : 64
+  const text = (await area.boundingBox())!
+  expect(text.height).toBeLessThanOrEqual(limit)
+  await page.getByRole('button', { name: '切換到語音對話' }).click()
+  await expect(page.getByTestId('voice-row')).toBeVisible()
+  const voice = (await area.boundingBox())!
+  expect(voice.height).toBeLessThanOrEqual(limit)
+  for (const name of ['切換到文字', '語音設定', '完成收音']) {
+    const box = (await page.getByRole('button', { name }).boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.height).toBeGreaterThanOrEqual(44)
   }
+  console.log(`[${testInfo.project.name}] composer height: text ${text.height}px, voice ${voice.height}px`)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-voice.png')
 })
 
 test('the privacy notice opens from the lock icon on tap', async ({ page }) => {

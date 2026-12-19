@@ -7,14 +7,13 @@ import {
   useAuiState,
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
-import { ArrowDown, ArrowUp, RefreshCw, Send } from 'lucide-react'
-import { useState, type ReactNode, type RefObject } from 'react'
+import { ArrowDown, RefreshCw, Send, Volume2 } from 'lucide-react'
+import { useCallback, useState, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
-import { InfoHint } from '@/components/vedute/info-hint'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useReplyPresentation } from './use-reply-presentation'
 import { StudentMessage } from './message-edit'
@@ -38,6 +37,7 @@ export function ChatThread({
   realtime,
   footer,
   viewport,
+  onRealtimeLiveChange,
 }: {
   /** 蘇格拉底的開場白：只顯示、不存成訊息，也不算回合（S-04.8） */
   opening: string
@@ -51,6 +51,8 @@ export function ChatThread({
   realtime?: RealtimeHost
   footer?: ReactNode
   viewport: RefObject<HTMLDivElement | null>
+  /** 即時語音開始與結束：頁首的隱私鎖頭據此多顯示語音那一段。 */
+  onRealtimeLiveChange?: (live: boolean) => void
 }) {
   const t = useT()
   const latest = useAuiState((s) => s.thread.messages.at(-1))
@@ -61,6 +63,8 @@ export function ChatThread({
   const presentation = useReplyPresentation(reply?.id, rawText, threadRunning, failed, typeof window.matchMedia === 'function')
   const busy = threadRunning || presentation.pending
   const [voiceActive, setVoiceActive] = useState(false)
+  const [replay, setReplay] = useState<((text: string) => void) | undefined>(undefined)
+  const offerReplay = useCallback((next: ((text: string) => void) | undefined) => setReplay(() => next), [])
   const completed = reply?.status?.type === 'complete' && !busy
   const animateInk = useMediaQuery('(prefers-reduced-motion: no-preference)', false)
   const [readingEarlier, setReadingEarlier] = useState<{ id?: string; text: string } | null>(null)
@@ -95,14 +99,14 @@ export function ChatThread({
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
-          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id}
+          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined}
             editLocked={busy || voiceActive || composerDisabled} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
       </div>
       <p role="status" aria-atomic="true" className="sr-only">{completed && rawText ? `${t('chat.thread.ai')}: ${rawText}` : ''}</p>
       {showComposer ? (
-        <div className="relative flex flex-col gap-2 border-t border-paper-deep px-2 pt-2 pb-1 lg:mx-6 lg:border-ink-faint lg:px-3 lg:pb-14">
+        <div data-testid="composer-area" className="relative flex flex-col gap-2 border-t border-paper-deep px-2 pt-2 pb-1 lg:mx-6 lg:border-ink-faint lg:px-3 lg:pb-14">
           {unseenReply && <VeduteButton variant="quiet" className="absolute end-3 top-0 -translate-y-full" onClick={() => {
             const element = viewport.current
             if (!element) return
@@ -112,11 +116,7 @@ export function ChatThread({
           }}><ArrowDown aria-hidden />{t('chat.design.newReply')}</VeduteButton>}
           <PendingReply />
           <ChatComposer disabled={composerDisabled} running={busy} language={language} onVoiceSource={onVoiceSource} realtime={realtime}
-            onConverseChange={setVoiceActive} />
-          <div className="flex flex-wrap items-center justify-between gap-x-3">
-            <InfoHint kind="privacy" label={t('chat.privacyLabel')}>{t('chat.privacy')}</InfoHint>
-            {footer}
-          </div>
+            onConverseChange={setVoiceActive} onLiveChange={onRealtimeLiveChange} onReplayChange={offerReplay} />
         </div>
       ) : footer}
     </ThreadPrimitive.Root>
@@ -127,13 +127,13 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, editLocked, presentation, animateInk, showUnanswered }: {
-  active: boolean; replyId?: string; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function ChatMessage({ active, replyId, replay, editLocked, presentation, animateInk, showUnanswered }: {
+  active: boolean; replyId?: string; replay?: (text: string) => void; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
   return role === 'user' ? <StudentMessage locked={editLocked} /> : (
-    <AiMessage active={active} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
+    <AiMessage active={active} replay={replay} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
   )
 }
 
@@ -146,13 +146,14 @@ function useStatusErrorText(): string | undefined {
   return code === undefined ? undefined : errorText(t, new ApiError(0, code, ''))
 }
 
-function AiMessage({ active, presentation, animateInk, showUnanswered }: {
-  active: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function AiMessage({ active, replay, presentation, animateInk, showUnanswered }: {
+  active: boolean; replay?: (text: string) => void; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const t = useT()
   const status = useAuiState((s) => s.message.status?.type)
   const last = useAuiState((s) => s.thread.messages.at(-1)?.id === s.message.id)
   const storedText = useAuiState((s) => s.message.content.some((p) => p.type === 'text' && p.text.length > 0))
+  const fullText = useAuiState((s) => s.message.content.map((p) => p.type === 'text' ? p.text : '').join(''))
   const running = status === 'running' || Boolean(presentation?.pending)
   const hasText = presentation ? Boolean(presentation.text) : storedText
   const failure = useStatusErrorText()
@@ -175,6 +176,12 @@ function AiMessage({ active, presentation, animateInk, showUnanswered }: {
               : <MessagePrimitive.Parts components={{ Text: PlainText }} />
           ) : <p className="dialogue-thinking type-body w-fit">{t('chat.thread.thinking')}</p>}
         </DialogueBubble>
+      ) : null}
+      {replay && hasText && !running && status === 'complete' ? (
+        // 語音對話中，每則蘇格拉底訊息旁一顆小喇叭重播（#1025）
+        <VeduteButton variant="icon" aria-label={t('voice.replay')} onClick={() => replay(fullText)}>
+          <Volume2 aria-hidden />
+        </VeduteButton>
       ) : null}
       {active && failure !== undefined ? (
         <VeduteAlert kind="error" className="w-fit max-w-full" aria-live="assertive">
@@ -231,6 +238,8 @@ function ChatComposer({
   onVoiceSource,
   realtime,
   onConverseChange,
+  onLiveChange,
+  onReplayChange,
 }: {
   disabled: boolean
   running: boolean
@@ -238,6 +247,8 @@ function ChatComposer({
   onVoiceSource: (source: RecognitionSource) => void
   realtime?: RealtimeHost
   onConverseChange: (active: boolean) => void
+  onLiveChange?: (live: boolean) => void
+  onReplayChange: (replay: ((text: string) => void) | undefined) => void
 }) {
   const t = useT()
   const lastFailed = useAuiState((s) => {
@@ -263,6 +274,8 @@ function ChatComposer({
         disabled={disabled}
         realtime={realtime}
         onConverseChange={onConverseChange}
+        onLiveChange={onLiveChange}
+        onReplayChange={onReplayChange}
         textComposer={{
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>
@@ -270,27 +283,6 @@ function ChatComposer({
               {...(disabled || running ? { disabled: true } : {})}><Send aria-hidden /></VeduteButton>
           </ComposerPrimitive.Send>,
         }}
-        input={
-          <ComposerPrimitive.Input
-            {...inputProps}
-            // 單行高度＝上下內距＋行高＝min-h-10（8＋24＋8），字才會在膠囊裡垂直置中；多行照常往下長
-            className="max-h-40 min-h-10 min-w-0 flex-1 resize-none self-center bg-transparent py-2 text-base leading-6 outline-none disabled:opacity-50 md:text-sm md:leading-6"
-          />
-        }
-        sendButton={
-          <ComposerPrimitive.Send asChild>
-            {/* 不能直接傳 disabled={false}：會蓋掉 Send 自己依「輸入為空／AI 回覆中」算出的停用狀態 */}
-            <Button
-              type="submit"
-              size="icon-lg"
-              className="shrink-0 rounded-full"
-              aria-label={t('chat.thread.send')}
-              {...(disabled ? { disabled: true } : {})}
-            >
-              <ArrowUp aria-hidden />
-            </Button>
-          </ComposerPrimitive.Send>
-        }
       />
     </ComposerPrimitive.Root>
   )

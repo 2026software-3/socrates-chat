@@ -1,11 +1,11 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { Mic, RotateCcw, Send, Square } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { AudioLines, Ellipsis, Keyboard, Mic, Send, Settings, Square, Volume2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
-import { InfoHint } from '@/components/vedute/info-hint'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
+import { IconPopover } from '@/components/vedute/popover'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
@@ -101,20 +101,22 @@ export function VoiceControls({
   onSource,
   disabled,
   realtime,
-  input,
-  sendButton,
   textComposer,
   onConverseChange,
+  onLiveChange,
+  onReplayChange,
 }: {
   language: string
   onSource: (source: RecognitionSource) => void
   disabled?: boolean
   realtime?: RealtimeHost
-  input: ReactNode
-  sendButton: ReactNode
   textComposer?: { input: ReactNode; sendButton: ReactNode }
   /** 語音對話（輪流或即時）開始與結束：對話頁據此停用訊息編輯（S-02.5）。 */
   onConverseChange?: (active: boolean) => void
+  /** 即時語音進行中：頁首的隱私鎖頭據此多顯示語音那一段。 */
+  onLiveChange?: (live: boolean) => void
+  /** 語音對話中提供每則訊息旁的重播；不在語音對話時為 undefined。 */
+  onReplayChange?: (replay: ((text: string) => void) | undefined) => void
 }) {
   const t = useT()
   const aui = useAui()
@@ -143,7 +145,7 @@ export function VoiceControls({
   useEffect(() => {
     onConverseChange?.(converse)
   }, [converse, onConverseChange])
-  const listening = v.phase === 'listening' || v.phase === 'countdown' || v.phase === 'review'
+  const hasText = useAuiState((s) => s.composer.text.trim().length > 0)
   const dictating = v.mode === 'dictate' && v.phase === 'listening'
 
   const status = live
@@ -168,15 +170,35 @@ export function VoiceControls({
     else v.dismissNotice()
   }
 
-  // 文字與語音對話是兩種模式，用頁籤切換，預設文字（#1025，2026-12-20）
-  const mode = converse ? 'voice' : 'text'
-  function changeMode(next: string) {
-    if ((next === 'voice') !== converse) toggleConversation()
-  }
+  // 文字是預設模式；輸入框空白時，送出鈕的位置換成「切換到語音對話」，一有字就換回送出（#1025，2026-12-20）
+  useEffect(() => {
+    onLiveChange?.(live)
+  }, [live, onLiveChange])
+  // useVoice 每次渲染都給新的函式：用 ref 保留最新的一個，交出去的重播函式才會穩定，不會讓父層一直重繪
+  const replayRef = useRef(v.replayText)
+  useEffect(() => {
+    replayRef.current = v.replayText
+  })
+  const replayText = useCallback((text: string) => replayRef.current(text), [])
+  const offerReplay = converse && !live
+  useEffect(() => {
+    onReplayChange?.(offerReplay ? replayText : undefined)
+  }, [offerReplay, replayText, onReplayChange])
+
+  const toast: ToastNotification | null = notice && notice !== 'permission'
+    ? { id: notice, kind: INFO_NOTICES.includes(notice) ? 'info' : 'error', message: t(`voice.notice.${notice}`) }
+    : null
+
+  const toVoice = (
+    <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.mode.toVoice')}
+      disabled={disabled || (rt.available && replyPending)} onClick={toggleConversation}>
+      <AudioLines aria-hidden />
+    </VeduteButton>
+  )
 
   return (
     <div
-      className="w-full min-w-0 space-y-2"
+      className="flex w-full min-w-0 flex-col gap-2"
       data-testid="voice-controls"
       onInputCapture={(event) => {
         const target = event.target
@@ -185,67 +207,56 @@ export function VoiceControls({
         }
       }}
     >
-      <Tabs value={mode} onValueChange={changeMode}>
-        <TabsList aria-label={t('voice.mode.label')}>
-          <TabsTrigger value="text">{t('voice.mode.text')}</TabsTrigger>
-          <TabsTrigger value="voice" disabled={!converse && (disabled || (rt.available && replyPending))}>
-            {t('voice.converse.start')}
-          </TabsTrigger>
-        </TabsList>
-        {/* 文字模式：一般輸入列；麥克風只是聽寫，辨識的字填進同一個輸入框，按鈕本身顯示錄音中 */}
-        <TabsContent value="text">
-          {textComposer ? (
-            <div className="flex items-end gap-1.5 md:gap-3">
-              {textComposer.input}
-              <VeduteButton variant="icon" className="vedute-dialogue-mic"
-                aria-label={dictating ? t('voice.dictate.stop') : t('voice.dictate.start')} aria-pressed={dictating}
-                disabled={disabled} onClick={v.toggleDictate}>
-                {dictating ? <Square aria-hidden /> : <Mic aria-hidden />}
-              </VeduteButton>
-              {textComposer.sendButton}
-            </div>
-          ) : null}
-        </TabsContent>
-        {/* 語音對話模式：自動輪流的語音介面 */}
-        <TabsContent value="voice">
-          <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
-            <fieldset disabled={live} className="contents">
-              {input}
-            </fieldset>
-            <Button
-              type="button"
-              size="icon-lg"
-              variant="ghost"
-              className="shrink-0 rounded-full"
-              aria-label={t('voice.speak')}
-              disabled={disabled || (live && !speaking)}
-              onClick={live ? rt.interrupt : v.toggleDictate}
-            >
-              <Mic aria-hidden />
-            </Button>
-            <fieldset disabled={live} className="contents">
-              {sendButton}
-            </fieldset>
-          </div>
-        </TabsContent>
-      </Tabs>
-      {live ? <InfoHint kind="privacy" label={t('voice.realtime.privacyLabel')} className="ms-2">{t('voice.realtime.privacy')}</InfoHint> : null}
       {converse ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2">
-          {live ? null : (
-            <div className="flex items-center gap-2">
-              <Switch id="voice-auto-send" checked={v.autoSend} onCheckedChange={v.setAutoSend} />
-              <Label htmlFor="voice-auto-send" className="text-xs sm:text-sm">
-                {t('voice.autoSend')}
-              </Label>
-            </div>
-          )}
+        // 語音對話：只佔一列——回文字｜狀態（圖示、波形、倒數）｜設定｜主按鈕
+        <div className="flex items-center gap-1.5 md:gap-3" data-testid="voice-row">
+          <VeduteButton variant="icon" aria-label={t('voice.mode.toText')} onClick={toggleConversation}>
+            <Keyboard aria-hidden />
+          </VeduteButton>
+          <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2">
+            <VoiceState phase={live ? rt.phase : v.phase} countdown={v.countdown} speaking={speaking} />
+            {!live && v.phase === 'countdown' ? (
+              <VeduteButton variant="icon" aria-label={t('voice.sendNow')} onClick={v.sendNow}><Send aria-hidden /></VeduteButton>
+            ) : null}
+            {!live && v.phase === 'review' ? (
+              <VeduteButton variant="icon" aria-label={t('voice.notDone')} onClick={v.keepListening}><Mic aria-hidden /></VeduteButton>
+            ) : null}
+          </div>
+          <IconPopover label={t('voice.settings')} icon={Settings}>
+            {live ? null : (
+              <div className="flex items-center gap-2">
+                <Switch id="voice-auto-send" checked={v.autoSend} onCheckedChange={v.setAutoSend} />
+                <Label htmlFor="voice-auto-send" className="type-note">{t('voice.autoSend')}</Label>
+              </div>
+            )}
+            {live ? (
+              <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />
+            ) : (
+              <AudioDiagnostics status={v.audioStatus} />
+            )}
+          </IconPopover>
+          <MainVoiceButton
+            live={live}
+            phase={v.phase}
+            speaking={speaking}
+            disabled={disabled}
+            onFinish={v.sendNow}
+            onKeepListening={v.keepListening}
+            onStop={live ? rt.interrupt : v.stopSpeaking}
+            onSpeak={v.toggleDictate}
+          />
         </div>
-      ) : null}
-      {live ? (
-        <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />
-      ) : converse ? (
-        <AudioDiagnostics status={v.audioStatus} />
+      ) : textComposer ? (
+        // 文字模式：麥克風只是聽寫，辨識的字填進同一個輸入框，按鈕本身顯示錄音中
+        <div className="flex items-end gap-1.5 md:gap-3">
+          {textComposer.input}
+          <VeduteButton variant="icon" className="vedute-dialogue-mic"
+            aria-label={dictating ? t('voice.dictate.stop') : t('voice.dictate.start')} aria-pressed={dictating}
+            disabled={disabled} onClick={v.toggleDictate}>
+            {dictating ? <Square aria-hidden /> : <Mic aria-hidden />}
+          </VeduteButton>
+          {hasText ? textComposer.sendButton : toVoice}
+        </div>
       ) : null}
 
       {status ? (
@@ -255,58 +266,120 @@ export function VoiceControls({
         </p>
       ) : null}
 
-      {v.phase === 'countdown' ? (
-        <div
-          role="progressbar"
-          aria-label={t('voice.status.countdown')}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(v.countdown * 100)}
-          className="bg-muted h-1.5 w-full overflow-hidden rounded-full"
-        >
-          <div className="bg-primary h-full transition-[width] duration-100" style={{ width: `${v.countdown * 100}%` }} />
-        </div>
-      ) : null}
-
-      {converse && !live && listening ? (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" onClick={v.sendNow}>
-            <Send aria-hidden />
-            {t('voice.sendNow')}
-          </Button>
-          {v.phase === 'countdown' || v.phase === 'review' ? (
-            <Button type="button" size="sm" variant="outline" onClick={v.keepListening}>
-              {t('voice.notDone')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {converse && speaking ? (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={live ? rt.interrupt : v.stopSpeaking}>
-            <Square aria-hidden />
-            {t('voice.stopSpeaking')}
-          </Button>
-        </div>
-      ) : null}
-      {converse && !live && reply?.status === 'complete' && reply.text && (v.phase === 'idle' || listening) ? (
-        <Button type="button" size="sm" variant="ghost" onClick={v.replay}>
-          <RotateCcw aria-hidden />
-          {t('voice.replay')}
-        </Button>
-      ) : null}
-
-      {notice ? (
-        <Alert role="status" variant={INFO_NOTICES.includes(notice) ? 'default' : 'destructive'}>
+      {notice === 'permission' ? (
+        // 麥克風權限被拒維持 Alert（會持續存在的狀態）；其他一次性的提示用 Toast（DESIGN.md「怎麼選」）
+        <Alert role="status" variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>{t(`voice.notice.${notice}`)}</span>
+            <span>{t('voice.notice.permission')}</span>
             <Button type="button" size="sm" variant="ghost" onClick={dismissNotice}>
               {t('voice.dismiss')}
             </Button>
           </AlertDescription>
         </Alert>
       ) : null}
+      <Toast notification={toast} dismissLabel={t('voice.dismiss')} onDismiss={dismissNotice} placement="anchor" />
     </div>
+  )
+}
+
+/** 語音對話中間的狀態：只用圖示、波形與倒數環表示，不寫文字。 */
+function VoiceState({ phase, countdown, speaking }: { phase: VoicePhase | RealtimePhase; countdown: number; speaking: boolean }) {
+  const listening = phase === 'listening' || phase === 'countdown' || phase === 'review'
+  if (speaking) {
+    return (
+      <span className="flex items-center gap-2 text-caeruleum" aria-hidden="true" data-voice-state="speaking">
+        <Volume2 className="size-5" />
+        <Wave />
+      </span>
+    )
+  }
+  if (listening) {
+    return (
+      <span className="flex items-center gap-2 text-chalk" aria-hidden="true" data-voice-state="listening">
+        <Mic className="size-5" />
+        {phase === 'countdown' ? <CountdownRing value={countdown} /> : <Wave />}
+      </span>
+    )
+  }
+  return (
+    <span className="flex items-center gap-2 text-ink-soft" aria-hidden="true" data-voice-state="idle">
+      <Ellipsis className="size-5" />
+    </span>
+  )
+}
+
+/** 簡單的 CSS 條狀波形：不量音量，只表示正在收音或播放。 */
+function Wave() {
+  return (
+    <span className="vedute-voice-wave flex h-5 items-center gap-0.5">
+      <span className="h-2 w-1 rounded-full bg-current" />
+      <span className="h-4 w-1 rounded-full bg-current" />
+      <span className="h-3 w-1 rounded-full bg-current" />
+      <span className="h-5 w-1 rounded-full bg-current" />
+      <span className="h-2 w-1 rounded-full bg-current" />
+    </span>
+  )
+}
+
+/** 等待自動送出的倒數環：剩下的比例畫成圓弧。 */
+function CountdownRing({ value }: { value: number }) {
+  const t = useT()
+  const length = 2 * Math.PI * 9
+  return (
+    <span role="progressbar" aria-label={t('voice.status.countdown')} aria-valuemin={0} aria-valuemax={100}
+      aria-valuenow={Math.round(value * 100)} className="flex size-6 items-center justify-center">
+      <svg viewBox="0 0 24 24" className="size-6 -rotate-90" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2"
+          strokeDasharray={length} strokeDashoffset={length * (1 - value)} />
+      </svg>
+    </span>
+  )
+}
+
+function MainVoiceButton({ live, phase, speaking, disabled, onFinish, onKeepListening, onStop, onSpeak }: {
+  live: boolean
+  phase: VoicePhase
+  speaking: boolean
+  disabled?: boolean
+  onFinish: () => void
+  onKeepListening: () => void
+  onStop: () => void
+  onSpeak: () => void
+}) {
+  const t = useT()
+  if (speaking) {
+    return (
+      <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.stopSpeaking')} onClick={onStop}>
+        <Square aria-hidden />
+      </VeduteButton>
+    )
+  }
+  if (!live && phase === 'listening') {
+    return (
+      <VeduteButton variant="icon" className="vedute-dialogue-send" aria-label={t('voice.finish')} onClick={onFinish}>
+        <Square aria-hidden />
+      </VeduteButton>
+    )
+  }
+  if (!live && phase === 'countdown') {
+    return (
+      <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.notDone')} onClick={onKeepListening}>
+        <Mic aria-hidden />
+      </VeduteButton>
+    )
+  }
+  if (!live && phase === 'review') {
+    return (
+      <VeduteButton variant="icon" className="vedute-dialogue-send" aria-label={t('voice.sendNow')} onClick={onFinish}>
+        <Send aria-hidden />
+      </VeduteButton>
+    )
+  }
+  return (
+    <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.speak')}
+      disabled={disabled || live || phase !== 'idle'} onClick={onSpeak}>
+      <Mic aria-hidden />
+    </VeduteButton>
   )
 }

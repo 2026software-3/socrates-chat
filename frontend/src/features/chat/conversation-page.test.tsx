@@ -231,6 +231,17 @@ describe('ConversationPage: loading', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(notice)
   })
 
+  it('puts the privacy lock and a more menu with the report link beside “end discussion” (#1025)', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    const end = await screen.findByRole('button', { name: '結束討論' })
+    const cluster = end.parentElement as HTMLElement
+    expect(within(cluster).getByRole('button', { name: '隱私說明' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '回報此對話的問題' })).not.toBeInTheDocument()
+    await userEvent.click(within(cluster).getByRole('button', { name: '更多操作' }))
+    expect(await screen.findByRole('menuitem', { name: '回報此對話的問題' })).toBeInTheDocument()
+  })
+
   it('counts a follow-up the server did not count as a turn only once, as the server does after a refresh', async () => {
     mockDetail(
       makeDetail({ turn_count: 1 }, [
@@ -338,7 +349,9 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail())
     renderPage()
     await screen.findByRole('textbox', { name: '訊息輸入' })
-    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    // 空白時送出鈕的位置是「切換到語音對話」，沒有可以按的送出（#1025）
+    expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '切換到語音對話' })).toBeInTheDocument()
   })
 
   it('shows a translated error when the message is rejected, and keeps the conversation usable', async () => {
@@ -672,7 +685,8 @@ describe('ConversationPage: coming back mid-reply', () => {
     )
     renderPage()
     expect(await screen.findByText('剛存好的回覆')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // 語音提示的 Toast 會預先放一個空的 alert 區塊給螢幕閱讀器；這裡只確認沒有任何錯誤內容
+    expect(screen.queryAllByRole('alert').filter((alert) => alert.textContent)).toEqual([])
     const stage = screen.getByTestId('stage-indicator')
     await waitFor(() => expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step'))
   })
