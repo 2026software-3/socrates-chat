@@ -134,13 +134,18 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   // 編輯會刪掉之後的訊息，其中可能有沒算回合的接話：照後端改寫後的回合數重算要扣掉幾則
   const recountRounds = useCallback(() => {
-    const shownStudents = () => runtime.thread.getState().messages.filter((m) => m.role === 'user').length
-    // 改寫後的訊息自己算一回合，所以先把扣除數壓在其他學生訊息的則數以內，避免等待時顯示負數
-    setUncounted((n) => Math.min(n, Math.max(0, shownStudents() - 1)))
+    // 改寫後的訊息自己算一回合，所以先把扣除數壓在其他學生訊息的則數以內，避免等待時顯示負數。
+    // 在 updater 裡讀對話串：這時 append 換上的分支才已生效
+    setUncounted((n) => {
+      const shownStudents = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+      return Math.min(n, Math.max(0, shownStudents - 1))
+    })
     api
       .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
       .then((d) => {
-        setUncounted(Math.max(0, shownStudents() - d.turn_count))
+        // 學生訊息數與回合數都取自同一份回應：等待期間又送出的訊息不會被當成沒算回合的接話
+        const students = d.messages.filter((m) => m.role === 'student').length
+        setUncounted(Math.max(0, students - d.turn_count))
       })
       .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
   }, [loaded.id, runtime])

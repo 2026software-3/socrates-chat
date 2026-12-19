@@ -230,6 +230,50 @@ describe('message edit: sending', () => {
     expect(screen.queryByText(/回合：-/)).not.toBeInTheDocument()
   })
 
+  it('recounts from the refreshed conversation alone when the student sends again before it arrives', async () => {
+    const voiceRound = [
+      makeMessage({ id: 'v1', role: 'student', content: '第一句', source: 'speech-openai' }),
+      makeMessage({ id: 'v2', role: 'student', content: '接著說', source: 'speech-openai' }),
+      makeMessage({ id: 'v4', role: 'ai', content: '語音的追問', question_type: 'clarify' }),
+    ]
+    mockDetail(makeDetail({ turn_count: 1 }, voiceRound))
+    let release: () => void = () => undefined
+    let served = false
+    const arrived = new Promise<void>((resolve) => { release = resolve })
+    mockEdit((id, body) => {
+      // 重新取得的對話狀態是編輯當下的快照，晚一點才回來
+      const snapshot = makeDetail({ turn_count: 1 }, [
+        makeMessage({ id, content: body.content }),
+        makeMessage({ id: 'ai-new', role: 'ai', content: '新的追問', question_type: 'clarify' }),
+      ])
+      server.use(http.get('/api/conversations/c1', async () => {
+        await arrived
+        served = true
+        return HttpResponse.json(snapshot)
+      }))
+      return sse(editedFrame(id, body.content), delta('新的追問'), doneFrame())
+    })
+    server.use(
+      http.post('/api/conversations/c1/messages', () =>
+        sse(`event: message\ndata: ${JSON.stringify({ ...makeMessage({ id: 'm9', content: '再說一次' }), auto_ended: false })}\n\n`,
+          delta('再一個追問'), doneFrame({ message_id: 'm10' }))),
+    )
+    renderPage()
+    const input = await startEditing('第一句')
+    await replaceWith(input, '改過的第一句{Enter}')
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '刪除並送出' }))
+    await screen.findByText('新的追問')
+    await userEvent.type(await screen.findByRole('textbox', { name: '訊息輸入' }), '再說一次')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    await screen.findByText('再一個追問')
+    expect(screen.getByText('回合：2')).toBeInTheDocument()
+    release()
+    await waitFor(() => expect(served).toBe(true))
+    // 快照裡一則學生訊息、一回合：沒有要扣的接話，之後送出的那則照樣算一回合
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.getByText('回合：2')).toBeInTheDocument()
+  })
+
   it('sends straight away when nothing follows the message', async () => {
     mockDetail(makeDetail({}, history.slice(0, 3)))
     const calls = mockEdit()
