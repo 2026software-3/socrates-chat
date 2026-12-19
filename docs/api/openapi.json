@@ -21874,6 +21874,13 @@
             ],
             "format": "date-time"
           },
+          "key_question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。\n維持對話語言、不翻譯（S-12.1），`translation` 不含此欄"
+          },
           "reasons": {
             "type": [
               "string",
@@ -21886,8 +21893,22 @@
               "null"
             ]
           },
+          "starting_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。\n維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄"
+          },
           "status": {
             "type": "string"
+          },
+          "take_away_question": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "留給學生繼續想的問題，沒有答案。為 null 的情況同 `starting_point`。\n維持對話語言、不翻譯（S-12.1），`translation` 不含此欄"
           },
           "translation": {
             "oneOf": [
