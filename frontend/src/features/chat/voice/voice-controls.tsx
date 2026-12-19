@@ -1,7 +1,7 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
 import {
   AudioLines, AudioWaveform, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleMinus, CircleSlash, Ear, Ellipsis,
-  CircleDotDashed, Mic, Repeat, Send, Settings, SlidersHorizontal, Square, Timer, TriangleAlert, Volume2, VolumeX, type LucideIcon,
+  CircleDotDashed, Mic, Repeat, Send, Settings, SlidersHorizontal, Square, Timer, ToggleLeft, ToggleRight, TriangleAlert, Volume2, VolumeX, type LucideIcon,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { IconPopover } from '@/components/vedute/popover'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
-import { Switch } from '@/components/vedute/switch'
+import { InfoHint } from '@/components/vedute/info-hint'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
 import { PROCESSING_FEATURES, type FeatureStatus, type ProcessingFeature } from '@/features/chat/voice/audio/microphone'
 import type { RealtimePhase } from '@/features/chat/voice/realtime/realtime-session'
@@ -104,15 +104,12 @@ function DiagnosticRow({ icon: Icon, label, status, statusText, detail }: {
   /** 有問題時直接寫在列下方的說明。 */
   detail?: string
 }) {
-  const StatusGlyph = status.icon
   return (
     <li className="vedute-menu-item flex-wrap" data-static="">
       <Icon className="size-4 shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1">{label}</span>
-      <span title={statusText} className={`flex shrink-0 ${status.tone}`}>
-        <StatusGlyph className="size-4" aria-hidden="true" />
-        <span className="sr-only">: {statusText}</span>
-      </span>
+      {/* 狀態圖示：滑過、聚焦或點一下顯示狀態文字 */}
+      <InfoHint icon={status.icon} label={`${label}: ${statusText}`} className={status.tone}>{statusText}</InfoHint>
       {detail ? <span className="basis-full ps-6.5 text-error">{detail}</span> : null}
     </li>
   )
@@ -279,7 +276,15 @@ export function VoiceControls({
           </div>
           <IconPopover label={t('voice.settings')} icon={Settings}>
             {live ? null : (
-              <Switch id="voice-auto-send" icon={Timer} label={t('voice.autoSend')} checked={v.autoSend} onCheckedChange={v.setAutoSend} />
+              // 整列就是開關：比照選單的勾選項，由左而右是圖示、文字、狀態（2026-12-20）
+              <button type="button" role="switch" aria-checked={v.autoSend} className="vedute-menu-item w-full text-start"
+                onClick={() => v.setAutoSend(!v.autoSend)}>
+                <Timer className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1">{t('voice.autoSend')}</span>
+                {v.autoSend
+                  ? <ToggleRight className="size-5 shrink-0 text-ink" aria-hidden="true" />
+                  : <ToggleLeft className="size-5 shrink-0 text-ink-soft" aria-hidden="true" />}
+              </button>
             )}
             {live ? (
               <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />

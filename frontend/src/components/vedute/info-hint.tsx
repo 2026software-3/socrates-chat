@@ -1,4 +1,4 @@
-import { Info, Lock, TriangleAlert } from 'lucide-react'
+import { Info, Lock, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Tooltip } from 'radix-ui'
 import { useState, type ReactNode } from 'react'
 import { cn } from 'cn'
@@ -10,15 +10,17 @@ export type InfoHintProps = {
   label: string
   children: ReactNode
   className?: string
+  /** 用狀態圖示當觸發鈕（例如診斷列右側的狀態）；給了就不套 kind 的顏色，顏色由 className 決定。 */
+  icon?: LucideIcon
 }
 
 /**
  * 把補充說明收成一個圖示：滑過、聚焦或點一下時顯示內容。
  * 觸控範圍 44×44，用負邊距讓圖示在文字旁不撐開版面。
  */
-export function InfoHint({ kind = 'info', label, children, className }: InfoHintProps) {
+export function InfoHint({ kind = 'info', label, children, className, icon }: InfoHintProps) {
   const [open, setOpen] = useState(false)
-  const Icon = kind === 'warn' ? TriangleAlert : kind === 'privacy' ? Lock : Info
+  const Icon = icon ?? (kind === 'warn' ? TriangleAlert : kind === 'privacy' ? Lock : Info)
   return (
     <Tooltip.Provider delayDuration={150}>
       <Tooltip.Root open={open} onOpenChange={setOpen}>
@@ -32,7 +34,7 @@ export function InfoHint({ kind = 'info', label, children, className }: InfoHint
               event.preventDefault()
               setOpen(true)
             }}
-            className={cn('vedute-info-hint', kind === 'warn' ? 'text-ochra' : 'text-ink-soft', className)}
+            className={cn('vedute-info-hint', !icon && (kind === 'warn' ? 'text-ochra' : 'text-ink-soft'), className)}
           >
             <Icon aria-hidden className="size-4" />
           </button>

@@ -1296,7 +1296,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
     // 每列是圖示｜名稱｜狀態，出問題時說明直接寫在列下方
     const panel = await screen.findByTestId('voice-audio-diagnostics')
-    await waitFor(() => expect(within(panel).getByText('開口偵測').closest('li')).toHaveTextContent(/開口偵測: 無法使用/u))
+    expect(await within(panel).findByRole('button', { name: /開口偵測: 無法使用/u })).toBeInTheDocument()
     expect(screen.getByText('蘇格拉底正在說話…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument()
     expect(screen.queryByText(/無法使用麥克風/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
@@ -1310,8 +1310,9 @@ describe('barge-in during AI playback (S-05.5)', () => {
     await untilSpeaking()
     await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
     const panel = await screen.findByTestId('voice-audio-diagnostics')
-    await waitFor(() => expect(panel).toHaveTextContent('AEC: 已開啟（瀏覽器回報）'))
-    expect(panel).toHaveTextContent('NS: 不支援')
+    // 狀態是圖示，名稱與狀態在圖示鈕的可及名稱裡（滑過、聚焦或點一下顯示）
+    expect(await within(panel).findByRole('button', { name: 'AEC: 已開啟（瀏覽器回報）' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'NS: 不支援' })).toBeInTheDocument()
     expect(panel).toHaveTextContent(/建議戴耳機/u)
   })
 

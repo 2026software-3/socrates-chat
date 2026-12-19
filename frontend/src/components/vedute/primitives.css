@@ -415,6 +415,14 @@ textarea.vedute-dialogue-input {
   scale: 1 1;
 }
 
+.vedute-menu-item:is(button):hover {
+  @apply bg-paper-deep;
+}
+
+.vedute-menu-item:is(button):focus-visible {
+  @apply outline-2 -outline-offset-2 outline-chalk;
+}
+
 .vedute-menu-item[data-static] {
   @apply cursor-default;
 }

@@ -137,7 +137,7 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   const gaps = await page.locator('.vedute-menu-content').evaluate((card) => {
     const frame = card.getBoundingClientRect()
     const inset = 2 + 1 // ::before inset-0.5 加 1px 線
-    const items = [...card.querySelectorAll('label, li > span:not(.sr-only), li svg')].map((el) => el.getBoundingClientRect())
+    const items = [...card.querySelectorAll('[role=switch] > *, li > span, li svg')].map((el) => el.getBoundingClientRect())
     return {
       left: Math.min(...items.map((r) => r.left - frame.left - inset)),
       right: Math.min(...items.map((r) => frame.right - inset - r.right)),
