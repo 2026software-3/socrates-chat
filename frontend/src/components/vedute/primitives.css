@@ -291,14 +291,9 @@ textarea.vedute-dialogue-input {
   @apply bg-paper-deep text-ink-soft;
 }
 
-/* 語音對話模式切換：開啟時龐貝藍（蘇格拉底的顏色），關閉時同一般圖示鈕 */
-.vedute-button.vedute-dialogue-converse[aria-pressed="true"]:not(:disabled) {
-  @apply border border-caeruleum bg-caeruleum-wash text-caeruleum;
-}
-
-/* 語音輸入膠囊裡的喇叭：跟錄音、送出鈕同為 size-10 圓鈕，三顆中心才會對齊 */
-.vedute-button.vedute-dialogue-converse[data-compact] {
-  @apply size-10 min-h-10 min-w-10 rounded-full;
+/* 聽寫錄音中：麥克風鈕本身變龐貝藍並換成停止圖示（#1025） */
+.vedute-button.vedute-dialogue-mic[aria-pressed="true"]:not(:disabled) {
+  @apply border-caeruleum bg-caeruleum-wash text-caeruleum;
 }
 
 .vedute-button.vedute-dialogue-send svg,

@@ -1,10 +1,11 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { Mic, RotateCcw, Send, Square, Volume2 } from 'lucide-react'
+import { Mic, RotateCcw, Send, Square } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
@@ -144,7 +145,6 @@ export function VoiceControls({
   }, [converse, onConverseChange])
   const listening = v.phase === 'listening' || v.phase === 'countdown' || v.phase === 'review'
   const dictating = v.mode === 'dictate' && v.phase === 'listening'
-  const textMode = textComposer && !converse && v.mode !== 'dictate'
 
   const status = live
     ? t(REALTIME_STATUS[rt.phase])
@@ -168,13 +168,11 @@ export function VoiceControls({
     else v.dismissNotice()
   }
 
-  // 語音對話是一種模式：同一顆喇叭切換開關，名稱不變，以 aria-pressed 與樣式表示開啟（#1025）
-  const converseToggle = (
-    <VeduteButton variant="icon" className="vedute-dialogue-converse" data-compact={textMode ? undefined : ''} aria-label={t('voice.converse.start')}
-      aria-pressed={converse} disabled={disabled || (rt.available && !live && replyPending)} onClick={toggleConversation}>
-      <Volume2 aria-hidden />
-    </VeduteButton>
-  )
+  // 文字與語音對話是兩種模式，用頁籤切換，預設文字（#1025，2026-12-20）
+  const mode = converse ? 'voice' : 'text'
+  function changeMode(next: string) {
+    if ((next === 'voice') !== converse) toggleConversation()
+  }
 
   return (
     <div
@@ -187,38 +185,50 @@ export function VoiceControls({
         }
       }}
     >
-      {/* 膠囊輸入列：輸入框在左，語音（即時對話、語音輸入）與送出在右 */}
-      {textMode ? (
-        <div className="flex items-end gap-1.5 md:gap-3">
-          {textComposer.input}
-          {converseToggle}
-          <VeduteButton variant="icon" className="vedute-dialogue-mic" aria-label={t('voice.dictate.start')}
-            disabled={disabled} onClick={v.toggleDictate}>
-            <Mic aria-hidden />
-          </VeduteButton>
-          {textComposer.sendButton}
-        </div>
-      ) : <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
-        <fieldset disabled={live} className="contents">
-          {input}
-        </fieldset>
-        {converseToggle}
-        <Button
-          type="button"
-          size="icon-lg"
-          variant={dictating ? 'default' : 'ghost'}
-          className="shrink-0 rounded-full"
-          aria-label={dictating ? t('voice.dictate.stop') : converse ? t('voice.speak') : t('voice.dictate.start')}
-          aria-pressed={dictating}
-          disabled={disabled || (live && !speaking)}
-          onClick={live ? rt.interrupt : v.toggleDictate}
-        >
-          {dictating ? <Square aria-hidden /> : <Mic aria-hidden />}
-        </Button>
-        <fieldset disabled={live} className="contents">
-          {sendButton}
-        </fieldset>
-      </div>}
+      <Tabs value={mode} onValueChange={changeMode}>
+        <TabsList aria-label={t('voice.mode.label')}>
+          <TabsTrigger value="text">{t('voice.mode.text')}</TabsTrigger>
+          <TabsTrigger value="voice" disabled={!converse && (disabled || (rt.available && replyPending))}>
+            {t('voice.converse.start')}
+          </TabsTrigger>
+        </TabsList>
+        {/* 文字模式：一般輸入列；麥克風只是聽寫，辨識的字填進同一個輸入框，按鈕本身顯示錄音中 */}
+        <TabsContent value="text">
+          {textComposer ? (
+            <div className="flex items-end gap-1.5 md:gap-3">
+              {textComposer.input}
+              <VeduteButton variant="icon" className="vedute-dialogue-mic"
+                aria-label={dictating ? t('voice.dictate.stop') : t('voice.dictate.start')} aria-pressed={dictating}
+                disabled={disabled} onClick={v.toggleDictate}>
+                {dictating ? <Square aria-hidden /> : <Mic aria-hidden />}
+              </VeduteButton>
+              {textComposer.sendButton}
+            </div>
+          ) : null}
+        </TabsContent>
+        {/* 語音對話模式：自動輪流的語音介面 */}
+        <TabsContent value="voice">
+          <div className="bg-paper focus-within:ring-ring/50 flex items-end gap-1 rounded-3xl border py-1.5 pr-1.5 pl-5 focus-within:ring-2">
+            <fieldset disabled={live} className="contents">
+              {input}
+            </fieldset>
+            <Button
+              type="button"
+              size="icon-lg"
+              variant="ghost"
+              className="shrink-0 rounded-full"
+              aria-label={t('voice.speak')}
+              disabled={disabled || (live && !speaking)}
+              onClick={live ? rt.interrupt : v.toggleDictate}
+            >
+              <Mic aria-hidden />
+            </Button>
+            <fieldset disabled={live} className="contents">
+              {sendButton}
+            </fieldset>
+          </div>
+        </TabsContent>
+      </Tabs>
       {live ? <InfoHint kind="privacy" label={t('voice.realtime.privacyLabel')} className="ms-2">{t('voice.realtime.privacy')}</InfoHint> : null}
       {converse ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2">

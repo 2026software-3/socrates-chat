@@ -37,7 +37,7 @@ function renderPage(detail: ConversationDetail) {
   )
 }
 
-const startButton = () => screen.findByRole('button', { name: '語音對話' })
+const startButton = () => screen.findByRole('tab', { name: '語音對話' })
 const callbacks = (): RealtimeCallbacks => vi.mocked(createRealtimeSession).mock.calls.at(-1)![2]
 
 async function startLive() {
@@ -113,7 +113,7 @@ describe('server voice conversation', () => {
     await user.click(screen.getByRole('button', { name: 'switch-to-en' }))
     await waitFor(() => expect(session.close).toHaveBeenCalled())
 
-    await user.click(await screen.findByRole('button', { name: 'Voice conversation' }))
+    await user.click(await screen.findByRole('tab', { name: 'Voice conversation' }))
     expect(createRealtimeSession).toHaveBeenLastCalledWith('c1', 'en', expect.anything(), true)
   })
 
@@ -247,7 +247,7 @@ describe('server voice conversation', () => {
 
   it('ends with the button and frees the input', async () => {
     const { user } = await startLive()
-    await user.click(screen.getByRole('button', { name: '語音對話', pressed: true }))
+    await user.click(screen.getByRole('tab', { name: '文字' }))
     expect(session.close).toHaveBeenCalled()
     expect(screen.getByRole('textbox')).toBeEnabled()
   })
@@ -314,7 +314,7 @@ describe('server voice conversation', () => {
     act(() => cb.onNotice(notice))
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(session.close).not.toHaveBeenCalled()
-    expect(await screen.findByRole('button', { name: '語音對話', pressed: true })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: '語音對話', selected: true })).toBeInTheDocument()
   })
 
   it('clears a “say it again” reminder as soon as the student speaks again', async () => {
