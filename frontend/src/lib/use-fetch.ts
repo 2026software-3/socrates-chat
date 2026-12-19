@@ -1,3 +1,4 @@
+import { useServerResource } from '@/lib/use-server-resource'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isAbortError, isApiError, isInvalidCursor, type ApiError } from '@/lib/api'
 import type { Page } from '@/lib/types'
@@ -13,35 +14,8 @@ function useAsyncFetch<T>(
   path: string | null,
   load: (path: string, signal: AbortSignal) => Promise<T>,
 ): FetchState<T> {
-  const [data, setData] = useState<T>()
-  const [error, setError] = useState<ApiError>()
-  const [loading, setLoading] = useState(path !== null)
-  const [tick, setTick] = useState(0)
-
-  useEffect(() => {
-    if (path === null) return
-    const ctrl = new AbortController()
-    setLoading(true)
-    load(path, ctrl.signal)
-      .then((d) => {
-        setData(d)
-        setError(undefined)
-      })
-      .catch((e: unknown) => {
-        if (isAbortError(e)) return
-        setError(isApiError(e) ? e : undefined)
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setLoading(false)
-      })
-    return () => ctrl.abort()
-  }, [path, tick, load])
-
-  const reload = useCallback(() => {
-    if (path !== null) setLoading(true)
-    setTick((n) => n + 1)
-  }, [path])
-  return { data, error, loading, reload }
+  const resource = useServerResource(path, load)
+  return { ...resource, error: isApiError(resource.error) ? resource.error : undefined }
 }
 
 export function useFetch<T>(path: string | null): FetchState<T> {

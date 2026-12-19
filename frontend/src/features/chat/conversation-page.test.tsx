@@ -843,6 +843,25 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
     expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
   })
+
+  it('puts "back to my conversations" last in the ended summary, after every other block', async () => {
+    mockDetail(makeDetail({ status: 'ended', ended_at: '2026-03-05T09:00:00Z' }))
+    mockSummaries(makeSummary())
+    renderPage()
+    const back = await screen.findByRole('link', { name: '回到我的對話' })
+    expect(back).toHaveAttribute('href', '/conversations')
+    const section = back.closest('section') as HTMLElement
+    const links = within(section).getAllByRole('link')
+    expect(links.at(-1)).toBe(back)
+  })
+
+  it('hides "back to my conversations" until the summary is ready', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    mockSummaries(makeSummary({ status: 'failed', stance: null, reasons: null, completed_at: null }))
+    renderPage()
+    expect(await screen.findByText('總結產生失敗。')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
+  })
 })
 
 describe('ConversationPage: summary states', () => {

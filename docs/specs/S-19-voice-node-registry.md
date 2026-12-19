@@ -136,8 +136,8 @@
   - **未設定時**：行為與現在完全相同。
   - **設定後，NTNU 本機的 cascade 也要改**：它現在以 `http://app:3000/internal/cascade/v1` 做每一輪的呼叫與啟動探測，公開埠回 404 之後這兩者都會失敗。所以啟用這個變數的同一次部署，必須把本機 cascade 的回呼改指向內部埠（`launch.yaml` 樣板化，加上不對主機公開的 compose 埠）。只設變數而不改 cascade 的回呼，語音會整個壞掉；部署文件要把兩者寫成一組步驟。
 - 遠端節點的回呼位址指向這個私網位址；各自的 `launch.yaml` 回呼位址要能設定。`docker/cascade/launch.yaml` 的 `http://app:3000/internal/cascade/v1` 與 `scripts/cascade-macos/render_launch.py` 對這個字串的精確比對**要一起改**（macOS 腳本在 `feat/macos-cascade` 分支，尚未進 main，由該分支處理）。
-- 學生音訊走 `ws://` 是明文：遠端節點的 `realtime_url` 必須在私網（tailnet 之類的加密網路）內，否則用 `wss://`。後端只強制「主機在內網」（7.1），不強制加密；內網不等於加密，明文與否由部署方負責，這點寫入 `docs/ops/ntnu-ops.md`。
-- tailnet 的具體設定步驟寫在 `docs/ops/ntnu-ops.md`，不寫在本規格。
+- 學生音訊走 `ws://` 是明文：遠端節點的 `realtime_url` 必須在私網（tailnet 之類的加密網路）內，否則用 `wss://`。後端只強制「主機在內網」（7.1），不強制加密；內網不等於加密，明文與否由部署方負責，這點寫入 `docs/ops/operations.md`。
+- tailnet 的具體設定步驟寫在各部署分支的維運文件（NTNU 是 `deploy/msi-cubi-staging` 的 `docs/ops/ntnu-ops.md`），不寫在本規格。
 
 ## 8. 不做的事
 

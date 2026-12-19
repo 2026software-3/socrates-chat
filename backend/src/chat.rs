@@ -39,6 +39,8 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Conversation {
     pub id: Uuid,
+    /// 這位學生的第幾場對話（「TAV.」版號），從 1 起算；建立時由資料庫編號，之後不變，號碼可能不連續
+    pub conversation_number: i32,
     pub activity_id: Option<Uuid>,
     pub topic_id: Option<Uuid>,
     /// 活動對話所屬的教室（取自活動，建立後不變）；從題目庫開始的個人練習為 null
@@ -94,7 +96,7 @@ macro_rules! conversation_columns {
     };
     ($title:literal, $activity_title:literal) => {
         concat!(
-        "SELECT id, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
+        "SELECT id, conversation_number, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
                 $title, ", description, language, status, stage,
                 turn_count, converge_ready, dimension_rules, created_at,
                 COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) AS updated_at,
