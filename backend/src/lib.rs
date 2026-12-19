@@ -917,6 +917,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(tasks::routes())
         .merge(purchase::routes())
         .merge(achievements::admin::routes())
+        .merge(achievements::routes())
         .merge(complaints::routes())
         .merge(demo::routes())
         .merge(ai::usage::routes())

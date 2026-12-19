@@ -1039,3 +1039,84 @@ async fn translation_missing_a_placeholder_remains_pending(pool: PgPool) {
     assert_eq!(view["pending_languages"], json!(["en"]));
     assert_eq!(view["description"]["en"], "累積完成 {n} 場對話");
 }
+
+/// 已結束、有總結與雷達圖結果的對話（只放合成資料）。
+async fn scored_conversation(pool: &PgPool, user: Uuid, best: i32) -> Uuid {
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO conversations (user_id, title, status, ended_at)
+         VALUES ($1, 'synthetic title', 'ended', now()) RETURNING id",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO summaries (conversation_id, status, stance, reasons, completed_at)
+         VALUES ($1, 'ready', 'synthetic stance', 'synthetic reasons', now())",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversation_radar_results
+             (conversation_id, status, scores, rules_version, completed_at)
+         VALUES ($1, 'ready', $2, $3, now())",
+    )
+    .bind(id)
+    .bind(json!({"d1": best, "d2": 1, "d3": 1, "d4": 1, "d5": 1, "d6": 1}))
+    .bind("radar-scoring-v1")
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test]
+async fn dimension_score_achievements_backfill_from_conversations_that_still_exist(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let (scored, deleted, low) = (
+        student(&pool, 1).await,
+        student(&pool, 2).await,
+        student(&pool, 3).await,
+    );
+    scored_conversation(&pool, scored, 4).await;
+    let gone = scored_conversation(&pool, deleted, 4).await;
+    sqlx::query("DELETE FROM conversations WHERE id = $1")
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    scored_conversation(&pool, low, 3).await;
+
+    let mut body = new_achievement("sharp_four", "dimension_score", 5);
+    body["points"] = json!(10);
+    let (status, created) = call(&app, "POST", LIST, &a.admin, body).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["retroactive_unlocks"], 0);
+
+    let (status, lowered) = call(
+        &app,
+        "PATCH",
+        &format!("{LIST}/sharp_four"),
+        &a.admin,
+        json!({"levels": [{"level": 1, "threshold": 4}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{lowered}");
+    assert_eq!(lowered["retroactive_unlocks"], 1);
+    assert!(unlocked(&pool, scored, "sharp_four", 1).await);
+    assert!(
+        !unlocked(&pool, deleted, "sharp_four", 1).await,
+        "deleted conversations no longer count"
+    );
+    assert!(!unlocked(&pool, low, "sharp_four", 1).await);
+
+    let again = achievements::backfill(&pool, "sharp_four").await.unwrap();
+    assert!(again.is_empty(), "backfill is idempotent");
+    assert_eq!(
+        ledger_rows(&pool, scored, "sharp_four").await,
+        vec![(10, "sharp_four:1".to_string())]
+    );
+}
