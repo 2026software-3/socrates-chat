@@ -3,7 +3,7 @@ import { PollStore, type PollSpec } from '@/lib/poll-store'
 
 type Job = { status: 'pending' | 'ready' }
 
-function spec(results: Array<Job | Error>, extra: Partial<PollSpec<Job>> = {}): PollSpec<Job> & { calls: number } {
+function spec(results: [Job | Error, ...(Job | Error)[]], extra: Partial<PollSpec<Job>> = {}): PollSpec<Job> & { calls: number } {
   const s: PollSpec<Job> & { calls: number } = {
     calls: 0,
     intervalMs: 100,
@@ -11,7 +11,7 @@ function spec(results: Array<Job | Error>, extra: Partial<PollSpec<Job>> = {}): 
     fetch: async (): Promise<Job> => {
       const r = results[Math.min(s.calls++, results.length - 1)]
       if (r instanceof Error) throw r
-      return r
+      return r!
     },
     next: (d: Job) => (d.status === 'pending' ? ('poll-limited' as const) : ('done' as const)),
     ...extra,

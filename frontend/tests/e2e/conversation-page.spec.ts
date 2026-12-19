@@ -50,7 +50,7 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   await expectScreenshot(page, 'conversation.png')
 })
 
-for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]]) {
+for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) {
   test(`desktop sidebar fits a long topic at ${width}×${height}`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'desktop layout only')
     await page.setViewportSize({ width, height })

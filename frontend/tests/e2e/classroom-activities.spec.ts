@@ -237,9 +237,9 @@ for (const [screen, title, action, confirmation, file, status] of [
   test(`${screen} cancels and confirms the transition ${action}`, async ({ page, loginAs }) => {
     await loginAs('teacher')
     await open(page)
-    const item = row(page, title)
+    const item = row(page, title!)
     const inMenu = action === '停止開放'
-    const trigger = inMenu ? moreOf(item) : button(item, action)
+    const trigger = inMenu ? moreOf(item) : button(item, action!)
     const start = async () => {
       await trigger.press('Enter')
       if (inMenu) await page.getByRole('menuitem', { name: action }).press('Enter')
@@ -253,15 +253,15 @@ for (const [screen, title, action, confirmation, file, status] of [
     await expect(trigger).toBeEnabled()
     await start()
     await expectNoA11yViolations(page)
-    await screenshot(page, file, dialog)
-    for (const control of [cancel, button(dialog, confirmation)]) {
+    await screenshot(page, file!, dialog)
+    for (const control of [cancel, button(dialog, confirmation!)]) {
       const box = await control.boundingBox()
       await test.info().attach(`touch-${file}-${await control.textContent()}`, {
         body: JSON.stringify(box), contentType: 'application/json',
       })
     }
-    await button(dialog, confirmation).click()
-    await expect(item.getByText(status, { exact: true })).toBeVisible()
+    await button(dialog, confirmation!).click()
+    await expect(item.getByText(status!, { exact: true })).toBeVisible()
   })
 }
 

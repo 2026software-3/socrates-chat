@@ -58,7 +58,7 @@ test('matches the responsive list and supports keyboard switching', async ({ pag
   }))
   expect(boxes).toHaveLength(3)
   const columns = { mobile: 1, tablet: 2, desktop: 3 }
-  expect(new Set(boxes.filter(({ y }) => y === boxes[0].y).map(({ x }) => x)).size)
+  expect(new Set(boxes.filter(({ y }) => y === boxes[0]!.y).map(({ x }) => x)).size)
     .toBe(columns[info.project.name as keyof typeof columns])
 
   if (info.project.name === 'mobile') {

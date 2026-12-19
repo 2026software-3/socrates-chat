@@ -119,7 +119,7 @@ describe('admin complaints', () => {
       http.patch('/api/admin/complaints/k1', async ({ request }) => {
         const body = (await request.json()) as { status: Row['status'] }
         patches.push(body)
-        rows[0] = { ...rows[0], status: body.status }
+        rows[0] = { ...rows[0]!, status: body.status }
         return HttpResponse.json(rows[0])
       }),
     )
@@ -154,7 +154,7 @@ describe('admin complaints', () => {
     server.use(
       http.post('/api/admin/complaints/k2/resend', () => {
         resent += 1
-        rows[1] = { ...rows[1], mail_status: 'pending' }
+        rows[1] = { ...rows[1]!, mail_status: 'pending' }
         return new HttpResponse(null, { status: 204 })
       }),
     )

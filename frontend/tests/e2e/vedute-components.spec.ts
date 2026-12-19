@@ -119,7 +119,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
     probe.remove()
     return color
   })
-  for (const [control, selected] of [[pageTwo, pageTwo], [nextPage, pager.getByRole('button', { name: '第 3 頁' })]]) {
+  for (const [control, selected] of [[pageTwo, pageTwo], [nextPage, pager.getByRole('button', { name: '第 3 頁' })]] as const) {
     await control.hover()
     await expect(control).toHaveCSS('color', COLOR_CHALK)
     await expect(control).toHaveCSS('background-color', TRANSPARENT)

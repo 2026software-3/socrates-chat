@@ -70,12 +70,12 @@ describe('DiagnosticsPage', () => {
     const rows = within(table).getAllByRole('row')
     expect(rows).toHaveLength(3)
     for (const text of ['AI', '額度不足', '對話回覆', '200', REQUEST_ID]) {
-      expect(within(rows[1]).getByText(text)).toBeInTheDocument()
+      expect(within(rows[1]!).getByText(text)).toBeInTheDocument()
     }
     for (const text of ['登入', '帳號或密碼不符', '密碼登入', '401']) {
-      expect(within(rows[2]).getByText(text)).toBeInTheDocument()
+      expect(within(rows[2]!).getByText(text)).toBeInTheDocument()
     }
-    expect(last(queries).get('limit')).toBe('50')
+    expect(last(queries)!.get('limit')).toBe('50')
     expect(screen.getByText(/用 request ID 到伺服器的容器日誌查詢/)).toBeInTheDocument()
   })
 
@@ -87,8 +87,8 @@ describe('DiagnosticsPage', () => {
 
     const table = await screen.findByRole('table', { name: '診斷事件' })
     const row = within(table).getAllByRole('row')[1]
-    expect(within(row).getByText('雷達圖評分')).toBeInTheDocument()
-    expect(within(row).queryByText('radar_scoring')).not.toBeInTheDocument()
+    expect(within(row!).getByText('雷達圖評分')).toBeInTheDocument()
+    expect(within(row!).queryByText('radar_scoring')).not.toBeInTheDocument()
   })
 
   it('shows every event field in the details and only internal identifiers', async () => {
@@ -99,7 +99,7 @@ describe('DiagnosticsPage', () => {
     const { container } = renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
 
     const table = await screen.findByRole('table', { name: '診斷事件' })
-    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0])
+    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0]!)
     for (const text of [
       '/api/conversations/{id}/messages',
       'ai_unavailable',
@@ -145,12 +145,12 @@ describe('DiagnosticsPage', () => {
     await user.type(screen.getByLabelText('迄（不含）'), '2026-11-02T08:00')
     await user.click(screen.getByRole('button', { name: '查詢' }))
 
-    await waitFor(() => expect(last(queries).get('kind')).toBe('ai'))
+    await waitFor(() => expect(last(queries)!.get('kind')).toBe('ai'))
     const query = last(queries)
-    expect(query.get('failure_class')).toBe('timeout')
-    expect(query.get('request_id')).toBe(REQUEST_ID)
-    expect(new Date(query.get('from') ?? '').getTime()).toBe(new Date('2026-11-01T08:00').getTime())
-    expect(new Date(query.get('to') ?? '').getTime()).toBe(new Date('2026-11-02T08:00').getTime())
+    expect(query!.get('failure_class')).toBe('timeout')
+    expect(query!.get('request_id')).toBe(REQUEST_ID)
+    expect(new Date(query!.get('from') ?? '').getTime()).toBe(new Date('2026-11-01T08:00').getTime())
+    expect(new Date(query!.get('to') ?? '').getTime()).toBe(new Date('2026-11-02T08:00').getTime())
   })
 
   it('names classroom AI unavailability and lets the admin filter by it', async () => {
@@ -164,10 +164,10 @@ describe('DiagnosticsPage', () => {
 
     const table = await screen.findByRole('table', { name: '診斷事件' })
     const row = within(table).getAllByRole('row')[1]
-    expect(within(row).getByText('教室 AI 無法使用')).toBeInTheDocument()
+    expect(within(row!).getByText('教室 AI 無法使用')).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('失敗分類'), 'classroom_ai_unavailable')
     await user.click(screen.getByRole('button', { name: '查詢' }))
-    await waitFor(() => expect(last(queries).get('failure_class')).toBe('classroom_ai_unavailable'))
+    await waitFor(() => expect(last(queries)!.get('failure_class')).toBe('classroom_ai_unavailable'))
   })
 
   it('names external book lookup failures and lets the admin filter by book_source', async () => {
@@ -196,11 +196,11 @@ describe('DiagnosticsPage', () => {
     const table = await screen.findByRole('table', { name: '診斷事件' })
     const row = within(table).getAllByRole('row')[1]
     for (const text of ['外部書目', '金鑰無效', '書目搜尋', '503']) {
-      expect(within(row).getByText(text)).toBeInTheDocument()
+      expect(within(row!).getByText(text)).toBeInTheDocument()
     }
     await user.selectOptions(screen.getByLabelText('類型'), 'book_source')
     await user.click(screen.getByRole('button', { name: '查詢' }))
-    await waitFor(() => expect(last(queries).get('kind')).toBe('book_source'))
+    await waitFor(() => expect(last(queries)!.get('kind')).toBe('book_source'))
   })
 
   it('limits failure classes to those of the selected type and drops one that no longer fits', async () => {
@@ -254,13 +254,13 @@ describe('DiagnosticsPage', () => {
     expect(await screen.findByText(`帳號（內部識別碼）：${USER_ID}`)).toBeInTheDocument()
     expect(screen.getByText(`教室（內部識別碼）：${CLASSROOM_ID}`)).toBeInTheDocument()
     expect(screen.getByLabelText('類型')).toHaveValue('ai')
-    expect(queries[0].get('user_id')).toBe(USER_ID)
-    expect(queries[0].get('classroom_id')).toBe(CLASSROOM_ID)
+    expect(queries[0]!.get('user_id')).toBe(USER_ID)
+    expect(queries[0]!.get('classroom_id')).toBe(CLASSROOM_ID)
 
     const chip = screen.getByText(`帳號（內部識別碼）：${USER_ID}`).parentElement as HTMLElement
     await user.click(within(chip).getByRole('button', { name: '移除篩選' }))
-    await waitFor(() => expect(last(queries).has('user_id')).toBe(false))
-    expect(last(queries).get('classroom_id')).toBe(CLASSROOM_ID)
+    await waitFor(() => expect(last(queries)!.has('user_id')).toBe(false))
+    expect(last(queries)!.get('classroom_id')).toBe(CLASSROOM_ID)
     expect(screen.queryByText(`帳號（內部識別碼）：${USER_ID}`)).not.toBeInTheDocument()
   })
 
@@ -270,19 +270,19 @@ describe('DiagnosticsPage', () => {
     const user = userEvent.setup()
 
     renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
-    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0])
+    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0]!)
 
     await user.click(screen.getByRole('button', { name: '查看此帳號的紀錄' }))
-    await waitFor(() => expect(last(queries).get('user_id')).toBe(USER_ID))
+    await waitFor(() => expect(last(queries)!.get('user_id')).toBe(USER_ID))
 
-    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0])
+    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0]!)
     await user.click(screen.getByRole('button', { name: '查看此教室的紀錄' }))
-    await waitFor(() => expect(last(queries).get('classroom_id')).toBe(CLASSROOM_ID))
-    expect(last(queries).get('user_id')).toBe(USER_ID)
+    await waitFor(() => expect(last(queries)!.get('classroom_id')).toBe(CLASSROOM_ID))
+    expect(last(queries)!.get('user_id')).toBe(USER_ID)
 
-    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0])
+    await user.click((await screen.findAllByRole('button', { name: '詳情' }))[0]!)
     await user.click(screen.getByRole('button', { name: '只看這個 request' }))
-    await waitFor(() => expect(last(queries).get('request_id')).toBe(REQUEST_ID))
+    await waitFor(() => expect(last(queries)!.get('request_id')).toBe(REQUEST_ID))
   })
 
   it('clears every filter', async () => {
@@ -294,8 +294,8 @@ describe('DiagnosticsPage', () => {
     await screen.findByRole('table', { name: '診斷事件' })
     await user.click(screen.getByRole('button', { name: '清除篩選' }))
 
-    await waitFor(() => expect(last(queries).has('kind')).toBe(false))
-    expect(last(queries).has('request_id')).toBe(false)
+    await waitFor(() => expect(last(queries)!.has('kind')).toBe(false))
+    expect(last(queries)!.has('request_id')).toBe(false)
     expect(screen.getByLabelText('Request ID')).toHaveValue('')
   })
 
@@ -312,7 +312,7 @@ describe('DiagnosticsPage', () => {
 
     await user.click(screen.getByRole('button', { name: '載入更多' }))
     await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(3))
-    expect(last(queries).get('cursor')).toBe('next-1')
+    expect(last(queries)!.get('cursor')).toBe('next-1')
     expect(screen.queryByRole('button', { name: '載入更多' })).not.toBeInTheDocument()
   })
 
@@ -372,8 +372,8 @@ describe('DiagnosticsPage', () => {
 
     const table = await screen.findByRole('table', { name: '診斷事件' })
     const row = within(table).getAllByRole('row')[1]
-    expect(within(row).getByText('思考脈絡分析')).toBeInTheDocument()
-    expect(within(row).queryByText('argument_tree')).not.toBeInTheDocument()
+    expect(within(row!).getByText('思考脈絡分析')).toBeInTheDocument()
+    expect(within(row!).queryByText('argument_tree')).not.toBeInTheDocument()
   })
 
   it('renders diagnostic events as cards without a table on mobile/tablet viewports (< 1024px)', async () => {
@@ -398,7 +398,7 @@ describe('DiagnosticsPage', () => {
       const list = await screen.findByRole('list', { name: '診斷事件' })
       expect(screen.queryByRole('table', { name: '診斷事件' })).not.toBeInTheDocument()
       expect(within(list).getByText('對話回覆')).toBeInTheDocument()
-      await user.click(within(list).getAllByRole('button', { name: '詳情' })[0])
+      await user.click(within(list).getAllByRole('button', { name: '詳情' })[0]!)
       expect(within(list).getByText('synthetic-model')).toBeInTheDocument()
     } finally {
       window.matchMedia = original
@@ -415,12 +415,12 @@ describe('DiagnosticsPage', () => {
     renderApp(<DiagnosticsPage />, { route: '/admin/diagnostics' })
 
     const table = await screen.findByRole('table', { name: '診斷事件' })
-    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0])
+    await user.click(within(table).getAllByRole('button', { name: '詳情' })[0]!)
     expect(within(table).getByText(TRACE_ID)).toBeInTheDocument()
     expect(within(table).getByRole('link', { name: '查看追蹤' })).toHaveAttribute('href', `/admin/traces/${TRACE_ID}`)
 
     await user.click(within(table).getByRole('button', { name: '只看這條 trace' }))
-    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+    await waitFor(() => expect(last(queries)!.get('trace_id')).toBe(TRACE_ID))
   })
 
   it('offers no trace links for events without a trace ID', async () => {
@@ -453,7 +453,7 @@ describe('DiagnosticsPage', () => {
     await user.clear(screen.getByLabelText('Trace ID'))
     await user.type(screen.getByLabelText('Trace ID'), TRACE_ID.toUpperCase())
     await user.click(screen.getByRole('button', { name: '查詢' }))
-    await waitFor(() => expect(last(queries).get('trace_id')).toBe(TRACE_ID))
+    await waitFor(() => expect(last(queries)!.get('trace_id')).toBe(TRACE_ID))
   })
 
   it('links to the error fingerprints and slow request views', async () => {

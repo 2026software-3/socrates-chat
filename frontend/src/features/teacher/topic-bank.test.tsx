@@ -92,7 +92,7 @@ describe('teacher topic bank', () => {
     await user.click(within(dialog).getByRole('button', { name: '重新產生維度' }))
     expect(await within(dialog).findByText('已有對話，評分準則已鎖定。')).toBeInTheDocument()
     await user.selectOptions(within(dialog).getByLabelText('編輯語言'), 'en')
-    const name = within(dialog).getAllByLabelText('維度名稱')[0]
+    const name = within(dialog).getAllByLabelText('維度名稱')[0]!
     expect(name).toHaveValue('Caution')
     await user.clear(name)
     await user.type(name, 'Careful judgment')
@@ -182,7 +182,7 @@ describe('teacher topic bank', () => {
     expect(within(dialog).getAllByLabelText('1 分')[0]).toHaveAttribute('readonly')
     await user.click(within(dialog).getByRole('button', { name: '儲存' }))
     await within(dialog).findByText('已儲存維度。')
-    expect(submitted.map((body) => body.dimensions[0].rubric)).toEqual([dimension.rubric, undefined])
+    expect(submitted.map((body) => body.dimensions[0]!.rubric)).toEqual([dimension.rubric, undefined])
   })
 
   it('shows a recoverable error when dimension loading fails', async () => {
