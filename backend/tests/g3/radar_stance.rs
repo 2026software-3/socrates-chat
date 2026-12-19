@@ -287,8 +287,8 @@ async fn a_wrap_up_that_still_asks_a_question_does_not_end_the_conversation(pool
 #[test]
 fn signed_partial_scores_distinguish_unknown_from_indifference_and_preserve_legacy() {
     use socrates_chat_backend::{
-        radar_scoring::{Rejected, parse_scores},
-        radar_store::Rubric,
+        radar::scoring::{Rejected, parse_scores},
+        radar::store::Rubric,
     };
     let rubric = Rubric::stance((1..=6).map(|n| format!("d{n}")).collect());
     let scores = parse_scores(

@@ -2,7 +2,7 @@
 //!
 //! F-29.1 驗證腳本：驗證活動多題目資料模型、排序保存與更新。
 
-use socrates_chat_backend::activity_store;
+use socrates_chat_backend::catalog::activity_store;
 use sqlx::postgres::PgPoolOptions;
 use std::{env, error::Error};
 use uuid::Uuid;

@@ -6,8 +6,8 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::Value;
 use socrates_chat_backend::{
-    error_fingerprints::{ErrorFingerprints, FingerprintLayer},
-    telemetry::{self, TraceContext},
+    observability::error_fingerprints::{ErrorFingerprints, FingerprintLayer},
+    observability::telemetry::{self, TraceContext},
 };
 use sqlx::PgPool;
 use tracing_subscriber::layer::SubscriberExt;
@@ -251,7 +251,7 @@ async fn data_older_than_30_days_is_hidden_and_purged(pool: PgPool) {
     assert_eq!(items[0]["fingerprint"], "bbbbbbbbbbbbbbbb");
     assert_eq!(items[0]["total"], 5, "超過 30 天的小時不計入");
 
-    let deleted = socrates_chat_backend::diagnostics::purge_expired(&pool)
+    let deleted = socrates_chat_backend::observability::diagnostics::purge_expired(&pool)
         .await
         .unwrap();
     assert!(deleted >= 2);

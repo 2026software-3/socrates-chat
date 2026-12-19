@@ -22,9 +22,9 @@ use socrates_chat_backend::{
     AppState,
     ai::{AiChunk, AiError, AiProvider, AiRequest, AiStream},
     app,
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
+    auth::password,
     config::Config,
-    identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
-    password,
 };
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;

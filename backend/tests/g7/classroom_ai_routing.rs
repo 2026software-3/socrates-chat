@@ -16,11 +16,11 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    classroom_ai_store::{self, ModelRef},
-    system_key_store,
-    teacher_key_crypto::KeyCipher,
-    teacher_key_store::{self as keys, KeyStatus},
-    teacher_key_usage::{self as usage, Range},
+    classrooms::ai_store::{self, ModelRef},
+    system_ai::key_store,
+    teacher_keys::crypto::KeyCipher,
+    teacher_keys::store::{self as keys, KeyStatus},
+    teacher_keys::usage::{self as usage, Range},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -191,7 +191,7 @@ impl World {
         .id
     }
     async fn configure(&self) {
-        classroom_ai_store::set(
+        ai_store::set(
             &self.pool,
             self.classroom,
             ModelRef {
@@ -311,7 +311,7 @@ async fn transitional_classroom_keeps_using_the_system_key(pool: PgPool) {
     assert_eq!(error_code(&events), None, "{events:?}");
     assert_eq!(w.system.request_count(), 1);
     assert!(w.fake.keys_seen().is_empty());
-    classroom_ai_store::clear_transitional(&pool, w.classroom)
+    ai_store::clear_transitional(&pool, w.classroom)
         .await
         .unwrap();
     assert_eq!(
@@ -579,7 +579,7 @@ const FALLBACK_MODEL: &str = "fallback-model";
 
 impl World {
     async fn configure_with_fallback(&self) {
-        classroom_ai_store::set(
+        ai_store::set(
             &self.pool,
             self.classroom,
             ModelRef {
@@ -898,7 +898,7 @@ impl World {
             .execute(&self.pool)
             .await
             .unwrap();
-        let key = system_key_store::add(
+        let key = key_store::add(
             &self.pool,
             &KeyCipher::parse(ENC).unwrap(),
             self.owner,
@@ -909,7 +909,7 @@ impl World {
         .unwrap()
         .id;
         if with_setting {
-            system_key_store::set_setting(&self.pool, self.owner, "openai", SYSTEM_MODEL)
+            key_store::set_setting(&self.pool, self.owner, "openai", SYSTEM_MODEL)
                 .await
                 .unwrap();
         }
@@ -1006,7 +1006,7 @@ const SYSTEM_KEY_2: &str = "sk-synthetic-DDDD-1111-2222-3333-dddd";
 impl World {
     async fn system_setup_with_fallback(&self) {
         self.system_setup(true).await;
-        system_key_store::add(
+        key_store::add(
             &self.pool,
             &KeyCipher::parse(ENC).unwrap(),
             self.owner,
@@ -1015,9 +1015,9 @@ impl World {
         )
         .await
         .unwrap();
-        system_key_store::set_fallbacks(
+        key_store::set_fallbacks(
             &mut self.pool.acquire().await.unwrap(),
-            &[system_key_store::Setting {
+            &[key_store::Setting {
                 provider: "deepseek".into(),
                 model: SYSTEM_FALLBACK_MODEL.into(),
             }],
@@ -1049,9 +1049,9 @@ async fn a_system_fallback_without_a_usable_key_is_skipped_and_the_primary_still
 ) {
     let w = world(pool.clone()).await;
     w.system_setup(true).await;
-    system_key_store::set_fallbacks(
+    key_store::set_fallbacks(
         &mut pool.acquire().await.unwrap(),
-        &[system_key_store::Setting {
+        &[key_store::Setting {
             provider: "deepseek".into(),
             model: SYSTEM_FALLBACK_MODEL.into(),
         }],

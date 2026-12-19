@@ -1,7 +1,7 @@
 //! Public bibliographic identity persistence, using synthetic books and isolated databases.
 use socrates_chat_backend::{
-    book_sources::{BookCandidate, RecommendationEdition},
-    book_verifications::{self, Key, Status, VerifiedName},
+    books::sources::{BookCandidate, RecommendationEdition},
+    books::verifications::{self, Key, Status, VerifiedName},
 };
 use sqlx::PgPool;
 use std::time::Duration;
@@ -49,16 +49,13 @@ async fn concurrent_conflicting_identities_are_not_silently_reused(pool: PgPool)
     let second = [edition("synthetic-second", "9783161484100")];
     let ttl = Duration::from_secs(86400);
     let (first, second) = tokio::join!(
-        book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &first, ttl),
-        book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &second, ttl),
+        verifications::record(&pool, &key, Status::Confirmed, Some(&name), &first, ttl),
+        verifications::record(&pool, &key, Status::Confirmed, Some(&name), &second, ttl),
     );
     first.unwrap();
     second.unwrap();
     assert!(
-        book_verifications::find(&pool, &key)
-            .await
-            .unwrap()
-            .is_none(),
+        verifications::find(&pool, &key).await.unwrap().is_none(),
         "contradictory confirmed versions must require a new verification"
     );
     let (count, status): (i64, String) =
@@ -69,27 +66,21 @@ async fn concurrent_conflicting_identities_are_not_silently_reused(pool: PgPool)
     assert_eq!(count, 1);
     assert_eq!(status, "conflict");
     let refreshed = [edition("synthetic-first", "9780306406157")];
-    book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &refreshed, ttl)
+    verifications::record(&pool, &key, Status::Confirmed, Some(&name), &refreshed, ttl)
         .await
         .unwrap();
     assert!(
-        book_verifications::find(&pool, &key)
-            .await
-            .unwrap()
-            .is_none(),
+        verifications::find(&pool, &key).await.unwrap().is_none(),
         "a late confirmation must not erase an already detected conflict"
     );
-    book_verifications::record(&pool, &key, Status::NameConfirmed, Some(&name), &[], ttl)
+    verifications::record(&pool, &key, Status::NameConfirmed, Some(&name), &[], ttl)
         .await
         .unwrap();
-    book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &refreshed, ttl)
+    verifications::record(&pool, &key, Status::Confirmed, Some(&name), &refreshed, ttl)
         .await
         .unwrap();
     assert!(
-        book_verifications::find(&pool, &key)
-            .await
-            .unwrap()
-            .is_some(),
+        verifications::find(&pool, &key).await.unwrap().is_some(),
         "a new complete check can resolve an earlier conflict"
     );
 }
@@ -104,7 +95,7 @@ async fn the_same_provider_id_cannot_override_conflicting_verified_isbns(pool: P
     let first = [edition("synthetic-same-id", "9780306406157")];
     let second = [edition("synthetic-same-id", "9783161484100")];
     let ttl = Duration::from_secs(86400);
-    book_verifications::record(
+    verifications::record(
         &pool,
         &key,
         Status::Confirmed,
@@ -114,7 +105,7 @@ async fn the_same_provider_id_cannot_override_conflicting_verified_isbns(pool: P
     )
     .await
     .unwrap();
-    book_verifications::record(
+    verifications::record(
         &pool,
         &key,
         Status::Confirmed,
@@ -125,10 +116,7 @@ async fn the_same_provider_id_cannot_override_conflicting_verified_isbns(pool: P
     .await
     .unwrap();
     assert!(
-        book_verifications::find(&pool, &key)
-            .await
-            .unwrap()
-            .is_none(),
+        verifications::find(&pool, &key).await.unwrap().is_none(),
         "conflicting verified ISBNs must not become reusable merely because the provider ID matches"
     );
 }
@@ -140,19 +128,16 @@ async fn the_same_verified_isbn_is_reusable_and_late_failures_do_not_erase_it(po
     let first = [edition("synthetic-isbn10", "0306406152")];
     let same = [edition("synthetic-isbn13", "9780306406157")];
     let ttl = Duration::from_secs(86400);
-    book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &first, ttl)
+    verifications::record(&pool, &key, Status::Confirmed, Some(&name), &first, ttl)
         .await
         .unwrap();
-    book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &same, ttl)
+    verifications::record(&pool, &key, Status::Confirmed, Some(&name), &same, ttl)
         .await
         .unwrap();
-    book_verifications::record(&pool, &key, Status::SourceFailed, None, &[], ttl)
+    verifications::record(&pool, &key, Status::SourceFailed, None, &[], ttl)
         .await
         .unwrap();
-    let identity = book_verifications::find(&pool, &key)
-        .await
-        .unwrap()
-        .unwrap();
+    let identity = verifications::find(&pool, &key).await.unwrap().unwrap();
     assert_eq!(identity.editions[0].book.source_id, "synthetic-isbn13");
     assert_eq!(identity.editions.len(), 1);
 }
@@ -163,7 +148,7 @@ async fn records_are_scoped_by_identity_and_policy_and_expired_records_are_remov
     let name = name();
     let editions = [edition("synthetic-first", "9780306406157")];
     let ttl = Duration::from_secs(86400);
-    book_verifications::record(&pool, &key, Status::Confirmed, Some(&name), &editions, ttl)
+    verifications::record(&pool, &key, Status::Confirmed, Some(&name), &editions, ttl)
         .await
         .unwrap();
     for other in [
@@ -184,12 +169,7 @@ async fn records_are_scoped_by_identity_and_policy_and_expired_records_are_remov
             ..key
         },
     ] {
-        assert!(
-            book_verifications::find(&pool, &other)
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert!(verifications::find(&pool, &other).await.unwrap().is_none());
     }
     let variant = Key {
         title: "  合成書  ",
@@ -197,23 +177,18 @@ async fn records_are_scoped_by_identity_and_policy_and_expired_records_are_remov
         ..key
     };
     assert!(
-        book_verifications::find(&pool, &variant)
+        verifications::find(&pool, &variant)
             .await
             .unwrap()
             .is_some()
     );
     sqlx::query("UPDATE book_verifications SET checked_at=clock_timestamp()-interval '2 days', expires_at=clock_timestamp()-interval '1 day'").execute(&pool).await.unwrap();
-    assert!(
-        book_verifications::find(&pool, &key)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(verifications::find(&pool, &key).await.unwrap().is_none());
     let alias = Key {
         title: "合成書的另一個原始提議",
         ..key
     };
-    book_verifications::record(
+    verifications::record(
         &pool,
         &alias,
         Status::Confirmed,
@@ -223,11 +198,8 @@ async fn records_are_scoped_by_identity_and_policy_and_expired_records_are_remov
     )
     .await
     .unwrap();
-    assert_eq!(book_verifications::purge_expired(&pool).await.unwrap(), 1);
-    let valid = book_verifications::find(&pool, &alias)
-        .await
-        .unwrap()
-        .unwrap();
+    assert_eq!(verifications::purge_expired(&pool).await.unwrap(), 1);
+    let valid = verifications::find(&pool, &alias).await.unwrap().unwrap();
     assert_eq!(valid.editions[0].book.source_id, "synthetic-first");
     assert_eq!(valid.name.title, name.title);
 }

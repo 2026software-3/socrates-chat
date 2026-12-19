@@ -1,4 +1,4 @@
-use socrates_chat_backend::{classroom_store, roster_store};
+use socrates_chat_backend::{classrooms::roster_store, classrooms::store};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ async fn user(pool: &PgPool, email: &str) -> Uuid {
 }
 
 async fn classroom(pool: &PgPool, owner: Uuid, name: &str) -> Uuid {
-    classroom_store::create(pool, owner, name, None, None)
+    store::create(pool, owner, name, None, None)
         .await
         .unwrap()
         .id

@@ -1,11 +1,13 @@
 import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react'
-import { type ReplyEvent, sendMessage, streamReply } from '@/features/chat/sse'
+import { type ReplyEvent, type SendEvent, sendMessage, streamReply } from '@/features/chat/sse'
 import { api, isAbortError, isApiError } from '@/lib/api'
 import type { ConversationDetail, MessageSource, SentMessage, StreamDone } from '@/lib/types'
 
 export type ChatAdapterOptions = {
   conversationId: string
   persistedIds?: Iterable<string>
+  /** 載入時已保存的訊息（學生與 AI）：對話串用的就是後端 ID。 */
+  savedIds?: Iterable<string>
   takeSource?: () => MessageSource
   /** 送出時才讀，對話中切換介面語言後下一則就用新語言。 */
   takeLanguage?: () => string
@@ -13,23 +15,48 @@ export type ChatAdapterOptions = {
   onSent?: (sent: SentMessage) => void
   onDone?: (done: StreamDone) => void
   onEnded?: () => void
+  /** 編輯送出（S-02.5）已開好的串流：第一個事件（改寫好的訊息）已讀走，接著只剩新回覆。 */
+  takeEdit?: () => PendingEdit | undefined
+}
+
+export type PendingEdit = { sent: SentMessage; events: AsyncGenerator<SendEvent>; abort: () => void }
+
+export type ChatAdapter = ChatModelAdapter & {
+  /** 對話串裡的訊息對應的後端訊息 ID；還沒存到後端（或不知道）時為 undefined。 */
+  serverIdOf: (localId: string) => string | undefined
+  /** 語音對話結束後，用重新載入的詳情補上對話串訊息的後端 ID。 */
+  adoptServerIds: (pairs: Iterable<readonly [localId: string, serverId: string]>) => void
 }
 
 
-export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter {
+export function createChatAdapter(options: ChatAdapterOptions): ChatAdapter {
   const persisted = new Set<string>(options.persistedIds ?? [])
   const unconfirmed = new Map<string, string>()
-  const notifyDone = (done: StreamDone) => {
+  const serverIds = new Map<string, string>([...(options.savedIds ?? [])].map((id) => [id, id]))
+  const notifyDone = (done: StreamDone, assistantId: string | undefined) => {
+    if (assistantId && done.message_id) serverIds.set(assistantId, done.message_id)
     try {
       options.onDone?.(done)
     } catch {
     }
   }
   return {
-    async *run({ messages, abortSignal }): AsyncGenerator<ChatModelRunResult, void> {
+    serverIdOf: (localId) => serverIds.get(localId),
+    adoptServerIds(pairs) {
+      for (const [localId, serverId] of pairs) serverIds.set(localId, serverId)
+    },
+    async *run({ messages, abortSignal, unstable_assistantMessageId: assistantId }): AsyncGenerator<ChatModelRunResult, void> {
       const last = messages.at(-1)
       if (!last || last.role !== 'user') return
-      const voiceTurn = options.takeVoiceTurn?.()
+      const edit = options.takeEdit?.()
+      if (edit) {
+        persisted.add(last.id)
+        serverIds.set(last.id, edit.sent.id)
+        options.onSent?.(edit.sent)
+        if (abortSignal.aborted) edit.abort()
+        else abortSignal.addEventListener('abort', edit.abort, { once: true })
+      }
+      const voiceTurn = edit ? undefined : options.takeVoiceTurn?.()
       if (voiceTurn) {
         persisted.add(last.id)
         let text = ''
@@ -55,7 +82,9 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
         }
         onlyStream = persisted.has(last.id)
         let text = ''
-        const events: AsyncGenerator<ReplyEvent | { type: 'sent'; sent: SentMessage }> = onlyStream
+        const events: AsyncGenerator<ReplyEvent | { type: 'sent'; sent: SentMessage }> = edit
+          ? edit.events
+          : onlyStream
           ? streamReply(options.conversationId, abortSignal)
           : sendMessage(
               options.conversationId,
@@ -69,12 +98,13 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
         for await (const ev of events) {
           if (ev.type === 'sent') {
             persisted.add(last.id)
+            serverIds.set(last.id, ev.sent.id)
             options.onSent?.(ev.sent)
           } else if (ev.type === 'delta') {
             text += ev.text
             yield { content: [{ type: 'text', text }] }
           } else {
-            notifyDone(ev.done)
+            notifyDone(ev.done, assistantId)
           }
         }
       } catch (e) {
@@ -82,7 +112,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatModelAdapter
         if (onlyStream && isApiError(e) && e.code === 'nothing_to_reply') {
           const saved = await savedReply(options.conversationId, abortSignal).catch(() => undefined)
           if (saved) {
-            notifyDone(saved.done)
+            notifyDone(saved.done, assistantId)
             yield { content: [{ type: 'text', text: saved.text }] }
             return
           }

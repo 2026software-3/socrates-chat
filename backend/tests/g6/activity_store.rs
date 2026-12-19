@@ -1,4 +1,4 @@
-use socrates_chat_backend::{activity_store, classroom_store, roster_store};
+use socrates_chat_backend::{catalog::activity_store, classrooms::roster_store, classrooms::store};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ async fn user(pool: &PgPool, email: &str) -> Uuid {
 }
 
 async fn room(pool: &PgPool, owner: Uuid, name: &str) -> Uuid {
-    classroom_store::create(pool, owner, name, None, None)
+    store::create(pool, owner, name, None, None)
         .await
         .unwrap()
         .id
@@ -227,7 +227,7 @@ async fn personal_practice_never_matches_a_classroom_scoped_query(pool: PgPool) 
         0
     );
     assert!(
-        classroom_store::get_visible(&pool, a, owner, false)
+        store::get_visible(&pool, a, owner, false)
             .await
             .unwrap()
             .is_some()

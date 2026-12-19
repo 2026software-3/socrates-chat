@@ -1,3 +1,5 @@
+pub mod admin;
+
 use std::{collections::HashMap, num::NonZeroU32};
 
 use axum::{Json, Router, extract::State, routing::get};
@@ -8,11 +10,11 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    achievement_admin::Localized,
+    achievements::admin::Localized,
     auth::RequireStudent,
     error::ApiError,
     points::{self, Entry, Source},
-    radar_store::Scores,
+    radar::store::Scores,
 };
 
 pub fn routes() -> Router<AppState> {

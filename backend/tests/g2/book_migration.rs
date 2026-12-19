@@ -1,6 +1,8 @@
 use crate::common;
 
-use socrates_chat_backend::{activity_store, book_store, classroom_store};
+use socrates_chat_backend::{
+    books::store as book_store, catalog::activity_store, classrooms::store as classroom_store,
+};
 use sqlx::migrate::Migrator;
 use uuid::Uuid;
 

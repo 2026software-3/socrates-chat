@@ -1,6 +1,6 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { Mic, RotateCcw, Send, Square, Volume2 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
@@ -103,6 +103,7 @@ export function VoiceControls({
   input,
   sendButton,
   textComposer,
+  onConverseChange,
 }: {
   language: string
   onSource: (source: RecognitionSource) => void
@@ -111,6 +112,8 @@ export function VoiceControls({
   input: ReactNode
   sendButton: ReactNode
   textComposer?: { input: ReactNode; sendButton: ReactNode }
+  /** 語音對話（輪流或即時）開始與結束：對話頁據此停用訊息編輯（S-02.5）。 */
+  onConverseChange?: (active: boolean) => void
 }) {
   const t = useT()
   const aui = useAui()
@@ -136,6 +139,9 @@ export function VoiceControls({
   const live = rt.active
 
   const converse = v.mode === 'converse' || live
+  useEffect(() => {
+    onConverseChange?.(converse)
+  }, [converse, onConverseChange])
   const listening = v.phase === 'listening' || v.phase === 'countdown' || v.phase === 'review'
   const dictating = v.mode === 'dictate' && v.phase === 'listening'
   const textMode = textComposer && !converse && v.mode !== 'dictate'
