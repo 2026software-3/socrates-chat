@@ -317,7 +317,7 @@ async fn generate_with(
         .unwrap();
     request(&app, "POST", Some(&a.student), &conv).await;
     let view = settled(&app, &a.student, &conv).await;
-    socrates_chat_backend::diagnostics::flush().await;
+    socrates_chat_backend::observability::diagnostics::flush().await;
     let rows = diagnostic_rows(pool).await;
     (conv, view, rows)
 }

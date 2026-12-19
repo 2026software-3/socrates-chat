@@ -3,7 +3,9 @@ use crate::common;
 use axum::{Router, http::StatusCode, routing::get as route_get};
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::{diagnostics, service_monitor::MonitoredService};
+use socrates_chat_backend::{
+    observability::diagnostics, observability::service_monitor::MonitoredService,
+};
 use sqlx::PgPool;
 
 const LIST: &str = "/api/admin/services";

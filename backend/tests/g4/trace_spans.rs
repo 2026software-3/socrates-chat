@@ -8,7 +8,7 @@ use axum::{
 };
 use common::*;
 use serde_json::{Value, json};
-use socrates_chat_backend::{config::Config, trace_spans::CaptureConfig};
+use socrates_chat_backend::{config::Config, observability::trace_spans::CaptureConfig};
 use sqlx::PgPool;
 
 const UPSTREAM_PARENT: &str = "00f067aa0ba902b7";
@@ -35,8 +35,8 @@ fn app_keeping_every_request(pool: PgPool) -> axum::Router {
 }
 
 async fn admin_get(app: &axum::Router, cookie: &str, path: &str) -> (StatusCode, Value) {
-    socrates_chat_backend::diagnostics::flush().await;
-    socrates_chat_backend::trace_spans::flush().await;
+    socrates_chat_backend::observability::diagnostics::flush().await;
+    socrates_chat_backend::observability::trace_spans::flush().await;
     let response = send(app, get(path, Some(cookie))).await;
     (response.status(), json_body(response).await)
 }
@@ -288,7 +288,7 @@ async fn spans_older_than_30_days_are_hidden_and_purged(pool: PgPool) {
             .all(|item| item["trace_id"] != old)
     );
 
-    let deleted = socrates_chat_backend::diagnostics::purge_expired(&pool)
+    let deleted = socrates_chat_backend::observability::diagnostics::purge_expired(&pool)
         .await
         .unwrap();
     assert!(deleted >= 1);

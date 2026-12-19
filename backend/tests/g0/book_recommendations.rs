@@ -100,10 +100,10 @@ use socrates_chat_backend::{
     AppState,
     ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
     app,
-    book_sources::{
+    books::sources::{
         BookCandidate, BookSource, BookSourceError, RecommendationEdition, RecommendationSource,
     },
-    book_store::{self, Book, BookData},
+    books::store::{self, Book, BookData},
 };
 const COVERED: &str = r#"{"picks":[{"id":"0","reason":"可延伸對公平的疑問。","question":"哪種分配理由可以說服你？"}],"proposals":[]}"#;
 const NEEDS_SOURCE: &str =
@@ -181,7 +181,7 @@ impl BookSource for Sources {
         let books = books.as_ref().ok_or_else(|| {
             BookSourceError::new(
                 provider,
-                socrates_chat_backend::diagnostics::Failure::ServiceError,
+                socrates_chat_backend::observability::diagnostics::Failure::ServiceError,
             )
         })?;
         Ok(books
@@ -284,11 +284,11 @@ async fn seed_book(pool: &PgPool, work: Option<Uuid>, title: &str, language: Opt
                 .fetch_one(pool)
                 .await
                 .unwrap();
-        book_store::create_in_work(pool, teacher, &data, work)
+        store::create_in_work(pool, teacher, &data, work)
             .await
             .unwrap()
     } else {
-        book_store::create(pool, None, &data).await.unwrap()
+        store::create(pool, None, &data).await.unwrap()
     }
 }
 
@@ -360,7 +360,7 @@ async fn summary_stays_available_while_books_run_and_snapshot_survives_catalog_c
         .await
         .unwrap();
     assert_eq!(
-        socrates_chat_backend::book_recommendations::recover_orphaned(&pool)
+        socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
             .await
             .unwrap(),
         0
@@ -594,7 +594,7 @@ async fn restart_marks_pending_as_interrupted_without_automatically_running_agai
     let (app, actors, conv) = fixture(&pool, ai, Arc::new(Sources::default())).await;
     finish_dialogue(&app, &actors, &conv).await;
     assert_eq!(
-        socrates_chat_backend::book_recommendations::recover_orphaned(&pool)
+        socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
             .await
             .unwrap(),
         1
@@ -1053,7 +1053,7 @@ async fn google_detail_language_and_subtitle_are_verified_before_recommendation(
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, source_app).await.unwrap() });
     let sources = Arc::new(
-        socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+        socrates_chat_backend::books::sources::HttpBookSource::with_urls(
             Some("synthetic-key".into()),
             format!("{url}/volumes"),
             format!("{url}/search.json"),
@@ -1383,7 +1383,7 @@ async fn local_diagnostics_classify_http_errors_without_provider_body(pool: PgPo
         ..ScriptedAi::default()
     });
     let sources = Arc::new(
-        socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+        socrates_chat_backend::books::sources::HttpBookSource::with_urls(
             Some("PRIVATE_KEY_SENTINEL".into()),
             format!("{base}/volumes"),
             format!("{base}/search.json"),
@@ -1556,7 +1556,7 @@ async fn verification_fixture(
     pool: &PgPool,
     scenario: VerificationScenario,
 ) -> VerificationFixture {
-    use socrates_chat_backend::book_web_search::BraveBookSearch;
+    use socrates_chat_backend::books::web_search::BraveBookSearch;
     register_fixture_pool(pool);
     let source_calls = Arc::new(Mutex::new(Vec::new()));
     let web_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1608,7 +1608,7 @@ async fn verification_fixture(
         .then_some(Duration::from_secs(86400));
     let state = AppState::new(pool.clone(), config, Arc::new(FakeIdentity), ai.clone())
         .with_book_source(Arc::new(
-            socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+            socrates_chat_backend::books::sources::HttpBookSource::with_urls(
                 Some("synthetic-key".into()),
                 format!("{url}/volumes"),
                 format!("{url}/ol"),

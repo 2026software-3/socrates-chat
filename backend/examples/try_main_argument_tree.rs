@@ -3,7 +3,7 @@
 //! 線上：cargo run --example try_main_argument_tree -- transcript.json outline.json tree.json tree.html
 //! 離線：cargo run --example try_main_argument_tree -- --replay transcript.json outline.json tree.json tree.html
 
-use socrates_chat_backend::main_argument_tree::{
+use socrates_chat_backend::summary::main_argument_tree::{
     MainTreeClient, PROMPT_VERSION, Transcript, parse_and_build, parse_transcript, render_html,
     sanitized_transcript,
 };
