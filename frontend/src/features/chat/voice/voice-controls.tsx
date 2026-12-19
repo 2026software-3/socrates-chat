@@ -1,6 +1,6 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
 import {
-  AudioLines, AudioWaveform, Check, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleMinus, CircleSlash, Ear, Ellipsis,
+  AudioLines, AudioWaveform, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleMinus, CircleSlash, Ear, Ellipsis,
   CircleDotDashed, Mic, Repeat, Send, Settings, SlidersHorizontal, Square, Timer, TriangleAlert, Volume2, VolumeX, type LucideIcon,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -10,6 +10,7 @@ import { Button as VeduteButton } from '@/components/vedute/button'
 import { IconPopover } from '@/components/vedute/popover'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { Switch } from '@/components/vedute/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
 import { PROCESSING_FEATURES, type FeatureStatus, type ProcessingFeature } from '@/features/chat/voice/audio/microphone'
 import type { RealtimePhase } from '@/features/chat/voice/realtime/realtime-session'
@@ -112,61 +113,6 @@ function DiagnosticRow({ icon: Icon, label, status, statusText, detail }: {
       <InfoHint icon={status.icon} label={`${label}: ${statusText}`} className={status.tone}>{statusText}</InfoHint>
       {detail ? <span className="basis-full ps-6.5 text-error">{detail}</span> : null}
     </li>
-  )
-}
-
-/**
- * 語音設定小卡：每列由左而右是圖示｜文字｜狀態。點「自動送出」整張小卡從右側滑入換成「開／關」兩個選項，
- * 選好或按返回再滑回來（2026-12-20）。
- */
-function VoiceSettings({ autoSend, onAutoSend, diagnostics }: {
-  /** undefined：即時語音中沒有自動送出可設定。 */
-  autoSend: boolean | undefined
-  onAutoSend: (on: boolean) => void
-  diagnostics: BargeInStatus
-}) {
-  const t = useT()
-  const [view, setViewState] = useState<'main' | 'autoSend'>('main')
-  // 第一次打開不滑；之後往下一層從右滑入、返回從左滑入
-  const [enter, setEnter] = useState<'forward' | 'back' | undefined>(undefined)
-  function setView(next: 'main' | 'autoSend') {
-    setEnter(next === 'main' ? 'back' : 'forward')
-    setViewState(next)
-  }
-  if (view === 'autoSend' && autoSend !== undefined) {
-    return (
-      <div className="vedute-menu-panel" data-enter={enter} role="radiogroup" aria-label={t('voice.autoSend')}>
-        <button type="button" className="vedute-menu-item w-full text-start" onClick={() => setView('main')}>
-          <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1">{t('voice.autoSend')}</span>
-          <span className="sr-only">{t('voice.back')}</span>
-        </button>
-        <div className="vedute-menu-separator" aria-hidden="true" />
-        {([true, false] as const).map((on) => (
-          <button key={String(on)} type="button" role="radio" aria-checked={autoSend === on}
-            className="vedute-menu-item w-full text-start" onClick={() => {
-              onAutoSend(on)
-              setView('main')
-            }}>
-            <span className="size-4 shrink-0" aria-hidden="true">{autoSend === on ? <Check className="size-4" /> : null}</span>
-            <span className="min-w-0 flex-1">{t(on ? 'voice.autoSend.on' : 'voice.autoSend.off')}</span>
-          </button>
-        ))}
-      </div>
-    )
-  }
-  return (
-    <div className="vedute-menu-panel" data-enter={enter}>
-      {autoSend !== undefined ? (
-        <button type="button" className="vedute-menu-item w-full text-start" aria-haspopup="true" onClick={() => setView('autoSend')}>
-          <Timer className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1">{t('voice.autoSend')}</span>
-          <span className="type-note shrink-0 text-ink-soft">{t(autoSend ? 'voice.autoSend.on' : 'voice.autoSend.off')}</span>
-          <ChevronRight className="size-4 shrink-0 text-ink-soft" aria-hidden="true" />
-        </button>
-      ) : null}
-      <AudioDiagnostics status={diagnostics} />
-    </div>
   )
 }
 
@@ -330,13 +276,15 @@ export function VoiceControls({
             ) : null}
           </div>
           <IconPopover label={t('voice.settings')} icon={Settings}>
-            <VoiceSettings
-              autoSend={live ? undefined : v.autoSend}
-              onAutoSend={v.setAutoSend}
-              diagnostics={live
-                ? { state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }
-                : v.audioStatus}
-            />
+            {live ? null : (
+              // 由左而右：圖示｜文字｜開關；列高與下面的診斷列同為 44（2026-12-20）
+              <Switch id="voice-auto-send" icon={Timer} label={t('voice.autoSend')} checked={v.autoSend} onCheckedChange={v.setAutoSend} />
+            )}
+            {live ? (
+              <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />
+            ) : (
+              <AudioDiagnostics status={v.audioStatus} />
+            )}
           </IconPopover>
           {/* ■ 結束語音對話、回到文字模式（2026-12-20：拿掉另一顆鍵盤鈕） */}
           <VeduteButton variant="icon" className="vedute-dialogue-send" aria-label={t('voice.mode.toText')} onClick={toggleConversation}>

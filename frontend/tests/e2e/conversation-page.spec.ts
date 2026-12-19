@@ -132,12 +132,12 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice.png')
   await page.getByRole('button', { name: '語音設定' }).click()
-  await expect(page.getByRole('button', { name: /^自動送出/ })).toBeVisible()
+  await expect(page.getByRole('switch', { name: '自動送出' })).toBeVisible()
   // 小卡比照「更多」選單的紙條與列；內容離內側版痕線至少 12px，字不貼邊（#1025）
   const gaps = await page.locator('.vedute-menu-content').evaluate((card) => {
     const frame = card.getBoundingClientRect()
     const inset = 2 + 1 // ::before inset-0.5 加 1px 線
-    const items = [...card.querySelectorAll('.vedute-menu-item > span:not(.sr-only), li svg')].map((el) => el.getBoundingClientRect())
+    const items = [...card.querySelectorAll('label, li > span, li svg')].map((el) => el.getBoundingClientRect())
     return {
       left: Math.min(...items.map((r) => r.left - frame.left - inset)),
       right: Math.min(...items.map((r) => frame.right - inset - r.right)),
@@ -149,11 +149,6 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   for (const gap of Object.values(gaps)) expect(gap).toBeGreaterThanOrEqual(12)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice-settings.png')
-  // 點自動送出：小卡從右側滑入換成開／關
-  await page.getByRole('button', { name: /^自動送出/ }).click()
-  await expect(page.getByRole('radio', { name: '開' })).toHaveAttribute('aria-checked', 'true')
-  await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'conversation-voice-auto-send.png')
 })
 
 test('the privacy notice opens from the lock icon on tap', async ({ page }) => {

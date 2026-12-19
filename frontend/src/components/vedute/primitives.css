@@ -432,22 +432,6 @@ textarea.vedute-dialogue-input {
   @apply py-0;
 }
 
-/* 選單內換頁：往下一層從右側滑入，返回從左側滑入；減少動態時不滑 */
-.vedute-menu-panel[data-enter="forward"] {
-  animation: vedute-menu-forward 180ms ease-out both;
-}
-
-.vedute-menu-panel[data-enter="back"] {
-  animation: vedute-menu-back 180ms ease-out both;
-}
-
-@keyframes vedute-menu-forward { from { translate: 100% 0; opacity: 0; } }
-@keyframes vedute-menu-back { from { translate: -100% 0; opacity: 0; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .vedute-menu-panel[data-enter] { animation: none; }
-}
-
 .vedute-menu-separator {
   @apply mx-1 my-1 h-px bg-ink-faint;
 }
