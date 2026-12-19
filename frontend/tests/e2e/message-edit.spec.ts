@@ -22,6 +22,13 @@ test('editing an earlier message asks before deleting what follows, then streams
   const input = page.getByRole('textbox', { name: '修改訊息' })
   await expect(input).toBeFocused()
   await expect(input).toHaveValue(earlier)
+  // 輸入框隨內容長高：一行字時底線緊接在文字下方
+  const line = Number.parseFloat(await input.evaluate((el) => getComputedStyle(el).lineHeight))
+  expect((await input.boundingBox())!.height).toBeLessThan(line * 2)
+  // 其他訊息的編輯鈕停用時仍是純圖示：不加框，圖示改淡墨
+  const other = studentMessage(page, later).getByRole('button', { name: '編輯' })
+  await expect(other).toBeDisabled()
+  await expect(other).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await expect(page.getByRole('log').getByText(later)).toBeVisible()
   await input.fill('我會先問每個人是否同意。')

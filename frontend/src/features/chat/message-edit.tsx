@@ -1,4 +1,4 @@
-import { MessagePrimitive, useAuiState, type TextMessagePartComponent } from '@assistant-ui/react'
+import { ComposerPrimitive, MessagePrimitive, useAuiState, type TextMessagePartComponent } from '@assistant-ui/react'
 import { Pencil } from 'lucide-react'
 import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Alert } from '@/components/vedute/alert'
@@ -44,7 +44,7 @@ export function StudentMessage({ locked }: { locked: boolean }) {
   return (
     <MessagePrimitive.Root data-role="student" className="flex items-start justify-end gap-1">
       {editable && edit ? (
-        <Button ref={trigger} variant="icon" aria-label={t('chat.edit.button')}
+        <Button ref={trigger} variant="icon" className="vedute-dialogue-edit" aria-label={t('chat.edit.button')}
           disabled={locked || (edit.editingId !== null && edit.editingId !== id)}
           onClick={() => edit.setEditingId(id)}>
           <Pencil aria-hidden />
@@ -115,9 +115,11 @@ function EditForm({ edit, id, locked, onCancel }: {
         requestSend()
       }}>
         <DialogueInput>
-          <textarea ref={input} aria-label={t('chat.edit.inputLabel')} aria-describedby={hintId}
+          {/* 和對話輸入列同一個會隨內容長高的輸入框；值與 Enter 由這裡自己管，不經過 assistant-ui 的編輯 composer */}
+          <ComposerPrimitive.Input ref={input} aria-label={t('chat.edit.inputLabel')} aria-describedby={hintId}
             value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown}
-            maxLength={MAX_LENGTH} rows={3} readOnly={pending} />
+            submitMode="none" cancelOnEscape={false} addAttachmentOnPaste={false}
+            maxLength={MAX_LENGTH} rows={1} readOnly={pending} />
         </DialogueInput>
         <p id={hintId} className="type-note text-ink-soft">{t('chat.edit.hint')}</p>
         {error !== undefined ? (

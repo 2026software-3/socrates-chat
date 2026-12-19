@@ -141,6 +141,13 @@ describe('message edit: edit mode', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('disables the other edit buttons while one message is being edited', async () => {
+    mockDetail(makeDetail({}, history))
+    renderPage()
+    await startEditing('第一個回答')
+    expect(within(studentMessage('第二個回答')).getByRole('button', { name: '編輯' })).toBeDisabled()
+  })
+
   it('cancelling leaves the conversation as it was', async () => {
     mockDetail(makeDetail({}, history))
     const calls = mockEdit()
