@@ -22,11 +22,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use common::{APP_URL, FakeIdentity, import_roster, published_activity_with_topic, seed_actors};
+use common::{
+    APP_URL, FakeIdentity, import_roster_linking_emails, published_activity_with_topic, seed_actors,
+};
 use futures_util::{StreamExt, stream};
 use socrates_chat_backend::{
     AppState,
-    ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+    },
     app,
 };
 use sqlx::{Connection, PgConnection, postgres::PgPoolOptions};
@@ -193,7 +197,7 @@ impl AiProvider for LoadAi {
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
-                Ok(c.to_string())
+                Ok(AiChunk::Text(c.to_string()))
             })
             .boxed())
     }
@@ -429,7 +433,7 @@ fn sixty_students_at_once_meet_the_general_api_threshold() {
             // 測試夾具：依信箱導出合成學號，並替帳號填上信箱（模擬學生自己填好）
             .map(|n| format!("load{n}@example.com"))
             .collect();
-        let res = import_roster(&router, &a.admin, &a.classroom, &roster.join("\n")).await;
+        let res = import_roster_linking_emails(&router, &a.admin, &a.classroom, &roster.join("\n")).await;
         assert!(res.status().is_success(), "roster import failed: {}", res.status());
 
         // 真的開一個 HTTP 服務，學生透過 TCP 連進來
