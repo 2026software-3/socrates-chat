@@ -12,6 +12,8 @@ for (const scenario of ['complete', 'partial', 'unknown'] as const) {
     const missing = scenario === 'unknown' ? 6 : scenario === 'partial' ? 2 : 0
     await expect(page.getByText('證據不足', { exact: true })).toHaveCount(missing)
     await expect(page.getByTestId('stance-point')).toHaveCount(scenario === 'unknown' ? 0 : scenario === 'partial' ? 4 : 6)
+    // 全部證據不足時要說明，而不是只留一張空的蛛網
+    await expect(page.getByText('這次討論沒有足夠的立場證據可以畫出圖形', { exact: false })).toHaveCount(scenario === 'unknown' ? 1 : 0)
     if (scenario !== 'unknown') {
       await expect(page.getByText('-2：強烈反對', { exact: true })).toBeVisible()
       await expect(page.getByText('0：無感／不在乎', { exact: true }).first()).toBeVisible()

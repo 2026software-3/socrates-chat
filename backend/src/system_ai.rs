@@ -1,3 +1,5 @@
+pub mod key_store;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,14 +13,14 @@ use uuid::Uuid;
 
 use crate::{
     AppState, accounts,
-    ai_providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck},
+    ai::usage_api::{self, RangeQuery, UsageReport},
     auth::RequireAdmin,
-    classroom_ai_settings::{FALLBACK_TARGETS, check_error, entry},
+    classrooms::ai_settings::{FALLBACK_TARGETS, check_error, entry},
     error::ApiError,
-    system_key_store::{self as store, SystemKey},
-    teacher_key_store::KeyStatus,
+    system_ai::key_store::{self as store, SystemKey},
+    teacher_keys::store::KeyStatus,
     teacher_keys::{self, KeyTestResult, ModelList, ModelsQuery, NewKey, ReplaceKey},
-    usage_api::{self, RangeQuery, UsageReport},
 };
 
 const USAGE_DAYS: i32 = 30;
@@ -91,7 +93,7 @@ pub(crate) struct Overview {
 }
 
 fn provider_name(id: &str) -> String {
-    ai_providers::find(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned())
+    providers::find(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned())
 }
 
 async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
@@ -129,7 +131,7 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
         }),
         host_model: state.config.openai_model.clone(),
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
-        providers: ai_providers::providers()
+        providers: providers::providers()
             .iter()
             .map(|p| teacher_keys::ProviderItem {
                 id: p.id,
@@ -221,7 +223,7 @@ pub(crate) async fn list_models(
     State(state): State<AppState>,
     Query(query): Query<ModelsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let provider = ai_providers::find(&query.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -360,7 +362,7 @@ pub(crate) async fn clear_model(
     let previous = store::get_setting(&state.pool).await?;
     if store::clear_setting(&mut tx).await? {
         let target = previous.map_or("system", |s| {
-            ai_providers::find(&s.provider).map_or("system", |p| p.id)
+            providers::find(&s.provider).map_or("system", |p| p.id)
         });
         accounts::audit(
             &mut *tx,
@@ -393,7 +395,7 @@ pub(crate) async fn add_key(
     State(state): State<AppState>,
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<SystemKeyItem>), ApiError> {
-    let provider = ai_providers::find(&body.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -496,7 +498,7 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = ai_providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
+    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,

@@ -1,0 +1,30 @@
+name: Staging conflict check
+
+# 提醒用，不擋合併：試合併「main + 這個 PR」到 deploy/msi-cubi-staging，列出這個 PR 會讓每晚同步多出的衝突檔案。
+# 只讀，用 GITHUB_TOKEN 就夠；腳本與說明見 .github/scripts/staging-conflict-check.sh、docs/ops/staging-sync.md。
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-conflict-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Staging conflict check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Fetch staging
+        run: git fetch --quiet origin deploy/msi-cubi-staging
+      - name: Trial-merge into staging
+        env:
+          CANDIDATE: ${{ github.sha }}
+        run: SUMMARY_FILE="$GITHUB_STEP_SUMMARY" .github/scripts/staging-conflict-check.sh

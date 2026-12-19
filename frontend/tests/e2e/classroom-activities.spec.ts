@@ -72,9 +72,27 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     expect(await item.locator('[data-vedute-stamp]').evaluate((stamp) => stamp.getBoundingClientRect().width))
       .toBe(info.project.name === 'mobile' ? 48 : 64)
   }
+  if (info.project.name === 'mobile') {
+    // 標題兩行：印章對齊標題，下面的資訊有幾行都不影響
+    await page.evaluate(() => document.fonts.ready)
+    const [stamp, heading] = await Promise.all([
+      closed.locator('[data-vedute-stamp]').boundingBox(), closed.locator('.type-h3').boundingBox(),
+    ])
+    expect(heading!.height).toBe(54)
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - (heading!.y + heading!.height / 2))).toBeLessThanOrEqual(1)
+  }
+  // 有字的按鈕在最右，純圖示在它左邊
+  const [publishBox, moreBox] = await Promise.all([button(draft, '發布').boundingBox(), moreOf(draft).boundingBox()])
+  expect(moreBox!.x + moreBox!.width).toBeLessThanOrEqual(publishBox!.x)
   const titleLink = draft.getByRole('link', { name: ACTIVITY_TITLES.draft })
   await expect(titleLink).toHaveAttribute('href', `${detail}/activities/${draftId}`)
   await expect44(titleLink)
+  // 標題平常沒有底線，滑鼠移上才出現紅粉筆底線
+  await expect(titleLink).toHaveCSS('text-decoration-line', 'none')
+  await titleLink.hover()
+  await expect(titleLink).toHaveCSS('text-decoration-line', 'underline')
+  await expect(titleLink).toHaveCSS('text-decoration-color', 'rgb(169, 68, 43)')
+  await page.mouse.move(0, 0)
   // Figma E31：全部／進行中／草稿／已結束（＋已封存）頁籤；方向鍵在頁籤間移動，Tab 離開頁籤到建立活動
   const active = viewTab(page, '全部')
   const create = button(panel(page), '+ 建立活動')

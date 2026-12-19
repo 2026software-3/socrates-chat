@@ -106,6 +106,50 @@ describe('teacher topic bank', () => {
     })
   })
 
+  // staging 2026-12-08：產生時西文翻譯失敗後一直停在待完成，西文欄位是中文，介面上沒有補翻的方法
+  it('retries a pending translation from the language that is still waiting', async () => {
+    const dimension = {
+      id: 'd1',
+      name: { zh_tw: '謹慎', en: 'Caution', es: '謹慎' },
+      description: { zh_tw: '先衡量風險', en: 'Consider risks', es: '先衡量風險' },
+      rubric: ['一', '二', '三', '四', '五'],
+    }
+    const view = (es: boolean) => ({
+      scale: 'stance',
+      dimensions: Array.from({ length: 6 }, (_, index) => ({
+        ...dimension,
+        id: `d${index + 1}`,
+        ...(es ? { name: { ...dimension.name, es: 'Cautela' } } : {}),
+      })),
+      locked: false, prompt_version: 'topic-stance-dimensions-v2', rubric_language: 'zh-TW',
+      pending_languages: es ? [] : ['es'],
+    })
+    let translated = false
+    let retries = 0
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json([trolley])),
+      http.get('/api/topics/t1/dimensions', () => HttpResponse.json(view(translated))),
+      http.post('/api/topics/t1/dimensions/retry', () => {
+        retries += 1
+        translated = true
+        return HttpResponse.json({ job_id: 'jt', status: 'pending' }, { status: 202 })
+      }),
+      http.get('/api/ai-jobs/jt', () => HttpResponse.json({ id: 'jt', kind: 'topic_dimensions', status: 'ready', label_key: 'jobs.topic_dimensions', scope: { topic_id: 't1' }, started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:00:01Z', retryable: false })),
+    )
+    renderTeacherPage(<TopicsPage />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '雷達維度' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findAllByLabelText('維度名稱')
+    expect(within(dialog).queryByRole('button', { name: '重新翻譯' })).not.toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('編輯語言'), 'es')
+    expect(within(dialog).getByText('此語言的翻譯尚待完成，目前顯示原文。')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '重新翻譯' }))
+    expect(await within(dialog).findAllByDisplayValue('Cautela')).toHaveLength(6)
+    expect(within(dialog).queryByText('此語言的翻譯尚待完成，目前顯示原文。')).not.toBeInTheDocument()
+    expect(retries).toBe(1)
+  })
+
   it('edits the rubric only in the language it was written in', async () => {
     const dimension = {
       id: 'd1',

@@ -55,7 +55,7 @@ type AuthState =
   | { status: 'authed'; me: Me }
 
 type AuthValue = AuthState & {
-  refresh: () => Promise<void>
+  refresh: (signal?: AbortSignal) => Promise<void>
   update: (me: Me) => void
   logout: () => Promise<void>
 }
@@ -71,10 +71,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'loading' })
   const { setLang } = useI18n()
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const started = Date.now()
     try {
-      let me = await api.get<Me>('/api/me')
+      let me = await api.get<Me>('/api/me', signal)
+      if (signal?.aborted) return
       const pick = takeLoginPick()
       if (pick && pick !== me.language) {
         try {
@@ -82,9 +83,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {
         }
       }
+      if (signal?.aborted) return
       setLang(me.language)
       setState({ status: 'authed', me })
     } catch (e) {
+      if (signal?.aborted) return
       if (isApiError(e) && e.status === 401) {
         clearStaleLoginPick(started)
         setState({ status: 'anon' })

@@ -90,7 +90,7 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
             <div className="min-w-0">
               <p className="font-medium break-words">
                 {linkStudent ? (
-                  <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} className="underline-offset-4 hover:underline">
+                  <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} className="decoration-chalk underline-offset-4 hover:underline">
                     {row.student_name ?? t('teacher.summaries.unnamed')}
                   </Link>
                 ) : (
@@ -120,7 +120,7 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
           ) : null}
           <Link
             to={`${base}/${row.classroom_id}/conversations/${row.conversation_id}`}
-            className="text-sm underline-offset-4 hover:underline"
+            className="text-sm decoration-chalk underline-offset-4 hover:underline"
           >
             {t('teacher.summaries.viewTranscript')}
           </Link>

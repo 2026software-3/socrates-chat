@@ -1,3 +1,15 @@
+pub mod genai_provider;
+pub mod job_store;
+pub mod jobs;
+pub mod json_reply;
+pub mod key_pool;
+pub mod lang_check;
+pub mod pii;
+pub mod providers;
+pub(crate) mod route;
+pub mod usage;
+pub mod usage_api;
+
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
@@ -6,7 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use crate::key_pool::{KeyPool, parse_retry_after};
+use crate::ai::key_pool::{KeyPool, parse_retry_after};
 
 /// 提示與規則的版本；記錄在每則 AI 回覆上（S-03.2），修改提示時一併更新。
 /// 送出前的個資遮蔽規則（`pii`，S-02.6）也併入這個版本，遮蔽規則變動時同樣遞增。
@@ -123,7 +135,7 @@ const SCHEMA_IGNORED: &str = "schema_ignored";
 /// 外部 AI 服務錯誤。不帶內部細節，避免被帶到回應或日誌（S-08.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiError {
-    pub(crate) class: crate::diagnostics::Failure,
+    pub(crate) class: crate::observability::diagnostics::Failure,
     pub(crate) model: Option<String>,
     pub(crate) provider_attempts: i32,
     pub(crate) retry_after: Option<Duration>,
@@ -139,11 +151,11 @@ pub struct AiError {
 impl AiError {
     /// 沒有更具體原因的失敗；呼叫端應盡量用 `classified` 明確選擇分類。
     pub const fn unclassified() -> Self {
-        Self::classified(crate::diagnostics::Failure::ServiceError)
+        Self::classified(crate::observability::diagnostics::Failure::ServiceError)
     }
 
     pub const fn invalid_output() -> Self {
-        Self::classified(crate::diagnostics::Failure::InvalidOutput)
+        Self::classified(crate::observability::diagnostics::Failure::InvalidOutput)
     }
 
     /// 結構化輸出：供應商收下請求，卻沒照 JSON schema 回（純文字，或沒有 `reply` 欄位）。
@@ -158,7 +170,7 @@ impl AiError {
         self.provider_code.as_deref() == Some(SCHEMA_IGNORED)
     }
 
-    pub const fn classified(class: crate::diagnostics::Failure) -> Self {
+    pub const fn classified(class: crate::observability::diagnostics::Failure) -> Self {
         Self {
             class,
             model: None,
@@ -172,7 +184,7 @@ impl AiError {
     }
 
     pub(crate) fn transport(error: &reqwest::Error) -> Self {
-        use crate::diagnostics::Failure;
+        use crate::observability::diagnostics::Failure;
         Self::classified(if error.is_timeout() {
             Failure::Timeout
         } else if error.is_connect() {
@@ -183,7 +195,7 @@ impl AiError {
     }
 
     pub(crate) async fn response(mut response: reqwest::Response) -> Self {
-        use crate::diagnostics::Failure;
+        use crate::observability::diagnostics::Failure;
         let class = match response.status().as_u16() {
             401 | 403 => Failure::InvalidKey,
             402 => Failure::QuotaExceeded,
@@ -409,7 +421,7 @@ pub struct TurnMeta {
     pub advance: bool,
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
     pub reason: Option<String>,
-    pub dimensions: crate::dimension_dialogue::Progress,
+    pub dimensions: crate::chat::dimension_dialogue::Progress,
 }
 
 const MAX_REASON_CHARS: usize = 500;
@@ -437,7 +449,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
         advance: bool,
         reason: Option<String>,
         #[serde(flatten)]
-        dimensions: crate::dimension_dialogue::Progress,
+        dimensions: crate::chat::dimension_dialogue::Progress,
     }
     match extract_json::<Raw>(raw) {
         Some(r) => TurnMeta {
@@ -1095,7 +1107,8 @@ impl SystemAiUnavailable {
 
     pub(crate) fn error(&self) -> AiError {
         tracing::error!("system AI has no configured model or usable key");
-        AiError::classified(crate::diagnostics::Failure::InvalidKey).with_model(&self.model)
+        AiError::classified(crate::observability::diagnostics::Failure::InvalidKey)
+            .with_model(&self.model)
     }
 }
 
@@ -1184,7 +1197,7 @@ impl OpenAiProvider {
     async fn acquire_key(
         keys: &KeyPool,
         is_last_model: bool,
-    ) -> Result<crate::key_pool::Lease, AiError> {
+    ) -> Result<crate::ai::key_pool::Lease, AiError> {
         for _ in 0..=MAX_KEY_RETRIES {
             if let Some(lease) = keys.acquire() {
                 return Ok(lease);
@@ -1215,9 +1228,9 @@ impl OpenAiProvider {
         // 是先前的 429 才算限流；key 被拒絕（401/402/403）換模型也沒用
         let mut only_rate_limited = keys.usable_count() > 0 || keys.has_rate_limited_key();
         let mut last_error = AiError::classified(if only_rate_limited {
-            crate::diagnostics::Failure::RateLimited
+            crate::observability::diagnostics::Failure::RateLimited
         } else {
-            crate::diagnostics::Failure::InvalidKey
+            crate::observability::diagnostics::Failure::InvalidKey
         });
         for _ in 0..=MAX_KEY_RETRIES {
             let Ok(lease) = Self::acquire_key(keys, is_last_model).await else {
@@ -1285,7 +1298,7 @@ pub enum SseItem {
         /// 容量或限流類：還沒送出內容時可以換備援模型
         capacity: bool,
         /// 只供診斷的分類，不影響是否換模型
-        class: Option<crate::diagnostics::Failure>,
+        class: Option<crate::observability::diagnostics::Failure>,
     },
 }
 
@@ -1321,7 +1334,7 @@ pub fn parse_sse_line(line: &str) -> Result<SseItem, AiError> {
         return Ok(SseItem::Delta(text.to_string()));
     }
     if let Some(err) = v["error"].as_object() {
-        use crate::diagnostics::Failure;
+        use crate::observability::diagnostics::Failure;
         let code = err.get("code");
         let class = match code.and_then(serde_json::Value::as_u64) {
             Some(401 | 403) => Some(Failure::InvalidKey),
@@ -1455,7 +1468,7 @@ impl OpenAiProvider {
             }
         }
         Err(
-            AiError::classified(crate::diagnostics::Failure::RateLimited)
+            AiError::classified(crate::observability::diagnostics::Failure::RateLimited)
                 .with_model(&self.targets[last].model),
         )
     }
@@ -1468,10 +1481,10 @@ impl OpenAiProvider {
         mut index: usize,
         mut attempts: i32,
         req: AiRequest,
-        trace: Option<std::sync::Arc<crate::diagnostics::AiTrace>>,
+        trace: Option<std::sync::Arc<crate::observability::diagnostics::AiTrace>>,
     ) -> AiStream {
         let (tx, rx) = mpsc::channel(32);
-        tokio::spawn(crate::telemetry::inherit_trace(async move {
+        tokio::spawn(crate::observability::telemetry::inherit_trace(async move {
             let note = |attempts: i32, index: usize| {
                 if let Some(trace) = &trace {
                     trace.note(attempts, &self.targets[index].model);
@@ -1559,9 +1572,9 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>
                 SseItem::Error { capacity, class } => {
                     return Pump::Failed(match class {
                         Some(class) => AiError::classified(class),
-                        None if capacity => {
-                            AiError::classified(crate::diagnostics::Failure::RateLimited)
-                        }
+                        None if capacity => AiError::classified(
+                            crate::observability::diagnostics::Failure::RateLimited,
+                        ),
                         None => AiError::unclassified(),
                     });
                 }
@@ -1572,7 +1585,7 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>
     }
     // 連線在看到結束標記前就斷了：視為失敗，不能當作完整回覆
     Pump::Failed(AiError::classified(
-        crate::diagnostics::Failure::ConnectionFailed,
+        crate::observability::diagnostics::Failure::ConnectionFailed,
     ))
 }
 
@@ -1580,7 +1593,7 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>
 impl AiProvider for OpenAiProvider {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
         let input = serde_json::to_string(&req.input).map_err(|_| AiError::unclassified())?;
-        let trace = crate::diagnostics::current_trace();
+        let trace = crate::observability::diagnostics::current_trace();
         let last = self.targets.len() - 1;
         // 與 first_available 相同：只在限流（429）時換下一個模型，嘗試次數跨模型累計
         let mut attempts = 0;
@@ -1614,16 +1627,17 @@ impl AiProvider for OpenAiProvider {
                     .with_model(&target.model)
                     .add_attempts(attempts)
             })?;
-            crate::book_recommendations::trace::record(
+            crate::books::recommendations::trace::record(
                 "ai_usage",
                 serde_json::json!({"model":target.model,"input_tokens":answer["usage"]["input_tokens"].as_u64(),"output_tokens":answer["usage"]["output_tokens"].as_u64(),"cached_input_tokens":answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"reasoning_tokens":answer["usage"]["output_tokens_details"]["reasoning_tokens"].as_u64()}),
             );
-            let result = crate::main_argument_tree::parse_response(&answer, &target.model, None)
-                .map_err(|_| {
-                    AiError::invalid_output()
-                        .with_model(&target.model)
-                        .add_attempts(attempts)
-                })?;
+            let result =
+                crate::summary::main_argument_tree::parse_response(&answer, &target.model, None)
+                    .map_err(|_| {
+                        AiError::invalid_output()
+                            .with_model(&target.model)
+                            .add_attempts(attempts)
+                    })?;
             if let Some(trace) = &trace {
                 trace.note(attempts, &target.model);
             }
@@ -1633,14 +1647,14 @@ impl AiProvider for OpenAiProvider {
             });
         }
         Err(
-            AiError::classified(crate::diagnostics::Failure::RateLimited)
+            AiError::classified(crate::observability::diagnostics::Failure::RateLimited)
                 .with_model(&self.targets[last].model),
         )
     }
 
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
         // 串流在另一個工作中讀取，先取得這次呼叫的診斷追蹤，成功時也能回報嘗試次數與模型
-        let trace = crate::diagnostics::current_trace();
+        let trace = crate::observability::diagnostics::current_trace();
         let (index, res, attempts) = self.first_available(0, &req).await?;
         if let Some(trace) = &trace {
             trace.note(attempts, &self.targets[index].model);
@@ -1662,7 +1676,7 @@ pub async fn collect(
     let total_deadline = start + total;
     let mut stream = timeout_at(first_deadline, ai.stream_chat(req))
         .await
-        .map_err(|_| AiError::classified(crate::diagnostics::Failure::Timeout))??;
+        .map_err(|_| AiError::classified(crate::observability::diagnostics::Failure::Timeout))??;
     let mut text = String::new();
     let mut got_chunk = false;
     loop {
@@ -1672,7 +1686,11 @@ pub async fn collect(
             first_deadline.min(total_deadline)
         };
         match timeout_at(limit, stream.next()).await {
-            Err(_) => return Err(AiError::classified(crate::diagnostics::Failure::Timeout)),
+            Err(_) => {
+                return Err(AiError::classified(
+                    crate::observability::diagnostics::Failure::Timeout,
+                ));
+            }
             Ok(Some(Err(error))) => return Err(error),
             Ok(None) => return Ok(text),
             Ok(Some(Ok(chunk))) => {
@@ -1760,6 +1778,32 @@ pub struct Summary {
     pub claim: Option<String>,
 }
 
+/// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
+/// 不交給 AI：交給 AI 時它會被併進最接近的實質主張群（staging 2026-12-08：三位只回「都可以」或附和引導者的學生，
+/// 被歸進「先自己想，再讓 AI 修飾」）。
+const NO_CLEAR_CLAIM: [(&str, &str); 3] = [
+    ("zh-TW", "未明確表態"),
+    ("en", "No clear position"),
+    ("es", "Sin postura clara"),
+];
+
+pub fn no_clear_claim(language: &str) -> &'static str {
+    NO_CLEAR_CLAIM
+        .iter()
+        .find(|(lang, _)| *lang == language)
+        .map_or(NO_CLEAR_CLAIM[0].1, |(_, text)| text)
+}
+
+/// 主張是否為「未明確表態」（任一語言；忽略大小寫、前後空白、引號與句末標點）。
+pub fn is_no_clear_claim(claim: &str) -> bool {
+    let claim = claim.trim().trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '。' | '.' | '「' | '」' | '"' | '“' | '”' | '!' | '！')
+    });
+    NO_CLEAR_CLAIM
+        .iter()
+        .any(|(_, text)| claim.to_lowercase() == text.to_lowercase())
+}
+
 pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language: &str) -> String {
     let topic_extra = guiding_questions_inline(language, guiding_questions);
     match language {
@@ -1770,7 +1814,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Output one JSON object whose stance and reasons values are non-empty strings:\n\
              {{\"stance\":\"the student's main position\",\"reasons\":\"the student's core reasons\",\
              \"claim\":\"one short sentence stating the student's final claim\"}}\n\
-             claim must state only the final position, without reasons, in at most 30 words. Output JSON only."
+             claim must state only the final position, without reasons, in at most 30 words. \
+             Use only what the student said: the facilitator's wording that the student merely echoed or agreed to is not the student's position, \
+             and a position the student later withdrew does not count. If the student never stated a position of their own \
+             (only vague replies such as \"whatever\" or \"it depends\" without a reason, agreement with the facilitator, refusals or off-topic messages), \
+             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position. Output JSON only."
         ),
         "es" => format!(
             "Eres quien registra una discusión filosófica. Escribe el resumen únicamente en español. \
@@ -1779,7 +1827,11 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Devuelve un objeto JSON cuyos valores stance y reasons sean cadenas no vacías:\n\
              {{\"stance\":\"postura principal del estudiante\",\"reasons\":\"razones centrales del estudiante\",\
              \"claim\":\"una frase breve con la afirmación final del estudiante\"}}\n\
-             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. Devuelve únicamente JSON."
+             claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. \
+             Usa solo lo que dijo el estudiante: las palabras del facilitador que solo repitió o aceptó no son su postura, \
+             y una postura que retiró después no cuenta. Si nunca expresó una postura propia \
+             (solo respuestas vagas como «da igual» o «depende» sin razón, acuerdo con el facilitador, rechazos o mensajes fuera de tema), \
+             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara. Devuelve únicamente JSON."
         ),
         _ => format!(
             "你是哲學討論的紀錄整理者，只使用繁體中文。以下是學生與引導者就「{title}」{topic_extra}\
@@ -1788,6 +1840,9 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              {{\"stance\":\"學生的主要立場\",\"reasons\":\"學生提出的核心理由\",\
              \"claim\":\"學生最終主張的一句短句\"}}\n\
              claim：學生最終主張的一句短句（30 字內，不含理由，例如「該拉桿」「不拉桿」「視情況而定」）。\n\
+             只依學生自己說的話：學生只是附和或照抄引導者的說法不算他的立場，學生後來收回的說法也不算。\
+             學生從頭到尾沒有說出自己的立場（只回「都可以」「看情況」這類沒有理由的話、附和引導者、拒答或離題）時，\
+             claim 一律寫「未明確表態」，stance 也要寫明學生沒有表明立場。\n\
              只輸出 JSON。"
         ),
     }
@@ -1993,6 +2048,32 @@ pub fn parse_regroup(raw: &str, claim_count: usize) -> Option<Vec<(String, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claim_without_a_position_is_recognized_in_every_language() {
+        for claim in [
+            "未明確表態",
+            "「未明確表態」。",
+            " No clear position. ",
+            "no clear position",
+            "Sin postura clara",
+        ] {
+            assert!(is_no_clear_claim(claim), "{claim}");
+        }
+        for claim in [
+            "先自己想，再讓 AI 修飾",
+            "視情況而定",
+            "No clear position on X",
+        ] {
+            assert!(!is_no_clear_claim(claim), "{claim}");
+        }
+        assert_eq!(no_clear_claim("en"), "No clear position");
+        assert_eq!(no_clear_claim("ja"), "未明確表態");
+        for language in ["zh-TW", "en", "es"] {
+            let prompt = build_summary_prompt("t", &[], language);
+            assert!(prompt.contains(no_clear_claim(language)), "{language}");
+        }
+    }
 
     #[test]
     fn parse_summary_requires_all_fields() {
@@ -2351,7 +2432,7 @@ mod tests {
 
     #[test]
     fn diagnostic_class_never_changes_whether_an_error_is_a_capacity_error() {
-        use crate::diagnostics::Failure;
+        use crate::observability::diagnostics::Failure;
         assert_eq!(
             parse_sse_line(
                 "data: {\"error\":{\"code\":429,\"type\":\"insufficient_quota\",\"message\":\"x\"}}"
@@ -3021,8 +3102,8 @@ mod tests {
         }
 
         let captured = Captured::default();
-        let subscriber = crate::logging::json_subscriber()
-            .with_env_filter(crate::logging::env_filter(Some("info")))
+        let subscriber = crate::observability::logging::json_subscriber()
+            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
             .with_writer(captured.clone())
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
@@ -3059,7 +3140,7 @@ mod tests {
             reasoning_effort: None,
         };
 
-        let root_trace = crate::telemetry::TraceContext::new_root();
+        let root_trace = crate::observability::telemetry::TraceContext::new_root();
         let expected_trace_id = root_trace.trace_id.clone();
         let req_id = uuid::Uuid::new_v4().to_string();
         let expected_req_id = req_id.clone();
@@ -3075,22 +3156,27 @@ mod tests {
         let output = crate::error::REQUEST_ID
             .scope(
                 req_id,
-                crate::telemetry::scope_trace(
+                crate::observability::telemetry::scope_trace(
                     root_trace,
                     async {
-                        crate::telemetry::in_component_span("ai", "reply_generation", async {
-                            let mut stream = provider
-                                .stream_chat(any_request())
-                                .await
-                                .expect("initial stream opens");
-                            let mut text = String::new();
-                            while let Some(chunk) = stream.next().await {
-                                if let AiChunk::Text(chunk) = chunk.expect("fallback succeeds") {
-                                    text.push_str(&chunk);
+                        crate::observability::telemetry::in_component_span(
+                            "ai",
+                            "reply_generation",
+                            async {
+                                let mut stream = provider
+                                    .stream_chat(any_request())
+                                    .await
+                                    .expect("initial stream opens");
+                                let mut text = String::new();
+                                while let Some(chunk) = stream.next().await {
+                                    if let AiChunk::Text(chunk) = chunk.expect("fallback succeeds")
+                                    {
+                                        text.push_str(&chunk);
+                                    }
                                 }
-                            }
-                            text
-                        })
+                                text
+                            },
+                        )
                         .await
                     }
                     .instrument(root_span),
