@@ -1,4 +1,4 @@
-use socrates_chat_backend::{book_store::BookData, books::normalize_book};
+use socrates_chat_backend::{books::normalize_book, books::store::BookData};
 #[test]
 fn book_language_limits_and_legacy_labels() {
     for (raw, expected) in [

@@ -1,3 +1,9 @@
+pub mod ai_settings;
+pub mod ai_store;
+pub mod roster;
+pub mod roster_store;
+pub mod store;
+
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -14,7 +20,7 @@ use crate::{
     },
     auth::{CurrentUser, RequireTeacher},
     catalog::nullable,
-    classroom_store::{self, Classroom, ClassroomChanges, ClassroomStoreError, ListedClassroom},
+    classrooms::store::{Classroom, ClassroomChanges, ClassroomStoreError, ListedClassroom},
     error::ApiError,
 };
 
@@ -36,7 +42,7 @@ async fn with_statistics(
     state: &AppState,
     classroom: Classroom,
 ) -> Result<ClassroomDetail, ApiError> {
-    let stats = classroom_store::student_statistics(&state.pool, classroom.id).await?;
+    let stats = store::student_statistics(&state.pool, classroom.id).await?;
     Ok(ClassroomDetail {
         classroom,
         student_count: stats.student_count,
@@ -154,7 +160,7 @@ pub(crate) async fn visible_classroom(
     cu: &CurrentUser,
     raw_id: &str,
 ) -> Result<Classroom, ApiError> {
-    classroom_store::get_visible(&state.pool, parse_id(raw_id)?, cu.user.id, cu.roles.admin)
+    store::get_visible(&state.pool, parse_id(raw_id)?, cu.user.id, cu.roles.admin)
         .await?
         .ok_or_else(ApiError::not_found)
 }
@@ -172,7 +178,7 @@ pub(crate) async fn list_classrooms(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ListedClassroom>>, ApiError> {
     Ok(Json(
-        classroom_store::list(&state.pool, cu.user.id, cu.roles.admin).await?,
+        store::list(&state.pool, cu.user.id, cu.roles.admin).await?,
     ))
 }
 
@@ -206,7 +212,7 @@ pub(crate) async fn create_classroom(
         "invalid_classroom_description",
         "說明不可超過 2,000 個字元",
     )?;
-    let classroom = classroom_store::create(
+    let classroom = store::create(
         &state.pool,
         cu.user.id,
         &name,
@@ -299,11 +305,10 @@ pub(crate) async fn update_classroom(
     {
         return Err(ApiError::classroom_archived());
     }
-    let updated =
-        classroom_store::update_visible(&mut *tx, id, cu.user.id, cu.roles.admin, changes)
-            .await
-            .map_err(map_store_error)?
-            .ok_or_else(ApiError::not_found)?;
+    let updated = store::update_visible(&mut *tx, id, cu.user.id, cu.roles.admin, changes)
+        .await
+        .map_err(map_store_error)?
+        .ok_or_else(ApiError::not_found)?;
     if updated.is_archived != was_archived {
         let action = if updated.is_archived {
             "classroom_archived"

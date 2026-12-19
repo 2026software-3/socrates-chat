@@ -439,7 +439,7 @@ async fn roster_import_rolls_back_batch_and_audits_when_account_creation_fails(p
 
 #[sqlx::test]
 async fn password_reset_audit_failure_preserves_password_sessions_and_lock(pool: PgPool) {
-    use socrates_chat_backend::{auth_store, password};
+    use socrates_chat_backend::{auth::password, auth::store};
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let user_id: uuid::Uuid =
@@ -448,12 +448,12 @@ async fn password_reset_audit_failure_preserves_password_sessions_and_lock(pool:
             .await
             .unwrap();
     let old_hash = password::hash(&password::generate_temporary()).unwrap();
-    auth_store::set_password(&pool, user_id, &old_hash, false)
+    store::set_password(&pool, user_id, &old_hash, false)
         .await
         .unwrap();
     let now = chrono::Utc::now();
-    for _ in 0..auth_store::MAX_LOGIN_FAILURES {
-        auth_store::record_login_failure(&pool, "student@example.com", "", now)
+    for _ in 0..store::MAX_LOGIN_FAILURES {
+        store::record_login_failure(&pool, "student@example.com", "", now)
             .await
             .unwrap();
     }
@@ -478,7 +478,7 @@ async fn password_reset_audit_failure_preserves_password_sessions_and_lock(pool:
     assert!(hash == old_hash, "失敗的重設必須保留原密碼");
     assert!(!must_change);
     assert!(
-        auth_store::is_locked(&pool, "student@example.com", "", now)
+        store::is_locked(&pool, "student@example.com", "", now)
             .await
             .unwrap()
     );

@@ -5,7 +5,10 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use common::*;
-use socrates_chat_backend::{config::Config, metrics::PROMETHEUS_CONTENT_TYPE, openapi, telemetry};
+use socrates_chat_backend::{
+    config::Config, observability::metrics::PROMETHEUS_CONTENT_TYPE, observability::telemetry,
+    openapi,
+};
 use sqlx::postgres::PgPoolOptions;
 
 const METRICS_SECRET: &str = "synthetic-metrics-bearer-token-9876543210";

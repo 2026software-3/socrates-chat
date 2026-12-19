@@ -105,11 +105,7 @@ fn matching_brace_end(block: &str) -> usize {
 fn routes_in_source() -> BTreeSet<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut out = BTreeSet::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
+    for path in crate::common::rust_files(&dir) {
         let src = without_test_modules(&fs::read_to_string(&path).unwrap());
         for (i, _) in src.match_indices(".route(") {
             let args = balanced(&src, i + ".route".len());

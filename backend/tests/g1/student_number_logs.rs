@@ -54,7 +54,7 @@ async fn login(app: &Router, account: &str, password: &str) -> Response<Body> {
 #[sqlx::test]
 async fn logs_never_contain_student_numbers(pool: PgPool) {
     let logs = Captured::default();
-    socrates_chat_backend::logging::json_subscriber()
+    socrates_chat_backend::observability::logging::json_subscriber()
         .with_writer(logs.clone())
         .with_max_level(tracing::Level::TRACE)
         .init();
