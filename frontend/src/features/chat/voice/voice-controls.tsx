@@ -145,6 +145,16 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   )
 }
 
+/** 訊息旁小喇叭用的重播控制。 */
+export type ReplayControl = {
+  play: (text: string) => void
+  stop: () => void
+  /** 正在重播的那則文字；那則的喇叭顯示為停止鈕。 */
+  playing?: string
+  /** 語音對話正在進行（送出、等回覆、朗讀新回覆），重播會打斷它。 */
+  locked: boolean
+}
+
 export function VoiceControls({
   language,
   onSource,
@@ -165,7 +175,7 @@ export function VoiceControls({
   /** 即時語音進行中：頁首的隱私鎖頭據此多顯示語音那一段。 */
   onLiveChange?: (live: boolean) => void
   /** 語音對話中提供每則訊息旁的重播；不在語音對話時為 undefined。 */
-  onReplayChange?: (replay: ((text: string) => void) | undefined) => void
+  onReplayChange?: (replay: ReplayControl | undefined) => void
 }) {
   const t = useT()
   const aui = useAui()
@@ -223,17 +233,36 @@ export function VoiceControls({
   useEffect(() => {
     onLiveChange?.(live)
   }, [live, onLiveChange])
-  // useVoice 每次渲染都給新的函式：用 ref 保留最新的一個，交出去的重播函式才會穩定，不會讓父層一直重繪
-  const replayRef = useRef(v.replayText)
+  // useVoice 每次渲染都給新的函式：用 ref 保留最新的一個，交出去的重播控制才會穩定，不會讓父層一直重繪
+  const voiceRef = useRef(v)
   useEffect(() => {
-    replayRef.current = v.replayText
+    voiceRef.current = v
   })
-  const replayText = useCallback((text: string) => replayRef.current(text), [])
-  // 重播一直提供（文字模式也可以），只有即時語音進行中不行：那時聲音由伺服器播放
-  const offerReplay = !live
+  // 正在重播哪一則：那則的喇叭換成停止鈕；播完或被停掉（離開 speaking）就清掉
+  const [replaying, setReplaying] = useState<string | undefined>(undefined)
+  const wasSpeaking = useRef(false)
   useEffect(() => {
-    onReplayChange?.(offerReplay ? replayText : undefined)
-  }, [offerReplay, replayText, onReplayChange])
+    if (v.phase === 'speaking') wasSpeaking.current = true
+    else if (wasSpeaking.current) {
+      wasSpeaking.current = false
+      setReplaying(undefined)
+    }
+  }, [v.phase])
+  const play = useCallback((text: string) => {
+    setReplaying(text)
+    voiceRef.current.replayText(text)
+  }, [])
+  const stop = useCallback(() => voiceRef.current.stopSpeaking(), [])
+  // 語音對話正在送出、等回覆或朗讀新回覆時不能重播：同一個播放器會被搶走（#1025）
+  const locked = v.phase === 'transcribing' || v.phase === 'waiting' || (v.phase === 'speaking' && replaying === undefined)
+  // 重播一直提供（文字模式也可以），只有即時語音進行中不行：那時聲音由伺服器播放
+  const replay = useMemo<ReplayControl | undefined>(
+    () => live ? undefined : { play, stop, playing: replaying, locked },
+    [live, play, stop, replaying, locked],
+  )
+  useEffect(() => {
+    onReplayChange?.(replay)
+  }, [replay, onReplayChange])
 
   const toast: ToastNotification | null = notice && notice !== 'permission'
     ? { id: notice, kind: INFO_NOTICES.includes(notice) ? 'info' : 'error', message: t(`voice.notice.${notice}`) }

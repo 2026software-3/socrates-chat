@@ -7,7 +7,7 @@ import {
   useAuiState,
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
-import { ArrowDown, ArrowUp, RefreshCw, Volume2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, RefreshCw, Volume2, VolumeX } from 'lucide-react'
 import { useCallback, useState, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -19,7 +19,7 @@ import { useReplyPresentation } from './use-reply-presentation'
 import { StudentMessage } from './message-edit'
 import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
-import { VoiceControls } from '@/features/chat/voice/voice-controls'
+import { VoiceControls, type ReplayControl } from '@/features/chat/voice/voice-controls'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { errorText, useT } from '@/i18n'
 import { ApiError } from '@/lib/api'
@@ -63,8 +63,8 @@ export function ChatThread({
   const presentation = useReplyPresentation(reply?.id, rawText, threadRunning, failed, typeof window.matchMedia === 'function')
   const busy = threadRunning || presentation.pending
   const [voiceActive, setVoiceActive] = useState(false)
-  const [replay, setReplay] = useState<((text: string) => void) | undefined>(undefined)
-  const offerReplay = useCallback((next: ((text: string) => void) | undefined) => setReplay(() => next), [])
+  const [replay, setReplay] = useState<ReplayControl | undefined>(undefined)
+  const offerReplay = useCallback((next: ReplayControl | undefined) => setReplay(next), [])
   const completed = reply?.status?.type === 'complete' && !busy
   const animateInk = useMediaQuery('(prefers-reduced-motion: no-preference)', false)
   const [readingEarlier, setReadingEarlier] = useState<{ id?: string; text: string } | null>(null)
@@ -99,7 +99,7 @@ export function ChatThread({
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
-          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined}
+          <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
             editLocked={busy || voiceActive || composerDisabled} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
@@ -127,13 +127,13 @@ const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-wo
 
 type ReplyPresentation = ReturnType<typeof useReplyPresentation>
 
-function ChatMessage({ active, replyId, replay, editLocked, presentation, animateInk, showUnanswered }: {
-  active: boolean; replyId?: string; replay?: (text: string) => void; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function ChatMessage({ active, replyId, replay, replayLocked, editLocked, presentation, animateInk, showUnanswered }: {
+  active: boolean; replyId?: string; replay?: ReplayControl; replayLocked: boolean; editLocked: boolean; presentation: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
   return role === 'user' ? <StudentMessage locked={editLocked} /> : (
-    <AiMessage active={active} replay={replay} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
+    <AiMessage active={active} replay={replay} replayLocked={replayLocked} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
   )
 }
 
@@ -146,8 +146,8 @@ function useStatusErrorText(): string | undefined {
   return code === undefined ? undefined : errorText(t, new ApiError(0, code, ''))
 }
 
-function AiMessage({ active, replay, presentation, animateInk, showUnanswered }: {
-  active: boolean; replay?: (text: string) => void; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function AiMessage({ active, replay, replayLocked, presentation, animateInk, showUnanswered }: {
+  active: boolean; replay?: ReplayControl; replayLocked: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const t = useT()
   const status = useAuiState((s) => s.message.status?.type)
@@ -180,9 +180,18 @@ function AiMessage({ active, replay, presentation, animateInk, showUnanswered }:
           </DialogueBubble>
         ) : null}
         {replay && hasText && !running && status === 'complete' ? (
-          <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')} onClick={() => replay(fullText)}>
-            <Volume2 aria-hidden />
-          </VeduteButton>
+          replay.playing === fullText ? (
+            // 正在重播這則：同一個位置換成停止鈕，文字模式也停得掉（#1025）
+            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
+              <VolumeX aria-hidden />
+            </VeduteButton>
+          ) : (
+            // 有回覆在串流、或語音對話正在進行時停用，舊訊息的重播不會打斷新回覆
+            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')}
+              disabled={replayLocked || replay.locked} onClick={() => replay.play(fullText)}>
+              <Volume2 aria-hidden />
+            </VeduteButton>
+          )
         ) : null}
       </div>
       {active && failure !== undefined ? (
@@ -250,7 +259,7 @@ function ChatComposer({
   realtime?: RealtimeHost
   onConverseChange: (active: boolean) => void
   onLiveChange?: (live: boolean) => void
-  onReplayChange: (replay: ((text: string) => void) | undefined) => void
+  onReplayChange: (replay: ReplayControl | undefined) => void
 }) {
   const t = useT()
   const lastFailed = useAuiState((s) => {

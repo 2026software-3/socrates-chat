@@ -778,6 +778,40 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     expect(within(reply).getByRole('button', { name: '重播' })).toBe(replay)
   })
 
+  it('turns the replay button into a stop button while that message plays, in text mode too (#1025)', async () => {
+    installRecognition()
+    const { synth } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    await userEvent.click(await within(reply).findByRole('button', { name: '重播' }))
+    const stop = await within(reply).findByRole('button', { name: '停止播放' })
+    await userEvent.click(stop)
+    expect(synth.cancel).toHaveBeenCalled()
+    expect(await within(reply).findByRole('button', { name: '重播' })).toBeEnabled()
+  })
+
+  it('disables replay while a reply is streaming, so an older message cannot cut into it (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    const chat = mockStreamingChat()
+    renderChat()
+    await userEvent.type(await input(), '第一句')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    chat.push(delta('第一則追問'))
+    chat.finish()
+    const first = (await within(screen.getByRole('log')).findByText('第一則追問')).closest('[data-role="ai"]') as HTMLElement
+    expect(await within(first).findByRole('button', { name: '重播' })).toBeEnabled()
+    await userEvent.type(screen.getByRole('textbox', { name: '訊息輸入' }), '第二句')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    chat.push(delta('第二則'))
+    await waitFor(() => expect(within(first).getByRole('button', { name: '重播' })).toBeDisabled())
+    chat.finish()
+    await waitFor(() => expect(within(first).getByRole('button', { name: '重播' })).toBeEnabled())
+  })
+
   it('sends after a pause, speaks the AI reply, then listens again', async () => {
     installRecognition()
     const { spoken } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
