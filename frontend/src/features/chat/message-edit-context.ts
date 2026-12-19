@@ -34,13 +34,15 @@ export type MessageEdit = {
 export const MessageEditContext = createContext<MessageEdit | null>(null)
 export const MessageEditProvider = MessageEditContext.Provider
 
-export function useMessageEdit({ conversationId, enabled, adapter, runtime, handoff, takeLanguage }: {
+export function useMessageEdit({ conversationId, enabled, adapter, runtime, handoff, takeLanguage, onEdited }: {
   conversationId: string
   enabled: boolean
   adapter: ChatAdapter
   runtime: AssistantRuntime
   handoff: ReturnType<typeof createEditHandoff>
   takeLanguage: () => string
+  /** 後端已改寫訊息、刪掉之後的訊息：回合數等依對話內容算出的狀態要重算。 */
+  onEdited?: () => void
 }): MessageEdit {
   const [editingId, setEditingId] = useState<string | null>(null)
   return useMemo(() => ({
@@ -73,7 +75,8 @@ export function useMessageEdit({ conversationId, enabled, adapter, runtime, hand
       const parentId = runtime.thread.getMessageById(localId).getState().parentId
       setEditingId(null)
       runtime.thread.append({ parentId, sourceId: localId, role: 'user', content: [{ type: 'text', text: content }] })
+      onEdited?.()
       return undefined
     },
-  }), [enabled, editingId, adapter, runtime, handoff, conversationId, takeLanguage])
+  }), [enabled, editingId, adapter, runtime, handoff, conversationId, takeLanguage, onEdited])
 }

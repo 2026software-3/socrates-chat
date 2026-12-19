@@ -1,6 +1,6 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
@@ -132,6 +132,19 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     }
   }, [loaded, lang, runtime, voiceTurns, adapter])
 
+  // 編輯會刪掉之後的訊息，其中可能有沒算回合的接話：照後端改寫後的回合數重算要扣掉幾則
+  const recountRounds = useCallback(() => {
+    const shownStudents = () => runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+    // 改寫後的訊息自己算一回合，所以先把扣除數壓在其他學生訊息的則數以內，避免等待時顯示負數
+    setUncounted((n) => Math.min(n, Math.max(0, shownStudents() - 1)))
+    api
+      .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
+      .then((d) => {
+        setUncounted(Math.max(0, shownStudents() - d.turn_count))
+      })
+      .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
+  }, [loaded.id, runtime])
+
   const ended = status === 'ended'
   const messageEdit = useMessageEdit({
     conversationId: loaded.id,
@@ -140,6 +153,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     runtime,
     handoff: editHandoff,
     takeLanguage: language.take,
+    onEdited: recountRounds,
   })
   const desktop = useMediaQuery('(min-width: 1024px)', false)
   const activeFocusActions = useConversationWorkspace(ended ? 'read-only' : 'active')

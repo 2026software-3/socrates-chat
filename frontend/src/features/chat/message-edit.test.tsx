@@ -205,6 +205,31 @@ describe('message edit: sending', () => {
     expect(screen.getByText('回合：1')).toBeInTheDocument()
   })
 
+  it('recounts the rounds after an edit drops voice follow-ups from the same round', async () => {
+    // 即時語音的同一回合有三則學生訊息，後端只算一回合
+    const voiceRound = [
+      makeMessage({ id: 'v1', role: 'student', content: '第一句', source: 'speech-openai' }),
+      makeMessage({ id: 'v2', role: 'student', content: '接著說', source: 'speech-openai' }),
+      makeMessage({ id: 'v3', role: 'student', content: '再補一句', source: 'speech-openai' }),
+      makeMessage({ id: 'v4', role: 'ai', content: '語音的追問', question_type: 'clarify' }),
+    ]
+    mockDetail(makeDetail({ turn_count: 1 }, voiceRound))
+    mockEdit((id, body) => {
+      // 後端改寫訊息時把回合數設回這則訊息所在的回合
+      mockDetail(makeDetail({ turn_count: 1 }, [makeMessage({ id, content: body.content })]))
+      return sse(editedFrame(id, body.content), delta('新的追問'), doneFrame())
+    })
+    renderPage()
+    await screen.findByText('語音的追問')
+    expect(screen.getByText('回合：1')).toBeInTheDocument()
+    const input = await startEditing('第一句')
+    await replaceWith(input, '改過的第一句{Enter}')
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '刪除並送出' }))
+    await screen.findByText('新的追問')
+    await waitFor(() => expect(screen.getByText('回合：1')).toBeInTheDocument())
+    expect(screen.queryByText(/回合：-/)).not.toBeInTheDocument()
+  })
+
   it('sends straight away when nothing follows the message', async () => {
     mockDetail(makeDetail({}, history.slice(0, 3)))
     const calls = mockEdit()
