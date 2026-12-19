@@ -1,7 +1,7 @@
 //! Development-team command: DATABASE_URL=... cargo run --bin import-books -- books.csv
 use socrates_chat_backend::{
-    book_import::{ImportError, import_csv},
-    book_sources::HttpBookSource,
+    books::import::{ImportError, import_csv},
+    books::sources::HttpBookSource,
     config::{parse_database_max_connections_or, resolve_google_api_key},
 };
 

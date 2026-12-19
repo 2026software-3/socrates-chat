@@ -6,7 +6,7 @@ use axum::{
 };
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::{config::Config, metrics::PROMETHEUS_CONTENT_TYPE};
+use socrates_chat_backend::{config::Config, observability::metrics::PROMETHEUS_CONTENT_TYPE};
 use sqlx::PgPool;
 
 const METRICS: &str = "/api/admin/metrics";

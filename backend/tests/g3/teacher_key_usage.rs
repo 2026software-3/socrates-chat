@@ -1,9 +1,9 @@
 use crate::common;
 
 use common::*;
-use socrates_chat_backend::teacher_key_crypto::KeyCipher;
-use socrates_chat_backend::teacher_key_store as keys;
-use socrates_chat_backend::teacher_key_usage::{self as usage, Range, Totals};
+use socrates_chat_backend::teacher_keys::crypto::KeyCipher;
+use socrates_chat_backend::teacher_keys::store as keys;
+use socrates_chat_backend::teacher_keys::usage::{self as usage, Range, Totals};
 use sqlx::PgPool;
 use uuid::Uuid;
 

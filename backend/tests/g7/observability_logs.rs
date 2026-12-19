@@ -14,7 +14,7 @@ use axum::{
 };
 use common::*;
 use serde_json::Value;
-use socrates_chat_backend::{config::Config, logging, telemetry};
+use socrates_chat_backend::{config::Config, observability::logging, observability::telemetry};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::fmt::MakeWriter;
 

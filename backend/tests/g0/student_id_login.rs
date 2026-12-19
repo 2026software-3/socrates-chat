@@ -2,7 +2,7 @@ use crate::common;
 use axum::{Router, body::Body, http::Response, http::StatusCode};
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::{auth_store, password};
+use socrates_chat_backend::{auth::password, auth::store};
 use sqlx::PgPool;
 
 async fn login(app: &Router, account: &str, pw: &str) -> Response<Body> {
@@ -228,7 +228,7 @@ async fn changing_the_password_clears_the_lock_on_both_the_student_id_and_the_em
             .await
             .unwrap();
     let hash = password::hash(&known).unwrap();
-    auth_store::set_password(&pool, user_id, &hash, false)
+    store::set_password(&pool, user_id, &hash, false)
         .await
         .unwrap();
     for account in ["10000000A", "student@example.com"] {
@@ -242,7 +242,7 @@ async fn changing_the_password_clears_the_lock_on_both_the_student_id_and_the_em
         )
         .await;
     }
-    auth_store::set_password(&pool, user_id, &hash, false)
+    store::set_password(&pool, user_id, &hash, false)
         .await
         .unwrap();
     for account in ["10000000A", "student@example.com"] {

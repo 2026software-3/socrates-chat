@@ -1,5 +1,15 @@
 //! 辨識完成或失敗後即丟棄，不寫入資料庫、磁碟或日誌。
 
+pub(crate) mod admin_nodes;
+pub(crate) mod admin_service_nodes;
+pub mod cascade;
+pub(crate) mod node_relay;
+pub mod nodes;
+pub mod orchestrator;
+pub mod sentence;
+pub mod service_nodes;
+pub mod vad;
+
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
@@ -19,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AppState, auth::RequireStudent, config::Config, error::ApiError, key_pool::KeyPool};
+use crate::{
+    AppState, ai::key_pool::KeyPool, auth::RequireStudent, config::Config, error::ApiError,
+};
 
 pub const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SPEECH_CHARS: usize = 4000;
@@ -45,12 +57,12 @@ pub enum VoiceError {
     Unavailable,
     Failed,
     /// Safe category for diagnostics. Provider text is discarded.
-    Classified(crate::diagnostics::Failure),
+    Classified(crate::observability::diagnostics::Failure),
 }
 
 impl VoiceError {
     fn classified(error: crate::ai::AiError) -> Self {
-        if error.class == crate::diagnostics::Failure::ServiceError {
+        if error.class == crate::observability::diagnostics::Failure::ServiceError {
             Self::Failed
         } else {
             Self::Classified(error.class)
@@ -193,8 +205,8 @@ impl VoiceProvider for OpenAiVoice {
             .multipart(form);
         if let Some(lease) = &lease {
             req = req.bearer_auth(&lease.key);
-        } else if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
+        } else if let Some(tp) = crate::observability::telemetry::current_traceparent() {
+            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
         }
         let res = req
             .send()
@@ -245,8 +257,8 @@ impl VoiceProvider for OpenAiVoice {
             .json(&body);
         if let Some(lease) = &lease {
             req = req.bearer_auth(&lease.key);
-        } else if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
+        } else if let Some(tp) = crate::observability::telemetry::current_traceparent() {
+            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
         }
         let res = req
             .send()
@@ -282,8 +294,8 @@ impl VoiceProvider for OpenAiVoice {
                 "input": text,
                 "response_format": "mp3",
             }));
-        if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header(crate::telemetry::TRACEPARENT_HEADER, tp);
+        if let Some(tp) = crate::observability::telemetry::current_traceparent() {
+            req = req.header(crate::observability::telemetry::TRACEPARENT_HEADER, tp);
         }
         let res = req
             .send()
@@ -328,7 +340,7 @@ async fn observe_voice<T>(
     model: Option<&str>,
     call: impl std::future::Future<Output = Result<T, VoiceError>>,
 ) -> Result<T, VoiceError> {
-    crate::telemetry::in_component_span("voice", function, async {
+    crate::observability::telemetry::in_component_span("voice", function, async {
         let started = std::time::Instant::now();
         let result = call.await;
         let error = match result.as_ref().err() {
@@ -337,7 +349,7 @@ async fn observe_voice<T>(
             Some(VoiceError::Classified(class)) => Some(crate::ai::AiError::classified(*class)),
             None => None,
         };
-        crate::diagnostics::AiActivity::new(function, Some(user), None)
+        crate::observability::diagnostics::AiActivity::new(function, Some(user), None)
             .failure_code("voice_failed")
             .record(
                 state,
@@ -345,7 +357,7 @@ async fn observe_voice<T>(
                 0,
                 started,
                 error.as_ref(),
-                &crate::diagnostics::AiSnapshot::default(),
+                &crate::observability::diagnostics::AiSnapshot::default(),
             );
         result
     })
@@ -552,10 +564,10 @@ pub(crate) async fn speech(
 
 async fn resolve_tts_fallback_key(state: &AppState) -> Option<String> {
     if let Some(cipher) = &state.config.teacher_key_cipher
-        && let Ok(keys) = crate::system_key_store::keys_for(&state.pool, cipher, "openai").await
+        && let Ok(keys) = crate::system_ai::key_store::keys_for(&state.pool, cipher, "openai").await
         && let Some(usable) = keys
             .into_iter()
-            .find(|k| k.status == crate::teacher_key_store::KeyStatus::Ok)
+            .find(|k| k.status == crate::teacher_keys::store::KeyStatus::Ok)
     {
         return Some(usable.secret().to_string());
     }

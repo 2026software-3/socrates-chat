@@ -8,12 +8,12 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
-    ai_providers::{
+    ai::providers::{
         KeyCheck, KeyVerifier, ListUnavailable, ModelCheckError, ModelLister, ModelVerifier,
         Provider,
     },
     app,
-    teacher_key_crypto::KeyCipher,
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 
@@ -548,9 +548,11 @@ async fn system_usage_is_listed_by_model_for_admins_only(pool: PgPool) {
         ("gpt-a", Some((1, 1))),
         ("gpt-b", None),
     ] {
-        socrates_chat_backend::system_key_store::record_usage(&pool, id, "openai", model, tokens)
-            .await
-            .unwrap();
+        socrates_chat_backend::system_ai::key_store::record_usage(
+            &pool, id, "openai", model, tokens,
+        )
+        .await
+        .unwrap();
     }
     let (_, v) = call(
         &app,

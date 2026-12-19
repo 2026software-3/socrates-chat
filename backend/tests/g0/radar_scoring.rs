@@ -5,8 +5,8 @@ use std::time::Duration;
 use common::*;
 use socrates_chat_backend::{
     ai::{AiError, ChatRole, ChatTurn},
-    radar_scoring::{Dimension, build_request, rubric_for, score},
-    radar_store::Scores,
+    radar::scoring::{Dimension, build_request, rubric_for, score},
+    radar::store::Scores,
 };
 
 fn dimensions() -> Vec<Dimension> {

@@ -1,9 +1,9 @@
 use axum::{Json, Router, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{AiProvider, OpenAiProvider, StructuredRequest},
-    key_pool::KeyPool,
-    pii::MaskingAi,
 };
 use std::sync::Arc;
 

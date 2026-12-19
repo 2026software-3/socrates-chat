@@ -17,10 +17,10 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    cascade::{OpenError, voice_session_prompt},
     config::Config,
     internal_app,
-    voice_nodes::{FAILURES_TO_DEGRADE, Node, NodeId, NodeStatus, health_url},
+    voice::cascade::{OpenError, voice_session_prompt},
+    voice::nodes::{FAILURES_TO_DEGRADE, Node, NodeId, NodeStatus, health_url},
 };
 use sqlx::PgPool;
 use tokio_tungstenite::tungstenite::{
@@ -71,7 +71,7 @@ fn db(name: &str, max: Option<usize>) -> Node {
 
 #[test]
 fn the_least_loaded_node_wins_and_ties_go_to_env_then_name() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let nodes = vec![db("b", None), db("a", None), node("env", NodeId::Env, None)];
     let first = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
@@ -93,7 +93,7 @@ fn the_least_loaded_node_wins_and_ties_go_to_env_then_name() {
 
 #[test]
 fn a_full_node_is_skipped_and_all_full_means_no_node() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let small = db("small", Some(1));
     let big = db("big", Some(3));
     let nodes = vec![small.clone(), big.clone()];
@@ -122,7 +122,7 @@ fn a_full_node_is_skipped_and_all_full_means_no_node() {
 
 #[test]
 fn one_student_cannot_hold_two_sessions() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let nodes = vec![db("a", None)];
     let user = Uuid::new_v4();
     let _first = sessions
@@ -136,7 +136,7 @@ fn one_student_cannot_hold_two_sessions() {
 
 #[test]
 fn concurrent_opens_never_exceed_max_sessions() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let nodes = Arc::new(vec![db("a", Some(5)), db("b", Some(3))]);
     let threads: Vec<_> = (0..40)
         .map(|_| {
@@ -160,7 +160,7 @@ fn concurrent_opens_never_exceed_max_sessions() {
 
 #[test]
 fn releasing_a_session_frees_its_slot() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let nodes = vec![db("a", Some(1))];
     let first = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), &nodes)
@@ -176,7 +176,7 @@ fn releasing_a_session_frees_its_slot() {
 
 #[test]
 fn rebinding_moves_the_count_and_failing_to_rebind_leaks_nothing() {
-    let sessions = Arc::new(socrates_chat_backend::cascade::VoiceSessions::default());
+    let sessions = Arc::new(socrates_chat_backend::voice::cascade::VoiceSessions::default());
     let (a, b) = (db("a", None), db("b", None));
     let mut session = sessions
         .open_balanced(Uuid::new_v4(), Uuid::new_v4(), std::slice::from_ref(&a))
@@ -1075,16 +1075,17 @@ async fn deleting_a_node_ends_its_running_sessions(pool: PgPool) {
 #[sqlx::test]
 async fn a_monitored_service_probing_the_same_url_as_a_voice_node_is_listed_once(pool: PgPool) {
     let mut config = env_config();
-    config.monitored_services = socrates_chat_backend::service_monitor::MonitoredService::parse(
-        &json!([
-            {"name": "cascade", "label": "Realtime voice", "impact": "Voice",
-             "url": "http://127.0.0.1:1/health"},
-            {"name": "tts", "label": "TTS", "impact": "Voice",
-             "url": "http://127.0.0.1:2/health"}
-        ])
-        .to_string(),
-    )
-    .unwrap();
+    config.monitored_services =
+        socrates_chat_backend::observability::service_monitor::MonitoredService::parse(
+            &json!([
+                {"name": "cascade", "label": "Realtime voice", "impact": "Voice",
+                 "url": "http://127.0.0.1:1/health"},
+                {"name": "tts", "label": "TTS", "impact": "Voice",
+                 "url": "http://127.0.0.1:2/health"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
     let r = rig(pool, config, vec![]);
     let a = seed_actors(&r.app).await;
     let body = json_body(send(&r.app, get("/api/admin/services", Some(&a.admin))).await).await;
