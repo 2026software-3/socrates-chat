@@ -1,3 +1,4 @@
+import { useInterval } from '@/lib/use-interval'
 import { Archive, ArrowRight, CalendarClock, Eye, ListChecks, Lock, MessageSquare, Play, Timer } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
@@ -90,10 +91,7 @@ export function ClassroomActivityList({
   const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
   const composing = useRef(false)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000 * 30)
-    return () => window.clearInterval(timer)
-  }, [])
+  useInterval(() => setNow(Date.now()), 30_000)
 
   const needle = query.trim().toLowerCase()
   const rows = activities.map((activity, index) => ({

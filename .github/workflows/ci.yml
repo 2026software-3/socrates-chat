@@ -296,6 +296,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: .github/scripts/project-status.test.sh
       - run: .github/scripts/staging-sync.test.sh
+      - run: .github/scripts/staging-conflict-check.test.sh
       - run: .github/scripts/staging-promote.test.sh
       - run: .github/scripts/staging-bot-mention.test.sh
       - run: .github/scripts/commitlint-config.test.sh
