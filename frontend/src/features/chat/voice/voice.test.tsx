@@ -762,18 +762,20 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     expect(screen.queryByTestId('voice-row')).not.toBeInTheDocument()
   })
 
-  it('offers replay next to each Socrates message only in voice mode (#1025)', async () => {
+  it('always offers replay beside each Socrates message, so switching modes does not shift the layout (#1025)', async () => {
     installRecognition()
-    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    const { spoken } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
     mockChat('zh-TW', 'AI 的追問')
     renderChat()
     const textarea = await input()
     await userEvent.type(textarea, '我支持拉桿')
     await userEvent.click(screen.getByRole('button', { name: '送出' }))
     const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
-    expect(within(reply).queryByRole('button', { name: '重播' })).not.toBeInTheDocument()
+    const replay = await within(reply).findByRole('button', { name: '重播' })
+    await userEvent.click(replay)
+    await waitFor(() => expect(spoken).toEqual([{ text: 'AI 的追問', lang: 'zh-TW' }]))
     await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
-    expect(await within(reply).findByRole('button', { name: '重播' })).toBeInTheDocument()
+    expect(within(reply).getByRole('button', { name: '重播' })).toBe(replay)
   })
 
   it('sends after a pause, speaks the AI reply, then listens again', async () => {

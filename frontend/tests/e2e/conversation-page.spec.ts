@@ -131,6 +131,10 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   console.log(`[${testInfo.project.name}] composer height: text ${text.height}px, voice ${voice.height}px`)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice.png')
+  await page.getByRole('button', { name: '語音設定' }).click()
+  await expect(page.getByRole('switch', { name: '自動送出' })).toBeVisible()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-voice-settings.png')
 })
 
 test('the privacy notice opens from the lock icon on tap', async ({ page }) => {

@@ -168,21 +168,23 @@ function AiMessage({ active, replay, presentation, animateInk, showUnanswered }:
       aria-busy={running || undefined}
       className="flex flex-col items-start gap-1"
     >
-      {hasText || (active && running) ? (
-        <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
-          ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
-          {hasText ? (
-            presentation ? <StreamingText presentation={presentation} running={running} animateInk={animateInk} />
-              : <MessagePrimitive.Parts components={{ Text: PlainText }} />
-          ) : <p className="dialogue-thinking type-body w-fit">{t('chat.thread.thinking')}</p>}
-        </DialogueBubble>
-      ) : null}
-      {replay && hasText && !running && status === 'complete' ? (
-        // 語音對話中，每則蘇格拉底訊息旁一顆小喇叭重播（#1025）
-        <VeduteButton variant="icon" aria-label={t('voice.replay')} onClick={() => replay(fullText)}>
-          <Volume2 aria-hidden />
-        </VeduteButton>
-      ) : null}
+      {/* 重播比照學生訊息的編輯鈕放在氣泡側邊，一直顯示，切換語音模式時版面不位移（2026-12-20） */}
+      <div className="flex max-w-full items-start gap-1">
+        {hasText || (active && running) ? (
+          <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
+            ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
+            {hasText ? (
+              presentation ? <StreamingText presentation={presentation} running={running} animateInk={animateInk} />
+                : <MessagePrimitive.Parts components={{ Text: PlainText }} />
+            ) : <p className="dialogue-thinking type-body w-fit">{t('chat.thread.thinking')}</p>}
+          </DialogueBubble>
+        ) : null}
+        {replay && hasText && !running && status === 'complete' ? (
+          <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')} onClick={() => replay(fullText)}>
+            <Volume2 aria-hidden />
+          </VeduteButton>
+        ) : null}
+      </div>
       {active && failure !== undefined ? (
         <VeduteAlert kind="error" className="w-fit max-w-full" aria-live="assertive">
           <p className="type-body-strong">{hasText ? t('chat.thread.interrupted') : failure}</p>

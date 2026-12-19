@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { IconPopover } from '@/components/vedute/popover'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
+import { Switch } from '@/components/vedute/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
 import { PROCESSING_FEATURES, type FeatureStatus, type ProcessingFeature } from '@/features/chat/voice/audio/microphone'
 import type { RealtimePhase } from '@/features/chat/voice/realtime/realtime-session'
@@ -76,8 +75,8 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   const t = useT()
   const { microphone, echoRisk, failure } = status
   return (
-    <details className="type-note border-t border-paper-deep pt-3 text-ink-soft" data-testid="voice-audio-diagnostics">
-      <summary className="cursor-pointer">{t('voice.audio.title')}</summary>
+    <details className="type-note text-ink-soft" data-testid="voice-audio-diagnostics">
+      <summary className="flex min-h-11 cursor-pointer items-center">{t('voice.audio.title')}</summary>
       <ul className="mt-2 flex flex-col gap-1">
         <li>
           {t('voice.audio.monitor')}: {t(MONITOR_STATE[status.state])}
@@ -180,7 +179,8 @@ export function VoiceControls({
     replayRef.current = v.replayText
   })
   const replayText = useCallback((text: string) => replayRef.current(text), [])
-  const offerReplay = converse && !live
+  // 重播一直提供（文字模式也可以），只有即時語音進行中不行：那時聲音由伺服器播放
+  const offerReplay = !live
   useEffect(() => {
     onReplayChange?.(offerReplay ? replayText : undefined)
   }, [offerReplay, replayText, onReplayChange])
@@ -227,10 +227,7 @@ export function VoiceControls({
           </div>
           <IconPopover label={t('voice.settings')} icon={Settings}>
             {live ? null : (
-              <div className="flex items-center justify-between gap-4">
-                <Label htmlFor="voice-auto-send" className="type-body">{t('voice.autoSend')}</Label>
-                <Switch id="voice-auto-send" checked={v.autoSend} onCheckedChange={v.setAutoSend} />
-              </div>
+              <Switch id="voice-auto-send" label={t('voice.autoSend')} checked={v.autoSend} onCheckedChange={v.setAutoSend} />
             )}
             {live ? (
               <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />
