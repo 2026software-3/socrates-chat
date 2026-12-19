@@ -2,7 +2,7 @@ import type { PlaybackPath } from '@/features/chat/voice/audio/barge-in'
 import { createPlaybackQueue } from '@/features/chat/voice/audio/playback-queue'
 import { BACKEND_SPEECH_MAX_REQUESTS } from '@/features/chat/voice/config'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
-import { isAbortError } from '@/lib/api'
+import { api, isAbortError } from '@/lib/api'
 
 export type SpeechTurn = {
   say: (text: string) => boolean
@@ -78,9 +78,8 @@ export function createSpeaker(lang: string, conversationLang: string): Speaker {
     backendRequests += 1
     let url: string | undefined
     try {
-      const res = await fetch('/api/voice/speech', {
+      const res = await api.requestResponse('/api/voice/speech', {
         method: 'POST',
-        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, language: conversationLang }),
         signal,

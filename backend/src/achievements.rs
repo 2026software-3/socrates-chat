@@ -1,3 +1,5 @@
+pub mod admin;
+
 use std::num::NonZeroU32;
 
 use chrono::{DateTime, Utc};

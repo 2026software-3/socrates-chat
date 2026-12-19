@@ -486,7 +486,7 @@ pub fn prompt(context: &crate::exploration_store::Context) -> String {
 
 /// Request-only reminder after the bounded history. Never persisted as student text.
 pub fn append_protocol_note(req: &mut crate::ai::AiRequest) {
-    let tag = crate::dimension_dialogue::new_note_tag();
+    let tag = crate::chat::dimension_dialogue::new_note_tag();
     req.system.push_str(&format!(
         "\nLocal protocol patch: {PROTOCOL_PATCH_VERSION}."
     ));

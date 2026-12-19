@@ -1,5 +1,5 @@
 //! Run from backend/: cargo run --example try_f10_1
-//! Input: backend/eval/f10_1_cases.json (synthetic scenarios only).
+//! Input: backend/eval/cases/f10_1_cases.json (synthetic scenarios only).
 //! Offline scorer tests: cargo test --example try_f10_1
 //! Requires OPENAI_MODEL, OPENAI_JUDGE_MODEL and an API key (.apikeylist or OPENAI_API_KEYS);
 //! each valid response triggers a judge call.
@@ -23,12 +23,12 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
     ai::{
         AiRequest, ChatRole, ChatTurn, META_DELIM, OpenAiProvider, PromptContext, RULES_VERSION,
         build_system_prompt, collect,
     },
     config::load_openai_keys,
-    key_pool::KeyPool,
 };
 
 #[derive(Deserialize)]
@@ -294,7 +294,7 @@ fn apply_judgment(parsed: &mut Value, judgment: &Value, annotation: &str) -> Str
 #[tokio::main]
 async fn run() -> Result<(), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = fs::read_to_string(root.join("eval/f10_1_cases.json"))?;
+    let source = fs::read_to_string(root.join("eval/cases/f10_1_cases.json"))?;
     let cases: Vec<Case> = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
     validate(&cases)?;
 
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn dataset_file_is_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let raw = fs::read_to_string(root.join("eval/f10_1_cases.json")).unwrap();
+        let raw = fs::read_to_string(root.join("eval/cases/f10_1_cases.json")).unwrap();
         let cases: Vec<Case> = serde_json::from_str(&raw).unwrap();
         assert!(validate(&cases).is_ok());
         // 同時涵蓋「容忍雜訊」「需要確認」與各種來源

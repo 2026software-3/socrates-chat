@@ -28,23 +28,26 @@ async function request<T>(method: Method, path: string, body?: unknown, signal?:
   }
 }
 
-async function send<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  let res: Response
+// Keep the response body and HTTP status available to stream, audio and probe callers.
+async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   try {
-    res = await fetch(path, {
-      method,
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    })
-  } catch (e) {
-    if (isAbortError(e)) throw e
+    return await fetch(path, { ...init, credentials: 'same-origin' })
+  } catch (error) {
+    if (init?.signal?.aborted || isAbortError(error)) throw error
     throw new ApiError(0, 'network', '')
   }
+}
+
+async function send<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await requestResponse(path, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  })
   if (res.ok) {
     if (res.status === 204) return undefined as T
     const text = await res.text()
@@ -70,23 +73,17 @@ export async function apiErrorFrom(res: Response): Promise<ApiError> {
 }
 
 async function getText(path: string, signal?: AbortSignal): Promise<string> {
-  let res: Response
-  try {
-    res = await fetch(path, {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'text/plain, application/json' },
-      signal,
-    })
-  } catch (e) {
-    if (isAbortError(e)) throw e
-    throw new ApiError(0, 'network', '')
-  }
+  const res = await requestResponse(path, {
+    method: 'GET',
+    headers: { Accept: 'text/plain, application/json' },
+    signal,
+  })
   if (res.ok) return await res.text()
   throw await apiErrorFrom(res)
 }
 
 export const api = {
+  requestResponse,
   get: <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal),
   getText,
   post: <T>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('POST', path, body, signal),

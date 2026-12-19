@@ -10,11 +10,11 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::{RequireAdmin, RequireTeacher},
+    classrooms::roster::{is_staff_email, normalize_email},
+    classrooms::roster_store::{self, StudentRow},
     classrooms::visible_classroom,
     error::ApiError,
     pagination::{self, Page, Pagination},
-    roster::{is_staff_email, normalize_email},
-    roster_store::{self, StudentRow},
 };
 
 /// 學生分頁；`total` 是符合條件（同一個 `q`）的學生總數，每一頁都帶，不受游標影響。
@@ -126,7 +126,7 @@ pub(crate) async fn correct_student_number(
     let mut tx = state.pool.begin().await?;
     // 與匯入共用 advisory lock，避免匯入在更正期間依舊學號找到帳號。
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(crate::roster::IMPORT_LOCK_KEY)
+        .bind(crate::classrooms::roster::IMPORT_LOCK_KEY)
         .execute(&mut *tx)
         .await?;
     // in_active_classroom：學生是否在操作者自己某間未封存教室的名單內；封存教室的名單唯讀（S-01.4、S-14）。
@@ -163,7 +163,7 @@ pub(crate) async fn correct_student_number(
     let Json(body) =
         body.map_err(|_| ApiError::bad_request("invalid_body", "請求內容不符合格式"))?;
     let number = body.student_number.to_ascii_uppercase();
-    if !crate::roster::is_valid_student_number(&number) {
+    if !crate::classrooms::roster::is_valid_student_number(&number) {
         return Err(ApiError::bad_request(
             "invalid_student_number",
             "學號格式不正確",
@@ -451,7 +451,7 @@ pub(crate) async fn delete_student(
         ));
     }
     // 限流紀錄用學號與電子郵件的雜湊為鍵，要在帳號還在時清掉
-    crate::auth_store::clear_login_failures_of_user(&mut tx, user_id).await?;
+    crate::auth::store::clear_login_failures_of_user(&mut tx, user_id).await?;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(user_id)
         .execute(&mut *tx)
