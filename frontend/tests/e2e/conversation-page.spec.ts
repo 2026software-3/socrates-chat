@@ -133,11 +133,11 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   await expectScreenshot(page, 'conversation-voice.png')
   await page.getByRole('button', { name: '語音設定' }).click()
   await expect(page.getByRole('switch', { name: '自動送出' })).toBeVisible()
-  // 小卡內容離內側版痕線至少 12px，字不貼邊（#1025）
-  const gaps = await page.locator('.vedute-popover-content').evaluate((card) => {
+  // 小卡比照「更多」選單的紙條與列；內容離內側版痕線至少 12px，字不貼邊（#1025）
+  const gaps = await page.locator('.vedute-menu-content').evaluate((card) => {
     const frame = card.getBoundingClientRect()
-    const inset = 4 + 1 // ::before inset-1 加 1px 線
-    const items = [...card.querySelectorAll('label, h3, li')].map((el) => el.getBoundingClientRect())
+    const inset = 2 + 1 // ::before inset-0.5 加 1px 線
+    const items = [...card.querySelectorAll('label, li > span:not(.sr-only), li svg')].map((el) => el.getBoundingClientRect())
     return {
       left: Math.min(...items.map((r) => r.left - frame.left - inset)),
       right: Math.min(...items.map((r) => frame.right - inset - r.right)),

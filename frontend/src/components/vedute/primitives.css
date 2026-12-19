@@ -397,21 +397,6 @@ textarea.vedute-dialogue-input {
   @apply pointer-events-none absolute inset-0.5 z-10 border border-ink-faint content-[''];
 }
 
-/* 圖示鈕打開的小卡（語音設定等）：紙底、1px 墨框、內側淡墨版痕線，比照下拉選單；
-   內容離版痕線至少 16px，字不貼邊（#1025）。padding 寫在這裡，因為本檔不在 layer 裡，元件上的 p-* 蓋不過。 */
-.vedute-popover-content {
-  @apply relative z-50 flex w-64 max-w-(--radix-popover-content-available-width) flex-col gap-4 rounded-sm border border-ink bg-paper px-5 pt-3 pb-5 text-ink;
-  animation: vedute-select-enter 140ms ease-out both;
-}
-
-.vedute-popover-content::before {
-  @apply pointer-events-none absolute inset-1 border border-ink-faint content-[''];
-}
-
-.vedute-popover-section {
-  @apply flex flex-col gap-1 border-t border-ink-faint pt-4;
-}
-
 .vedute-menu-item {
   @apply type-control relative flex min-h-11 cursor-pointer items-center gap-2.5 py-2 pr-3 pl-4 outline-none select-none;
 }
@@ -428,6 +413,14 @@ textarea.vedute-dialogue-input {
 
 .vedute-menu-item[data-highlighted]::before {
   scale: 1 1;
+}
+
+.vedute-menu-item[data-static] {
+  @apply cursor-default;
+}
+
+.vedute-menu-separator {
+  @apply mx-1 my-1 h-px bg-ink-faint;
 }
 
 .vedute-menu-item[data-disabled] {

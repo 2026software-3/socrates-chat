@@ -755,7 +755,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     expect(screen.queryByRole('switch', { name: '自動送出' })).not.toBeInTheDocument()
     await userEvent.click(within(row).getByRole('button', { name: '語音設定' }))
     expect(await screen.findByRole('switch', { name: '自動送出' })).toBeInTheDocument()
-    expect(screen.getByText('音訊診斷')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '音訊診斷' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await userEvent.click(within(row).getByRole('button', { name: '切換到文字' }))
     expect(await screen.findByRole('textbox', { name: '訊息輸入' })).toBeInTheDocument()
