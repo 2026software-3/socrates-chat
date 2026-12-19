@@ -427,6 +427,11 @@ textarea.vedute-dialogue-input {
   @apply cursor-default;
 }
 
+/* 開關本身已是 44×44 點擊區，列不再加上下內距，才會與其他列同高 */
+.vedute-menu-item[data-switch-row] {
+  @apply py-0;
+}
+
 .vedute-menu-separator {
   @apply mx-1 my-1 h-px bg-ink-faint;
 }
