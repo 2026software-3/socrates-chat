@@ -123,7 +123,7 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
   await expect(page.getByTestId('voice-row')).toBeVisible()
   const voice = (await area.boundingBox())!
   expect(voice.height).toBeLessThanOrEqual(limit)
-  for (const name of ['切換到文字', '語音設定', '完成收音']) {
+  for (const name of ['語音設定', '切換到文字']) {
     const box = (await page.getByRole('button', { name }).boundingBox())!
     expect(box.width).toBeGreaterThanOrEqual(44)
     expect(box.height).toBeGreaterThanOrEqual(44)

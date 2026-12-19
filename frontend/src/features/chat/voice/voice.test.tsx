@@ -748,8 +748,9 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     await input()
     await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     const row = await screen.findByTestId('voice-row')
-    expect(within(row).getByRole('button', { name: '切換到文字' })).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: '完成收音' })).toBeInTheDocument()
+    // 最右邊的 ■ 就是結束語音、回到文字；沒有另一顆鍵盤鈕，自動送出開著時也沒有「立即送出」（2026-12-20）
+    expect(within(row).getAllByRole('button').at(-1)).toHaveAccessibleName('切換到文字')
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['語音設定', '切換到文字'])
     expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: '自動送出' })).not.toBeInTheDocument()
     await userEvent.click(within(row).getByRole('button', { name: '語音設定' }))
@@ -799,7 +800,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     renderChat()
     await input()
     await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
-    await userEvent.click(await screen.findByRole('button', { name: '完成收音' }))
+    await screen.findByTestId('voice-row')
     await new Promise((r) => setTimeout(r, 80))
     expect(posted).toEqual([])
     expect(screen.getByText('聆聽中…請說話')).toBeInTheDocument()
@@ -818,7 +819,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     FakeRecognition.last.say('不要自動送出', true)
     await new Promise((r) => setTimeout(r, 100))
     expect(posted).toEqual([])
-    await userEvent.click(screen.getByRole('button', { name: '完成收音' }))
+    await userEvent.click(screen.getByRole('button', { name: '立即送出' }))
     await waitFor(() => expect(posted).toEqual([{ content: '不要自動送出', source: 'speech-browser', language: 'zh-TW' }]))
   })
 
@@ -987,7 +988,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await screen.findByText('聆聽中…請說話')
 
     FakeRecognition.last.say('等等我有問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     await new Promise((r) => setTimeout(r, 20))
     expect(chat.posted).toHaveLength(1)
 
@@ -1091,7 +1092,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last.say('等等我有問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
 
     chat.fail()
     expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
@@ -1113,7 +1114,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last.say('我的問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     chat.fail()
     await userEvent.click(await screen.findByRole('button', { name: '重試' }))
     expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
@@ -1131,7 +1132,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await screen.findByRole('button', { name: '重試' })
 
     FakeRecognition.last.say('失敗之後才說完', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(chat.posted).toHaveLength(1)
 
@@ -1147,7 +1148,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last.say('先留著', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     await userEvent.click(screen.getByRole('button', { name: '切換到文字' }))
     chat.finish()
     await new Promise((r) => setTimeout(r, 20))
@@ -1179,7 +1180,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await screen.findByText(/第一句/u)
     await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last.say('插話', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     chat.push(delta('二句。'))
     chat.finish()
     await waitFor(() => expect(chat.posted).toHaveLength(2))

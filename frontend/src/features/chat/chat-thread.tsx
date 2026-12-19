@@ -7,7 +7,7 @@ import {
   useAuiState,
   type TextMessagePartComponent,
 } from '@assistant-ui/react'
-import { ArrowDown, RefreshCw, Send, Volume2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, RefreshCw, Volume2 } from 'lucide-react'
 import { useCallback, useState, type ReactNode, type RefObject } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -280,7 +280,7 @@ function ChatComposer({
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>
             <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={disabled || running ? '' : undefined}
-              {...(disabled || running ? { disabled: true } : {})}><Send aria-hidden /></VeduteButton>
+              {...(disabled || running ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
           </ComposerPrimitive.Send>,
         }}
       />
