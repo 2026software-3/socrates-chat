@@ -2,8 +2,11 @@ name: Staging sync
 
 # 為什麼用 GitHub App token 而不是 GITHUB_TOKEN：GITHUB_TOKEN 推送或開的 PR 不會觸發其他 workflow，CI 與 required checks 不會跑。
 # 為什麼放在 main：schedule 只會跑預設分支上的 workflow；腳本也取自 main，不取自 deploy 分支上的 commit。
-# 設定（GitHub App、variables、secrets）由 scripts/setup-staging-sync.sh 帶著做。
+# 設定（GitHub App、variables、secrets）由 scripts/ops/setup-staging-sync.sh 帶著做。
 on:
+  # 每次合併進 main 就同步，衝突只牽涉一個 PR、作者剛改完還記得；排程留著補漏（例如推送當下 staging 正在改）。
+  push:
+    branches: [main]
   schedule:
     # 01:23 Asia/Taipei。刻意不設整點：GitHub 在整點高負載時會延後甚至丟棄排程。
     - cron: "23 17 * * *"
@@ -21,6 +24,7 @@ on:
 permissions:
   contents: read
 
+# 連續合併時只留最新一次排隊：每次都從 staging 現況重建同步分支、合入當下的 main，跑最新的就涵蓋前面的。
 concurrency:
   group: staging-sync
   cancel-in-progress: false
@@ -29,7 +33,7 @@ jobs:
   sync:
     name: Sync main into staging
     # 只在 main 上跑：workflow_dispatch 可以指定其他分支，那個分支上的 workflow 檔就能拿到私鑰。
-    # 私鑰另外放在只允許 main 的 environment（staging-sync，由 scripts/setup-staging-sync.sh 建立），兩道一起擋。
+    # 私鑰另外放在只允許 main 的 environment（staging-sync，由 scripts/ops/setup-staging-sync.sh 建立），兩道一起擋。
     if: github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
     environment: staging-sync
     runs-on: ubuntu-latest

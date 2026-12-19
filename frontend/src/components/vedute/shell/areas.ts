@@ -1,3 +1,4 @@
+import { openScreens } from '@/lib/open-screens'
 import type { MessageKey } from '@/i18n'
 import type { Roles } from '@/lib/types'
 import type { PlateId } from './plates'
@@ -45,7 +46,7 @@ export type ShellArea = {
 export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
   student: [
     { id: 'classrooms', numeral: 'I', to: '/', labelKey: 'shell.area.student.classrooms', building: 'basilica' },
-    { id: 'practice', numeral: 'II', to: '/#practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
+    { id: 'practice', numeral: 'II', to: '/practice', labelKey: 'shell.area.student.practice', building: 'vesta' },
     { id: 'conversations', numeral: 'III', to: '/conversations', labelKey: 'shell.area.student.conversations', building: 'rostra' },
     {
       id: 'tasks',
@@ -58,10 +59,15 @@ export const AREAS_BY_ROLE: Record<ShellRole, ShellArea[]> = {
     {
       id: 'companion',
       numeral: 'V',
-      to: '/parts',
+      to: openScreens.companion ? '/companion' : '/parts',
       labelKey: 'shell.area.student.companion',
       shortLabelKey: 'shell.area.student.companion.short',
       building: 'castor',
+      subTabs: openScreens.companion ? [
+        { to: '/companion', labelKey: 'companion.looks' },
+        { to: '/companion/dress', labelKey: 'companion.dress' },
+        { to: '/parts', labelKey: 'companion.store' },
+      ] : undefined,
     },
     {
       id: 'profile',
@@ -205,10 +211,12 @@ export function resolveCurrentArea(role: ShellRole, pathname: string, hash: stri
 
   if (role === 'student') {
     if (pathname === '/') return hash === '#practice' ? byId('practice') : byId('classrooms')
+    if (matchesPrefix(pathname, '/classrooms')) return byId('classrooms')
+    if (matchesPrefix(pathname, '/practice')) return byId('practice')
     if (matchesPrefix(pathname, '/topics')) return byId('classrooms')
     if (matchesPrefix(pathname, '/conversations')) return byId('conversations')
     if (matchesPrefix(pathname, '/tasks')) return byId('tasks')
-    if (matchesPrefix(pathname, '/parts')) return byId('companion')
+    if (matchesPrefix(pathname, '/companion') || matchesPrefix(pathname, '/parts')) return byId('companion')
     if (matchesPrefix(pathname, '/account')) return byId('profile')
     return undefined
   }

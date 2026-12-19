@@ -5844,7 +5844,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／invalid_request",
+            "description": "invalid_name／invalid_kind／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -5998,7 +5998,7 @@
             }
           },
           "400": {
-            "description": "invalid_name／invalid_service_url／service_url_not_internal／invalid_status／invalid_request",
+            "description": "invalid_name／invalid_service_url／service_url_not_internal／session_url_requires_https／invalid_status／invalid_request",
             "content": {
               "application/json": {
                 "schema": {
@@ -6496,11 +6496,22 @@
         "tags": [
           "auth"
         ],
-        "summary": "導向 Google 授權頁",
+        "summary": "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
         "operationId": "login",
+        "parameters": [
+          {
+            "name": "canonical",
+            "in": "query",
+            "description": "已導到 `GOOGLE_REDIRECT_URL` 的主機（由本端點自己加上，前端不用帶）",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "303": {
-            "description": "重新導向到 Google"
+            "description": "重新導向到 Google；從 GOOGLE_REDIRECT_URL 以外的主機開始時，先導到該主機的這個端點"
           },
           "500": {
             "description": "系統錯誤（`internal`）",
@@ -8867,6 +8878,126 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/catalog/activities/{id}/topics/{topic_id}/books": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "學生讀取活動內題目的教師推薦書單",
+        "operationId": "student_activity_list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "啟用中的推薦書目清單",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudentBook"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
                 }
               }
             }
@@ -11570,6 +11701,120 @@
           },
           "409": {
             "description": "classroom_archived / conversation_ended / reply_in_progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/conversations/{id}/messages/{message_id}/edit": {
+      "post": {
+        "tags": [
+          "conversations"
+        ],
+        "summary": "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
+        "description": "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+        "operationId": "edit_message",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "對話 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "description": "所選的學生訊息 ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditedMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_message / invalid_language",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found：對話或訊息不存在，或不屬於自己",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）",
             "content": {
               "application/json": {
                 "schema": {
@@ -17759,6 +18004,7 @@
         "type": "object",
         "required": [
           "id",
+          "conversation_number",
           "title_pending",
           "title",
           "description",
@@ -17808,6 +18054,11 @@
           },
           "converge_ready": {
             "type": "boolean"
+          },
+          "conversation_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "這位學生的第幾場對話（「TAV.」版號），從 1 起算；建立時由資料庫編號，之後不變，號碼可能不連續"
           },
           "created_at": {
             "type": "string",
@@ -18417,6 +18668,31 @@
           },
           "scale": {
             "type": "string"
+          }
+        }
+      },
+      "EditedMessage": {
+        "type": "object",
+        "required": [
+          "content",
+          "last_message_id"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "修改後的內容；限制與一般送出相同"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "同一般送出：這一回合的對話語言，省略時沿用對話目前的語言"
+          },
+          "last_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "前端畫面上最後一則訊息的 ID。與資料庫不同時拒絕：另一個分頁已經送出或編輯過，畫面已過期"
           }
         }
       },
@@ -19885,14 +20161,21 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "`asr` 或 `tts`"
+            "description": "`asr`、`tts` 或 `session`（獨立語音節點，S-21）"
           },
           "name": {
             "type": "string"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session`：節點要求的 bearer 密鑰。保存時加密，回應不會顯示內容；空白或不傳就是沒有密鑰。"
+          },
           "url": {
             "type": "string",
-            "description": "OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`，主機必須是內網"
+            "description": "`asr`／`tts`：OpenAI 相容的 base URL（含 `/v1`），`http://` 或 `https://`；\n`session`：節點的 `http(s)://host:port`（不含路徑），`http://` 只限本機與 tailnet 位址（`VOICE_NODE_ALLOW_INSECURE_HTTP=1` 時不限）。主機必須是內網"
           }
         }
       },
@@ -21094,6 +21377,13 @@
             ],
             "description": "`active`／`draining`／`disabled`"
           },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只能用於 `session` 種類：新的密鑰；空白表示清除；不傳就不動，\n但 `url` 的通訊協定、主機或埠改變時會清除"
+          },
           "url": {
             "type": [
               "string",
@@ -21112,7 +21402,8 @@
           "status",
           "healthy",
           "in_flight",
-          "read_only"
+          "read_only",
+          "token_set"
         ],
         "properties": {
           "healthy": {
@@ -21130,7 +21421,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`asr`／`tts`"
+            "description": "`asr`／`tts`／`session`"
           },
           "name": {
             "type": "string"
@@ -21142,6 +21433,10 @@
           "status": {
             "type": "string",
             "description": "`active`／`draining`／`disabled`"
+          },
+          "token_set": {
+            "type": "boolean",
+            "description": "是否已設定節點密鑰（只回報有沒有，不回報內容）"
           },
           "url": {
             "type": "string"
@@ -21496,6 +21791,13 @@
               "description_pending": {
                 "type": "boolean"
               },
+              "publisher_name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "活動建立者（發布人）顯示名稱；帳號已刪除或未設定時為 null"
+              },
               "title_pending": {
                 "type": "boolean"
               },
@@ -21510,6 +21812,52 @@
           }
         ],
         "description": "學生看到的活動：活動本身加上所屬教室名稱（供前端依教室分組，S-14）、每題進度與整體完成度。"
+      },
+      "StudentBook": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "authors": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isbn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recommendation_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "StudentImportError": {
         "type": "object",
