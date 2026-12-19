@@ -10,6 +10,60 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/achievements": {
+      "get": {
+        "tags": [
+          "achievements"
+        ],
+        "summary": "我的成就",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "啟用中的成就，以及已停用但本人已解鎖的成就；依顯示排序",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudentAchievement"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/activities": {
       "get": {
         "tags": [
@@ -21499,6 +21553,81 @@
           },
           "status": {
             "$ref": "#/components/schemas/EventStatus"
+          }
+        }
+      },
+      "StudentAchievement": {
+        "type": "object",
+        "required": [
+          "id",
+          "condition_type",
+          "enabled",
+          "name",
+          "description",
+          "progress",
+          "levels"
+        ],
+        "properties": {
+          "condition_type": {
+            "type": "string",
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Localized",
+            "description": "`{n}` 以該級的 `threshold` 代入"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "`false` 表示已停用；只有本人解鎖過才會出現，且 `levels` 只含已解鎖的等級"
+          },
+          "id": {
+            "type": "string"
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudentAchievementLevel"
+            }
+          },
+          "name": {
+            "$ref": "#/components/schemas/Localized",
+            "description": "翻譯待完成的語言會是管理者輸入的原文"
+          },
+          "progress": {
+            "type": "integer",
+            "format": "int64",
+            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
+          }
+        }
+      },
+      "StudentAchievementLevel": {
+        "type": "object",
+        "required": [
+          "level",
+          "threshold",
+          "points"
+        ],
+        "properties": {
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "該級目前設定的點數；管理者修改後，不等於先前解鎖時實際入帳的點數"
+          },
+          "threshold": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "unlocked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "本人解鎖這一級的時間；`null` 表示尚未解鎖"
           }
         }
       },
