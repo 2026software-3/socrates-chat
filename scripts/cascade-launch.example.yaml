@@ -4,7 +4,6 @@
 # 密碼不寫在這份檔案裡：LLM 節點用 api_key_env 指定「環境變數名稱」，啟動 cascade 的行程必須有同名環境變數，
 # 值要和後端的 CASCADE_LLM_TOKEN 相同（兩邊自己產生同一個，例如 openssl rand -hex 32）。
 #
-# 瘦身 cascade：GPU 只放 Kokoro TTS；ASR 為 CPU whisper，LLM 走後端的內部端點，打斷裁切到句子邊界。
 # TTS、Whisper、轉接層由各自的腳本啟動，這裡不寫 services。
 # 轉接層（docker/cascade/tts_adapter.py）把 /v1/audio/transcriptions 轉給 scripts/whisper-server.py，
 # 把 /v1/audio/speech 轉給 TTS 服務，所以 asr 與 tts 的 base_url 都指向它。

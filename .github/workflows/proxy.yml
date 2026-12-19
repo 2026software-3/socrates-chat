@@ -1,6 +1,5 @@
 name: Proxy
 
-# 反向代理（S-16）的設定或驗證腳本有變動時，用假後端跑一遍 scripts/verify-proxy.sh
 on:
   push:
     branches: [main]

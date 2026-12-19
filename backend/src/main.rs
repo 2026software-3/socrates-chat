@@ -1,19 +1,29 @@
-use std::{num::NonZeroU32, sync::Arc, time::Duration};
+#![warn(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
+
+use std::{num::NonZeroU32, process::ExitCode, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
-    AppState, ai::OpenAiProvider, app, auth_store, catalog, complaints, config::Config, demo,
-    identity::GoogleIdentity, logging, password, radar_store, service_monitor, summary,
-    summary_translation,
+    AppState, ai::SystemAiUnavailable, ai::job_store, app, auth::identity::GoogleIdentity,
+    auth::password, auth::store as auth_store, catalog, complaints, config::Config, demo, error,
+    healthcheck, observability::logging, observability::service_monitor,
+    radar::store as radar_store, startup_retry, summary, summary::translation,
 };
-use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
-async fn main() {
-    logging::json_subscriber()
-        .with_env_filter(logging::env_filter(
-            std::env::var("RUST_LOG").ok().as_deref(),
-        ))
-        .init();
+async fn main() -> ExitCode {
+    // 容器健康檢查（compose 的 healthcheck 呼叫）。放在日誌初始化之前，只回傳退出碼。
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let listen = std::env::var("LISTEN_ADDR").ok();
+        let target = healthcheck::target_from_listen_addr(listen.as_deref());
+        return if healthcheck::probe(target).await {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    logging::init_from_env().expect("invalid logging configuration");
+    logging::install_panic_hook();
 
     let config = Config::from_env().expect("invalid configuration");
     let retired = socrates_chat_backend::config::retired_key_variables(|name| {
@@ -25,72 +35,102 @@ async fn main() {
             "host API key settings are no longer used; manage AI keys in the admin and teacher UI"
         );
     }
-    let pool = PgPoolOptions::new()
-        .max_connections(10)
-        .connect(&config.database_url)
-        .await
-        .expect("failed to connect to database");
-    // 正式環境的 migration 於部署前單獨執行（S-09.3）；本機開發可設 RUN_MIGRATIONS=true。
-    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true") {
-        sqlx::migrate!()
-            .run(&pool)
-            .await
-            .expect("failed to run migrations");
+    // 主機重開機時網路或 DNS 可能還沒就緒：有上限地重試，超過預算才以錯誤結束（見 startup_retry）。
+    let pool = match startup_retry::connect_database(
+        &config.database_url,
+        config.database_max_connections,
+    )
+    .await
+    {
+        Ok(pool) => pool,
+        Err(class) => {
+            tracing::error!(class = %class, "giving up: database unavailable at startup");
+            return ExitCode::FAILURE;
+        }
+    };
+    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true")
+        && let Err(class) = startup_retry::run_migrations(&pool).await
+    {
+        tracing::error!(class = %class, "giving up: migrations failed at startup");
+        return ExitCode::FAILURE;
     }
-    // 重啟前進行中的總結不會繼續產生：標記為失敗，讓學生可以重試
     match summary::recover_orphaned(&pool).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(count = n, "marked orphaned summaries as failed"),
-        Err(_) => tracing::error!("failed to recover orphaned summaries"),
+        Err(e) => {
+            tracing::error!(class = %error::db_error_class(&e), "failed to recover orphaned summaries")
+        }
+    }
+    if socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
+        .await
+        .is_err()
+    {
+        tracing::error!("failed to recover orphaned book recommendations");
     }
     // 重啟前卡住的雷達圖計算同樣標記為失敗；還在時限內的留給可能仍在執行的實例
     match radar_store::recover_orphaned(&pool, config.generation_stale_secs()).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(count = n, "marked orphaned radar results as failed"),
-        Err(_) => tracing::error!("failed to recover orphaned radar results"),
+        Err(e) => {
+            tracing::error!(class = %error::db_error_class(&e), "failed to recover orphaned radar results")
+        }
     }
-    // 內建題目（電車難題）：已存在時不動它
-    if catalog::seed_builtin_topics(&pool).await.is_err() {
-        tracing::error!("failed to seed built-in topics");
+    match job_store::recover_orphaned(&pool, config.generation_stale_secs()).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(count = n, "marked orphaned AI jobs as failed"),
+        Err(e) => {
+            tracing::error!(class = %error::db_error_class(&e), "failed to recover orphaned AI jobs")
+        }
     }
-    // 首位管理者的內建帳號：初始密碼來自環境變數，已存在的帳號不會被重設（S-01.3）
+    if let Err(e) = catalog::seed_builtin_topics(&pool).await {
+        tracing::error!(class = %error::db_error_class(&e), "failed to seed built-in topics");
+    }
     if let Some(initial) = &config.admin_initial_password {
         let hash = password::hash(initial).expect("failed to hash ADMIN_INITIAL_PASSWORD");
         match auth_store::bootstrap_admins(&pool, &config.admin_emails, &hash).await {
             Ok(n) => tracing::info!(created = n, "bootstrapped admin accounts"),
-            Err(_) => tracing::error!("failed to bootstrap admin accounts"),
+            Err(e) => {
+                tracing::error!(class = %error::db_error_class(&e), "failed to bootstrap admin accounts")
+            }
         }
     }
-    // 示範模式：固定密碼的示範教師與學生（不含管理者）；每次啟動都重設回公開的密碼
     if config.demo_mode {
         match demo::seed_accounts(&pool).await {
             Ok(()) => tracing::warn!("DEMO_MODE is on: public demo accounts are active"),
-            Err(_) => tracing::error!("failed to seed demo accounts"),
+            Err(e) => {
+                tracing::error!(class = %error::db_error_class(&e), "failed to seed demo accounts")
+            }
         }
     }
-    let identity = GoogleIdentity::discover(
+    let identity = GoogleIdentity::new(
         &config.google_client_id,
         &config.google_client_secret,
         &config.google_redirect_url,
     )
-    .await
-    .expect("failed to discover Google OIDC configuration");
+    .expect("invalid Google OIDC settings");
 
     let addr = config.listen_addr.clone();
-    let ai = OpenAiProvider::new(
-        &config.openai_base_url,
-        config.openai_keys.clone(),
-        &config.openai_model,
+    let ai = SystemAiUnavailable::new(&config.openai_model);
+    let mut state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    if let Some(engine) = socrates_chat_backend::voice::orchestrator::VoiceEngine::from_config(
+        &state.config.voice_direct,
+        &state.pool,
+        &state.voice_service_nodes,
     )
-    .with_fallbacks(config.openai_fallback_models.clone())
-    .with_reasoning_effort(config.openai_reasoning_effort.clone());
-    let state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
+    .expect("invalid voice orchestrator configuration")
+    {
+        state = state.with_voice_engine(engine);
+    }
     state.spawn_housekeeping();
+    socrates_chat_backend::catalog::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
-    // 重啟前寄到一半的客訴通知信：把逾時仍是 pending 的重新排入寄信
     match complaints::requeue_stale(&state).await {
         0 => {}
         n => tracing::warn!(count = n, "requeued stale complaint mails"),
+    }
+    match socrates_chat_backend::announcements::resume_pending_translations(&state).await {
+        0 => {}
+        n => tracing::info!(count = n, "rescheduled pending announcement translations"),
     }
     if let Ok(seconds) = std::env::var("SUMMARY_TRANSLATION_RETRY_SECS")
         && !seconds.trim().is_empty()
@@ -99,22 +139,39 @@ async fn main() {
             .trim()
             .parse()
             .expect("invalid SUMMARY_TRANSLATION_RETRY_SECS");
-        summary_translation::spawn_worker(
-            state.clone(),
-            Duration::from_secs(u64::from(seconds.get())),
-        );
+        translation::spawn_worker(state.clone(), Duration::from_secs(u64::from(seconds.get())));
     }
-    socrates_chat_backend::topic_dimensions::spawn(&state, catalog::TROLLEY_TOPIC_ID, "zh-TW");
+    socrates_chat_backend::catalog::topic_dimensions::spawn(
+        &state,
+        catalog::TROLLEY_TOPIC_ID,
+        "zh-TW",
+    );
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("failed to bind listener");
     tracing::info!("listening on {addr}");
 
-    // ConnectInfo 提供 TCP 對端位址，登入的 IP 限流要用（S-08.2）
+    if let Some(internal) = state.config.internal_listen_addr {
+        let listener = tokio::net::TcpListener::bind(internal)
+            .await
+            .expect("failed to bind internal listener");
+        tracing::info!("internal listener on {internal}");
+        let router = socrates_chat_backend::internal_app(state.clone());
+        tokio::spawn(async move {
+            if axum::serve(listener, router).await.is_err() {
+                tracing::error!("internal listener stopped");
+            }
+        });
+    }
+    socrates_chat_backend::voice::nodes::spawn(&state);
+    socrates_chat_backend::voice::service_nodes::spawn(&state);
+
+    // ConnectInfo 提供 TCP 對端位址，登入的 IP 限流要用
     axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await
     .expect("server error");
+    ExitCode::SUCCESS
 }

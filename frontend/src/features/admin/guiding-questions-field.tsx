@@ -4,11 +4,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useT } from '@/i18n'
 
-/** 題目的引導問題上限：最多 5 個、每個最多 200 字（S-04.8）；後端同樣限制。 */
 export const MAX_GUIDING_QUESTIONS = 5
 export const MAX_GUIDING_QUESTION_LENGTH = 200
 
-/** 題目表單的引導問題清單：新增、移除、上下排序，並顯示數量與字數。空白項目由呼叫端在送出時略過。 */
 export function GuidingQuestionsField({
   idPrefix,
   value,

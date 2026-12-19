@@ -10,7 +10,7 @@ import { server } from '@/test/server'
 
 const roster = [
   student('active@example.com', { display_name: 'Ada', completed_conversations: 3 }),
-  student('later@example.com', { id: null, has_account: false }),
+  student('later@example.com', { has_account: false }),
   student('off@example.com', { disabled: true }),
 ]
 
@@ -39,7 +39,6 @@ describe('student account management', () => {
     expect(screen.queryByRole('button', { name: /停用 /u })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /復原 /u })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /重設/u })).not.toBeInTheDocument()
-    // 教師可以刪除學生帳號與移出名單
     expect(screen.getByRole('button', { name: '刪除 active@example.com 的帳號' })).toBeInTheDocument()
   })
 
@@ -54,7 +53,6 @@ describe('student account management', () => {
     )
     renderTeacherPage(<RosterPage />, undefined, { admin: true })
     await screen.findByText('active@example.com')
-    // 沒有帳號的學生沒有停用按鈕
     expect(screen.queryByRole('button', { name: '停用 later@example.com' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '停用 active@example.com' }))
     const dialog = await screen.findByRole('alertdialog')

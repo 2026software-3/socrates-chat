@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { RouteErrorBoundary } from '@/app/route-error-boundary'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 
-// 重新部署後，舊分頁要載入的 chunk 已經不存在
 const Broken = lazy(() => Promise.reject(new Error('Failed to fetch dynamically imported module')))
 
 function Harness({ onRetry }: { onRetry: () => void }) {

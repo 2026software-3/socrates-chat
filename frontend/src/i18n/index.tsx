@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { bookMessages } from '@/features/books/messages'
 import { accountMessages } from '@/features/account/messages'
 import { adminMessages } from '@/features/admin/messages'
 import { announcementsMessages } from '@/features/announcements/messages'
@@ -6,11 +7,13 @@ import { keysMessages } from '@/features/keys/messages'
 import { notificationMessages } from '@/features/notifications/messages'
 import { authMessages } from '@/features/auth/messages'
 import { chatMessages } from '@/features/chat/messages'
+import { recommendationMessages } from '@/features/chat/recommendation-messages'
 import { classroomsMessages } from '@/features/classrooms/messages'
 import { complaintMessages } from '@/features/complaints/messages'
 import { voiceMessages } from '@/features/chat/voice/messages'
 import { dashboardMessages } from '@/features/dashboard/messages'
 import { studentMessages } from '@/features/student/messages'
+import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { teacherMessages } from '@/features/teacher/messages'
@@ -18,14 +21,16 @@ import { common } from '@/i18n/common.messages'
 import { DEFAULT_LANG, isLang, pickLang, type Lang } from '@/i18n/define'
 import { isApiError } from '@/lib/api'
 
-// 新增功能時：在該功能目錄建立 messages.ts，再加進這裡。
 const bundles = [
   common,
+  bookMessages,
   authMessages,
   studentMessages,
+  companionMessages,
   taskMessages,
   purchaseMessages,
   chatMessages,
+  recommendationMessages,
   classroomsMessages,
   voiceMessages,
   dashboardMessages,
@@ -58,7 +63,6 @@ export function translate(lang: Lang, key: MessageKey, vars?: Record<string, str
   return vars ? text.replace(/\{(\w+)\}/g, (m, name: string) => String(vars[name] ?? m)) : text
 }
 
-/** 後端錯誤 → 已翻譯的訊息（後端只回 code，S-12.1）。 */
 export function errorText(t: TFunction, err: unknown): string {
   if (!isApiError(err)) return t('error.unknown')
   const key = `error.${err.code}` as MessageKey
@@ -92,7 +96,6 @@ export function I18nProvider({ children, initial }: { children: ReactNode; initi
     try {
       localStorage.setItem(STORAGE_KEY, l)
     } catch {
-      // 忽略
     }
   }, [])
 

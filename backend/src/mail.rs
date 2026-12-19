@@ -1,13 +1,7 @@
-//! 客訴通知信（S-17.3）：SMTP 設定與寄送。寄信只用於客訴通知。
-//!
-//! 設定全部來自環境變數；缺 SMTP 主機、寄件人或收件信箱任何一項就視為沒啟用（`smtp` 為 `None`），
-//! 客訴照常保存、寄信狀態為 `skipped`。日誌只記客訴編號與結果的類別，不記描述、收件信箱或憑證。
-
 use std::{env, fmt};
 
 use crate::config::ConfigError;
 
-/// SMTP 連線加密方式（`SMTP_SECURITY`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
     /// 先明文連線再升級（埠 587），預設。
@@ -28,7 +22,6 @@ impl Security {
     }
 }
 
-/// 寄信設定。`Debug` 不印出密碼與收件信箱。
 #[derive(Clone)]
 pub struct SmtpConfig {
     pub host: String,
@@ -38,7 +31,6 @@ pub struct SmtpConfig {
     pub security: Security,
     /// 寄件人，例如 `Socrates <noreply@example.edu>`。
     pub from: String,
-    /// 收件信箱（可多個）。
     pub to: Vec<String>,
 }
 
@@ -113,7 +105,6 @@ impl SmtpConfig {
         if self.to.is_empty() {
             return Err(ConfigError("COMPLAINT_TO has no address".to_string()));
         }
-        // 錯誤訊息不帶位址本身，避免把收件信箱寫進啟動日誌
         self.from
             .parse::<Mailbox>()
             .map_err(|_| ConfigError("invalid value for SMTP_FROM".to_string()))?;
@@ -130,7 +121,6 @@ impl SmtpConfig {
     }
 }
 
-/// 客訴信的內容。只有這些欄位進得了信：沒有學號、電子郵件與對話原文（S-17.3）。
 pub struct ComplaintMail {
     pub id: uuid::Uuid,
     pub category: String,
@@ -144,7 +134,6 @@ pub struct ComplaintMail {
 }
 
 impl ComplaintMail {
-    /// 標題只有固定格式（編號與類別），不含描述。
     pub fn subject(&self) -> String {
         format!("Complaint {} ({})", self.id, self.category)
     }
@@ -169,14 +158,10 @@ impl ComplaintMail {
     }
 }
 
-/// 寄信失敗的類別；日誌只記這個，不記伺服器回應（可能含收件信箱）或憑證。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendFailure {
-    /// 設定的位址組不成信
     Build,
-    /// 連線逾時或整體逾時
     Timeout,
-    /// 連線、加密、認證或伺服器拒絕
     Transport,
 }
 
@@ -190,7 +175,6 @@ impl SendFailure {
     }
 }
 
-/// 整封信從連線到送完的上限，避免背景工作卡在壞掉的 SMTP 伺服器上。
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub async fn send(config: &SmtpConfig, mail: &ComplaintMail) -> Result<(), SendFailure> {
@@ -255,8 +239,6 @@ mod tests {
     #[test]
     fn debug_output_has_no_credentials_or_recipients() {
         let text = format!("{:?}", config());
-        // 失敗訊息只報第幾個欄位，不把憑證或整段 Debug 輸出印出來：
-        // 這個測試要保證的就是它們不會出現在任何輸出裡
         for (i, secret) in [
             "mailer-user",
             "p4ssw0rd-secret",

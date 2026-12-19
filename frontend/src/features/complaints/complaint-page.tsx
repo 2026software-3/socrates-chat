@@ -10,13 +10,8 @@ import { api } from '@/lib/api'
 
 export const CATEGORIES = ['connection', 'voice', 'content', 'other'] as const
 export type Category = (typeof CATEGORIES)[number]
-/** 與後端 `complaints.description` 的上限一致（字元數）。 */
 export const MAX_DESCRIPTION = 2000
 
-/**
- * 回報問題（S-17）：學生與教師送出，內容以電子郵件寄給管理者；送出後不能追蹤也不會有回覆。
- * 從對話頁進入時網址帶 `?conversation=<id>`，只附上編號，不附對話內容。
- */
 export function ComplaintPage() {
   const t = useT()
   const [params] = useSearchParams()

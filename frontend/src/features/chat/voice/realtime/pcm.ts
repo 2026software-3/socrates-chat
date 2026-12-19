@@ -7,10 +7,6 @@ function toInt16(sample: number): number {
   return Math.round(clipped < 0 ? clipped * 32768 : clipped * 32767)
 }
 
-/**
- * 回傳把 `fromRate` 的音訊降到 `toRate` 的函式，狀態跨幀保留，幀的邊界不會累積誤差。
- * 以區間平均兼作低通濾波；這是給語音辨識的，不追求音質。
- */
 export function createDownsampler(fromRate: number, toRate: number): (samples: Float32Array) => Int16Array {
   const step = fromRate / toRate
   let sum = 0

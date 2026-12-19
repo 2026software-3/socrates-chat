@@ -1,16 +1,11 @@
-/** 把串流來的 PCM 接續排程到 Web Audio；只負責發聲，不知道回合或打斷的存在。 */
-
-/** 第一段的緩衝：太短會在網路抖動時斷音。 */
 const START_LEAD_S = 0.1
 
 type Scheduled = { source: AudioBufferSourceNode; start: number; duration: number }
 
 export type PcmPlayer = {
   push: (samples: Int16Array) => void
-  /** 立刻停止並丟掉所有片段，聽到的時間歸零；不會觸發 `onIdle`。 */
   clear: () => void
   busy: () => boolean
-  /** 這一輪實際唸出的毫秒數，不含片段之間斷音的時間。 */
   playedMs: () => number
 }
 

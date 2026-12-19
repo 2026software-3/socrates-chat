@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react'
+import { useWatchedJob } from '@/features/jobs/use-watched-job'
+import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -16,6 +18,7 @@ type Language = (typeof languages)[number]
 type Localized = { zh_tw: string; en: string; es: string }
 type Dimension = { id: string; name: Localized; description: Localized; rubric: string[] }
 type Dimensions = {
+  scale?: "legacy" | "stance"
   dimensions: Dimension[] | null
   locked: boolean
   prompt_version: string | null
@@ -36,11 +39,22 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
   const [actionError, setActionError] = useState<unknown>()
   const view = latest ?? data
 
+  const { running: generating, watch } = useWatchedJob(
+    'topic_dimensions',
+    (scope) => scope.topic_id === topic.id,
+    (outcome) => {
+      if (!outcome.ok) return setActionError(outcome.error)
+      api.get<Dimensions>(path).then(setLatest, setActionError)
+    },
+  )
+
   async function retry() {
     setPending(true)
     setActionError(undefined)
     try {
-      setLatest(await api.post<Dimensions>(`${path}/retry`))
+      const accepted = await api.post<{ job_id: string }>(`${path}/retry`)
+      watch(accepted.job_id)
+      wakeAiJobs()
     } catch (err) {
       setActionError(err)
     } finally {
@@ -60,8 +74,8 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
         {view && !view.dimensions ? (
           <div className="space-y-3">
             <p role="status">{t('admin.dimensions.pending')}</p>
-            <Button disabled={pending} onClick={() => void retry()}>
-              {t(pending ? 'admin.dimensions.generating' : 'admin.dimensions.retry')}
+            <Button disabled={pending || generating} onClick={() => void retry()}>
+              {t(pending || generating ? 'admin.dimensions.generating' : 'admin.dimensions.retry')}
             </Button>
           </div>
         ) : null}
@@ -81,11 +95,18 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
             </div>
             {view.locked ? <p className="text-sm">{t('admin.dimensions.locked')}</p> : null}
             {view.pending_languages.includes(language) ? (
-              <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm">{t('admin.dimensions.translationPending')}</p>
+                {/* 產生時翻譯失敗的語言要能補翻；重試同一個端點，後端只補待完成語言的名稱與說明 */}
+                <Button size="sm" variant="outline" disabled={pending || generating} onClick={() => void retry()}>
+                  {t(pending || generating ? 'admin.dimensions.translating' : 'admin.dimensions.retryTranslation')}
+                </Button>
+              </div>
             ) : null}
             <DimensionsEditor
-              key={`${language}:${view.locked}`}
+              key={`${language}:${view.locked}:${view.pending_languages.join()}`}
               language={language}
+              scoreStart={view.scale === "stance" ? -2 : 1}
               dimensions={view.dimensions}
               rubricEditable={!view.locked && view.rubric_language === language}
               pending={pending}
@@ -119,9 +140,10 @@ export function TopicDimensionsDialog({ topic, close }: { topic: Topic; close: (
 
 type Edit = { id: string; name: string; description: string; rubric?: string[] }
 
-function DimensionsEditor({ language, dimensions, rubricEditable, pending, onSave }: {
+function DimensionsEditor({ language, dimensions, scoreStart, rubricEditable, pending, onSave }: {
   language: Language
   dimensions: Dimension[]
+  scoreStart: number
   rubricEditable: boolean
   pending: boolean
   onSave: (dimensions: Edit[]) => Promise<boolean>
@@ -169,7 +191,7 @@ function DimensionsEditor({ language, dimensions, rubricEditable, pending, onSav
               const id = `dimension-rubric-${draft.id}-${index}`
               return (
                 <div key={id} className="space-y-1">
-                  <Label htmlFor={id}>{t('admin.dimensions.score', { score: index + 1 })}</Label>
+                  <Label htmlFor={id}>{t('admin.dimensions.score', { score: index + scoreStart })}</Label>
                   <Textarea id={id} readOnly={!rubricEditable} maxLength={500} rows={2} value={text}
                     onChange={(event) => change(draft.id, { rubric: draft.rubric.map((value, i) =>
                       i === index ? event.target.value : value) })} />

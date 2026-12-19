@@ -1,10 +1,3 @@
-/**
- * AI 播放期間監聽學生開口（S-05.5）。組合麥克風、分幀與開口偵測；不碰播放，也不管回合，
- * 只在偵測到開口時呼叫 `onSpeech`，由回合管理（`useVoice`）決定要做什麼。
- *
- * 音訊只在瀏覽器內分析，不上傳也不保存（S-05.4）。任何失敗都只是少了自動打斷：
- * 播放照常，「說話」按鈕仍然可用。
- */
 import { BARGE_IN_DETECTOR, BARGE_IN_FRAME_MS, type EchoRisk } from '@/features/chat/voice/config'
 import { selectDspStages, startFrameCapture, type DspStage, type FrameCapture } from '@/features/chat/voice/audio/frame-capture'
 import {
@@ -16,7 +9,6 @@ import {
 } from '@/features/chat/voice/audio/microphone'
 import { createSpeechDetector } from '@/features/chat/voice/audio/speech-detector'
 
-/** AI 語音的發聲途徑：`synthesis` 是 speechSynthesis，`element` 是瀏覽器播放的音訊元素。 */
 export type PlaybackPath = 'synthesis' | 'element'
 
 /**
@@ -40,17 +32,13 @@ export type BargeInStatus = {
 export type BargeInMonitor = {
   /** 在使用者手勢內呼叫：建立並喚醒 AudioContext，之後才能在沒有手勢時啟動。 */
   unlock: () => void
-  /** 開始監聽；AI 開始發聲時呼叫，音量校準才會對到播放。 */
   start: (path: PlaybackPath) => void
-  /** 停止監聽並立刻釋放麥克風。 */
   stop: () => void
-  /** 連 AudioContext 一起釋放；之後要重新 `unlock`。 */
   close: () => void
 }
 
 type Options = {
   onSpeech: () => void
-  /** 只在狀態改變時呼叫，不會每幀觸發。 */
   onStatus: (status: BargeInStatus) => void
   stages?: readonly DspStage[]
 }
@@ -98,7 +86,6 @@ export function createBargeInMonitor({ onSpeech, onStatus, stages = [] }: Option
   // 不看 `state`：前一次 suspend 可能還沒生效，呼叫順序才可靠
   const resume = (c: AudioContext) => c.resume().catch((e: unknown) => console.warn('[voice] audio context did not resume:', e))
 
-  /** 放棄目前這輪監聽；`r` 已經不是目前這輪時什麼都不做。 */
   function abandon(r: Run, failure: BargeInFailure, cause?: unknown) {
     if (r !== run) return
     stop()

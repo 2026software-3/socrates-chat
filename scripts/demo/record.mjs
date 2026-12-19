@@ -1,4 +1,3 @@
-// 錄製 README 用的操作演示影片：學生與 AI 討論 → 產生總結 → 教師看班上分布。
 // 前置：服務已啟動並跑過 scripts/seed-demo.sh（使用其示範帳號，全部是合成資料）。
 // 學生對話會真的呼叫 AI，會產生少量費用，每次 AI 回覆內容也不同。
 // 用法（在 scripts/demo/）：
@@ -47,7 +46,6 @@ const cursorScript = () => {
 
 const pause = (page, ms) => page.waitForTimeout(ms)
 
-/** 移動滑鼠到元素中央再點，讓影片看得到游標移動。 */
 async function click(page, locator) {
   await locator.scrollIntoViewIfNeeded()
   const box = await locator.boundingBox()
@@ -61,7 +59,6 @@ async function type(page, locator, text) {
   await locator.pressSequentially(text, { delay: 60 })
 }
 
-/** 平滑捲動到頁面底部。 */
 async function scrollDown(page, step = 250) {
   for (;;) {
     const done = await page.evaluate((s) => {
@@ -102,7 +99,6 @@ async function studentFlow(page) {
     await type(page, input, text)
     await pause(page, 400)
     await click(page, page.getByRole('button', { name: '送出' }))
-    // 等 AI 串流回覆完成：出現新的 AI 訊息，且輸入框重新可用
     await aiMessages.nth(before).waitFor({ timeout: 60_000 })
     await page.waitForFunction(
       () => !document.querySelector('[data-role="ai"] [role="status"]'),
@@ -115,7 +111,6 @@ async function studentFlow(page) {
   await click(page, page.getByRole('button', { name: '結束討論' }))
   await pause(page, 1200)
   await click(page, page.getByRole('button', { name: '結束並產生總結' }))
-  // 總結區塊會先顯示「正在產生總結…」，等最終主張出現才算產生完成
   await page.getByText('AI 學習總結').waitFor({ timeout: 30_000 })
   await page.getByText('AI 學習總結').scrollIntoViewIfNeeded()
   await page.getByText('最終主張').waitFor({ timeout: 120_000 })
@@ -139,7 +134,6 @@ function convert(webm) {
   const gif = join(OUT_DIR, 'demo.gif')
   const ff = (args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' })
   ff(['-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', '-movflags', '+faststart', mp4])
-  // README 內嵌用的 GIF：加速 1.5 倍、縮小、調色盤降低檔案大小
   ff([
     '-i', webm,
     '-vf', 'setpts=PTS/1.5,fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=5',

@@ -1,7 +1,6 @@
 import type { MessageKey } from '@/i18n'
 
-/** 後端診斷 API 的契約（F-33.1，`GET /api/admin/status`、`GET /api/admin/diagnostics`）。 */
-export type DiagnosticKind = 'ai' | 'login' | 'account_lock'
+export type DiagnosticKind = 'ai' | 'book_source' | 'login' | 'account_lock'
 
 export type FailureClass =
   | 'connection_failed'
@@ -19,6 +18,7 @@ export type FailureClass =
 export type DiagnosticEvent = {
   occurred_at: string
   request_id: string
+  trace_id?: string | null
   kind: DiagnosticKind
   failure_class: FailureClass
   function: string
@@ -55,9 +55,8 @@ export type SystemStatus = {
   recent_errors: DiagnosticEvent[]
 }
 
-export const KINDS: DiagnosticKind[] = ['ai', 'login', 'account_lock']
+export const KINDS: DiagnosticKind[] = ['ai', 'book_source', 'login', 'account_lock']
 
-/** 每種事件類型可能出現的失敗分類，用來限縮篩選選項。 */
 export const CLASSES_BY_KIND: Record<DiagnosticKind, FailureClass[]> = {
   ai: [
     'connection_failed',
@@ -69,18 +68,26 @@ export const CLASSES_BY_KIND: Record<DiagnosticKind, FailureClass[]> = {
     'invalid_output',
     'classroom_ai_unavailable',
   ],
+  book_source: [
+    'connection_failed',
+    'timeout',
+    'invalid_key',
+    'quota_exceeded',
+    'rate_limited',
+    'service_error',
+    'invalid_output',
+  ],
   login: ['invalid_credentials', 'account_disabled'],
   account_lock: ['account_locked'],
 }
 
-export const ALL_CLASSES: FailureClass[] = [
-  ...CLASSES_BY_KIND.ai,
-  ...CLASSES_BY_KIND.login,
-  ...CLASSES_BY_KIND.account_lock,
-]
+export const ALL_CLASSES: FailureClass[] = Array.from(
+  new Set(KINDS.flatMap((kind) => CLASSES_BY_KIND[kind])),
+)
 
 export const KIND_LABEL: Record<DiagnosticKind, MessageKey> = {
   ai: 'admin.diag.kind.ai',
+  book_source: 'admin.diag.kind.book_source',
   login: 'admin.diag.kind.login',
   account_lock: 'admin.diag.kind.account_lock',
 }
@@ -103,12 +110,15 @@ export const FUNCTION_LABEL: Record<string, MessageKey> = {
   chat_reply: 'admin.diag.fn.chat_reply',
   summary: 'admin.diag.fn.summary',
   summary_translation: 'admin.diag.fn.summary_translation',
+  argument_tree: 'admin.diag.fn.argument_tree',
   claim_group: 'admin.diag.fn.claim_group',
   claim_regroup: 'admin.diag.fn.claim_regroup',
   achievement_translation: 'admin.diag.fn.achievement_translation',
   radar_scoring: 'admin.diag.fn.radar_scoring',
   voice_transcription: 'admin.diag.fn.voice_transcription',
   voice_synthesis: 'admin.diag.fn.voice_synthesis',
+  book_search: 'admin.diag.fn.book_search',
+  book_editions: 'admin.diag.fn.book_editions',
   password_login: 'admin.diag.fn.password_login',
   google_login: 'admin.diag.fn.google_login',
 }
@@ -119,13 +129,13 @@ export function isUuid(value: string): boolean {
   return UUID.test(value)
 }
 
-/** 診斷頁的篩選條件；每個欄位都是網址上的查詢參數，所以能從別的頁面直接連過來。 */
 export type Filters = {
   from: string
   to: string
   kind: '' | DiagnosticKind
   failure_class: '' | FailureClass
   request_id: string
+  trace_id: string
   user_id: string
   classroom_id: string
 }
@@ -136,6 +146,7 @@ export const EMPTY_FILTERS: Filters = {
   kind: '',
   failure_class: '',
   request_id: '',
+  trace_id: '',
   user_id: '',
   classroom_id: '',
 }
@@ -159,14 +170,12 @@ export function filtersToParams(filters: Filters): URLSearchParams {
   return params
 }
 
-/** `<input type="datetime-local">` 的值（本地時間）轉成 API 用的 RFC 3339；空白或無法解析回傳 `null`。 */
 export function localToIso(value: string): string | null {
   if (!value) return null
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
-/** 網址上的 RFC 3339 轉回 `datetime-local` 的值。 */
 export function isoToLocal(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''

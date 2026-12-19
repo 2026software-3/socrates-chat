@@ -1,7 +1,9 @@
-//! 教師管理自己的 AI 供應商 API key（F-40.1-BE，#592；S-03.1「多供應商與教師選模型」）。
-//!
-//! 只有教師本人能新增、更換、刪除與測試自己的 key；管理者不能，管理者的檢視與刪除另見 F-40.9。
 //! 他人的 key 與不存在的 key 一律回相同的 404。回應、錯誤與日誌都不含 key 或密文，只回遮蔽識別。
+
+pub mod admin;
+pub mod crypto;
+pub mod store;
+pub mod usage;
 
 use std::time::Duration;
 
@@ -17,20 +19,19 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai_providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck},
     auth::{CurrentUser, RequireTeacher},
     error::ApiError,
-    teacher_key_crypto::KeyCipher,
-    teacher_key_store::{self as store, AddError, TeacherKey},
+    teacher_keys::crypto::KeyCipher,
+    teacher_keys::store::{AddError, TeacherKey},
 };
 
-/// 每位教師在一個時間窗內最多按幾次「測試 key」（會對供應商發出請求）。暫定值，待需求方確認。
+/// 每位教師在一個時間窗內最多按幾次「測試 key」（會對供應商發出請求）。
 pub const KEY_TEST_MAX: usize = 10;
 pub const KEY_TEST_WINDOW: Duration = Duration::from_secs(600);
-/// 每位教師每分鐘最多取幾次模型清單（取清單不產生費用，只擋重複點擊與腳本）。暫定值，待需求方確認。
+/// 每位教師每分鐘最多取幾次模型清單（只擋重複點擊與腳本）。
 pub const MODEL_LIST_MAX_CALLS: usize = 30;
 pub const MODEL_LIST_WINDOW: Duration = Duration::from_secs(60);
-/// 同一供應商有多把 key 時，最多依序試幾把。
 const MODEL_LIST_MAX_KEYS: usize = 3;
 const MAX_KEY_CHARS: usize = 512;
 
@@ -46,7 +47,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/teacher/keys/{id}/test", post(test_key))
 }
 
-/// 只有教師本人（不含只有管理者身分的人）。
 fn teacher_only(cu: &CurrentUser) -> Result<(), ApiError> {
     if cu.roles.teacher {
         Ok(())
@@ -77,7 +77,6 @@ pub(crate) fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
 const INVALID_KEY: ApiError = ApiError::bad_request("invalid_key", "API key 格式不正確");
 const DUPLICATE: ApiError = ApiError::conflict("key_already_exists", "這把 key 已經存在");
 
-/// 去掉前後空白後，必須非空、不超過上限，且不含空白或控制字元。
 pub(crate) fn clean_key(raw: &str) -> Result<&str, ApiError> {
     let key = raw.trim();
     if key.is_empty()
@@ -168,7 +167,7 @@ pub(crate) async fn list_providers(
 ) -> Result<Json<Vec<ProviderItem>>, ApiError> {
     teacher_only(&cu)?;
     Ok(Json(
-        ai_providers::providers()
+        providers::providers()
             .iter()
             .map(|p| ProviderItem {
                 id: p.id,
@@ -216,7 +215,7 @@ pub(crate) async fn add_key(
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<KeyItem>), ApiError> {
     teacher_only(&cu)?;
-    let provider = ai_providers::find(&body.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -309,7 +308,6 @@ pub(crate) async fn test_key(
     let cipher = cipher(&state)?;
     let Some((provider_id, key)) = store::get_secret(&state.pool, cipher, cu.user.id, id).await?
     else {
-        // 清單裡看得到、但解不開（加密金鑰已輪替掉）的 key 一律算連線失敗，不當成不存在
         return if store::owns(&state.pool, cu.user.id, id).await? {
             Ok(Json(KeyTestResult {
                 result: "connection_failed",
@@ -318,7 +316,7 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = ai_providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
+    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -328,8 +326,6 @@ pub(crate) async fn test_key(
     }
     let result = match state.key_verifier.verify_key(provider, key.secret()).await {
         KeyCheck::Usable => {
-            // 測試可用就清掉先前記下的失效／額度／限流狀態，路由不必等冷卻結束；
-            // 連線失敗可能只是網路問題，不改寫狀態
             store::set_status_for(&state.pool, &key, store::KeyStatus::Ok).await?;
             "usable"
         }
@@ -377,7 +373,7 @@ pub(crate) async fn list_models(
     Query(query): Query<ModelsQuery>,
 ) -> Result<Json<ModelList>, ApiError> {
     teacher_only(&cu)?;
-    let provider = ai_providers::find(&query.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -393,10 +389,9 @@ pub(crate) async fn list_models(
     Ok(Json(model_list_for(&state, provider, &keys).await))
 }
 
-/// 依序用最多 `MODEL_LIST_MAX_KEYS` 把 key 向供應商取清單；教師與管理者（系統 key）共用。
 pub(crate) async fn model_list_for(
     state: &AppState,
-    provider: &'static ai_providers::Provider,
+    provider: &'static providers::Provider,
     keys: &[store::UsableKey],
 ) -> ModelList {
     let respond = |status, models| ModelList {

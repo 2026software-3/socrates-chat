@@ -8,15 +8,15 @@ import type { StudentRow } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
+const IMPORTED = { added: 1, existing: 0, errors: 0, invalid: [], credentials: [] }
+
 const emails = ['alice@example.com', 'bob@example.com', 'carol@example.org']
 
-/** 名單上的學生（已有帳號、使用中）。 */
 const rows = (list: string[]) =>
-  list.map((email) => ({ email, display_name: null, id: '11111111-1111-4111-8111-111111111111', has_account: true, disabled: false, completed_conversations: 0 }))
+  list.map((email, i) => ({ email, student_number: `1000000${i}A`, display_name: null, id: '11111111-1111-4111-8111-111111111111', has_account: true, disabled: false, completed_conversations: 0 }))
 
 const students = (room: string) => `/api/classrooms/${room}/students`
 
-/** 學生列表的一頁；`total` 預設為這一頁的筆數。 */
 const studentPage = (list: string[], next: string | null = null, total = list.length) => pageOf(rows(list), next, { total })
 
 function mockRoster(list: string[] = emails) {
@@ -50,7 +50,6 @@ describe('RosterPage', () => {
     )
     setup()
     expect(await screen.findByText('bob@example.com')).toBeInTheDocument()
-    // 人數來自 total，不必先取完所有分頁
     expect(screen.getByText('學生人數：3')).toBeInTheDocument()
     expect(screen.queryByText('carol@example.org')).not.toBeInTheDocument()
     expect(requests).toEqual([''])
@@ -135,7 +134,9 @@ describe('RosterPage', () => {
         return HttpResponse.json({
           added: 2,
           existing: 1,
+          errors: 1,
           invalid: [{ line: 4, reason: 'invalid_format' }],
+          credentials: [],
         })
       }),
     )
@@ -258,7 +259,7 @@ describe('RosterPage', () => {
     server.use(
       http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => {
         calls += 1
-        return calls === 1 ? HttpResponse.json({ added: 1, existing: 0, invalid: [] }) : apiError(403, 'forbidden')
+        return calls === 1 ? HttpResponse.json(IMPORTED) : apiError(403, 'forbidden')
       }),
     )
     setup()
@@ -280,7 +281,7 @@ describe('RosterPage', () => {
         calls += 1
         return calls === 2 ? apiError(500, 'internal') : studentPage(emails)
       }),
-      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => HttpResponse.json({ added: 1, existing: 0, invalid: [] })),
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => HttpResponse.json(IMPORTED)),
     )
     setup()
     await screen.findByText('alice@example.com')
@@ -315,6 +316,7 @@ describe('RosterPage', () => {
         HttpResponse.json({
           added: 1,
           existing: 0,
+          errors: 0,
           invalid: [],
           credentials: [{ student_number: '12345678A', temporary_password: 'ABCD2345WXYZ' }],
         }),
@@ -367,7 +369,6 @@ describe('RosterPage', () => {
     expect(within(dialog).queryByText(/alice@example\.com/)).not.toBeInTheDocument()
   })
 
-  /** 匯入後沒有電子郵件的學生（#413）。 */
   const noEmailStudent = (over: Partial<StudentRow> = {}) =>
     pageOf(
       [
@@ -398,7 +399,6 @@ describe('RosterPage', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText(/王小明（11234567A）/)).toBeInTheDocument()
     expect(within(dialog).getByText(/2026 春季班/)).toBeInTheDocument()
-    // 學號是全域的：重設套用到整個帳號，不只這間教室
     expect(within(dialog).getByText(/整個帳號/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '重設密碼' }))
     expect(await screen.findByLabelText('臨時密碼')).toHaveValue('WXYZ2345ABCD')
@@ -437,7 +437,7 @@ describe('RosterPage', () => {
       http.get(students(ROOM_B), () => studentPage(['zoe@example.com'])),
       http.post('/api/classrooms/:id/roster/import', ({ params }) => {
         target = String(params.id)
-        return HttpResponse.json({ added: 1, existing: 0, invalid: [] })
+        return HttpResponse.json(IMPORTED)
       }),
     )
     setup()
@@ -456,7 +456,7 @@ describe('RosterPage', () => {
     mockRoster()
     server.use(
       http.get(students(ROOM_B), () => studentPage([])),
-      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => HttpResponse.json({ added: 1, existing: 0, invalid: [] })),
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => HttpResponse.json(IMPORTED)),
     )
     setup()
     await screen.findByText('alice@example.com')

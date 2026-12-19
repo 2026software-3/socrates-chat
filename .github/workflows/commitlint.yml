@@ -11,12 +11,15 @@ permissions:
 jobs:
   commitlint:
     name: Conventional Commits
+    # 只檢查進 main 的 PR。進 deploy 分支的 PR（每晚同步、發布、併回）帶的是 main／staging 上早就檢查過的提交，
+    # 整批重檢只會因為舊訊息天天紅；它們的 PR 標題仍由下面的 pr-title 檢查。main 的 required check 不受影響。
+    if: github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: wagoid/commitlint-github-action@v6
+      - uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6
 
   # PRs are squash-merged with the PR title as the commit message, so the title must follow Conventional Commits too.
   pr-title:

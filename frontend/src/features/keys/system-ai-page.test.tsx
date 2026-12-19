@@ -72,7 +72,7 @@ describe('SystemAiPage', () => {
   })
 
   it('lists keys with their usage but never a full key', async () => {
-    await open(overview({ source: 'database', setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x' }, keys: [key] }))
+    await open(overview({ source: 'database', setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', fallbacks: [] }, keys: [key] }))
     await goTo('系統 key')
     const row = (await screen.findByRole('list', { name: '系統 key' })).querySelector('li')!
     expect(row).toHaveTextContent('…aaaa')
@@ -108,7 +108,7 @@ describe('SystemAiPage', () => {
     server.use(
       http.put('/api/admin/system-ai/model', async ({ request }) => {
         puts.push(await request.json())
-        current = overview({ source: 'database', keys: [key], setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x' } })
+        current = overview({ source: 'database', keys: [key], setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', fallbacks: [] } })
         return HttpResponse.json(current)
       }),
       http.delete('/api/admin/system-ai/model', () => {
@@ -122,10 +122,63 @@ describe('SystemAiPage', () => {
     await user.selectOptions(await screen.findByLabelText('供應商', { selector: '#sys-provider' }), 'openai')
     await user.type(screen.getByLabelText('模型 ID', { selector: '#sys-model' }), 'gpt-x')
     await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
-    await waitFor(() => expect(puts).toEqual([{ provider: 'openai', model: 'gpt-x' }]))
+    await waitFor(() => expect(puts).toEqual([{ provider: 'openai', model: 'gpt-x', fallbacks: [] }]))
     expect(await screen.findByText('已儲存系統模型。')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /清除設定/ }))
     await waitFor(() => expect(deleted).toBe(true))
+  })
+
+  it('edits ordered fallbacks across providers and saves them with the primary model', async () => {
+    const puts: unknown[] = []
+    server.use(
+      http.put('/api/admin/system-ai/model', async ({ request }) => {
+        puts.push(await request.json())
+        return HttpResponse.json(overview({ source: 'database', keys: [key] }))
+      }),
+    )
+    await open(
+      overview({
+        source: 'database',
+        keys: [key],
+        setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', fallbacks: [{ provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-a' }] },
+      }),
+    )
+    const user = userEvent.setup()
+    expect(screen.getByText(/備援：Anthropic／claude-a/)).toBeInTheDocument()
+    expect(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-1-model' })).toHaveValue('claude-a')
+    await user.click(screen.getByRole('button', { name: '新增備援' }))
+    expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('供應商', { selector: '#sys-fallback-2-provider' }), 'openai')
+    await user.type(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-2-model' }), ' gpt-y ')
+    await user.click(screen.getByRole('button', { name: '上移備援 2' }))
+    expect(screen.getByLabelText('模型 ID', { selector: '#sys-fallback-1-model' })).toHaveValue(' gpt-y ')
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    await waitFor(() =>
+      expect(puts).toEqual([
+        {
+          provider: 'openai',
+          model: 'gpt-x',
+          fallbacks: [
+            { provider: 'openai', model: 'gpt-y' },
+            { provider: 'anthropic', model: 'claude-a' },
+          ],
+        },
+      ]),
+    )
+    expect(await screen.findByText('已儲存系統模型。')).toBeInTheDocument()
+  })
+
+  it('removes a fallback, caps them at three and names the failing entry', async () => {
+    server.use(http.put('/api/admin/system-ai/model', () => HttpResponse.json({ error: { code: 'model_not_found', message: '找不到這個模型', target: 'fallback_2' } }, { status: 400 })))
+    const fb = (n: number) => ({ provider: 'openai', provider_name: 'OpenAI', model: `m${n}` })
+    await open(overview({ source: 'database', keys: [key], setting: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', fallbacks: [fb(1), fb(2), fb(3)] } }))
+    const user = userEvent.setup()
+    expect(screen.queryByRole('button', { name: '新增備援' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('備援 2：')
+    await user.click(screen.getByRole('button', { name: '移除備援 3' }))
+    expect(screen.queryByLabelText('模型 ID', { selector: '#sys-fallback-3-model' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新增備援' })).toBeInTheDocument()
   })
 
   it('shows the system usage by provider and model with a range selector', async () => {

@@ -24,11 +24,10 @@ SSE_EVENTS = 4
 SSE_INTERVAL = 1.0
 
 
-# ---------------------------------------------------------------- 假後端
 class Backend(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *args):  # 安靜
+    def log_message(self, *args):
         pass
 
     def _json(self, status, body):
@@ -55,7 +54,6 @@ class Backend(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/maintenance":
-            # 後端自己的 503（維護模式，S-15）：代理必須原樣轉發
             self._json(503, {"error": {"code": "maintenance", "request_id": "r1"}})
         elif path == "/sse":
             self.send_response(200)
@@ -105,7 +103,6 @@ def run_backend():
     server.serve_forever()
 
 
-# ---------------------------------------------------------------- 驗證
 failures = []
 
 
@@ -158,7 +155,11 @@ def check_up(base):
         base,
         "GET",
         "/echo",
-        {"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https", "Host": "chat.example.test"},
+        {
+            "X-Forwarded-For": "203.0.113.7",
+            "X-Forwarded-Proto": "https",
+            "Host": "chat.example.test",
+        },
     )
     seen = json.loads(b)
     check(seen["host"] == "chat.example.test", "Host 原樣傳給後端", str(seen))
@@ -170,7 +171,11 @@ def check_up(base):
     check(seen["proto"] == "https", "上游帶來的 X-Forwarded-Proto 保留", str(seen))
     s, h, b = request(base, "GET", "/echo")
     seen = json.loads(b)
-    check(seen["proto"] == "http" and "," not in seen["xff"], "沒有上游標頭時，由代理補上對端與協定", str(seen))
+    check(
+        seen["proto"] == "http" and "," not in seen["xff"],
+        "沒有上游標頭時，由代理補上對端與協定",
+        str(seen),
+    )
 
     s, h, b = request(base, "GET", "/maintenance")
     body = json.loads(b)
@@ -181,12 +186,20 @@ def check_up(base):
     )
 
     size = 3 * 1024 * 1024
-    s, h, b = request(base, "POST", "/upload", {"Content-Type": "application/octet-stream"}, b"x" * size)
-    check(s == 200 and json.loads(b)["received"] == size, "大於預設 1 MB 的請求（語音上傳）可通過", f"{s}")
+    s, h, b = request(
+        base, "POST", "/upload", {"Content-Type": "application/octet-stream"}, b"x" * size
+    )
+    check(
+        s == 200 and json.loads(b)["received"] == size,
+        "大於預設 1 MB 的請求（語音上傳）可通過",
+        f"{s}",
+    )
 
     u = urlparse(base)
     sock = socket.create_connection((u.hostname, u.port), timeout=10)
-    sock.sendall(b"GET /sse HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n")
+    sock.sendall(
+        b"GET /sse HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n"
+    )
     start = time.monotonic()
     buf = read_until(sock, b"data: 1\n\n")
     first = time.monotonic() - start
@@ -204,7 +217,11 @@ def check_up(base):
     sock, key = websocket(base, "/api/conversations/abc/voice")
     head = read_until(sock, b"\r\n\r\n")
     accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
-    check(head.startswith(b"HTTP/1.1 101"), "WebSocket 可升級（101）", head[:60].decode(errors="replace"))
+    check(
+        head.startswith(b"HTTP/1.1 101"),
+        "WebSocket 可升級（101）",
+        head[:60].decode(errors="replace"),
+    )
     check(accept.encode() in head, "Sec-WebSocket-Accept 正確")
     rest = head.split(b"\r\n\r\n", 1)[1]
     while len(rest) < 7:
@@ -221,18 +238,26 @@ def check_down(base):
     check("text/html" in h.get("content-type", ""), "內容是 HTML", h.get("content-type", ""))
     for phrase in ("系統維護中，請稍後再試", "under maintenance", "en mantenimiento"):
         check(phrase.lower() in text.lower(), f"頁面含「{phrase}」")
-    check("no-store" in h.get("cache-control", ""), "停機頁不被瀏覽器快取", h.get("cache-control", ""))
+    check(
+        "no-store" in h.get("cache-control", ""), "停機頁不被瀏覽器快取", h.get("cache-control", "")
+    )
     leak = re.search(r"(nginx|pingora|pingap)/[0-9]", h.get("server", "") + text, re.IGNORECASE)
     check(leak is None, "不洩漏代理版本", leak.group(0) if leak else "")
     check("x-backend" not in h, "不是後端的回應")
 
     s, h, b = request(base, "POST", "/api/auth/login", {"Content-Type": "application/json"}, b"{}")
-    check(s == 503 and "text/html" in h.get("content-type", ""), "API 請求也得到 503 停機頁", str(s))
+    check(
+        s == 503 and "text/html" in h.get("content-type", ""), "API 請求也得到 503 停機頁", str(s)
+    )
 
     sock, _ = websocket(base, "/api/conversations/abc/voice")
     head = read_until(sock, b"\r\n\r\n")
     sock.close()
-    check(head.startswith(b"HTTP/1.1 503"), "WebSocket 升級請求得到 503，不是卡住", head[:40].decode(errors="replace"))
+    check(
+        head.startswith(b"HTTP/1.1 503"),
+        "WebSocket 升級請求得到 503，不是卡住",
+        head[:40].decode(errors="replace"),
+    )
 
     s, h, b = request(base, "GET", "/proxy-health")
     check(s == 200, "代理自己的存活檢查在後端停掉時仍回 200", str(s))

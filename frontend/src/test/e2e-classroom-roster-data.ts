@@ -1,0 +1,8 @@
+export const ROSTER_ROOM = '00000000-0000-4000-8000-000000000201'
+export const ARCHIVED_ROSTER_ROOM = '00000000-0000-4000-8000-000000000202'
+export const ROSTER_TITLE = '合成哲學教室'
+export const ARCHIVED_ROSTER_TITLE = '合成封存教室'
+export const LONG_EMAIL = 'synthetic-student-with-a-deliberately-long-unbroken-address@example.com'
+export const LONG_NAME = '合成測試學生姓名用於驗證窄螢幕長文字可以完整換行'
+export const ROSTER_STUDENT = '00000000-0000-4000-8000-000000000211'
+export const ROSTER_CURSOR = 'roster+/='

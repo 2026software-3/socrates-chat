@@ -1,16 +1,14 @@
-import { useEffect } from 'react'
+import { useDebouncedWindowEvents } from '@/lib/use-debounced-window-events'
 import { useT, type TFunction } from '@/i18n'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
 import type { AiUsage } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { cn } from '@/lib/utils'
 
-/** 收到「用量可能變了」後等一下再載入：一次操作常連續觸發好幾個通知（例如串流結束加上寫入請求）。 */
 const REFRESH_DELAY_MS = 300
-/** 已用到這個比例就提醒「即將用完」。 */
+const REFRESH_EVENTS = [AI_USAGE_STALE_EVENT]
 const WARN_RATIO = 0.8
 
-/** 距離釋出下一個額度還有多久：不到一小時顯示分鐘（進位），其餘顯示小時（四捨五入）。 */
 function resetText(t: TFunction, secs: number): string {
   if (secs < 3600) return t('usage.resetsMinutes', { n: Math.max(1, Math.ceil(secs / 60)) })
   return t('usage.resetsHours', { n: Math.round(secs / 3600) })
@@ -22,23 +20,11 @@ function statusText(t: TFunction, u: AiUsage): string | undefined {
   return undefined
 }
 
-/** 外框上的 AI 用量：已用／上限的進度條；快用完時提醒，用完時說明多久後會有額度。載入失敗就不顯示。 */
 export function AiUsageMeter() {
   const t = useT()
   const { data, reload } = useFetch<AiUsage>('/api/me/usage')
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onStale = () => {
-      clearTimeout(timer)
-      timer = setTimeout(reload, REFRESH_DELAY_MS)
-    }
-    window.addEventListener(AI_USAGE_STALE_EVENT, onStale)
-    return () => {
-      window.removeEventListener(AI_USAGE_STALE_EVENT, onStale)
-      clearTimeout(timer)
-    }
-  }, [reload])
+  useDebouncedWindowEvents(REFRESH_EVENTS, reload, REFRESH_DELAY_MS)
 
   if (!data) return null
   const ratio = data.limit > 0 ? Math.min(1, data.used / data.limit) : 1
