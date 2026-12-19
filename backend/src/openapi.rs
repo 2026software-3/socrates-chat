@@ -152,6 +152,8 @@ impl Modify for SessionCookie {
         crate::observability::metrics::scrape,
         summary::end, summary::get_summary, summary::retry, summary::list, summary::transcript, summary::translate,
         crate::radar::read, crate::radar::retry,
+        crate::exploration::read,
+        crate::exploration_debug::read,
         crate::books::recommendations::read, crate::books::recommendations::retry,
         dashboard::personal, dashboard::class, claims::regroup,
         voice::transcribe, voice::speech, cascade::socket,

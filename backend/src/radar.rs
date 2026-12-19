@@ -59,6 +59,8 @@ pub(crate) struct RadarDimension {
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct RadarView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exploration: Option<crate::exploration::ExplorationView>,
     scale: String,
     status: RadarStatus,
     /// 現在是否可以呼叫 `radar/retry`（失敗、尚未開始，或計算已超過逾時上限）
@@ -134,6 +136,7 @@ impl Row {
         let status = self.status();
         let ready = status == RadarStatus::Ready;
         RadarView {
+            exploration: None,
             scale: self.radar_scale,
             status,
             retryable: !self.archived
@@ -150,6 +153,7 @@ impl Row {
 
     fn pending_view(&self) -> RadarView {
         RadarView {
+            exploration: None,
             scale: self.radar_scale.clone(),
             status: RadarStatus::Pending,
             retryable: false,
@@ -215,10 +219,17 @@ async fn fetch<'e>(
 }
 
 async fn view(state: &AppState, id: Uuid) -> Result<RadarView, ApiError> {
-    Ok(fetch(&state.pool, id, state.config.generation_stale_secs())
+    let mut view = fetch(&state.pool, id, state.config.generation_stale_secs())
         .await?
         .ok_or_else(ApiError::not_found)?
-        .view())
+        .view();
+    if state.config.exploration_view_enabled {
+        let preview = crate::exploration::view(state, id).await?;
+        if preview.status != "unavailable" {
+            view.exploration = Some(preview);
+        }
+    }
+    Ok(view)
 }
 
 pub(crate) struct Claimed {

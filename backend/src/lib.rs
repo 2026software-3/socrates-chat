@@ -57,7 +57,6 @@ pub mod error;
 pub mod healthcheck;
 pub mod mail;
 pub(crate) mod mutex;
-pub mod observability;
 pub mod openapi;
 pub mod pagination;
 pub mod points;
@@ -402,6 +401,14 @@ mod timeout_observability_tests {
             .connect_lazy("postgres://unused@127.0.0.1:1/unused")
             .unwrap();
         let config = Config {
+            exploration_shadow: false,
+            exploration_local_active: false,
+            exploration_view_enabled: false,
+            exploration_parameters: Default::default(),
+            exploration_strategy: None,
+            exploration_strategy_ab: None,
+            exploration_active_classrooms: Vec::new(),
+            exploration_dynamic_all: false,
             database_url: String::new(),
             app_base_url: "https://app.test".into(),
             google_client_id: "c".into(),
@@ -885,6 +892,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(books::works::routes())
         .merge(catalog::topic_dimensions::routes())
         .merge(radar::routes())
+        .merge(exploration::routes())
         .merge(chat::routes())
         .merge(chat::reply::routes())
         .merge(observability::diagnostics::routes())
@@ -1378,3 +1386,14 @@ async fn security_headers(State(state): State<AppState>, req: Request, next: Nex
     }
     res
 }
+
+pub mod argument_registry;
+pub mod dialogue_scoring;
+pub mod exploration;
+pub mod exploration_debug;
+pub mod exploration_events;
+pub mod exploration_references;
+pub mod exploration_store;
+pub mod exploration_strategy;
+pub mod exploration_structured;
+pub mod observability;
