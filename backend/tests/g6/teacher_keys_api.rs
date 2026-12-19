@@ -8,9 +8,9 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
-    ai_providers::{KeyCheck, KeyVerifier, ListUnavailable, ModelLister, Provider},
+    ai::providers::{KeyCheck, KeyVerifier, ListUnavailable, ModelLister, Provider},
     app,
-    teacher_key_crypto::KeyCipher,
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 

@@ -426,6 +426,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
       http.get('/api/conversations/c1', () =>
         HttpResponse.json({
           id: 'c1',
+          conversation_number: 1,
           activity_id: null,
           activity_title: null,
           topic_id: 't1',

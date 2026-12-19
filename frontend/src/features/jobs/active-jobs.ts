@@ -1,3 +1,4 @@
+import { useDebouncedWindowEvents } from '@/lib/use-debounced-window-events'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { api } from '@/lib/api'
 import { AI_JOBS_WAKE_EVENT } from '@/lib/ai-jobs-events'
@@ -19,6 +20,7 @@ type ActiveJobs = { jobs: ActiveJob[] }
 
 const ACTIVE_POLL_MS = 2000
 const WAKE_DELAY_MS = 300
+const WAKE_EVENTS = [AI_JOBS_WAKE_EVENT, AI_USAGE_STALE_EVENT]
 
 export function jobPath(job: ActiveJob): string {
   const { classroom_id, activity_id } = job.scope
@@ -50,20 +52,7 @@ export function useActiveJobs(pathname: string) {
     refresh()
   }, [pathname, refresh])
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const wake = () => {
-      clearTimeout(timer)
-      timer = setTimeout(refresh, WAKE_DELAY_MS)
-    }
-    window.addEventListener(AI_JOBS_WAKE_EVENT, wake)
-    window.addEventListener(AI_USAGE_STALE_EVENT, wake)
-    return () => {
-      window.removeEventListener(AI_JOBS_WAKE_EVENT, wake)
-      window.removeEventListener(AI_USAGE_STALE_EVENT, wake)
-      clearTimeout(timer)
-    }
-  }, [refresh])
+  useDebouncedWindowEvents(WAKE_EVENTS, refresh, WAKE_DELAY_MS)
 
   const jobs = useMemo(() => state.data?.jobs ?? [], [state.data])
   return { jobs, refresh }

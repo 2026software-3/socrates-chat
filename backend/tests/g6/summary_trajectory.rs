@@ -316,7 +316,7 @@ async fn trajectory_fields_keep_the_conversation_language_and_are_never_sent_for
     set_language(&app, &a.student, "en").await;
 
     let pass = || {
-        socrates_chat_backend::summary_translation::process_batch(&state, Duration::from_secs(60))
+        socrates_chat_backend::summary::translation::process_batch(&state, Duration::from_secs(60))
     };
     assert_eq!(pass().await.unwrap(), 2);
     let s = settled_summary(&app, &a.student, &conv).await;
@@ -419,7 +419,7 @@ impl<'a> MakeWriter<'a> for Captured {
 #[sqlx::test]
 async fn logs_never_contain_the_new_fields(pool: PgPool) {
     let logs = Captured::default();
-    socrates_chat_backend::logging::json_subscriber()
+    socrates_chat_backend::observability::logging::json_subscriber()
         .with_writer(logs.clone())
         .with_max_level(tracing::Level::TRACE)
         .init();
@@ -433,7 +433,7 @@ async fn logs_never_contain_the_new_fields(pool: PgPool) {
     end(&app, &a.student, &conv).await;
     let s = settled_summary(&app, &a.student, &conv).await;
     assert_eq!(s["starting_point"], "MARKER-START");
-    socrates_chat_backend::summary_translation::process_batch(&state, Duration::from_secs(60))
+    socrates_chat_backend::summary::translation::process_batch(&state, Duration::from_secs(60))
         .await
         .unwrap();
 

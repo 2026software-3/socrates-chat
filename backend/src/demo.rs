@@ -2,9 +2,9 @@ use axum::{Json, Router, extract::State, routing::get};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use crate::{AppState, error::ApiError, password};
+use crate::{AppState, auth::password, error::ApiError};
 
-const ACCOUNTS: &str = include_str!("demo_accounts.json");
+const ACCOUNTS: &str = include_str!("demo/demo_accounts.json");
 
 #[derive(Deserialize)]
 struct Roster {

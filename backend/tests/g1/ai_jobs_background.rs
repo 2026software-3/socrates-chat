@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{Router, http::StatusCode};
 use common::{Script::*, *};
 use serde_json::{Value, json};
-use socrates_chat_backend::ai_job_store;
+use socrates_chat_backend::ai::job_store;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -219,9 +219,9 @@ async fn startup_recovery_fails_only_stale_unfinished_jobs(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let stale = ai_job_store::register(&pool, owner, "regroup", "k:stale", &json!({}), 900.0).await;
-    let fresh = ai_job_store::register(&pool, owner, "regroup", "k:fresh", &json!({}), 900.0).await;
-    let (ai_job_store::Registered::New(stale), ai_job_store::Registered::New(fresh)) =
+    let stale = job_store::register(&pool, owner, "regroup", "k:stale", &json!({}), 900.0).await;
+    let fresh = job_store::register(&pool, owner, "regroup", "k:fresh", &json!({}), 900.0).await;
+    let (job_store::Registered::New(stale), job_store::Registered::New(fresh)) =
         (stale.unwrap(), fresh.unwrap())
     else {
         panic!("both must be new");
@@ -231,10 +231,7 @@ async fn startup_recovery_fails_only_stale_unfinished_jobs(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        ai_job_store::recover_orphaned(&pool, 900.0).await.unwrap(),
-        1
-    );
+    assert_eq!(job_store::recover_orphaned(&pool, 900.0).await.unwrap(), 1);
     let (_, a) = job(&s.app, Some(&s.a.teacher), &stale.to_string()).await;
     assert_eq!(a["status"], "failed");
     assert_eq!(a["error_code"], "interrupted");
@@ -250,17 +247,17 @@ async fn a_late_result_cannot_overwrite_an_interrupted_job(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let ai_job_store::Registered::New(id) =
-        ai_job_store::register(&pool, owner, "regroup", "k:late", &json!({}), 900.0)
+    let job_store::Registered::New(id) =
+        job_store::register(&pool, owner, "regroup", "k:late", &json!({}), 900.0)
             .await
             .unwrap()
     else {
         panic!("new");
     };
-    ai_job_store::finish_failed(&pool, id, "interrupted")
+    job_store::finish_failed(&pool, id, "interrupted")
         .await
         .unwrap();
-    ai_job_store::finish_ready(&pool, id, &json!({"groups": 1}))
+    job_store::finish_ready(&pool, id, &json!({"groups": 1}))
         .await
         .unwrap();
     let (_, v) = job(&s.app, Some(&s.a.teacher), &id.to_string()).await;
@@ -275,8 +272,8 @@ async fn a_stale_unfinished_job_does_not_block_a_new_one_for_the_same_scope(pool
             .fetch_one(&pool)
             .await
             .unwrap();
-    let ai_job_store::Registered::New(old) =
-        ai_job_store::register(&pool, owner, "regroup", "k:same", &json!({}), 900.0)
+    let job_store::Registered::New(old) =
+        job_store::register(&pool, owner, "regroup", "k:same", &json!({}), 900.0)
             .await
             .unwrap()
     else {
@@ -287,10 +284,10 @@ async fn a_stale_unfinished_job_does_not_block_a_new_one_for_the_same_scope(pool
         .execute(&pool)
         .await
         .unwrap();
-    let again = ai_job_store::register(&pool, owner, "regroup", "k:same", &json!({}), 900.0)
+    let again = job_store::register(&pool, owner, "regroup", "k:same", &json!({}), 900.0)
         .await
         .unwrap();
-    assert!(matches!(again, ai_job_store::Registered::New(id) if id != old));
+    assert!(matches!(again, job_store::Registered::New(id) if id != old));
     let (_, v) = job(&s.app, Some(&s.a.teacher), &old.to_string()).await;
     assert_eq!(v["error_code"], "interrupted");
 }

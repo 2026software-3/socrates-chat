@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use crate::key_pool::{KeyPool, merge_keys, parse_key_lines};
+use crate::ai::key_pool::{KeyPool, merge_keys, parse_key_lines};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -60,7 +60,7 @@ pub struct Config {
     /// 自架 TTS 失敗時的 OpenAI 備援合成模型（選填）。
     pub openai_tts_fallback_model: Option<String>,
     /// Rust 直接協調語音對話的設定（`VOICE_*` 環境變數）。
-    pub voice_direct: crate::voice_orchestrator::DirectVoiceConfig,
+    pub voice_direct: crate::voice::orchestrator::DirectVoiceConfig,
     /// cascade 的 `/v1/realtime` 位址；沒設定就不開放語音對話。
     pub cascade_realtime_url: Option<String>,
     /// cascade 呼叫內部 LLM 端點用的共用密鑰。
@@ -74,7 +74,7 @@ pub struct Config {
     pub wrap_up_turn: u32,
     /// 回合上限：第幾回合時直接結束。
     pub max_turns: u32,
-    pub language_guard: crate::lang_check::GuardSettings,
+    pub language_guard: crate::ai::lang_check::GuardSettings,
     pub ai_first_token_timeout: Duration,
     pub ai_total_timeout: Duration,
     pub argument_tree_timeout: Duration,
@@ -87,9 +87,9 @@ pub struct Config {
     pub smtp: Option<crate::mail::SmtpConfig>,
     /// 教師 API key 的加密金鑰（`TEACHER_KEY_ENCRYPTION_KEYS`）；沒設定就是 `None`，教師 key 功能不可用。
     /// 設定了但格式錯誤時啟動失敗（錯誤訊息不含設定內容）。
-    pub teacher_key_cipher: Option<Arc<crate::teacher_key_crypto::KeyCipher>>,
+    pub teacher_key_cipher: Option<Arc<crate::teacher_keys::crypto::KeyCipher>>,
     pub classroom_ai_routing: bool,
-    pub monitored_services: Vec<crate::service_monitor::MonitoredService>,
+    pub monitored_services: Vec<crate::observability::service_monitor::MonitoredService>,
     /// 周邊服務背景探測間隔（`SERVICE_PROBE_INTERVAL_SECS`，10 至 300 秒，預設 30 秒）。
     pub service_probe_interval: Duration,
     /// 資料庫連線池上限（`DATABASE_MAX_CONNECTIONS`，1 至 100，預設 10）。
@@ -98,7 +98,7 @@ pub struct Config {
     /// 未設定時只能以系統管理者 session 存取。
     pub metrics_token: Option<String>,
     /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
-    pub trace_capture: crate::trace_spans::CaptureConfig,
+    pub trace_capture: crate::observability::trace_spans::CaptureConfig,
 }
 
 #[derive(Debug)]
@@ -120,9 +120,9 @@ fn required(name: &str) -> Result<String, ConfigError> {
 }
 
 fn teacher_key_cipher_from_env()
--> Result<Option<Arc<crate::teacher_key_crypto::KeyCipher>>, ConfigError> {
+-> Result<Option<Arc<crate::teacher_keys::crypto::KeyCipher>>, ConfigError> {
     match env::var("TEACHER_KEY_ENCRYPTION_KEYS") {
-        Ok(v) if !v.trim().is_empty() => crate::teacher_key_crypto::KeyCipher::parse(&v)
+        Ok(v) if !v.trim().is_empty() => crate::teacher_keys::crypto::KeyCipher::parse(&v)
             .map(|c| Some(Arc::new(c)))
             .map_err(|e| ConfigError(e.to_string())),
         _ => Ok(None),
@@ -228,9 +228,9 @@ pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigErr
     }
 }
 
-fn language_guard_settings() -> Result<crate::lang_check::GuardSettings, ConfigError> {
-    let default = crate::lang_check::GuardSettings::default();
-    let settings = crate::lang_check::GuardSettings {
+fn language_guard_settings() -> Result<crate::ai::lang_check::GuardSettings, ConfigError> {
+    let default = crate::ai::lang_check::GuardSettings::default();
+    let settings = crate::ai::lang_check::GuardSettings {
         window_units: parse_or("LANGUAGE_GUARD_WINDOW_UNITS", default.window_units)?,
         max_foreign_share: parse_or(
             "LANGUAGE_GUARD_MAX_FOREIGN_SHARE",
@@ -349,15 +349,17 @@ impl Config {
 
     pub fn from_env() -> Result<Self, ConfigError> {
         let monitored_services = match env::var("MONITORED_SERVICES") {
-            Ok(value) => crate::service_monitor::MonitoredService::parse(&value)?,
+            Ok(value) => crate::observability::service_monitor::MonitoredService::parse(&value)?,
             Err(env::VarError::NotPresent) => Vec::new(),
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(ConfigError("MONITORED_SERVICES must be UTF-8".into()));
             }
         };
         let service_probe_interval = match env::var("SERVICE_PROBE_INTERVAL_SECS") {
-            Ok(value) => crate::service_monitor::parse_probe_interval(Some(&value))?,
-            Err(env::VarError::NotPresent) => crate::service_monitor::DEFAULT_PROBE_INTERVAL,
+            Ok(value) => crate::observability::service_monitor::parse_probe_interval(Some(&value))?,
+            Err(env::VarError::NotPresent) => {
+                crate::observability::service_monitor::DEFAULT_PROBE_INTERVAL
+            }
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(ConfigError(
                     "SERVICE_PROBE_INTERVAL_SECS must be UTF-8".into(),
@@ -385,21 +387,23 @@ impl Config {
                 "REQUEST_TIMEOUT_SECS must be at least 1".into(),
             ));
         }
-        let login_rate_burst: u32 =
-            parse_or("LOGIN_RATE_BURST", crate::login_rate_limit::DEFAULT_BURST)?;
+        let login_rate_burst: u32 = parse_or(
+            "LOGIN_RATE_BURST",
+            crate::auth::login_rate_limit::DEFAULT_BURST,
+        )?;
         let login_rate_replenish_secs: u64 = parse_or(
             "LOGIN_RATE_REPLENISH_SECS",
-            crate::login_rate_limit::DEFAULT_REPLENISH.as_secs(),
+            crate::auth::login_rate_limit::DEFAULT_REPLENISH.as_secs(),
         )?;
         if login_rate_burst == 0 || login_rate_replenish_secs == 0 {
             return Err(ConfigError(
                 "LOGIN_RATE_BURST and LOGIN_RATE_REPLENISH_SECS must be at least 1".into(),
             ));
         }
-        let ai_usage_max: usize = parse_or("AI_USAGE_MAX", crate::ai_usage::DEFAULT_MAX)?;
+        let ai_usage_max: usize = parse_or("AI_USAGE_MAX", crate::ai::usage::DEFAULT_MAX)?;
         let ai_usage_window_secs: u64 = parse_or(
             "AI_USAGE_WINDOW_SECS",
-            crate::ai_usage::DEFAULT_WINDOW.as_secs(),
+            crate::ai::usage::DEFAULT_WINDOW.as_secs(),
         )?;
         if ai_usage_max == 0 || ai_usage_window_secs == 0 {
             return Err(ConfigError(
@@ -513,7 +517,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            voice_direct: crate::voice_orchestrator::DirectVoiceConfig {
+            voice_direct: crate::voice::orchestrator::DirectVoiceConfig {
                 asr_url: env::var("VOICE_ASR_URL")
                     .ok()
                     .map(|v| v.trim().to_string())
@@ -530,7 +534,7 @@ impl Config {
                     .ok()
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty())
-                    .map(crate::voice_service_nodes::NodeToken::new),
+                    .map(crate::voice::service_nodes::NodeToken::new),
                 allow_insecure_node_http: env::var("VOICE_NODE_ALLOW_INSECURE_HTTP")
                     .is_ok_and(|v| v.trim() == "1"),
                 asr_model: env::var("VOICE_ASR_MODEL")
@@ -585,7 +589,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            trace_capture: crate::trace_spans::CaptureConfig::from_env()?,
+            trace_capture: crate::observability::trace_spans::CaptureConfig::from_env()?,
             app_base_url,
         })
     }

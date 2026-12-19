@@ -37,7 +37,7 @@ impl<'a> MakeWriter<'a> for Captured {
 #[sqlx::test]
 async fn failed_readiness_check_logs_the_failure_without_connection_details(pool: PgPool) {
     let logs = Captured::default();
-    socrates_chat_backend::logging::json_subscriber()
+    socrates_chat_backend::observability::logging::json_subscriber()
         .with_writer(logs.clone())
         .with_max_level(tracing::Level::TRACE)
         .init();

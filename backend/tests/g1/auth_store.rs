@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use socrates_chat_backend::auth_store::{
+use socrates_chat_backend::auth::store::{
     SESSION_TOUCH_INTERVAL, create_session, delete_session, find_active_session, save_login_state,
     take_login_state, upsert_user,
 };

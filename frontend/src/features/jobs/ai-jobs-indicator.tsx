@@ -1,3 +1,4 @@
+import { useInterval } from '@/lib/use-interval'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -16,11 +17,7 @@ function elapsedText(t: TFunction, startedAt: string, now: number) {
 
 function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
+  useInterval(() => setNow(Date.now()), active ? 1000 : null)
   return now
 }
 

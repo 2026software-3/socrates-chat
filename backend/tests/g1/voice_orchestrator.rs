@@ -28,8 +28,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    voice_orchestrator::{RealtimeAsr, RealtimeTts, VoiceBackendError, VoiceEngine, ended_reply},
-    voice_vad::{VAD_CHUNK, VadModel},
+    voice::orchestrator::{RealtimeAsr, RealtimeTts, VoiceBackendError, VoiceEngine, ended_reply},
+    voice::vad::{VAD_CHUNK, VadModel},
 };
 use sqlx::PgPool;
 use tokio::{sync::Notify, time::timeout};

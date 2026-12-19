@@ -1,20 +1,20 @@
-//! #989 思考軌跡與帶走的問題：以固定合成情境呼叫正式的總結提示（說明見 eval/f41_16_3_README.md）。
+//! #989 思考軌跡與帶走的問題：以固定合成情境呼叫正式的總結提示（說明見 eval/experiments/f41_16_3_README.md）。
 
 use std::{env, error::Error, sync::Arc, time::Duration};
 
 use serde::Deserialize;
 use serde_json::json;
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{
         AiRequest, ChatRole, ChatTurn, OpenAiProvider, Summary, build_summary_prompt,
         collect_background, format_transcript, parse_summary, rules_version,
     },
     config::load_openai_keys,
-    key_pool::KeyPool,
-    pii::MaskingAi,
 };
 
-const CASES: &str = include_str!("../eval/f41_16_3_cases.json");
+const CASES: &str = include_str!("../eval/cases/f41_16_3_cases.json");
 const REVIEW_VERSION: &str = "f41.16.3-review-v1";
 
 #[derive(Deserialize)]
