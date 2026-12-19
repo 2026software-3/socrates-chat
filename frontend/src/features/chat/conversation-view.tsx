@@ -1,6 +1,6 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
@@ -16,6 +16,7 @@ import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-v
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
+import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
 import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
@@ -61,6 +62,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const language = useLatestLanguage(lang)
 
   const voiceTurns = useMemo(() => createVoiceTurns(), [])
+  const editHandoff = useMemo(() => createEditHandoff(), [])
 
   const adapter = useMemo(
     () =>
@@ -69,7 +71,9 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         takeSource: messageSource.take,
         takeLanguage: language.take,
         takeVoiceTurn: voiceTurns.take,
+        takeEdit: editHandoff.take,
         persistedIds: loaded.messages.filter((m) => m.role === 'student').map((m) => m.id),
+        savedIds: loaded.messages.map((m) => m.id),
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
@@ -82,7 +86,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           if (done.ended) setStatus('ended')
         },
       }),
-    [loaded, messageSource, language, voiceTurns],
+    [loaded, messageSource, language, voiceTurns, editHandoff],
   )
   const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
@@ -115,15 +119,47 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             setSuggestEnd(d.suggest_end)
             setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
             setStatus(d.status)
-            const students = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+            const shown = runtime.thread.getState().messages
+            // 語音對話送出的訊息沒有經過 adapter 拿到後端 ID；順序對得上時補上，之後才能編輯
+            if (shown.length === d.messages.length && shown.every((m, i) => (m.role === 'user') === (d.messages[i]?.role === 'student'))) {
+              adapter.adoptServerIds(shown.map((m, i) => [m.id, d.messages[i]!.id] as const))
+            }
+            const students = shown.filter((m) => m.role === 'user').length
             setUncounted(Math.max(0, students - d.turn_count))
           })
           .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
       },
     }
-  }, [loaded, lang, runtime, voiceTurns])
+  }, [loaded, lang, runtime, voiceTurns, adapter])
+
+  // 編輯會刪掉之後的訊息，其中可能有沒算回合的接話：照後端改寫後的回合數重算要扣掉幾則
+  const recountRounds = useCallback(() => {
+    // 改寫後的訊息自己算一回合，所以先把扣除數壓在其他學生訊息的則數以內，避免等待時顯示負數。
+    // 在 updater 裡讀對話串：這時 append 換上的分支才已生效
+    setUncounted((n) => {
+      const shownStudents = runtime.thread.getState().messages.filter((m) => m.role === 'user').length
+      return Math.min(n, Math.max(0, shownStudents - 1))
+    })
+    api
+      .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
+      .then((d) => {
+        // 學生訊息數與回合數都取自同一份回應：等待期間又送出的訊息不會被當成沒算回合的接話
+        const students = d.messages.filter((m) => m.role === 'student').length
+        setUncounted(Math.max(0, students - d.turn_count))
+      })
+      .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
+  }, [loaded.id, runtime])
 
   const ended = status === 'ended'
+  const messageEdit = useMessageEdit({
+    conversationId: loaded.id,
+    enabled: !ended && !detail.classroom_archived,
+    adapter,
+    runtime,
+    handoff: editHandoff,
+    takeLanguage: language.take,
+    onEdited: recountRounds,
+  })
   const desktop = useMediaQuery('(min-width: 1024px)', false)
   const activeFocusActions = useConversationWorkspace(ended ? 'read-only' : 'active')
   const viewport = useRef<HTMLDivElement>(null)
@@ -179,6 +215,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
+      <MessageEditProvider value={messageEdit}>
       {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
@@ -263,6 +300,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       </div>
       {completionOpen && <DiscussionCompleted title={detail.title} onReview={() => dismissCompletion('review')}
         onSummary={() => dismissCompletion('summary')} onRestore={restoreCompletionFocus} />}
+      </MessageEditProvider>
     </AssistantRuntimeProvider>
   )
 }
