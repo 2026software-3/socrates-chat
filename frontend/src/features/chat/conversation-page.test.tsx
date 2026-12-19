@@ -235,7 +235,7 @@ describe('ConversationPage: loading', () => {
     mockDetail(makeDetail())
     renderPage()
     const end = await screen.findByRole('button', { name: '結束討論' })
-    const cluster = end.parentElement as HTMLElement
+    const cluster = end.parentElement?.parentElement as HTMLElement
     expect(within(cluster).getByRole('button', { name: '隱私說明' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '回報此對話的問題' })).not.toBeInTheDocument()
     await userEvent.click(within(cluster).getByRole('button', { name: '更多操作' }))

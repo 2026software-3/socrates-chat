@@ -191,16 +191,19 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
   // 頁首「結束討論」旁：隱私鎖頭與「更多」（回報此對話的問題），輸入區因此只佔一列（#1025，2026-12-20）
   const endControl = ended ? null : (
-    <div className="flex items-center gap-1">
-      <InfoHint kind="privacy" label={t('chat.privacyLabel')}>
+    // 鎖頭與更多都是 44×44 圖示鈕、緊鄰排列（圖示間的留白 28）；結束討論前再補 14，讓有框的按鈕與圖示的留白也是 28
+    <div className="flex items-center">
+      <InfoHint kind="privacy" standalone label={t('chat.privacyLabel')}>
         <span className="flex flex-col gap-2">
           <span>{t('chat.privacy')}</span>
           {realtimeLive ? <span>{t('voice.realtime.privacy')}</span> : null}
         </span>
       </InfoHint>
       <MoreMenu label={t('chat.more')} items={[{ label: t('complaints.report'), icon: Flag, onSelect: () => navigate(reportPath) }]} />
-      <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
-        onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+      <span className="ms-3.5">
+        <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
+          onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+      </span>
     </div>
   )
   const report = (
