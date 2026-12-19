@@ -10,7 +10,7 @@ import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, Classroom, Me, Roles } from '@/lib/types'
+import type { Available, Classroom, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
@@ -61,7 +61,7 @@ const CLASSROOMS: Classroom[] = [
   { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
 ]
 
-const CATALOG: Available = {
+const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProgress, TopicProgress] }] } = {
   activities: [
     {
       id: 'act-1',
@@ -584,7 +584,7 @@ const e2eHandlers = [
 const scenarioModules = import.meta.glob<Record<string, unknown>>('./*-handlers.ts', { eager: true })
 const scenarioHandlers = Object.keys(scenarioModules)
   .sort()
-  .flatMap((path) => Object.entries(scenarioModules[path]))
+  .flatMap((path) => Object.entries(scenarioModules[path] ?? {}))
   .filter(([name, value]) => name.endsWith('Handlers') && Array.isArray(value))
   .flatMap(([, value]) => value as RequestHandler[])
 

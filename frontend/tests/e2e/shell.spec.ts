@@ -238,7 +238,7 @@ test.describe('topbar location optical alignment', () => {
         const ctx = canvas.getContext('2d')!
         ctx.drawImage(img, 0, 0)
         const data = ctx.getImageData(0, 0, img.width, img.height).data
-        const luma = (i: number) => 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]
+        const luma = (i: number) => 0.3 * data[i]! + 0.59 * data[i + 1]! + 0.11 * data[i + 2]!
         const paper = luma(0)
         let top = Infinity
         let bottom = -1

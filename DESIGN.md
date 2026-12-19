@@ -131,6 +131,14 @@ components:
 - 例外：載入狀態一律用 skeleton（見「載入中」），原型或 Figma 畫成別的樣式都不照做。
 - 幾份之間不一致時回報 @whyhugo，先修本文件或原型，不要各自決定。
 
+### 前端程式邊界
+
+功能頁從 `frontend/src/components/vedute/` 使用介面元件。跨功能的畫面由 `src/app` 組合，共用資料與行為放在 `src/lib`。相依方向為 `app → features → components/vedute → components/ui → lib`。
+
+功能程式透過 `src/lib/api` 發送請求。一次性讀取用 `useServerResource` 或 `useFetch`，輪詢用 `usePolling`，定時更新用 `useInterval`。其餘需要同步外部系統的行為放在共用 hook。
+
+`npm run lint` 會檢查這些邊界。既有使用點依來源檔及使用次數記在 [既有例外清單](frontend/scripts/frontend-lint/legacy.json)，遷移時一併移除對應條目。測試檔可以使用測試計時器與 React effect，匯入邊界仍適用。
+
 ## Overview
 
 **Creative North Star: "A Plate of the Forum"（一張廣場的銅版畫）**

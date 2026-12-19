@@ -114,8 +114,8 @@ describe('student topic detail page', () => {
     mockCatalog([{ ...topic({ guiding_questions: ['Who is responsible?', '意圖重要嗎？'] }), pending_questions: [1] }])
     renderDetail()
     const items = await screen.findAllByRole('listitem')
-    expect(within(items[0]).queryByRole('button', { name: '注意' })).toBeNull()
-    await userEvent.click(within(items[1]).getByRole('button', { name: '注意' }))
+    expect(within(items[0]!).queryByRole('button', { name: '注意' })).toBeNull()
+    await userEvent.click(within(items[1]!).getByRole('button', { name: '注意' }))
     expect((await screen.findAllByText(/翻譯尚待完成/)).length).toBeGreaterThan(0)
   })
 
@@ -491,7 +491,7 @@ describe('S02 activity deadline on the topic detail page', () => {
     await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
 
     const deadlineTimer = setTimer.mock.calls.findIndex(([, delay]) => delay === timeToDeadline)
-    const handle = setTimer.mock.results[deadlineTimer].value
+    const handle = setTimer.mock.results[deadlineTimer]!.value
     expect(clearTimer).not.toHaveBeenCalledWith(handle)
     detail.unmount()
     expect(clearTimer).toHaveBeenCalledWith(handle)
