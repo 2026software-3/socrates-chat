@@ -1,3 +1,6 @@
+pub mod dimension_dialogue;
+pub mod reply;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,11 +14,12 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    AppState, activity_store,
+    AppState,
     auth::RequireStudent,
+    catalog::activity_store,
+    chat::reply::EventStream,
     error::ApiError,
     pagination::{self, Page, Pagination},
-    reply::{self, EventStream},
     summary,
 };
 
@@ -458,7 +462,8 @@ pub(crate) async fn detail(
     let generating = state.live.is_live(id);
     let messages = load_messages(&state, id).await?;
     let suggest_end =
-        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
+        crate::chat::reply::current_suggest_end(&state.pool, &conversation, messages.last())
+            .await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,

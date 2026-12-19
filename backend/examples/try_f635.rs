@@ -1,14 +1,14 @@
-//! #635 live behaviour evaluation, synthetic input only. See eval/f635_README.md.
+//! #635 live behaviour evaluation, synthetic input only. See eval/experiments/f635_README.md.
 use std::{error::Error, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{AiRequest, ChatRole, ChatTurn, OpenAiProvider, collect, parse_meta},
     chat::Conversation,
+    chat::dimension_dialogue::{self, IDS},
     config::load_openai_keys,
-    dimension_dialogue::{self, IDS},
-    key_pool::KeyPool,
-    pii::MaskingAi,
 };
 use uuid::Uuid;
 

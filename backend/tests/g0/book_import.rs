@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use socrates_chat_backend::{
-    book_import::import_csv,
-    book_sources::{BookCandidate, BookProvider, BookSource, BookSourceError},
-    diagnostics::Failure,
+    books::import::import_csv,
+    books::sources::{BookCandidate, BookProvider, BookSource, BookSourceError},
+    observability::diagnostics::Failure,
 };
 use sqlx::PgPool;
 struct NoResults;
@@ -74,7 +74,7 @@ async fn import_title_only_and_duplicate_rows_without_associations(pool: PgPool)
     assert_eq!(links, 0);
 }
 
-use socrates_chat_backend::{book_import::ImportError, book_store};
+use socrates_chat_backend::{books::import::ImportError, books::store};
 
 struct Candidates(Vec<BookCandidate>);
 #[async_trait]
@@ -125,7 +125,7 @@ async fn import_isbn_and_author_normalization_deduplicates_without_overwriting(p
     .await
     .unwrap();
     assert_eq!((report.added, report.skipped, report.failed), (3, 3, 0));
-    let books = book_store::list(&pool, None, None, 100).await.unwrap();
+    let books = store::list(&pool, None, None, 100).await.unwrap();
     assert_eq!(books.len(), 3);
     let original = books
         .iter()
@@ -159,13 +159,7 @@ async fn import_invalid_original_fields_reports_lines_and_continues(pool: PgPool
         assert!(!row.status.starts_with("added"));
         assert!(row.reason.is_some());
     }
-    assert_eq!(
-        book_store::list(&pool, None, None, 100)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(store::list(&pool, None, None, 100).await.unwrap().len(), 1);
 }
 
 #[sqlx::test]
@@ -191,7 +185,7 @@ async fn ambiguous_and_failed_sources_keep_valid_original_rows(pool: PgPool) {
     assert_eq!((report.added, report.skipped, report.failed), (1, 0, 0));
     assert_eq!(report.rows[0].status, "added_needs_metadata");
     assert!(report.rows[0].reason.is_some());
-    for book in book_store::list(&pool, None, None, 100).await.unwrap() {
+    for book in store::list(&pool, None, None, 100).await.unwrap() {
         assert_eq!(book.authors.as_deref(), Some("Original Writer"));
         assert!(book.language.is_none());
         assert!(book.source_url.is_none());
@@ -213,7 +207,7 @@ async fn supplements_fill_only_missing_fields_and_ignore_oversized_metadata(pool
     assert_eq!((report.added, report.skipped, report.failed), (1, 0, 0));
     assert_eq!(report.rows[0].status, "added_needs_metadata");
     assert!(report.rows[0].reason.is_some());
-    let books = book_store::list(&pool, None, None, 100).await.unwrap();
+    let books = store::list(&pool, None, None, 100).await.unwrap();
     assert_eq!(books[0].title, "Original title");
     assert_eq!(books[0].authors.as_deref(), Some("Original Writer"));
     assert!(books[0].description.is_none());
@@ -225,7 +219,7 @@ async fn supplements_fill_only_missing_fields_and_ignore_oversized_metadata(pool
 async fn a_second_import_is_rejected_while_first_holds_the_job_lock(pool: PgPool) {
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(socrates_chat_backend::book_import::IMPORT_LOCK)
+        .bind(socrates_chat_backend::books::import::IMPORT_LOCK)
         .execute(&mut *tx)
         .await
         .unwrap();
@@ -258,7 +252,7 @@ async fn a_conflicting_candidate_does_not_mix_another_authors_edition_into_the_o
     .unwrap();
     assert_eq!((report.added, report.skipped, report.failed), (1, 0, 0));
     assert_eq!(report.rows[0].status, "added_needs_metadata");
-    let books = book_store::list(&pool, None, None, 100).await.unwrap();
+    let books = store::list(&pool, None, None, 100).await.unwrap();
     assert_eq!(books[0].authors.as_deref(), Some("Original Author"));
     assert!(books[0].isbn.is_none());
     assert!(books[0].description.is_none());
@@ -278,7 +272,7 @@ async fn a_conflicting_language_does_not_supplement_a_different_translation(pool
     assert_eq!(report.added, 1);
     assert_eq!(report.rows[0].status, "added_needs_metadata");
     assert_eq!(report.rows[0].reason.as_deref(), Some("version_conflict"));
-    let books = book_store::list(&pool, None, None, 100).await.unwrap();
+    let books = store::list(&pool, None, None, 100).await.unwrap();
     assert_eq!(books[0].language.as_deref(), Some("es"));
     assert!(books[0].authors.is_none());
     assert!(books[0].publication_year.is_none());
@@ -300,7 +294,7 @@ async fn an_unconfirmed_candidate_does_not_supply_metadata_for_a_specific_isbn(p
         report.rows[0].reason.as_deref(),
         Some("version_unconfirmed")
     );
-    let books = book_store::list(&pool, None, None, 100).await.unwrap();
+    let books = store::list(&pool, None, None, 100).await.unwrap();
     assert_eq!(books[0].isbn.as_deref(), Some("9780306406157"));
     assert!(books[0].authors.is_none());
     assert!(books[0].publication_year.is_none());
@@ -319,7 +313,7 @@ async fn equivalent_language_codes_do_not_block_csv_supplementation(pool: PgPool
     .unwrap();
     assert_eq!(report.added, 1);
     assert_eq!(report.rows[0].reason, None);
-    let books = book_store::list(&pool, None, None, 10).await.unwrap();
+    let books = store::list(&pool, None, None, 10).await.unwrap();
     assert_eq!(books[0].language.as_deref(), Some("en"));
     assert!(books[0].authors.is_some());
 }

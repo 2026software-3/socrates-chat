@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 #[sqlx::test]
 async fn database_clock_decides_and_one_sided_schedules_work(pool: PgPool) {
-    use socrates_chat_backend::activity_store;
+    use socrates_chat_backend::catalog::activity_store;
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let student_id: uuid::Uuid =

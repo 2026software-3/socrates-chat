@@ -57,7 +57,7 @@ impl Captured {
 async fn run(pool: PgPool, scripts: Vec<Script>) -> Captured {
     let logs = Captured::default();
     let _guard = tracing::subscriber::set_default(
-        socrates_chat_backend::logging::json_subscriber()
+        socrates_chat_backend::observability::logging::json_subscriber()
             .with_writer(logs.clone())
             .with_max_level(tracing::Level::INFO)
             .finish(),
