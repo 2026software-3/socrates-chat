@@ -170,7 +170,7 @@ export function VoiceControls({
 
   // 語音對話是一種模式：同一顆喇叭切換開關，名稱不變，以 aria-pressed 與樣式表示開啟（#1025）
   const converseToggle = (
-    <VeduteButton variant="icon" className="vedute-dialogue-converse" aria-label={t('voice.converse.start')}
+    <VeduteButton variant="icon" className="vedute-dialogue-converse" data-compact={textMode ? undefined : ''} aria-label={t('voice.converse.start')}
       aria-pressed={converse} disabled={disabled || (rt.available && !live && replyPending)} onClick={toggleConversation}>
       <Volume2 aria-hidden />
     </VeduteButton>

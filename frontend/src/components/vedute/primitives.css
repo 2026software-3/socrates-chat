@@ -296,6 +296,11 @@ textarea.vedute-dialogue-input {
   @apply border border-caeruleum bg-caeruleum-wash text-caeruleum;
 }
 
+/* 語音輸入膠囊裡的喇叭：跟錄音、送出鈕同為 size-10 圓鈕，三顆中心才會對齊 */
+.vedute-button.vedute-dialogue-converse[data-compact] {
+  @apply size-10 min-h-10 min-w-10 rounded-full;
+}
+
 .vedute-button.vedute-dialogue-send svg,
 .vedute-button.vedute-dialogue-mic svg {
   @apply size-5;

@@ -112,6 +112,16 @@ test('a single line sits in the vertical middle of the voice input capsule', asy
   await page.getByRole('button', { name: '語音輸入' }).click()
   await expect(page.getByRole('button', { name: '結束錄音' })).toBeVisible()
   await expectCentered(page, '.rounded-3xl')
+  // 膠囊右側三顆圓鈕（語音對話、錄音、送出）同大小、中心等高；打字會停掉錄音，錄音鈕名稱可能已變回「語音輸入」
+  const boxes = await Promise.all(['語音對話', /^(結束錄音|語音輸入)$/, '送出'].map(async (name) => {
+    const box = await page.locator('.rounded-3xl').getByRole('button', { name }).boundingBox()
+    if (!box) throw new Error(`${String(name)} 沒有畫在畫面上`)
+    return box
+  }))
+  for (const box of boxes) {
+    expect(Math.abs(box.height - boxes[2].height)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(box.y + box.height / 2 - (boxes[2].y + boxes[2].height / 2))).toBeLessThanOrEqual(0.5)
+  }
 })
 
 test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
