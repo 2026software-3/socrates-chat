@@ -1,5 +1,8 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { AudioLines, Ellipsis, Mic, Send, Settings, Square, Volume2, VolumeX } from 'lucide-react'
+import {
+  AudioLines, AudioWaveform, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CircleMinus, CircleSlash, Ear, Ellipsis,
+  CircleDotDashed, Mic, Repeat, Send, Settings, SlidersHorizontal, Square, Timer, TriangleAlert, Volume2, VolumeX, type LucideIcon,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -71,25 +74,76 @@ type ShownNotice = VoiceNotice | RealtimeNotice | 'realtimeFallback'
 
 const INFO_NOTICES: ShownNotice[] = ['hint', 'bargeIn', 'queuedSend', 'realtimeFallback', 'noSpeech', 'recognitionFailed', 'reconnected']
 
+type StatusIcon = { icon: LucideIcon; tone: string }
+
+const MONITOR_ICON: Record<BargeInStatus['state'], StatusIcon> = {
+  idle: { icon: CircleDashed, tone: 'text-ink-soft' },
+  starting: { icon: CircleDotDashed, tone: 'text-ink-soft' },
+  monitoring: { icon: CircleCheck, tone: 'text-aerugo' },
+  failed: { icon: CircleAlert, tone: 'text-error' },
+}
+
+const FEATURE_STATUS_ICON: Record<FeatureStatus, StatusIcon> = {
+  active: { icon: CircleCheck, tone: 'text-aerugo' },
+  inactive: { icon: CircleMinus, tone: 'text-ink-soft' },
+  unreported: { icon: CircleHelp, tone: 'text-ink-soft' },
+  unsupported: { icon: CircleSlash, tone: 'text-ink-soft' },
+}
+
+const FEATURE_ICON: Record<ProcessingFeature, LucideIcon> = {
+  echoCancellation: Repeat,
+  noiseSuppression: AudioWaveform,
+  autoGainControl: SlidersHorizontal,
+}
+
+function DiagnosticRow({ icon: Icon, label, status, statusText, detail }: {
+  icon: LucideIcon
+  label: string
+  status: StatusIcon
+  statusText: string
+  /** 有問題時直接寫在列下方的說明。 */
+  detail?: string
+}) {
+  const StatusGlyph = status.icon
+  return (
+    <li className="flex flex-col py-1.5">
+      <span className="flex items-center gap-3">
+        <Icon className="size-4 shrink-0 text-ink-soft" aria-hidden="true" />
+        <span className="min-w-0 flex-1">{label}</span>
+        <span title={statusText} className={`flex shrink-0 ${status.tone}`}>
+          <StatusGlyph className="size-4" aria-hidden="true" />
+          <span className="sr-only">: {statusText}</span>
+        </span>
+      </span>
+      {detail ? <span className="ps-7 text-error">{detail}</span> : null}
+    </li>
+  )
+}
+
 function AudioDiagnostics({ status }: { status: BargeInStatus }) {
   const t = useT()
   const { microphone, echoRisk, failure } = status
   return (
     <section className="vedute-popover-section" aria-label={t('voice.audio.title')} data-testid="voice-audio-diagnostics">
       <h3 className="type-note text-ink-soft">{t('voice.audio.title')}</h3>
-      <ul className="type-note flex flex-col gap-0.5 text-ink">
-        <li>
-          {t('voice.audio.monitor')}: {t(MONITOR_STATE[status.state])}
-          {failure ? ` (${failure})` : ''}
-        </li>
+      {/* 每列由左而右：圖示｜名稱｜狀態。正常狀態只用圖示（文字給螢幕閱讀器與 hover），有問題才把說明寫出來 */}
+      <ul className="type-note flex flex-col text-ink">
+        <DiagnosticRow icon={Ear} label={t('voice.audio.monitor')} status={MONITOR_ICON[status.state]}
+          statusText={t(MONITOR_STATE[status.state])}
+          detail={status.state === 'failed' ? `${t(MONITOR_STATE[status.state])}${failure ? ` (${failure})` : ''}` : undefined} />
         {microphone
           ? PROCESSING_FEATURES.map((f) => (
-              <li key={f}>
-                {FEATURE_LABEL[f]}: {t(FEATURE_STATUS[microphone.features[f].status])}
-              </li>
+              <DiagnosticRow key={f} icon={FEATURE_ICON[f]} label={FEATURE_LABEL[f]}
+                status={FEATURE_STATUS_ICON[microphone.features[f].status]}
+                statusText={t(FEATURE_STATUS[microphone.features[f].status])} />
             ))
           : null}
-        {echoRisk === 'high' ? <li>{t('voice.audio.echoHigh')}</li> : null}
+        {echoRisk === 'high' ? (
+          <li className="flex items-start gap-3 py-1.5 text-error">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>{t('voice.audio.echoHigh')}</span>
+          </li>
+        ) : null}
       </ul>
     </section>
   )
@@ -227,7 +281,7 @@ export function VoiceControls({
           </div>
           <IconPopover label={t('voice.settings')} icon={Settings}>
             {live ? null : (
-              <Switch id="voice-auto-send" label={t('voice.autoSend')} checked={v.autoSend} onCheckedChange={v.setAutoSend} />
+              <Switch id="voice-auto-send" icon={Timer} label={t('voice.autoSend')} checked={v.autoSend} onCheckedChange={v.setAutoSend} />
             )}
             {live ? (
               <AudioDiagnostics status={{ state: rt.phase === 'connecting' ? 'starting' : 'monitoring', microphone: rt.microphone }} />

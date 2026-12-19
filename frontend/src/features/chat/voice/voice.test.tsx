@@ -1294,7 +1294,9 @@ describe('barge-in during AI playback (S-05.5)', () => {
     installMediaDevices({ getUserMedia: () => Promise.reject(new DOMException('x', 'NotAllowedError')) })
     await untilSpeaking()
     await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
-    expect(await screen.findByText(/開口偵測: 無法使用/u)).toBeInTheDocument()
+    // 每列是圖示｜名稱｜狀態，出問題時說明直接寫在列下方
+    const panel = await screen.findByTestId('voice-audio-diagnostics')
+    await waitFor(() => expect(within(panel).getByText('開口偵測').closest('li')).toHaveTextContent(/開口偵測: 無法使用/u))
     expect(screen.getByText('蘇格拉底正在說話…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument()
     expect(screen.queryByText(/無法使用麥克風/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
