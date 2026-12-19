@@ -80,6 +80,7 @@ fn context(language: &str) -> Conversation {
     let now = chrono::Utc::now();
     Conversation {
         id: Uuid::nil(),
+        conversation_number: 1,
         activity_id: None,
         topic_id: None,
         classroom_id: None,

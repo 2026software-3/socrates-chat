@@ -1,9 +1,9 @@
-import { useEffect } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/i18n'
+import { usePolling } from '@/lib/use-polling'
 import { AnnouncementBanners } from './announcement-banner'
 import { useAnnouncements } from './use-announcements'
 
@@ -14,10 +14,7 @@ export function MaintenancePage() {
   const auth = useAuth()
   const data = useAnnouncements()
 
-  useEffect(() => {
-    const timer = setInterval(() => void auth.refresh(), RECHECK_MS)
-    return () => clearInterval(timer)
-  }, [auth])
+  usePolling(auth.refresh, RECHECK_MS)
 
   return (
     <AuthFrame>

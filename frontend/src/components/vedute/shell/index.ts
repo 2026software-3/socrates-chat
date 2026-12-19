@@ -30,6 +30,7 @@ export {
   useFocusHeader,
   useShellHeaderBridge,
   type ShellHeaderContextValue,
+  type ConversationWorkspaceMode,
 } from './shell-context'
 export { LegendList, Sidebar, SidebarDrawer, type LegendListProps, type SidebarDrawerProps, type SidebarProps } from './sidebar'
 export { TabBar, type TabBarProps } from './tab-bar'

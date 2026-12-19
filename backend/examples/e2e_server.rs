@@ -152,11 +152,22 @@ impl Seeder {
             .expect("login redirects")
             .to_string();
         let state = url.split("state=").nth(1).expect("state in redirect");
+        // 同一個瀏覽器：帶回登入時拿到的 oauth_state cookie（state 綁定瀏覽器，S-08.2）
+        let bound = res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|v| v.starts_with("oauth_state="))
+            .and_then(|v| v.split(';').next())
+            .expect("login binds the state to this browser")
+            .to_string();
         let res = self
             .call(
                 Request::get(format!(
                     "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
                 ))
+                .header(header::COOKIE, bound)
                 .body(Body::empty())
                 .expect("valid request"),
             )

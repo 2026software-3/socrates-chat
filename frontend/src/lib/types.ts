@@ -56,7 +56,14 @@ export type TopicProgress = {
   summary_ready: boolean
 }
 
-export type StudentActivity = Activity & { title_pending?: boolean; description_pending?: boolean; classroom_name: string; topics: TopicProgress[]; completed: boolean }
+export type StudentActivity = Activity & {
+  title_pending?: boolean
+  description_pending?: boolean
+  classroom_name: string
+  publisher_name?: string | null
+  topics: TopicProgress[]
+  completed: boolean
+}
 
 export type Available = { activities: StudentActivity[]; topics: Topic[] }
 
@@ -65,6 +72,8 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
+  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  conversation_number: number
   activity_id: string | null
   activity_title: string | null
   topic_id: string | null
@@ -366,6 +375,16 @@ export type ClassroomAiSettings = {
   fallbacks: ModelRef[]
   confirmed_providers: string[]
   pending_job?: string | null
+}
+
+export type StudentBook = {
+  id: string
+  title: string
+  authors: string | null
+  isbn: string | null
+  source_url: string | null
+  description: string | null
+  recommendation_note: string | null
 }
 
 export type SystemAiKey = {

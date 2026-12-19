@@ -3,6 +3,7 @@ import type { Conversation, ConversationDetail, Message, RadarView, SummaryView 
 export function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
   return {
     id: 'c1',
+    conversation_number: 1,
     activity_id: null,
     activity_title: null,
     topic_id: 't1',
