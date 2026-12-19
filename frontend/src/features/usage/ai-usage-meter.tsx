@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useDebouncedWindowEvents } from '@/lib/use-debounced-window-events'
 import { useT, type TFunction } from '@/i18n'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
 import type { AiUsage } from '@/lib/types'
@@ -6,6 +6,7 @@ import { useFetch } from '@/lib/use-fetch'
 import { cn } from '@/lib/utils'
 
 const REFRESH_DELAY_MS = 300
+const REFRESH_EVENTS = [AI_USAGE_STALE_EVENT]
 const WARN_RATIO = 0.8
 
 function resetText(t: TFunction, secs: number): string {
@@ -23,18 +24,7 @@ export function AiUsageMeter() {
   const t = useT()
   const { data, reload } = useFetch<AiUsage>('/api/me/usage')
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onStale = () => {
-      clearTimeout(timer)
-      timer = setTimeout(reload, REFRESH_DELAY_MS)
-    }
-    window.addEventListener(AI_USAGE_STALE_EVENT, onStale)
-    return () => {
-      window.removeEventListener(AI_USAGE_STALE_EVENT, onStale)
-      clearTimeout(timer)
-    }
-  }, [reload])
+  useDebouncedWindowEvents(REFRESH_EVENTS, reload, REFRESH_DELAY_MS)
 
   if (!data) return null
   const ratio = data.limit > 0 ? Math.min(1, data.used / data.limit) : 1

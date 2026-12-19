@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
-import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'

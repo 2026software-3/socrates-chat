@@ -1,7 +1,7 @@
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/test/e2e-accounts'
 import { mockClassrooms } from '@/test/e2e-classrooms'
@@ -9,8 +9,7 @@ import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
-import { explorationHandlers } from '@/test/exploration-handlers'
-import { stanceRadarHandlers } from '@/test/radar-stance-handlers'
+import { makeConversation, makeDetail } from '@/features/chat/test-data'
 import type { Available, Classroom, Me, Roles } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
@@ -27,11 +26,12 @@ function currentRole(): E2eRole | null {
 }
 
 function me(role: E2eRole): Me {
+  const previewLocale = /^\/conversations\/dialogue-(en|es)$/.exec(location.pathname)?.[1]
   return {
     id: `00000000-0000-4000-8000-00000000000${role === 'student' ? 1 : role === 'teacher' ? 2 : 3}`,
     email: E2E_ACCOUNTS[role],
     display_name: NAMES[role],
-    language: 'zh-TW',
+    language: previewLocale === 'en' || previewLocale === 'es' ? previewLocale : 'zh-TW',
     is_admin: role === 'admin',
     must_change_password: false,
     can_change_password: true,
@@ -71,6 +71,7 @@ const CATALOG: Available = {
       opens_at: null,
       closes_at: null,
       classroom_id: 'room-a',
+      publisher_name: '蘇格拉底教師',
       classroom_name: '合成 A 班',
       status: 'published',
       is_archived: false,
@@ -93,6 +94,17 @@ const CATALOG: Available = {
     { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true },
   ],
 }
+
+function classroomActivityDate(days: number) {
+  const midnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+  return new Date(midnight + days * 86_400_000).toISOString()
+}
+
+const S02_SCENARIO = 'socrates:e2e-classroom-activities'
+const S02_STARTED = 'socrates:e2e-classroom-conversation-started'
+const S02_NEXT_TITLE = '公平與選擇：資源有限時，我們應當如何在不同需要之間做出合理的取捨？'
+const S02_CONVERSATION = { id: 'e2e-classroom-conversation', activity_id: 'next-activity', topic_id: 'topic-courage',
+  title: S02_NEXT_TITLE, activity_title: S02_NEXT_TITLE, classroom_name: '合成 A 班', turn_count: 0 }
 
 const e2eHandlers = [
   http.get('/api/me', () => {
@@ -117,13 +129,100 @@ const e2eHandlers = [
     localStorage.removeItem(E2E_SESSION_KEY)
     return new HttpResponse(null, { status: 204 })
   }),
-  http.get('/api/catalog', () => HttpResponse.json(CATALOG)),
+  http.get('/api/catalog', () => {
+    const activityView = sessionStorage.getItem(S02_SCENARIO)
+    const fromClassroom = location.pathname.startsWith('/classrooms/')
+      || (location.pathname.startsWith('/topics/') && new URLSearchParams(location.search).has('activity'))
+    if (activityView && fromClassroom) {
+      if (activityView === 'error') return apiError(500, 'internal')
+      if (activityView === 'empty') return HttpResponse.json({ ...CATALOG, activities: [] })
+      const activity = CATALOG.activities[0]
+      const topic = activity.topics[0]
+      const nextTopic = { ...activity.topics[1], title: S02_NEXT_TITLE }
+      if (sessionStorage.getItem(S02_STARTED)) {
+        nextTopic.conversation_id = S02_CONVERSATION.id
+        nextTopic.conversation_status = 'active'
+      }
+      return HttpResponse.json({
+        ...CATALOG,
+        topics: [...CATALOG.topics,
+          { id: nextTopic.topic_id, title: nextTopic.title, description: '', is_active: true, guiding_questions: [] },
+        ],
+        activities: [
+          { ...activity, closes_at: classroomActivityDate(13), topic_ids: [topic.topic_id],
+            topics: [{ ...topic, conversation_id: 'e2e-conv-1', conversation_status: 'active' }] },
+          { ...activity, id: S02_CONVERSATION.activity_id, title: S02_NEXT_TITLE,
+            closes_at: classroomActivityDate(4), topic_ids: [nextTopic.topic_id], topics: [nextTopic] },
+          { ...activity, id: 'future-activity', title: '自由的界線', opens_at: classroomActivityDate(29),
+            description: '', topic_ids: [topic.topic_id], topics: [topic] },
+          { ...activity, id: 'ended-activity', title: '已截止的合成活動', status: 'closed',
+            description: '', topic_ids: [topic.topic_id], topics: [topic] },
+        ],
+      })
+    }
+    const scenario = sessionStorage.getItem('socrates:e2e-my-classrooms')
+    if (scenario === 'error') return apiError(500, 'internal')
+    if (scenario === 'empty') return HttpResponse.json({ ...CATALOG, activities: [] })
+    if (scenario !== 'list') return HttpResponse.json(CATALOG)
+    const activity = CATALOG.activities[0]
+    return HttpResponse.json({
+      ...CATALOG,
+      activities: [
+        { ...activity, closes_at: '2026-11-20T00:00:00Z' },
+        {
+          ...activity, id: 'act-2', title: '合成活動：知識如何形成？', closes_at: '2026-11-15T00:00:00Z',
+          topic_ids: ['topic-knowledge'],
+          topics: [{ ...activity.topics[0], topic_id: 'topic-knowledge', title: '什麼算是知識？' }],
+        },
+        { ...activity, id: 'act-3', title: '合成活動：自由是什麼？', classroom_id: 'room-b',
+          classroom_name: '合成 B 班：哲學入門與跨領域思辨討論、閱讀及寫作長名稱測試教室' },
+        { ...activity, id: 'act-4', title: '合成活動：公平如何判斷？', classroom_id: 'room-c', classroom_name: '合成 C 班' },
+      ],
+    })
+  }),
+  // 封面來自外部網站：一律回 404，截圖固定顯示預設書封，也不連外網
+  http.get('https://covers.openlibrary.org/*', () => new HttpResponse(null, { status: 404 })),
+  http.get('/api/catalog/activities/:id/topics/:topicId/books', ({ params }) => {
+    if (params.id === 'act-1' && params.topicId === 'topic-justice') {
+      return HttpResponse.json([
+        {
+          id: 'book-republic',
+          title: '理想國',
+          authors: '柏拉圖',
+          isbn: '9789570841527',
+          source_url: 'https://example.test/republic',
+          description: '探討正義與城邦制度的經典對話錄。',
+          recommendation_note: '建議先讀第一卷角色對正義的辯論。',
+          created_at: CREATED,
+        },
+      ])
+    }
+    return HttpResponse.json([])
+  }),
   http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
   http.get('/api/tasks', () => HttpResponse.json([])),
-  http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })),
+  http.get('/api/conversations', () => {
+    const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
+      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice', stage: 2 })] : []
+    if (items.length && sessionStorage.getItem(S02_STARTED)) items.unshift(makeConversation(S02_CONVERSATION))
+    return HttpResponse.json({ items, next_cursor: null })
+  }),
+  http.post('/api/conversations', async ({ request }) => {
+    if (sessionStorage.getItem(S02_SCENARIO) !== 'list' || !location.pathname.startsWith('/classrooms/')) return
+    const source = await request.json() as { activity_id?: string; topic_id?: string }
+    if (source.activity_id !== S02_CONVERSATION.activity_id || source.topic_id !== S02_CONVERSATION.topic_id) {
+      return apiError(400, 'invalid_conversation_source')
+    }
+    if (sessionStorage.getItem(S02_STARTED)) return apiError(409, 'activity_already_started')
+    sessionStorage.setItem(S02_STARTED, 'true')
+    return HttpResponse.json(makeConversation(S02_CONVERSATION), { status: 201 })
+  }),
+  http.get(`/api/conversations/${S02_CONVERSATION.id}`, () => sessionStorage.getItem(S02_STARTED)
+    ? HttpResponse.json(makeDetail(S02_CONVERSATION, [])) : apiError(404, 'not_found')),
   http.get('/api/conversations/e2e-conv-1', () =>
     HttpResponse.json({
       id: 'e2e-conv-1',
+      conversation_number: 1,
       activity_id: 'act-1',
       activity_title: '什麼是正義？',
       topic_id: 'topic-justice',
@@ -479,7 +578,17 @@ const e2eHandlers = [
   ),
 ]
 
-export const worker = setupWorker(...explorationHandlers, ...stanceRadarHandlers, ...e2eHandlers, ...defaultHandlers)
+// 每個 src/test/*-handlers.ts 匯出的 `xxxHandlers` 陣列都會自動註冊，新增情境不必改這個檔案。
+// 這些 handler 都以情境或專用 id 為條件、不符合就放行，所以彼此的先後不影響結果；
+// 只有 e2eHandlers 與 defaultHandlers 這兩組通用 handler 必須排在最後。
+const scenarioModules = import.meta.glob<Record<string, unknown>>('./*-handlers.ts', { eager: true })
+const scenarioHandlers = Object.keys(scenarioModules)
+  .sort()
+  .flatMap((path) => Object.entries(scenarioModules[path]))
+  .filter(([name, value]) => name.endsWith('Handlers') && Array.isArray(value))
+  .flatMap(([, value]) => value as RequestHandler[])
+
+export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
@@ -495,6 +604,76 @@ export function startWorker() {
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')
   if (rosterScenario === 'roster' || rosterScenario === 'error-then-empty') {
     mockClassroomRoster(worker, rosterScenario)
+  }
+  const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
+  if (summaryScenario) {
+    worker.use(
+      http.get('/api/conversations/e2e-summary-conv', () =>
+        HttpResponse.json({
+          id: 'e2e-summary-conv',
+          conversation_number: 3,
+          activity_id: 'act-1',
+          activity_title: '什麼是正義？',
+          topic_id: 'topic-justice',
+          title: '正義是強者的利益嗎？',
+          description: '',
+          language: 'zh-TW',
+          status: 'ended',
+          stage: 3,
+          turn_count: 6,
+          converge_ready: true,
+          created_at: CREATED,
+          updated_at: CREATED,
+          ended_at: '2026-03-05T09:00:00Z',
+          is_archived: false,
+          classroom_name: '合成 A 班',
+          classroom_archived: false,
+          messages: [
+            {
+              id: 'e2e-sum-m1',
+              role: 'student',
+              content: '正義不只是強者的利益，而應該保障每個公民的基本權利。',
+              source: 'text',
+              question_type: null,
+              created_at: CREATED,
+            },
+          ],
+          generating: false,
+          voice_realtime: false,
+          guiding_questions: [],
+        }),
+      ),
+      http.get('/api/conversations/e2e-summary-conv/summary', () => {
+        if (summaryScenario === 'pending') {
+          return HttpResponse.json({
+            status: 'pending',
+            claim: null,
+            stance: null,
+            reasons: null,
+            completed_at: null,
+            translation_pending: false,
+          })
+        }
+        if (summaryScenario === 'failed') {
+          return HttpResponse.json({
+            status: 'failed',
+            claim: null,
+            stance: null,
+            reasons: null,
+            completed_at: null,
+            translation_pending: false,
+          })
+        }
+        return HttpResponse.json({
+          status: 'ready',
+          claim: '合成主張：正義應兼顧社群全體福祉，而非僅服務掌權者',
+          stance: '合成立場：反對色拉敘馬霍斯的強權即正義論',
+          reasons: '1. 統治者也可能誤判自身利益\n2. 法律的正當性來自對全體成員的公平保障',
+          completed_at: '2026-03-05T09:00:00Z',
+          translation_pending: false,
+        })
+      }),
+    )
   }
   return worker.start({
     quiet: true,

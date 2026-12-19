@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useInterval } from '@/lib/use-interval'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, Copy, RotateCw } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert } from '@/components/vedute/alert'
@@ -188,15 +189,7 @@ export function AutoRefreshControl({
     onRefresh()
   }
 
-  useEffect(() => {
-    if (intervalSec === 0) return
-    const id = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      setUpdatedAt(new Date())
-      onRefresh()
-    }, intervalSec * 1000)
-    return () => window.clearInterval(id)
-  }, [intervalSec, onRefresh])
+  useInterval(trigger, intervalSec === 0 ? null : intervalSec * 1000)
 
   return (
     <div className="flex flex-wrap items-center gap-2">

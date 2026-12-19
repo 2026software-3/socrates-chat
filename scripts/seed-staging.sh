@@ -211,7 +211,7 @@ SQL
 cat <<'DONE'
 
 完成。示範帳號：教師 demo.teacher@example.com、學生 11500001A～11500010K（用學號登入）。
-staging 的密碼不是公開值：先把示範帳號的 password_hash 換成私有密碼（見 docs/ntnu-ops.md「staging 環境」），
+staging 的密碼不是公開值：先把示範帳號的 password_hash 換成私有密碼（見 docs/ops/ntnu-ops.md「staging 環境」），
 再把 DEMO_MODE 關掉；不要讓這個環境對外使用 seed-demo.sh 印出的公開密碼。
 資料內容：3 間教室（含已封存）、9 個活動、約 26 場對話（已完成、進行中、總結產生中／失敗、外語學生）。
 DONE

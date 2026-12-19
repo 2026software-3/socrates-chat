@@ -20,9 +20,11 @@ import {
   resolveCurrentArea,
   resolveFocusConfig,
   resolveShellRole,
+  type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
 import { WorkspaceContext } from '@/components/page'
+import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
 import { AnnouncementBar } from '@/features/announcements/announcement-banner'
 import { NotificationBanner } from '@/features/notifications/notification-banner'
@@ -33,12 +35,6 @@ import type { Lang } from '@/i18n/define'
 import { api } from '@/lib/api'
 import type { Me } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
-
-function useStudentPoints(enabled: boolean): number | null {
-  const { data, error } = useFetch<{ balance: number }>(enabled ? '/api/points' : null)
-  if (!enabled || error || !data) return null
-  return data.balance
-}
 
 export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: ReactNode }) {
   const { lang, setLang, t } = useI18n()
@@ -63,6 +59,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const [pageHeaderCount, setPageHeaderCount] = useState(0)
   const [focusTitle, setFocusTitle] = useState<string | null>(null)
   const [focusDetail, setFocusDetail] = useState<string | null>(null)
+  const [focusActions, setFocusActions] = useState<HTMLDivElement | null>(null)
+  const [conversationWorkspace, setConversationWorkspace] = useState<ConversationWorkspaceMode | null>(null)
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -85,7 +83,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const sheetTriggerRef = useRef<HTMLElement | null>(null)
 
-  const points = useStudentPoints(role === 'student' && focusConfig === null)
+  const balance = useFetch<{ balance: number }>(
+    role === 'student' && focusConfig === null ? '/api/points' : null,
+  )
 
   const handleOpenDrawer = useCallback(() => {
     setDrawerAt(locationKey)
@@ -141,8 +141,10 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
       registerPageHeader,
       setFocusTitle,
       setFocusDetail,
+      focusActions,
+      setConversationWorkspace,
     }),
-    [focusConfig, currentArea, headerSlot, registerPageHeader],
+    [focusConfig, currentArea, headerSlot, registerPageHeader, focusActions],
   )
 
   const showNotifications = me.roles.student || me.roles.teacher
@@ -154,10 +156,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
     const localScores = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
       && new URLSearchParams(window.location.search).get('addcDebug') === '1'
+    const wideConversation = isConversation && conversationWorkspace !== null
+    const activeConversation = wideConversation && conversationWorkspace === 'active'
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
-          <div className="flex min-h-svh flex-col bg-surface">
+          <div className={activeConversation ? 'flex h-dvh flex-col bg-surface' : 'flex min-h-svh flex-col bg-surface'}>
             <BackHeader
               backTo={focusConfig.backTo}
               backLabel={t(focusConfig.backLabelKey)}
@@ -165,6 +169,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               numeral={focusConfig.numeral}
               latin={focusBuilding.latin}
               detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
+              trailing={activeConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />
             <AiJobsIndicator />
             <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 px-4 pt-3 empty:hidden">
@@ -173,7 +179,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             </div>
             <main
               className={
-                isConversation
+                wideConversation
+                  ? 'mx-auto flex min-h-0 w-full flex-1 flex-col'
+                  : isConversation
                   ? localScores ? 'mx-auto flex min-h-0 w-full max-w-[1200px] flex-1 flex-col' : 'mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col'
                   : 'mx-auto w-full max-w-[760px] flex-1 px-4 py-6 md:px-6 md:py-8'
               }
@@ -200,7 +208,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             me={me}
             role={role}
             area={currentArea}
-            points={points}
+            points={balance.error ? null : balance.data?.balance}
             drawerOpen={drawerOpen}
             sheetOpen={sheetOpen}
             onOpenDrawer={handleOpenDrawer}
@@ -254,7 +262,9 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                 </div>
 
                 <div className="w-full flex-1 px-4 py-6 md:px-7 md:py-8 lg:px-10">
-                  {children}
+                  <StudentPointsContext.Provider value={role === 'student' ? balance : null}>
+                    {children}
+                  </StudentPointsContext.Provider>
                 </div>
               </main>
 

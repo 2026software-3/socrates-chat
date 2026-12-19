@@ -11,7 +11,7 @@
 #       分支外的 commit、以及分支上較舊的 commit 一律拒絕：就算有人讓別的 workflow 跑在 prod runner 上，
 #       也只能重新部署目前的 head，不能用舊版本繞過核准來回滾。
 #       回滾是 root 的緊急手段：sudo PROD_ALLOW_ROLLBACK=1 /usr/local/sbin/socrates-prod-deploy <祖先 sha>
-#       （sudoers 不保留環境變數，runner 設不了它；migration 只往前，舊映像遇到新 schema 不一定能跑，見 docs/ntnu-ops.md）。
+#       （sudoers 不保留環境變數，runner 設不了它；migration 只往前，舊映像遇到新 schema 不一定能跑，見 docs/ops/ntnu-ops.md）。
 #     - 部署目錄 $PROD_BASE（預設 /var/lib/socrates-prod）由 root 擁有，內含不進版控的 .env（root 0600）。runner 讀不到。
 #     - 部署前先 pg_dump 備份到 $BACKUP_DIR；備份失敗就中止，不動任何容器。
 #     - 同時只會有一個部署（flock）。
@@ -23,7 +23,7 @@
 #       輸入沒變的映像（標籤 socrates.inputs 相同）只加 tag，不重建。建映像失敗或磁碟不夠，在動任何容器之前中止。
 #     - 即時語音對話協調已由 app 直接處理（Rust ort VAD/Turn），此腳本只管理 TTS（XPU）與 Whisper（NPU）容器健康。
 #     - tag 以環境變數 CASCADE_INTEL_TAG 傳給 compose（優先於 .env），成功後把 .env 的同名變數同步成實際使用的 tag，
-#       讓手動操作（docs/ntnu-ops.md §5）不會把語音服務換回舊映像。
+#       讓手動操作（docs/ops/ntnu-ops.md §5）不會把語音服務換回舊映像。
 #     - 建映像後清掉建置快取，每種映像只保留最近 2 個 tag（正在使用的不刪）。
 #     - docker/cascade-intel/npu-debs 的 NPU 驅動 .deb 不進版控；主機的部署目錄沒有它時，whisper 映像不重建，沿用現有映像。
 set -euo pipefail
@@ -211,7 +211,7 @@ if [ "$EFF_TAG" != "$RUNNING_TAG" ]; then
     done
     if [ "$healthy" -ne 1 ]; then
       echo "$container（$EFF_TAG）沒有在 $((CASCADE_HEALTH_STEPS * 5)) 秒內變 healthy：docker logs $container" >&2
-      echo "退路：${RUNNING_TAG:+把 .env 的 CASCADE_INTEL_TAG 改回 $RUNNING_TAG，再}重建語音服務（docs/ntnu-ops.md §5）" >&2
+      echo "退路：${RUNNING_TAG:+把 .env 的 CASCADE_INTEL_TAG 改回 $RUNNING_TAG，再}重建語音服務（docs/ops/ntnu-ops.md §5）" >&2
       exit 1
     fi
   done

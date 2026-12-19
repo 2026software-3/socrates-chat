@@ -88,7 +88,7 @@ docker compose --profile app up --build    # http://localhost:3000
 ./scripts/seed-demo.sh
 ```
 
-會建立 3 間教室（含 1 間已封存）、5 個題目、9 個活動（草稿、已發布、已停止開放、預定開放，另有 1 個尚無對話、留給現場示範的活動）、約 26 場對話（已完成的含逐則訊息、AI 總結與主張分組；另有進行中、總結產生中與總結失敗的；也有英文與西班牙文的學生對話）。可重複執行，會先清掉上次的示範資料。**示範模式的密碼是公開的，只用在展示環境**，且示範帳號不含管理者。發表流程與講稿見 [`docs/demo-script.md`](docs/demo-script.md)。
+會建立 3 間教室（含 1 間已封存）、5 個題目、9 個活動（草稿、已發布、已停止開放、預定開放，另有 1 個尚無對話、留給現場示範的活動）、約 26 場對話（已完成的含逐則訊息、AI 總結與主張分組；另有進行中、總結產生中與總結失敗的；也有英文與西班牙文的學生對話）。可重複執行，會先清掉上次的示範資料。**示範模式的密碼是公開的，只用在展示環境**，且示範帳號不含管理者。發表流程與講稿見 [`docs/demo/demo-script.md`](docs/demo/demo-script.md)。
 
 ### 教師書庫與初始書目匯入
 
@@ -125,7 +125,7 @@ npm run record
 
 ### 正式環境
 
-正式環境（NTNU，主機 msi_cubi）與 staging 由 GitHub Actions 自動部署，流程與維運見 [`docs/ntnu-ops.md`](docs/ntnu-ops.md)。規格上正式環境的部署方式仍未定案（S-09）；目前 app 啟動時套用 migration（`RUN_MIGRATIONS=true`），與 [S-09.3](docs/specs/S-09.3-ops-procedures.md) 的規格不同，維持現狀直到維運負責人決定。`COOKIE_SECURE=true` 必須保持。
+正式環境（NTNU，主機 msi_cubi）與 staging 由 GitHub Actions 自動部署，流程與維運見 [`docs/ops/ntnu-ops.md`](docs/ops/ntnu-ops.md)。規格上正式環境的部署方式仍未定案（S-09）；目前 app 啟動時套用 migration（`RUN_MIGRATIONS=true`），與 [S-09.3](docs/specs/S-09.3-ops-procedures.md) 的規格不同，維持現狀直到維運負責人決定。`COOKIE_SECURE=true` 必須保持。
 
 ## 參與開發
 
