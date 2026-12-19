@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Button as VeduteButton } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import type { BargeInStatus } from '@/features/chat/voice/audio/barge-in'
@@ -212,7 +213,7 @@ export function VoiceControls({
           {sendButton}
         </fieldset>
       </div>}
-      {live ? <p className="text-muted-foreground px-2 text-xs">{t('voice.realtime.privacy')}</p> : null}
+      {live ? <InfoHint kind="privacy" label={t('voice.realtime.privacyLabel')} className="ms-2">{t('voice.realtime.privacy')}</InfoHint> : null}
       {converse ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2">
           {live ? null : (

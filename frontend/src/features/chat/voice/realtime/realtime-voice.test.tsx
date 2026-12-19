@@ -120,7 +120,11 @@ describe('server voice conversation', () => {
   it('tells the student where the voice goes and locks typing while connected', async () => {
     await startLive()
     expect(createRealtimeSession).toHaveBeenCalledWith('c1', 'zh-TW', expect.anything(), true)
-    expect(screen.getByText(/即時傳到本系統的伺服器/)).toBeInTheDocument()
+    expect(screen.queryByText(/即時傳到本系統的伺服器/)).not.toBeInTheDocument()
+    const lock = screen.getByRole('button', { name: '語音隱私說明' })
+    expect(lock).toHaveAttribute('data-vedute-info-hint', 'privacy')
+    await userEvent.click(lock)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/即時傳到本系統的伺服器/)
     expect(screen.getByRole('textbox')).toBeDisabled()
     expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
   })
