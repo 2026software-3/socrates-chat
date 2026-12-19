@@ -3,7 +3,7 @@ use crate::common;
 use axum::{Router, body::Body, http::Response, http::StatusCode};
 use common::*;
 use serde_json::{Value, json};
-use socrates_chat_backend::{auth_store, config::Config, demo, password};
+use socrates_chat_backend::{auth::password, auth::store, config::Config, demo};
 use sqlx::PgPool;
 
 static OLD: std::sync::LazyLock<String> =
@@ -68,7 +68,7 @@ async fn me(app: &Router, cookie: &str) -> Value {
 
 async fn user_with_password(pool: &PgPool, email: &str, pw: &str) -> uuid::Uuid {
     let id = seed_user(pool, email).await;
-    auth_store::set_password(pool, id, &password::hash(pw).unwrap(), false)
+    store::set_password(pool, id, &password::hash(pw).unwrap(), false)
         .await
         .unwrap();
     id
@@ -479,8 +479,8 @@ async fn login_inputs_can_never_touch_the_change_password_counter(pool: PgPool) 
         format!("CHANGE-PASSWORD:{id}").to_uppercase(),
         format!("  change-password:{id}  "),
     ] {
-        for _ in 0..auth_store::MAX_EMAIL_LOGIN_FAILURES {
-            auth_store::record_login_failure(&pool, &input, "", now)
+        for _ in 0..store::MAX_EMAIL_LOGIN_FAILURES {
+            store::record_login_failure(&pool, &input, "", now)
                 .await
                 .unwrap();
         }

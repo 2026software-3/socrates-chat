@@ -6,7 +6,7 @@ use std::{
 };
 
 use common::*;
-use socrates_chat_backend::teacher_key_usage as usage;
+use socrates_chat_backend::teacher_keys::usage;
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
@@ -58,7 +58,7 @@ async fn deleted_key_is_debug_and_other_failures_stay_warn(pool: PgPool) {
 
     let logs = Captured::default();
     let _guard = tracing::subscriber::set_default(
-        socrates_chat_backend::logging::json_subscriber()
+        socrates_chat_backend::observability::logging::json_subscriber()
             .with_writer(logs.clone())
             .with_max_level(tracing::Level::DEBUG)
             .finish(),

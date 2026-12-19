@@ -1,5 +1,10 @@
 //! 他人的 key 與不存在的 key 一律回相同的 404。回應、錯誤與日誌都不含 key 或密文，只回遮蔽識別。
 
+pub mod admin;
+pub mod crypto;
+pub mod store;
+pub mod usage;
+
 use std::time::Duration;
 
 use axum::{
@@ -14,11 +19,11 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai_providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck},
     auth::{CurrentUser, RequireTeacher},
     error::ApiError,
-    teacher_key_crypto::KeyCipher,
-    teacher_key_store::{self as store, AddError, TeacherKey},
+    teacher_keys::crypto::KeyCipher,
+    teacher_keys::store::{AddError, TeacherKey},
 };
 
 /// 每位教師在一個時間窗內最多按幾次「測試 key」（會對供應商發出請求）。
@@ -162,7 +167,7 @@ pub(crate) async fn list_providers(
 ) -> Result<Json<Vec<ProviderItem>>, ApiError> {
     teacher_only(&cu)?;
     Ok(Json(
-        ai_providers::providers()
+        providers::providers()
             .iter()
             .map(|p| ProviderItem {
                 id: p.id,
@@ -210,7 +215,7 @@ pub(crate) async fn add_key(
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<KeyItem>), ApiError> {
     teacher_only(&cu)?;
-    let provider = ai_providers::find(&body.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -311,7 +316,7 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = ai_providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
+    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -368,7 +373,7 @@ pub(crate) async fn list_models(
     Query(query): Query<ModelsQuery>,
 ) -> Result<Json<ModelList>, ApiError> {
     teacher_only(&cu)?;
-    let provider = ai_providers::find(&query.provider).ok_or(ApiError::bad_request(
+    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
@@ -386,7 +391,7 @@ pub(crate) async fn list_models(
 
 pub(crate) async fn model_list_for(
     state: &AppState,
-    provider: &'static ai_providers::Provider,
+    provider: &'static providers::Provider,
     keys: &[store::UsableKey],
 ) -> ModelList {
     let respond = |status, models| ModelList {

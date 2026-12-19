@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::*;
-use socrates_chat_backend::classroom_ai_store::{self as store, ModelRef, SetError};
+use socrates_chat_backend::classrooms::ai_store::{self as store, ModelRef, SetError};
 use sqlx::{PgPool, migrate::Migrator};
 use std::borrow::Cow;
 use uuid::Uuid;
