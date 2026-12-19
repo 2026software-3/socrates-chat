@@ -83,6 +83,8 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
   fi
   git merge --abort
   echo "::warning::main 合進 $STAGING_BRANCH 有衝突：${conflicts[*]}"
+  # Every push to main runs this, so an unchanged set of conflicting files must not ping the maintainer again.
+  signature="<!-- staging-sync-conflicts: $(IFS=,; echo "${conflicts[*]}") -->"
   {
     echo "@$NOTIFY 每晚同步 \`$MAIN_BRANCH\`（\`${main_sha:0:7}\`）到 \`$STAGING_BRANCH\`（\`${staging_sha:0:7}\`）時有衝突，自動同步已暫停，需要人工合併。"
     echo
@@ -90,11 +92,18 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
     printf -- '- `%s`\n' "${conflicts[@]}"
     echo
     echo "處理：從 \`$STAGING_BRANCH\` 開分支、合入 \`origin/$MAIN_BRANCH\` 並解衝突，再以 \`chore(merge)\` PR 合進 \`$STAGING_BRANCH\`（用 merge commit，不要 squash）。合入後下次同步會自動關閉這個 issue，也可在此留言 \`@${BOT_SLUG}\` 立即重跑。"
+    echo
+    echo "$signature"
   } >"$WORK/conflict.md"
   write "ensure label $CONFLICT_LABEL" gh label create "$CONFLICT_LABEL" --repo "$REPO" --color B60205 --description "main 與 staging 自動同步時有衝突" --force
   issue=$(open_conflict_issue)
   if [[ -n "$issue" ]]; then
-    write "comment on conflict issue #$issue" gh issue comment "$issue" --repo "$REPO" --body-file "$WORK/conflict.md"
+    last_report=$(gh issue view "$issue" --repo "$REPO" --json body,comments --jq '([.body] + [.comments[].body]) | last')
+    if [[ "$last_report" == *"$signature"* ]]; then
+      echo "衝突檔案與 #$issue 上次回報相同，不重複留言。"
+    else
+      write "comment on conflict issue #$issue" gh issue comment "$issue" --repo "$REPO" --body-file "$WORK/conflict.md"
+    fi
   else
     write "open conflict issue" gh issue create --repo "$REPO" --label "$CONFLICT_LABEL" \
       --title "main 與 $STAGING_BRANCH 自動同步有衝突" --body-file "$WORK/conflict.md"

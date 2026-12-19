@@ -527,11 +527,8 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
     return classroomDetail ? (
-      // 點擊範圍 44 高，但用負邊距收回，姓名行的視覺高度和沒有連結的姓名一樣
-      <Link to={to} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
-        <span className="min-w-0 wrap-anywhere">{label}</span>
-      </Link>
-    ) : <Link to={to} className="underline-offset-4 hover:underline">{label}</Link>
+      <Link to={to} className="vedute-title-link">{label}</Link>
+    ) : <Link to={to} className="decoration-chalk underline-offset-4 hover:underline">{label}</Link>
   }
 
   const [importing, setImporting] = useState(false)

@@ -1,4 +1,4 @@
-import { ApiError, apiErrorFrom, isAbortError } from '@/lib/api'
+import { api, ApiError, apiErrorFrom, isAbortError } from '@/lib/api'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import type { SentMessage, StreamDone } from '@/lib/types'
 
@@ -119,18 +119,11 @@ async function* openStream(url: string, init: RequestInit, signal?: AbortSignal)
 }
 
 async function* openStreamUnnotified(url: string, init: RequestInit, signal?: AbortSignal): AsyncGenerator<SendEvent> {
-  let res: Response
-  try {
-    res = await fetch(url, {
-      credentials: 'same-origin',
-      ...init,
-      headers: { Accept: 'text/event-stream', ...init.headers },
-      signal,
-    })
-  } catch (e) {
-    if (isAbort(e, signal)) throw e
-    throw new ApiError(0, 'network', '')
-  }
+  const res = await api.requestResponse(url, {
+    ...init,
+    headers: { Accept: 'text/event-stream', ...init.headers },
+    signal,
+  })
   if (!res.ok) throw await apiErrorFrom(res)
   if (!res.body) throw new ApiError(0, 'network', '')
 

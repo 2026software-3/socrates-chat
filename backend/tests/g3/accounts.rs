@@ -259,7 +259,6 @@ async fn status_put_preserves_admin_safety_under_concurrency(pool: PgPool) {
 
 #[sqlx::test]
 async fn disabled_account_cannot_use_google_login(pool: PgPool) {
-    use axum::http::Request;
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let id = user_id(&pool, "student@example.com").await;
@@ -277,21 +276,12 @@ async fn disabled_account_cannot_use_google_login(pool: PgPool) {
         .status(),
         StatusCode::NO_CONTENT
     );
-    let res = send(
+    let (state, bound) = start_google_login(&app).await;
+    let res = google_callback(
         &app,
-        Request::get("/api/auth/google/login")
-            .body(axum::body::Body::empty())
-            .unwrap(),
-    )
-    .await;
-    let state = location(&res).split("state=").nth(1).unwrap().to_string();
-    let res = send(
-        &app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:sub-student:student@example.com&state={state}"
-        ))
-        .body(axum::body::Body::empty())
-        .unwrap(),
+        Some(&bound),
+        "ok:sub-student:student@example.com",
+        &state,
     )
     .await;
     assert!(location(&res).ends_with("/login?error=account_disabled"));

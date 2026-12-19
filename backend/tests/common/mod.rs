@@ -17,14 +17,14 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
+    ai::key_pool::KeyPool,
     ai::{
         AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
         StructuredRequest,
     },
     app,
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
     config::Config,
-    identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
-    key_pool::KeyPool,
 };
 use sqlx::{Connection, PgPool};
 use tower::ServiceExt;
@@ -97,8 +97,8 @@ pub fn test_config() -> Config {
         cookie_secure: true,
         listen_addr: "127.0.0.1:0".to_string(),
         trusted_proxies: vec![],
-        login_rate_burst: socrates_chat_backend::login_rate_limit::DEFAULT_BURST,
-        login_rate_replenish: socrates_chat_backend::login_rate_limit::DEFAULT_REPLENISH,
+        login_rate_burst: socrates_chat_backend::auth::login_rate_limit::DEFAULT_BURST,
+        login_rate_replenish: socrates_chat_backend::auth::login_rate_limit::DEFAULT_REPLENISH,
         ai_usage_max: 1000,
         ai_usage_window: Duration::from_secs(3600),
         frontend_dir: None,
@@ -117,10 +117,10 @@ pub fn test_config() -> Config {
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
         openai_tts_fallback_model: None,
-        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
+        voice_direct: socrates_chat_backend::voice::orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
-        language_guard: socrates_chat_backend::lang_check::GuardSettings::default(),
+        language_guard: socrates_chat_backend::ai::lang_check::GuardSettings::default(),
         ai_first_token_timeout: Duration::from_millis(1000),
         ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
@@ -130,11 +130,12 @@ pub fn test_config() -> Config {
         teacher_key_cipher: None,
         classroom_ai_routing: false,
         monitored_services: vec![],
-        service_probe_interval: socrates_chat_backend::service_monitor::DEFAULT_PROBE_INTERVAL,
+        service_probe_interval:
+            socrates_chat_backend::observability::service_monitor::DEFAULT_PROBE_INTERVAL,
         database_max_connections: socrates_chat_backend::config::DEFAULT_DATABASE_MAX_CONNECTIONS,
         metrics_token: None,
         // 測試預設不隨機取樣，也不把慢請求納入，只有錯誤與診斷失敗事件會保存；要別的取樣就覆寫。
-        trace_capture: socrates_chat_backend::trace_spans::CaptureConfig {
+        trace_capture: socrates_chat_backend::observability::trace_spans::CaptureConfig {
             slow_threshold: Duration::from_secs(3600),
             sample_percent: 0,
         },
@@ -482,26 +483,45 @@ pub fn session_cookie(res: &Response<Body>) -> Option<String> {
         .map(|v| v.split(';').next().unwrap().to_string())
 }
 
-pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
-    let res = send(
-        app,
-        Request::get("/api/auth/google/login")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+/// 回應裡名為 `name` 的 Set-Cookie，只取 `name=value` 部分。
+pub fn set_cookie(res: &Response<Body>, name: &str) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.split_once('=').is_some_and(|(k, _)| k == name))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// 同一個瀏覽器開始 Google 登入：回傳 state，以及 callback 時要帶回去、綁定這個瀏覽器的 cookie。
+pub async fn start_google_login(app: &Router) -> (String, String) {
+    let res = send(app, get("/api/auth/google/login", None)).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    let url = location(&res);
-    let state = url.split("state=").nth(1).unwrap().to_string();
-    let res = send(
+    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let cookie = set_cookie(&res, "oauth_state").expect("login should set the oauth_state cookie");
+    (state, cookie)
+}
+
+/// 用 `cookie`（`None` 表示另一個沒有綁定 cookie 的瀏覽器）送出 Google callback。
+pub async fn google_callback(
+    app: &Router,
+    cookie: Option<&str>,
+    code: &str,
+    state: &str,
+) -> Response<Body> {
+    send(
         app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        get(
+            &format!("/api/auth/google/callback?code={code}&state={state}"),
+            cookie,
+        ),
     )
-    .await;
+    .await
+}
+
+pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
+    let (state, cookie) = start_google_login(app).await;
+    let res = google_callback(app, Some(&cookie), &format!("ok:{sub}:{email}"), &state).await;
     session_cookie(&res).expect("login should set a session cookie")
 }
 

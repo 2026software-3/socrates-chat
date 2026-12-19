@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
     config::Config,
-    voice_nodes::{FAILURES_TO_DEGRADE, NodeId},
-    voice_orchestrator::{RealtimeAsr, RealtimeTts},
-    voice_service_nodes::{ENV_ASR, ENV_TTS, Kind, PooledAsr, PooledTts},
+    voice::nodes::{FAILURES_TO_DEGRADE, NodeId},
+    voice::orchestrator::{RealtimeAsr, RealtimeTts},
+    voice::service_nodes::{ENV_ASR, ENV_TTS, Kind, PooledAsr, PooledTts},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -621,7 +621,7 @@ async fn when_every_node_fails_the_request_fails_after_one_retry(pool: PgPool) {
 /// 請求本身被拒的再試也沒用。
 #[sqlx::test]
 async fn the_error_class_survives_so_callers_can_tell_transient_from_final(pool: PgPool) {
-    use socrates_chat_backend::voice_orchestrator::VoiceBackendError;
+    use socrates_chat_backend::voice::orchestrator::VoiceBackendError;
     let (sick, picky) = (fake().await, fake().await);
     sick.set_status(503);
     picky.set_status(400);
@@ -761,7 +761,7 @@ async fn the_services_page_lists_service_nodes_and_dedupes_monitored_urls(pool: 
     let f = fake().await;
     let mut config = test_config();
     config.voice_direct.tts_url = Some("http://127.0.0.1:2/v1".into());
-    config.monitored_services = socrates_chat_backend::service_monitor::MonitoredService::parse(
+    config.monitored_services = socrates_chat_backend::observability::service_monitor::MonitoredService::parse(
         &json!([
             {"name": "tts", "label": "TTS", "impact": "Voice", "url": "http://127.0.0.1:2/health"},
             {"name": "other", "label": "Other", "impact": "Misc", "url": "http://127.0.0.1:3/health"}
@@ -913,7 +913,7 @@ const TOKEN_KEY: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
 fn with_token_key(mut config: Config) -> Config {
     config.teacher_key_cipher = Some(Arc::new(
-        socrates_chat_backend::teacher_key_crypto::KeyCipher::parse(TOKEN_KEY).unwrap(),
+        socrates_chat_backend::teacher_keys::crypto::KeyCipher::parse(TOKEN_KEY).unwrap(),
     ));
     config
 }

@@ -1,3 +1,6 @@
+pub mod dimension_dialogue;
+pub mod reply;
+
 use crate::off_topic_runtime::GuardDecision;
 use axum::{
     Json, Router,
@@ -12,11 +15,12 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    AppState, activity_store,
+    AppState,
     auth::RequireStudent,
+    catalog::activity_store,
+    chat::reply::EventStream,
     error::ApiError,
     pagination::{self, Page, Pagination},
-    reply::{self, EventStream},
     summary,
 };
 
@@ -40,6 +44,8 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Conversation {
     pub id: Uuid,
+    /// 這位學生的第幾場對話（「TAV.」版號），從 1 起算；建立時由資料庫編號，之後不變，號碼可能不連續
+    pub conversation_number: i32,
     pub activity_id: Option<Uuid>,
     pub topic_id: Option<Uuid>,
     /// 活動對話所屬的教室（取自活動，建立後不變）；從題目庫開始的個人練習為 null
@@ -99,7 +105,7 @@ macro_rules! conversation_columns {
     };
     ($title:literal, $activity_title:literal) => {
         concat!(
-        "SELECT id, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
+        "SELECT id, conversation_number, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
                 $title, ", description, language, status, stage,
                 turn_count, converge_ready, dimension_rules, created_at,
                 COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) AS updated_at,
@@ -425,7 +431,8 @@ pub(crate) async fn detail(
     let generating = state.live.is_live(id);
     let messages = load_messages(&state, id).await?;
     let suggest_end =
-        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
+        crate::chat::reply::current_suggest_end(&state.pool, &conversation, messages.last())
+            .await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,

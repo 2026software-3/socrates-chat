@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { LONG_NAME, ROSTER_ROOM, ROSTER_STUDENT } from '../../src/test/e2e-classroom-roster-data'
 import {
-  TRANSCRIPT_END, TRANSCRIPT_ID, TRANSCRIPT_MESSAGES, TRANSCRIPT_SCENARIO, TRANSCRIPT_TITLE,
+  TRANSCRIPT_ID, TRANSCRIPT_MESSAGES, TRANSCRIPT_SCENARIO, TRANSCRIPT_TITLE,
 } from '../../src/test/e2e-transcript-data'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
@@ -45,9 +45,7 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   const content = page.getByRole('main')
   await expect(content.getByRole('heading', { level: 1 })).toContainText(TRANSCRIPT_TITLE)
   await expect(page.getByRole('banner')).toContainText('對話原文')
-  const displayedDate = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeZone: 'Asia/Taipei' })
-    .format(new Date(TRANSCRIPT_END))
-  await expect(content.getByText(`結束於 ${displayedDate}`)).toBeVisible()
+  await expect(content.getByText('結束於 2026 年 11 月 1 日')).toBeVisible()
   await expect(content.getByRole('status').filter({ hasText: '唯讀' })).toBeVisible()
   const list = messages(page)
   const entries = list.getByRole('listitem')

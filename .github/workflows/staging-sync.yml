@@ -4,6 +4,9 @@ name: Staging sync
 # 為什麼放在 main：schedule 只會跑預設分支上的 workflow；腳本也取自 main，不取自 deploy 分支上的 commit。
 # 設定（GitHub App、variables、secrets）由 scripts/ops/setup-staging-sync.sh 帶著做。
 on:
+  # 每次合併進 main 就同步，衝突只牽涉一個 PR、作者剛改完還記得；排程留著補漏（例如推送當下 staging 正在改）。
+  push:
+    branches: [main]
   schedule:
     # 01:23 Asia/Taipei。刻意不設整點：GitHub 在整點高負載時會延後甚至丟棄排程。
     - cron: "23 17 * * *"
@@ -21,6 +24,7 @@ on:
 permissions:
   contents: read
 
+# 連續合併時只留最新一次排隊：每次都從 staging 現況重建同步分支、合入當下的 main，跑最新的就涵蓋前面的。
 concurrency:
   group: staging-sync
   cancel-in-progress: false

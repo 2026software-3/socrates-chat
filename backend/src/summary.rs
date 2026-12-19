@@ -1,3 +1,9 @@
+pub mod argument_tree;
+pub mod claims;
+pub(crate) mod google_translation;
+pub mod main_argument_tree;
+pub mod translation;
+
 use std::num::NonZeroU32;
 
 use axum::{
@@ -15,20 +21,20 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    ai::job_store,
     ai::{
         AiError, AiRequest, ChatRole, ChatTurn, build_summary_prompt, collect_background,
         format_transcript, parse_summary, rules_version,
     },
-    ai_job_store,
+    auth::store::display_name_sql,
     auth::{RequireStudent, RequireTeacher},
-    auth_store::display_name_sql,
     chat::{Message, load_messages, owned_conversation},
     classrooms::{ClassroomFilter, filtered_classroom},
-    diagnostics::{self, AiActivity},
     error::{ApiError, db_error_class},
+    observability::diagnostics::{self, AiActivity},
     pagination::{self, Page, Pagination},
     points,
-    summary_translation::{via_ai, via_google},
+    summary::translation::{via_ai, via_google},
 };
 
 pub const MASKED: &str = "message";
@@ -153,25 +159,29 @@ pub async fn recover_orphaned(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
 /// 在背景產生第 `attempt` 代的總結（呼叫端已把總結列設為 pending）。
 pub fn spawn_generation(state: AppState, id: Uuid, attempt: i32) {
     tokio::spawn(diagnostics::inherit_request(
-        crate::telemetry::in_component_span("background_job", "summary", async move {
-            let job_metric = state.metrics.track_background_job("summary");
-            match generate(&state, id, attempt).await {
-                Ok(true) => job_metric.finish("ok"),
-                Ok(false) => job_metric.finish("failed"),
-                Err(e) => {
-                    tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
-                    let _ = sqlx::query(
-                        "UPDATE summaries SET status = 'failed', completed_at = now()
+        crate::observability::telemetry::in_component_span(
+            "background_job",
+            "summary",
+            async move {
+                let job_metric = state.metrics.track_background_job("summary");
+                match generate(&state, id, attempt).await {
+                    Ok(true) => job_metric.finish("ok"),
+                    Ok(false) => job_metric.finish("failed"),
+                    Err(e) => {
+                        tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
+                        let _ = sqlx::query(
+                            "UPDATE summaries SET status = 'failed', completed_at = now()
                          WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'",
-                    )
-                    .bind(id)
-                    .bind(attempt)
-                    .execute(&state.pool)
-                    .await;
-                    job_metric.finish("failed");
+                        )
+                        .bind(id)
+                        .bind(attempt)
+                        .execute(&state.pool)
+                        .await;
+                        job_metric.finish("failed");
+                    }
                 }
-            }
-        }),
+            },
+        ),
     ));
 }
 
@@ -268,7 +278,8 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
                 recommend =
-                    crate::book_recommendations::claim_after_summary(&mut tx, id, &language).await;
+                    crate::books::recommendations::claim_after_summary(&mut tx, id, &language)
+                        .await;
                 radar = crate::radar::claim_after_summary_best_effort(
                     &mut tx,
                     id,
@@ -281,14 +292,14 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
                 state.summary_translation_wake.notify_one();
             }
             if recommend {
-                crate::book_recommendations::spawn(state.clone(), id, 1);
+                crate::books::recommendations::spawn(state.clone(), id, 1);
             }
             // 計算在背景進行，失敗不影響總結
             if let Some(claimed) = radar {
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
             if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
-                crate::claims::assign_group(state, id, activity, &title, claim).await;
+                crate::summary::claims::assign_group(state, id, activity, &title, claim).await;
             }
             Ok(true)
         }
@@ -520,7 +531,7 @@ pub struct SummaryTranslation {
     params(("id" = Uuid, Path, description = "對話 ID")),
     responses(
         (status = 200, description = "翻譯結果（同語言或已保存）", body = SummaryTranslation),
-        (status = 202, description = "已開始背景翻譯；用 `GET /api/ai-jobs/{id}` 查詢", body = crate::ai_jobs::JobAccepted),
+        (status = 202, description = "已開始背景翻譯；用 `GET /api/ai-jobs/{id}` 查詢", body = crate::ai::jobs::JobAccepted),
         (status = 429, description = "翻譯太頻繁（too_many_translations）", body = crate::error::ErrorBody),
         crate::error::CommonErrors
     )
@@ -569,7 +580,7 @@ pub(crate) async fn translate(
     };
     let scope_key = format!("summary_translation_view:{}:{id}:{language}", cu.user.id);
     let scope = serde_json::json!({ "conversation_id": id, "classroom_id": classroom });
-    let registered = ai_job_store::register(
+    let registered = job_store::register(
         &state.pool,
         cu.user.id,
         "summary_translation_view",
@@ -579,12 +590,12 @@ pub(crate) async fn translate(
     )
     .await;
     let job = match registered {
-        Ok(ai_job_store::Registered::New(job)) => job,
-        Ok(ai_job_store::Registered::Existing(job)) => {
+        Ok(job_store::Registered::New(job)) => job,
+        Ok(job_store::Registered::Existing(job)) => {
             state.translation_limit.refund(cu.user.id, slot);
             return Ok((
                 StatusCode::ACCEPTED,
-                Json(crate::ai_jobs::JobAccepted::pending(job)),
+                Json(crate::ai::jobs::JobAccepted::pending(job)),
             )
                 .into_response());
         }
@@ -607,7 +618,7 @@ pub(crate) async fn translate(
     tokio::spawn(diagnostics::inherit_request(run_translation(state, task)));
     Ok((
         StatusCode::ACCEPTED,
-        Json(crate::ai_jobs::JobAccepted::pending(job)),
+        Json(crate::ai::jobs::JobAccepted::pending(job)),
     )
         .into_response())
 }
@@ -640,30 +651,34 @@ struct TranslateTask {
 }
 
 async fn run_translation(state: AppState, task: TranslateTask) {
-    crate::telemetry::in_component_span("background_job", "summary_translation", async {
-        let job_metric = state.metrics.track_background_job("summary_translation");
-        let _ = ai_job_store::mark_running(&state.pool, task.job).await;
-        let outcome = translate_and_store(&state, &task).await;
-        let status = if outcome.is_ok() { "ok" } else { "failed" };
-        let finished = match outcome {
-            Ok(()) => {
-                ai_job_store::finish_ready(&state.pool, task.job, &serde_json::json!({})).await
+    crate::observability::telemetry::in_component_span(
+        "background_job",
+        "summary_translation",
+        async {
+            let job_metric = state.metrics.track_background_job("summary_translation");
+            let _ = job_store::mark_running(&state.pool, task.job).await;
+            let outcome = translate_and_store(&state, &task).await;
+            let status = if outcome.is_ok() { "ok" } else { "failed" };
+            let finished = match outcome {
+                Ok(()) => {
+                    job_store::finish_ready(&state.pool, task.job, &serde_json::json!({})).await
+                }
+                Err(code) => {
+                    state.translation_limit.refund(task.user, task.slot);
+                    job_store::finish_failed(&state.pool, task.job, code).await
+                }
+            };
+            if let Err(e) = finished {
+                tracing::error!(class = %db_error_class(&e), "translation job bookkeeping failed");
             }
-            Err(code) => {
-                state.translation_limit.refund(task.user, task.slot);
-                ai_job_store::finish_failed(&state.pool, task.job, code).await
-            }
-        };
-        if let Err(e) = finished {
-            tracing::error!(class = %db_error_class(&e), "translation job bookkeeping failed");
-        }
-        job_metric.finish(status);
-    })
+            job_metric.finish(status);
+        },
+    )
     .await;
 }
 
 async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(), &'static str> {
-    let [stance, reasons] = [task.stance.clone(), task.reasons.clone()].map(crate::pii::mask);
+    let [stance, reasons] = [task.stance.clone(), task.reasons.clone()].map(crate::ai::pii::mask);
     let fields = [&*stance, &*reasons];
     let language = task.language.as_str();
     let translated = if let Some(translation) =

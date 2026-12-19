@@ -13,8 +13,8 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::Value;
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
     ai::{AiChunk, AiProvider, AiRequest, ChatRole, ChatTurn, OpenAiProvider},
-    key_pool::KeyPool,
 };
 
 type Captured = Arc<Mutex<Vec<Value>>>;

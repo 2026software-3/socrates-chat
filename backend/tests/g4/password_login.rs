@@ -3,7 +3,7 @@ use crate::common;
 use axum::{body::Body, http::StatusCode};
 use common::*;
 use serde_json::{Value, json};
-use socrates_chat_backend::{auth_store, password};
+use socrates_chat_backend::{auth::password, auth::store};
 use sqlx::PgPool;
 
 static GOOD_PASSWORD: std::sync::LazyLock<String> =
@@ -484,13 +484,13 @@ async fn bootstrap_admins_creates_admin_accounts_once(pool: PgPool) {
     let hash = password::hash(&initial).unwrap();
     let emails = vec!["admin@example.com".to_string()];
     assert_eq!(
-        auth_store::bootstrap_admins(&pool, &emails, &hash)
+        store::bootstrap_admins(&pool, &emails, &hash)
             .await
             .unwrap(),
         1
     );
     assert_eq!(
-        auth_store::bootstrap_admins(&pool, &emails, &hash)
+        store::bootstrap_admins(&pool, &emails, &hash)
             .await
             .unwrap(),
         0
