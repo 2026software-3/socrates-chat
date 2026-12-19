@@ -44,7 +44,7 @@ async fn unknown_login_failure_is_safe_and_queryable_after_recreating_the_app(po
         .unwrap()
         .to_owned();
     drop(app);
-    socrates_chat_backend::diagnostics::flush().await;
+    socrates_chat_backend::observability::diagnostics::flush().await;
     let restarted = test_app(pool);
     let response = send(
         &restarted,
@@ -66,7 +66,7 @@ async fn unknown_login_failure_is_safe_and_queryable_after_recreating_the_app(po
 }
 
 async fn admin_json(app: &axum::Router, cookie: &str, path: &str) -> Value {
-    socrates_chat_backend::diagnostics::flush().await;
+    socrates_chat_backend::observability::diagnostics::flush().await;
     let response = send(app, get(path, Some(cookie))).await;
     assert_eq!(response.status(), StatusCode::OK);
     json_body(response).await
@@ -146,13 +146,13 @@ async fn windows_filter_errors_hide_successes_and_purge_expired_events(pool: PgP
     assert_eq!(older["items"].as_array().unwrap().len(), 2);
 
     assert_eq!(
-        socrates_chat_backend::diagnostics::purge_expired(&pool)
+        socrates_chat_backend::observability::diagnostics::purge_expired(&pool)
             .await
             .unwrap(),
         1
     );
     assert_eq!(
-        socrates_chat_backend::diagnostics::purge_expired(&pool)
+        socrates_chat_backend::observability::diagnostics::purge_expired(&pool)
             .await
             .unwrap(),
         0
@@ -208,7 +208,7 @@ async fn background_reply_failures_keep_the_initiating_request_and_classroom(poo
 async fn attempts_while_locked_and_ip_only_locks_do_not_add_events(pool: PgPool) {
     let app = test_app(pool);
     let actors = seed_actors(&app).await;
-    let max = socrates_chat_backend::auth_store::MAX_LOGIN_FAILURES;
+    let max = socrates_chat_backend::auth::store::MAX_LOGIN_FAILURES;
     for attempt in 0..=max {
         let response = send(&app, json_req("POST", "/api/auth/login", None,
             Some(json!({"account": "missing-lock@example.com", "password": "wrong-synthetic-password"})),
@@ -236,7 +236,7 @@ async fn attempts_while_locked_and_ip_only_locks_do_not_add_events(pool: PgPool)
 
 #[sqlx::test]
 async fn login_failure_reports_which_lock_level_was_reached(pool: PgPool) {
-    use socrates_chat_backend::auth_store::{
+    use socrates_chat_backend::auth::store::{
         MAX_EMAIL_LOGIN_FAILURES, MAX_LOGIN_FAILURES, NewLocks, record_login_failure,
     };
     let now = chrono::Utc::now();
@@ -357,7 +357,7 @@ async fn diagnostic_storage_failure_does_not_change_login_or_service_status(pool
 
 #[sqlx::test]
 async fn provider_quota_is_distinct_from_rate_limiting_and_discards_provider_text(pool: PgPool) {
-    use socrates_chat_backend::{AppState, ai::OpenAiProvider, key_pool::KeyPool};
+    use socrates_chat_backend::{AppState, ai::OpenAiProvider, ai::key_pool::KeyPool};
     use std::sync::Arc;
 
     let mock = axum::Router::new().route(
@@ -430,7 +430,7 @@ enum Primary {
 
 async fn quota_on_primary_still_uses_fallback(pool: PgPool, primary: Primary) {
     use axum::response::IntoResponse;
-    use socrates_chat_backend::{AppState, ai::OpenAiProvider, key_pool::KeyPool};
+    use socrates_chat_backend::{AppState, ai::OpenAiProvider, ai::key_pool::KeyPool};
     use std::sync::Arc;
 
     const CHUNK: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"fallback reply\"}}]}\n\n\
@@ -557,10 +557,10 @@ async fn classroom_ai_unavailability_can_be_filtered_and_counts_as_a_failure(poo
 async fn external_book_source_failure_is_recorded_without_query_and_excludes_ai_stats(
     pool: PgPool,
 ) {
-    use socrates_chat_backend::book_sources::{
+    use socrates_chat_backend::books::sources::{
         BookCandidate, BookProvider, BookSource, BookSourceError,
     };
-    use socrates_chat_backend::diagnostics::Failure;
+    use socrates_chat_backend::observability::diagnostics::Failure;
 
     struct FailingBooks;
     #[async_trait::async_trait]

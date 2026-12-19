@@ -10,11 +10,11 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    cascade::{
+    config::Config,
+    voice::cascade::{
         HeardTracker, VoiceSession, allow_client_event, allow_server_event, heard_chars,
         record_heard, voice_session_prompt,
     },
-    config::Config,
 };
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -1062,9 +1062,9 @@ async fn a_transitional_classroom_keeps_voice_on_the_system_key(pool: PgPool) {
 async fn voice_in_a_configured_classroom_uses_the_creators_key_and_model(pool: PgPool) {
     use axum::{extract::State, http::HeaderMap, response::Response};
     use socrates_chat_backend::{
-        classroom_ai_store::{self, ModelRef},
-        teacher_key_crypto::KeyCipher,
-        teacher_key_store as keys,
+        classrooms::ai_store::{self, ModelRef},
+        teacher_keys::crypto::KeyCipher,
+        teacher_keys::store as keys,
     };
     use std::sync::Mutex;
 
@@ -1134,7 +1134,7 @@ async fn voice_in_a_configured_classroom_uses_the_creators_key_and_model(pool: P
     )
     .await
     .unwrap();
-    classroom_ai_store::set(
+    ai_store::set(
         &pool,
         classroom,
         ModelRef {

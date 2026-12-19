@@ -7,8 +7,8 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    teacher_key_crypto::KeyCipher,
-    teacher_key_usage::{self as usage},
+    teacher_keys::crypto::KeyCipher,
+    teacher_keys::usage::{self as usage},
 };
 use sqlx::PgPool;
 use uuid::Uuid;

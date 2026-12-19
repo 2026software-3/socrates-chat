@@ -1,8 +1,8 @@
 use crate::common;
 
 use common::*;
-use socrates_chat_backend::teacher_key_crypto::{KeyCipher, fingerprint, mask};
-use socrates_chat_backend::teacher_key_store::{self as store, AddError, KeyStatus};
+use socrates_chat_backend::teacher_keys::crypto::{KeyCipher, fingerprint, mask};
+use socrates_chat_backend::teacher_keys::store::{self as store, AddError, KeyStatus};
 use sqlx::{PgPool, migrate::Migrator};
 use std::borrow::Cow;
 

@@ -13,9 +13,9 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::{RequireStudent, RequireTeacher},
+    classrooms::roster_store,
     classrooms::{ClassroomFilter, filtered_classroom},
     error::ApiError,
-    roster_store,
 };
 
 pub fn routes() -> Router<AppState> {

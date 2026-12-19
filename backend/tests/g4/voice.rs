@@ -613,8 +613,9 @@ async fn speech_stays_metered_without_a_tts_base_url() {
 #[tokio::test]
 async fn openai_voice_reports_failure_when_the_service_is_unreachable() {
     let v = openai_voice("http://127.0.0.1:1");
-    let expected =
-        VoiceError::Classified(socrates_chat_backend::diagnostics::Failure::ConnectionFailed);
+    let expected = VoiceError::Classified(
+        socrates_chat_backend::observability::diagnostics::Failure::ConnectionFailed,
+    );
     assert_eq!(
         v.transcribe(vec![1], "audio/webm", "en").await,
         Err(expected)
@@ -625,7 +626,7 @@ async fn openai_voice_reports_failure_when_the_service_is_unreachable() {
 #[tokio::test]
 async fn openai_voice_failures_never_change_the_shared_key_state() {
     use axum::http::StatusCode;
-    use socrates_chat_backend::diagnostics::Failure;
+    use socrates_chat_backend::observability::diagnostics::Failure;
     for (status, class) in [
         (StatusCode::FORBIDDEN, Failure::InvalidKey),
         (StatusCode::TOO_MANY_REQUESTS, Failure::RateLimited),
@@ -658,7 +659,7 @@ async fn openai_voice_failures_never_change_the_shared_key_state() {
 async fn self_hosted_transcription_needs_no_openai_key_and_sends_none() {
     let (stt_base, stt_calls) = spawn_fake_openai().await;
     let mut c = test_config();
-    c.openai_keys = std::sync::Arc::new(socrates_chat_backend::key_pool::KeyPool::empty());
+    c.openai_keys = std::sync::Arc::new(socrates_chat_backend::ai::key_pool::KeyPool::empty());
     c.openai_stt_base_url = Some(stt_base);
     c.openai_stt_model = Some("stt-test".into());
     let text = OpenAiVoice::from_config(&c)
@@ -673,7 +674,7 @@ async fn self_hosted_transcription_needs_no_openai_key_and_sends_none() {
 async fn openai_transcription_fails_cleanly_without_any_host_key() {
     let (base, calls) = spawn_fake_openai().await;
     let mut c = test_config();
-    c.openai_keys = std::sync::Arc::new(socrates_chat_backend::key_pool::KeyPool::empty());
+    c.openai_keys = std::sync::Arc::new(socrates_chat_backend::ai::key_pool::KeyPool::empty());
     c.openai_base_url = base;
     c.openai_stt_model = Some("stt-test".into());
     assert_eq!(
@@ -705,7 +706,7 @@ async fn self_hosted_speech_forwards_language_to_tts_service() {
 async fn self_hosted_speech_falls_back_to_openai_when_primary_fails_and_charges_usage(
     pool: PgPool,
 ) {
-    use socrates_chat_backend::{system_key_store, teacher_key_crypto::KeyCipher};
+    use socrates_chat_backend::{system_ai::key_store, teacher_keys::crypto::KeyCipher};
 
     const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     const SYS_KEY: &str = "sk-synthetic-SYSK-1111-2222-3333-ssss";
@@ -725,7 +726,7 @@ async fn self_hosted_speech_falls_back_to_openai_when_primary_fails_and_charges_
     c.openai_tts_base_url = Some(failing_base);
     c.openai_tts_model = Some("hexgrad/Kokoro-82M".into());
     c.openai_tts_fallback_model = Some("gpt-4o-mini-tts".into());
-    c.openai_keys = Arc::new(socrates_chat_backend::key_pool::KeyPool::empty());
+    c.openai_keys = Arc::new(socrates_chat_backend::ai::key_pool::KeyPool::empty());
     c.teacher_key_cipher = Some(cipher.clone());
 
     let app = app_with_voice_config(pool.clone(), Arc::new(OpenAiVoice::from_config(&c)), c);
@@ -735,7 +736,7 @@ async fn self_hosted_speech_falls_back_to_openai_when_primary_fails_and_charges_
         .fetch_one(&pool)
         .await
         .unwrap();
-    system_key_store::add(&pool, &cipher, admin_id, "openai", SYS_KEY)
+    key_store::add(&pool, &cipher, admin_id, "openai", SYS_KEY)
         .await
         .unwrap();
 
