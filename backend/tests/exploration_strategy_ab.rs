@@ -205,6 +205,145 @@ fn legacy_strategy_conversations_keep_their_original_prompt() {
     assert!(!strategy::is_prompt_version(store::LOCAL_PROMPT_VERSION));
 }
 
+/// 新對話的提問方式（2026-12-20，比照維度對話 v23／v24）：不先複述學生的話，第一句就是問題；
+/// 問開放式問題，不問是非題或二選一；反例從學生自己的原則推出。
+const OPEN_QUESTION_RULES: [&str; 4] = [
+    "Do not open by restating or summarizing what the student just said",
+    "No yes/no questions",
+    "no forced 'A or B' choices",
+    "Build counterexamples and hypotheticals out of the student's own principle",
+];
+const ACKNOWLEDGE_OPENER: &str = "briefly acknowledge the student's actual position";
+
+#[test]
+fn new_conversations_ask_open_questions_without_a_restating_opener() {
+    let registry = two_line_registry();
+    let control = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
+    let mut semantic_registry = registry;
+    semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+    let semantic = context(semantic_registry, strategy::PROMPT_VERSION);
+    for language in ["zh-TW", "en", "es"] {
+        for prompt in [
+            store::local_prompt(&control, "Synthetic topic", language),
+            store::local_prompt(&semantic, "Synthetic topic", language),
+        ] {
+            for rule in OPEN_QUESTION_RULES {
+                assert!(prompt.contains(rule), "{language}: missing {rule:?}");
+            }
+            assert!(!prompt.contains(ACKNOWLEDGE_OPENER), "{language}");
+        }
+    }
+}
+
+/// 改版前建立的對話（v0.2.10 與它的策略組 v0.3.1）沿用原本的提示，逐字不變；新規則只給新對話。
+#[test]
+fn existing_conversations_keep_the_acknowledging_prompt() {
+    let registry = two_line_registry();
+    let new = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
+    let old = context(registry.clone(), store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION);
+    let mut semantic_registry = registry;
+    semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+    let old_semantic = context(
+        semantic_registry.clone(),
+        strategy::ACKNOWLEDGING_PROMPT_VERSION,
+    );
+    let legacy_semantic = context(semantic_registry, strategy::LEGACY_PROMPT_VERSION);
+    assert_eq!(
+        store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
+        "addc-local-v0.2.10"
+    );
+    assert_eq!(
+        strategy::ACKNOWLEDGING_PROMPT_VERSION,
+        "addc-local-v0.3.1-phase-a"
+    );
+    assert_ne!(
+        store::LOCAL_PROMPT_VERSION,
+        store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION
+    );
+    assert_ne!(
+        strategy::PROMPT_VERSION,
+        strategy::ACKNOWLEDGING_PROMPT_VERSION
+    );
+    for language in ["zh-TW", "en", "es"] {
+        let n = store::local_prompt(&new, "Synthetic topic", language);
+        let o = store::local_prompt(&old, "Synthetic topic", language);
+        let os = store::local_prompt(&old_semantic, "Synthetic topic", language);
+        let ls = store::local_prompt(&legacy_semantic, "Synthetic topic", language);
+        assert!(
+            o.starts_with(store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
+            "{o}"
+        );
+        for prompt in [&o, &os, &ls] {
+            assert!(prompt.contains(ACKNOWLEDGE_OPENER), "{language}");
+            for rule in OPEN_QUESTION_RULES {
+                assert!(!prompt.contains(rule), "{language}: {rule:?} leaked");
+            }
+        }
+        // 只有提問方式不同：結束規則、帳本參照、題目綁定、證據更新這些層都還在
+        for layer in [
+            "is not a request to end",
+            "Reference transport:",
+            "Question binding:",
+            "Evidence updates:",
+        ] {
+            assert!(
+                n.contains(layer) && o.contains(layer),
+                "{language}: {layer}"
+            );
+        }
+        assert_eq!(
+            without_layer(&os),
+            o,
+            "{language}: v0.3.1 still wraps v0.2.10"
+        );
+        assert!(
+            os.contains(&format!(
+                "{} {}",
+                strategy::LAYER_START,
+                strategy::ACKNOWLEDGING_PROMPT_VERSION
+            )),
+            "{language}"
+        );
+    }
+    assert!(strategy::is_prompt_version(
+        strategy::ACKNOWLEDGING_PROMPT_VERSION
+    ));
+    assert!(!strategy::bounds_history(
+        strategy::ACKNOWLEDGING_PROMPT_VERSION
+    ));
+}
+
+/// 資料庫裡的既有對話（v0.2.10、v0.3.1）在改版後照樣讀得到。
+#[sqlx::test]
+async fn existing_acknowledging_conversations_still_load(pool: PgPool) {
+    let a = seed_actors(&test_app(pool.clone())).await;
+    for (strategy_on, version) in [
+        (false, store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
+        (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
+    ] {
+        let mut config = ab_config();
+        config.exploration_strategy_ab = None;
+        if !strategy_on {
+            config.exploration_strategy = None;
+        }
+        let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+        let id = start_conversation(&app, &a).await;
+        seed_student_message(&pool, &id, "Synthetic input").await;
+        let uuid: Uuid = id.parse().unwrap();
+        sqlx::query("UPDATE exploration_states SET prompt_version=$2 WHERE conversation_id=$1")
+            .bind(uuid)
+            .bind(version)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let loaded = store::context(&pool, uuid)
+            .await
+            .unwrap_or_else(|e| panic!("{version} should still load: {e}"))
+            .unwrap();
+        assert_eq!(loaded.prompt_version, version);
+    }
+}
+
 fn ab_config() -> socrates_chat_backend::config::Config {
     let mut c = test_config();
     c.exploration_local_active = true;
