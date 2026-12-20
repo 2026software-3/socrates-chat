@@ -384,6 +384,12 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
     [],
   )
 
+  // 開麥克風前先停掉訊息重播並作廢它的後續：不然重播的聲音會被辨識進草稿，播完時 speakReply 還會改掉正在聆聽的狀態（#1025）
+  function cancelPlayback() {
+    ++speakTurnRef.current
+    speakerRef.current?.stop()
+  }
+
   return {
     mode,
     phase,
@@ -410,6 +416,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
         if (phaseRef.current !== 'speaking') startListening('converse')
         return
       }
+      cancelPlayback()
       startListening('dictate')
     },
     toggleConverse() {
@@ -418,6 +425,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
         return
       }
       stopRecognizer()
+      cancelPlayback()
       setMode('converse')
       // 這裡還在點擊事件內：之後 AI 開始說話時已經沒有使用者手勢了
       ensureMonitor().unlock()

@@ -842,6 +842,31 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     expect(await within(reply).findByRole('button', { name: '重播' })).toBeEnabled()
   })
 
+  it.each([
+    ['the dictation microphone', '語音輸入', '結束錄音'],
+    ['switching to voice conversation', '切換到語音對話', '切換到文字'],
+])('stops a message replay before %s starts listening (#1025)', async (_, open, listeningControl) => {
+    // 不先停掉，重播的聲音會被辨識進草稿；播完時重播的後續也不能改掉正在聆聽的狀態
+    installRecognition()
+    const { synth, endCurrent } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    await userEvent.click(await within(reply).findByRole('button', { name: '重播' }))
+    await within(reply).findByRole('button', { name: '停止播放' })
+    const listening = FakeRecognition.last
+    await userEvent.click(screen.getByRole('button', { name: open }))
+    expect(synth.cancel).toHaveBeenCalled()
+    await waitFor(() => expect(FakeRecognition.last).not.toBe(listening))
+    const rec = FakeRecognition.last
+    endCurrent()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(FakeRecognition.last).toBe(rec)
+    expect(screen.getByRole('button', { name: listeningControl })).toBeInTheDocument()
+  })
+
   it('disables replay while a reply is streaming, so an older message cannot cut into it (#1025)', async () => {
     installRecognition()
     installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
