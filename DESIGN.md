@@ -137,7 +137,7 @@ components:
 
 功能程式透過 `src/lib/api` 發送請求。一次性讀取用 `useServerResource` 或 `useFetch`，輪詢用 `usePolling`，定時更新用 `useInterval`。其餘需要同步外部系統的行為放在共用 hook。
 
-`npm run lint` 會檢查這些邊界。既有使用點依來源檔及使用次數記在 [既有例外清單](frontend/scripts/frontend-lint/legacy.json)，遷移時一併移除對應條目。測試檔可以使用測試計時器與 React effect，匯入邊界仍適用。
+`npm run lint` 會檢查這些邊界。既有使用點依來源檔及使用次數記在 [既有例外清單](frontend/scripts/frontend-lint/legacy.json)，只能縮小：名單次數多於實際使用次數時 lint 會報錯，遷移時一併調低或移除對應條目。測試檔可以使用測試計時器與 React effect，匯入邊界仍適用。
 
 ## Overview
 

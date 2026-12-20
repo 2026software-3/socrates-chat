@@ -22,20 +22,35 @@ function importTarget(file, value) {
   return undefined
 }
 
-function reporter(context) {
+const runtimeKeys = new Set(['useEffect-import', 'useEffect-use', 'useEffect-member', 'setTimeout'])
+
+function reporter(context, owns) {
   const allowed = legacy[sourceFile(context)] ?? {}
   const seen = new Map()
-  return (node, key, message) => {
+  const report = (node, key, message) => {
     const count = (seen.get(key) ?? 0) + 1
     seen.set(key, count)
     if (count > (allowed[key] ?? 0)) context.report({ node, message: `${message} [${key}]` })
   }
+  // Legacy entries may only shrink: an allowance above the actual count must be lowered.
+  report.finish = (node) => {
+    for (const [key, limit] of Object.entries(allowed)) {
+      const actual = seen.get(key) ?? 0
+      if (owns(key) && actual < limit) {
+        context.report({
+          node,
+          message: `scripts/frontend-lint/legacy.json allows ${limit} for ${key} but the file has ${actual}. Lower the entry to ${actual}${actual === 0 ? ' (remove it)' : ''}.`,
+        })
+      }
+    }
+  }
+  return report
 }
 
 function architecture(context) {
   const file = sourceFile(context)
   const from = layer(file)
-  const report = reporter(context)
+  const report = reporter(context, (key) => !runtimeKeys.has(key))
 
   function check(source) {
     const target = importTarget(file, source?.value)
@@ -60,6 +75,7 @@ function architecture(context) {
     CallExpression: (node) => {
       if (node.callee.type === 'Identifier' && node.callee.name === 'require') check(node.arguments[0])
     },
+    'Program:exit': (node) => report.finish(node),
   }
 }
 
@@ -72,7 +88,7 @@ function propertyName(node) {
 }
 
 function featureRuntime(context) {
-  const report = reporter(context)
+  const report = reporter(context, (key) => runtimeKeys.has(key))
   const react = new Set(['React'])
 
   return {
@@ -95,6 +111,7 @@ function featureRuntime(context) {
           report(reference.identifier, 'setTimeout', timerMessage)
         }
       }
+      report.finish(node)
     },
     MemberExpression(node) {
       if (node.object.type !== 'Identifier') return

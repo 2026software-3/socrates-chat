@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -71,6 +71,22 @@ describe('frontend lint boundaries', () => {
 ${newImport}`)
     expect(status).toBe(1)
     expect(output).toContain('compose the features in src/app')
+  })
+
+  it('asks to shrink legacy entries that allow more than the file uses', () => {
+    const path = 'src/features/demo/page.tsx'
+    writeFileSync(join(fixture, 'scripts/frontend-lint/legacy.json'), JSON.stringify({
+      [path]: { 'src/features/other/shared': 2, 'setTimeout': 1 },
+    }))
+    const { status, output } = lint(path, "export { A } from '@/features/other/shared'")
+    expect(status).toBe(1)
+    expect(output).toContain('legacy.json allows 2 for src/features/other/shared but the file has 1')
+    expect(output).toContain('legacy.json allows 1 for setTimeout but the file has 0')
+  })
+
+  it('lists only legacy files that exist', () => {
+    const legacy = JSON.parse(readFileSync(join(frontend, 'scripts/frontend-lint/legacy.json'), 'utf8')) as Record<string, unknown>
+    expect(Object.keys(legacy).filter((file) => !existsSync(join(frontend, file)))).toEqual([])
   })
 
   it('leaves React effects and test timers available outside production features', () => {
