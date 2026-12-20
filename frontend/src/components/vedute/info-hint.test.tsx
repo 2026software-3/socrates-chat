@@ -20,3 +20,8 @@ it('uses a separate icon for plain information', () => {
   render(<InfoHint label="說明">細節</InfoHint>)
   expect(screen.getByRole('button', { name: '說明' })).toHaveAttribute('data-vedute-info-hint', 'info')
 })
+
+it('uses a lock for who can see the content', () => {
+  render(<InfoHint kind="privacy" label="隱私說明">教師看得到</InfoHint>)
+  expect(screen.getByRole('button', { name: '隱私說明' })).toHaveAttribute('data-vedute-info-hint', 'privacy')
+})
