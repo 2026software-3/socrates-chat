@@ -124,6 +124,12 @@
   @apply pointer-events-auto cursor-not-allowed border-ink-soft bg-transparent text-ink-soft no-underline;
 }
 
+/* 純圖示按鈕停用時仍不加框（DESIGN.md「純圖示按鈕不加框」），只把圖示改成淡墨。
+   麥克風鍵（圓形有框）與分頁鈕有自己的外框樣式，不在此列。 */
+.vedute-button[data-vedute-variant="icon"]:disabled:not(.vedute-dialogue-mic, .vedute-page) {
+  @apply border-transparent;
+}
+
 .vedute-button:disabled::after {
   content: none;
 }
