@@ -275,11 +275,6 @@ textarea.vedute-dialogue-input {
   --vedute-field-line: var(--color-caeruleum);
 }
 
-/* 對話訊息的編輯鈕停用時仍是純圖示（DESIGN.md「純圖示按鈕不加框」）：不加停用框，只把圖示改成淡墨 */
-.vedute-button.vedute-dialogue-edit:disabled {
-  @apply border-transparent;
-}
-
 .vedute-button.vedute-dialogue-mic,
 .vedute-button.vedute-dialogue-send {
   @apply size-11 shrink-0 rounded-full;
