@@ -96,7 +96,8 @@ export function PartsPage() {
     purchaseMessage = `${purchaseMessage} ${t('common.requestId', { id: failure.requestId })}`
   }
   // 兌換結果是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
-  const notification: ToastNotification | null = purchaseError
+  // 失敗後要等商品重新載入完，才知道是不是改價，避免 Toast 中途換字、被念兩次。
+  const notification: ToastNotification | null = purchaseError && !loading
     ? { id: purchaseError.id, kind: 'error', message: purchaseMessage }
     : purchased
       ? { id: purchased.id, kind: 'success', message: t('parts.success', { part: partName(purchased.part, lang), points: numbers.format(purchased.part.price) }) }

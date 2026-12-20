@@ -136,6 +136,7 @@ describe('part purchase', () => {
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
     await waitFor(() => expect(toastText()).toContain('點數不足，無法解鎖。'))
     expect(screen.queryByText(/expected-id/)).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('點數不足，無法解鎖。')
     expect(document.querySelector('.vedute-alert')).not.toBeInTheDocument()
   })
 
@@ -148,6 +149,7 @@ describe('part purchase', () => {
     renderApp(null, { route: '/parts' })
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
     await waitFor(() => expect(toastText()).toContain('已使用 30 點解鎖「測試部件」。'))
+    expect(screen.getAllByRole('status').some((node) => node.textContent === '已使用 30 點解鎖「測試部件」。')).toBe(true)
     expect(document.querySelector('.vedute-alert')).not.toBeInTheDocument()
   })
 
