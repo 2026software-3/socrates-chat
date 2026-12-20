@@ -1,12 +1,12 @@
 import { useContext, useId, useRef, useState } from 'react'
-import { Coins } from 'lucide-react'
+import { CircleCheck, Coins, Lock } from 'lucide-react'
 import preview from '@/assets/socrates-preview.png'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { StatusChip } from '@/components/vedute/status-chip'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
@@ -15,31 +15,45 @@ import { useFetch } from '@/lib/use-fetch'
 import { partName, type PartView } from './part'
 
 const grid = 'grid grid-cols-2 gap-3 md:grid-cols-1 lg:grid-cols-3'
-const card = 'flex min-w-0 flex-col items-center gap-2 rounded-xs border border-ink-faint bg-paper p-3 text-center'
+const card = 'flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center'
+const slot = 'type-body-strong mt-auto flex min-h-11 w-full items-center justify-center gap-2 px-3'
 
-function PartCard({ part, name, price, disabled, buying, onBuy }: {
+/**
+ * 狀態只放在卡片底部同一個位置：可兌換是附價格的解鎖鈕，點數不足是填灰、不能按的說明，
+ * 已擁有是銅綠勾。可兌換的卡片用赭金框與赭金薄染最醒目，已擁有退成紙底銅綠框。
+ */
+function PartCard({ part, name, price, shortBy, disabled, buying, onBuy }: {
   part: PartView
   name: string
   price: string
+  shortBy: string | undefined
   disabled: boolean
   buying: boolean
   onBuy: () => void
 }) {
   const { t } = useI18n()
   const titleId = useId()
+  const buyable = part.enabled && !part.owned
+  const tone = part.owned
+    ? 'border-aerugo bg-paper'
+    : buyable && !shortBy ? 'border-ochra-graphic bg-ochra-wash' : 'border-ink-faint bg-paper'
 
   return (
-    <section aria-labelledby={titleId} className={card}>
-      <h3 id={titleId} className="type-body-strong wrap-anywhere">{name}</h3>
-      <p className="type-note text-ink-soft tabular-nums">{price}</p>
-      <div className="flex flex-wrap justify-center gap-1">
-        {part.owned && <StatusChip tone="active">{t('parts.owned')}</StatusChip>}
-        {!part.enabled && <StatusChip tone="inactive">{t('parts.disabled')}</StatusChip>}
-        {part.enabled && !part.owned && <StatusChip tone="draft">{t('parts.available')}</StatusChip>}
-      </div>
-      {part.enabled && !part.owned && (
-        <Button className="mt-auto w-full" disabled={disabled} onClick={onBuy}>
-          {t(buying ? 'parts.buying' : 'parts.buy')}<Coins aria-hidden="true" />
+    <section aria-labelledby={titleId} className={`${card} ${tone}`}>
+      <h3 id={titleId} className={`type-body-strong wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
+      {!part.owned && (shortBy || !part.enabled) && <p className="type-note text-ink-soft tabular-nums">{price}</p>}
+      {part.owned && !part.enabled && <p className="type-note text-ink-soft">{t('parts.retired')}</p>}
+      {part.owned ? (
+        <p className={`${slot} text-aerugo`}><CircleCheck className="size-5" aria-hidden="true" />{t('parts.owned')}</p>
+      ) : !part.enabled ? (
+        <p className={`${slot} border border-ink-faint bg-paper-deep text-ink-soft`}>{t('parts.retired')}</p>
+      ) : shortBy ? (
+        <p className={`${slot} border border-ink-faint bg-paper-deep text-ink-soft tabular-nums`}>
+          <Lock className="size-4" aria-hidden="true" />{shortBy}
+        </p>
+      ) : (
+        <Button className="mt-auto w-full tabular-nums" disabled={disabled} onClick={onBuy}>
+          {buying ? t('parts.buying') : t('parts.unlockFor', { points: price })}<Coins aria-hidden="true" />
         </Button>
       )}
     </section>
@@ -53,6 +67,7 @@ export function PartsPage() {
   const [busy, setBusy] = useState<string>()
   const [purchaseError, setPurchaseError] = useState<{ id: number; error: unknown; part: PartView }>()
   const [purchased, setPurchased] = useState<{ id: number; part: PartView }>()
+  const [confirming, setConfirming] = useState<string>()
   const results = useRef(0)
   const inFlight = useRef(false)
   const numbers = new Intl.NumberFormat(lang)
@@ -74,8 +89,23 @@ export function PartsPage() {
       balance?.reload()
       inFlight.current = false
       setBusy(undefined)
+      setConfirming(undefined)
     }
   }
+
+  // 打開確認視窗時重新抓商品與餘額，視窗裡的價格與餘額一律以最新資料為準。
+  function ask(part: PartView) {
+    setConfirming(part.id)
+    reload()
+    balance?.reload()
+  }
+
+  const points = balance?.data?.balance
+  const shortBy = (part: PartView) => points !== undefined && part.enabled && !part.owned && points < part.price
+    ? t('parts.shortBy', { points: numbers.format(part.price - points) })
+    : undefined
+  const target = confirming ? data?.find((part) => part.id === confirming) : undefined
+  const confirmable = !!target && target.enabled && !target.owned && !shortBy(target)
 
   const failure = purchaseError?.error
   const code = isApiError(failure) ? failure.code : undefined
@@ -155,12 +185,28 @@ export function PartsPage() {
               {data.map((part) => (
                 <PartCard key={part.id} part={part} name={partName(part, lang)}
                   price={t('parts.price', { points: numbers.format(part.price) })}
-                  disabled={purchaseDisabled} buying={busy === part.id} onBuy={() => void buy(part)} />
+                          shortBy={shortBy(part)} disabled={purchaseDisabled} buying={busy === part.id} onBuy={() => ask(part)} />
               ))}
             </div>
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={confirming !== undefined}
+        onOpenChange={(open) => { if (!open) setConfirming(undefined) }}
+        title={t('parts.confirmTitle', { part: target ? partName(target, lang) : '' })}
+        description={target ? t('parts.confirmBody', { points: numbers.format(target.price) }) : t('common.loading')}
+        confirmLabel={t('parts.buy')}
+        pending={busy !== undefined}
+        confirmDisabled={!confirmable || purchaseDisabled}
+        onConfirm={() => { if (target) void buy(target) }}
+      >
+        {target && points !== undefined && (
+          <span className="text-ochra tabular-nums">
+            {t('parts.confirmBalance', { from: numbers.format(points), to: numbers.format(points - target.price) })}
+          </span>
+        )}
+      </ConfirmDialog>
       <Toast notification={notification} dismissLabel={t('parts.dismiss')} onDismiss={(id) => {
         setPurchaseError((current) => current?.id === id ? undefined : current)
         setPurchased((current) => current?.id === id ? undefined : current)

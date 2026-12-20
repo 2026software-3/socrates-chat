@@ -32,19 +32,23 @@ test('shows the responsive shop and updates ownership and balance after purchase
 
   await expect(page.getByRole('heading', { name: '我的蘇格拉底' })).toBeVisible()
   const part = page.getByRole('region', { name: '青銅胸針' })
-  await expect(part.getByText('可兌換')).toBeVisible()
-  await expect(part.getByText('30 點', { exact: true })).toBeVisible()
-  await expect(page.getByText('已停用')).toBeVisible()
+  await expect(part.getByRole('button', { name: '解鎖 · 30 點' })).toBeVisible()
+  await expect(page.getByText('已停止兌換')).toBeVisible()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-shop.png')
 
   const purchase = page.waitForRequest((request) =>
     request.method() === 'POST' && request.url().endsWith('/api/parts/synthetic-brooch/purchase'),
   )
-  await part.getByRole('button', { name: '解鎖' }).press('Enter')
+  await part.getByRole('button', { name: '解鎖 · 30 點' }).press('Enter')
+  const dialog = page.getByRole('alertdialog', { name: '解鎖「青銅胸針」？' })
+  await expect(dialog.getByText('餘額 128 → 98 點')).toBeVisible()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-shop-confirm.png')
+  await dialog.getByRole('button', { name: '解鎖' }).click()
   await purchase
   await expect(part.getByText('已擁有')).toBeVisible()
-  await expect(part.getByRole('button', { name: '解鎖' })).toHaveCount(0)
+  await expect(part.getByRole('button')).toHaveCount(0)
   await expect(page.getByText('目前餘額：98 點')).toBeVisible()
   await expect(page.locator('.vedute-toast')).toHaveText('已使用 30 點解鎖「青銅胸針」。')
   if (testInfo.project.name !== 'mobile') {
@@ -53,16 +57,13 @@ test('shows the responsive shop and updates ownership and balance after purchase
   await expectNoA11yViolations(page)
 })
 
-test('submits a purchase with a low balance and explains the failure', async ({ page, loginAs }, testInfo) => {
+test('shows how many points are missing instead of an unlock button', async ({ page, loginAs }, testInfo) => {
   await prepareScenario(page, 'insufficient')
   await loginAs('student')
   await openShop(page, testInfo.project.name)
   const part = page.getByRole('region', { name: '青銅胸針' })
-  await part.getByRole('button', { name: '解鎖' }).click()
-  const toast = page.locator('.vedute-toast')
-  await expect(toast).toHaveText('點數不足，無法解鎖。')
-  await expect(toast).not.toContainText('e2e-shop-purchase')
-  await expect(part.getByRole('button', { name: '解鎖' })).toBeEnabled()
+  await expect(part.getByText('還差 20 點')).toBeVisible()
+  await expect(part.getByRole('button')).toHaveCount(0)
   await expect(part.getByText('已擁有')).toHaveCount(0)
   await expect(page.getByText('目前餘額：10 點')).toBeVisible()
   await expectNoA11yViolations(page)
@@ -79,6 +80,6 @@ test('shows a catalog error and retries to the empty state', async ({ page, logi
   await retry.click()
   await expect(page.getByText('目前沒有可兌換的部件。')).toBeVisible()
   await expect(page.locator('.vedute-alert')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '解鎖' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^解鎖/ })).toHaveCount(0)
   await expectNoA11yViolations(page)
 })
