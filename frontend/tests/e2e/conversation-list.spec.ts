@@ -13,14 +13,12 @@ test('shows progress and confirms deletion from edit mode', async ({ page, login
   expect(progressBox!.y).toBeLessThan(continueBox!.y + continueBox!.height)
   expect(continueBox!.y).toBeLessThan(progressBox!.y + progressBox!.height)
   if (testInfo.project.name === 'mobile') {
-    // 標題一行：印章對齊標題＋第一行資訊
-    const [stamp, heading, source] = await Promise.all([
-      row.locator('[data-vedute-stamp]').boundingBox(), row.locator('.type-h3').boundingBox(),
-      row.getByText('個人練習', { exact: true }).boundingBox(),
+    // 印章 64，和標題＋資訊那一塊垂直置中（按鈕列在下一行，不算）
+    const [stamp, block] = await Promise.all([
+      row.locator('[data-vedute-stamp]').boundingBox(), row.locator('.type-h3').locator('xpath=../..').boundingBox(),
     ])
-    expect(heading!.height).toBe(27)
-    const center = (heading!.y + source!.y + source!.height) / 2
-    expect(Math.abs(stamp!.y + stamp!.height / 2 - center)).toBeLessThanOrEqual(1)
+    expect(stamp!.height).toBe(64)
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - (block!.y + block!.height / 2))).toBeLessThanOrEqual(1)
   }
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-list.png')

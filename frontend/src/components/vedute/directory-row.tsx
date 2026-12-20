@@ -33,11 +33,8 @@ function rowFrameClass(variant: DirectoryRowVariant, tone: DirectoryRowTone) {
   return cn('border-l-3 py-3.5 pl-4 pr-3 md:px-4', statusToneClasses[tone])
 }
 
-/**
- * Mobile: the stamp stays at the top left, centered on the first 54px of text. That is either a
- * two-line title (27 + 27) or a one-line title with its first meta line (27 + 6 + 21).
- */
-const stampClass = 'my-0.75 shrink-0 self-start md:my-0 md:self-auto'
+/** 印章和標題、資訊那一塊垂直置中；手機的按鈕列在下一行，不影響印章位置。 */
+const stampClass = 'shrink-0'
 
 export type DirectoryRowProps = {
   variant?: DirectoryRowVariant
@@ -82,9 +79,10 @@ export function DirectoryRow({
       {stamp && <div className={stampClass}>{stamp}</div>}
       <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
         <div className={cn(column, 'flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
-          <div className="flex items-center gap-x-2.5">
+          {/* 狀態標籤固定在內容欄右緣，各列不隨標題長短前後跳動。 */}
+          <div className="flex items-start gap-x-3">
             <div className="type-h3 min-w-0 line-clamp-2 text-ink">{title}</div>
-            {status && <div className="shrink-0">{status}</div>}
+            {status && <div className="mt-0.5 ml-auto shrink-0">{status}</div>}
           </div>
           {meta && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
