@@ -160,7 +160,7 @@ test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
   await expect(page.getByRole('tooltip')).toHaveCount(0)
 })
 
-for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]]) {
+for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) {
   test(`desktop sidebar fits a long topic at ${width}×${height}`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'desktop layout only')
     await page.setViewportSize({ width, height })

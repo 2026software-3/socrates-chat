@@ -82,9 +82,11 @@ export function createBrowserRecognizer(lang: string, ev: RecognizerEvents): Rec
       let interim = ''
       let finals = ''
       for (let i = 0; i < e.results.length; i++) {
-        const r = e.results[i]
-        if (r.isFinal) finals += r[0].transcript
-        else interim += r[0].transcript
+        const result = e.results[i]
+        const transcript = result?.[0]?.transcript
+        if (!result || transcript === undefined) continue
+        if (result.isFinal) finals += transcript
+        else interim += transcript
       }
       committed = finals
       ev.onText(finals + interim, interim === '')

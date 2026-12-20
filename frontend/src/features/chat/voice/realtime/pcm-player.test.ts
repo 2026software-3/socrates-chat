@@ -43,8 +43,8 @@ describe('createPcmPlayer', () => {
     const player = createPcmPlayer(t.ctx, 24_000, onIdle)
     player.push(chunk(100))
     player.push(chunk(100))
-    const first = t.sources[0].start.mock.calls[0][0] as number
-    const second = t.sources[1].start.mock.calls[0][0] as number
+    const first = t.sources[0]!.start.mock.calls[0]![0] as number
+    const second = t.sources[1]!.start.mock.calls[0]![0] as number
     expect(first).toBeGreaterThanOrEqual(10)
     expect(second).toBeCloseTo(first + 0.1)
   })
@@ -53,9 +53,9 @@ describe('createPcmPlayer', () => {
     const player = createPcmPlayer(t.ctx, 24_000, onIdle)
     player.push(chunk(100))
     player.push(chunk(100))
-    t.sources[0].onended?.()
+    t.sources[0]!.onended?.()
     expect(onIdle).not.toHaveBeenCalled()
-    t.sources[1].onended?.()
+    t.sources[1]!.onended?.()
     expect(onIdle).toHaveBeenCalledTimes(1)
     expect(player.busy()).toBe(false)
   })
@@ -63,10 +63,10 @@ describe('createPcmPlayer', () => {
   it('restarts from the current time after an underrun', () => {
     const player = createPcmPlayer(t.ctx, 24_000, onIdle)
     player.push(chunk(100))
-    t.sources[0].onended?.()
+    t.sources[0]!.onended?.()
     t.raw.currentTime = 20
     player.push(chunk(100))
-    expect(t.sources[1].start.mock.calls[0][0]).toBeGreaterThanOrEqual(20)
+    expect(t.sources[1]!.start.mock.calls[0]![0]).toBeGreaterThanOrEqual(20)
   })
 
   it('clear stops everything at once and does not report idle', () => {
@@ -74,9 +74,9 @@ describe('createPcmPlayer', () => {
     player.push(chunk(100))
     player.push(chunk(100))
     player.clear()
-    expect(t.sources[0].stop).toHaveBeenCalled()
-    expect(t.sources[1].stop).toHaveBeenCalled()
-    t.sources[0].onended?.()
+    expect(t.sources[0]!.stop).toHaveBeenCalled()
+    expect(t.sources[1]!.stop).toHaveBeenCalled()
+    t.sources[0]!.onended?.()
     expect(onIdle).not.toHaveBeenCalled()
     expect(player.busy()).toBe(false)
   })
@@ -84,11 +84,11 @@ describe('createPcmPlayer', () => {
   it('counts only the audio that was actually played, ignoring underrun gaps', () => {
     const player = createPcmPlayer(t.ctx, 24_000, onIdle)
     player.push(chunk(100))
-    const start = t.sources[0].start.mock.calls[0][0] as number
+    const start = t.sources[0]!.start.mock.calls[0]![0] as number
     t.raw.currentTime = start + 0.05
     expect(player.playedMs()).toBeCloseTo(50)
     t.raw.currentTime = start + 5
-    t.sources[0].onended?.()
+    t.sources[0]!.onended?.()
     player.push(chunk(100))
     expect(player.playedMs()).toBeCloseTo(100)
   })

@@ -42,7 +42,7 @@ describe('announcement banner', () => {
     mockAnnouncements([NOTICE, OTHER])
     const first = renderApp(null, { route: '/login' })
     await screen.findByText(NOTICE.text)
-    await userEvent.click(screen.getAllByRole('button', { name: '關閉公告' })[0])
+    await userEvent.click(screen.getAllByRole('button', { name: '關閉公告' })[0]!)
     expect(screen.queryByText(NOTICE.text)).not.toBeInTheDocument()
     expect(screen.getByText(OTHER.text)).toBeInTheDocument()
     first.unmount()
