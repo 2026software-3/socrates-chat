@@ -297,6 +297,10 @@ export function VoiceControls({
               </VeduteButton>
             ) : null}
             {/* 自動送出關閉時才需要手動送出；開著時偵測到停頓就會自己送 */}
+            {/* 辨識出錯或備援辨識沒聽到內容時語音對話會暫停：給「說話」重新開始聆聽（Codex 建議，#1025） */}
+            {!live && v.phase === 'idle' ? (
+              <VeduteButton variant="icon" aria-label={t('voice.speak')} onClick={v.toggleDictate}><Mic aria-hidden /></VeduteButton>
+            ) : null}
             {/* 自動送出關閉、或備援辨識（停頓偵測不會觸發）時，才需要手動送出 */}
             {!live && (!v.autoSend || v.manualFinish) && (v.phase === 'listening' || v.phase === 'review') ? (
               <VeduteButton variant="icon" aria-label={t('voice.sendNow')} onClick={v.sendNow}><Send aria-hidden /></VeduteButton>

@@ -692,6 +692,24 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     removeMediaDevices()
   })
 
+  it('offers 說話 to resume when a recognition error pauses the voice conversation (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    const posted = mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    const first = FakeRecognition.last
+    first.fail('bad-grammar')
+    // 暫停時狀態區給「說話」，按下重新開始聆聽，不必離開再進語音模式
+    await userEvent.click(await within(row).findByRole('button', { name: '說話' }))
+    await waitFor(() => expect(FakeRecognition.last).not.toBe(first))
+    FakeRecognition.last.say('重新開始後的話', true)
+    await waitFor(() => expect(posted).toEqual([{ content: '重新開始後的話', source: 'speech-browser', language: 'zh-TW' }]))
+    expect(within(row).queryByRole('button', { name: '說話' })).not.toBeInTheDocument()
+  })
+
   it('keeps a finish button in voice mode with the OpenAI fallback even when auto-send is on (#1025)', async () => {
     // 備援辨識要等錄音停止才上傳、才有文字，停頓偵測不會觸發，自動送出開著也要能手動結束這段錄音
     const posted = mockChat()
