@@ -9,7 +9,7 @@ const part = { id: 'synthetic', name_zh_tw: '測試部件', name_en: 'Test part'
 
 const toastText = () => [...document.querySelectorAll('.vedute-toast')].map((toast) => toast.textContent).join(' ')
 
-const UNLOCK = /^解鎖 · /
+const UNLOCK = /^解鎖，/
 
 async function unlock(index = 0) {
   await userEvent.click((await screen.findAllByRole('button', { name: UNLOCK }))[index]!)
@@ -21,7 +21,7 @@ async function unlock(index = 0) {
 describe('part purchase', () => {
   beforeEach(() => mockMe(makeMe({ student: true })))
 
-  it('puts the state in one slot per card: unlock with the price, not enough points, or owned', async () => {
+  it('shows the same price button on every part and a same-size owned box', async () => {
     server.use(
       http.get('/api/parts', () => HttpResponse.json([
         part,
@@ -32,12 +32,28 @@ describe('part purchase', () => {
     )
     renderApp(null, { route: '/parts' })
     const card = (name: string) => screen.getByRole('heading', { name }).closest('section') as HTMLElement
-    expect(await screen.findByRole('button', { name: '解鎖 · 30 點' })).toBeEnabled()
-    expect(within(card('昂貴部件')).queryByRole('button')).not.toBeInTheDocument()
-    expect(within(card('昂貴部件')).getByText('還差 30 點')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '解鎖，30 點' })).toHaveTextContent('30 點')
+    expect(within(card('昂貴部件')).getByRole('button', { name: '解鎖，80 點' })).toBeEnabled()
     expect(within(card('已有部件')).queryByRole('button')).not.toBeInTheDocument()
     expect(within(card('已有部件')).getByText('已擁有')).toBeInTheDocument()
-    expect(screen.queryByText('可兌換')).not.toBeInTheDocument()
+    expect(screen.queryByText(/還差/)).not.toBeInTheDocument()
+  })
+
+  it('explains missing points in a dialog with only an acknowledge button', async () => {
+    const posted: string[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price: 80 }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => { posted.push('x'); return HttpResponse.json({ ...part, owned: true }) }),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖，80 點' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '點數不足' })
+    expect(await within(dialog).findByText('解鎖「測試部件」需要 80 點，目前有 50 點，還差 30 點。')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '取消' })).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '知道了' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(posted).toEqual([])
   })
 
   it('returns focus to the card after a successful unlock', async () => {
@@ -60,12 +76,12 @@ describe('part purchase', () => {
       http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
     )
     renderApp(null, { route: '/parts' })
-    const button = await screen.findByRole('button', { name: '解鎖 · 30 點' })
+    const button = await screen.findByRole('button', { name: '解鎖，30 點' })
     price = 80
     await userEvent.click(button)
-    const dialog = await screen.findByRole('alertdialog', { name: '解鎖「測試部件」？' })
-    expect(await within(dialog).findByText('價格已變更為 80 點，目前點數不足。')).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: '解鎖' })).toBeDisabled()
+    const dialog = await screen.findByRole('alertdialog', { name: '點數不足' })
+    expect(await within(dialog).findByText('價格已變更為 80 點。解鎖「測試部件」需要 80 點，目前有 50 點，還差 30 點。')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '解鎖' })).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/餘額/)).not.toBeInTheDocument()
   })
 
@@ -77,12 +93,12 @@ describe('part purchase', () => {
       http.post('/api/parts/synthetic/purchase', () => { posted.push('x'); return HttpResponse.json({ ...part, owned: true }) }),
     )
     renderApp(null, { route: '/parts' })
-    await userEvent.click(await screen.findByRole('button', { name: '解鎖 · 30 點' }))
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖，30 點' }))
     const dialog = await screen.findByRole('alertdialog', { name: '解鎖「測試部件」？' })
     expect(within(dialog).getByText('餘額 50 → 20 點')).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(posted).toEqual([])
-    await userEvent.click(screen.getByRole('button', { name: '解鎖 · 30 點' }))
+    await userEvent.click(screen.getByRole('button', { name: '解鎖，30 點' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '解鎖' }))
     await waitFor(() => expect(posted).toEqual(['x']))
   })
@@ -254,7 +270,7 @@ describe('part purchase', () => {
     } finally {
       finish()
     }
-    expect(await screen.findByRole('button', { name: '解鎖 · 30 點' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '解鎖，30 點' })).toBeInTheDocument()
     expect(screen.getAllByText('已停止兌換').length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: UNLOCK })).toHaveLength(1)
   })

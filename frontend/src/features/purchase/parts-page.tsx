@@ -1,5 +1,5 @@
 import { useContext, useId, useRef, useState } from 'react'
-import { CircleCheck, Coins, Lock } from 'lucide-react'
+import { CircleCheck, Coins } from 'lucide-react'
 import preview from '@/assets/socrates-preview.png'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
@@ -19,41 +19,35 @@ const card = 'flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 tex
 const slot = 'type-body-strong mt-auto flex min-h-11 w-full items-center justify-center gap-2 px-3'
 
 /**
- * 狀態只放在卡片底部同一個位置：可兌換是附價格的解鎖鈕，點數不足是填灰、不能按的說明，
- * 已擁有是銅綠勾。可兌換的卡片用赭金框與赭金薄染最醒目，已擁有退成紙底銅綠框。
+ * 每張卡片的版面相同：名稱＋底部 44 高的一格。能兌換的一律是寫著所需點數的解鎖鈕，
+ * 點數夠不夠等按下去在視窗裡說明；已擁有、已停止兌換是同尺寸的框。
+ * 能兌換的卡片用赭金框與赭金薄染最醒目，已擁有退成紙底銅綠框。
  */
-function PartCard({ part, name, price, shortBy, disabled, buying, onBuy }: {
+function PartCard({ part, name, price, disabled, buying, onBuy }: {
   part: PartView
   name: string
   price: string
-  shortBy: string | undefined
   disabled: boolean
   buying: boolean
   onBuy: () => void
 }) {
   const { t } = useI18n()
   const titleId = useId()
-  const buyable = part.enabled && !part.owned
   const tone = part.owned
     ? 'border-aerugo bg-paper'
-    : buyable && !shortBy ? 'border-ochra-graphic bg-ochra-wash' : 'border-ink-faint bg-paper'
+    : part.enabled ? 'border-ochra-graphic bg-ochra-wash' : 'border-ink-faint bg-paper'
 
   return (
     <section id={`part-${part.id}`} tabIndex={-1} aria-labelledby={titleId} className={`${card} ${tone} outline-none`}>
       <h3 id={titleId} className={`type-body-strong wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
-      {!part.owned && (shortBy || !part.enabled) && <p className="type-note text-ink-soft tabular-nums">{price}</p>}
-      {part.owned && !part.enabled && <p className="type-note text-ink-soft">{t('parts.retired')}</p>}
       {part.owned ? (
-        <p className={`${slot} text-aerugo`}><CircleCheck className="size-5" aria-hidden="true" />{t('parts.owned')}</p>
+        <p className={`${slot} border border-aerugo text-aerugo`}><CircleCheck className="size-5" aria-hidden="true" />{t('parts.owned')}</p>
       ) : !part.enabled ? (
         <p className={`${slot} border border-ink-faint bg-paper-deep text-ink-soft`}>{t('parts.retired')}</p>
-      ) : shortBy ? (
-        <p className={`${slot} border border-ink-faint bg-paper-deep text-ink-soft tabular-nums`}>
-          <Lock className="size-4" aria-hidden="true" />{shortBy}
-        </p>
       ) : (
-        <Button className="mt-auto w-full tabular-nums" disabled={disabled} onClick={onBuy}>
-          {buying ? t('parts.buying') : t('parts.unlockFor', { points: price })}<Coins aria-hidden="true" />
+        <Button className="mt-auto w-full tabular-nums" disabled={disabled} onClick={onBuy}
+          aria-label={buying ? undefined : t('parts.unlockFor', { points: price })}>
+          {buying ? t('parts.buying') : price}<Coins aria-hidden="true" />
         </Button>
       )}
     </section>
@@ -103,19 +97,26 @@ export function PartsPage() {
   }
 
   const points = balance?.data?.balance
-  const shortBy = (part: PartView) => points !== undefined && part.enabled && !part.owned && points < part.price
-    ? t('parts.shortBy', { points: numbers.format(part.price - points) })
-    : undefined
+  const short = (part: PartView) => points !== undefined && points < part.price
   const target = confirming ? data?.find((part) => part.id === confirming.id) : undefined
-  const confirmable = !!target && target.enabled && !target.owned && !shortBy(target)
-  // 視窗打開後重新讀取的結果可能讓這次兌換不成立：下架、已擁有、改價後點數不足。說明原因，不顯示餘額變化。
-  const refreshing = loading || !!balance?.loading
-  let blocked: string | undefined
-  if (confirming && !refreshing && !confirmable) {
-    if (!target || !target.enabled) blocked = t('parts.unavailable')
-    else if (target.owned) blocked = t('parts.alreadyOwned')
-    else if (target.price !== confirming.price) blocked = t('parts.changedPrice', { points: numbers.format(target.price) })
-    else blocked = shortBy(target)
+  const confirmable = !!target && target.enabled && !target.owned && !short(target)
+  // 兌換不成立時（點數不足、下架、已擁有）視窗只說明原因並留「知道了」；視窗打開後重新讀取若改價也會反映在這裡。
+  let blocked: { title: string; body: string } | undefined
+  if (confirming && !loading && !confirmable) {
+    if (!target || !target.enabled) blocked = { title: t('parts.blockedTitle'), body: t('parts.unavailable') }
+    else if (target.owned) blocked = { title: t('parts.blockedTitle'), body: t('parts.alreadyOwned') }
+    else if (points !== undefined) {
+      const missing = t('parts.insufficientBody', {
+        part: confirming.name,
+        price: numbers.format(target.price),
+        points: numbers.format(points),
+        short: numbers.format(target.price - points),
+      })
+      blocked = {
+        title: t('parts.insufficientTitle'),
+        body: target.price === confirming.price ? missing : `${t('parts.priceChanged', { points: numbers.format(target.price) })}${missing}`,
+      }
+    }
   }
 
   const failure = purchaseError?.error
@@ -196,7 +197,7 @@ export function PartsPage() {
               {data.map((part) => (
                 <PartCard key={part.id} part={part} name={partName(part, lang)}
                   price={t('parts.price', { points: numbers.format(part.price) })}
-                          shortBy={shortBy(part)} disabled={purchaseDisabled} buying={busy === part.id} onBuy={() => ask(part)} />
+                          disabled={purchaseDisabled} buying={busy === part.id} onBuy={() => ask(part)} />
               ))}
             </div>
           )}
@@ -205,12 +206,16 @@ export function PartsPage() {
       <ConfirmDialog
         open={confirming !== undefined}
         onOpenChange={(open) => { if (!open) setConfirming(undefined) }}
-        title={t('parts.confirmTitle', { part: confirming?.name ?? '' })}
-        description={blocked ?? t('parts.confirmBody', { points: numbers.format(target?.price ?? confirming?.price ?? 0) })}
-        confirmLabel={t('parts.buy')}
+        title={blocked?.title ?? t('parts.confirmTitle', { part: confirming?.name ?? '' })}
+        description={blocked?.body ?? t('parts.confirmBody', { points: numbers.format(target?.price ?? confirming?.price ?? 0) })}
+        confirmLabel={blocked ? t('parts.acknowledge') : t('parts.buy')}
+        acknowledgeOnly={!!blocked}
         pending={busy !== undefined}
-        confirmDisabled={!confirmable || purchaseDisabled}
-        onConfirm={() => { if (target) void buy(target) }}
+        confirmDisabled={!blocked && (!confirmable || purchaseDisabled)}
+        onConfirm={() => {
+          if (blocked) setConfirming(undefined)
+          else if (target) void buy(target)
+        }}
         onCloseAutoFocus={(event) => {
           // 兌換成功後解鎖鈕會被「已擁有」取代，焦點改回到這張卡片，不回到即將消失的按鈕。
           const card = boughtId.current ? document.getElementById(`part-${boughtId.current}`) : null

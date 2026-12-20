@@ -32,15 +32,15 @@ test('shows the responsive shop and updates ownership and balance after purchase
 
   await expect(page.getByRole('heading', { name: '我的蘇格拉底' })).toBeVisible()
   const part = page.getByRole('region', { name: '青銅胸針' })
-  await expect(part.getByRole('button', { name: '解鎖 · 30 點' })).toBeVisible()
-  await expect(page.getByText('已停止兌換')).toBeVisible()
+  await expect(part.getByRole('button', { name: '解鎖，30 點' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '銀色頭環' }).getByText('已擁有')).toBeVisible()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-shop.png')
 
   const purchase = page.waitForRequest((request) =>
     request.method() === 'POST' && request.url().endsWith('/api/parts/synthetic-brooch/purchase'),
   )
-  await part.getByRole('button', { name: '解鎖 · 30 點' }).press('Enter')
+  await part.getByRole('button', { name: '解鎖，30 點' }).press('Enter')
   const dialog = page.getByRole('alertdialog', { name: '解鎖「青銅胸針」？' })
   await expect(dialog.getByText('餘額 128 → 98 點')).toBeVisible()
   await expectNoA11yViolations(page)
@@ -58,13 +58,19 @@ test('shows the responsive shop and updates ownership and balance after purchase
   await expectNoA11yViolations(page)
 })
 
-test('shows how many points are missing instead of an unlock button', async ({ page, loginAs }, testInfo) => {
+test('explains missing points in a dialog after pressing the price button', async ({ page, loginAs }, testInfo) => {
   await prepareScenario(page, 'insufficient')
   await loginAs('student')
   await openShop(page, testInfo.project.name)
   const part = page.getByRole('region', { name: '青銅胸針' })
-  await expect(part.getByText('還差 20 點')).toBeVisible()
-  await expect(part.getByRole('button')).toHaveCount(0)
+  await part.getByRole('button', { name: '解鎖，30 點' }).click()
+  const dialog = page.getByRole('alertdialog', { name: '點數不足' })
+  await expect(dialog.getByText('解鎖「青銅胸針」需要 30 點，目前有 10 點，還差 20 點。')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '取消' })).toHaveCount(0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-shop-insufficient.png')
+  await dialog.getByRole('button', { name: '知道了' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(part.getByText('已擁有')).toHaveCount(0)
   await expect(page.getByText('目前餘額：10 點')).toBeVisible()
   await expectNoA11yViolations(page)

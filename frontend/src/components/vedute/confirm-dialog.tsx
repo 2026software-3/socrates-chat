@@ -18,6 +18,8 @@ type Props = {
   error?: unknown
   onConfirm: () => void
   destructive?: boolean
+  /** 只是告知、沒有可取消的操作時隱藏「取消」，只留確認鈕（例如點數不足）。 */
+  acknowledgeOnly?: boolean
   /** 說明下方的摘要區塊（設計稿的灰底事實列）。 */
   children?: ReactNode
   onCloseAutoFocus?: (event: Event) => void
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   error,
   onConfirm,
   destructive = false,
+  acknowledgeOnly = false,
   children,
   onCloseAutoFocus,
 }: Props) {
@@ -64,9 +67,11 @@ export function ConfirmDialog({
           {children ? <div className="type-note flex flex-col gap-1 bg-paper p-3">{children}</div> : null}
           {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
           <div className="mt-2 flex flex-col-reverse gap-2 md:flex-row md:justify-end md:gap-3">
-            <DialogPrimitive.Cancel asChild>
-              <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
-            </DialogPrimitive.Cancel>
+            {acknowledgeOnly ? null : (
+              <DialogPrimitive.Cancel asChild>
+                <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
+              </DialogPrimitive.Cancel>
+            )}
             <Button
               variant={destructive ? 'destructive' : 'primary'}
               disabled={pending || confirmDisabled}
