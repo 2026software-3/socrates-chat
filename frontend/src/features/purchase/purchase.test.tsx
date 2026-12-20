@@ -39,6 +39,28 @@ describe('part purchase', () => {
     expect(screen.queryByText(/還差/)).not.toBeInTheDocument()
   })
 
+  it('offers a retry inside the dialog when the balance cannot be reloaded', async () => {
+    let fail = false
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([part])),
+      http.get('/api/points', () => fail
+        ? HttpResponse.json({ error: { code: 'internal', request_id: 'points' } }, { status: 500 })
+        : HttpResponse.json({ balance: 50 })),
+    )
+    renderApp(null, { route: '/parts' })
+    const button = await screen.findByRole('button', { name: '解鎖，30 點' })
+    fail = true
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('alertdialog', { name: '解鎖「測試部件」？' })
+    expect(await within(dialog).findByText('無法讀取點數餘額。')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/餘額 50/)).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '解鎖' })).toBeDisabled()
+    fail = false
+    await userEvent.click(within(dialog).getByRole('button', { name: '重試' }))
+    expect(await within(dialog).findByText('餘額 50 → 20 點')).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '解鎖' })).toBeEnabled())
+  })
+
   it('keeps the acknowledge dialog when points arrive after it opened', async () => {
     let balance = 50
     let release = () => {}

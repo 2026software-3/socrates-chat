@@ -233,11 +233,17 @@ export function PartsPage() {
           }
         }}
       >
-        {confirmable && target && points !== undefined && !blocked && (
+        {/* 視窗蓋住頁面上的錯誤提示，餘額重新讀取失敗時在視窗裡說明並可重試，不顯示用舊餘額算的估算。 */}
+        {balance?.error && !blocked ? (
+          <span className="flex flex-wrap items-center gap-x-3 text-error">
+            {t('parts.balanceError')}
+            <Button variant="link" onClick={balance.reload} disabled={balance.loading}>{t('common.retry')}</Button>
+          </span>
+        ) : confirmable && target && points !== undefined && !blocked ? (
           <span className="text-ochra tabular-nums">
             {t('parts.confirmBalance', { from: numbers.format(points), to: numbers.format(points - target.price) })}
           </span>
-        )}
+        ) : null}
       </ConfirmDialog>
       <Toast notification={notification} dismissLabel={t('parts.dismiss')} onDismiss={(id) => {
         setPurchaseError((current) => current?.id === id ? undefined : current)
