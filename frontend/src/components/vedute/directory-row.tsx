@@ -132,9 +132,9 @@ export function DirectoryRowSkeleton({
       <div className={stampClass}><StampSkeleton /></div>
       <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
         <div className="col-start-2 flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-start gap-3">
             <Skeleton className="h-6 w-2/5 min-w-28" />
-            {variant === 'status' && <Skeleton className="h-5 w-14" />}
+            {variant === 'status' && <Skeleton className="mt-0.5 ml-auto h-5 w-14" />}
           </div>
           <div className="flex flex-wrap gap-4">
             <Skeleton className="h-4 w-24" />
