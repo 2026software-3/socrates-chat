@@ -46,6 +46,7 @@ test('shows the responsive shop and updates ownership and balance after purchase
   await expect(part.getByText('已擁有')).toBeVisible()
   await expect(part.getByRole('button', { name: '解鎖' })).toHaveCount(0)
   await expect(page.getByText('目前餘額：98 點')).toBeVisible()
+  await expect(page.locator('.vedute-toast')).toHaveText('已使用 30 點解鎖「青銅胸針」。')
   if (testInfo.project.name !== 'mobile') {
     await expect(page.getByRole('banner').getByText('98', { exact: true })).toBeVisible()
   }
@@ -58,7 +59,9 @@ test('submits a purchase with a low balance and explains the failure', async ({ 
   await openShop(page, testInfo.project.name)
   const part = page.getByRole('region', { name: '青銅胸針' })
   await part.getByRole('button', { name: '解鎖' }).click()
-  await expect(page.getByRole('alert').getByText('點數不足，無法解鎖。')).toBeVisible()
+  const toast = page.locator('.vedute-toast')
+  await expect(toast).toHaveText('點數不足，無法解鎖。')
+  await expect(toast).not.toContainText('e2e-shop-purchase')
   await expect(part.getByRole('button', { name: '解鎖' })).toBeEnabled()
   await expect(part.getByText('已擁有')).toHaveCount(0)
   await expect(page.getByText('目前餘額：10 點')).toBeVisible()
@@ -75,7 +78,7 @@ test('shows a catalog error and retries to the empty state', async ({ page, logi
   await setScenario(page, 'empty')
   await retry.click()
   await expect(page.getByText('目前沒有可兌換的部件。')).toBeVisible()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.locator('.vedute-alert')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '解鎖' })).toHaveCount(0)
   await expectNoA11yViolations(page)
 })

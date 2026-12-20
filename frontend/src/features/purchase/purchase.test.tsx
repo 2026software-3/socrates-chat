@@ -7,6 +7,8 @@ import { server } from '@/test/server'
 
 const part = { id: 'synthetic', name_zh_tw: '測試部件', name_en: 'Test part', name_es: 'Pieza de prueba', price: 30, enabled: true, owned: false }
 
+const toastText = () => [...document.querySelectorAll('.vedute-toast')].map((toast) => toast.textContent).join(' ')
+
 describe('part purchase', () => {
   beforeEach(() => mockMe(makeMe({ student: true })))
   it('shows an empty state when no parts are configured', async () => {
@@ -120,7 +122,44 @@ describe('part purchase', () => {
     )
     renderApp(null, { route: '/parts' })
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
-    await waitFor(() => expect(screen.getByText('點數不足，無法解鎖。')).toBeInTheDocument())
+    await waitFor(() => expect(toastText()).toContain('點數不足，無法解鎖。'))
+  })
+
+  it('reports purchase results in a toast and hides the request id for an expected failure', async () => {
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () =>
+        HttpResponse.json({ error: { code: 'insufficient_points', request_id: 'expected-id' } }, { status: 409 })),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
+    await waitFor(() => expect(toastText()).toContain('點數不足，無法解鎖。'))
+    expect(screen.queryByText(/expected-id/)).not.toBeInTheDocument()
+    expect(document.querySelector('.vedute-alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a successful purchase in a toast instead of a lasting alert', async () => {
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => HttpResponse.json({ ...part, owned: true })),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
+    await waitFor(() => expect(toastText()).toContain('已使用 30 點解鎖「測試部件」。'))
+    expect(document.querySelector('.vedute-alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the request id for an unexpected purchase failure', async () => {
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => HttpResponse.json({ error: { code: 'internal', request_id: 'server-id' } }, { status: 500 })),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
+    await waitFor(() => expect(toastText()).toContain('server-id'))
   })
 
   it('shows a Vedute skeleton and the available and disabled catalog states', async () => {
@@ -155,7 +194,7 @@ describe('part purchase', () => {
     )
     renderApp(null, { route: '/parts' })
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
-    expect(await screen.findByText('此部件已停止兌換。')).toBeInTheDocument()
+    await waitFor(() => expect(toastText()).toContain('此部件已停止兌換。'))
     expect(await screen.findByText('目前沒有可兌換的部件。')).toBeInTheDocument()
     expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
   })
@@ -172,7 +211,7 @@ describe('part purchase', () => {
     )
     renderApp(null, { route: '/parts' })
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
-    expect(await screen.findByText('價格已變更為 60 點，目前點數不足。')).toBeInTheDocument()
+    await waitFor(() => expect(toastText()).toContain('價格已變更為 60 點，目前點數不足。'))
     expect(screen.getByText('60 點')).toBeInTheDocument()
     expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
   })

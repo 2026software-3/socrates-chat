@@ -7,6 +7,7 @@ import { Button } from '@/components/vedute/button'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
@@ -50,8 +51,9 @@ export function PartsPage() {
   const { data, loading, error, reload } = useFetch<PartView[]>('/api/parts')
   const balance = useContext(StudentPointsContext)
   const [busy, setBusy] = useState<string>()
-  const [purchaseError, setPurchaseError] = useState<{ error: unknown; part: PartView }>()
-  const [purchased, setPurchased] = useState<PartView>()
+  const [purchaseError, setPurchaseError] = useState<{ id: number; error: unknown; part: PartView }>()
+  const [purchased, setPurchased] = useState<{ id: number; part: PartView }>()
+  const results = useRef(0)
   const inFlight = useRef(false)
   const numbers = new Intl.NumberFormat(lang)
   const purchaseDisabled = busy !== undefined || loading || !!error || !balance?.data || balance.loading || !!balance.error
@@ -63,9 +65,10 @@ export function PartsPage() {
     setPurchaseError(undefined)
     setPurchased(undefined)
     try {
-      setPurchased(await api.post<PartView>(`/api/parts/${encodeURIComponent(part.id)}/purchase`))
+      const bought = await api.post<PartView>(`/api/parts/${encodeURIComponent(part.id)}/purchase`)
+      setPurchased({ id: ++results.current, part: bought })
     } catch (error) {
-      setPurchaseError({ error, part })
+      setPurchaseError({ id: ++results.current, error, part })
     } finally {
       reload()
       balance?.reload()
@@ -86,6 +89,18 @@ export function PartsPage() {
   } else if (code === 'insufficient_points' && currentPart && changedPrice) {
     purchaseMessage = t('parts.changedPrice', { points: numbers.format(currentPart.price) })
   }
+  // 點數不足、已擁有、已停用這類預期中的結果學生看得懂，不需要回報，所以不顯示錯誤代碼；
+  // 伺服器或網路問題才附上代碼，方便回報時查詢。
+  const expected = isApiError(failure) && failure.status < 500
+  if (isApiError(failure) && failure.requestId && !expected) {
+    purchaseMessage = `${purchaseMessage} ${t('common.requestId', { id: failure.requestId })}`
+  }
+  // 兌換結果是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
+  const notification: ToastNotification | null = purchaseError
+    ? { id: purchaseError.id, kind: 'error', message: purchaseMessage }
+    : purchased
+      ? { id: purchased.id, kind: 'success', message: t('parts.success', { part: partName(purchased.part, lang), points: numbers.format(purchased.part.price) }) }
+      : null
 
   return (
     <>
@@ -119,13 +134,6 @@ export function PartsPage() {
               <Button variant="link" onClick={reload} disabled={loading}>{t('common.retry')}</Button>
             </Alert>
           )}
-          {purchaseError && (
-            <Alert kind="error">
-              <span>{purchaseMessage}</span>
-              {isApiError(failure) && failure.requestId && <span>{t('common.requestId', { id: failure.requestId })}</span>}
-            </Alert>
-          )}
-          {purchased && <Alert>{t('parts.success', { part: partName(purchased, lang), points: numbers.format(purchased.price) })}</Alert>}
           {loading && !data && !error && (
             <SkeletonRegion loadingLabel={t('common.loading')} className={grid}>
               {[1, 2, 3].map((index) => (
@@ -152,6 +160,10 @@ export function PartsPage() {
           )}
         </div>
       </div>
+      <Toast notification={notification} dismissLabel={t('parts.dismiss')} onDismiss={(id) => {
+        setPurchaseError((current) => current?.id === id ? undefined : current)
+        setPurchased((current) => current?.id === id ? undefined : current)
+      }} />
     </>
   )
 }
