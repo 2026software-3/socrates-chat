@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AlertDialog as DialogPrimitive } from 'radix-ui'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -43,6 +43,12 @@ export function ConfirmDialog({
 }: Props) {
   const t = useT()
   const opener = useRef<HTMLElement | null>(null)
+  const confirmButton = useRef<HTMLButtonElement>(null)
+
+  // 沒有「取消」時，Radix 預設要聚焦的鈕不存在；打開時或中途改成只告知時，焦點放到確認鈕。
+  useEffect(() => {
+    if (open && acknowledgeOnly) confirmButton.current?.focus()
+  }, [open, acknowledgeOnly])
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next) }}>
@@ -50,8 +56,12 @@ export function ConfirmDialog({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <DialogPrimitive.Content
           className="fixed inset-x-6 top-1/2 z-50 mx-auto flex max-h-svh max-w-md -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-5 text-ink outline-none md:p-7"
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            if (acknowledgeOnly) {
+              event.preventDefault()
+              confirmButton.current?.focus()
+            }
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event)
@@ -73,6 +83,7 @@ export function ConfirmDialog({
               </DialogPrimitive.Cancel>
             )}
             <Button
+              ref={confirmButton}
               variant={destructive ? 'destructive' : 'primary'}
               disabled={pending || confirmDisabled}
               onClick={onConfirm}

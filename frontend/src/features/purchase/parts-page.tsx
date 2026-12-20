@@ -61,7 +61,7 @@ export function PartsPage() {
   const [busy, setBusy] = useState<string>()
   const [purchaseError, setPurchaseError] = useState<{ id: number; error: unknown; part: PartView }>()
   const [purchased, setPurchased] = useState<{ id: number; part: PartView }>()
-  const [confirming, setConfirming] = useState<{ id: string; name: string; price: number }>()
+  const [confirming, setConfirming] = useState<{ id: string; name: string; price: number; points?: number; blockedAtOpen: boolean }>()
   const results = useRef(0)
   const inFlight = useRef(false)
   const boughtId = useRef<string | undefined>(undefined)
@@ -91,7 +91,12 @@ export function PartsPage() {
 
   // 打開確認視窗時重新抓商品與餘額，視窗裡的價格與餘額一律以最新資料為準。
   function ask(part: PartView) {
-    setConfirming({ id: part.id, name: partName(part, lang), price: part.price })
+    const known = balance?.data?.balance
+    // 視窗的模式在打開時就決定：點數不足直接是「知道了」，不先閃一下確認內容。
+    setConfirming({
+      id: part.id, name: partName(part, lang), price: part.price, points: known,
+      blockedAtOpen: known !== undefined && known < part.price,
+    })
     reload()
     balance?.reload()
   }
@@ -100,24 +105,28 @@ export function PartsPage() {
   const short = (part: PartView) => points !== undefined && points < part.price
   const target = confirming ? data?.find((part) => part.id === confirming.id) : undefined
   const confirmable = !!target && target.enabled && !target.owned && !short(target)
-  // 兌換不成立時（點數不足、下架、已擁有）視窗只說明原因並留「知道了」；視窗打開後重新讀取若改價也會反映在這裡。
-  let blocked: { title: string; body: string } | undefined
-  if (confirming && !loading && !confirmable) {
-    if (!target || !target.enabled) blocked = { title: t('parts.blockedTitle'), body: t('parts.unavailable') }
-    else if (target.owned) blocked = { title: t('parts.blockedTitle'), body: t('parts.alreadyOwned') }
-    else if (points !== undefined) {
-      const missing = t('parts.insufficientBody', {
-        part: confirming.name,
-        price: numbers.format(target.price),
-        points: numbers.format(points),
-        short: numbers.format(target.price - points),
-      })
-      blocked = {
-        title: t('parts.insufficientTitle'),
-        body: target.price === confirming.price ? missing : `${t('parts.priceChanged', { points: numbers.format(target.price) })}${missing}`,
-      }
+  const settled = !loading && !balance?.loading
+  const sep = lang === 'zh-TW' ? '' : ' '
+  function reason(part: Pick<PartView, 'price' | 'enabled' | 'owned'> | undefined, have: number | undefined, name: string, shownPrice: number) {
+    if (!part || !part.enabled) return { title: t('parts.blockedTitle'), body: t('parts.unavailable') }
+    if (part.owned) return { title: t('parts.blockedTitle'), body: t('parts.alreadyOwned') }
+    if (have === undefined || have >= part.price) return undefined
+    const missing = t('parts.insufficientBody', {
+      part: name, price: numbers.format(part.price), points: numbers.format(have), short: numbers.format(part.price - have),
+    })
+    return {
+      title: t('parts.insufficientTitle'),
+      body: part.price === shownPrice ? missing : `${t('parts.priceChanged', { points: numbers.format(part.price) })}${sep}${missing}`,
     }
   }
+  // 重新讀取完才用最新資料判斷；打開時就不足的維持「知道了」，不會在讀完後變成可按的「解鎖」。
+  let blocked = confirming && settled ? reason(target, points, confirming.name, confirming.price) : undefined
+  if (confirming?.blockedAtOpen && !blocked) {
+    blocked = reason({ price: confirming.price, enabled: true, owned: false }, confirming.points, confirming.name, confirming.price)
+  }
+  const priceNote = confirming && target && target.price !== confirming.price
+    ? `${t('parts.priceChanged', { points: numbers.format(target.price) })}${sep}`
+    : ''
 
   const failure = purchaseError?.error
   const code = isApiError(failure) ? failure.code : undefined
@@ -182,8 +191,6 @@ export function PartsPage() {
               {[1, 2, 3].map((index) => (
                 <div key={index} className={card}>
                   <Skeleton className="h-6 w-3/4" />
-                  <Skeleton className="h-5 w-12" />
-                  <Skeleton className="h-6 w-16" />
                   <Skeleton className="h-11 w-full" />
                 </div>
               ))}
@@ -207,7 +214,7 @@ export function PartsPage() {
         open={confirming !== undefined}
         onOpenChange={(open) => { if (!open) setConfirming(undefined) }}
         title={blocked?.title ?? t('parts.confirmTitle', { part: confirming?.name ?? '' })}
-        description={blocked?.body ?? t('parts.confirmBody', { points: numbers.format(target?.price ?? confirming?.price ?? 0) })}
+        description={blocked?.body ?? `${priceNote}${t('parts.confirmBody', { points: numbers.format(target?.price ?? confirming?.price ?? 0) })}`}
         confirmLabel={blocked ? t('parts.acknowledge') : t('parts.buy')}
         acknowledgeOnly={!!blocked}
         pending={busy !== undefined}

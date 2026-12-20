@@ -39,6 +39,54 @@ describe('part purchase', () => {
     expect(screen.queryByText(/還差/)).not.toBeInTheDocument()
   })
 
+  it('keeps the acknowledge dialog when points arrive after it opened', async () => {
+    let balance = 50
+    let release = () => {}
+    const slow = new Promise<void>((resolve) => { release = resolve })
+    let opened = false
+    const posted: string[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price: 80 }])),
+      http.get('/api/points', async () => {
+        if (opened) await slow
+        return HttpResponse.json({ balance })
+      }),
+      http.post('/api/parts/synthetic/purchase', () => { posted.push('x'); return HttpResponse.json({ ...part, owned: true }) }),
+    )
+    renderApp(null, { route: '/parts' })
+    const button = await screen.findByRole('button', { name: '解鎖，80 點' })
+    opened = true
+    balance = 200
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('alertdialog', { name: '點數不足' })
+    release()
+    await waitFor(() => expect(screen.getByText('目前餘額：200 點')).toBeInTheDocument())
+    expect(dialog).toHaveAccessibleName('點數不足')
+    expect(within(dialog).queryByRole('button', { name: '解鎖' })).not.toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: '知道了' }))
+    expect(posted).toEqual([])
+  })
+
+  for (const [label, after, message] of [
+    ['removed', [], '此部件已停止兌換。'],
+    ['already owned', [{ ...part, owned: true }], '你已經擁有這個部件。'],
+  ] as const) {
+    it(`explains in the dialog when the part was ${label} after it opened`, async () => {
+      let parts: object[] = [part]
+      server.use(
+        http.get('/api/parts', () => HttpResponse.json(parts)),
+        http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      )
+      renderApp(null, { route: '/parts' })
+      const button = await screen.findByRole('button', { name: '解鎖，30 點' })
+      parts = [...after]
+      await userEvent.click(button)
+      const dialog = await screen.findByRole('alertdialog', { name: '無法解鎖' })
+      expect(within(dialog).getByText(message)).toBeInTheDocument()
+      expect(within(dialog).queryByRole('button', { name: '解鎖' })).not.toBeInTheDocument()
+    })
+  }
+
   it('explains missing points in a dialog with only an acknowledge button', async () => {
     const posted: string[] = []
     server.use(

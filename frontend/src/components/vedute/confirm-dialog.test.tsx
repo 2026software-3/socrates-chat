@@ -62,6 +62,7 @@ it('shows only the confirm button when it just acknowledges', async () => {
   </I18nProvider>)
   const dialog = await screen.findByRole('alertdialog', { name: '點數不足' })
   expect(within(dialog).queryByRole('button', { name: '取消' })).not.toBeInTheDocument()
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '知道了' })).toHaveFocus())
   await userEvent.click(within(dialog).getByRole('button', { name: '知道了' }))
   expect(onConfirm).toHaveBeenCalledOnce()
 })
