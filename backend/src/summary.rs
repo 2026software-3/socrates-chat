@@ -224,7 +224,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
                 .await
         };
         if let Ok(s) = generated {
-            summary = Some(s);
+            summary = Some(s.check_questions(&turns));
             break;
         }
     }
@@ -264,7 +264,8 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             let mut tx = state.pool.begin().await?;
             let updated = sqlx::query(
                 "UPDATE summaries SET status = 'ready', stance = $2, reasons = $3,
-                        rules_version = $4, completed_at = now(), claim = $6
+                        rules_version = $4, completed_at = now(), claim = $6,
+                        starting_point = $7, key_question = $8, take_away_question = $9
                  WHERE conversation_id = $1 AND attempt = $5 AND status = 'pending'",
             )
             .bind(id)
@@ -277,6 +278,9 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             })
             .bind(attempt)
             .bind(s.claim.as_deref())
+            .bind(s.starting_point)
+            .bind(s.key_question)
+            .bind(s.take_away_question)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -359,6 +363,15 @@ pub struct SummaryView {
     pub reasons: Option<String>,
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
+    /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
+    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
+    pub starting_point: Option<String>,
+    /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
+    pub key_question: Option<String>,
+    /// 留給學生繼續想的問題，沒有答案。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
+    pub take_away_question: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
     #[sqlx(json(nullable))]
     pub translation: Option<SummaryTranslation>,
@@ -367,7 +380,8 @@ pub struct SummaryView {
 
 async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView, ApiError> {
     sqlx::query_as(
-        "SELECT s.status, s.stance, s.reasons, s.claim, s.completed_at,
+        "SELECT s.status, s.stance, s.reasons, s.claim, s.starting_point, s.key_question,
+                s.take_away_question, s.completed_at,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
