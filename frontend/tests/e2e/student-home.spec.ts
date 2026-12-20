@@ -34,16 +34,16 @@ test.describe('student login → home', () => {
       const action = node.querySelector('a')!.getBoundingClientRect()
       return { x, y, height, actionHeight: action.height, actionBottom: action.bottom }
     }))
-    expect(a.actionHeight).toBeGreaterThanOrEqual(44)
+    expect(a!.actionHeight).toBeGreaterThanOrEqual(44)
     if (testInfo.project.name === 'mobile') {
-      expect(a.x).toBe(b.x)
-      expect(b.y).toBeGreaterThan(a.y)
+      expect(a!.x).toBe(b!.x)
+      expect(b!.y).toBeGreaterThan(a!.y)
     } else {
-      expect(a.y).toBe(b.y)
-      expect(a.height).toBe(b.height)
-      expect(a.actionBottom).toBe(b.actionBottom)
-      if (testInfo.project.name === 'desktop') expect(a.y).toBe(c.y)
-      else expect(c.y).toBeGreaterThan(a.y)
+      expect(a!.y).toBe(b!.y)
+      expect(a!.height).toBe(b!.height)
+      expect(a!.actionBottom).toBe(b!.actionBottom)
+      if (testInfo.project.name === 'desktop') expect(a!.y).toBe(c!.y)
+      else expect(c!.y).toBeGreaterThan(a!.y)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
     await expectNoA11yViolations(page)

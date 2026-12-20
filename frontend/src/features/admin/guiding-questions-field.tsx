@@ -20,8 +20,12 @@ export function GuidingQuestionsField({
   const full = value.length >= MAX_GUIDING_QUESTIONS
 
   function move(i: number, delta: number) {
+    const current = value[i]
+    const neighbor = value[i + delta]
+    if (current === undefined || neighbor === undefined) return
     const next = [...value]
-    ;[next[i], next[i + delta]] = [next[i + delta], next[i]]
+    next[i] = neighbor
+    next[i + delta] = current
     onChange(next)
   }
 

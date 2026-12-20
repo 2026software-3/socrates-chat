@@ -62,8 +62,9 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
     setTranslationError(null)
     try {
       const local = await translateInBrowser(row.language, lang, [row.stance ?? '', row.reasons ?? ''])
-      if (local) {
-        setTranslation({ language: lang, stance: local[0], reasons: local[1] })
+      const [stance, reasons] = local ?? []
+      if (stance !== undefined && reasons !== undefined) {
+        setTranslation({ language: lang, stance, reasons })
         setShowOriginal(false)
         return
       }
@@ -151,7 +152,7 @@ export function SummariesPage() {
   const [draft, setDraft] = useState('')
   const [search, setSearch] = useState('')
   const [cursors, setCursors] = useState<(string | null)[]>([null])
-  const cursor = cursors[cursors.length - 1]
+  const cursor = cursors.at(-1) ?? null
 
   function submit(e: FormEvent) {
     e.preventDefault()

@@ -34,7 +34,9 @@ function mockTopics(initial: Topic[]) {
       const body = (await request.json()) as Partial<Topic>
       calls.push({ method: 'PATCH', url: `/api/topics/${String(params.id)}`, body })
       const i = topics.findIndex((x) => x.id === params.id)
-      topics[i] = { ...topics[i], ...body }
+      const current = topics[i]
+      if (!current) return apiError(404, 'not_found')
+      topics[i] = { ...current, ...body }
       return HttpResponse.json(topics[i])
     }),
   )
@@ -55,10 +57,10 @@ describe('TopicsPage', () => {
     const table = await screen.findByRole('table', { name: '題目清單' })
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(2)
-    expect(within(rows[0]).getByText('啟用')).toBeInTheDocument()
-    expect(within(rows[0]).getByRole('button', { name: '停用「Topic 1」' })).toBeInTheDocument()
-    expect(within(rows[1]).getByText('已停用')).toBeInTheDocument()
-    expect(within(rows[1]).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
+    expect(within(rows[0]!).getByText('啟用')).toBeInTheDocument()
+    expect(within(rows[0]!).getByRole('button', { name: '停用「Topic 1」' })).toBeInTheDocument()
+    expect(within(rows[1]!).getByText('已停用')).toBeInTheDocument()
+    expect(within(rows[1]!).getByRole('button', { name: '啟用「Topic 2」' })).toBeInTheDocument()
     expect(screen.getByText('共 2 個題目')).toBeInTheDocument()
     expect(screen.getByText(/已經開始的對話不受影響/)).toBeInTheDocument()
   })
@@ -116,7 +118,7 @@ describe('TopicsPage', () => {
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'Only title')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
     await screen.findByText('Only title')
-    expect(calls[0].body).toEqual({ title: 'Only title' })
+    expect(calls[0]!.body).toEqual({ title: 'Only title' })
   })
 
   it('shows invalid_title inline and keeps the input', async () => {
@@ -284,7 +286,7 @@ describe('TopicsPage', () => {
     for (const text of ['A', 'B', 'C']) {
       await userEvent.click(add)
       const boxes = within(dialog).getAllByRole('textbox', { name: /^引導問題 \d$/ })
-      await userEvent.type(boxes[boxes.length - 1], text)
+      await userEvent.type(boxes[boxes.length - 1]!, text)
     }
     expect(within(dialog).getByText('3 / 5')).toBeInTheDocument()
     expect(within(dialog).getAllByText(/^1 \/ 200$/)).toHaveLength(3)
@@ -294,7 +296,7 @@ describe('TopicsPage', () => {
     await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'T')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
     await screen.findByText('已新增題目「T」。')
-    expect(calls[0].body).toEqual({ title: 'T', guiding_questions: ['C', 'B'] })
+    expect(calls[0]!.body).toEqual({ title: 'T', guiding_questions: ['C', 'B'] })
   })
 
   it('disables the first up and last down buttons', async () => {
@@ -334,7 +336,7 @@ describe('TopicsPage', () => {
     await userEvent.type(within(dialog).getByLabelText('引導問題 1'), '   ')
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
     await screen.findByText('已新增題目「T」。')
-    expect(calls[0].body).toEqual({ title: 'T' })
+    expect(calls[0]!.body).toEqual({ title: 'T' })
   })
 
   it('prefills existing guiding questions and patches only when they change', async () => {
