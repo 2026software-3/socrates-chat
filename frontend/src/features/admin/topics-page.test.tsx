@@ -408,6 +408,16 @@ describe('TopicsPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '編輯「Topic 2」' })).toHaveFocus())
   })
 
+  it('moves focus to the new page of the list after paging', async () => {
+    mockTopics(Array.from({ length: 12 }, (_, i) => topic(String(i + 1))))
+    render()
+    await screen.findByRole('list', { name: '題目清單' })
+    await userEvent.click(screen.getByRole('button', { name: '下一頁' }))
+    await waitFor(() => expect(screen.getByRole('list', { name: '題目清單' })).toHaveFocus())
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: '編輯「Topic 11」' })).toHaveFocus()
+  })
+
   it('filters by text', async () => {
     mockTopics([
       topic('1', { title: 'Justice' }),

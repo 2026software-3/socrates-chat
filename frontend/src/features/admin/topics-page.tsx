@@ -330,7 +330,7 @@ export function TopicsPage() {
                 {t(topics.length === 0 ? 'admin.topics.empty' : 'admin.topics.noMatch')}
               </p>
             ) : (
-              <ul ref={list} aria-label={t('admin.topics.list')} className="scroll-mt-24 space-y-3">
+              <ul ref={list} tabIndex={-1} aria-label={t('admin.topics.list')} className="scroll-mt-24 space-y-3 outline-none">
                 {shown.slice(start, end).map((topic, index) => {
                   const title = displayTitle(topic)
                   const editLabel = t('admin.topics.edit', { title })
@@ -371,8 +371,11 @@ export function TopicsPage() {
             )}
             <Pagination page={currentPage} pageCount={pageCount} onPageChange={(next) => {
               setPage(next)
-              // 手機上分頁鈕在清單底部，換頁後把新一頁的開頭帶回視窗。
-              requestAnimationFrame(() => list.current?.scrollIntoView({ block: 'start' }))
+              // 分頁鈕在清單底部；換頁後把焦點與視窗一起帶到新一頁的清單開頭，Tab 接著就是第一筆的操作。
+              requestAnimationFrame(() => {
+                list.current?.focus({ preventScroll: true })
+                list.current?.scrollIntoView({ block: 'start' })
+              })
             }} labels={{
               navigation: t('admin.topics.pagination'),
               previous: t('admin.topics.previousPage'),
