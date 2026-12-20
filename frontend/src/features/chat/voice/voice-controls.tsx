@@ -147,9 +147,9 @@ function AudioDiagnostics({ status }: { status: BargeInStatus }) {
 
 /** 訊息旁小喇叭用的重播控制。 */
 export type ReplayControl = {
-  play: (text: string) => void
+  play: (id: string, text: string) => void
   stop: () => void
-  /** 正在重播的那則文字；那則的喇叭顯示為停止鈕。 */
+  /** 正在重播的那則訊息 id；那則的喇叭顯示為停止鈕。 */
   playing?: string
   /** 語音對話正在進行（送出、等回覆、朗讀新回覆），重播會打斷它。 */
   locked: boolean
@@ -206,6 +206,7 @@ export function VoiceControls({
   }, [converse, onConverseChange])
   const hasText = useAuiState((s) => s.composer.text.trim().length > 0)
   const dictating = v.mode === 'dictate' && v.phase === 'listening'
+  const transcribing = v.mode === 'dictate' && v.phase === 'transcribing'
 
   const status = live
     ? t(REALTIME_STATUS[rt.phase])
@@ -252,13 +253,18 @@ export function VoiceControls({
       setReplaying(undefined)
     }
   }, [v.phase])
-  const play = useCallback((text: string) => {
-    setReplaying(text)
+  const play = useCallback((id: string, text: string) => {
+    setReplaying(id)
     voiceRef.current.replayText(text)
   }, [])
   const stop = useCallback(() => voiceRef.current.stopSpeaking(), [])
   // 語音對話正在送出、等回覆或朗讀新回覆時不能重播：同一個播放器會被搶走（#1025）
-  const locked = v.phase === 'transcribing' || v.phase === 'waiting' || (v.phase === 'speaking' && replaying === undefined)
+  // 語音對話正在送出、等回覆或朗讀新回覆時不能重播：同一個播放器會被搶走（#1025）。
+  // 聽寫中、或語音對話已有還沒送出的話（倒數、待確認）時也不行：重播會停掉辨識、丟掉那段話。
+  // 語音對話單純聆聽中可以重播（S-05.2：打斷朗讀後可以重聽整則回覆）。
+  const locked = v.phase === 'transcribing' || v.phase === 'waiting' || v.phase === 'countdown' || v.phase === 'review'
+    || (v.mode === 'dictate' && v.phase === 'listening')
+    || (v.phase === 'speaking' && replaying === undefined)
   // 重播一直提供（文字模式也可以），只有即時語音進行中不行：那時聲音由伺服器播放
   const replay = useMemo<ReplayControl | undefined>(
     () => live ? undefined : { play, stop, playing: replaying, locked },
@@ -335,7 +341,8 @@ export function VoiceControls({
           {textComposer.input}
           <VeduteButton variant="icon" className="vedute-dialogue-mic"
             aria-label={dictating ? t('voice.dictate.stop') : t('voice.dictate.start')} aria-pressed={dictating}
-            disabled={disabled} onClick={v.toggleDictate}>
+            // 備援辨識上傳中：停用並標示忙碌，避免再按一次把還在辨識的錄音丟掉（#1025 review）
+            aria-busy={transcribing || undefined} disabled={disabled || transcribing} onClick={v.toggleDictate}>
             {dictating ? <Square aria-hidden /> : <Mic aria-hidden />}
           </VeduteButton>
           {hasText ? textComposer.sendButton : toVoice}
@@ -378,9 +385,10 @@ function VoiceState({ phase, countdown, speaking }: { phase: VoicePhase | Realti
   }
   if (listening) {
     return (
-      <span className="flex items-center gap-2 text-chalk" aria-hidden="true" data-voice-state="listening">
-        <Mic className="size-5" />
-        {phase === 'countdown' ? <CountdownRing value={countdown} /> : <Wave />}
+      // 倒數環要讓螢幕閱讀器讀得到（role=progressbar），只把圖示與波形藏起來
+      <span className="flex items-center gap-2 text-chalk" data-voice-state="listening">
+        <Mic className="size-5" aria-hidden="true" />
+        {phase === 'countdown' ? <CountdownRing value={countdown} /> : <span aria-hidden="true"><Wave /></span>}
       </span>
     )
   }

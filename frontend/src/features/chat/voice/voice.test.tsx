@@ -741,6 +741,46 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     removeMediaDevices()
   })
 
+  it('marks the microphone busy while the fallback transcription is in flight (#1025)', async () => {
+    mockChat()
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    server.use(http.post('/api/voice/transcribe', async () => {
+      await gate
+      return HttpResponse.json({ text: '慢慢辨識的字' })
+    }))
+    installMediaDevices()
+    class FakeRecorder {
+      static isTypeSupported = () => true
+      state: 'inactive' | 'recording' = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {
+        this.state = 'recording'
+      }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(10)], { type: 'audio/webm' }) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder)
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    await userEvent.click(await screen.findByRole('button', { name: '結束錄音' }))
+    // 上傳辨識中再按一次會把錄音丟掉：停用並標示忙碌
+    const mic = await screen.findByRole('button', { name: '語音輸入' })
+    await waitFor(() => expect(mic).toBeDisabled())
+    expect(mic).toHaveAttribute('aria-busy', 'true')
+    release()
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('慢慢辨識的字'))
+    expect(mic).toBeEnabled()
+    vi.unstubAllGlobals()
+    removeMediaDevices()
+  })
+
   it('tells the student to type when the fallback service is not enabled', async () => {
     mockChat()
     server.use(http.post('/api/voice/transcribe', () => apiError(503, 'voice_unavailable')))
@@ -865,6 +905,46 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(FakeRecognition.last).toBe(rec)
     expect(screen.getByRole('button', { name: listeningControl })).toBeInTheDocument()
+  })
+
+  it('keeps replay disabled while the microphone is on, and locks editing while a replay plays (#1025)', async () => {
+    installRecognition()
+    const { endCurrent } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    const replay = await within(reply).findByRole('button', { name: '重播' })
+    // 聽寫中按重播會停掉辨識、丟掉還沒送出的話
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    await waitFor(() => expect(replay).toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '結束錄音' }))
+    await waitFor(() => expect(replay).toBeEnabled())
+    // 重播中不能編輯：編輯會刪掉正在播的訊息，停止鈕跟著消失
+    await userEvent.click(replay)
+    await within(reply).findByRole('button', { name: '停止播放' })
+    for (const edit of screen.queryAllByRole('button', { name: '編輯' })) expect(edit).toBeDisabled()
+    endCurrent()
+    expect(await within(reply).findByRole('button', { name: '重播' })).toBeEnabled()
+  })
+
+  it('pauses with 說話 when the browser recognizer cannot restart itself (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    const rec = FakeRecognition.last
+    const start = FakeRecognition.prototype.start
+    FakeRecognition.prototype.start = () => {
+      throw new Error('already started')
+    }
+    act(() => rec.onend?.())
+    FakeRecognition.prototype.start = start
+    expect(await within(row).findByRole('button', { name: '說話' })).toBeInTheDocument()
   })
 
   it('disables replay while a reply is streaming, so an older message cannot cut into it (#1025)', async () => {

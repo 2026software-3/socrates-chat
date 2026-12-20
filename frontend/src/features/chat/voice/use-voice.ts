@@ -223,6 +223,8 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
           recRef.current = undefined
           if (phaseRef.current === 'transcribing') setPhase('idle')
           else if (modeRef.current === 'dictate' && phaseRef.current === 'listening') setPhase('idle')
+          // 瀏覽器辨識無法自動重啟時會直接結束：語音對話回到暫停，才會出現「說話」（#1025 review）
+          else if (modeRef.current === 'converse' && phaseRef.current === 'listening') setPhase('idle')
         },
         onError: (kind) => {
           if (recRef.current !== rec) return

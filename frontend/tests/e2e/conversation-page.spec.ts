@@ -128,7 +128,6 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
     expect(box.width).toBeGreaterThanOrEqual(44)
     expect(box.height).toBeGreaterThanOrEqual(44)
   }
-  console.log(`[${testInfo.project.name}] composer height: text ${text.height}px, voice ${voice.height}px`)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice.png')
   await page.getByRole('button', { name: '語音設定' }).click()
@@ -145,7 +144,6 @@ test('the input area is a single row in text and voice mode (#1025)', async ({ p
       bottom: Math.min(...items.map((r) => frame.bottom - inset - r.bottom)),
     }
   })
-  console.log(`[${testInfo.project.name}] popover gaps`, gaps)
   for (const gap of Object.values(gaps)) expect(gap).toBeGreaterThanOrEqual(12)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation-voice-settings.png')

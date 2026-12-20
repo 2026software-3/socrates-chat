@@ -100,7 +100,7 @@ export function ChatThread({
             </DialogueBubble>
           </div>
           <ThreadPrimitive.Messages>{() => <ChatMessage active={showComposer} replyId={reply?.id} replay={showComposer ? replay : undefined} replayLocked={busy}
-            editLocked={busy || voiceActive || composerDisabled} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
+            editLocked={busy || voiceActive || composerDisabled || replay?.playing !== undefined} presentation={presentation} animateInk={animateInk} showUnanswered={showUnanswered} />}</ThreadPrimitive.Messages>
         </div>
       </ThreadPrimitive.Viewport>
       </div>
@@ -133,7 +133,7 @@ function ChatMessage({ active, replyId, replay, replayLocked, editLocked, presen
   const role = useAuiState((s) => s.message.role)
   const id = useAuiState((s) => s.message.id)
   return role === 'user' ? <StudentMessage locked={editLocked} /> : (
-    <AiMessage active={active} replay={replay} replayLocked={replayLocked} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
+    <AiMessage id={id} active={active} replay={replay} replayLocked={replayLocked} presentation={id === replyId ? presentation : undefined} animateInk={animateInk} showUnanswered={showUnanswered} />
   )
 }
 
@@ -146,8 +146,8 @@ function useStatusErrorText(): string | undefined {
   return code === undefined ? undefined : errorText(t, new ApiError(0, code, ''))
 }
 
-function AiMessage({ active, replay, replayLocked, presentation, animateInk, showUnanswered }: {
-  active: boolean; replay?: ReplayControl; replayLocked: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
+function AiMessage({ id, active, replay, replayLocked, presentation, animateInk, showUnanswered }: {
+  id: string; active: boolean; replay?: ReplayControl; replayLocked: boolean; presentation?: ReplyPresentation; animateInk: boolean; showUnanswered: boolean
 }) {
   const t = useT()
   const status = useAuiState((s) => s.message.status?.type)
@@ -180,7 +180,7 @@ function AiMessage({ active, replay, replayLocked, presentation, animateInk, sho
           </DialogueBubble>
         ) : null}
         {replay && hasText && !running && status === 'complete' ? (
-          replay.playing === fullText ? (
+          replay.playing === id ? (
             // 正在重播這則：同一個位置換成停止鈕，文字模式也停得掉（#1025）
             <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
               <VolumeX aria-hidden />
@@ -188,7 +188,7 @@ function AiMessage({ active, replay, replayLocked, presentation, animateInk, sho
           ) : (
             // 有回覆在串流、或語音對話正在進行時停用，舊訊息的重播不會打斷新回覆
             <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')}
-              disabled={replayLocked || replay.locked} onClick={() => replay.play(fullText)}>
+              disabled={replayLocked || replay.locked} onClick={() => replay.play(id, fullText)}>
               <Volume2 aria-hidden />
             </VeduteButton>
           )
