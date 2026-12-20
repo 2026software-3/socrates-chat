@@ -164,6 +164,10 @@ export function TopicsPage() {
   // 新增成功與切換失敗都是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
   const [notification, setNotification] = useState<ToastNotification | null>(null)
   const results = useRef(0)
+  const list = useRef<HTMLUListElement>(null)
+  const filter = useRef<HTMLDivElement>(null)
+  // 確認後題目可能因篩選從清單消失；記住它在本頁的位置，關閉視窗時把焦點交給下一筆。
+  const confirmedAt = useRef<{ id: string; index: number }>(undefined)
   const notify = (kind: ToastNotification['kind'], message: string) => setNotification({ id: ++results.current, kind, message })
   const [bookTopic, setBookTopic] = useState<Topic>()
   const [editing, setEditing] = useState<Topic>()
@@ -274,8 +278,9 @@ export function TopicsPage() {
                     }}
                   />
                 </div>
-                <div className="md:w-48 md:shrink-0">
+                <div ref={filter} className="md:w-32 md:shrink-0">
                   <Select
+                    className="pr-1 pl-2"
                     label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
                     options={[
                       { value: 'all', label: t('admin.topics.statusAll') },
@@ -325,15 +330,15 @@ export function TopicsPage() {
                 {t(topics.length === 0 ? 'admin.topics.empty' : 'admin.topics.noMatch')}
               </p>
             ) : (
-              <ul aria-label={t('admin.topics.list')} className="space-y-3">
-                {shown.slice(start, end).map((topic) => {
+              <ul ref={list} aria-label={t('admin.topics.list')} className="scroll-mt-24 space-y-3">
+                {shown.slice(start, end).map((topic, index) => {
                   const title = displayTitle(topic)
                   const editLabel = t('admin.topics.edit', { title })
                   const toggleLabel = t(topic.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title })
                   const moreLabel = t('admin.topics.more', { title })
                   const ToggleIcon = topic.is_active ? Ban : CircleCheck
                   return (
-                    <li key={topic.id}>
+                    <li key={topic.id} data-topic-id={topic.id}>
                       <DirectoryRow
                         variant="topic"
                         tone={topic.is_active ? 'topic' : 'inactive'}
@@ -346,7 +351,10 @@ export function TopicsPage() {
                               <Pencil aria-hidden="true" />
                             </VeduteButton>
                             <VeduteButton variant="icon" aria-label={toggleLabel} title={toggleLabel}
-                              disabled={toggling.has(topic.id)} onClick={() => setConfirming({ topic, next: !topic.is_active })}>
+                              disabled={toggling.has(topic.id)} onClick={() => {
+                                confirmedAt.current = { id: topic.id, index }
+                                setConfirming({ topic, next: !topic.is_active })
+                              }}>
                               <ToggleIcon aria-hidden="true" />
                             </VeduteButton>
                             <MoreMenu label={moreLabel} items={[
@@ -361,7 +369,11 @@ export function TopicsPage() {
                 })}
               </ul>
             )}
-            <Pagination page={currentPage} pageCount={pageCount} onPageChange={setPage} labels={{
+            <Pagination page={currentPage} pageCount={pageCount} onPageChange={(next) => {
+              setPage(next)
+              // 手機上分頁鈕在清單底部，換頁後把新一頁的開頭帶回視窗。
+              requestAnimationFrame(() => list.current?.scrollIntoView({ block: 'start' }))
+            }} labels={{
               navigation: t('admin.topics.pagination'),
               previous: t('admin.topics.previousPage'),
               next: t('admin.topics.nextPage'),
@@ -398,6 +410,14 @@ export function TopicsPage() {
           destructive={!confirming.next}
           pending={toggling.has(confirming.topic.id)}
           onConfirm={() => void toggle(confirming.topic, confirming.next)}
+          onCloseAutoFocus={(event) => {
+            const at = confirmedAt.current
+            const rows = list.current?.querySelectorAll('li') ?? []
+            if (!at || [...rows].some((row) => row.dataset.topicId === at.id)) return
+            event.preventDefault()
+            const next = rows[Math.min(at.index, rows.length - 1)]?.querySelector('button')
+            ;(next ?? filter.current?.querySelector<HTMLElement>('button, [role="combobox"]'))?.focus()
+          }}
         >
           <ConfirmFact label={t('admin.topics.fact.topic')}>{displayTitle(confirming.topic)}</ConfirmFact>
         </ConfirmDialog>

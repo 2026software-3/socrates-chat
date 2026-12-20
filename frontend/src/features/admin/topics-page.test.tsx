@@ -395,6 +395,19 @@ describe('TopicsPage', () => {
     })
   }
 
+  it('moves focus to the next row when a filtered topic leaves the list', async () => {
+    mockTopics([topic('1'), topic('2'), topic('3')])
+    render()
+    await screen.findByRole('list', { name: '題目清單' })
+    await selectStatus('啟用中')
+    const toggle = await screen.findByRole('button', { name: '停用「Topic 1」' })
+    toggle.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '停用題目' }))
+    await waitFor(() => expect(screen.queryByText('Topic 1')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: '編輯「Topic 2」' })).toHaveFocus())
+  })
+
   it('filters by text', async () => {
     mockTopics([
       topic('1', { title: 'Justice' }),
