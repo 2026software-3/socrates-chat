@@ -9,6 +9,9 @@
 //! 這回合的伺服器狀態（是否可以收尾、防繞圈、新面向、結束要求，全部在這裡算好，不再另外附加）、
 //! 怎麼記錄學生的論證（帳本協定去重後的單一版本），最後是帳本資料。帳本 schema、評分與研究參數都不變，
 //! 伺服器的驗證照舊。舊版提示只留給改版前建立的對話（`exploration_store::legacy_prompt`）。
+//!
+//! v2（2026-12-20）只在 v1 上加兩條規則：不重用自己已經提過的情境；學生提出新原則時，先檢驗它和先前立場的關係。
+//! staging 實測 v1 第 4、5 輪重複第 1 輪的反例，也沒點出學生新原則和先前立場的矛盾。v1 建立的對話照 v1 文字。
 use crate::{
     argument_registry::Candidate,
     exploration_events::{DebtType, EventType, SCHEMA_VERSION},
@@ -17,7 +20,21 @@ use crate::{
 use serde_json::json;
 
 /// 新建立的動態維度對話用的提示版本。
-pub const PROMPT_VERSION: &str = "addc-socratic-v1";
+pub const PROMPT_VERSION: &str = "addc-socratic-v2";
+/// v1 建立的對話照原文字（沒有 v2 的兩條規則）。
+pub const V1_PROMPT_VERSION: &str = "addc-socratic-v1";
+
+/// 這個模組產生的提示版本（含舊的 v1）。
+pub fn is_version(version: &str) -> bool {
+    version == PROMPT_VERSION || version == V1_PROMPT_VERSION
+}
+
+/// v2：學生提出新原則時先檢驗它和先前立場的關係（接在第 1 個做法後面）。
+const MOVE_1_END: &str = "never change the subject while it is open.\n";
+const NEW_PRINCIPLE: &str = "   A new principle or criterion belongs here too: when the student puts one forward, first examine how it relates to what they held before (does it replace, narrow or conflict with an earlier position?), naming that earlier position in their own key words, before testing the new principle with cases.\n";
+/// v2：不重用自己已經提過的情境（接在「不重問已回答的問題」後面）。
+const NO_REPEAT_END: &str = "If their answer was brief, ask for the reason behind it.\n";
+const NO_REUSED_CASE: &str = "- Never reuse a case, scenario or counterexample you have already posed in this discussion, even reworded or with details changed. To test the same principle again, build a genuinely different case.\n";
 
 /// 輸出格式段的頭尾標記：結構化串流時整段換成「依 schema 回一個 JSON 物件」（見 `structured_transport`）。
 pub const FORMAT_START: &str = "\nOUTPUT FORMAT (delimited)\n";
@@ -236,10 +253,23 @@ fn output_format(language: &str) -> String {
     )
 }
 
-/// 完整的系統提示。伺服器另外附上的只有策略層（語意策略組）。
+/// 完整的系統提示。伺服器另外附上的只有策略層（語意策略組）。版本取自 `context.prompt_version`（v1 或 v2）。
 pub fn system_prompt(context: &Context, title: &str, language: &str) -> String {
+    let (version, method, style) = if context.prompt_version == V1_PROMPT_VERSION {
+        (V1_PROMPT_VERSION, METHOD.to_owned(), STYLE.to_owned())
+    } else {
+        (
+            PROMPT_VERSION,
+            METHOD.replacen(MOVE_1_END, &format!("{MOVE_1_END}{NEW_PRINCIPLE}"), 1),
+            STYLE.replacen(
+                NO_REPEAT_END,
+                &format!("{NO_REPEAT_END}{NO_REUSED_CASE}"),
+                1,
+            ),
+        )
+    };
     format!(
-        "{PROMPT_VERSION}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{METHOD}\n\n{STYLE}\n\n{}\n\n{}\n{}\n\nLEDGER (data)\n{}",
+        "{version}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{method}\n\n{style}\n\n{}\n\n{}\n{}\n\nLEDGER (data)\n{}",
         language_name(language),
         json!({"title": title}),
         turn_directives(context, language),

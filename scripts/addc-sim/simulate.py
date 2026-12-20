@@ -202,6 +202,8 @@ JUDGE_SCHEMA = {
         "policy_question",
         "multiple_questions",
         "missed_contradiction",
+        "reused_case",
+        "missed_new_principle",
     ],
     "properties": {
         k: {"type": "boolean"}
@@ -212,6 +214,8 @@ JUDGE_SCHEMA = {
             "policy_question",
             "multiple_questions",
             "missed_contradiction",
+            "reused_case",
+            "missed_new_principle",
         ]
     },
 }
@@ -224,7 +228,10 @@ JUDGE = (
     "為並列學生前後兩句矛盾而引用也不算。\n"
     "policy_question：要學生提出具體做法、措施、政策，或某個機關／教師／學校應該怎麼做。\n"
     "multiple_questions：問了不只一個問題。\n"
-    "missed_contradiction：學生最後一則訊息和他自己前面說過的話明顯矛盾，但這則回覆沒有處理這個矛盾；沒有矛盾時為 false。"
+    "missed_contradiction：學生最後一則訊息和他自己前面說過的話明顯矛盾，但這則回覆沒有處理這個矛盾；沒有矛盾時為 false。\n"
+    "reused_case：這則回覆拿出的情境、假設或反例，AI 在先前的回合已經提過（換句話說或改細節也算）；沒有用情境時為 false。\n"
+    "missed_new_principle：學生最後一則訊息提出一條新的原則或判準，但這則回覆沒有檢驗它和學生先前立場的關係"
+    "（取代、縮小或衝突），而是直接拿情境測試它或改問別的；學生沒有提出新原則時為 false。"
 )
 
 

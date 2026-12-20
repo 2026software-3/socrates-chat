@@ -217,8 +217,8 @@ const SOCRATIC_SECTIONS: [&str; 5] = [
 /// 新對話（對照組與策略組、三種語言）都用新版蘇格拉底提示，不再有承接開場。
 #[test]
 fn new_conversations_use_the_socratic_prompt() {
-    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v1");
-    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v1-phase-a");
+    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v2");
+    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v2-phase-a");
     let registry = two_line_registry();
     let control = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
     let mut semantic_registry = registry;
@@ -244,6 +244,61 @@ fn new_conversations_use_the_socratic_prompt() {
             without_layer(&s),
             c,
             "{language}: the arms differ only by the layer"
+        );
+    }
+}
+
+/// v2 只在 v1 上加兩條規則（不重用提過的情境；新原則先檢驗和先前立場的關係），
+/// v1 建立的對話（對照組與策略組）照 v1 文字。
+#[test]
+fn socratic_v2_adds_two_rules_and_v1_conversations_keep_v1_text() {
+    const V2_RULES: [&str; 2] = [
+        "Never reuse a case, scenario or counterexample you have already posed in this discussion",
+        "when the student puts one forward, first examine how it relates to what they held before",
+    ];
+    assert_eq!(store::SOCRATIC_V1_LOCAL_PROMPT_VERSION, "addc-socratic-v1");
+    assert_eq!(
+        strategy::SOCRATIC_V1_PROMPT_VERSION,
+        "addc-socratic-v1-phase-a"
+    );
+    let registry = two_line_registry();
+    let mut semantic_registry = registry.clone();
+    semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+    let v1 = context(registry.clone(), store::SOCRATIC_V1_LOCAL_PROMPT_VERSION);
+    let v2 = context(registry, store::LOCAL_PROMPT_VERSION);
+    let v1_semantic = context(semantic_registry, strategy::SOCRATIC_V1_PROMPT_VERSION);
+    for language in ["zh-TW", "en", "es"] {
+        let a = store::local_prompt(&v1, "Synthetic topic", language);
+        let b = store::local_prompt(&v2, "Synthetic topic", language);
+        let a_s = store::local_prompt(&v1_semantic, "Synthetic topic", language);
+        assert!(a.starts_with("addc-socratic-v1\n"), "{a}");
+        assert!(b.starts_with("addc-socratic-v2\n"), "{b}");
+        for rule in V2_RULES {
+            assert!(b.contains(rule), "{language}: v2 misses {rule:?}");
+            assert!(
+                !a.contains(rule) && !a_s.contains(rule),
+                "{language}: {rule:?} leaked into v1"
+            );
+        }
+        for section in SOCRATIC_SECTIONS {
+            assert!(a.contains(section), "{language}: v1 misses {section:?}");
+        }
+        assert_eq!(
+            without_layer(&a_s),
+            a,
+            "{language}: v1-phase-a still wraps v1"
+        );
+        // 拿掉 v2 加的兩行並換回版本號，就是 v1 的全文
+        let stripped: String = b
+            .replacen("addc-socratic-v2\n", "addc-socratic-v1\n", 1)
+            .lines()
+            .filter(|line| !V2_RULES.iter().any(|rule| line.contains(rule)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            stripped,
+            a.lines().collect::<Vec<_>>().join("\n"),
+            "{language}"
         );
     }
 }
@@ -361,8 +416,10 @@ async fn existing_conversations_still_load(pool: PgPool) {
     for (strategy_on, version) in [
         (false, store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
         (false, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
+        (false, store::SOCRATIC_V1_LOCAL_PROMPT_VERSION),
         (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
         (true, strategy::OPEN_QUESTION_PROMPT_VERSION),
+        (true, strategy::SOCRATIC_V1_PROMPT_VERSION),
     ] {
         let mut config = ab_config();
         config.exploration_strategy_ab = None;
