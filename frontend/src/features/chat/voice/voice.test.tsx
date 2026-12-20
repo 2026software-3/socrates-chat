@@ -692,6 +692,37 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     removeMediaDevices()
   })
 
+  it('keeps a finish button in voice mode with the OpenAI fallback even when auto-send is on (#1025)', async () => {
+    // 備援辨識要等錄音停止才上傳、才有文字，停頓偵測不會觸發，自動送出開著也要能手動結束這段錄音
+    const posted = mockChat()
+    server.use(http.post('/api/voice/transcribe', () => HttpResponse.json({ text: '備援的一段話' })))
+    installMediaDevices()
+    class FakeRecorder {
+      static isTypeSupported = () => true
+      state: 'inactive' | 'recording' = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {
+        this.state = 'recording'
+      }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(10)], { type: 'audio/webm' }) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder)
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    await userEvent.click(await within(row).findByRole('button', { name: '立即送出' }))
+    await waitFor(() => expect(posted).toEqual([{ content: '備援的一段話', source: 'speech-openai', language: 'zh-TW' }]))
+    vi.unstubAllGlobals()
+    removeMediaDevices()
+  })
+
   it('tells the student to type when the fallback service is not enabled', async () => {
     mockChat()
     server.use(http.post('/api/voice/transcribe', () => apiError(503, 'voice_unavailable')))

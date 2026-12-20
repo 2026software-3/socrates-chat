@@ -297,7 +297,8 @@ export function VoiceControls({
               </VeduteButton>
             ) : null}
             {/* 自動送出關閉時才需要手動送出；開著時偵測到停頓就會自己送 */}
-            {!live && !v.autoSend && (v.phase === 'listening' || v.phase === 'review') ? (
+            {/* 自動送出關閉、或備援辨識（停頓偵測不會觸發）時，才需要手動送出 */}
+            {!live && (!v.autoSend || v.manualFinish) && (v.phase === 'listening' || v.phase === 'review') ? (
               <VeduteButton variant="icon" aria-label={t('voice.sendNow')} onClick={v.sendNow}><Send aria-hidden /></VeduteButton>
             ) : null}
             {!live && (v.phase === 'countdown' || v.phase === 'review') ? (

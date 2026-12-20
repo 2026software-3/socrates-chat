@@ -57,6 +57,8 @@ type ReplyStream = { id: string; take: SentenceSplitter; speech?: SpeechTurn }
 export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
   const [mode, setModeState] = useState<VoiceMode>('off')
   const [phase, setPhaseState] = useState<VoicePhase>('idle')
+  // 備援辨識（OpenAI）要等錄音停止才有文字，停頓偵測不會觸發，只能手動結束（#1025）
+  const [manualFinish, setManualFinish] = useState(false)
   const [notice, setNotice] = useState<VoiceNotice>()
   const [countdown, setCountdown] = useState(0)
   const [autoSend, setAutoSendState] = useState(loadAutoSend)
@@ -247,6 +249,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
       })
       recRef.current = rec
       sourceRef.current = rec.source
+      setManualFinish(rec_isOpenAi(rec))
       setPhase('listening')
       setMode(m)
       timers.current.hint = window.setTimeout(() => setNotice((n) => (n === 'speechFailed' ? n : 'hint')), HINT_AFTER_MS)
@@ -387,6 +390,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
     notice,
     countdown,
     autoSend,
+    manualFinish,
     audioStatus,
     stopDictationForEdit,
     toggleDictate() {
