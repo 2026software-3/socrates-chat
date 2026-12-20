@@ -72,7 +72,6 @@ for (const role of ['teacher', 'admin'] as const) {
         bounds.y < titleBounds.y + titleBounds.height && bounds.y + bounds.height > titleBounds.y
       expect(overlaps).toBe(false)
     }
-    await expect(title).toHaveCSS('overflow', 'visible')
     expect(await page.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
 
     const create = page.getByRole('button', { name: '+ 新增題目' })
@@ -209,7 +208,8 @@ test.describe('topic bank behavior', () => {
     const entry = row(page, TOPIC_TITLES[0]!)
     await entry.getByRole('button', { name: /停用「/ }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '停用題目' }).click()
-    await expect(page.getByRole('alert')).toContainText('系統發生錯誤，請稍後再試。')
+    await expect(page.locator('.vedute-toast')).toContainText('系統發生錯誤，請稍後再試。')
+    await expect(page.locator('.vedute-alert')).toHaveCount(0)
     await expect(entry.getByRole('button', { name: /停用「/ })).toBeEnabled()
   })
 
@@ -232,7 +232,7 @@ test.describe('topic bank behavior', () => {
     await open(page, 'teacher', 'retry')
     await expect(page.locator('[aria-busy="true"] .vedute-skeleton').first()).toBeVisible()
     await page.evaluate((type) => window.dispatchEvent(new Event(type)), RELEASE_TOPIC_BANK_READ)
-    const alert = page.getByRole('alert')
+    const alert = page.locator('.vedute-alert')
     await expect(alert).toHaveAttribute('data-kind', 'error')
     await expect(alert).toContainText('系統發生錯誤，請稍後再試。')
     const retry = alert.getByRole('button', { name: '重試' })

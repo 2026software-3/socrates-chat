@@ -103,7 +103,7 @@ describe('E41 Vedute topic list', () => {
   it('shows a Vedute skeleton region with a topic row placeholder on initial load', () => {
     mockTopics([])
     const { container } = render()
-    expect(screen.getByRole('status')).toHaveTextContent(/載入/)
+    expect(screen.getAllByRole('status').some((node) => /載入/.test(node.textContent ?? ''))).toBe(true)
     const busy = container.querySelector('[aria-busy="true"]')
     expect(busy).toBeInTheDocument()
     expect(busy?.querySelectorAll('.vedute-skeleton').length).toBeGreaterThanOrEqual(5)
@@ -187,6 +187,10 @@ describe('E41 Vedute topic list', () => {
   })
 })
 
+function toastText() {
+  return [...document.querySelectorAll('.vedute-toast')].map((node) => node.textContent).join(' ')
+}
+
 async function openCreate() {
   await userEvent.click(screen.getByRole('button', { name: '+ 新增題目' }))
   return screen.findByRole('dialog', { name: '新增題目' })
@@ -221,7 +225,7 @@ describe('TopicsPage', () => {
   it('shows loading and empty states', async () => {
     mockTopics([])
     render()
-    expect(screen.getByRole('status')).toBeInTheDocument()
+    expect(screen.getAllByRole('status').some((node) => /載入/.test(node.textContent ?? ''))).toBe(true)
     expect(await screen.findByText('題目庫還沒有題目。請按右上角新增。')).toBeInTheDocument()
   })
 
@@ -248,7 +252,7 @@ describe('TopicsPage', () => {
       { method: 'POST', url: '/api/topics', body: { title: 'New topic', guiding_questions: ['Why?'] } },
     ])
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByText('已新增題目「New topic」。')).toBeInTheDocument()
+    await waitFor(() => expect(toastText()).toContain('已新增題目「New topic」。'))
   })
 
   it('omits empty optional fields and requires a title', async () => {
@@ -363,9 +367,20 @@ describe('TopicsPage', () => {
     render()
     await userEvent.click(await screen.findByRole('button', { name: '停用「Topic 1」' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '停用題目' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('系統發生錯誤，請稍後再試。')
+    // 一次性的操作結果用 Toast，不在頁面留下 Alert。
+    await waitFor(() => expect(toastText()).toContain('系統發生錯誤，請稍後再試。'))
+    expect(document.querySelector('.vedute-alert')).toBeNull()
     expect(screen.getByRole('button', { name: '停用「Topic 1」' })).toBeInTheDocument()
     expect(screen.queryByText('已停用')).not.toBeInTheDocument()
+  })
+
+  it('keeps each topic number when the list is filtered', async () => {
+    mockTopics([topic('1', { title: 'Justice' }), topic('2', { title: 'Truth' }), topic('3', { title: 'Courage' })])
+    render()
+    await userEvent.type(await screen.findByRole('searchbox', { name: '搜尋題目' }), 'Courage')
+    const rows = within(screen.getByRole('list', { name: '題目清單' })).getAllByRole('listitem')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent(/QVAEST\.\s*III/)
   })
 
   it('filters by text', async () => {
@@ -524,23 +539,6 @@ describe('TopicsPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('引導問題')
     expect(within(dialog).getByLabelText('引導問題 1')).toHaveValue('keep')
-  })
-
-  it('clears the create notice on the next submit', async () => {
-    mockTopics([])
-    render()
-    await screen.findByText('題目庫還沒有題目。請按右上角新增。')
-    let dialog = await openCreate()
-    await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'A')
-    await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    expect(await screen.findByText('已新增題目「A」。')).toBeInTheDocument()
-    server.use(http.post('/api/topics', () => apiError(500, 'internal')))
-    dialog = await openCreate()
-    expect(screen.queryByText('已新增題目「A」。')).not.toBeInTheDocument()
-    await userEvent.type(within(dialog).getByLabelText('題目名稱'), 'B')
-    await userEvent.click(within(dialog).getByRole('button', { name: '新增題目' }))
-    await within(dialog).findByText('系統發生錯誤，請稍後再試。')
-    expect(screen.queryByText('已新增題目「A」。')).not.toBeInTheDocument()
   })
 
   it('shows a 500 on create inline and keeps the input', async () => {

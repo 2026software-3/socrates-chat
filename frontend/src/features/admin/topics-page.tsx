@@ -1,6 +1,6 @@
 import { TopicBooksDialog } from '@/features/books/book-list'
-import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil, Search } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil } from 'lucide-react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Page } from '@/components/page'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { translateInBrowser } from '@/lib/browser-translator'
@@ -160,8 +161,10 @@ export function TopicsPage() {
   })
   const patched = useMemo(() => (patchState.base === data ? patchState.map : {}), [patchState, data])
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set())
-  const [actionError, setActionError] = useState<unknown>()
-  const [notice, setNotice] = useState<string>()
+  // 新增成功與切換失敗都是操作造成、一次性的結果，照 DESIGN.md「怎麼選」用 Toast。
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const results = useRef(0)
+  const notify = (kind: ToastNotification['kind'], message: string) => setNotification({ id: ++results.current, kind, message })
   const [bookTopic, setBookTopic] = useState<Topic>()
   const [editing, setEditing] = useState<Topic>()
   const [reviewing, setReviewing] = useState<Topic>()
@@ -173,6 +176,8 @@ export function TopicsPage() {
 
   const topics = useMemo(() => (data ?? []).map((x) => ({ ...x, ...patched[x.id] })), [data, patched])
   const displayTitle = (topic: Topic) => topic.translations?.[lang]?.title ?? topic.title
+  // 題號依整個題目庫的順序，搜尋、篩選或換頁後同一題的題號不變。
+  const numerals = useMemo(() => new Map(topics.map((x, i) => [x.id, i + 1])), [topics])
   const q = query.trim().toLowerCase()
   const shown = topics.filter(
     (x) =>
@@ -197,10 +202,9 @@ export function TopicsPage() {
     const body: Pick<Topic, 'title' | 'guiding_questions' | 'translations'> = { title: v.title.trim(), translations: v.translations }
     const questions = cleanQuestions(v.questions)
     if (questions.length > 0) body.guiding_questions = questions
-    setNotice(undefined)
     await api.post('/api/topics', body)
     setCreating(false)
-    setNotice(t('admin.topics.created', { title: body.title }))
+    notify('success', t('admin.topics.created', { title: body.title }))
     reload()
   }
 
@@ -220,7 +224,6 @@ export function TopicsPage() {
 
   async function toggle(topic: Topic, next: boolean) {
     if (toggling.has(topic.id)) return
-    setActionError(undefined)
     setToggling((s) => new Set(s).add(topic.id))
     patch(topic.id, { is_active: next })
     try {
@@ -231,7 +234,9 @@ export function TopicsPage() {
       }
     } catch (err) {
       patch(topic.id, { is_active: !next })
-      setActionError(err)
+      // 伺服器或網路問題才附錯誤代碼，方便回報；預期中的 4xx 不顯示。
+      const code = isApiError(err) && err.status >= 500 && err.requestId ? ` ${t('common.requestId', { id: err.requestId })}` : ''
+      notify('error', `${errorText(t, err)}${code}`)
     } finally {
       setToggling((s) => {
         const copy = new Set(s)
@@ -247,20 +252,19 @@ export function TopicsPage() {
       title={t('admin.topics.title')}
       description={<span className="hidden md:inline">{t('admin.topics.intro')}</span>}
     >
-      <div className="max-w-5xl space-y-6 [&_.vedute-button:focus-visible]:outline-solid">
+      <div className="max-w-5xl space-y-6">
         <div className="grid items-center gap-4 md:grid-cols-2">
-          <VeduteButton className="md:col-start-2 md:row-start-1 md:justify-self-end" onClick={() => { setNotice(undefined); setCreating(true) }}>
+          <VeduteButton className="md:col-start-2 md:row-start-1 md:justify-self-end" onClick={() => setCreating(true)}>
             {t('admin.topics.new')}
           </VeduteButton>
 
           {data ? (
             <>
               <div className="grid gap-3 md:col-span-2 md:flex md:items-end">
-                <div className="relative min-w-0 md:flex-1">
-                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-ink-soft" />
+                <div className="min-w-0 md:flex-1">
                   <Field
-                    className="vedute-search"
-                    label={<span className="sr-only">{t('admin.topics.searchLabel')}</span>}
+                    hideLabel
+                    label={t('admin.topics.searchLabel')}
                     placeholder={t('admin.topics.searchLabel')}
                     type="search"
                     value={query}
@@ -271,7 +275,6 @@ export function TopicsPage() {
                   />
                 </div>
                 <Select
-                  className="vedute-search pl-3"
                   label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
                   options={[
                     { value: 'all', label: t('admin.topics.statusAll') },
@@ -299,9 +302,6 @@ export function TopicsPage() {
           ) : null}
         </div>
 
-        {notice ? <p role="status" className="type-note text-aerugo">{notice}</p> : null}
-
-        {actionError ? <VeduteAlert kind="error">{errorText(t, actionError)}</VeduteAlert> : null}
         {error ? (
           <VeduteAlert kind="error">
             <p>{errorText(t, error)}</p>
@@ -324,7 +324,7 @@ export function TopicsPage() {
               </p>
             ) : (
               <ul aria-label={t('admin.topics.list')} className="space-y-3">
-                {shown.slice(start, end).map((topic, index) => {
+                {shown.slice(start, end).map((topic) => {
                   const title = displayTitle(topic)
                   const editLabel = t('admin.topics.edit', { title })
                   const toggleLabel = t(topic.is_active ? 'admin.topics.deactivateAria' : 'admin.topics.activateAria', { title })
@@ -335,8 +335,7 @@ export function TopicsPage() {
                       <DirectoryRow
                         variant="topic"
                         tone={topic.is_active ? 'topic' : 'inactive'}
-                        className="[&_.type-h3]:line-clamp-none [&_.type-h3]:wrap-anywhere"
-                        stamp={<Stamp prefix="QVAEST." numeral={start + index + 1} tone="caeruleum" />}
+                        stamp={<Stamp prefix="QVAEST." numeral={numerals.get(topic.id) ?? 0} tone="caeruleum" />}
                         title={title}
                         status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
                         actions={
@@ -348,12 +347,10 @@ export function TopicsPage() {
                               disabled={toggling.has(topic.id)} onClick={() => setConfirming({ topic, next: !topic.is_active })}>
                               <ToggleIcon aria-hidden="true" />
                             </VeduteButton>
-                            <span title={moreLabel}>
-                              <MoreMenu label={moreLabel} items={[
-                                { label: t('books.topicList'), icon: BookOpen, onSelect: () => setBookTopic(topic) },
-                                { label: t('admin.dimensions.open'), icon: ChartNoAxesCombined, onSelect: () => setReviewing({ ...topic, title }) },
-                              ]} />
-                            </span>
+                            <MoreMenu label={moreLabel} items={[
+                              { label: t('books.topicList'), icon: BookOpen, onSelect: () => setBookTopic(topic) },
+                              { label: t('admin.dimensions.open'), icon: ChartNoAxesCombined, onSelect: () => setReviewing({ ...topic, title }) },
+                            ]} />
                           </>
                         }
                       />
@@ -427,6 +424,9 @@ export function TopicsPage() {
           ) : null}
         </DialogContent>
       </Dialog>
+      <Toast notification={notification} dismissLabel={t('admin.topics.dismissToast')} onDismiss={(id) => {
+        setNotification((current) => current?.id === id ? null : current)
+      }} />
     </Page>
   )
 }
