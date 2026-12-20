@@ -76,7 +76,7 @@ describe('part purchase', () => {
       }),
     )
     renderApp(null, { route: '/parts' })
-    await userEvent.click((await screen.findAllByRole('button', { name: '解鎖' }))[0])
+    await userEvent.click((await screen.findAllByRole('button', { name: '解鎖' }))[0]!)
     try {
       await waitFor(() => expect(balanceRefreshing).toBe(true))
       expect(await screen.findByText('已擁有')).toBeInTheDocument()

@@ -44,7 +44,14 @@ export function BookCover({
         <img
           src={src}
           alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
           onError={() => setFailedSrc(src)}
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget
+            if (naturalWidth === 1 || naturalHeight === 1) setFailedSrc(src)
+          }}
           className="size-full object-cover"
         />
       </div>

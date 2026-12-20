@@ -20,14 +20,14 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::Instrument;
-use utoipa_redoc::{Redoc, Servable};
+use utoipa_redoc::Redoc;
 
 use crate::{
     ai::AiProvider,
+    ai::pii::MaskingAi,
+    auth::identity::IdentityProvider,
     config::Config,
     error::{ApiError, ErrorBody},
-    identity::IdentityProvider,
-    pii::MaskingAi,
     voice::{OpenAiVoice, VoiceProvider},
 };
 
@@ -39,91 +39,37 @@ macro_rules! generation_unclaimed {
     };
 }
 
-mod access_log;
 pub mod accounts;
-pub mod achievement_admin;
 pub mod achievements;
-pub mod activity_store;
-pub mod admin_health;
-pub mod admin_teacher_keys;
-pub(crate) mod admin_voice_nodes;
 pub mod ai;
-pub mod ai_job_store;
-pub mod ai_jobs;
-pub mod ai_providers;
-mod ai_route;
-pub mod ai_usage;
 pub mod announcements;
-pub mod argument_tree;
 pub mod auth;
-pub mod auth_store;
-pub mod book_editions;
-pub mod book_import;
-pub mod book_sources;
-pub mod book_store;
-pub mod book_works;
 pub mod books;
-pub mod cascade;
 pub mod catalog;
 pub mod chat;
-pub mod claims;
-pub mod classroom_ai_settings;
-pub mod classroom_ai_store;
-pub mod classroom_store;
 pub mod classrooms;
 pub mod client_ip;
 pub mod complaints;
 pub mod config;
 pub mod dashboard;
 pub mod demo;
-pub mod diagnostics;
 pub mod error;
-pub mod error_fingerprints;
-pub mod genai_provider;
-mod google_translation;
-pub mod identity;
-pub mod key_pool;
-pub mod logging;
-pub mod login_rate_limit;
+pub mod healthcheck;
 pub mod mail;
-pub mod main_argument_tree;
-pub mod metrics;
 pub(crate) mod mutex;
 pub mod openapi;
 pub mod pagination;
-pub mod password;
-pub mod pii;
 pub mod points;
 pub mod purchase;
 pub mod radar;
-pub mod radar_scoring;
-pub mod radar_store;
-pub mod reply;
-pub mod request_stats;
-pub mod roster;
-pub mod roster_store;
-pub mod service_monitor;
+pub mod startup_retry;
 pub mod student_notifications;
 pub mod summary;
-pub mod summary_translation;
 pub mod system_ai;
-pub mod system_key_store;
 pub mod tasks;
-pub mod teacher_key_crypto;
-pub mod teacher_key_store;
-pub mod teacher_key_usage;
 pub mod teacher_keys;
-pub mod telemetry;
-pub mod topic_dimensions;
-pub mod topic_translations;
-pub mod trace_spans;
-pub mod usage_api;
 pub(crate) mod user_limit;
 pub mod voice;
-pub mod voice_nodes;
-pub mod voice_orchestrator;
-pub mod voice_sentence;
-pub mod voice_vad;
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
@@ -152,30 +98,33 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub identity: Arc<dyn IdentityProvider>,
     pub ai: Arc<dyn AiProvider>,
-    pub book_source: Arc<dyn book_sources::BookSource>,
-    pub(crate) google_translation: Option<google_translation::GoogleTranslation>,
-    pub(crate) dimension_jobs: Arc<topic_dimensions::Jobs>,
+    /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
+    pub book_source: Arc<dyn books::sources::BookSource>,
+    pub book_web_search: Option<Arc<dyn books::web_search::BookWebSearch>>,
+    pub(crate) google_translation: Option<summary::google_translation::GoogleTranslation>,
+    pub(crate) dimension_jobs: Arc<catalog::topic_dimensions::Jobs>,
     pub voice: Arc<dyn VoiceProvider>,
     pub(crate) speech_slots: Arc<voice::SpeechSlots>,
-    pub voice_sessions: Arc<cascade::VoiceSessions>,
-    pub voice_nodes: Arc<voice_nodes::VoiceNodes>,
-    pub voice_engine: Option<Arc<voice_orchestrator::VoiceEngine>>,
-    pub live: Arc<reply::LiveReplies>,
+    pub voice_sessions: Arc<voice::cascade::VoiceSessions>,
+    pub voice_nodes: Arc<voice::nodes::VoiceNodes>,
+    pub voice_service_nodes: Arc<voice::service_nodes::VoiceServiceNodes>,
+    pub voice_engine: Option<Arc<voice::orchestrator::VoiceEngine>>,
+    pub live: Arc<chat::reply::LiveReplies>,
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
     pub(crate) summary_translation_wake: Arc<tokio::sync::Notify>,
     pub(crate) ai_usage: Arc<user_limit::UserLimiter>,
     pub(crate) maintenance: Arc<announcements::MaintenanceFlag>,
     pub(crate) announcement_retries: Arc<announcements::RetryJobs>,
-    pub(crate) key_verifier: Arc<dyn ai_providers::KeyVerifier>,
-    pub(crate) model_verifier: Arc<dyn ai_providers::ModelVerifier>,
+    pub(crate) key_verifier: Arc<dyn ai::providers::KeyVerifier>,
+    pub(crate) model_verifier: Arc<dyn ai::providers::ModelVerifier>,
     pub(crate) key_test_limit: Arc<user_limit::UserLimiter>,
-    pub(crate) model_lister: Arc<dyn ai_providers::ModelLister>,
+    pub(crate) model_lister: Arc<dyn ai::providers::ModelLister>,
     pub(crate) model_list_limit: Arc<user_limit::UserLimiter>,
     pub(crate) key_rotation: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) route_endpoint: Option<String>,
-    pub(crate) service_monitor: Arc<service_monitor::Monitor>,
-    pub(crate) request_stats: Arc<request_stats::RequestStats>,
-    pub(crate) metrics: Arc<metrics::Metrics>,
+    pub(crate) service_monitor: Arc<observability::service_monitor::Monitor>,
+    pub(crate) request_stats: Arc<observability::request_stats::RequestStats>,
+    pub(crate) metrics: Arc<observability::metrics::Metrics>,
     pub(crate) process_started_at: chrono::DateTime<chrono::Utc>,
     pub(crate) last_cleanup: Arc<std::sync::atomic::AtomicI64>,
     pub(crate) version: String,
@@ -189,23 +138,41 @@ impl AppState {
         ai: Arc<dyn AiProvider>,
     ) -> Self {
         let voice = Arc::new(OpenAiVoice::from_config(&config));
-        let book_source = Arc::new(book_sources::HttpBookSource::new(
+        let book_source = Arc::new(books::sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
-        let metrics = Arc::new(metrics::Metrics::new());
+        let book_web_search = config.brave_book_search_key.clone().map(|key| {
+            Arc::new(books::web_search::BraveBookSearch::new(key))
+                as Arc<dyn books::web_search::BookWebSearch>
+        });
+        let metrics = Arc::new(observability::metrics::Metrics::new());
         let google_translation = config
             .google_translation_api_key
             .as_deref()
             .and_then(|key| {
-                google_translation::GoogleTranslation::with_metrics(key, metrics.clone())
+                summary::google_translation::GoogleTranslation::with_metrics(key, metrics.clone())
             });
         let ai_usage = Arc::new(user_limit::UserLimiter::new(
             config.ai_usage_max,
             config.ai_usage_window,
         ));
+        let voice_service_nodes = Arc::new(
+            voice::service_nodes::VoiceServiceNodes::with_metrics(
+                config.voice_direct.asr_url.as_deref(),
+                config.voice_direct.tts_url.as_deref(),
+                metrics.clone(),
+            )
+            // 要在 `with_env_session` 之前：它依這個開關判斷 `VOICE_NODE_URL` 能不能用
+            .with_insecure_node_http(config.voice_direct.allow_insecure_node_http)
+            .with_env_session(
+                config.voice_direct.node_url.as_deref(),
+                config.voice_direct.node_token.clone(),
+            )
+            .with_token_cipher(config.teacher_key_cipher.clone()),
+        );
         Self {
             pool,
-            service_monitor: Arc::new(service_monitor::Monitor::with_metrics(
+            service_monitor: Arc::new(observability::service_monitor::Monitor::with_metrics(
                 &config.monitored_services,
                 metrics.clone(),
             )),
@@ -221,9 +188,11 @@ impl AppState {
             dimension_jobs: Arc::default(),
             voice,
             book_source,
+            book_web_search,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
+            voice_service_nodes,
             voice_engine: None,
             live: Arc::default(),
             translation_limit: Arc::default(),
@@ -231,13 +200,13 @@ impl AppState {
             ai_usage,
             maintenance: Arc::default(),
             announcement_retries: Arc::default(),
-            key_verifier: Arc::new(ai_providers::HttpKeyVerifier),
-            model_verifier: Arc::new(ai_providers::HttpModelVerifier),
+            key_verifier: Arc::new(ai::providers::HttpKeyVerifier),
+            model_verifier: Arc::new(ai::providers::HttpModelVerifier),
             key_test_limit: Arc::new(user_limit::UserLimiter::new(
                 teacher_keys::KEY_TEST_MAX,
                 teacher_keys::KEY_TEST_WINDOW,
             )),
-            model_lister: Arc::new(ai_providers::HttpModelLister),
+            model_lister: Arc::new(ai::providers::HttpModelLister),
             model_list_limit: Arc::new(user_limit::UserLimiter::new(
                 teacher_keys::MODEL_LIST_MAX_CALLS,
                 teacher_keys::MODEL_LIST_WINDOW,
@@ -247,20 +216,29 @@ impl AppState {
         }
     }
 
-    pub fn with_book_source(mut self, source: Arc<dyn book_sources::BookSource>) -> Self {
+    pub fn with_book_source(mut self, source: Arc<dyn books::sources::BookSource>) -> Self {
         self.book_source = source;
+        self
+    }
+
+    pub fn with_book_web_search(
+        mut self,
+        search: Arc<dyn books::web_search::BookWebSearch>,
+    ) -> Self {
+        self.book_web_search = Some(search);
         self
     }
 
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
-        diagnostics::spawn_retention_with_metrics(
+        books::verifications::spawn_cleanup(self.pool.clone());
+        observability::diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),
             self.metrics.clone(),
         );
-        request_stats::spawn(self);
-        error_fingerprints::spawn(self);
+        observability::request_stats::spawn(self);
+        observability::error_fingerprints::spawn(self);
     }
 
     pub async fn flush_request_stats(&self) {
@@ -272,23 +250,23 @@ impl AppState {
         self
     }
 
-    pub fn with_voice_engine(mut self, engine: Arc<voice_orchestrator::VoiceEngine>) -> Self {
+    pub fn with_voice_engine(mut self, engine: Arc<voice::orchestrator::VoiceEngine>) -> Self {
         self.voice_engine = Some(engine);
         self
     }
 
     pub fn with_google_translation(mut self, key: &str) -> Self {
         self.google_translation =
-            google_translation::GoogleTranslation::with_metrics(key, self.metrics.clone());
+            summary::google_translation::GoogleTranslation::with_metrics(key, self.metrics.clone());
         self
     }
 
-    pub fn with_key_verifier(mut self, verifier: Arc<dyn ai_providers::KeyVerifier>) -> Self {
+    pub fn with_key_verifier(mut self, verifier: Arc<dyn ai::providers::KeyVerifier>) -> Self {
         self.key_verifier = verifier;
         self
     }
 
-    pub fn with_model_lister(mut self, lister: Arc<dyn ai_providers::ModelLister>) -> Self {
+    pub fn with_model_lister(mut self, lister: Arc<dyn ai::providers::ModelLister>) -> Self {
         self.model_lister = lister;
         self
     }
@@ -298,7 +276,7 @@ impl AppState {
         self
     }
 
-    pub fn with_model_verifier(mut self, verifier: Arc<dyn ai_providers::ModelVerifier>) -> Self {
+    pub fn with_model_verifier(mut self, verifier: Arc<dyn ai::providers::ModelVerifier>) -> Self {
         self.model_verifier = verifier;
         self
     }
@@ -389,21 +367,21 @@ mod timeout_observability_tests {
 
     use super::*;
     use crate::{
+        ai::key_pool::KeyPool,
         ai::{AiError, AiProvider, AiRequest, AiStream},
-        identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
-        key_pool::KeyPool,
+        auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
     };
 
     struct DummyId;
     #[async_trait::async_trait]
     impl IdentityProvider for DummyId {
-        fn start(&self) -> AuthRequest {
-            AuthRequest {
+        async fn start(&self) -> Result<AuthRequest, IdentityError> {
+            Ok(AuthRequest {
                 url: String::new(),
                 state: String::new(),
                 nonce: String::new(),
                 pkce_verifier: String::new(),
-            }
+            })
         }
         async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
             Err(IdentityError)
@@ -423,6 +401,14 @@ mod timeout_observability_tests {
             .connect_lazy("postgres://unused@127.0.0.1:1/unused")
             .unwrap();
         let config = Config {
+            exploration_shadow: false,
+            exploration_local_active: false,
+            exploration_view_enabled: false,
+            exploration_parameters: Default::default(),
+            exploration_strategy: None,
+            exploration_strategy_ab: None,
+            exploration_active_classrooms: Vec::new(),
+            exploration_dynamic_all: false,
             database_url: String::new(),
             app_base_url: "https://app.test".into(),
             google_client_id: "c".into(),
@@ -430,6 +416,9 @@ mod timeout_observability_tests {
             google_redirect_url: "https://app.test/cb".into(),
             google_translation_api_key: None,
             google_books_api_key: None,
+            brave_book_search_key: None,
+            book_recommendation_diagnostics_dir: None,
+            book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
             cookie_secure: true,
@@ -451,16 +440,17 @@ mod timeout_observability_tests {
             openai_tts_model: None,
             openai_tts_voice: "alloy".into(),
             openai_tts_fallback_model: None,
-            voice_direct: voice_orchestrator::DirectVoiceConfig::default(),
+            voice_direct: voice::orchestrator::DirectVoiceConfig::default(),
             cascade_realtime_url: None,
             cascade_llm_token: None,
             cascade_max_sessions: None,
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
-            ai_first_token_timeout: Duration::from_millis(50),
-            ai_total_timeout: Duration::from_millis(50),
-            argument_tree_timeout: Duration::from_millis(50),
+            language_guard: crate::ai::lang_check::GuardSettings::default(),
+            ai_first_token_timeout: Duration::from_secs(1),
+            ai_total_timeout: Duration::from_secs(3),
+            argument_tree_timeout: Duration::from_secs(1),
             request_timeout,
             demo_mode: false,
             smtp: None,
@@ -470,7 +460,7 @@ mod timeout_observability_tests {
             service_probe_interval: Duration::from_secs(30),
             database_max_connections: 1,
             metrics_token: None,
-            trace_capture: trace_spans::CaptureConfig::default(),
+            trace_capture: observability::trace_spans::CaptureConfig::default(),
         };
         AppState::new(pool, config, Arc::new(DummyId), Arc::new(DummyAi))
     }
@@ -488,7 +478,10 @@ mod timeout_observability_tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::REQUEST_TIMEOUT);
-        assert!(res.headers().contains_key(telemetry::TRACEPARENT_HEADER));
+        assert!(
+            res.headers()
+                .contains_key(observability::telemetry::TRACEPARENT_HEADER)
+        );
 
         let prom = state.metrics.render(&state);
         assert!(prom.contains("socrates_http_request_timeouts_total{route=\"/api/hang\"} 1"));
@@ -557,7 +550,10 @@ mod timeout_observability_tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        assert!(res.headers().contains_key(telemetry::TRACEPARENT_HEADER));
+        assert!(
+            res.headers()
+                .contains_key(observability::telemetry::TRACEPARENT_HEADER)
+        );
         assert!(
             state
                 .metrics
@@ -652,8 +648,8 @@ mod timeout_observability_tests {
         }
 
         let captured = Captured::default();
-        let subscriber = crate::logging::json_subscriber()
-            .with_env_filter(crate::logging::env_filter(Some("info")))
+        let subscriber = crate::observability::logging::json_subscriber()
+            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
             .with_writer(captured.clone())
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
@@ -680,7 +676,7 @@ mod timeout_observability_tests {
         let upstream_trace = "4bf92f3577b34da6a3ce929d0e0e4736";
         let req = Request::get("/api/slow-non-sse")
             .header(
-                telemetry::TRACEPARENT_HEADER,
+                observability::telemetry::TRACEPARENT_HEADER,
                 format!("00-{upstream_trace}-00f067aa0ba902b7-01"),
             )
             .body(Body::empty())
@@ -761,8 +757,8 @@ mod timeout_observability_tests {
         const PANIC_SECRET: &str = "SENSITIVE-HANDLER-PANIC-PAYLOAD-42";
 
         let captured = Captured::default();
-        let subscriber = crate::logging::json_subscriber()
-            .with_env_filter(crate::logging::env_filter(Some("info")))
+        let subscriber = crate::observability::logging::json_subscriber()
+            .with_env_filter(crate::observability::logging::env_filter(Some("info")))
             .with_writer(captured.clone())
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
@@ -783,7 +779,7 @@ mod timeout_observability_tests {
         let upstream_trace = "abcdef0123456789abcdef0123456789";
         let req = Request::get("/api/boom")
             .header(
-                telemetry::TRACEPARENT_HEADER,
+                observability::telemetry::TRACEPARENT_HEADER,
                 format!("00-{upstream_trace}-1122334455667788-01"),
             )
             .body(Body::empty())
@@ -831,14 +827,14 @@ mod timeout_observability_tests {
         state.ai = Arc::new(StubAi(Ok(
             r#"{"stance":"Keep rule","reasons":"Fairness"}"#.into()
         )));
-        let translated = summary_translation::via_ai(&state, "en", ["守規則", "公平"])
+        let translated = summary::translation::via_ai(&state, "en", ["守規則", "公平"])
             .await
             .expect("ok AI summary translation");
         assert_eq!(translated.stance, "Keep rule");
 
         state.ai = Arc::new(StubAi(Err(AiError::unclassified())));
         assert!(
-            summary_translation::via_ai(&state, "en", ["守規則", "公平"])
+            summary::translation::via_ai(&state, "en", ["守規則", "公平"])
                 .await
                 .is_err()
         );
@@ -864,14 +860,14 @@ const READY_DB_TIMEOUT: Duration = Duration::from_secs(3);
 pub fn app(state: AppState) -> Router {
     let mut router = public_routes(&state);
     if state.config.internal_listen_addr.is_none() {
-        router = router.merge(cascade::internal_routes());
+        router = router.merge(voice::cascade::internal_routes());
     }
     with_layers(router, state)
 }
 
 /// 內部端點專用的 router（`INTERNAL_LISTEN_ADDR` 的監聽器）：同樣的中介層，只有 `/internal/cascade/*`。
 pub fn internal_app(state: AppState) -> Router {
-    with_layers(cascade::internal_routes(), state)
+    with_layers(voice::cascade::internal_routes(), state)
 }
 
 fn public_routes(state: &AppState) -> Router<AppState> {
@@ -884,50 +880,52 @@ fn public_routes(state: &AppState) -> Router<AppState> {
             state.config.login_rate_burst,
             state.config.login_rate_replenish,
         ))
-        .merge(roster::routes())
+        .merge(classrooms::roster::routes())
         .merge(classrooms::routes())
-        .merge(classroom_ai_settings::routes())
+        .merge(classrooms::ai_settings::routes())
         .merge(accounts::routes())
         .merge(dashboard::routes())
-        .merge(claims::routes())
+        .merge(summary::claims::routes())
         .merge(catalog::routes())
         .merge(books::routes())
-        .merge(book_editions::routes())
-        .merge(book_works::routes())
-        .merge(topic_dimensions::routes())
+        .merge(books::editions::routes())
+        .merge(books::works::routes())
+        .merge(catalog::topic_dimensions::routes())
         .merge(radar::routes())
+        .merge(exploration::routes())
         .merge(chat::routes())
-        .merge(reply::routes())
-        .merge(diagnostics::routes())
-        .merge(trace_spans::routes())
-        .merge(error_fingerprints::routes())
-        .merge(service_monitor::routes())
-        .merge(admin_health::routes())
-        .merge(metrics::routes())
-        .merge(admin_voice_nodes::routes())
+        .merge(chat::reply::routes())
+        .merge(observability::diagnostics::routes())
+        .merge(observability::trace_spans::routes())
+        .merge(observability::error_fingerprints::routes())
+        .merge(observability::service_monitor::routes())
+        .merge(observability::health::routes())
+        .merge(observability::audit::routes())
+        .merge(observability::metrics::routes())
+        .merge(voice::admin_nodes::routes())
+        .merge(voice::admin_service_nodes::routes())
         .merge(summary::routes())
-        .merge(argument_tree::routes())
+        .merge(books::recommendations::routes())
+        .merge(summary::argument_tree::routes())
         .merge(voice::routes())
-        .merge(cascade::routes())
+        .merge(voice::cascade::routes())
         .merge(points::routes())
         .merge(tasks::routes())
         .merge(purchase::routes())
-        .merge(achievement_admin::routes())
+        .merge(achievements::admin::routes())
+        .merge(achievements::routes())
         .merge(complaints::routes())
         .merge(demo::routes())
-        .merge(ai_usage::routes())
-        .merge(ai_jobs::routes())
+        .merge(ai::usage::routes())
+        .merge(ai::jobs::routes())
         .merge(teacher_keys::routes())
-        .merge(admin_teacher_keys::routes())
+        .merge(teacher_keys::admin::routes())
         .merge(system_ai::routes())
-        .merge(usage_api::routes())
+        .merge(ai::usage_api::routes())
         .merge(announcements::routes())
         .merge(student_notifications::routes())
         .route("/api/docs/redoc.standalone.js", get(redoc_js))
-        .merge(
-            Redoc::with_url("/api/docs", openapi::document())
-                .custom_html(include_str!("redoc.html")),
-        )
+        .route("/api/docs", get(redoc_html))
 }
 
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
@@ -953,6 +951,19 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
             security_headers,
         ))
         .with_state(state)
+}
+
+/// Redoc HTML 以 `LazyLock` 延遲組裝，避免每個測試建立 `app()` 時重複建構與序列化整份 OpenAPI 文件。
+async fn redoc_html() -> impl IntoResponse {
+    static HTML: LazyLock<String> = LazyLock::new(|| {
+        Redoc::new(openapi::document())
+            .custom_html(include_str!("redoc/redoc.html"))
+            .to_html()
+    });
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        HTML.as_str(),
+    )
 }
 
 /// Redoc 2.5.4 的 bundle（MIT，來源與授權見 `src/redoc/` 與 docs/THIRD-PARTY-NOTICES.md），
@@ -1010,7 +1021,7 @@ pub(crate) async fn ready(State(state): State<AppState>) -> Response {
 async fn probe_database(
     pool: &PgPool,
 ) -> Result<Result<i32, sqlx::Error>, tokio::time::error::Elapsed> {
-    telemetry::in_component_span(
+    observability::telemetry::in_component_span(
         "database",
         "readiness_probe",
         tokio::time::timeout(
@@ -1067,9 +1078,9 @@ async fn fallback(State(state): State<AppState>, req: Request) -> Response {
 async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let request_uuid = uuid::Uuid::new_v4();
     let id = request_uuid.to_string();
-    let trace = telemetry::TraceContext::from_traceparent(
+    let trace = observability::telemetry::TraceContext::from_traceparent(
         req.headers()
-            .get(telemetry::TRACEPARENT_HEADER)
+            .get(observability::telemetry::TRACEPARENT_HEADER)
             .and_then(|v| v.to_str().ok()),
     );
     let traceparent = trace.traceparent();
@@ -1078,7 +1089,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         .extensions()
         .get::<MatchedPath>()
         .map(MatchedPath::as_str)
-        .unwrap_or(access_log::FALLBACK_ROUTE)
+        .unwrap_or(observability::access_log::FALLBACK_ROUTE)
         .to_string();
     let span = tracing::info_span!(
         "http_request",
@@ -1091,10 +1102,10 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     );
     let in_flight = state.metrics.track_http_in_flight();
     let started = Instant::now();
-    let guard = access_log::RequestGuard::new(
+    let guard = observability::access_log::RequestGuard::new(
         span.clone(),
         started,
-        access_log::RequestLogEntry {
+        observability::access_log::RequestLogEntry {
             request_id: id.clone(),
             trace_id: trace.trace_id.clone(),
             span_id: trace.span_id.clone(),
@@ -1107,19 +1118,28 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         state.metrics.clone(),
         in_flight,
     );
-    let spans = Arc::new(trace_spans::Collector::default());
+    let spans = Arc::new(observability::trace_spans::Collector::default());
     let root_trace = trace.clone();
+    let anchor = Arc::new(observability::trace_spans::AsyncTraceAnchor::new(
+        &state,
+        root_trace.clone(),
+        route.clone(),
+        spans.clone(),
+    ));
     let mut res = error::REQUEST_ID
         .scope(
             id,
-            telemetry::scope_trace(
+            observability::telemetry::scope_trace(
                 trace,
-                trace_spans::scope(
-                    spans.clone(),
-                    diagnostics::scope_request(
-                        request_uuid,
-                        &route,
-                        next.run(req).instrument(span.clone()),
+                observability::trace_spans::scope_anchor(
+                    anchor.clone(),
+                    observability::trace_spans::scope(
+                        spans.clone(),
+                        observability::diagnostics::scope_request(
+                            request_uuid,
+                            &route,
+                            next.run(req).instrument(span.clone()),
+                        ),
                     ),
                 ),
             ),
@@ -1127,16 +1147,16 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         .await;
     let (in_flight, mut entry) = guard.disarm();
     if let Ok(v) = HeaderValue::from_str(&entry.request_id) {
-        res.headers_mut().insert(telemetry::REQUEST_ID_HEADER, v);
+        res.headers_mut()
+            .insert(observability::telemetry::REQUEST_ID_HEADER, v);
     }
     if let Ok(v) = HeaderValue::from_str(&traceparent) {
-        res.headers_mut().insert(telemetry::TRACEPARENT_HEADER, v);
+        res.headers_mut()
+            .insert(observability::telemetry::TRACEPARENT_HEADER, v);
     }
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
-    state.request_stats.record(status, duration_ms);
-    trace_spans::finish(&state, &spans, &root_trace, &route, status, elapsed);
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()
@@ -1146,8 +1166,14 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
     entry.error_code = error_code;
     if is_event_stream(&res) {
         let (parts, body) = res.into_parts();
-        let mut log =
-            access_log::StreamLog::new(span, started, entry, state.metrics.clone(), in_flight);
+        let mut log = observability::access_log::StreamLog::new(
+            span,
+            started,
+            entry,
+            state.clone(),
+            anchor,
+            in_flight,
+        );
         let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
             if let Ok(bytes) = &chunk {
                 log.observe(bytes);
@@ -1156,6 +1182,8 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         }));
         return Response::from_parts(parts, body);
     }
+    state.request_stats.record(status, duration_ms);
+    observability::trace_spans::finish_with_anchor(&state, &anchor, status, elapsed, false);
     state.metrics.record_http_request(
         &entry.method,
         &entry.route,
@@ -1163,7 +1191,7 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         elapsed,
         entry.error_code.as_deref(),
     );
-    access_log::record(&span, &entry);
+    observability::access_log::record(&span, &entry);
     drop(in_flight);
     res
 }
@@ -1197,7 +1225,8 @@ async fn maintenance_gate(State(state): State<AppState>, req: Request, next: Nex
     let gated = is_api_path(path) || path.starts_with("/internal/");
     if !gated
         || maintenance_exempt(path)
-        || (path == "/api/admin/metrics" && metrics::has_valid_metrics_token(&state, req.headers()))
+        || (path == "/api/admin/metrics"
+            && observability::metrics::has_valid_metrics_token(&state, req.headers()))
         || !state.maintenance.is_on(&state.pool).await
     {
         return next.run(req).await;
@@ -1257,7 +1286,7 @@ async fn request_timeout(State(state): State<AppState>, req: Request, next: Next
         .extensions()
         .get::<MatchedPath>()
         .map(MatchedPath::as_str)
-        .unwrap_or(access_log::FALLBACK_ROUTE)
+        .unwrap_or(observability::access_log::FALLBACK_ROUTE)
         .to_string();
     let limit = if LONG_RUNNING_ROUTES.contains(&route.as_str()) {
         state.config.long_request_timeout()
@@ -1286,7 +1315,12 @@ async fn check_origin(
 ) -> Result<Response, ApiError> {
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     // 內部端點只認共用密鑰、不看 cookie，瀏覽器帶不上身分，沒有 CSRF 問題
-    if !safe && !req.uri().path().starts_with(cascade::INTERNAL_PREFIX) {
+    if !safe
+        && !req
+            .uri()
+            .path()
+            .starts_with(voice::cascade::INTERNAL_PREFIX)
+    {
         let origin = req
             .headers()
             .get(header::ORIGIN)
@@ -1296,7 +1330,7 @@ async fn check_origin(
                 .extensions()
                 .get::<MatchedPath>()
                 .map(MatchedPath::as_str)
-                .unwrap_or(access_log::FALLBACK_ROUTE);
+                .unwrap_or(observability::access_log::FALLBACK_ROUTE);
             tracing::warn!(method = %req.method(), route, "csrf origin rejected");
             return Err(ApiError::forbidden("csrf", "請求來源不被允許"));
         }
@@ -1305,15 +1339,18 @@ async fn check_origin(
 }
 
 /// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（React 的 `style` 屬性）；
-/// `blob:` 給語音播放與圖片預覽。
+/// `blob:` 給語音播放與圖片預覽。圖片另外放行推薦書封的來源（S-06.3 §7.1）：Google Books、Open Library，
+/// 以及 Open Library 轉址後的 archive.org（CSP 也檢查轉址後的網域）。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+img-src 'self' data: blob: https://books.google.com https://covers.openlibrary.org \
+https://archive.org https://*.us.archive.org; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; \
+object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 /// `/api/docs` 的 Redoc 頁面有行內初始化 script，且用 blob worker，只有這個路徑放寬。
 const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
+form-action 'self'";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";
@@ -1350,4 +1387,14 @@ async fn security_headers(State(state): State<AppState>, req: Request, next: Nex
     res
 }
 
-pub mod dimension_dialogue;
+pub mod argument_registry;
+pub mod dialogue_scoring;
+pub mod exploration;
+pub mod exploration_debug;
+pub mod exploration_events;
+pub mod exploration_references;
+pub mod exploration_socratic;
+pub mod exploration_store;
+pub mod exploration_strategy;
+pub mod exploration_structured;
+pub mod observability;

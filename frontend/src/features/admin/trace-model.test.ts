@@ -109,9 +109,16 @@ describe('trace ids and filters', () => {
   })
 
   it('round-trips filters through URL params and drops invalid values', () => {
-    const filters = { route: '/api/x/{id}', status: 'error' as const, min_duration_ms: '500' }
+    const filters = {
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-03T00:00:00.000Z',
+      route: '/api/x/{id}',
+      status: 'error' as const,
+      min_duration_ms: '500',
+      sort: 'newest' as const,
+    }
     expect(traceFiltersFromParams(traceFiltersToParams(filters))).toEqual(filters)
-    const bad = traceFiltersFromParams(new URLSearchParams('status=weird&min_duration_ms=-3'))
+    const bad = traceFiltersFromParams(new URLSearchParams('status=weird&min_duration_ms=-3&sort=random'))
     expect(bad).toEqual(TRACE_FILTERS_EMPTY)
   })
 })

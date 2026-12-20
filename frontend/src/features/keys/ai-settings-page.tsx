@@ -70,8 +70,8 @@ export function ClassroomAiSettingsPage() {
 
 export function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
   if (target === 'primary') return t('aiSettings.primary')
-  const m = /^fallback_(\d)$/.exec(target ?? '')
-  return m ? t('aiSettings.fallbackN', { n: m[1] }) : undefined
+  const number = /^fallback_(\d)$/.exec(target ?? '')?.[1]
+  return number === undefined ? undefined : t('aiSettings.fallbackN', { n: number })
 }
 
 function SettingsForm({
@@ -121,8 +121,12 @@ function SettingsForm({
   const update = (i: number, patch: Partial<ModelRef>) => setFallbacks((f) => f.map((m, j) => (j === i ? { ...m, ...patch } : m)))
   const move = (i: number, d: -1 | 1) =>
     setFallbacks((f) => {
+      const current = f[i]
+      const neighbor = f[i + d]
+      if (!current || !neighbor) return f
       const next = [...f]
-      ;[next[i], next[i + d]] = [next[i + d], next[i]]
+      next[i] = neighbor
+      next[i + d] = current
       return next
     })
 

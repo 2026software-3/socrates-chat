@@ -1,16 +1,27 @@
 #![warn(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
 
-use std::{num::NonZeroU32, sync::Arc, time::Duration};
+use std::{num::NonZeroU32, process::ExitCode, sync::Arc, time::Duration};
 
 use socrates_chat_backend::{
-    AppState, ai::SystemAiUnavailable, ai_job_store, app, auth_store, catalog, complaints,
-    config::Config, demo, error, identity::GoogleIdentity, logging, password, radar_store,
-    service_monitor, summary, summary_translation,
+    AppState, ai::SystemAiUnavailable, ai::job_store, app, auth::identity::GoogleIdentity,
+    auth::password, auth::store as auth_store, catalog, complaints, config::Config, demo, error,
+    healthcheck, observability::logging, observability::service_monitor,
+    radar::store as radar_store, startup_retry, summary, summary::translation,
 };
-use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
+    // 容器健康檢查（compose 的 healthcheck 呼叫）。放在日誌初始化之前，只回傳退出碼。
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let listen = std::env::var("LISTEN_ADDR").ok();
+        let target = healthcheck::target_from_listen_addr(listen.as_deref());
+        return if healthcheck::probe(target).await {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     logging::init_from_env().expect("invalid logging configuration");
     logging::install_panic_hook();
 
@@ -24,16 +35,24 @@ async fn main() {
             "host API key settings are no longer used; manage AI keys in the admin and teacher UI"
         );
     }
-    let pool = PgPoolOptions::new()
-        .max_connections(config.database_max_connections)
-        .connect(&config.database_url)
-        .await
-        .expect("failed to connect to database");
-    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true") {
-        sqlx::migrate!()
-            .run(&pool)
-            .await
-            .expect("failed to run migrations");
+    // 主機重開機時網路或 DNS 可能還沒就緒：有上限地重試，超過預算才以錯誤結束（見 startup_retry）。
+    let pool = match startup_retry::connect_database(
+        &config.database_url,
+        config.database_max_connections,
+    )
+    .await
+    {
+        Ok(pool) => pool,
+        Err(class) => {
+            tracing::error!(class = %class, "giving up: database unavailable at startup");
+            return ExitCode::FAILURE;
+        }
+    };
+    if std::env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true")
+        && let Err(class) = startup_retry::run_migrations(&pool).await
+    {
+        tracing::error!(class = %class, "giving up: migrations failed at startup");
+        return ExitCode::FAILURE;
     }
     match summary::recover_orphaned(&pool).await {
         Ok(0) => {}
@@ -42,6 +61,13 @@ async fn main() {
             tracing::error!(class = %error::db_error_class(&e), "failed to recover orphaned summaries")
         }
     }
+    if socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
+        .await
+        .is_err()
+    {
+        tracing::error!("failed to recover orphaned book recommendations");
+    }
+    // 重啟前卡住的雷達圖計算同樣標記為失敗；還在時限內的留給可能仍在執行的實例
     match radar_store::recover_orphaned(&pool, config.generation_stale_secs()).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(count = n, "marked orphaned radar results as failed"),
@@ -49,7 +75,7 @@ async fn main() {
             tracing::error!(class = %error::db_error_class(&e), "failed to recover orphaned radar results")
         }
     }
-    match ai_job_store::recover_orphaned(&pool, config.generation_stale_secs()).await {
+    match job_store::recover_orphaned(&pool, config.generation_stale_secs()).await {
         Ok(0) => {}
         Ok(n) => tracing::warn!(count = n, "marked orphaned AI jobs as failed"),
         Err(e) => {
@@ -76,26 +102,27 @@ async fn main() {
             }
         }
     }
-    let identity = GoogleIdentity::discover(
+    let identity = GoogleIdentity::new(
         &config.google_client_id,
         &config.google_client_secret,
         &config.google_redirect_url,
     )
-    .await
-    .expect("failed to discover Google OIDC configuration");
+    .expect("invalid Google OIDC settings");
 
     let addr = config.listen_addr.clone();
     let ai = SystemAiUnavailable::new(&config.openai_model);
     let mut state = AppState::new(pool, config, Arc::new(identity), Arc::new(ai));
-    if let Some(engine) = socrates_chat_backend::voice_orchestrator::VoiceEngine::from_config(
+    if let Some(engine) = socrates_chat_backend::voice::orchestrator::VoiceEngine::from_config(
         &state.config.voice_direct,
+        &state.pool,
+        &state.voice_service_nodes,
     )
     .expect("invalid voice orchestrator configuration")
     {
         state = state.with_voice_engine(engine);
     }
     state.spawn_housekeeping();
-    socrates_chat_backend::topic_translations::spawn_worker(&state);
+    socrates_chat_backend::catalog::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
     match complaints::requeue_stale(&state).await {
         0 => {}
@@ -112,12 +139,13 @@ async fn main() {
             .trim()
             .parse()
             .expect("invalid SUMMARY_TRANSLATION_RETRY_SECS");
-        summary_translation::spawn_worker(
-            state.clone(),
-            Duration::from_secs(u64::from(seconds.get())),
-        );
+        translation::spawn_worker(state.clone(), Duration::from_secs(u64::from(seconds.get())));
     }
-    socrates_chat_backend::topic_dimensions::spawn(&state, catalog::TROLLEY_TOPIC_ID, "zh-TW");
+    socrates_chat_backend::catalog::topic_dimensions::spawn(
+        &state,
+        catalog::TROLLEY_TOPIC_ID,
+        "zh-TW",
+    );
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .expect("failed to bind listener");
@@ -135,7 +163,8 @@ async fn main() {
             }
         });
     }
-    socrates_chat_backend::voice_nodes::spawn(&state);
+    socrates_chat_backend::voice::nodes::spawn(&state);
+    socrates_chat_backend::voice::service_nodes::spawn(&state);
 
     // ConnectInfo 提供 TCP 對端位址，登入的 IP 限流要用
     axum::serve(
@@ -144,4 +173,5 @@ async fn main() {
     )
     .await
     .expect("server error");
+    ExitCode::SUCCESS
 }

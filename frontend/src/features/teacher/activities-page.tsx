@@ -16,7 +16,7 @@ import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
-import { ConfirmDialog, ConfirmFact } from '@/features/chat/confirm-dialog'
+import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Activity, ActivityStatus, Classroom, Topic } from '@/lib/types'
@@ -163,7 +163,9 @@ function ActivityForm({
       <div className="grid gap-3 lg:grid-cols-2">
         {(['opensAt', 'closesAt'] as const).map((field) => {
           // 已存在且未改動的過去時間要能顯示，所以 min 取「現在」與原值中較早者
-          const floor = [nowLocal(), initial[field]].filter(Boolean).sort()[0]
+          const now = nowLocal()
+          const original = initial[field]
+          const floor = original && original < now ? original : now
           const min = field === 'closesAt' && values.opensAt > floor ? values.opensAt : floor
           return (
             <Field
@@ -256,8 +258,8 @@ function ActivityRow({
       tone={tone}
       stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
-        <Link to={href} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
-          <span className="min-w-0 wrap-anywhere">{title}</span>
+        <Link to={href} className="vedute-title-link wrap-anywhere">
+          {title}
         </Link>
       ) : <span className="wrap-anywhere">{title}</span>}
       status={(
@@ -289,12 +291,6 @@ function ActivityRow({
       )}
       actions={(
         <>
-          {canLifecycle && activity.status === 'draft' ? (
-            <Button onClick={onToggle} disabled={busy}>
-              {t('teacher.activities.publish')}
-              <Send aria-hidden="true" />
-            </Button>
-          ) : null}
           {href && activity.status !== 'draft' ? (
             <Button asChild variant="icon" aria-label={t('teacher.activities.viewResultsOf', { title })}>
               <Link to={href}><Eye aria-hidden="true" /></Link>
@@ -319,6 +315,12 @@ function ActivityRow({
               { label: t('teacher.activities.delete'), icon: Trash2, onSelect: onDelete, destructive: true },
             ]}
           />
+          {canLifecycle && activity.status === 'draft' ? (
+            <Button onClick={onToggle} disabled={busy}>
+              {t('teacher.activities.publish')}
+              <Send aria-hidden="true" />
+            </Button>
+          ) : null}
         </>
       )}
     />

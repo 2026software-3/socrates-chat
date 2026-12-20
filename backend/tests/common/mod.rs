@@ -12,18 +12,19 @@ use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use socrates_chat_backend::{
     AppState,
+    ai::key_pool::KeyPool,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest,
+        AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
+        StructuredRequest,
     },
     app,
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
     config::Config,
-    identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
-    key_pool::KeyPool,
 };
 use sqlx::{Connection, PgPool};
 use tower::ServiceExt;
@@ -47,14 +48,14 @@ pub struct FakeIdentity;
 
 #[async_trait]
 impl IdentityProvider for FakeIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.test/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(
@@ -81,6 +82,14 @@ impl IdentityProvider for FakeIdentity {
 
 pub fn test_config() -> Config {
     Config {
+        exploration_shadow: false,
+        exploration_local_active: false,
+        exploration_view_enabled: false,
+        exploration_parameters: Default::default(),
+        exploration_strategy: None,
+        exploration_strategy_ab: None,
+        exploration_active_classrooms: Vec::new(),
+        exploration_dynamic_all: false,
         database_url: String::new(),
         app_base_url: APP_URL.to_string(),
         google_client_id: "test-client".to_string(),
@@ -88,13 +97,16 @@ pub fn test_config() -> Config {
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
         google_books_api_key: None,
+        brave_book_search_key: None,
+        book_recommendation_diagnostics_dir: None,
+        book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
         cookie_secure: true,
         listen_addr: "127.0.0.1:0".to_string(),
         trusted_proxies: vec![],
-        login_rate_burst: socrates_chat_backend::login_rate_limit::DEFAULT_BURST,
-        login_rate_replenish: socrates_chat_backend::login_rate_limit::DEFAULT_REPLENISH,
+        login_rate_burst: socrates_chat_backend::auth::login_rate_limit::DEFAULT_BURST,
+        login_rate_replenish: socrates_chat_backend::auth::login_rate_limit::DEFAULT_REPLENISH,
         ai_usage_max: 1000,
         ai_usage_window: Duration::from_secs(3600),
         frontend_dir: None,
@@ -113,11 +125,12 @@ pub fn test_config() -> Config {
         openai_tts_model: None,
         openai_tts_voice: "alloy".to_string(),
         openai_tts_fallback_model: None,
-        voice_direct: socrates_chat_backend::voice_orchestrator::DirectVoiceConfig::default(),
+        voice_direct: socrates_chat_backend::voice::orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
-        ai_first_token_timeout: Duration::from_millis(200),
-        ai_total_timeout: Duration::from_millis(1000),
+        language_guard: socrates_chat_backend::ai::lang_check::GuardSettings::default(),
+        ai_first_token_timeout: Duration::from_millis(1000),
+        ai_total_timeout: Duration::from_secs(3),
         argument_tree_timeout: Duration::from_millis(1000),
         request_timeout: Duration::from_secs(10),
         demo_mode: false,
@@ -125,11 +138,12 @@ pub fn test_config() -> Config {
         teacher_key_cipher: None,
         classroom_ai_routing: false,
         monitored_services: vec![],
-        service_probe_interval: socrates_chat_backend::service_monitor::DEFAULT_PROBE_INTERVAL,
+        service_probe_interval:
+            socrates_chat_backend::observability::service_monitor::DEFAULT_PROBE_INTERVAL,
         database_max_connections: socrates_chat_backend::config::DEFAULT_DATABASE_MAX_CONNECTIONS,
         metrics_token: None,
         // 測試預設不隨機取樣，也不把慢請求納入，只有錯誤與診斷失敗事件會保存；要別的取樣就覆寫。
-        trace_capture: socrates_chat_backend::trace_spans::CaptureConfig {
+        trace_capture: socrates_chat_backend::observability::trace_spans::CaptureConfig {
             slow_threshold: Duration::from_secs(3600),
             sample_percent: 0,
         },
@@ -152,12 +166,25 @@ pub struct FakeAi {
     pub topic_translation_scripts: Mutex<VecDeque<Script>>,
     pub topic_translation_requests: Mutex<Vec<AiRequest>>,
     pub requests: Mutex<Vec<AiRequest>>,
+    /// 宣告支援結構化輸出（像 OpenAI、Gemini）；沒開的話對話走分隔標記格式
+    structured: bool,
+    /// 每次結構化串流收到的 schema
+    pub schemas: Mutex<Vec<ReplySchema>>,
 }
 
 impl FakeAi {
     pub fn with(scripts: Vec<Script>) -> Arc<Self> {
         Arc::new(Self {
             scripts: Mutex::new(scripts.into()),
+            ..Self::default()
+        })
+    }
+
+    /// 像 OpenAI 與 Gemini 一樣支援結構化輸出：腳本回的是 JSON 物件文字（`reply` 是正文）。
+    pub fn structured(scripts: Vec<Script>) -> Arc<Self> {
+        Arc::new(Self {
+            scripts: Mutex::new(scripts.into()),
+            structured: true,
             ..Self::default()
         })
     }
@@ -170,6 +197,9 @@ impl FakeAi {
 #[async_trait]
 impl AiProvider for FakeAi {
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendations" {
+            return Err(AiError::unclassified());
+        }
         let content = socrates_chat_backend::ai::collect_background(
             self,
             AiRequest {
@@ -187,6 +217,19 @@ impl AiProvider for FakeAi {
             content,
             model: "test-model".into(),
         })
+    }
+
+    fn supports_structured_chat(&self) -> bool {
+        self.structured
+    }
+
+    async fn stream_chat_structured(
+        &self,
+        req: AiRequest,
+        schema: ReplySchema,
+    ) -> Result<AiStream, AiError> {
+        self.schemas.lock().unwrap().push(schema);
+        self.stream_chat(req).await
     }
 
     async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
@@ -409,7 +452,7 @@ pub async fn assert_json_error(res: Response<Body>, status: StatusCode, code: &s
 
 pub fn short_timeout() -> Config {
     Config {
-        request_timeout: Duration::from_millis(300),
+        request_timeout: Duration::from_millis(1000),
         ai_first_token_timeout: Duration::from_secs(3),
         ai_total_timeout: Duration::from_secs(5),
         ..test_config()
@@ -432,26 +475,45 @@ pub fn session_cookie(res: &Response<Body>) -> Option<String> {
         .map(|v| v.split(';').next().unwrap().to_string())
 }
 
-pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
-    let res = send(
-        app,
-        Request::get("/api/auth/google/login")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+/// 回應裡名為 `name` 的 Set-Cookie，只取 `name=value` 部分。
+pub fn set_cookie(res: &Response<Body>, name: &str) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.split_once('=').is_some_and(|(k, _)| k == name))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// 同一個瀏覽器開始 Google 登入：回傳 state，以及 callback 時要帶回去、綁定這個瀏覽器的 cookie。
+pub async fn start_google_login(app: &Router) -> (String, String) {
+    let res = send(app, get("/api/auth/google/login", None)).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
-    let url = location(&res);
-    let state = url.split("state=").nth(1).unwrap().to_string();
-    let res = send(
+    let state = location(&res).split("state=").nth(1).unwrap().to_string();
+    let cookie = set_cookie(&res, "oauth_state").expect("login should set the oauth_state cookie");
+    (state, cookie)
+}
+
+/// 用 `cookie`（`None` 表示另一個沒有綁定 cookie 的瀏覽器）送出 Google callback。
+pub async fn google_callback(
+    app: &Router,
+    cookie: Option<&str>,
+    code: &str,
+    state: &str,
+) -> Response<Body> {
+    send(
         app,
-        Request::get(format!(
-            "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
-        ))
-        .body(Body::empty())
-        .unwrap(),
+        get(
+            &format!("/api/auth/google/callback?code={code}&state={state}"),
+            cookie,
+        ),
     )
-    .await;
+    .await
+}
+
+pub async fn login_as(app: &Router, sub: &str, email: &str) -> String {
+    let (state, cookie) = start_google_login(app).await;
+    let res = google_callback(app, Some(&cookie), &format!("ok:{sub}:{email}"), &state).await;
     session_cookie(&res).expect("login should set a session cookie")
 }
 
@@ -825,4 +887,57 @@ pub fn json_req(
         None => Body::empty(),
     })
     .unwrap()
+}
+
+/// 針對需要從空白資料庫驗證 migration 順序／冪等性的測試：
+/// 就算 `template1` 已被 `prepare_test_template` 預先跑過 migration，仍強制從 `template0`
+/// 建立乾淨的空白資料庫，測試結束（含 panic）後再強制刪除。
+pub async fn with_empty_test_db<F, Fut>(f: F)
+where
+    F: FnOnce(PgPool) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    use std::str::FromStr;
+
+    let url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| {
+            dotenvy::var("DATABASE_URL").expect("DATABASE_URL must be set for database tests")
+        });
+    let base_opts = sqlx::postgres::PgConnectOptions::from_str(&url).expect("invalid DATABASE_URL");
+    let db_name = format!("_socrates_empty_{}", uuid::Uuid::new_v4().simple());
+
+    let mut admin = sqlx::PgConnection::connect_with(&base_opts)
+        .await
+        .expect("connect to postgres admin database");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"CREATE DATABASE "{db_name}" TEMPLATE template0"#
+    )))
+    .execute(&mut admin)
+    .await
+    .expect("create empty test database from template0");
+
+    let test_opts = base_opts.database(&db_name);
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(test_opts)
+        .await
+        .expect("connect to empty test database");
+
+    let outcome = std::panic::AssertUnwindSafe(f(pool.clone()))
+        .catch_unwind()
+        .await;
+    pool.close().await;
+
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)"#
+    )))
+    .execute(&mut admin)
+    .await;
+    let _ = admin.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }

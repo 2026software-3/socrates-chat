@@ -22,9 +22,9 @@ use socrates_chat_backend::{
     AppState,
     ai::{AiChunk, AiError, AiProvider, AiRequest, AiStream},
     app,
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
+    auth::password,
     config::Config,
-    identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
-    password,
 };
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
@@ -44,14 +44,14 @@ struct StubIdentity;
 
 #[async_trait]
 impl IdentityProvider for StubIdentity {
-    fn start(&self) -> AuthRequest {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
         let n = uuid::Uuid::new_v4();
-        AuthRequest {
+        Ok(AuthRequest {
             url: format!("https://idp.invalid/authorize?state=st-{n}"),
             state: format!("st-{n}"),
             nonce: format!("nonce-{n}"),
             pkce_verifier: format!("verifier-{n}"),
-        }
+        })
     }
 
     async fn finish(
@@ -152,11 +152,22 @@ impl Seeder {
             .expect("login redirects")
             .to_string();
         let state = url.split("state=").nth(1).expect("state in redirect");
+        // 同一個瀏覽器：帶回登入時拿到的 oauth_state cookie（state 綁定瀏覽器，S-08.2）
+        let bound = res
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|v| v.starts_with("oauth_state="))
+            .and_then(|v| v.split(';').next())
+            .expect("login binds the state to this browser")
+            .to_string();
         let res = self
             .call(
                 Request::get(format!(
                     "/api/auth/google/callback?code=ok:{sub}:{email}&state={state}"
                 ))
+                .header(header::COOKIE, bound)
                 .body(Body::empty())
                 .expect("valid request"),
             )

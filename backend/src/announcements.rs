@@ -331,7 +331,7 @@ async fn audit(pool: &PgPool, actor: Uuid, action: &str, target: &str) -> Result
 }
 
 async fn translate(state: &AppState, language: &str, text: &str) -> Option<String> {
-    crate::telemetry::in_component_span("ai", "announcement_translation", async {
+    crate::observability::telemetry::in_component_span("ai", "announcement_translation", async {
         let started = std::time::Instant::now();
         let request = AiRequest {
             system: format!(
@@ -502,8 +502,8 @@ pub fn schedule_retry(state: &AppState, id: Uuid) -> bool {
         return false;
     };
     let state = state.clone();
-    tokio::spawn(crate::diagnostics::inherit_request(
-        crate::telemetry::in_component_span(
+    tokio::spawn(crate::observability::diagnostics::inherit_request(
+        crate::observability::telemetry::in_component_span(
             "background_job",
             "announcement_translation",
             async move {

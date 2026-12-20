@@ -5,17 +5,38 @@ import {
   type RealtimeCloseReason,
   type RealtimePhase,
   type RealtimeSession,
+  type RealtimeTurnNotice,
 } from '@/features/chat/voice/realtime/realtime-session'
 import type { VoiceTurn, VoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
 
 export type RealtimeHost = {
   conversationId: string
+  /** 學生目前的介面語言；語音開始後換了語言就結束這場語音，重新開始時改用新語言。 */
+  language: string
   turns: VoiceTurns
   appendStudent: (text: string, options: { followUp: boolean }) => void
   onSettled: () => void
 }
 
-export type RealtimeNotice = 'realtimeLost' | 'replyFailed' | 'classroomUnavailable' | 'permission' | 'device' | 'unavailable'
+export type RealtimeNotice =
+  | 'realtimeLost'
+  | 'replyFailed'
+  | 'classroomUnavailable'
+  | 'permission'
+  | 'device'
+  | 'unavailable'
+  | RealtimeTurnNoticeKey
+
+/** 語音還在進行時的提醒（會話沒有結束）；學生說下一句話就自動收起來。 */
+type RealtimeTurnNoticeKey = 'noSpeech' | 'recognitionFailed' | 'turnRetry' | 'reconnected'
+
+const TURN_NOTICES: Record<RealtimeTurnNotice, RealtimeTurnNoticeKey> = {
+  noSpeech: 'noSpeech',
+  recognitionFailed: 'recognitionFailed',
+  turnFailed: 'turnRetry',
+  reconnected: 'reconnected',
+}
+const TRANSIENT_NOTICES: RealtimeNotice[] = Object.values(TURN_NOTICES)
 
 export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: boolean, onUnreachable: () => void) {
   const [active, setActive] = useState(false)
@@ -25,6 +46,7 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
   const [microphone, setMicrophone] = useState<MicrophoneDiagnostics>()
 
   const sessionRef = useRef<RealtimeSession>(undefined)
+  const sessionLanguageRef = useRef<string>(undefined)
   const turnRef = useRef<VoiceTurn>(undefined)
   const unansweredRef = useRef(false)
   const fallbackRef = useRef(onUnreachable)
@@ -49,12 +71,17 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     setNotice(undefined)
     setActive(true)
     unansweredRef.current = false
+    sessionLanguageRef.current = host.language
     sessionRef.current = createRealtimeSession(
       host.conversationId,
+      host.language,
       {
         onPhase: setPhase,
         onMicrophone: setMicrophone,
+        onNotice: (turnNotice) => setNotice(TURN_NOTICES[turnNotice]),
         onTranscript(text) {
+          // 學生又說話了：上一個「沒聽到／再說一次」的提醒已經過時
+          setNotice((current) => (current && TRANSIENT_NOTICES.includes(current) ? undefined : current))
           endTurn()
           turnRef.current = host.turns.begin()
           host.appendStudent(text, { followUp: unansweredRef.current })
@@ -92,7 +119,13 @@ export function useRealtimeVoice(host: RealtimeHost | undefined, interruptible: 
     sessionRef.current = undefined
     endTurn()
     setActive(false)
+    setNotice((current) => (current && TRANSIENT_NOTICES.includes(current) ? undefined : current))
   }, [endTurn])
+
+  const language = host?.language
+  useEffect(() => {
+    if (sessionRef.current && language !== sessionLanguageRef.current) stop()
+  }, [language, stop])
 
   useEffect(
     () => () => {

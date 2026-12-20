@@ -149,15 +149,15 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| S01 我的教室 | 尚無路由（目前 `/` 依教室分組列出活動） | `student` | `student/available-page.test.tsx` | #681 | 已重畫 |
-| S02 教室活動 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681 | 已重畫 |
-| S03 個人練習 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681 | 已重畫 |
+| S01 我的教室 | `/` | `student/my-classrooms-page.tsx` | `student/my-classrooms-page.test.tsx` | #681 | 已重畫 |
+| S02 教室活動 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681 | 已重畫 |
+| S03 個人練習 | `/practice` | `student/practice-page.tsx` | `student/practice-page.test.tsx` | #681 | 已重畫 |
 | S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | `chat/conversation-list-page.test.tsx` | #681 | 已重畫 |
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
-| S06 成就圖鑑 | 尚無路由 | — | — | #682（待確認） | 已重畫 |
-| S07 點數紀錄 | 尚無路由 | — | — | #682 | 已重畫 |
-| S08 我的蘇格拉底 | 尚無路由 | — | — | #682 | 已重畫 |
-| S09 換裝 | 尚無路由 | — | — | #682（待確認） | 已重畫 |
+| S06 成就圖鑑 | 尚無路由 | — | — | #94 | 已重畫 |
+| S07 點數紀錄 | 尚無路由 | — | — | #999 | 已重畫 |
+| S08 我的蘇格拉底 | `/companion` | — | — | #92（待確認） | 已重畫 |
+| S09 換裝 | `/companion/dress` | — | — | #92（待確認） | 已重畫 |
 | S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | —（待確認） | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
@@ -258,12 +258,12 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| R01 教室活動列表 | `/` | `student/available-page.tsx` | `student/available-page.test.tsx` | #681（待確認） | 已重畫 |
+| R01 教室活動列表 | `/classrooms/:classroomId/activities` | `student/classroom-activities.tsx` | `student/classroom-activities.test.tsx` | #681（待確認） | 已重畫 |
 | R02 活動詳細 | `/topics/:topicId`（暫對應題目詳情頁） | `student/topic-detail-page.tsx` | `student/topic-detail-page.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
 | R03 使用指引 | 尚無路由 | — | — | —（待確認） | 已重畫 |
-| R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`dashboard/profile-form.test.tsx`<br>`dashboard/change-password.test.tsx` | #685 | 已重畫 |
-| R05 統計資料 | `/account`（個人檔案的頁籤） | `dashboard` | `dashboard/dashboard.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
-| R06 隱私設定與預覽 | 尚無路由（將是 `/account` 的頁籤） | — | — | #685 | 已重畫，含提案 |
+| R04 個人檔案 | `/account` | `account` | `account/account.test.tsx`<br>`account/student-profile.test.tsx` | #685 | 已重畫 |
+| R05 統計資料 | `/account`（個人檔案的頁籤，`?tab=stats`） | `dashboard` | `dashboard/dashboard.test.tsx` | #685 | 已重畫，部分狀態尚未重畫 |
+| R06 隱私設定與預覽 | `/account`（個人檔案的頁籤，`?tab=privacy`） | `dashboard/privacy-settings.tsx` | `account/account.test.tsx` | #685 | 已重畫，含提案 |
 | R07 未儲存離開提醒 | — | — | — | #685 | 僅提案 |
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx`<br>`chat/radar-chart.test.tsx` | —（待確認） | 已重畫 |
@@ -669,8 +669,8 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 - [02] 對話 完成討論與結束確認：結束流程的彈窗沒有寫在 #683 或 #684，暫歸 #683（同一頁）。
 - [02] 對話 結束後唯讀對話（學生）：#683、#684 都沒有點名「結束後・唯讀對話」，暫歸 #683。
 - [02] 對話 授課教師唯讀對話：#687 寫「教師唯讀檢視」、#689 寫「對話原文」（[05] E23），兩張都可能負責，需決定一張。
-- [03] 學生 S06 成就圖鑑：#682 只寫「點數與任務（手機任務與成就兩欄）」，獨立的成就圖鑑頁沒有負責 Issue。
-- [03] 學生 S09 換裝：#682 的「我的蘇格拉底（外觀切換、配戴）」可能包含換裝頁，需確認。
+- [03] 學生 S08 我的蘇格拉底：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
+- [03] 學生 S09 換裝：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
 - [03] 學生 S10 商店：商店（現在的「兌換部件」`/parts`）沒有列在 #681、#682，沒有負責 Issue。
 - [04] 成果 R01 教室活動列表：與 [03] S02 教室活動重疊；#685 沒有點名 R01，暫歸 #681，需確認以哪一份為準。
 - [04] 成果 R03 使用指引：使用指引沒有負責 Issue，也還沒有路由。
@@ -692,6 +692,7 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 | 路由 | 檔案 | 用途 |
 | --- | --- | --- |
+| `/practice/:topicId` | `student/topic-detail-page.tsx` | 個人練習題目詳情，沿用題目詳情元件，沒有專屬畫稿 |
 | `/complaint` | `complaints/complaint-page.tsx` | 客訴（S-17） |
 | `/admin/admins` | `admin/admins-page.tsx` | 管理者管理（S-08.2） |
 | `/admin/complaints` | `complaints/admin-complaints-page.tsx` | 管理者客訴列表 |
@@ -701,6 +702,8 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | `/admin/diagnostics/fingerprints` | `admin/error-fingerprints-page.tsx` | 錯誤指紋（F-42.4，尚無 Figma 畫面，待設計確認） |
 | `/admin/traces` | `admin/traces-page.tsx` | 慢請求清單（F-42.4，尚無 Figma 畫面，待設計確認） |
 | `/admin/traces/:traceId` | `admin/trace-detail-page.tsx` | Span 瀑布圖（F-42.4，尚無 Figma 畫面，待設計確認） |
+| `/admin/ai-jobs` | `admin/admin-ai-jobs-page.tsx` | AI 任務監控（沿用 Vedute 元件與殼層） |
+| `/admin/audit-logs` | `admin/audit-logs-page.tsx` | 稽核紀錄（沿用 Vedute 元件與殼層） |
 | `/admin/announcements` | `announcements/admin-announcements-page.tsx` | 公告與維護模式（S-15） |
 | `/admin/system-ai` | `keys/system-ai-page.tsx` | 系統 AI 設定 |
 | `/admin/teachers/keys` | `keys/admin-keys-page.tsx` | 教師金鑰 |

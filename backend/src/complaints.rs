@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    auth::store::display_name_sql,
     auth::{CurrentUser, RequireAdmin},
-    auth_store::display_name_sql,
     error::ApiError,
     mail::{self, ComplaintMail},
 };
@@ -142,9 +142,11 @@ pub(crate) async fn submit(
 
     // 背景寄信：不讓提交者等 SMTP，失敗也不回錯給提交者
     let state = state.clone();
-    tokio::spawn(crate::diagnostics::inherit_request(async move {
-        deliver(&state, id).await;
-    }));
+    tokio::spawn(crate::observability::diagnostics::inherit_request(
+        async move {
+            deliver(&state, id).await;
+        },
+    ));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -155,6 +157,10 @@ pub(crate) struct ComplaintView {
     category: String,
     description: String,
     conversation_id: Option<Uuid>,
+    /// 提交者內部識別碼，供管理員跳轉診斷紀錄（不含個資）
+    user_id: Uuid,
+    /// 若附有對話編號則帶出所屬教室內部識別碼
+    classroom_id: Option<Uuid>,
     created_at: DateTime<Utc>,
     /// `open` 或 `resolved`
     status: String,
@@ -171,7 +177,8 @@ pub(crate) struct ComplaintView {
 macro_rules! view_select {
     ($tail:literal) => {
         concat!(
-            "SELECT c.id, c.category, c.description, c.conversation_id, c.created_at, c.status, c.mail_status,
+            "SELECT c.id, c.category, c.description, c.conversation_id, c.user_id, cv.classroom_id,
+                    c.created_at, c.status, c.mail_status,
                     ",
             display_name_sql!("u"),
             " AS submitter_name, c.submitter_role, cl.name AS classroom_name
@@ -299,9 +306,11 @@ pub(crate) async fn resend(
 ) -> Result<StatusCode, ApiError> {
     if claim_send(&state, id).await? {
         let state = state.clone();
-        tokio::spawn(crate::diagnostics::inherit_request(async move {
-            deliver(&state, id).await;
-        }));
+        tokio::spawn(crate::observability::diagnostics::inherit_request(
+            async move {
+                deliver(&state, id).await;
+            },
+        ));
     } else {
         // 沒搶到：不是不存在，就是已經有寄信在進行（連點），這次不再寄第二封
         let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM complaints WHERE id = $1")
@@ -386,7 +395,7 @@ async fn set_mail_status(state: &AppState, id: Uuid, status: &str) {
 /// 寄出一則客訴的通知信並記下結果（`sent`／`failed`／`skipped`）。
 /// 日誌只有客訴編號與結果的類別：不記描述、收件信箱或 SMTP 憑證。
 pub async fn deliver(state: &AppState, id: Uuid) {
-    crate::telemetry::in_component_span("mail", "complaint_deliver", async {
+    crate::observability::telemetry::in_component_span("mail", "complaint_deliver", async {
         let job_metric = state.metrics.track_background_job("complaint_mail");
         let Some(config) = state.config.smtp.as_ref() else {
             set_mail_status(state, id, "skipped").await;

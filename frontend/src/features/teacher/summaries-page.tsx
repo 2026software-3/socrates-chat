@@ -62,8 +62,9 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
     setTranslationError(null)
     try {
       const local = await translateInBrowser(row.language, lang, [row.stance ?? '', row.reasons ?? ''])
-      if (local) {
-        setTranslation({ language: lang, stance: local[0], reasons: local[1] })
+      const [stance, reasons] = local ?? []
+      if (stance !== undefined && reasons !== undefined) {
+        setTranslation({ language: lang, stance, reasons })
         setShowOriginal(false)
         return
       }
@@ -90,7 +91,7 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
             <div className="min-w-0">
               <p className="font-medium break-words">
                 {linkStudent ? (
-                  <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} className="underline-offset-4 hover:underline">
+                  <Link to={`${base}/${row.classroom_id}/students/${row.student_user_id}`} className="decoration-chalk underline-offset-4 hover:underline">
                     {row.student_name ?? t('teacher.summaries.unnamed')}
                   </Link>
                 ) : (
@@ -120,7 +121,7 @@ export function SummaryCard({ row, linkStudent = true }: { row: TeacherSummary; 
           ) : null}
           <Link
             to={`${base}/${row.classroom_id}/conversations/${row.conversation_id}`}
-            className="text-sm underline-offset-4 hover:underline"
+            className="text-sm decoration-chalk underline-offset-4 hover:underline"
           >
             {t('teacher.summaries.viewTranscript')}
           </Link>
@@ -151,7 +152,7 @@ export function SummariesPage() {
   const [draft, setDraft] = useState('')
   const [search, setSearch] = useState('')
   const [cursors, setCursors] = useState<(string | null)[]>([null])
-  const cursor = cursors[cursors.length - 1]
+  const cursor = cursors.at(-1) ?? null
 
   function submit(e: FormEvent) {
     e.preventDefault()

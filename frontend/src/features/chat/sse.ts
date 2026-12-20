@@ -1,4 +1,4 @@
-import { ApiError, apiErrorFrom, isAbortError } from '@/lib/api'
+import { api, ApiError, apiErrorFrom, isAbortError } from '@/lib/api'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import type { SentMessage, StreamDone } from '@/lib/types'
 
@@ -119,18 +119,11 @@ async function* openStream(url: string, init: RequestInit, signal?: AbortSignal)
 }
 
 async function* openStreamUnnotified(url: string, init: RequestInit, signal?: AbortSignal): AsyncGenerator<SendEvent> {
-  let res: Response
-  try {
-    res = await fetch(url, {
-      credentials: 'same-origin',
-      ...init,
-      headers: { Accept: 'text/event-stream', ...init.headers },
-      signal,
-    })
-  } catch (e) {
-    if (isAbort(e, signal)) throw e
-    throw new ApiError(0, 'network', '')
-  }
+  const res = await api.requestResponse(url, {
+    ...init,
+    headers: { Accept: 'text/event-stream', ...init.headers },
+    signal,
+  })
   if (!res.ok) throw await apiErrorFrom(res)
   if (!res.body) throw new ApiError(0, 'network', '')
 
@@ -159,7 +152,7 @@ async function* openStreamUnnotified(url: string, init: RequestInit, signal?: Ab
 
 export function sendMessage(
   conversationId: string,
-  body: { content: string; source: string },
+  body: { content: string; source: string; language?: string },
   signal?: AbortSignal,
 ): AsyncGenerator<SendEvent> {
   return openStream(
@@ -173,4 +166,18 @@ export async function* streamReply(conversationId: string, signal?: AbortSignal)
   for await (const ev of openStream(`/api/conversations/${conversationId}/stream`, {}, signal)) {
     if (ev.type !== 'sent') yield ev
   }
+}
+
+/** 編輯先前的學生訊息（回退＝編輯，S-02.5）：事件與一般送出相同，先回改寫好的訊息再串流新回覆。 */
+export function editMessage(
+  conversationId: string,
+  messageId: string,
+  body: { content: string; last_message_id: string; language?: string },
+  signal?: AbortSignal,
+): AsyncGenerator<SendEvent> {
+  return openStream(
+    `/api/conversations/${conversationId}/messages/${messageId}/edit`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    signal,
+  )
 }

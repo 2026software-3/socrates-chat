@@ -17,7 +17,16 @@ const here = () => screen.getByTestId('location').textContent
 async function visit(roles: Partial<Roles>, url: string) {
   server.use(
     http.get('/api/dashboard/me', () =>
-      HttpResponse.json({ total_conversations: 0, completed: 0, total_turns: 0, recent: [] }),
+      HttpResponse.json({
+        total_conversations: 0,
+        completed: 0,
+        total_turns: 0,
+        in_progress: 0,
+        conversations_30d: 0,
+        conversations_7d: 0,
+        points_earned: 0,
+        recent: [],
+      }),
     ),
   )
   mockMe(makeMe(roles))
@@ -28,7 +37,7 @@ async function visit(roles: Partial<Roles>, url: string) {
     </>,
     { route: url },
   )
-  await screen.findByRole('heading', { level: 1, name: '帳號' })
+  await screen.findByRole('heading', { level: 1, name: roles.student ? '個人檔案' : '帳號' })
 }
 
 describe('the retired /dashboard URL', () => {

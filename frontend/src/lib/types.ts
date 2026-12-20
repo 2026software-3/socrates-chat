@@ -2,6 +2,12 @@ import type { Lang } from '@/i18n/define'
 
 export type Roles = { admin: boolean; teacher: boolean; student: boolean }
 
+export type EnrolledClassroom = {
+  id: string
+  name: string
+  is_archived: boolean
+}
+
 export type Me = {
   id: string
   email: string | null
@@ -11,6 +17,7 @@ export type Me = {
   must_change_password: boolean
   can_change_password: boolean
   roles: Roles
+  classrooms: EnrolledClassroom[]
 }
 
 export type Topic = {
@@ -49,7 +56,14 @@ export type TopicProgress = {
   summary_ready: boolean
 }
 
-export type StudentActivity = Activity & { title_pending?: boolean; description_pending?: boolean; classroom_name: string; topics: TopicProgress[]; completed: boolean }
+export type StudentActivity = Activity & {
+  title_pending?: boolean
+  description_pending?: boolean
+  classroom_name: string
+  publisher_name?: string | null
+  topics: TopicProgress[]
+  completed: boolean
+}
 
 export type Available = { activities: StudentActivity[]; topics: Topic[] }
 
@@ -58,6 +72,8 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
+  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  conversation_number: number
   activity_id: string | null
   activity_title: string | null
   topic_id: string | null
@@ -93,11 +109,43 @@ export type ConversationDetail = Conversation & {
   generating: boolean
   voice_realtime: boolean
   guiding_questions: string[]
+  /** 請學生考慮結束：已達 AI 可收尾的條件（維度對話含六維覆蓋），或 AI 已道別但對話未結束 */
+  suggest_end: boolean
 }
 
 export type SentMessage = Message & { auto_ended: boolean }
 
 export type SummaryStatus = 'pending' | 'ready' | 'failed'
+
+export type RecommendationSource = 'teacher_list' | 'google_books' | 'open_library'
+export type RecommendationEdition = {
+  book_id: string | null
+  title: string
+  authors: string | null
+  language: string | null
+  publication_year: string | null
+  isbn: string | null
+  source_url: string | null
+  external_sources: { source: string; source_id: string }[]
+}
+export type RecommendationReference = {
+  work_id: string | null
+  source: RecommendationSource
+  editions: RecommendationEdition[]
+}
+export type BookRecommendation = RecommendationReference & {
+  teacher_recommended: boolean
+  reason: string
+  question: string
+}
+export type RecommendationView = {
+  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  recommendations: BookRecommendation[]
+  teacher_reference_list: RecommendationReference[]
+  error_code: string | null
+  retry_at: string | null
+  can_retry: boolean
+}
 
 export type SummaryView = {
   status: SummaryStatus
@@ -123,7 +171,21 @@ export type LocalizedText = { zh_tw: string; en: string; es: string }
 
 export type RadarDimension = { id: string; name: LocalizedText; description: LocalizedText }
 
+export type ExplorationView = {
+  /** null: uncapped axis evidence; absent: legacy cap 100. */
+  axis_cap?: number | null
+  schema_version: string
+  parameter_version: string | null
+  status: 'complete' | 'partial' | 'unavailable'
+  experimental: boolean
+  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[]; status: 'active' | 'superseded' }[]
+  remaining_questions: { id: string; branch_id: string; question: string; critical: boolean }[]
+  termination_reason: string | null
+}
+
 export type RadarView = {
+  exploration?: ExplorationView
+  /** Absent only for older servers; stance allows unknown (omitted) dimension scores. */
   scale?: 'legacy' | 'stance'
   status: RadarStatus
   retryable: boolean
@@ -206,6 +268,10 @@ export type PersonalDashboard = {
   total_conversations: number
   total_turns: number
   completed: number
+  in_progress: number
+  conversations_30d: number
+  conversations_7d: number
+  points_earned: number
   recent: {
     conversation_id: string
     title: string
@@ -323,6 +389,16 @@ export type ClassroomAiSettings = {
   fallbacks: ModelRef[]
   confirmed_providers: string[]
   pending_job?: string | null
+}
+
+export type StudentBook = {
+  id: string
+  title: string
+  authors: string | null
+  isbn: string | null
+  source_url: string | null
+  description: string | null
+  recommendation_note: string | null
 }
 
 export type SystemAiKey = {

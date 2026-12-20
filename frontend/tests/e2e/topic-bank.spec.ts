@@ -11,7 +11,7 @@ const pagination = (page: Page) => page.getByRole('navigation', { name: '題目�
 const more = (entry: Locator) => entry.getByRole('button', { name: /更多操作/ })
 
 async function open(page: Page, role: 'teacher' | 'admin' = 'teacher', scenario = 'list') {
-  await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [TOPIC_BANK_SCENARIO, scenario])
+  await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [TOPIC_BANK_SCENARIO, scenario] as const)
   await page.goto(path(role))
 }
 
@@ -161,8 +161,8 @@ test.describe('topic bank behavior', () => {
     await expect(status(page)).toBeFocused()
     await expect(status(page)).toHaveCSS('background-size', /^100% /)
     await selectStatus(page, '已停用')
-    await expect(row(page, TOPIC_TITLES[1])).toBeVisible()
-    await expect(row(page, TOPIC_TITLES[0])).toHaveCount(0)
+    await expect(row(page, TOPIC_TITLES[1]!)).toBeVisible()
+    await expect(row(page, TOPIC_TITLES[0]!)).toHaveCount(0)
     await expect(page.getByText('顯示 1 / 12 個題目')).toBeVisible()
     await expect(pager).toHaveCount(0)
     await search(page).fill('不存在的題目')
@@ -174,12 +174,12 @@ test.describe('topic bank behavior', () => {
   test('existing forms, cancellation, state updates and menu destinations remain reachable', async ({ page, loginAs }) => {
     await loginAs('teacher')
     await open(page)
-    const entry = row(page, TOPIC_TITLES[0])
+    const entry = row(page, TOPIC_TITLES[0]!)
     await page.getByRole('button', { name: '+ 新增題目' }).click()
     await expect(page.getByRole('dialog', { name: '新增題目' })).toBeVisible()
     await page.keyboard.press('Escape')
     await entry.getByRole('button', { name: /編輯/ }).click()
-    await expect(page.getByRole('dialog').getByLabel('題目名稱')).toHaveValue(TOPIC_TITLES[0])
+    await expect(page.getByRole('dialog').getByLabel('題目名稱')).toHaveValue(TOPIC_TITLES[0]!)
     await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
 
     const stateButton = (action: string) => entry.getByRole('button', { name: new RegExp(`^${action}「`) })
@@ -196,7 +196,7 @@ test.describe('topic bank behavior', () => {
 
     await more(entry).click()
     await page.getByRole('menuitem', { name: '預設書單' }).click()
-    await expect(page.getByRole('dialog', { name: `「${TOPIC_TITLES[0]}」書單` })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: `「${TOPIC_TITLES[0]!}」書單` })).toBeVisible()
     await page.keyboard.press('Escape')
     await more(entry).click()
     await page.getByRole('menuitem', { name: '雷達維度' }).click()
@@ -206,7 +206,7 @@ test.describe('topic bank behavior', () => {
   test('failed PATCH rolls back the status', async ({ page, loginAs }) => {
     await loginAs('admin')
     await open(page, 'admin', 'patch-error')
-    const entry = row(page, TOPIC_TITLES[0])
+    const entry = row(page, TOPIC_TITLES[0]!)
     await entry.getByRole('button', { name: /停用「/ }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: '停用題目' }).click()
     await expect(page.getByRole('alert')).toContainText('系統發生錯誤，請稍後再試。')
