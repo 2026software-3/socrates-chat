@@ -274,19 +274,21 @@ export function TopicsPage() {
                     }}
                   />
                 </div>
-                <Select
-                  label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
-                  options={[
-                    { value: 'all', label: t('admin.topics.statusAll') },
-                    { value: 'active', label: t('admin.topics.statusActive') },
-                    { value: 'inactive', label: t('admin.topics.inactive') },
-                  ]}
-                  value={status}
-                  onValueChange={(value) => {
-                    setStatus(value)
-                    setPage(1)
-                  }}
-                />
+                <div className="md:w-48 md:shrink-0">
+                  <Select
+                    label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
+                    options={[
+                      { value: 'all', label: t('admin.topics.statusAll') },
+                      { value: 'active', label: t('admin.topics.statusActive') },
+                      { value: 'inactive', label: t('admin.topics.inactive') },
+                    ]}
+                    value={status}
+                    onValueChange={(value) => {
+                      setStatus(value)
+                      setPage(1)
+                    }}
+                  />
+                </div>
               </div>
               <div className="type-note flex flex-wrap gap-x-3 text-ink-soft md:col-start-1 md:row-start-1" aria-live="polite">
                 <span>
