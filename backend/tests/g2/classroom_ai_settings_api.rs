@@ -11,9 +11,9 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
-    ai_providers::{ModelCheckError, ModelVerifier, Provider},
+    ai::providers::{ModelCheckError, ModelVerifier, Provider},
     app,
-    teacher_key_crypto::KeyCipher,
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 

@@ -110,4 +110,11 @@ export const dialogueHandlers = [
     return stream(request.signal, 'normal', makeMessage({ id: 'preview-sent', content }))
   }),
   http.get('/api/conversations/dialogue-:scenario/stream', ({ request }) => stream(request.signal, 'normal')),
+  http.post('/api/conversations/dialogue-:scenario/messages/:messageId/edit', async ({ params, request }) => {
+    if (params.scenario === 'changed') {
+      return HttpResponse.json({ error: { code: 'conversation_changed', request_id: 'dialogue-e2e' } }, { status: 409 })
+    }
+    const { content } = await request.json() as { content: string }
+    return stream(request.signal, String(params.scenario), makeMessage({ id: String(params.messageId), content }))
+  }),
 ]

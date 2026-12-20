@@ -1,3 +1,12 @@
+pub mod editions;
+pub mod import;
+pub mod recommendations;
+pub mod sources;
+pub mod store;
+pub mod verifications;
+pub mod web_search;
+pub mod works;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -12,7 +21,7 @@ use crate::{
     AppState,
     accounts::{confirmation, ensure_confirmed},
     auth::{CurrentUser, RequireAdmin, RequireStudent, RequireTeacher},
-    book_store::{self, Book, BookData, BookImpact, BookWork, StudentBook},
+    books::store::{Book, BookData, BookImpact, BookWork, StudentBook},
     error::{ApiError, ErrorBody},
 };
 
@@ -215,9 +224,7 @@ pub(crate) async fn list(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Vec<Book>>, ApiError> {
     let q = query_text(&query, false)?;
-    Ok(Json(
-        book_store::list(&state.pool, q, None, i64::MAX).await?,
-    ))
+    Ok(Json(store::list(&state.pool, q, None, i64::MAX).await?))
 }
 
 #[utoipa::path(get, path="/api/books/{id}", tag="books", summary="查看共用書目", params(("id"=Uuid, Path)), responses((status=200, description="書目", body=Book), crate::error::CommonErrors))]
@@ -227,7 +234,7 @@ pub(crate) async fn read(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Book>, ApiError> {
     Ok(Json(
-        book_store::get(&state.pool, id)
+        store::get(&state.pool, id)
             .await?
             .ok_or_else(ApiError::not_found)?,
     ))
@@ -241,8 +248,8 @@ pub(crate) async fn create(
 ) -> Result<(StatusCode, Json<Book>), ApiError> {
     let data = normalize_book(data)?;
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
-    let book = book_store::create(&mut *tx, Some(cu.user.id), &data).await?;
+    store::lock_catalog(&mut tx).await?;
+    let book = store::create(&mut *tx, Some(cu.user.id), &data).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(book)))
 }
@@ -255,7 +262,7 @@ async fn lock_book(conn: &mut PgConnection, id: Uuid) -> Result<Book, ApiError> 
     if exists.is_none() {
         return Err(ApiError::not_found());
     }
-    book_store::get(&mut *conn, id)
+    store::get(&mut *conn, id)
         .await?
         .ok_or_else(ApiError::not_found)
 }
@@ -268,13 +275,13 @@ pub(crate) async fn update(
     Json(data): Json<BookData>,
 ) -> Result<Json<Book>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
+    store::lock_catalog(&mut tx).await?;
     let old = lock_book(&mut tx, id).await?;
     if !cu.roles.admin && old.created_by != Some(cu.user.id) {
         return Err(ApiError::no_permission());
     }
     let data = normalize_book(data)?;
-    let book = book_store::update_owned(&mut *tx, id, cu.user.id, cu.roles.admin, &data)
+    let book = store::update_owned(&mut *tx, id, cu.user.id, cu.roles.admin, &data)
         .await?
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
@@ -287,7 +294,7 @@ pub(crate) async fn student_activity_list(
     State(state): State<AppState>,
     Path((id, topic)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Vec<StudentBook>>, ApiError> {
-    if !crate::activity_store::is_activity_topic_visible_to_student(
+    if !crate::catalog::activity_store::is_activity_topic_visible_to_student(
         &state.pool,
         id,
         topic,
@@ -298,7 +305,7 @@ pub(crate) async fn student_activity_list(
         return Err(ApiError::not_found());
     }
     Ok(Json(
-        book_store::student_activity_books(&state.pool, id, topic, &cu.user.language).await?,
+        store::student_activity_books(&state.pool, id, topic, &cu.user.language).await?,
     ))
 }
 
@@ -314,8 +321,8 @@ pub(crate) async fn set_status(
     Json(data): Json<BookStatus>,
 ) -> Result<Json<Book>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
-    let book = book_store::set_active(&mut *tx, id, data.is_active)
+    store::lock_catalog(&mut tx).await?;
+    let book = store::set_active(&mut *tx, id, data.is_active)
         .await?
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
@@ -329,11 +336,11 @@ pub(crate) async fn deletion_impact(
     Path(id): Path<Uuid>,
 ) -> Result<Json<BookImpact>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
-    book_store::get(&mut *tx, id)
+    store::lock_catalog(&mut tx).await?;
+    store::get(&mut *tx, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let impact = book_store::impact(&mut *tx, id).await?;
+    let impact = store::impact(&mut *tx, id).await?;
     tx.commit().await?;
     Ok(Json(impact))
 }
@@ -350,22 +357,22 @@ pub(crate) async fn remove(
     body: Result<Json<DeleteBook>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
+    store::lock_catalog(&mut tx).await?;
     let book = lock_book(&mut tx, id).await?;
     ensure_confirmed(&confirmation(body)?.confirm_title, &book.title)?;
-    book_store::delete(&mut *tx, id).await?;
+    store::delete(&mut *tx, id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[utoipa::path(get, path="/api/books/search", tag="books", summary="搜尋外部書目（不寫入書庫）", params(("q"=String, Query, description="書名、作者或 ISBN；最多 1000 字元")), responses((status=200, description="待教師選定版本的候選；正常無結果為空陣列", body=Vec<crate::book_sources::BookCandidate>), (status=400, description="invalid_filter", body=ErrorBody), (status=503, description="book_source_unavailable；保留手填內容", body=ErrorBody), crate::error::CommonErrors))]
+#[utoipa::path(get, path="/api/books/search", tag="books", summary="搜尋外部書目（不寫入書庫）", params(("q"=String, Query, description="書名、作者或 ISBN；最多 1000 字元")), responses((status=200, description="待教師選定版本的候選；正常無結果為空陣列", body=Vec<crate::books::sources::BookCandidate>), (status=400, description="invalid_filter", body=ErrorBody), (status=503, description="book_source_unavailable；保留手填內容", body=ErrorBody), crate::error::CommonErrors))]
 pub(crate) async fn search(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
-) -> Result<Json<Vec<crate::book_sources::BookCandidate>>, ApiError> {
+) -> Result<Json<Vec<crate::books::sources::BookCandidate>>, ApiError> {
     let q = query_text(&query, true)?.ok_or_else(ApiError::invalid_filter)?;
-    let result = crate::telemetry::in_component_span(
+    let result = crate::observability::telemetry::in_component_span(
         "book_source",
         "book_search",
         state.book_source.search(q),
@@ -384,7 +391,7 @@ pub(crate) async fn search(
             state
                 .metrics
                 .record_book_source_lookup(err.provider.as_str(), err.class.code());
-            crate::diagnostics::book_source_failure(
+            crate::observability::diagnostics::book_source_failure(
                 &state,
                 "book_search",
                 cu.user.id,
@@ -403,9 +410,9 @@ pub(crate) async fn search(
 
 fn normalize_book_provider(source: &str) -> &'static str {
     if source.eq_ignore_ascii_case("google books") || source == "google_books" {
-        crate::book_sources::BookProvider::GoogleBooks.as_str()
+        crate::books::sources::BookProvider::GoogleBooks.as_str()
     } else if source.eq_ignore_ascii_case("open library") || source == "open_library" {
-        crate::book_sources::BookProvider::OpenLibrary.as_str()
+        crate::books::sources::BookProvider::OpenLibrary.as_str()
     } else {
         "other"
     }
@@ -440,7 +447,7 @@ pub(crate) async fn topic_list(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<BookWork>>, ApiError> {
     topic_exists(&state.pool, id).await?;
-    Ok(Json(book_store::topic_books(&state.pool, id).await?))
+    Ok(Json(store::topic_books(&state.pool, id).await?))
 }
 
 #[utoipa::path(put, path="/api/topics/{id}/books", tag="books", summary="取代題目預設書單（不影響既有活動副本）", params(("id"=Uuid, Path)), request_body=BookListInput, responses((status=200, description="更新後書單", body=Vec<BookWork>), (status=400, description="invalid_book", body=ErrorBody), crate::error::CommonErrors))]
@@ -452,7 +459,7 @@ pub(crate) async fn replace_topic_list(
 ) -> Result<Json<Vec<BookWork>>, ApiError> {
     validate_ids(&data.work_ids)?;
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
+    store::lock_catalog(&mut tx).await?;
     if sqlx::query_scalar::<_, Uuid>("SELECT id FROM topics WHERE id=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -461,10 +468,10 @@ pub(crate) async fn replace_topic_list(
     {
         return Err(ApiError::not_found());
     }
-    if !book_store::replace_topic_books(&mut tx, id, &data.work_ids).await? {
+    if !store::replace_topic_books(&mut tx, id, &data.work_ids).await? {
         return Err(ApiError::bad_request("invalid_book", "書目不存在或已停用"));
     }
-    let rows = book_store::topic_books(&mut *tx, id).await?;
+    let rows = store::topic_books(&mut *tx, id).await?;
     tx.commit().await?;
     Ok(Json(rows))
 }
@@ -489,9 +496,7 @@ pub(crate) async fn activity_list(
     Path((id, topic)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Vec<BookWork>>, ApiError> {
     visible_activity_topic(&state.pool, &cu, id, topic).await?;
-    Ok(Json(
-        book_store::activity_books(&state.pool, id, topic).await?,
-    ))
+    Ok(Json(store::activity_books(&state.pool, id, topic).await?))
 }
 
 #[utoipa::path(put, path="/api/activities/{id}/topics/{topic_id}/books", tag="books", summary="取代活動內單一題目書單（不回寫題目預設書單）", params(("id"=Uuid, Path), ("topic_id"=Uuid, Path)), request_body=BookListInput, responses((status=200, description="更新後書單", body=Vec<BookWork>), (status=400, description="invalid_book", body=ErrorBody), (status=409, description="activity_archived / classroom_archived", body=ErrorBody), crate::error::CommonErrors))]
@@ -503,17 +508,17 @@ pub(crate) async fn replace_activity_list(
 ) -> Result<Json<Vec<BookWork>>, ApiError> {
     validate_ids(&data.work_ids)?;
     let mut tx = state.pool.begin().await?;
-    book_store::lock_catalog(&mut tx).await?;
+    store::lock_catalog(&mut tx).await?;
     let row: Option<(Uuid,bool)> = sqlx::query_as("SELECT a.classroom_id,a.is_archived FROM activities a JOIN classrooms cl ON cl.id=a.classroom_id JOIN activity_topics at ON at.activity_id=a.id WHERE a.id=$1 AND at.topic_id=$2 AND ($3 OR cl.created_by=$4) FOR UPDATE OF a").bind(id).bind(topic).bind(cu.roles.admin).bind(cu.user.id).fetch_optional(&mut *tx).await?;
     let (classroom, archived) = row.ok_or_else(ApiError::not_found)?;
     crate::classrooms::ensure_writable(&mut *tx, classroom).await?;
     if archived {
         return Err(ApiError::conflict("activity_archived", "活動已封存"));
     }
-    if !book_store::replace_activity_books(&mut tx, id, topic, &data.work_ids).await? {
+    if !store::replace_activity_books(&mut tx, id, topic, &data.work_ids).await? {
         return Err(ApiError::bad_request("invalid_book", "書目不存在或已停用"));
     }
-    let rows = book_store::activity_books(&mut *tx, id, topic).await?;
+    let rows = store::activity_books(&mut *tx, id, topic).await?;
     tx.commit().await?;
     Ok(Json(rows))
 }
@@ -521,7 +526,7 @@ pub(crate) async fn replace_activity_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::book_sources::BookProvider;
+    use crate::books::sources::BookProvider;
 
     #[test]
     fn normalize_book_provider_matches_error_provider_labels() {

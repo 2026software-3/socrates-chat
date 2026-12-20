@@ -39,15 +39,125 @@ test('normal conversation shows the responsive workspace and keyboard controls',
   const input = page.getByRole('textbox', { name: '訊息輸入' })
   await input.focus()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: '語音對話' })).toBeFocused()
-  for (const button of [page.getByRole('button', { name: '語音對話' }), page.getByRole('button', { name: '送出' }), page.getByRole('button', { name: '結束討論' })]) {
+  await expect(page.getByRole('button', { name: '語音輸入' })).toBeFocused()
+  await expect(page.getByRole('button', { name: '語音輸入' })).toHaveAttribute('aria-pressed', 'false')
+  // 預設文字模式：輸入框空白時，送出鈕的位置是「切換到語音對話」；沒有頁籤（#1025）
+  await expect(page.getByRole('tablist')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '送出' })).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '切換到語音對話' })).toBeFocused()
+  await expect(page.getByText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')).toHaveCount(0)
+  for (const button of [page.getByRole('button', { name: '語音輸入' }), page.getByRole('button', { name: '切換到語音對話' }), page.getByRole('button', { name: '結束討論' }), page.getByRole('button', { name: '隱私說明' }), page.getByRole('button', { name: '更多操作' })]) {
     const box = await button.boundingBox()
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
   }
-  await page.getByRole('button', { name: '語音對話' }).blur()
+  await page.getByRole('button', { name: '切換到語音對話' }).blur()
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'conversation.png')
+})
+
+/**
+ * 單行時字形離框上下緣的距離：textarea 裡的字無法用 Range 量，改用 CSS 的半行距與字型度量算出字形位置。
+ * frame 是看得到的外框；沒有外框時用輸入框本身，底部扣掉底線。
+ */
+function glyphGaps(page: Page, text: string, frameSelector?: string) {
+  return page.getByRole('textbox', { name: '訊息輸入' }).evaluate(async (element, [sample, selector]) => {
+    await document.fonts.ready
+    const style = getComputedStyle(element)
+    const context = document.createElement('canvas').getContext('2d')!
+    context.font = style.font
+    const metrics = context.measureText(sample)
+    const box = element.getBoundingClientRect()
+    const contentTop = box.top + parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth)
+    const baseline = contentTop + (parseFloat(style.lineHeight) - metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
+      + metrics.fontBoundingBoxAscent
+    const frame = selector ? element.closest(selector)!.getBoundingClientRect() : box
+    const rule = selector ? 0 : parseFloat(style.getPropertyValue('--vedute-field-rule'))
+    return {
+      top: baseline - metrics.actualBoundingBoxAscent - frame.top,
+      bottom: frame.bottom - rule - (baseline + metrics.actualBoundingBoxDescent),
+    }
+  }, [text, frameSelector] as const)
+}
+
+async function expectCentered(page: Page, frameSelector?: string) {
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  for (const text of ['輸入你的想法…', '我認為應該扳動拉桿']) {
+    await input.fill(text === '輸入你的想法…' ? '' : text)
+    const { top, bottom } = await glyphGaps(page, text, frameSelector)
+    expect(Math.abs(top - bottom), `top ${top}, bottom ${bottom}`).toBeLessThanOrEqual(2)
+  }
+  const single = (await input.boundingBox())!.height
+  await input.fill('第一行\n第二行\n第三行')
+  expect((await input.boundingBox())!.height).toBeGreaterThan(single)
+  await input.fill('')
+}
+
+test('a single line sits in the vertical middle of the message input', async ({ page }) => {
+  await page.goto('/conversations/dialogue-normal')
+  await expectCentered(page)
+})
+
+test('the input area is a single row in text and voice mode (#1025)', async ({ page }, testInfo) => {
+  // 語音對話需要瀏覽器語音辨識：放一個不會結束的假辨識器
+  await page.addInitScript(() => {
+    class FakeRecognition extends EventTarget {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onstart: (() => void) | null = null
+      start() { setTimeout(() => this.onstart?.(), 0) }
+      stop() {}
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition })
+  })
+  await page.goto('/conversations/dialogue-normal')
+  const area = page.getByTestId('composer-area')
+  await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeVisible()
+  const limit = testInfo.project.name === 'desktop' ? Number.POSITIVE_INFINITY : 64
+  const text = (await area.boundingBox())!
+  expect(text.height).toBeLessThanOrEqual(limit)
+  await page.getByRole('button', { name: '切換到語音對話' }).click()
+  await expect(page.getByTestId('voice-row')).toBeVisible()
+  const voice = (await area.boundingBox())!
+  expect(voice.height).toBeLessThanOrEqual(limit)
+  for (const name of ['語音設定', '切換到文字']) {
+    const box = (await page.getByRole('button', { name }).boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-voice.png')
+  await page.getByRole('button', { name: '語音設定' }).click()
+  await expect(page.getByRole('switch', { name: '自動送出' })).toBeVisible()
+  // 小卡比照「更多」選單的紙條與列；內容離內側版痕線至少 12px，字不貼邊（#1025）
+  const gaps = await page.locator('.vedute-menu-content').evaluate((card) => {
+    const frame = card.getBoundingClientRect()
+    const inset = 2 + 1 // ::before inset-0.5 加 1px 線
+    const items = [...card.querySelectorAll('label, li > span, li svg')].map((el) => el.getBoundingClientRect())
+    return {
+      left: Math.min(...items.map((r) => r.left - frame.left - inset)),
+      right: Math.min(...items.map((r) => frame.right - inset - r.right)),
+      top: Math.min(...items.map((r) => r.top - frame.top - inset)),
+      bottom: Math.min(...items.map((r) => frame.bottom - inset - r.bottom)),
+    }
+  })
+  for (const gap of Object.values(gaps)) expect(gap).toBeGreaterThanOrEqual(12)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-voice-settings.png')
+})
+
+test('the privacy notice opens from the lock icon on tap', async ({ page }) => {
+  await page.goto('/conversations/dialogue-normal')
+  const lock = page.getByRole('button', { name: '隱私說明' })
+  await lock.click()
+  await expect(page.getByRole('tooltip')).toHaveText('教師可以看到你在活動中的對話內容與學習總結；個人練習不會被看到。')
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'conversation-privacy.png')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
 })
 
 for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) {

@@ -17,6 +17,9 @@ import { FakeAudioContext, FakeWorkletNode, feed, installAudioGraph, installMedi
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
+// 一次性的語音提示用 Toast：畫面那份之外還有一份給螢幕閱讀器，退場動畫期間也還在 DOM 裡；查提示時只看畫面上那份
+const NOTICE_IGNORE = '.sr-only, .vedute-toast[data-exiting] p, script, style'
+
 vi.mock('@/features/chat/voice/config', async (orig) => ({
   ...(await orig<typeof import('@/features/chat/voice/config')>()),
   SILENCE_MS: 30,
@@ -178,14 +181,14 @@ describe('speech recognition engine choice (S-05.3)', () => {
     installRecognition()
     const ev = events()
     const rec = createBrowserRecognizer('zh-TW', ev)
-    rec.start()
+    rec!.start()
     FakeRecognition.last!.say('我覺得', false)
     FakeRecognition.last!.say('我覺得應該', true)
     expect(ev.texts).toEqual([
       ['我覺得', false],
       ['我覺得應該', true],
     ])
-    rec.stop()
+    rec!.stop()
     await waitFor(() => expect(ev.ends).toBe(1))
     expect(FakeRecognition.instances).toHaveLength(1)
   })
@@ -433,10 +436,10 @@ describe('speech synthesis (S-05.3)', () => {
     const { bodies, playing } = installBackendSpeech({ selfHosted: true })
     const speaker = createSpeaker('zh-TW', 'zh-TW')
     const first = speaker.open()
-    first.say('一。')
-    first.say('二。')
-    first.say('三。')
-    first.end()
+    first!.say('一。')
+    first!.say('二。')
+    first!.say('三。')
+    first!.end()
     for (const i of [0, 1, 2]) {
       await waitFor(() => expect(playing).toHaveLength(i + 1))
       playing[i]!.end()
@@ -461,12 +464,12 @@ describe('speech synthesis (S-05.3)', () => {
     const { bodies, playing } = installBackendSpeech()
     const speaker = createSpeaker('zh-TW', 'zh-TW')
     const first = speaker.open()
-    first.say('一。')
+    first!.say('一。')
     await waitFor(() => expect(playing).toHaveLength(1))
     playing[0]!.end()
-    first.say('二。')
+    first!.say('二。')
     await waitFor(() => expect(playing).toHaveLength(2))
-    first.end()
+    first!.end()
     playing[1]!.end()
     await first.finished
 
@@ -588,6 +591,23 @@ function renderChat(lang: Lang = 'zh-TW') {
 const input = () => screen.findByRole('textbox', { name: '訊息輸入' })
 
 describe('voice input (S-05.1: confirm before sending)', () => {
+  it('dictates into the same textarea and shows recording on the microphone itself (#1025)', async () => {
+    installRecognition()
+    mockChat()
+    renderChat()
+    const textarea = await input()
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入', pressed: false }))
+    const mic = await screen.findByRole('button', { name: '結束錄音', pressed: true })
+    FakeRecognition.last!.say('我支持拉桿', true)
+    await waitFor(() => expect(textarea).toHaveValue('我支持拉桿'))
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBe(textarea)
+    expect(screen.getByRole('button', { name: '送出' })).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-row')).not.toBeInTheDocument()
+    await userEvent.click(mic)
+    expect(screen.getByRole('button', { name: '語音輸入', pressed: false })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBe(textarea)
+  })
+
   it('fills the input with the recognized text, lets the student edit it, and records the browser-speech source', async () => {
     installRecognition()
     const posted = mockChat()
@@ -624,7 +644,7 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     await input()
     await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
     FakeRecognition.last!.fail('not-allowed')
-    expect(await screen.findByText(/無法使用麥克風/u)).toBeInTheDocument()
+    expect(await screen.findByText(/無法使用麥克風/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(sessionStorage.getItem('voice.useOpenAi')).toBeNull()
     await userEvent.type(screen.getByRole('textbox', { name: '訊息輸入' }), '改用打字')
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('改用打字')
@@ -672,6 +692,95 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     removeMediaDevices()
   })
 
+  it('offers 說話 to resume when a recognition error pauses the voice conversation (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    const posted = mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    const first = FakeRecognition.last
+    first!.fail('bad-grammar')
+    // 暫停時狀態區給「說話」，按下重新開始聆聽，不必離開再進語音模式
+    await userEvent.click(await within(row).findByRole('button', { name: '說話' }))
+    await waitFor(() => expect(FakeRecognition.last).not.toBe(first))
+    FakeRecognition.last!.say('重新開始後的話', true)
+    await waitFor(() => expect(posted).toEqual([{ content: '重新開始後的話', source: 'speech-browser', language: 'zh-TW' }]))
+    expect(within(row).queryByRole('button', { name: '說話' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a finish button in voice mode with the OpenAI fallback even when auto-send is on (#1025)', async () => {
+    // 備援辨識要等錄音停止才上傳、才有文字，停頓偵測不會觸發，自動送出開著也要能手動結束這段錄音
+    const posted = mockChat()
+    server.use(http.post('/api/voice/transcribe', () => HttpResponse.json({ text: '備援的一段話' })))
+    installMediaDevices()
+    class FakeRecorder {
+      static isTypeSupported = () => true
+      state: 'inactive' | 'recording' = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {
+        this.state = 'recording'
+      }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(10)], { type: 'audio/webm' }) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder)
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    await userEvent.click(await within(row).findByRole('button', { name: '立即送出' }))
+    await waitFor(() => expect(posted).toEqual([{ content: '備援的一段話', source: 'speech-openai', language: 'zh-TW' }]))
+    vi.unstubAllGlobals()
+    removeMediaDevices()
+  })
+
+  it('marks the microphone busy while the fallback transcription is in flight (#1025)', async () => {
+    mockChat()
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    server.use(http.post('/api/voice/transcribe', async () => {
+      await gate
+      return HttpResponse.json({ text: '慢慢辨識的字' })
+    }))
+    installMediaDevices()
+    class FakeRecorder {
+      static isTypeSupported = () => true
+      state: 'inactive' | 'recording' = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((e: { data: Blob }) => void) | null = null
+      onstop: (() => void) | null = null
+      start() {
+        this.state = 'recording'
+      }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(10)], { type: 'audio/webm' }) })
+        this.onstop?.()
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder)
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    await userEvent.click(await screen.findByRole('button', { name: '結束錄音' }))
+    // 上傳辨識中再按一次會把錄音丟掉：停用並標示忙碌
+    const mic = await screen.findByRole('button', { name: '語音輸入' })
+    await waitFor(() => expect(mic).toBeDisabled())
+    expect(mic).toHaveAttribute('aria-busy', 'true')
+    release()
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('慢慢辨識的字'))
+    expect(mic).toBeEnabled()
+    vi.unstubAllGlobals()
+    removeMediaDevices()
+  })
+
   it('tells the student to type when the fallback service is not enabled', async () => {
     mockChat()
     server.use(http.post('/api/voice/transcribe', () => apiError(503, 'voice_unavailable')))
@@ -696,20 +805,174 @@ describe('voice input (S-05.1: confirm before sending)', () => {
     await input()
     await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
     await userEvent.click(await screen.findByRole('button', { name: '結束錄音' }))
-    expect(await screen.findByText(/目前無法使用語音/u)).toBeInTheDocument()
+    expect(await screen.findByText(/目前無法使用語音/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     vi.unstubAllGlobals()
     removeMediaDevices()
   })
 })
 
 describe('voice conversation (S-05.2: turn taking)', () => {
+  it('starts in text mode; the send spot switches to voice while the input is empty (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat()
+    renderChat()
+    const textarea = await input()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '切換到語音對話' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '送出' })).not.toBeInTheDocument()
+    await userEvent.type(textarea, '我')
+    expect(screen.getByRole('button', { name: '送出' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '切換到語音對話' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '語音輸入' })).toBeInTheDocument()
+    await userEvent.clear(textarea)
+    expect(await screen.findByRole('button', { name: '切換到語音對話' })).toBeInTheDocument()
+  })
+
+  it('voice mode fits in one row, with its settings in a popover (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    // 最右邊的 ■ 就是結束語音、回到文字；沒有另一顆鍵盤鈕，自動送出開著時也沒有「立即送出」（2026-12-20）
+    expect(within(row).getAllByRole('button').at(-1)).toHaveAccessibleName('切換到文字')
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['語音設定', '切換到文字'])
+    expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '自動送出' })).not.toBeInTheDocument()
+    await userEvent.click(within(row).getByRole('button', { name: '語音設定' }))
+    expect(await screen.findByRole('switch', { name: '自動送出' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '音訊診斷' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(within(row).getByRole('button', { name: '切換到文字' }))
+    expect(await screen.findByRole('textbox', { name: '訊息輸入' })).toBeInTheDocument()
+    expect(screen.queryByTestId('voice-row')).not.toBeInTheDocument()
+  })
+
+  it('always offers replay beside each Socrates message, so switching modes does not shift the layout (#1025)', async () => {
+    installRecognition()
+    const { spoken } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    const textarea = await input()
+    await userEvent.type(textarea, '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    const replay = await within(reply).findByRole('button', { name: '重播' })
+    await userEvent.click(replay)
+    await waitFor(() => expect(spoken).toEqual([{ text: 'AI 的追問', lang: 'zh-TW' }]))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    expect(within(reply).getByRole('button', { name: '重播' })).toBe(replay)
+  })
+
+  it('turns the replay button into a stop button while that message plays, in text mode too (#1025)', async () => {
+    installRecognition()
+    const { synth } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    await userEvent.click(await within(reply).findByRole('button', { name: '重播' }))
+    const stop = await within(reply).findByRole('button', { name: '停止播放' })
+    await userEvent.click(stop)
+    expect(synth.cancel).toHaveBeenCalled()
+    expect(await within(reply).findByRole('button', { name: '重播' })).toBeEnabled()
+  })
+
+  it.each([
+    ['the dictation microphone', '語音輸入', '結束錄音'],
+    ['switching to voice conversation', '切換到語音對話', '切換到文字'],
+])('stops a message replay before %s starts listening (#1025)', async (_, open, listeningControl) => {
+    // 不先停掉，重播的聲音會被辨識進草稿；播完時重播的後續也不能改掉正在聆聽的狀態
+    installRecognition()
+    const { synth, endCurrent } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    await userEvent.click(await within(reply).findByRole('button', { name: '重播' }))
+    await within(reply).findByRole('button', { name: '停止播放' })
+    const listening = FakeRecognition.last
+    await userEvent.click(screen.getByRole('button', { name: open }))
+    expect(synth.cancel).toHaveBeenCalled()
+    await waitFor(() => expect(FakeRecognition.last).not.toBe(listening))
+    const rec = FakeRecognition.last
+    endCurrent()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(FakeRecognition.last).toBe(rec)
+    expect(screen.getByRole('button', { name: listeningControl })).toBeInTheDocument()
+  })
+
+  it('keeps replay disabled while the microphone is on, and locks editing while a replay plays (#1025)', async () => {
+    installRecognition()
+    const { endCurrent } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }], { autoEnd: false })
+    mockChat('zh-TW', 'AI 的追問')
+    renderChat()
+    await userEvent.type(await input(), '我支持拉桿')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    const reply = (await within(screen.getByRole('log')).findByText('AI 的追問')).closest('[data-role="ai"]') as HTMLElement
+    const replay = await within(reply).findByRole('button', { name: '重播' })
+    // 聽寫中按重播會停掉辨識、丟掉還沒送出的話
+    await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
+    await waitFor(() => expect(replay).toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '結束錄音' }))
+    await waitFor(() => expect(replay).toBeEnabled())
+    // 重播中不能編輯：編輯會刪掉正在播的訊息，停止鈕跟著消失
+    await userEvent.click(replay)
+    await within(reply).findByRole('button', { name: '停止播放' })
+    for (const edit of screen.queryAllByRole('button', { name: '編輯' })) expect(edit).toBeDisabled()
+    endCurrent()
+    expect(await within(reply).findByRole('button', { name: '重播' })).toBeEnabled()
+  })
+
+  it('pauses with 說話 when the browser recognizer cannot restart itself (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const row = await screen.findByTestId('voice-row')
+    const rec = FakeRecognition.last
+    const start = FakeRecognition.prototype.start
+    FakeRecognition.prototype.start = () => {
+      throw new Error('already started')
+    }
+    act(() => rec!.onend?.())
+    FakeRecognition.prototype.start = start
+    expect(await within(row).findByRole('button', { name: '說話' })).toBeInTheDocument()
+  })
+
+  it('disables replay while a reply is streaming, so an older message cannot cut into it (#1025)', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    const chat = mockStreamingChat()
+    renderChat()
+    await userEvent.type(await input(), '第一句')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    chat.push(delta('第一則追問'))
+    chat.finish()
+    const first = (await within(screen.getByRole('log')).findByText('第一則追問')).closest('[data-role="ai"]') as HTMLElement
+    expect(await within(first).findByRole('button', { name: '重播' })).toBeEnabled()
+    await userEvent.type(screen.getByRole('textbox', { name: '訊息輸入' }), '第二句')
+    await userEvent.click(screen.getByRole('button', { name: '送出' }))
+    chat.push(delta('第二則'))
+    await waitFor(() => expect(within(first).getByRole('button', { name: '重播' })).toBeDisabled())
+    chat.finish()
+    await waitFor(() => expect(within(first).getByRole('button', { name: '重播' })).toBeEnabled())
+  })
+
   it('sends after a pause, speaks the AI reply, then listens again', async () => {
     installRecognition()
     const { spoken } = installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
     const posted = mockChat('zh-TW', 'AI 的追問')
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     expect(await screen.findByText('聆聽中…請說話')).toBeInTheDocument()
     const first = FakeRecognition.last
     first!.say('我支持拉桿', true)
@@ -726,8 +989,8 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     const posted = mockChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    await screen.findByTestId('voice-row')
     await new Promise((r) => setTimeout(r, 80))
     expect(posted).toEqual([])
     expect(screen.getByText('聆聽中…請說話')).toBeInTheDocument()
@@ -739,8 +1002,10 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     const posted = mockChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
     await userEvent.click(await screen.findByRole('switch', { name: '自動送出' }))
+    await userEvent.keyboard('{Escape}')
     FakeRecognition.last!.say('不要自動送出', true)
     await new Promise((r) => setTimeout(r, 100))
     expect(posted).toEqual([])
@@ -754,7 +1019,7 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     mockChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(spoken).toHaveLength(1))
     const before = FakeRecognition.instances.length
@@ -769,10 +1034,25 @@ describe('voice conversation (S-05.2: turn taking)', () => {
     mockChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
-    await userEvent.click(await screen.findByRole('button', { name: '結束語音對話' }))
+    const toggle = screen.getByRole('button', { name: '切換到語音對話' })
+    await userEvent.click(toggle)
+    expect(await screen.findByRole('button', { name: '切換到文字' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '切換到文字' }))
     expect(screen.queryByText('聆聽中…請說話')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '語音對話' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '切換到語音對話' })).toBeInTheDocument()
+  })
+
+  it('announces the voice state to screen readers without writing it on screen', async () => {
+    installRecognition()
+    installSynthesis([{ lang: 'zh-TW', name: 'tw' }])
+    mockChat()
+    renderChat()
+    await input()
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
+    const status = await screen.findByText('聆聽中…請說話')
+    expect(status).toHaveAttribute('role', 'status')
+    expect(status).toHaveClass('sr-only')
+    expect(screen.getByTestId('voice-row')).not.toHaveTextContent(/\S/u)
   })
 })
 
@@ -804,8 +1084,8 @@ describe('microphone problems in the OpenAI fallback (S-05.5)', () => {
     renderChat()
     await input()
     await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
-    expect(await screen.findByText(/找不到可用的麥克風/u)).toBeInTheDocument()
-    expect(screen.queryByText(/允許麥克風權限/u)).not.toBeInTheDocument()
+    expect(await screen.findByText(/找不到可用的麥克風/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
+    expect(screen.queryByText(/允許麥克風權限/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
   })
 
   it('tells the student when the microphone is unplugged mid-recording', async () => {
@@ -817,7 +1097,7 @@ describe('microphone problems in the OpenAI fallback (S-05.5)', () => {
     await userEvent.click(screen.getByRole('button', { name: '語音輸入' }))
     await waitFor(() => expect(tracks).toHaveLength(1))
     tracks[0]!.unplug()
-    expect(await screen.findByText(/找不到可用的麥克風/u)).toBeInTheDocument()
+    expect(await screen.findByText(/找不到可用的麥克風/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '語音輸入' })).toBeInTheDocument()
   })
 })
@@ -831,7 +1111,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     return { ...synthesis, chat }
@@ -898,7 +1178,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await screen.findByText('聆聽中…請說話')
 
     FakeRecognition.last!.say('等等我有問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     await new Promise((r) => setTimeout(r, 20))
     expect(chat.posted).toHaveLength(1)
 
@@ -934,20 +1214,20 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第二句。第'))
 
-    expect(await screen.findByText(/無法播放 AI 語音/u)).toBeInTheDocument()
+    expect(await screen.findByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(await screen.findByText('聆聽中…請說話')).toBeInTheDocument()
-    expect(screen.getByText(/無法播放 AI 語音/u)).toBeInTheDocument()
+    expect(screen.getByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
 
     chat.push(delta('三句。'))
     chat.finish()
     expect(await screen.findByRole('button', { name: '重播' })).toBeInTheDocument()
     FakeRecognition.last!.say('我先說', false)
-    expect(screen.getByText(/無法播放 AI 語音/u)).toBeInTheDocument()
+    expect(screen.getByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
   })
 
   it('does not let the idle hint replace the playback failure', async () => {
@@ -958,15 +1238,15 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第'))
-    await screen.findByText(/無法播放 AI 語音/u)
+    await screen.findByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })
     await screen.findByText('聆聽中…請說話')
     const hint = timeouts.mock.calls.findLast(([, ms]) => ms === 30_000)?.[0] as () => void
     act(() => hint())
-    expect(screen.getByText(/無法播放 AI 語音/u)).toBeInTheDocument()
+    expect(screen.getByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     timeouts.mockRestore()
   })
 
@@ -977,11 +1257,11 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第'))
-    await screen.findByText(/無法播放 AI 語音/u)
+    await screen.findByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })
     chat.push(delta('二句。'))
     chat.finish()
     await screen.findByRole('button', { name: '重播' })
@@ -989,7 +1269,7 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     synth.getVoices = () => [{ lang: 'zh-TW', name: 'tw' }]
     await userEvent.click(screen.getByRole('button', { name: '重播' }))
     await waitFor(() => expect(spoken).toHaveLength(1))
-    expect(screen.queryByText(/無法播放 AI 語音/u)).not.toBeInTheDocument()
+    expect(screen.queryByText(/無法播放蘇格拉底的語音/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
     endCurrent()
     await screen.findByText('聆聽中…請說話')
   })
@@ -1002,18 +1282,17 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last!.say('等等我有問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
 
     chat.fail()
-    expect(await screen.findByText(/重試成功後.*自動送出/u)).toBeInTheDocument()
+    expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     await new Promise((r) => setTimeout(r, 20))
     expect(chat.posted).toHaveLength(1)
-    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('等等我有問題')
 
     await userEvent.click(await screen.findByRole('button', { name: '重試' }))
     await waitFor(() => expect(chat.posted).toHaveLength(2))
     expect(chat.posted[1]!.content).toBe('等等我有問題')
-    expect(screen.queryByText(/重試成功後.*自動送出/u)).not.toBeInTheDocument()
+    expect(screen.queryByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
     expect(spoken).toHaveLength(1)
   })
 
@@ -1025,10 +1304,10 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last!.say('我的問題', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     chat.fail()
     await userEvent.click(await screen.findByRole('button', { name: '重試' }))
-    expect(await screen.findByText(/重試成功後.*自動送出/u)).toBeInTheDocument()
+    expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(chat.posted).toHaveLength(1)
   })
 
@@ -1043,8 +1322,8 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await screen.findByRole('button', { name: '重試' })
 
     FakeRecognition.last!.say('失敗之後才說完', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
-    expect(await screen.findByText(/重試成功後.*自動送出/u)).toBeInTheDocument()
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
+    expect(await screen.findByText(/重試成功後.*自動送出/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(chat.posted).toHaveLength(1)
 
     await userEvent.click(screen.getByRole('button', { name: '重試' }))
@@ -1059,8 +1338,8 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     await screen.findByText('聆聽中…請說話')
     FakeRecognition.last!.say('先留著', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
-    await userEvent.click(screen.getByRole('button', { name: '結束語音對話' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
+    await userEvent.click(screen.getByRole('button', { name: '切換到文字' }))
     chat.finish()
     await new Promise((r) => setTimeout(r, 20))
     expect(chat.posted).toHaveLength(1)
@@ -1089,9 +1368,9 @@ describe('speaking the reply while it is generated (S-05.2)', () => {
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第'))
     await screen.findByText(/第一句/u)
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('插話', true)
-    await userEvent.click(await screen.findByRole('button', { name: '立即送出' }))
+    // 自動送出開著：停頓後自己送出（測試把停頓與倒數縮成 30ms），不需要也沒有「立即送出」
     chat.push(delta('二句。'))
     chat.finish()
     await waitFor(() => expect(chat.posted).toHaveLength(2))
@@ -1116,7 +1395,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     mockChat()
     const view = renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(synthesis.spoken).toHaveLength(1))
     return { ...synthesis, view }
@@ -1154,10 +1433,10 @@ describe('barge-in during AI playback (S-05.5)', () => {
     await untilSpeaking()
     await waitFor(() => expect(FakeWorkletNode.instances).toHaveLength(1))
     studentSpeaks()
-    expect(await screen.findByText(/請再說一次/u)).toBeInTheDocument()
+    expect(await screen.findByText(/請再說一次/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('聆聽中…請說話')).toBeInTheDocument())
     FakeRecognition.last!.say('我是說', false)
-    await waitFor(() => expect(screen.queryByText(/請再說一次/u)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/請再說一次/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument())
   })
 
   it('keeps one microphone open across the sentences of a streamed reply', async () => {
@@ -1166,7 +1445,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第二句。第三句'))
@@ -1184,7 +1463,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     const chat = mockStreamingChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.say('開始', true)
     await waitFor(() => expect(chat.posted).toHaveLength(1))
     chat.push(delta('第一句。第'))
@@ -1192,7 +1471,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     endCurrent()
     await new Promise((r) => setTimeout(r, 10))
     studentSpeaks()
-    expect(await screen.findByText(/請再說一次/u)).toBeInTheDocument()
+    expect(await screen.findByText(/請再說一次/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     chat.push(delta('二句。'))
     chat.finish()
     await new Promise((r) => setTimeout(r, 20))
@@ -1202,10 +1481,13 @@ describe('barge-in during AI playback (S-05.5)', () => {
   it('keeps playing and offers the button when the microphone is denied', async () => {
     installMediaDevices({ getUserMedia: () => Promise.reject(new DOMException('x', 'NotAllowedError')) })
     await untilSpeaking()
-    expect(await screen.findByText(/開口偵測: 無法使用/u)).toBeInTheDocument()
-    expect(screen.getByText('AI 正在說話…')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
+    // 每列是圖示｜名稱｜狀態，出問題時說明直接寫在列下方
+    const panel = await screen.findByTestId('voice-audio-diagnostics')
+    expect(await within(panel).findByRole('button', { name: /開口偵測: 無法使用/u })).toBeInTheDocument()
+    expect(screen.getByText('蘇格拉底正在說話…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument()
-    expect(screen.queryByText(/無法使用麥克風/u)).not.toBeInTheDocument()
+    expect(screen.queryByText(/無法使用麥克風/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
   })
 
   it('shows what the browser reported, and warns that speechSynthesis is high risk', async () => {
@@ -1214,9 +1496,11 @@ describe('barge-in during AI playback (S-05.5)', () => {
       settings: { echoCancellation: true },
     })
     await untilSpeaking()
+    await userEvent.click(screen.getByRole('button', { name: '語音設定' }))
     const panel = await screen.findByTestId('voice-audio-diagnostics')
-    await waitFor(() => expect(panel).toHaveTextContent('AEC: 已開啟（瀏覽器回報）'))
-    expect(panel).toHaveTextContent('NS: 不支援')
+    // 狀態是圖示，名稱與狀態在圖示鈕的可及名稱裡（滑過、聚焦或點一下顯示）
+    expect(await within(panel).findByRole('button', { name: 'AEC: 已開啟（瀏覽器回報）' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'NS: 不支援' })).toBeInTheDocument()
     expect(panel).toHaveTextContent(/建議戴耳機/u)
   })
 
@@ -1224,7 +1508,7 @@ describe('barge-in during AI playback (S-05.5)', () => {
     const { tracks } = installMediaDevices()
     await untilSpeaking()
     await waitFor(() => expect(FakeWorkletNode.instances).toHaveLength(1))
-    await userEvent.click(screen.getByRole('button', { name: '結束語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到文字' }))
     expect(tracks[0]!.readyState).toBe('ended')
     expect(FakeWorkletNode.last!.disconnect).toHaveBeenCalled()
     expect(FakeAudioContext.last!.close).toHaveBeenCalled()
@@ -1247,9 +1531,9 @@ describe('barge-in during AI playback (S-05.5)', () => {
     mockChat()
     renderChat()
     await input()
-    await userEvent.click(screen.getByRole('button', { name: '語音對話' }))
+    await userEvent.click(screen.getByRole('button', { name: '切換到語音對話' }))
     FakeRecognition.last!.fail('not-allowed')
-    expect(await screen.findByText(/無法使用麥克風/u)).toBeInTheDocument()
+    expect(await screen.findByText(/無法使用麥克風/u, { ignore: NOTICE_IGNORE })).toBeInTheDocument()
     expect(FakeAudioContext.last!.close).toHaveBeenCalled()
   })
 
@@ -1260,6 +1544,6 @@ describe('barge-in during AI playback (S-05.5)', () => {
     await userEvent.click(screen.getByRole('button', { name: '停止播放' }))
     expect(await screen.findByText('聆聽中…請說話')).toBeInTheDocument()
     expect(tracks[0]!.readyState).toBe('ended')
-    expect(screen.queryByText(/請再說一次/u)).not.toBeInTheDocument()
+    expect(screen.queryByText(/請再說一次/u, { ignore: NOTICE_IGNORE })).not.toBeInTheDocument()
   })
 })

@@ -12,7 +12,7 @@ use axum::{
 use common::Script::*;
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::{AppState, app, cascade::voice_session_prompt, config::Config};
+use socrates_chat_backend::{AppState, app, config::Config, voice::cascade::voice_session_prompt};
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
@@ -52,7 +52,7 @@ impl Captured {
 fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
     let logs = Captured::default();
     let guard = tracing::subscriber::set_default(
-        socrates_chat_backend::logging::json_subscriber()
+        socrates_chat_backend::observability::logging::json_subscriber()
             .with_writer(logs.clone())
             .with_max_level(tracing::Level::INFO)
             .finish(),

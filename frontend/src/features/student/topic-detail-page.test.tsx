@@ -397,6 +397,13 @@ describe('S02 activity deadline on the topic detail page', () => {
     return renderDetail('/topics/top-1?activity=act-1')
   }
 
+  // 推薦書籍載入中也有一個 role="status"，等它結束，截止公告才會是畫面上唯一的 status。
+  async function findStartAfterBooksLoad() {
+    const start = await screen.findByRole('button', { name: '開始討論' })
+    await waitFor(() => expect(screen.queryByText('正在載入推薦書籍')).not.toBeInTheDocument())
+    return start
+  }
+
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -419,7 +426,7 @@ describe('S02 activity deadline on the topic detail page', () => {
     const post = vi.spyOn(api, 'post')
     const setTimer = vi.spyOn(window, 'setTimeout')
     openTopic()
-    const start = await screen.findByRole('button', { name: '開始討論' })
+    const start = await findStartAfterBooksLoad()
     await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
     const scheduled = setTimer.mock.calls.find(([, delay]) => delay === timeToDeadline)
 
@@ -436,7 +443,7 @@ describe('S02 activity deadline on the topic detail page', () => {
   it('explains a deadline reached at click time before the scheduled UI update', async () => {
     const post = vi.spyOn(api, 'post')
     openTopic()
-    const start = await screen.findByRole('button', { name: '開始討論' })
+    const start = await findStartAfterBooksLoad()
 
     // 設定系統時鐘不執行計時器，模擬背景分頁或事件競態。
     vi.setSystemTime(deadline)
@@ -455,7 +462,7 @@ describe('S02 activity deadline on the topic detail page', () => {
       return apiError(400, 'invalid_conversation_source')
     }))
     openTopic()
-    fireEvent.click(await screen.findByRole('button', { name: '開始討論' }))
+    fireEvent.click(await findStartAfterBooksLoad())
 
     expect(await screen.findByText('已結束')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()

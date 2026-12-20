@@ -1,0 +1,19 @@
+import { http, HttpResponse } from 'msw'
+import { makeDetail, makeMessage, makeRadarState, makeSummary } from '@/features/chat/test-data'
+import type { ExplorationView } from '@/lib/types'
+
+let failedOnce = false
+
+export const explorationHandlers = [
+  http.get('/api/conversations/explore-:count', ({ params }) => HttpResponse.json(makeDetail({ id: `explore-${String(params.count)}`, title: '合成探索討論', status: 'ended', stage: 3, ended_at: '2026-03-05T09:00:00Z' }, [makeMessage({ content: '我有自己的理由。' }), makeMessage({ id: 'm2', role: 'ai', content: '謝謝你的思考。' })]))),
+  http.get('/api/conversations/explore-:count/summary', () => HttpResponse.json(makeSummary())),
+  http.get('/api/conversations/explore-:count/radar', ({ params }) => {
+    if (params.count === 'error' && !failedOnce) {
+      failedOnce = true
+      return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e' } }, { status: 500 })
+    }
+    const count = params.count === 'error' ? 3 : Number(params.count)
+    const exploration: ExplorationView = { schema_version: 'addc-exploration-v0.2', parameter_version: 'addc-v0.2-initial', experimental: true, status: 'partial', termination_reason: 'LEGACY_OR_USER_END', axes: Array.from({ length: count }, (_, i) => ({ branch_id: `branch-${i}`, label: `合成核心論點${i + 1}`, score: i === 0 ? 0 : i * 10, debt: i === 0 ? 10 : 0, stance_summary: `完整主張與理由 ${i + 1}`, evidence_refs: [], status: 'active' as const })), remaining_questions: count ? [{ id: 'debt1', branch_id: 'branch-0', question: '這個理由適用於哪些情況？', critical: true }] : [] }
+    return HttpResponse.json({ ...makeRadarState('unavailable'), exploration })
+  }),
+]
