@@ -39,7 +39,7 @@ function PartCard({ part, name, price, shortBy, disabled, buying, onBuy }: {
     : buyable && !shortBy ? 'border-ochra-graphic bg-ochra-wash' : 'border-ink-faint bg-paper'
 
   return (
-    <section aria-labelledby={titleId} className={`${card} ${tone}`}>
+    <section id={`part-${part.id}`} tabIndex={-1} aria-labelledby={titleId} className={`${card} ${tone} outline-none`}>
       <h3 id={titleId} className={`type-body-strong wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
       {!part.owned && (shortBy || !part.enabled) && <p className="type-note text-ink-soft tabular-nums">{price}</p>}
       {part.owned && !part.enabled && <p className="type-note text-ink-soft">{t('parts.retired')}</p>}
@@ -67,9 +67,10 @@ export function PartsPage() {
   const [busy, setBusy] = useState<string>()
   const [purchaseError, setPurchaseError] = useState<{ id: number; error: unknown; part: PartView }>()
   const [purchased, setPurchased] = useState<{ id: number; part: PartView }>()
-  const [confirming, setConfirming] = useState<string>()
+  const [confirming, setConfirming] = useState<{ id: string; name: string; price: number }>()
   const results = useRef(0)
   const inFlight = useRef(false)
+  const boughtId = useRef<string | undefined>(undefined)
   const numbers = new Intl.NumberFormat(lang)
   const purchaseDisabled = busy !== undefined || loading || !!error || !balance?.data || balance.loading || !!balance.error
 
@@ -82,6 +83,7 @@ export function PartsPage() {
     try {
       const bought = await api.post<PartView>(`/api/parts/${encodeURIComponent(part.id)}/purchase`)
       setPurchased({ id: ++results.current, part: bought })
+      boughtId.current = part.id
     } catch (error) {
       setPurchaseError({ id: ++results.current, error, part })
     } finally {
@@ -95,7 +97,7 @@ export function PartsPage() {
 
   // 打開確認視窗時重新抓商品與餘額，視窗裡的價格與餘額一律以最新資料為準。
   function ask(part: PartView) {
-    setConfirming(part.id)
+    setConfirming({ id: part.id, name: partName(part, lang), price: part.price })
     reload()
     balance?.reload()
   }
@@ -104,8 +106,17 @@ export function PartsPage() {
   const shortBy = (part: PartView) => points !== undefined && part.enabled && !part.owned && points < part.price
     ? t('parts.shortBy', { points: numbers.format(part.price - points) })
     : undefined
-  const target = confirming ? data?.find((part) => part.id === confirming) : undefined
+  const target = confirming ? data?.find((part) => part.id === confirming.id) : undefined
   const confirmable = !!target && target.enabled && !target.owned && !shortBy(target)
+  // 視窗打開後重新讀取的結果可能讓這次兌換不成立：下架、已擁有、改價後點數不足。說明原因，不顯示餘額變化。
+  const refreshing = loading || !!balance?.loading
+  let blocked: string | undefined
+  if (confirming && !refreshing && !confirmable) {
+    if (!target || !target.enabled) blocked = t('parts.unavailable')
+    else if (target.owned) blocked = t('parts.alreadyOwned')
+    else if (target.price !== confirming.price) blocked = t('parts.changedPrice', { points: numbers.format(target.price) })
+    else blocked = shortBy(target)
+  }
 
   const failure = purchaseError?.error
   const code = isApiError(failure) ? failure.code : undefined
@@ -194,14 +205,23 @@ export function PartsPage() {
       <ConfirmDialog
         open={confirming !== undefined}
         onOpenChange={(open) => { if (!open) setConfirming(undefined) }}
-        title={t('parts.confirmTitle', { part: target ? partName(target, lang) : '' })}
-        description={target ? t('parts.confirmBody', { points: numbers.format(target.price) }) : t('common.loading')}
+        title={t('parts.confirmTitle', { part: confirming?.name ?? '' })}
+        description={blocked ?? t('parts.confirmBody', { points: numbers.format(target?.price ?? confirming?.price ?? 0) })}
         confirmLabel={t('parts.buy')}
         pending={busy !== undefined}
         confirmDisabled={!confirmable || purchaseDisabled}
         onConfirm={() => { if (target) void buy(target) }}
+        onCloseAutoFocus={(event) => {
+          // 兌換成功後解鎖鈕會被「已擁有」取代，焦點改回到這張卡片，不回到即將消失的按鈕。
+          const card = boughtId.current ? document.getElementById(`part-${boughtId.current}`) : null
+          boughtId.current = undefined
+          if (card) {
+            event.preventDefault()
+            card.focus()
+          }
+        }}
       >
-        {target && points !== undefined && (
+        {confirmable && target && points !== undefined && !blocked && (
           <span className="text-ochra tabular-nums">
             {t('parts.confirmBalance', { from: numbers.format(points), to: numbers.format(points - target.price) })}
           </span>

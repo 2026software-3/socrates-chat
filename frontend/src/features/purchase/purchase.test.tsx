@@ -40,6 +40,35 @@ describe('part purchase', () => {
     expect(screen.queryByText('可兌換')).not.toBeInTheDocument()
   })
 
+  it('returns focus to the card after a successful unlock', async () => {
+    let owned = false
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, owned }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: owned ? 20 : 50 })),
+      http.post('/api/parts/synthetic/purchase', () => { owned = true; return HttpResponse.json({ ...part, owned }) }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await screen.findByText('已擁有')
+    await waitFor(() => expect(screen.getByRole('heading', { name: '測試部件' }).closest('section')).toHaveFocus())
+  })
+
+  it('explains in the dialog when the price rose after it opened, without a negative balance', async () => {
+    let price = part.price
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+    )
+    renderApp(null, { route: '/parts' })
+    const button = await screen.findByRole('button', { name: '解鎖 · 30 點' })
+    price = 80
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('alertdialog', { name: '解鎖「測試部件」？' })
+    expect(await within(dialog).findByText('價格已變更為 80 點，目前點數不足。')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '解鎖' })).toBeDisabled()
+    expect(within(dialog).queryByText(/餘額/)).not.toBeInTheDocument()
+  })
+
   it('asks for confirmation with the balance change before spending points', async () => {
     const posted: string[] = []
     server.use(

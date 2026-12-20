@@ -49,6 +49,7 @@ test('shows the responsive shop and updates ownership and balance after purchase
   await purchase
   await expect(part.getByText('已擁有')).toBeVisible()
   await expect(part.getByRole('button')).toHaveCount(0)
+  await expect(part).toBeFocused()
   await expect(page.getByText('目前餘額：98 點')).toBeVisible()
   await expect(page.locator('.vedute-toast')).toHaveText('已使用 30 點解鎖「青銅胸針」。')
   if (testInfo.project.name !== 'mobile') {
