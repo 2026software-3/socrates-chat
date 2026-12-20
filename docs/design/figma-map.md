@@ -158,7 +158,7 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S07 點數紀錄 | 尚無路由 | — | — | #999 | 已重畫 |
 | S08 我的蘇格拉底 | `/companion` | — | — | #92（待確認） | 已重畫 |
 | S09 換裝 | `/companion/dress` | — | — | #92（待確認） | 已重畫 |
-| S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | —（待確認） | 已重畫 |
+| S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | #1004 | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
 
@@ -671,7 +671,6 @@ Figma 頁面：[21:243](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 - [02] 對話 授課教師唯讀對話：#687 寫「教師唯讀檢視」、#689 寫「對話原文」（[05] E23），兩張都可能負責，需決定一張。
 - [03] 學生 S08 我的蘇格拉底：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
 - [03] 學生 S09 換裝：畫面已完成，入口關閉中；#92 完成後由 frontend/src/lib/open-screens.ts 開啟。
-- [03] 學生 S10 商店：商店（現在的「兌換部件」`/parts`）沒有列在 #681、#682，沒有負責 Issue。
 - [04] 成果 R01 教室活動列表：與 [03] S02 教室活動重疊；#685 沒有點名 R01，暫歸 #681，需確認以哪一份為準。
 - [04] 成果 R03 使用指引：使用指引沒有負責 Issue，也還沒有路由。
 - [04] 成果 R08 他人查看的檔案：他人查看的檔案（F-20 分享）沒有負責 Issue，也還沒有路由。

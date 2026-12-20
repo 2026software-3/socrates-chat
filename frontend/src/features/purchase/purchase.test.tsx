@@ -25,6 +25,8 @@ describe('part purchase', () => {
     expect(await screen.findByText('測試部件')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '解鎖' }))
     expect(await screen.findByText('已擁有')).toBeInTheDocument()
+    expect(await screen.findByText('目前餘額：20 點')).toBeInTheDocument()
+    expect(await within(screen.getByRole('banner')).findByText('20', { exact: true })).toBeInTheDocument()
   })
   it('disables purchase until the catalog refreshes ownership', async () => {
     let owned = false
@@ -105,6 +107,10 @@ describe('part purchase', () => {
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
     expect(await screen.findByRole('button', { name: /重試|retry/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '解鎖' })).toBeDisabled()
+    failRefresh = false
+    await userEvent.click(screen.getByRole('button', { name: '重試' }))
+    expect(await screen.findByText('已擁有')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '解鎖' })).not.toBeInTheDocument()
   })
   it('shows an actionable error when points are insufficient', async () => {
     server.use(
@@ -115,6 +121,60 @@ describe('part purchase', () => {
     renderApp(null, { route: '/parts' })
     await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
     await waitFor(() => expect(screen.getByText('點數不足，無法解鎖。')).toBeInTheDocument())
+  })
+
+  it('shows a Vedute skeleton and the available and disabled catalog states', async () => {
+    let finish = () => {}
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    server.use(http.get('/api/parts', async () => {
+      await pending
+      return HttpResponse.json([part, { ...part, id: 'disabled', name_zh_tw: '停用部件', enabled: false }])
+    }))
+    renderApp(null, { route: '/parts' })
+    try {
+      await screen.findByRole('heading', { name: '商店' })
+      expect(screen.getAllByText('載入中…').length).toBeGreaterThan(0)
+      expect(document.querySelector('main [aria-busy="true"] [data-slot="skeleton"]')).toBeInTheDocument()
+    } finally {
+      finish()
+    }
+    expect(await screen.findByText('可兌換')).toBeInTheDocument()
+    expect(screen.getByText('已停用')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '解鎖' })).toHaveLength(1)
+  })
+
+  it('explains why a part that was just disabled cannot be purchased', async () => {
+    let disabled = false
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json(disabled ? [] : [part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => {
+        disabled = true
+        return HttpResponse.json({ error: { code: 'not_found', request_id: 'disabled' } }, { status: 404 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
+    expect(await screen.findByText('此部件已停止兌換。')).toBeInTheDocument()
+    expect(await screen.findByText('目前沒有可兌換的部件。')).toBeInTheDocument()
+    expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
+  })
+
+  it('explains the new price when a price increase causes insufficient points', async () => {
+    let price = part.price
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => {
+        price = 60
+        return HttpResponse.json({ error: { code: 'insufficient_points', request_id: 'price' } }, { status: 409 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('button', { name: '解鎖' }))
+    expect(await screen.findByText('價格已變更為 60 點，目前點數不足。')).toBeInTheDocument()
+    expect(screen.getByText('60 點')).toBeInTheDocument()
+    expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
   })
 })
 

@@ -1,0 +1,81 @@
+import type { Page } from '@playwright/test'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+
+const SCENARIO = 'socrates:e2e-student-shop'
+
+async function setScenario(page: Page, value: string) {
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: SCENARIO, value })
+}
+
+async function openShop(page: Page, viewport: string) {
+  const area = { name: '我的蘇格拉底' }
+  if (viewport === 'mobile') {
+    await page.getByRole('banner').getByRole('button', { name: /目前位置/ }).click()
+    await page.getByRole('dialog', { name: /Pianta del Foro/i }).getByRole('link', area).click()
+  } else if (viewport === 'tablet') {
+    await page.getByRole('button', { name: '開啟導覽' }).click()
+    await page.getByRole('dialog', { name: '主導覽' }).getByRole('link', area).click()
+  } else {
+    await page.getByRole('navigation', { name: '主導覽' }).getByRole('link', area).click()
+  }
+  await page.mouse.move(0, 0)
+}
+
+async function prepareScenario(page: Page, value: string) {
+  await page.addInitScript(({ key, value }) => sessionStorage.setItem(key, value), { key: SCENARIO, value })
+}
+
+test('shows the responsive shop and updates ownership and balance after purchase', async ({ page, loginAs }, testInfo) => {
+  await prepareScenario(page, 'shop')
+  await loginAs('student')
+  await openShop(page, testInfo.project.name)
+
+  await expect(page.getByRole('heading', { name: '我的蘇格拉底' })).toBeVisible()
+  const part = page.getByRole('region', { name: '青銅胸針' })
+  await expect(part.getByText('可兌換')).toBeVisible()
+  await expect(part.getByText('30 點', { exact: true })).toBeVisible()
+  await expect(page.getByText('已停用')).toBeVisible()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-shop.png')
+
+  const purchase = page.waitForRequest((request) =>
+    request.method() === 'POST' && request.url().endsWith('/api/parts/synthetic-brooch/purchase'),
+  )
+  await part.getByRole('button', { name: '解鎖' }).press('Enter')
+  await purchase
+  await expect(part.getByText('已擁有')).toBeVisible()
+  await expect(part.getByRole('button', { name: '解鎖' })).toHaveCount(0)
+  await expect(page.getByText('目前餘額：98 點')).toBeVisible()
+  if (testInfo.project.name !== 'mobile') {
+    await expect(page.getByRole('banner').getByText('98', { exact: true })).toBeVisible()
+  }
+  await expectNoA11yViolations(page)
+})
+
+test('submits a purchase with a low balance and explains the failure', async ({ page, loginAs }, testInfo) => {
+  await prepareScenario(page, 'insufficient')
+  await loginAs('student')
+  await openShop(page, testInfo.project.name)
+  const part = page.getByRole('region', { name: '青銅胸針' })
+  await part.getByRole('button', { name: '解鎖' }).click()
+  await expect(page.getByRole('alert').getByText('點數不足，無法解鎖。')).toBeVisible()
+  await expect(part.getByRole('button', { name: '解鎖' })).toBeEnabled()
+  await expect(part.getByText('已擁有')).toHaveCount(0)
+  await expect(page.getByText('目前餘額：10 點')).toBeVisible()
+  await expectNoA11yViolations(page)
+})
+
+test('shows a catalog error and retries to the empty state', async ({ page, loginAs }, testInfo) => {
+  await prepareScenario(page, 'error')
+  await loginAs('student')
+  await openShop(page, testInfo.project.name)
+  const retry = page.getByRole('alert').getByRole('button', { name: '重試' })
+  await expect(retry).toBeVisible()
+  await expectNoA11yViolations(page)
+  await setScenario(page, 'empty')
+  await retry.click()
+  await expect(page.getByText('目前沒有可兌換的部件。')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '解鎖' })).toHaveCount(0)
+  await expectNoA11yViolations(page)
+})
