@@ -383,6 +383,18 @@ describe('TopicsPage', () => {
     expect(rows[0]).toHaveTextContent(/QVAEST\.\s*III/)
   })
 
+  for (const [status, shown] of [[500, true], [400, false]] as const) {
+    it(`${shown ? 'shows' : 'hides'} the error code when the toggle fails with ${status}`, async () => {
+      mockTopics([topic('1')])
+      server.use(http.patch('/api/topics/:id', () => HttpResponse.json({ error: { code: status === 400 ? 'invalid_title' : 'internal', request_id: 'req-toggle' } }, { status })))
+      render()
+      await userEvent.click(await screen.findByRole('button', { name: '停用「Topic 1」' }))
+      await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '停用題目' }))
+      await waitFor(() => expect(toastText()).not.toBe(''))
+      expect(toastText().includes('req-toggle')).toBe(shown)
+    })
+  }
+
   it('filters by text', async () => {
     mockTopics([
       topic('1', { title: 'Justice' }),
