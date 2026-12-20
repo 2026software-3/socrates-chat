@@ -248,6 +248,30 @@ describe('server voice conversation', () => {
     expect(screen.queryByRole('switch', { name: /打斷/ })).not.toBeInTheDocument()
   })
 
+  it('stops a message replay before the server voice session starts (#1025)', async () => {
+    // 重播用的是另一個播放器；不先停掉，舊訊息會一直唸到即時語音裡，那時重播鈕已經不見、停不掉
+    const cancel = vi.fn()
+    Object.assign(window, {
+      speechSynthesis: {
+        getVoices: () => [{ lang: 'zh-TW', name: 'tw' }],
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        speak: (u: { onstart?: () => void }) => u.onstart?.(),
+        cancel,
+      },
+    })
+    Object.assign(globalThis, { SpeechSynthesisUtterance: class { lang = ''; voice = null; text: string; constructor(text: string) { this.text = text } } })
+    const user = userEvent.setup()
+    renderPage(makeDetail({ voice_realtime: true }, [makeMessage({ id: 'a1', role: 'ai', content: '舊的追問' })]))
+    await user.click(await screen.findByRole('button', { name: '重播' }))
+    await screen.findByRole('button', { name: '停止播放' })
+    await user.click(await startButton())
+    expect(cancel).toHaveBeenCalled()
+    expect(createRealtimeSession).toHaveBeenCalled()
+    delete (window as unknown as Record<string, unknown>).speechSynthesis
+    delete (globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance
+  })
+
   it('ends with the button and frees the input', async () => {
     const { user } = await startLive()
     await user.click(screen.getByRole('button', { name: '切換到文字' }))

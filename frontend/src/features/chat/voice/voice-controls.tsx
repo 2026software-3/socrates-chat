@@ -219,7 +219,11 @@ export function VoiceControls({
 
   function toggleConversation() {
     if (live) rt.stop()
-    else if (v.mode !== 'converse' && rt.available) rt.start()
+    else if (v.mode !== 'converse' && rt.available) {
+      // 訊息重播用的是另一個播放器：先停掉，舊訊息才不會唸進即時語音（那時重播鈕已不見，停不掉）
+      v.stopSpeaking()
+      rt.start()
+    }
     else v.toggleConverse()
   }
 
