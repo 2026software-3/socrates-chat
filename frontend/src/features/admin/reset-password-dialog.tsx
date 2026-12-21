@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -9,9 +9,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
@@ -31,8 +30,20 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
   const [error, setError] = useState<unknown>()
   const [issued, setIssued] = useState<{ label: string; password: string }>()
 
+  const requestInFlight = useRef(false)
+  const resultOpened = useRef(false)
+  const opener = useRef<HTMLElement | null>(null)
+
+  function restoreFocus(event: Event) {
+    if (opener.current?.isConnected) {
+      event.preventDefault()
+      opener.current.focus()
+    }
+  }
+
   async function onReset() {
-    if (!target || resetting) return
+    if (!target || requestInFlight.current) return
+    requestInFlight.current = true
     setResetting(true)
     setError(undefined)
     try {
@@ -42,10 +53,12 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
         body,
       )
       const label = target.kind === 'email' ? (res.email ?? target.email) : labelOf(target)
+      resultOpened.current = true
       setIssued({ label, password: res.temporary_password })
     } catch (err) {
       setError(err)
     } finally {
+      requestInFlight.current = false
       setResetting(false)
     }
   }
@@ -59,7 +72,16 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
   return (
     <>
       <AlertDialog open={target !== undefined && !issued} onOpenChange={(o) => !o && !resetting && close()}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onOpenAutoFocus={() => {
+            resultOpened.current = false
+            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+          }}
+          onCloseAutoFocus={(event) => {
+            if (resultOpened.current) event.preventDefault()
+            else restoreFocus(event)
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{t('admin.reset.resetTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -74,7 +96,7 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
             </Alert>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={resetting}>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogCancel className="min-h-11 min-w-11" disabled={resetting}>{t('common.cancel')}</AlertDialogCancel>
             <Button disabled={resetting} onClick={onReset}>
               {resetting ? t('admin.reset.resetting') : t('admin.reset.resetConfirm')}
             </Button>
@@ -87,6 +109,7 @@ export function ResetPasswordDialog({ target, onClose }: { target: ResetTarget |
         title={t('admin.reset.tempTitle')}
         description={(who) => t('admin.reset.tempDesc', { who })}
         onClose={close}
+        onCloseAutoFocus={restoreFocus}
       />
     </>
   )
@@ -97,38 +120,46 @@ export function TemporaryPasswordDialog({
   title,
   description,
   onClose,
+  onCloseAutoFocus,
 }: {
   issued: { label: string; password: string } | undefined
   title: string
   description: (who: string) => string
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   const t = useT()
   const { isCopied, copyToClipboard } = useCopyToClipboard()
+  const closeButton = useRef<HTMLButtonElement>(null)
   return (
     <AlertDialog open={issued !== undefined}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          closeButton.current?.focus()
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description(issued?.label ?? '')}</AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="space-y-1.5">
-          <Label htmlFor="temp-password">{t('admin.reset.tempLabel')}</Label>
-          <div className="flex gap-2">
-            <Input
-              id="temp-password"
+        <div className="flex min-w-0 items-end gap-2">
+          <div className="min-w-0 flex-1">
+            <Field
+              label={t('admin.reset.tempLabel')}
               readOnly
               className="font-mono"
               value={issued?.password ?? ''}
-              onFocus={(e) => e.target.select()}
+              onFocus={(event) => event.target.select()}
             />
-            <Button type="button" variant="outline" onClick={() => copyToClipboard(issued?.password ?? '')}>
-              {isCopied ? t('admin.reset.copied') : t('admin.reset.copy')}
-            </Button>
           </div>
+          <Button type="button" variant="quiet" onClick={() => copyToClipboard(issued?.password ?? '')}>
+            {isCopied ? t('admin.reset.copied') : t('admin.reset.copy')}
+          </Button>
         </div>
         <AlertDialogFooter>
-          <Button onClick={onClose}>{t('admin.reset.tempClose')}</Button>
+          <Button ref={closeButton} onClick={onClose}>{t('admin.reset.tempClose')}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

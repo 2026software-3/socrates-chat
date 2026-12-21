@@ -82,6 +82,20 @@ describe('AdminsPage', () => {
     expect(screen.getByLabelText('臨時密碼')).toHaveValue('TEMP2345WXYZ')
   })
 
+  it('focuses the acknowledgment for a newly created admin and returns to the email field', async () => {
+    mockAdmins(['a@example.com'])
+    render()
+    const email = await screen.findByLabelText('管理者電子郵件')
+    await userEvent.type(email, 'new@example.com')
+    await userEvent.keyboard('{Enter}')
+
+    const close = await screen.findByRole('button', { name: '我已記下，關閉' })
+    await waitFor(() => expect(close).toHaveFocus())
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(email).toHaveFocus())
+    expect(screen.queryByDisplayValue('TEMP2345WXYZ')).not.toBeInTheDocument()
+  })
+
   it('promotes an existing account without a temporary password', async () => {
     mockAdmins(['a@example.com'], { issued: null })
     render()
