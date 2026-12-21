@@ -114,8 +114,8 @@ describe('ConversationListPage', () => {
   })
 
   it.each([
-    ['en', 'Edit conversations', 'Questioning stage', 'Delete conversation:'],
-    ['es', 'Editar conversaciones', 'Etapa de preguntas', 'Eliminar conversación:'],
+    ['en', 'Edit', 'Questioning stage', 'Delete conversation:'],
+    ['es', 'Editar', 'Etapa de preguntas', 'Eliminar conversación:'],
   ] as const)('localizes the edit control, progress and row actions in %s', async (lang, edit, stage, remove) => {
     setup([makeConversation()], lang)
     renderApp(null, { route: '/conversations', lang })
@@ -172,6 +172,17 @@ describe('ConversationListPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: '編輯對話' }))
     await userEvent.click(await screen.findByRole('button', { name: '復原 合成題目：舊對話' }))
     await waitFor(() => expect(calls).toEqual(['archive:c1', 'unarchive:c9']))
+  })
+
+  it('keeps the tab buttons mounted when switching views so the underline can animate', async () => {
+    setup([makeConversation()])
+    renderApp(null, { route: '/conversations' })
+    await screen.findByRole('button', { name: '編輯對話' })
+    const tab = screen.getByRole('tab', { name: '已封存' })
+    await userEvent.click(tab)
+    await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('tab', { name: '已封存' })).toBe(tab)
+    expect(tab).toHaveFocus()
   })
 
   it('opens on the archived view when asked by the URL', async () => {

@@ -70,16 +70,17 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     await expect(item.getByRole('button', { name: /^(發布|停止開放|重新開放)$/ })).toHaveCount(action ? 1 : 0)
     await expect44(moreOf(item))
     expect(await item.locator('[data-vedute-stamp]').evaluate((stamp) => stamp.getBoundingClientRect().width))
-      .toBe(info.project.name === 'mobile' ? 48 : 64)
+      .toBe(64)
   }
   if (info.project.name === 'mobile') {
-    // 標題兩行：印章對齊標題，下面的資訊有幾行都不影響
+    // 標題兩行：印章和標題＋資訊那一塊垂直置中
     await page.evaluate(() => document.fonts.ready)
-    const [stamp, heading] = await Promise.all([
+    const [stamp, heading, block] = await Promise.all([
       closed.locator('[data-vedute-stamp]').boundingBox(), closed.locator('.type-h3').boundingBox(),
+      closed.locator('.type-h3').locator('xpath=..').boundingBox(),
     ])
     expect(heading!.height).toBe(54)
-    expect(Math.abs(stamp!.y + stamp!.height / 2 - (heading!.y + heading!.height / 2))).toBeLessThanOrEqual(1)
+    expect(Math.abs(stamp!.y + stamp!.height / 2 - (block!.y + block!.height / 2))).toBeLessThanOrEqual(1)
   }
   // 有字的按鈕在最右，純圖示在它左邊
   const [publishBox, moreBox] = await Promise.all([button(draft, '發布').boundingBox(), moreOf(draft).boundingBox()])
