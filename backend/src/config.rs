@@ -420,7 +420,8 @@ impl Config {
             || exploration_parameters.drill_limit.is_some()
             || exploration_parameters.ambiguous_limit.is_some()
             || exploration_parameters.settle_answered
-            || exploration_parameters.faithful_closing)
+            || exploration_parameters.faithful_closing
+            || exploration_parameters.novelty_tau.is_some())
             && !research_parameters_allowed(
                 exploration_local_active,
                 exploration_shadow,
@@ -428,8 +429,8 @@ impl Config {
             )
         {
             return Err(ConfigError(
-                "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered and \
-                 faithful_closing require local-active exploration, \
+                "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered, \
+                 faithful_closing and novelty_tau require local-active exploration, \
                  or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
                     .into(),
             ));

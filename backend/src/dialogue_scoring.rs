@@ -41,6 +41,11 @@ pub struct Parameters {
     /// （staging 2026-12-10）。預設關閉，序列化不變。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub faithful_closing: bool,
+    /// 全場新意預算（2026-12-21）：整場累積的證據權重 W 每多 novelty_tau，新進展對 H 的作用約剩 1/e，
+    /// 新核心主張、解決矛盾與改寫立場也一樣打折（見 [`novelty_factor`]）。學生照樣可以開新的維度、
+    /// 分數照算，只是越後面開的新線越不會把 H 拉回去，對話一定收得了尾。未設定時停用，序列化不變。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub novelty_tau: Option<f64>,
 }
 
 impl Default for Parameters {
@@ -66,6 +71,7 @@ impl Default for Parameters {
             ambiguous_limit: None,
             settle_answered: false,
             faithful_closing: false,
+            novelty_tau: None,
         }
     }
 }
@@ -125,6 +131,9 @@ impl Parameters {
                 .is_some_and(|x| !x.is_finite() || x <= 0. || x >= self.ready_threshold)
             || self.drill_limit.is_some_and(|n| !(2..=10).contains(&n))
             || self.ambiguous_limit.is_some_and(|n| !(1..=10).contains(&n))
+            || self
+                .novelty_tau
+                .is_some_and(|t| !t.is_finite() || !(20. ..=5000.).contains(&t))
         {
             return Err(InvalidParameters);
         }
@@ -156,6 +165,16 @@ pub const SATURATION_TAU: f64 = 60.;
 /// 認真但停不下來的學生在同一條線不斷補充時，H 會隨線的飽和逐漸上升而收斂。
 pub fn saturation_factor(branch_p: f64, revised_at: f64) -> f64 {
     (-(branch_p - revised_at).max(0.) / SATURATION_TAU).exp()
+}
+
+/// 全場新意折扣：e^(−W/novelty_tau)，W 是到這回合之前整場累積、只增不減的證據權重
+/// （之後撤回或改寫的事件也算過）。未設定 novelty_tau 時為 1。
+///
+/// 收斂保證：有進展的回合一定新增至少一個事件（權重至少 min(event_weights) > 0），W 只增不減，
+/// 所以折扣單調趨近 0；折扣低於 1 − stagnation_threshold 之後，每回合的進展都不超過它，
+/// H 依 beta 等比收斂到 stagnation_threshold 以上，伺服器就會判定可收尾。
+pub fn novelty_factor(earned_weight: f64, novelty_tau: Option<f64>) -> f64 {
+    novelty_tau.map_or(1., |tau| (-earned_weight.max(0.) / tau).exp())
 }
 
 impl Scores {
