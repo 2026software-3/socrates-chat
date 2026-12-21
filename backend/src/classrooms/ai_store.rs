@@ -41,24 +41,33 @@ fn valid(m: &ModelRef) -> bool {
 }
 
 pub async fn get(pool: &PgPool, classroom: Uuid) -> Result<Option<ClassroomAi>, sqlx::Error> {
-    let primary: Option<(String, String)> =
-        sqlx::query_as("SELECT provider, model FROM classroom_ai_models WHERE classroom_id = $1")
-            .bind(classroom)
-            .fetch_optional(pool)
-            .await?;
-    let Some((provider, model)) = primary else {
-        return Ok(None);
-    };
-    let fallbacks: Vec<(String, String)> = sqlx::query_as(
-        "SELECT provider, model FROM classroom_ai_fallbacks WHERE classroom_id = $1 ORDER BY position",
+    type Row = (String, String, Vec<String>, Vec<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT m.provider, m.model,
+                COALESCE(
+                    (SELECT array_agg(f.provider ORDER BY f.position)
+                       FROM classroom_ai_fallbacks f WHERE f.classroom_id = m.classroom_id),
+                    '{}'::text[]
+                ),
+                COALESCE(
+                    (SELECT array_agg(f.model ORDER BY f.position)
+                       FROM classroom_ai_fallbacks f WHERE f.classroom_id = m.classroom_id),
+                    '{}'::text[]
+                )
+           FROM classroom_ai_models m
+          WHERE m.classroom_id = $1",
     )
     .bind(classroom)
-    .fetch_all(pool)
+    .fetch_optional(pool)
     .await?;
+    let Some((provider, model, fb_providers, fb_models)) = row else {
+        return Ok(None);
+    };
     Ok(Some(ClassroomAi {
         primary: ModelRef { provider, model },
-        fallbacks: fallbacks
+        fallbacks: fb_providers
             .into_iter()
+            .zip(fb_models)
             .map(|(provider, model)| ModelRef { provider, model })
             .collect(),
     }))

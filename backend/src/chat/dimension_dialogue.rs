@@ -555,10 +555,61 @@ static BARE_ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| 
     regex::Regex::new(r"[ \t]?(?-u:\b)d[1-6](?-u:\b)").expect("valid regex")
 });
 
+#[inline]
+fn has_annotation_hint(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'(' {
+            return true;
+        }
+        // 全形左括號 '（' = [0xEF, 0xBC, 0x88]
+        if b == 0xEF && i + 2 < bytes.len() && bytes[i + 1] == 0xBC && bytes[i + 2] == 0x88 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[inline]
+fn has_bare_id_hint(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'd' && (b'1'..=b'6').contains(&bytes[i + 1]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// 拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註。提示詞已經禁止，這裡是模型沒遵守時的保險。
 pub fn scrub_visible(text: &str) -> String {
-    let text = ANNOTATION.replace_all(text, "");
-    BARE_ID.replace_all(&text, "").into_owned()
+    let bytes = text.as_bytes();
+    let maybe_ann = has_annotation_hint(bytes);
+    let maybe_id = has_bare_id_hint(bytes);
+    if !maybe_ann && !maybe_id {
+        return text.to_owned();
+    }
+    if maybe_ann {
+        let after_ann = ANNOTATION.replace_all(text, "");
+        if maybe_id || has_bare_id_hint(after_ann.as_bytes()) {
+            return BARE_ID.replace_all(&after_ann, "").into_owned();
+        }
+        return after_ann.into_owned();
+    }
+    BARE_ID.replace_all(text, "").into_owned()
+}
+
+fn scrub_visible_owned(text: String) -> String {
+    let bytes = text.as_bytes();
+    let maybe_ann = has_annotation_hint(bytes);
+    let maybe_id = has_bare_id_hint(bytes);
+    if !maybe_ann && !maybe_id {
+        return text;
+    }
+    scrub_visible(&text)
 }
 
 /// 括號最長暫存長度（字元）；超過就不再等它閉合，直接放行。
@@ -573,15 +624,30 @@ pub struct ReplyFilter {
 
 impl ReplyFilter {
     pub fn push(&mut self, chunk: &str) -> String {
+        if self.pending.is_empty() && !chunk.is_empty() {
+            let bytes = chunk.as_bytes();
+            let last = bytes[bytes.len() - 1];
+            let safe_tail = !matches!(last, b' ' | b'\t' | b'd' | b'1'..=b'6');
+            if safe_tail && !has_annotation_hint(bytes) && !has_bare_id_hint(bytes) {
+                return chunk.to_owned();
+            }
+        }
         self.pending.push_str(chunk);
         let cut = self.safe_cut();
+        if cut == 0 {
+            return String::new();
+        }
+        if cut == self.pending.len() {
+            let ready = std::mem::take(&mut self.pending);
+            return scrub_visible_owned(ready);
+        }
         let rest = self.pending.split_off(cut);
         let ready = std::mem::replace(&mut self.pending, rest);
-        scrub_visible(&ready)
+        scrub_visible_owned(ready)
     }
 
     pub fn finish(self) -> String {
-        scrub_visible(&self.pending)
+        scrub_visible_owned(self.pending)
     }
 
     /// 可以放行的前綴長度（位元組）。

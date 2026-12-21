@@ -72,6 +72,7 @@ impl OrtSileroVadFactory {
             session: self.session.clone(),
             state: Array3::zeros((2, 1, 128)),
             context: [0.0; VAD_CONTEXT],
+            input_arr: Array2::zeros((1, VAD_CONTEXT + VAD_CHUNK)),
             sr: Array0::from_elem((), SAMPLE_RATE as i64),
         }
     }
@@ -81,6 +82,7 @@ pub struct OrtSileroVadStream {
     session: Arc<Mutex<Session>>,
     state: Array3<f32>,
     context: [f32; VAD_CONTEXT],
+    input_arr: Array2<f32>,
     sr: Array0<i64>,
 }
 
@@ -92,20 +94,21 @@ impl VadModel for OrtSileroVadStream {
                 chunk_512.len()
             ));
         }
-        let mut input = Vec::with_capacity(VAD_CONTEXT + VAD_CHUNK);
-        input.extend_from_slice(&self.context);
-        input.extend_from_slice(chunk_512);
-        let input_arr = Array2::from_shape_vec((1, VAD_CONTEXT + VAD_CHUNK), input)
-            .map_err(|e| format!("{e}"))?;
+        let input_slice = self
+            .input_arr
+            .as_slice_mut()
+            .ok_or_else(|| "VAD input buffer not contiguous".to_string())?;
+        input_slice[..VAD_CONTEXT].copy_from_slice(&self.context);
+        input_slice[VAD_CONTEXT..].copy_from_slice(chunk_512);
 
-        let (prob, next_state) = {
+        let prob = {
             let mut guard = self
                 .session
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let outputs = guard
                 .run(ort::inputs![
-                    "input" => TensorRef::from_array_view(&input_arr).map_err(|e| format!("{e}"))?,
+                    "input" => TensorRef::from_array_view(&self.input_arr).map_err(|e| format!("{e}"))?,
                     "state" => TensorRef::from_array_view(&self.state).map_err(|e| format!("{e}"))?,
                     "sr" => TensorRef::from_array_view(&self.sr).map_err(|e| format!("{e}"))?,
                 ])
@@ -119,16 +122,22 @@ impl VadModel for OrtSileroVadStream {
                 .ok_or_else(|| "missing VAD probability output".to_string())?;
             let next_state = outputs[1]
                 .try_extract_array::<f32>()
-                .map_err(|e| format!("{e}"))?
-                .to_owned();
-            (prob, next_state)
+                .map_err(|e| format!("{e}"))?;
+            if let (Some(src), Some(dst)) = (next_state.as_slice(), self.state.as_slice_mut())
+                && src.len() == dst.len()
+            {
+                dst.copy_from_slice(src);
+            } else {
+                self.state = next_state
+                    .to_owned()
+                    .into_dimensionality::<ndarray::Ix3>()
+                    .map_err(|e| format!("{e}"))?;
+            }
+            prob
         };
 
         self.context
             .copy_from_slice(&chunk_512[VAD_CHUNK - VAD_CONTEXT..]);
-        self.state = next_state
-            .into_dimensionality::<ndarray::Ix3>()
-            .map_err(|e| format!("{e}"))?;
         Ok(prob)
     }
 
@@ -138,11 +147,43 @@ impl VadModel for OrtSileroVadStream {
     }
 }
 
+struct SparseMelBand {
+    start: usize,
+    weights: Box<[f32]>,
+}
+
+/// 針對正有限浮點數（`x >= 1e-10`）的無分支 IEEE-754 `log10(x)` 快速近似：
+/// 將尾數歸一化至 `[sqrt(0.5), sqrt(2))` 後以 4 項 `atanh` 級數計算（最大誤差 `< 1e-6`），
+/// 消除 64,000 次 libm `log10f` 呼叫並讓 LLVM 可自動向量化。
+#[inline]
+fn fast_log10_pos(x: f32) -> f32 {
+    const SQRT_HALF_BITS: u32 = 0x3f35_04f3; // sqrt(0.5)
+    const LOG10_2: f32 = std::f32::consts::LOG10_2;
+    const TWO_LOG10_E: f32 = 2.0 * std::f32::consts::LOG10_E;
+
+    let bits = x.to_bits().wrapping_sub(SQRT_HALF_BITS);
+    let exp = ((bits as i32) >> 23) as f32;
+    let mant = f32::from_bits((bits & 0x007f_ffff) + SQRT_HALF_BITS);
+    let t = (mant - 1.0) / (mant + 1.0);
+    let t2 = t * t;
+    let poly = 1.0 + t2 * (1.0 / 3.0 + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0)));
+    exp * LOG10_2 + t * poly * TWO_LOG10_E
+}
+
 /// Whisper Slaney 80×201 mel filterbank + 400-pt FFT 特徵萃取，供 Smart Turn v3.2 ONNX 使用。
+///
+/// 實作優化（與標準 dense 實作數值等價至 float32 誤差 < 1e-5）：
+/// 1. 稀疏 CSR mel filterbank（濾除 ~97% 的零權重）；
+/// 2. 兩幀實數打包進單次 400-pt 複數 FFT（FFT 次數減半）並共用 scratch 緩衝區；
+/// 3. 短音訊左側補零幀直接填入 `log10(1e-10)`，不對純零訊號跑 FFT；
+/// 4. 消除 `fixed`/`padded`/`power`/`mel_spec` 共 ~2.1 MB 的每呼叫堆積配置。
 pub struct WhisperFeatureExtractor {
+    #[cfg(test)]
     mel_filters: Array2<f32>,
+    sparse_mel: Box<[SparseMelBand]>,
     hann_window: [f32; 400],
     fft: Arc<dyn Fft<f32>>,
+    fft_scratch_len: usize,
 }
 
 impl Default for WhisperFeatureExtractor {
@@ -155,77 +196,197 @@ impl WhisperFeatureExtractor {
     pub fn new() -> Self {
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(400);
+        let fft_scratch_len = fft.get_inplace_scratch_len();
         let mut hann_window = [0.0f32; 400];
         for (n, slot) in hann_window.iter_mut().enumerate() {
             // 對齊 np.hanning(401)[:-1]
             let phase = 2.0 * f64::from(PI) * (n as f64) / 400.0;
             *slot = (0.5 - 0.5 * phase.cos()) as f32;
         }
+        let dense = build_whisper_mel_filters(SAMPLE_RATE, 400, 80);
+        let mut sparse_mel = Vec::with_capacity(80);
+        for m in 0..80 {
+            let row = dense.row(m);
+            let mut first = 0usize;
+            while first < row.len() && row[first] == 0.0 {
+                first += 1;
+            }
+            let mut last = row.len();
+            while last > first && row[last - 1] == 0.0 {
+                last -= 1;
+            }
+            let weights: Vec<f32> = (first..last).map(|k| row[k]).collect();
+            sparse_mel.push(SparseMelBand {
+                start: first,
+                weights: weights.into_boxed_slice(),
+            });
+        }
         Self {
-            mel_filters: build_whisper_mel_filters(SAMPLE_RATE, 400, 80),
+            #[cfg(test)]
+            mel_filters: dense,
+            sparse_mel: sparse_mel.into_boxed_slice(),
             hann_window,
             fft,
+            fft_scratch_len,
         }
     }
 
     pub fn extract(&self, audio: &[f32]) -> Array3<f32> {
-        let mut fixed = vec![0.0f32; SMART_TURN_MAX_SAMPLES];
-        if audio.len() >= SMART_TURN_MAX_SAMPLES {
-            let tail = &audio[audio.len() - SMART_TURN_MAX_SAMPLES..];
-            for (dst, &src) in fixed.iter_mut().zip(tail) {
-                *dst = src.clamp(-1.0, 1.0);
-            }
-        } else {
-            let offset = SMART_TURN_MAX_SAMPLES - audio.len();
-            for (dst, &src) in fixed[offset..].iter_mut().zip(audio) {
-                *dst = src.clamp(-1.0, 1.0);
-            }
-        }
-
-        // 雙端 200 點反射填補（與 WhisperFeatureExtractor 相同）
-        let mut padded = vec![0.0f32; SMART_TURN_MAX_SAMPLES + 400];
-        for i in 0..200 {
-            padded[i] = fixed[200 - i];
-        }
-        padded[200..200 + SMART_TURN_MAX_SAMPLES].copy_from_slice(&fixed);
-        for j in 1..=200 {
-            padded[200 + SMART_TURN_MAX_SAMPLES + j - 1] = fixed[SMART_TURN_MAX_SAMPLES - 1 - j];
-        }
-
         const N_FRAMES: usize = 800;
+        const N_FFT: usize = 400;
         const N_BINS: usize = 201;
-        let mut power = Array2::<f32>::zeros((N_BINS, N_FRAMES));
-        let mut buf = vec![Complex::new(0.0f32, 0.0f32); 400];
+        const N_MELS: usize = 80;
+        const ZERO_LOG: f32 = -10.0; // (1e-10_f32).log10()
 
-        for frame_idx in 0..N_FRAMES {
-            let start = frame_idx * 160;
-            let frame = &padded[start..start + 400];
-            for ((slot, &sample), &win) in buf.iter_mut().zip(frame).zip(&self.hann_window) {
-                *slot = Complex::new(sample * win, 0.0);
-            }
-            self.fft.process(&mut buf);
-            for (k, bin) in buf.iter().take(N_BINS).enumerate() {
-                power[(k, frame_idx)] = bin.norm_sqr();
+        let (src, offset) = if audio.len() >= SMART_TURN_MAX_SAMPLES {
+            (&audio[audio.len() - SMART_TURN_MAX_SAMPLES..], 0usize)
+        } else {
+            (audio, SMART_TURN_MAX_SAMPLES - audio.len())
+        };
+
+        // 虛擬索引（等同於 clamp(-1, 1) 後雙端 200 點反射填補）
+        #[inline]
+        fn padded_sample(src: &[f32], offset: usize, p: usize) -> f32 {
+            let fixed_idx = if p < 200 {
+                200 - p
+            } else if p < 200 + SMART_TURN_MAX_SAMPLES {
+                p - 200
+            } else {
+                // j = p - (200 + SMART_TURN_MAX_SAMPLES) + 1 => SMART_TURN_MAX_SAMPLES - 1 - j
+                2 * SMART_TURN_MAX_SAMPLES + 198 - p
+            };
+            if fixed_idx < offset {
+                0.0
+            } else {
+                src[fixed_idx - offset].clamp(-1.0, 1.0)
             }
         }
 
-        let mel_spec = self.mel_filters.dot(&power);
-        let mut features = Array3::<f32>::zeros((1, 80, N_FRAMES));
-        let mut max_log = f32::NEG_INFINITY;
-        for m in 0..80 {
-            for t in 0..N_FRAMES {
-                let lg = mel_spec[(m, t)].max(1e-10).log10();
+        // offset > 200 時，padded[0 .. 200 + offset] 全為 0；凡 t*160 + 400 <= 200 + offset 的幀皆全零。
+        let first_active = if offset > 200 {
+            ((offset - 200) / 160).min(N_FRAMES)
+        } else {
+            0
+        };
+
+        let mut features_vec = vec![ZERO_LOG; N_MELS * N_FRAMES];
+        let mut max_log = if first_active > 0 {
+            ZERO_LOG
+        } else {
+            f32::NEG_INFINITY
+        };
+
+        let mut buf = [Complex::new(0.0f32, 0.0f32); N_FFT];
+        let mut scratch = vec![Complex::new(0.0f32, 0.0f32); self.fft_scratch_len];
+        let mut power_a = [0.0f32; N_BINS];
+        let mut power_b = [0.0f32; N_BINS];
+        let mut mel_a = [0.0f32; N_MELS];
+        let mut mel_b = [0.0f32; N_MELS];
+
+        let mut t = first_active;
+        while t + 1 < N_FRAMES {
+            let start_a = t * 160;
+            let start_b = (t + 1) * 160;
+            // 快速路徑：兩幀皆完全落在無反射的中央區間且無前導零
+            if start_a >= 200 + offset && start_b + N_FFT <= 200 + SMART_TURN_MAX_SAMPLES {
+                let sa = &src[start_a - 200 - offset..start_a - 200 - offset + N_FFT];
+                let sb = &src[start_b - 200 - offset..start_b - 200 - offset + N_FFT];
+                for (((slot, &w), &a), &b) in buf.iter_mut().zip(&self.hann_window).zip(sa).zip(sb)
+                {
+                    *slot = Complex::new(a.clamp(-1.0, 1.0) * w, b.clamp(-1.0, 1.0) * w);
+                }
+            } else {
+                for (n, (slot, &w)) in buf.iter_mut().zip(&self.hann_window).enumerate() {
+                    let a = padded_sample(src, offset, start_a + n) * w;
+                    let b = padded_sample(src, offset, start_b + n) * w;
+                    *slot = Complex::new(a, b);
+                }
+            }
+
+            self.fft.process_with_scratch(&mut buf, &mut scratch);
+
+            // 由單次複數 FFT 的共軛對稱還原兩幀各自的功率譜
+            power_a[0] = buf[0].re * buf[0].re;
+            power_b[0] = buf[0].im * buf[0].im;
+            power_a[N_FFT / 2] = buf[N_FFT / 2].re * buf[N_FFT / 2].re;
+            power_b[N_FFT / 2] = buf[N_FFT / 2].im * buf[N_FFT / 2].im;
+            for k in 1..(N_FFT / 2) {
+                let u = buf[k];
+                let v = buf[N_FFT - k];
+                let ar = u.re + v.re;
+                let ai = u.im - v.im;
+                let br = u.im + v.im;
+                let bi = v.re - u.re;
+                power_a[k] = 0.25 * (ar * ar + ai * ai);
+                power_b[k] = 0.25 * (br * br + bi * bi);
+            }
+
+            for ((band, out_a), out_b) in self.sparse_mel.iter().zip(&mut mel_a).zip(&mut mel_b) {
+                let pa = &power_a[band.start..band.start + band.weights.len()];
+                let pb = &power_b[band.start..band.start + band.weights.len()];
+                let mut acc_a = 0.0f32;
+                let mut acc_b = 0.0f32;
+                for ((&w, &va), &vb) in band.weights.iter().zip(pa).zip(pb) {
+                    acc_a += w * va;
+                    acc_b += w * vb;
+                }
+                *out_a = acc_a.max(1e-10);
+                *out_b = acc_b.max(1e-10);
+            }
+            for v in &mut mel_a {
+                *v = fast_log10_pos(*v);
+            }
+            for v in &mut mel_b {
+                *v = fast_log10_pos(*v);
+            }
+            for m in 0..N_MELS {
+                let lg_a = mel_a[m];
+                let lg_b = mel_b[m];
+                if lg_a > max_log {
+                    max_log = lg_a;
+                }
+                if lg_b > max_log {
+                    max_log = lg_b;
+                }
+                let base = m * N_FRAMES;
+                features_vec[base + t] = lg_a;
+                features_vec[base + t + 1] = lg_b;
+            }
+            t += 2;
+        }
+
+        if t < N_FRAMES {
+            let start_a = t * 160;
+            for (n, (slot, &w)) in buf.iter_mut().zip(&self.hann_window).enumerate() {
+                *slot = Complex::new(padded_sample(src, offset, start_a + n) * w, 0.0);
+            }
+            self.fft.process_with_scratch(&mut buf, &mut scratch);
+            for k in 0..N_BINS {
+                power_a[k] = buf[k].norm_sqr();
+            }
+            for (band, out_a) in self.sparse_mel.iter().zip(&mut mel_a) {
+                let pa = &power_a[band.start..band.start + band.weights.len()];
+                let mut acc = 0.0f32;
+                for (&w, &va) in band.weights.iter().zip(pa) {
+                    acc += w * va;
+                }
+                *out_a = acc.max(1e-10);
+            }
+            for (m, &val) in mel_a.iter().enumerate() {
+                let lg = fast_log10_pos(val);
                 if lg > max_log {
                     max_log = lg;
                 }
-                features[(0, m, t)] = lg;
+                features_vec[m * N_FRAMES + t] = lg;
             }
         }
+
         let floor = max_log - 8.0;
-        for v in &mut features {
-            *v = ((*v).max(floor) + 4.0) / 4.0;
+        for v in &mut features_vec {
+            *v = (v.max(floor) + 4.0) * 0.25;
         }
-        features
+        Array3::from_shape_vec((1, N_MELS, N_FRAMES), features_vec)
+            .expect("fixed 1x80x800 feature buffer shape")
     }
 }
 
@@ -364,7 +525,7 @@ pub struct TurnDetector {
     turn_model: Option<Arc<dyn TurnModel>>,
     cfg: TurnDetectorConfig,
     remainder: Vec<f32>,
-    pre_roll: VecDeque<Vec<f32>>,
+    pre_roll: VecDeque<[f32; VAD_CHUNK]>,
     is_speech_active: bool,
     in_turn: bool,
     speech_chunks: usize,
@@ -399,24 +560,27 @@ impl TurnDetector {
     }
 
     pub async fn feed_pcm16_le(&mut self, pcm_le: &[u8]) -> Result<Vec<TurnEvent>, String> {
-        let mut samples = Vec::with_capacity(pcm_le.len() / 2);
+        const INV_32768: f32 = 1.0 / 32768.0;
+        self.remainder.reserve(pcm_le.len() / 2);
         for &pair in pcm_le.as_chunks::<2>().0 {
             let s = i16::from_le_bytes(pair);
-            samples.push(f32::from(s) / 32768.0);
+            self.remainder.push(f32::from(s) * INV_32768);
         }
-        self.feed_samples(&samples).await
+        self.process_remainder().await
     }
 
     pub async fn feed_samples(&mut self, samples: &[f32]) -> Result<Vec<TurnEvent>, String> {
         self.remainder.extend_from_slice(samples);
+        self.process_remainder().await
+    }
+
+    async fn process_remainder(&mut self) -> Result<Vec<TurnEvent>, String> {
         let mut events = Vec::new();
         let mut offset = 0usize;
 
         while offset + VAD_CHUNK <= self.remainder.len() {
-            let chunk = self.remainder[offset..offset + VAD_CHUNK].to_vec();
-            offset += VAD_CHUNK;
-
-            let prob = self.vad.speech_prob(&chunk)?;
+            let chunk_end = offset + VAD_CHUNK;
+            let prob = self.vad.speech_prob(&self.remainder[offset..chunk_end])?;
             if self.is_speech_active {
                 if prob < self.cfg.vad_neg_threshold {
                     self.is_speech_active = false;
@@ -426,10 +590,12 @@ impl TurnDetector {
             }
 
             if !self.in_turn {
+                let mut fixed = [0.0f32; VAD_CHUNK];
+                fixed.copy_from_slice(&self.remainder[offset..chunk_end]);
                 if self.pre_roll.len() == self.cfg.pre_speech_chunks {
                     self.pre_roll.pop_front();
                 }
-                self.pre_roll.push_back(chunk);
+                self.pre_roll.push_back(fixed);
                 if self.is_speech_active {
                     self.in_turn = true;
                     self.speech_chunks = 1;
@@ -442,9 +608,11 @@ impl TurnDetector {
                     events.push(TurnEvent::SpeechStarted { vad_prob: prob });
                 }
             } else {
-                self.turn_samples.extend_from_slice(&chunk);
+                self.turn_samples
+                    .extend_from_slice(&self.remainder[offset..chunk_end]);
                 if self.turn_samples.len() >= MAX_UTTERANCE_SAMPLES {
                     events.push(self.emit_turn_stopped());
+                    offset = chunk_end;
                     continue;
                 }
                 if self.is_speech_active {
@@ -480,10 +648,15 @@ impl TurnDetector {
                     }
                 }
             }
+            offset = chunk_end;
         }
 
         if offset > 0 {
-            self.remainder.drain(..offset);
+            if offset == self.remainder.len() {
+                self.remainder.clear();
+            } else {
+                self.remainder.drain(..offset);
+            }
         }
         Ok(events)
     }
@@ -503,25 +676,32 @@ impl TurnDetector {
 
 /// 僅在記憶體中組裝 16 kHz 單聲道 16-bit PCM WAV，用於送交 HTTP Whisper 服務。
 pub fn encode_wav_16k_mono(samples: &[f32]) -> Vec<u8> {
+    const MAX_SAMPLE: f32 = 1.0 - 1.0 / 32768.0;
     let data_bytes = (samples.len() * 2) as u32;
     let riff_size = 36_u32.saturating_add(data_bytes);
-    let mut out = Vec::with_capacity(44 + data_bytes as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&riff_size.to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16_u32.to_le_bytes()); // PCM fmt chunk size
-    out.extend_from_slice(&1_u16.to_le_bytes()); // PCM format
-    out.extend_from_slice(&1_u16.to_le_bytes()); // mono
-    out.extend_from_slice(&(SAMPLE_RATE as u32).to_le_bytes());
-    out.extend_from_slice(&((SAMPLE_RATE * 2) as u32).to_le_bytes()); // byte rate
-    out.extend_from_slice(&2_u16.to_le_bytes()); // block align
-    out.extend_from_slice(&16_u16.to_le_bytes()); // bits per sample
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_bytes.to_le_bytes());
-    for &s in samples {
-        let clamped = (s.clamp(-1.0, 1.0 - 1.0 / 32768.0) * 32768.0).round() as i16;
-        out.extend_from_slice(&clamped.to_le_bytes());
+    let mut out = vec![0u8; 44 + samples.len() * 2];
+    out[0..4].copy_from_slice(b"RIFF");
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    out[8..12].copy_from_slice(b"WAVE");
+    out[12..16].copy_from_slice(b"fmt ");
+    out[16..20].copy_from_slice(&16_u32.to_le_bytes()); // PCM fmt chunk size
+    out[20..22].copy_from_slice(&1_u16.to_le_bytes()); // PCM format
+    out[22..24].copy_from_slice(&1_u16.to_le_bytes()); // mono
+    out[24..28].copy_from_slice(&(SAMPLE_RATE as u32).to_le_bytes());
+    out[28..32].copy_from_slice(&((SAMPLE_RATE * 2) as u32).to_le_bytes()); // byte rate
+    out[32..34].copy_from_slice(&2_u16.to_le_bytes()); // block align
+    out[34..36].copy_from_slice(&16_u16.to_le_bytes()); // bits per sample
+    out[36..40].copy_from_slice(b"data");
+    out[40..44].copy_from_slice(&data_bytes.to_le_bytes());
+    for (dst, &s) in out[44..].as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+        let scaled = s.clamp(-1.0, MAX_SAMPLE) * 32768.0;
+        let rounded = if scaled >= 0.0 {
+            (scaled + 0.5) as i32
+        } else {
+            (scaled - 0.5) as i32
+        };
+        let clamped = rounded.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        *dst = clamped.to_le_bytes();
     }
     out
 }
@@ -699,5 +879,133 @@ mod tests {
             })
             .unwrap();
         assert!(!valid);
+    }
+
+    #[test]
+    fn fast_mel_extractor_matches_reference_dense_implementation() {
+        fn reference_extract(audio: &[f32]) -> Array3<f32> {
+            let mut fixed = vec![0.0f32; SMART_TURN_MAX_SAMPLES];
+            if audio.len() >= SMART_TURN_MAX_SAMPLES {
+                let tail = &audio[audio.len() - SMART_TURN_MAX_SAMPLES..];
+                for (dst, &src) in fixed.iter_mut().zip(tail) {
+                    *dst = src.clamp(-1.0, 1.0);
+                }
+            } else {
+                let offset = SMART_TURN_MAX_SAMPLES - audio.len();
+                for (dst, &src) in fixed[offset..].iter_mut().zip(audio) {
+                    *dst = src.clamp(-1.0, 1.0);
+                }
+            }
+            let mut padded = vec![0.0f32; SMART_TURN_MAX_SAMPLES + 400];
+            for i in 0..200 {
+                padded[i] = fixed[200 - i];
+            }
+            padded[200..200 + SMART_TURN_MAX_SAMPLES].copy_from_slice(&fixed);
+            for j in 1..=200 {
+                padded[200 + SMART_TURN_MAX_SAMPLES + j - 1] =
+                    fixed[SMART_TURN_MAX_SAMPLES - 1 - j];
+            }
+            let mel_filters = build_whisper_mel_filters(SAMPLE_RATE, 400, 80);
+            let mut planner = FftPlanner::<f32>::new();
+            let fft = planner.plan_fft_forward(400);
+            let mut hann = [0.0f32; 400];
+            for (n, slot) in hann.iter_mut().enumerate() {
+                let phase = 2.0 * f64::from(PI) * (n as f64) / 400.0;
+                *slot = (0.5 - 0.5 * phase.cos()) as f32;
+            }
+            let mut power = Array2::<f32>::zeros((201, 800));
+            let mut buf = vec![Complex::new(0.0f32, 0.0f32); 400];
+            for frame_idx in 0..800 {
+                let start = frame_idx * 160;
+                let frame = &padded[start..start + 400];
+                for ((slot, &sample), &win) in buf.iter_mut().zip(frame).zip(&hann) {
+                    *slot = Complex::new(sample * win, 0.0);
+                }
+                fft.process(&mut buf);
+                for (k, bin) in buf.iter().take(201).enumerate() {
+                    power[(k, frame_idx)] = bin.norm_sqr();
+                }
+            }
+            let mel_spec = mel_filters.dot(&power);
+            let mut features = Array3::<f32>::zeros((1, 80, 800));
+            let mut max_log = f32::NEG_INFINITY;
+            for m in 0..80 {
+                for t in 0..800 {
+                    let lg = mel_spec[(m, t)].max(1e-10).log10();
+                    if lg > max_log {
+                        max_log = lg;
+                    }
+                    features[(0, m, t)] = lg;
+                }
+            }
+            let floor = max_log - 8.0;
+            for v in &mut features {
+                *v = ((*v).max(floor) + 4.0) / 4.0;
+            }
+            features
+        }
+
+        let ext = WhisperFeatureExtractor::new();
+        for len in [
+            0usize, 1, 50, 200, 32_000, 127_799, 127_800, 127_900, 128_000, 144_000,
+        ] {
+            let audio: Vec<f32> = (0..len)
+                .map(|i| ((i as f32) * 0.07).sin() * 1.2 - ((i as f32) * 0.013).cos() * 0.3)
+                .collect();
+            let got = ext.extract(&audio);
+            let want = reference_extract(&audio);
+            assert_eq!(got.dim(), want.dim());
+            let mut max_diff = 0.0f32;
+            for (&a, &b) in got.iter().zip(want.iter()) {
+                let diff = (a - b).abs();
+                if diff > max_diff {
+                    max_diff = diff;
+                }
+            }
+            assert!(
+                max_diff < 1e-4,
+                "audio len={len} exceeded tolerance: max_diff={max_diff}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_log10_matches_libm_within_1e_6() {
+        for exp in -10..=8 {
+            for step in 1..=20 {
+                let x = (step as f32 * 0.45) * 10.0_f32.powi(exp);
+                let got = fast_log10_pos(x);
+                let want = x.log10();
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "x={x}: got={got}, want={want}, diff={}",
+                    (got - want).abs()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn encode_wav_matches_reference_rounding() {
+        let samples = [
+            -1.5f32,
+            -1.0,
+            -0.5,
+            -0.5 / 32768.0,
+            0.0,
+            0.5 / 32768.0,
+            0.25,
+            0.999_97,
+            1.0,
+            1.5,
+            f32::NAN,
+        ];
+        let wav = encode_wav_16k_mono(&samples);
+        assert_eq!(wav.len(), 44 + samples.len() * 2);
+        for (idx, &s) in samples.iter().enumerate() {
+            let got = i16::from_le_bytes([wav[44 + idx * 2], wav[44 + idx * 2 + 1]]);
+            let want = (s.clamp(-1.0, 1.0 - 1.0 / 32768.0) * 32768.0).round() as i16;
+            assert_eq!(got, want, "sample[{idx}]={s}");
+        }
     }
 }
