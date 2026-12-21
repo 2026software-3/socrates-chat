@@ -11,6 +11,7 @@ import { mockTopicBank } from '@/test/e2e-topic-bank'
 import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
+import { recommendationReady } from '@/test/recommendations-data'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
 import type { Available, Classroom, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
@@ -611,6 +612,45 @@ export function startWorker() {
   }
   const summaryScenario = sessionStorage.getItem('e2e-summary-scenario')
   if (summaryScenario) {
+    const books = sessionStorage.getItem('e2e-recommendations')
+    if (books) {
+      const path = '/api/conversations/e2e-summary-conv/recommendations'
+      const book = recommendationReady.recommendations[0]!
+      const edition = { ...book.editions[0]!, isbn: null, external_sources: [] }
+      const ready = {
+        ...recommendationReady,
+        recommendations: [
+          { ...book, editions: [edition] },
+          {
+            ...book, teacher_recommended: true, source: 'teacher_list',
+            editions: [{ ...edition, title: '合成書目：公平的界線', authors: null, source_url: null }],
+            reason: '從另一種觀點思考規則如何影響每個人的選擇。',
+            question: '如果不知道自己的位置，你會選擇怎樣的規則？',
+          },
+        ],
+      }
+      const empty = { ...recommendationReady, recommendations: [] }
+      let readFailed = false
+      let retried = false
+      worker.use(
+        http.get(path, () => {
+          if (books === 'error' && !readFailed) {
+            readFailed = true
+            return apiError(500, 'internal')
+          }
+          if (books === 'loading') return HttpResponse.json({ ...empty, status: 'pending' })
+          if (books === 'empty') return HttpResponse.json({ ...empty, status: 'no_results' })
+          if (books === 'retry' && !retried) {
+            return HttpResponse.json({ ...empty, status: 'failed', error_code: 'recommendation_ai_failed', can_retry: true })
+          }
+          return HttpResponse.json(ready)
+        }),
+        http.post(`${path}/retry`, () => {
+          retried = true
+          return HttpResponse.json(ready)
+        }),
+      )
+    }
     worker.use(
       http.get('/api/conversations/e2e-summary-conv', () =>
         HttpResponse.json({
