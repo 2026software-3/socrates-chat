@@ -17352,7 +17352,7 @@
           "topics": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Topic"
+              "$ref": "#/components/schemas/CatalogTopic"
             },
             "description": "題目庫中已啟用的題目"
           }
@@ -17729,6 +17729,33 @@
             "format": "date-time"
           }
         }
+      },
+      "CatalogTopic": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Topic"
+          },
+          {
+            "type": "object",
+            "required": [
+              "book_count",
+              "practice_count"
+            ],
+            "properties": {
+              "book_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "預設書單中可用的作品數：作品啟用，且至少有一個啟用的版本"
+              },
+              "practice_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "本人對這題的個人練習場數，含已封存；活動對話與已刪除的對話不算"
+              }
+            }
+          }
+        ],
+        "description": "學生看到的題目：題目本身加上個人練習題目列的兩個數字（#858）；教師題目庫不回傳。"
       },
       "ChangePasswordBody": {
         "type": "object",
