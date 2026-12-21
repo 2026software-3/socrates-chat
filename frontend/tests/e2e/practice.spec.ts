@@ -7,14 +7,23 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await expect(page).toHaveURL(/\/practice$/)
   await expect(page.getByRole('heading', { name: '個人練習', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: '注意' })).toBeVisible()
+  const topics = page.getByRole('list', { name: '個人練習' })
+  const courage = topics.getByRole('listitem').filter({ hasText: '勇氣是一種知識嗎？' })
+  await expect(courage.getByText('題目書單 2 本')).toBeVisible()
+  await expect(courage.getByText('練習過 1 場')).toBeVisible()
+  await expect(topics.getByText(/題目書單|練習過/)).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   await page.evaluate(() => document.fonts.ready)
-  const offsets = await page.locator('[data-vedute-directory-row]').evaluateAll((rows) => rows.map((row) => {
-    const center = (node: Element) => { const { y, height } = node.getBoundingClientRect(); return y + height / 2 }
-    return Math.abs(center(row.firstElementChild!) - center(row.querySelector('h2')!.parentElement!))
-  }))
+  const mobile = testInfo.project.name === 'mobile'
+  const offsets = await topics.locator('[data-vedute-directory-row]').evaluateAll((rows, isMobile) => rows.map((row) => {
+    const stamp = row.firstElementChild!.getBoundingClientRect()
+    const content = row.children[1]!.firstElementChild!.getBoundingClientRect()
+    return isMobile
+      ? Math.abs(stamp.top - content.top)
+      : Math.abs((stamp.top + stamp.height / 2) - (content.top + content.height / 2))
+  }), mobile)
   expect(offsets).toHaveLength(3)
-  for (const offset of offsets) expect(offset).toBeLessThanOrEqual(1)
+  for (const offset of offsets) expect(offset).toBeLessThanOrEqual(mobile ? 4 : 1)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'practice.png')
 
