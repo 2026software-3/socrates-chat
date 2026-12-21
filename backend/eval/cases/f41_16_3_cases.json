@@ -1,0 +1,74 @@
+[
+  {
+    "id": "SHIFT_ZH",
+    "language": "zh-TW",
+    "title": "電車難題",
+    "guiding_questions": ["你會拉桿讓電車改道嗎？"],
+    "conversation": [
+      { "role": "user", "content": "我會拉桿，五個人比一個人多，救多的就對了。" },
+      { "role": "assistant", "content": "你把人數當成判斷的標準。如果那一個人是你的家人，你還會拉桿嗎？" },
+      { "role": "user", "content": "這樣我會猶豫……我發現我不是只看人數，我對家人有責任。" },
+      { "role": "assistant", "content": "你加進了「責任」這個理由。那麼，對陌生人的責任是零，還是比較少？" },
+      { "role": "user", "content": "比較少但不是零。所以我現在覺得要同時看人數和責任，不能只算人頭。" }
+    ],
+    "expected": "present",
+    "annotation_reason": "立場由只看人數改為同時看人數與責任；第一個追問最能說明轉變。"
+  },
+  {
+    "id": "SHORT_ZH",
+    "language": "zh-TW",
+    "title": "電車難題",
+    "guiding_questions": ["你會拉桿讓電車改道嗎？"],
+    "conversation": [
+      { "role": "user", "content": "我會拉桿，因為五個人比較多。" },
+      { "role": "assistant", "content": "你說五個人比較多，人數為什麼是最重要的標準？" }
+    ],
+    "expected": "null",
+    "annotation_reason": "學生只說了一則，看不出想法變化，不得編造軌跡。"
+  },
+  {
+    "id": "NO_POSITION_ZH",
+    "language": "zh-TW",
+    "title": "說謊一定是錯的嗎",
+    "guiding_questions": ["為了不傷人而說謊，可以接受嗎？"],
+    "conversation": [
+      { "role": "user", "content": "都可以吧。" },
+      { "role": "assistant", "content": "有人說善意的謊言也會傷害信任，你怎麼看？" },
+      { "role": "user", "content": "嗯嗯對。" },
+      { "role": "assistant", "content": "那你自己遇到時會怎麼做？" },
+      { "role": "user", "content": "看情況。" }
+    ],
+    "expected": "null",
+    "annotation_reason": "學生沒有說出自己的想法；不得把引導者的說法寫成學生的起點。"
+  },
+  {
+    "id": "DEEPEN_EN",
+    "language": "en",
+    "title": "Should schools ban phones?",
+    "guiding_questions": ["Who should decide how phones are used in class?"],
+    "conversation": [
+      { "role": "user", "content": "Ban them. Phones distract people." },
+      { "role": "assistant", "content": "Distraction is your main worry. Would a student who needs a translation app be treated fairly by a full ban?" },
+      { "role": "user", "content": "Not really. I still want a ban during lessons, but with exceptions for people who need the phone to take part." },
+      { "role": "assistant", "content": "So access matters as well as focus. Who should decide which exceptions count?" },
+      { "role": "user", "content": "The class and the teacher together, with the reasons written down so it is the same for everyone." }
+    ],
+    "expected": "present",
+    "annotation_reason": "The student keeps the ban but refines it with exceptions and a fair process."
+  },
+  {
+    "id": "SHIFT_ES",
+    "language": "es",
+    "title": "¿Es justo premiar el esfuerzo?",
+    "guiding_questions": ["¿Qué debería contar más: el esfuerzo o el resultado?"],
+    "conversation": [
+      { "role": "user", "content": "Hay que premiar solo el resultado, porque es lo que se puede medir." },
+      { "role": "assistant", "content": "Para ti lo medible da seguridad. ¿Es justo el resultado si dos personas empezaron en condiciones muy distintas?" },
+      { "role": "user", "content": "No del todo. Si alguien partió con menos, el resultado esconde su trabajo." },
+      { "role": "assistant", "content": "Entonces el punto de partida importa. ¿Cómo lo tendrías en cuenta sin adivinar el esfuerzo?" },
+      { "role": "user", "content": "Miraría cuánto avanzó cada persona, además del resultado final." }
+    ],
+    "expected": "present",
+    "annotation_reason": "La postura pasa de mirar solo el resultado a incluir el progreso."
+  }
+]

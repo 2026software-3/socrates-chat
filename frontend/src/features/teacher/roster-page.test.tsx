@@ -205,6 +205,39 @@ describe('RosterPage', () => {
     await waitFor(() => expect(screen.getByLabelText('名單（姓名,學號）')).toHaveValue('email\ndan@example.com\n'))
   })
 
+  // #794：原生檔案欄的文字跟著瀏覽器語言，改用自訂按鈕＋檔名提示，三語都經 i18n
+  it.each([
+    ['zh-TW', '新增學生', '瀏覽檔案', '未選擇檔案'],
+    ['en', 'Add students', 'Browse files', 'No file selected'],
+    ['es', 'Añadir estudiantes', 'Buscar archivo', 'Ningún archivo seleccionado'],
+  ] as const)('labels the file picker in the interface language (%s)', async (lang, open, button, empty) => {
+    mockRoster()
+    mockClassrooms()
+    renderTeacherPage(<RosterPage />, lang)
+    await screen.findByText('alice@example.com')
+    await userEvent.click(screen.getByRole('button', { name: open }))
+    const browse = screen.getByRole('button', { name: button })
+    expect(browse).toHaveAttribute('type', 'button')
+    expect(screen.getByText(empty)).toBeInTheDocument()
+    expect(browse).toHaveAccessibleDescription(empty)
+  })
+
+  it('shows the chosen file name and opens the picker from the button', async () => {
+    mockRoster()
+    setup()
+    await screen.findByText('alice@example.com')
+    await userEvent.click(screen.getByRole('button', { name: '新增學生' }))
+    const input = screen.getByLabelText('從 .csv 或 .txt 檔載入')
+    expect(input).toHaveAttribute('type', 'file')
+    let opened = 0
+    input.addEventListener('click', () => { opened += 1 })
+    await userEvent.click(screen.getByRole('button', { name: '瀏覽檔案' }))
+    expect(opened).toBe(1)
+    await userEvent.upload(input, new File(['x'], 'section-b.csv', { type: 'text/csv' }))
+    expect(await screen.findByText('section-b.csv')).toBeInTheDocument()
+    expect(screen.queryByText('未選擇檔案')).not.toBeInTheDocument()
+  })
+
   it('removes a student after confirmation and reloads', async () => {
     let list = [...emails]
     let deleted = ''

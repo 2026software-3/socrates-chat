@@ -13,7 +13,7 @@ const rosterPath = (id: string) => `/api/classrooms/${id}/students`
 const alertDialog = (page: Page) => page.getByRole('alertdialog')
 
 async function open(page: Page, role: 'teacher' | 'admin', scenario = 'list') {
-  await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [ACCOUNTS_SCENARIO, scenario])
+  await page.evaluate(([key, value]) => sessionStorage.setItem(key, value), [ACCOUNTS_SCENARIO, scenario] as const)
   await page.goto(`/${role}/roster`)
 }
 

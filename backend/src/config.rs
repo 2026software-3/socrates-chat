@@ -5,10 +5,24 @@ use std::{
     time::Duration,
 };
 
-use crate::key_pool::{KeyPool, merge_keys, parse_key_lines};
+use crate::ai::key_pool::{KeyPool, merge_keys, parse_key_lines};
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub exploration_shadow: bool,
+    pub exploration_local_active: bool,
+    pub exploration_view_enabled: bool,
+    pub exploration_parameters: crate::dialogue_scoring::Parameters,
+    pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
+    /// staging 語意策略 A/B（`EXPLORATION_STRATEGY_MODE=ab`）：新對話依對話 ID 分組，這個百分比的對話開語意策略，
+    /// 其餘是對照組。`None` 表示不分組（策略全開或全關，看 `exploration_strategy`）。正式環境不設定。
+    pub exploration_strategy_ab: Option<u8>,
+    /// 動態維度模式（取消兩反例／六維）只對這些教室裡新建立的對話啟用；release build 也能用，
+    /// 供 staging 體驗（`EXPLORATION_ACTIVE_CLASSROOMS`，逗號分隔的教室 UUID）。正式環境不設定。
+    pub exploration_active_classrooms: Vec<uuid::Uuid>,
+    /// `EXPLORATION_DYNAMIC_ALL=true`：所有新對話（含個人練習）都走動態維度模式，不限教室。
+    /// release build 與公開網址都能用；與 shadow 不能同時開。
+    pub exploration_dynamic_all: bool,
     pub database_url: String,
     /// 前端／API 共用網域的根網址，例如 `https://socrates.example.edu`。
     /// 登入完成後導回此處，也是 CSRF `Origin` 檢查的比對對象。
@@ -60,7 +74,7 @@ pub struct Config {
     /// 自架 TTS 失敗時的 OpenAI 備援合成模型（選填）。
     pub openai_tts_fallback_model: Option<String>,
     /// Rust 直接協調語音對話的設定（`VOICE_*` 環境變數）。
-    pub voice_direct: crate::voice_orchestrator::DirectVoiceConfig,
+    pub voice_direct: crate::voice::orchestrator::DirectVoiceConfig,
     /// cascade 的 `/v1/realtime` 位址；沒設定就不開放語音對話。
     pub cascade_realtime_url: Option<String>,
     /// cascade 呼叫內部 LLM 端點用的共用密鑰。
@@ -74,7 +88,7 @@ pub struct Config {
     pub wrap_up_turn: u32,
     /// 回合上限：第幾回合時直接結束。
     pub max_turns: u32,
-    pub language_guard: crate::lang_check::GuardSettings,
+    pub language_guard: crate::ai::lang_check::GuardSettings,
     pub ai_first_token_timeout: Duration,
     pub ai_total_timeout: Duration,
     pub argument_tree_timeout: Duration,
@@ -87,9 +101,9 @@ pub struct Config {
     pub smtp: Option<crate::mail::SmtpConfig>,
     /// 教師 API key 的加密金鑰（`TEACHER_KEY_ENCRYPTION_KEYS`）；沒設定就是 `None`，教師 key 功能不可用。
     /// 設定了但格式錯誤時啟動失敗（錯誤訊息不含設定內容）。
-    pub teacher_key_cipher: Option<Arc<crate::teacher_key_crypto::KeyCipher>>,
+    pub teacher_key_cipher: Option<Arc<crate::teacher_keys::crypto::KeyCipher>>,
     pub classroom_ai_routing: bool,
-    pub monitored_services: Vec<crate::service_monitor::MonitoredService>,
+    pub monitored_services: Vec<crate::observability::service_monitor::MonitoredService>,
     /// 周邊服務背景探測間隔（`SERVICE_PROBE_INTERVAL_SECS`，10 至 300 秒，預設 30 秒）。
     pub service_probe_interval: Duration,
     /// 資料庫連線池上限（`DATABASE_MAX_CONNECTIONS`，1 至 100，預設 10）。
@@ -98,7 +112,7 @@ pub struct Config {
     /// 未設定時只能以系統管理者 session 存取。
     pub metrics_token: Option<String>,
     /// 追蹤 span 的保存取樣（`TRACE_SLOW_MS` 預設 2000、`TRACE_SAMPLE_PERCENT` 預設 1，S-09.3）。
-    pub trace_capture: crate::trace_spans::CaptureConfig,
+    pub trace_capture: crate::observability::trace_spans::CaptureConfig,
 }
 
 #[derive(Debug)]
@@ -120,9 +134,9 @@ fn required(name: &str) -> Result<String, ConfigError> {
 }
 
 fn teacher_key_cipher_from_env()
--> Result<Option<Arc<crate::teacher_key_crypto::KeyCipher>>, ConfigError> {
+-> Result<Option<Arc<crate::teacher_keys::crypto::KeyCipher>>, ConfigError> {
     match env::var("TEACHER_KEY_ENCRYPTION_KEYS") {
-        Ok(v) if !v.trim().is_empty() => crate::teacher_key_crypto::KeyCipher::parse(&v)
+        Ok(v) if !v.trim().is_empty() => crate::teacher_keys::crypto::KeyCipher::parse(&v)
             .map(|c| Some(Arc::new(c)))
             .map_err(|e| ConfigError(e.to_string())),
         _ => Ok(None),
@@ -194,6 +208,30 @@ pub fn parse_database_max_connections_or(
 
 /// 回合設定必須是 `1 <= 引導收尾 <= 上限 <= 1000`；資料庫以 `i32` 計數，
 /// 同時避免 `0` 或過大的值讓對話在第一則訊息就結束。
+/// Google callback 設定的 `sid` 與登入綁定的 `oauth_state` cookie 都只屬於 callback 的主機，
+/// 所以 `GOOGLE_REDIRECT_URL` 必須和 `APP_BASE_URL` 同一個主機（連接埠可不同，cookie 不分連接埠）。
+/// 不一致時所有 Google 登入都會失敗，啟動時就擋下。
+pub fn validate_google_redirect_url(
+    app_base_url: &str,
+    google_redirect_url: &str,
+) -> Result<(), ConfigError> {
+    let host = |name: &str, raw: &str| {
+        reqwest::Url::parse(raw)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .ok_or_else(|| ConfigError(format!("{name} must be an absolute http(s) URL")))
+    };
+    let app = host("APP_BASE_URL", app_base_url)?;
+    let redirect = host("GOOGLE_REDIRECT_URL", google_redirect_url)?;
+    if app != redirect {
+        return Err(ConfigError(format!(
+            "GOOGLE_REDIRECT_URL host ({redirect}) must match APP_BASE_URL host ({app}); \
+             login cookies are scoped to the callback host"
+        )));
+    }
+    Ok(())
+}
+
 pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigError> {
     if wrap_up_turn >= 1 && wrap_up_turn <= max_turns && max_turns <= 1000 {
         Ok(())
@@ -204,9 +242,9 @@ pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigErr
     }
 }
 
-fn language_guard_settings() -> Result<crate::lang_check::GuardSettings, ConfigError> {
-    let default = crate::lang_check::GuardSettings::default();
-    let settings = crate::lang_check::GuardSettings {
+fn language_guard_settings() -> Result<crate::ai::lang_check::GuardSettings, ConfigError> {
+    let default = crate::ai::lang_check::GuardSettings::default();
+    let settings = crate::ai::lang_check::GuardSettings {
         window_units: parse_or("LANGUAGE_GUARD_WINDOW_UNITS", default.window_units)?,
         max_foreign_share: parse_or(
             "LANGUAGE_GUARD_MAX_FOREIGN_SHARE",
@@ -324,16 +362,91 @@ impl Config {
     }
 
     pub fn from_env() -> Result<Self, ConfigError> {
+        let exploration_local_active =
+            env::var("EXPLORATION_MODE").as_deref() == Ok("local-active");
+        let strategy_env = |name: &str| match env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(env::VarError::NotUnicode(_)) => Err(ConfigError(format!("{name} must be UTF-8"))),
+        };
+        let strategy_mode = strategy_mode(
+            strategy_env("EXPLORATION_STRATEGY_MODE")?.as_deref(),
+            strategy_env("EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT")?.as_deref(),
+            exploration_local_active,
+        )?;
+        let exploration_strategy = if strategy_mode == StrategyMode::Disabled {
+            None
+        } else {
+            let policy = crate::exploration_strategy::Policy {
+                structured_output: parse_or("EXPLORATION_STRUCTURED_OUTPUT", false)?,
+                max_candidates: parse_or("EXPLORATION_STRATEGY_MAX_CANDIDATES", 6)?,
+                test_response_language: env::var("EXPLORATION_STRATEGY_TEST_LANGUAGE").ok(),
+            };
+            if !policy.valid() {
+                return Err(ConfigError("strategy candidate limit must be 1..12".into()));
+            }
+            Some(policy)
+        };
+        let exploration_strategy_ab = match strategy_mode {
+            StrategyMode::Ab { semantic_percent } => Some(semantic_percent),
+            _ => None,
+        };
+        let exploration_shadow = match env::var("EXPLORATION_MODE").as_deref() {
+            Err(env::VarError::NotPresent) | Ok("legacy") => false,
+            Ok("shadow") => true,
+            Ok("local-active") => false,
+            _ => {
+                return Err(ConfigError(
+                    "EXPLORATION_MODE must be legacy, shadow or local-active".into(),
+                ));
+            }
+        };
+        let exploration_parameters: crate::dialogue_scoring::Parameters =
+            match env::var("EXPLORATION_PARAMETERS_JSON") {
+                Ok(raw) => serde_json::from_str(&raw)
+                    .map_err(|_| ConfigError("invalid EXPLORATION_PARAMETERS_JSON".into()))?,
+                Err(env::VarError::NotPresent) => Default::default(),
+                Err(_) => return Err(ConfigError("invalid EXPLORATION_PARAMETERS_JSON".into())),
+            };
+        exploration_parameters
+            .validate()
+            .map_err(|_| ConfigError("invalid exploration parameters".into()))?;
+        let exploration_active_classrooms =
+            parse_classroom_list(&env::var("EXPLORATION_ACTIVE_CLASSROOMS").unwrap_or_default())?;
+        let exploration_dynamic_all: bool = parse_or("EXPLORATION_DYNAMIC_ALL", false)?;
+        validate_dynamic_all(exploration_dynamic_all, exploration_shadow)?;
+        if (exploration_parameters.uncapped_axes
+            || exploration_parameters.validated_evidence_updates
+            || exploration_parameters.drill_limit.is_some()
+            || exploration_parameters.ambiguous_limit.is_some()
+            || exploration_parameters.settle_answered
+            || exploration_parameters.faithful_closing
+            || exploration_parameters.novelty_tau.is_some())
+            && !research_parameters_allowed(
+                exploration_local_active,
+                exploration_shadow,
+                !exploration_active_classrooms.is_empty() || exploration_dynamic_all,
+            )
+        {
+            return Err(ConfigError(
+                "uncapped axes, validated evidence updates, drill_limit, ambiguous_limit, settle_answered, \
+                 faithful_closing and novelty_tau require local-active exploration, \
+                 or EXPLORATION_ACTIVE_CLASSROOMS / EXPLORATION_DYNAMIC_ALL without shadow mode"
+                    .into(),
+            ));
+        }
         let monitored_services = match env::var("MONITORED_SERVICES") {
-            Ok(value) => crate::service_monitor::MonitoredService::parse(&value)?,
+            Ok(value) => crate::observability::service_monitor::MonitoredService::parse(&value)?,
             Err(env::VarError::NotPresent) => Vec::new(),
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(ConfigError("MONITORED_SERVICES must be UTF-8".into()));
             }
         };
         let service_probe_interval = match env::var("SERVICE_PROBE_INTERVAL_SECS") {
-            Ok(value) => crate::service_monitor::parse_probe_interval(Some(&value))?,
-            Err(env::VarError::NotPresent) => crate::service_monitor::DEFAULT_PROBE_INTERVAL,
+            Ok(value) => crate::observability::service_monitor::parse_probe_interval(Some(&value))?,
+            Err(env::VarError::NotPresent) => {
+                crate::observability::service_monitor::DEFAULT_PROBE_INTERVAL
+            }
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(ConfigError(
                     "SERVICE_PROBE_INTERVAL_SECS must be UTF-8".into(),
@@ -348,6 +461,16 @@ impl Config {
             }
         };
         let app_base_url = required("APP_BASE_URL")?.trim_end_matches('/').to_string();
+        let listen_addr = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+        validate_local_exploration(
+            exploration_local_active,
+            parse_or("EXPLORATION_STAGING_UNLOCK", false)?,
+            &listen_addr,
+            &app_base_url,
+        )?;
+        let google_redirect_url = env::var("GOOGLE_REDIRECT_URL")
+            .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback"));
+        validate_google_redirect_url(&app_base_url, &google_redirect_url)?;
         let wrap_up_turn = parse_or("WRAP_UP_TURN", 15)?;
         let max_turns = parse_or("MAX_TURNS", 20)?;
         validate_turns(wrap_up_turn, max_turns)?;
@@ -358,21 +481,23 @@ impl Config {
                 "REQUEST_TIMEOUT_SECS must be at least 1".into(),
             ));
         }
-        let login_rate_burst: u32 =
-            parse_or("LOGIN_RATE_BURST", crate::login_rate_limit::DEFAULT_BURST)?;
+        let login_rate_burst: u32 = parse_or(
+            "LOGIN_RATE_BURST",
+            crate::auth::login_rate_limit::DEFAULT_BURST,
+        )?;
         let login_rate_replenish_secs: u64 = parse_or(
             "LOGIN_RATE_REPLENISH_SECS",
-            crate::login_rate_limit::DEFAULT_REPLENISH.as_secs(),
+            crate::auth::login_rate_limit::DEFAULT_REPLENISH.as_secs(),
         )?;
         if login_rate_burst == 0 || login_rate_replenish_secs == 0 {
             return Err(ConfigError(
                 "LOGIN_RATE_BURST and LOGIN_RATE_REPLENISH_SECS must be at least 1".into(),
             ));
         }
-        let ai_usage_max: usize = parse_or("AI_USAGE_MAX", crate::ai_usage::DEFAULT_MAX)?;
+        let ai_usage_max: usize = parse_or("AI_USAGE_MAX", crate::ai::usage::DEFAULT_MAX)?;
         let ai_usage_window_secs: u64 = parse_or(
             "AI_USAGE_WINDOW_SECS",
-            crate::ai_usage::DEFAULT_WINDOW.as_secs(),
+            crate::ai::usage::DEFAULT_WINDOW.as_secs(),
         )?;
         if ai_usage_max == 0 || ai_usage_window_secs == 0 {
             return Err(ConfigError(
@@ -381,6 +506,17 @@ impl Config {
         }
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
+            exploration_shadow,
+            exploration_local_active,
+            exploration_view_enabled: exploration_local_active
+                || exploration_dynamic_all
+                || !exploration_active_classrooms.is_empty()
+                || parse_or("EXPLORATION_VIEW_ENABLED", false)?,
+            exploration_parameters,
+            exploration_strategy,
+            exploration_strategy_ab,
+            exploration_active_classrooms,
+            exploration_dynamic_all,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -405,8 +541,7 @@ impl Config {
             database_url: required("DATABASE_URL")?,
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
-            google_redirect_url: env::var("GOOGLE_REDIRECT_URL")
-                .unwrap_or_else(|_| format!("{app_base_url}/api/auth/google/callback")),
+            google_redirect_url,
             brave_book_search_key: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
                 false,
@@ -439,7 +574,7 @@ impl Config {
             cookie_secure: env::var("COOKIE_SECURE")
                 .map(|v| v != "false")
                 .unwrap_or(true),
-            listen_addr: env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
+            listen_addr,
             trusted_proxies: crate::client_ip::parse_cidrs(
                 &env::var("TRUSTED_PROXIES").unwrap_or_default(),
             )
@@ -487,7 +622,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            voice_direct: crate::voice_orchestrator::DirectVoiceConfig {
+            voice_direct: crate::voice::orchestrator::DirectVoiceConfig {
                 asr_url: env::var("VOICE_ASR_URL")
                     .ok()
                     .map(|v| v.trim().to_string())
@@ -496,6 +631,17 @@ impl Config {
                     .ok()
                     .map(|v| v.trim().to_string())
                     .filter(|v| !v.is_empty()),
+                node_url: env::var("VOICE_NODE_URL")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty()),
+                node_token: env::var("VOICE_NODE_TOKEN")
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .map(crate::voice::service_nodes::NodeToken::new),
+                allow_insecure_node_http: env::var("VOICE_NODE_ALLOW_INSECURE_HTTP")
+                    .is_ok_and(|v| v.trim() == "1"),
                 asr_model: env::var("VOICE_ASR_MODEL")
                     .ok()
                     .map(|v| v.trim().to_string())
@@ -548,15 +694,200 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            trace_capture: crate::trace_spans::CaptureConfig::from_env()?,
+            trace_capture: crate::observability::trace_spans::CaptureConfig::from_env()?,
             app_base_url,
         })
     }
 }
 
+impl Config {
+    /// 這個環境能不能跑動態維度對話（本地 local-active，或指定了教室）。
+    pub fn exploration_dynamic_available(&self) -> bool {
+        self.exploration_local_active
+            || self.exploration_dynamic_all
+            || !self.exploration_active_classrooms.is_empty()
+    }
+
+    /// 新對話的策略設定與 A/B 分組（建立時決定，之後不變）。不分組時 `Assignment` 是 `None`。
+    pub fn strategy_for_new_conversation(
+        &self,
+        conversation: uuid::Uuid,
+    ) -> (
+        Option<crate::exploration_strategy::Policy>,
+        Option<crate::exploration_strategy::Assignment>,
+    ) {
+        let Some(percent) = self.exploration_strategy_ab else {
+            return (self.exploration_strategy.clone(), None);
+        };
+        let assignment = crate::exploration_strategy::assign(conversation, percent);
+        let policy = (assignment.arm == crate::exploration_strategy::Arm::Semantic)
+            .then(|| self.exploration_strategy.clone())
+            .flatten();
+        (policy, Some(assignment))
+    }
+
+    /// 這次新建立的對話（教室內或個人練習）是否走動態維度模式。
+    pub fn exploration_dynamic_for(&self, classroom: Option<uuid::Uuid>) -> bool {
+        self.exploration_local_active
+            || self.exploration_dynamic_all
+            || classroom.is_some_and(|c| self.exploration_active_classrooms.contains(&c))
+    }
+}
+
+/// `EXPLORATION_DYNAMIC_ALL` 與 shadow 模式不能同時開：全部新對話都動態之後，shadow 沒有作用，
+/// 而 shadow 會讓其他對話也套用研究參數。
+pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), ConfigError> {
+    if dynamic_all && shadow {
+        return Err(ConfigError(
+            "EXPLORATION_DYNAMIC_ALL cannot be combined with shadow mode".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// `EXPLORATION_STRATEGY_MODE` 的解析結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrategyMode {
+    Disabled,
+    Semantic,
+    Ab { semantic_percent: u8 },
+}
+
+pub fn strategy_mode(
+    mode: Option<&str>,
+    semantic_percent: Option<&str>,
+    local_active: bool,
+) -> Result<StrategyMode, ConfigError> {
+    let parsed = match mode {
+        None | Some("disabled") => StrategyMode::Disabled,
+        Some("semantic") => StrategyMode::Semantic,
+        Some("ab") => StrategyMode::Ab {
+            semantic_percent: match semantic_percent {
+                None => 50,
+                Some(raw) => raw
+                    .parse()
+                    .ok()
+                    .filter(|p| (1..=99).contains(p))
+                    .ok_or_else(|| {
+                        ConfigError(
+                            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT must be an integer from 1 to 99"
+                                .into(),
+                        )
+                    })?,
+            },
+        },
+        Some(_) => {
+            return Err(ConfigError(
+                "EXPLORATION_STRATEGY_MODE must be disabled, semantic or ab".into(),
+            ));
+        }
+    };
+    if semantic_percent.is_some() && !matches!(parsed, StrategyMode::Ab { .. }) {
+        return Err(ConfigError(
+            "EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT only applies to EXPLORATION_STRATEGY_MODE=ab"
+                .into(),
+        ));
+    }
+    match parsed {
+        StrategyMode::Semantic if !local_active => Err(ConfigError(
+            "semantic strategy requires local-active mode; Q control is not enabled".into(),
+        )),
+        StrategyMode::Ab { .. } if !local_active => Err(ConfigError(
+            "EXPLORATION_STRATEGY_MODE=ab requires EXPLORATION_MODE=local-active".into(),
+        )),
+        mode => Ok(mode),
+    }
+}
+
+/// 研究參數（軸不設上限、驗證過的證據更新）只給自主模式的對話：本機 local-active，
+/// 或 staging 列出的動態教室（2026-12-09 需求方同意）。同時開 shadow 時其他教室的 shadow 對話也會套到，所以不允許。
+pub fn research_parameters_allowed(
+    local_active: bool,
+    shadow: bool,
+    classrooms_listed: bool,
+) -> bool {
+    local_active || (classrooms_listed && !shadow)
+}
+
+/// `EXPLORATION_ACTIVE_CLASSROOMS`：逗號分隔的教室 UUID，空白與空項目略過。
+pub fn parse_classroom_list(raw: &str) -> Result<Vec<uuid::Uuid>, ConfigError> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse().map_err(|_| {
+                ConfigError("EXPLORATION_ACTIVE_CLASSROOMS must list classroom UUIDs".into())
+            })
+        })
+        .collect()
+}
+
+/// Local autonomous experiment cannot be enabled in release builds or on public listeners/origins.
+/// local-active 預設只准本機 debug build。`staging_unlock`（`EXPLORATION_STAGING_UNLOCK=true`）解除這個限制，
+/// 讓 staging 的 release build 也能開 #910 全部功能（2026-12-09 需求方決定）；正式環境不設定。
+pub fn validate_local_exploration(
+    enabled: bool,
+    staging_unlock: bool,
+    listen: &str,
+    origin: &str,
+) -> Result<(), ConfigError> {
+    let local_listener = listen
+        .parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback());
+    let local_origin = reqwest::Url::parse(origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1");
+    if enabled && !staging_unlock && (!cfg!(debug_assertions) || !local_listener || !local_origin) {
+        return Err(ConfigError(
+            "local-active requires a debug build, loopback LISTEN_ADDR and localhost APP_BASE_URL \
+             (or EXPLORATION_STAGING_UNLOCK=true on staging)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staging_unlock_lets_local_active_run_on_a_public_host() {
+        let (listen, origin) = ("0.0.0.0:3000", "https://staging.example.test");
+        assert!(validate_local_exploration(true, false, listen, origin).is_err());
+        assert!(validate_local_exploration(true, true, listen, origin).is_ok());
+        assert!(
+            validate_local_exploration(false, false, listen, origin).is_ok(),
+            "legacy needs no unlock"
+        );
+    }
+
+    #[test]
+    fn research_parameters_only_reach_autonomous_conversations() {
+        assert!(
+            research_parameters_allowed(true, false, false),
+            "local-active"
+        );
+        assert!(
+            research_parameters_allowed(false, false, true),
+            "staging dynamic classrooms"
+        );
+        assert!(!research_parameters_allowed(false, false, false), "legacy");
+        assert!(!research_parameters_allowed(false, true, false), "shadow");
+        assert!(
+            !research_parameters_allowed(false, true, true),
+            "shadow conversations in other classrooms would get them too"
+        );
+    }
+
+    #[test]
+    fn dynamic_all_cannot_run_with_shadow_mode() {
+        assert!(validate_dynamic_all(true, false).is_ok());
+        assert!(validate_dynamic_all(false, true).is_ok());
+        assert!(validate_dynamic_all(false, false).is_ok());
+        assert!(validate_dynamic_all(true, true).is_err());
+    }
 
     #[test]
     fn brave_is_optional_even_when_requested() {
@@ -673,6 +1004,45 @@ mod tests {
         assert!(validate_turns(20, 20).is_ok());
         for (wrap, max) in [(0, 20), (21, 20), (15, 0), (5, 1001), (5, u32::MAX)] {
             assert!(validate_turns(wrap, max).is_err(), "{wrap}/{max}");
+        }
+    }
+
+    #[test]
+    fn google_redirect_url_must_be_on_the_app_host() {
+        for (app, redirect) in [
+            (
+                "https://app.test",
+                "https://app.test/api/auth/google/callback",
+            ),
+            (
+                "https://App.Test",
+                "https://app.test/prefix/api/auth/google/callback",
+            ),
+            (
+                "http://localhost:5173",
+                "http://localhost:3000/api/auth/google/callback",
+            ),
+        ] {
+            assert!(
+                validate_google_redirect_url(app, redirect).is_ok(),
+                "{app} {redirect}"
+            );
+        }
+        for (app, redirect) in [
+            (
+                "https://app.test",
+                "https://api.app.test/api/auth/google/callback",
+            ),
+            (
+                "http://localhost:3000",
+                "http://127.0.0.1:3000/api/auth/google/callback",
+            ),
+            ("https://app.test", "/api/auth/google/callback"),
+        ] {
+            assert!(
+                validate_google_redirect_url(app, redirect).is_err(),
+                "{app} {redirect}"
+            );
         }
     }
 

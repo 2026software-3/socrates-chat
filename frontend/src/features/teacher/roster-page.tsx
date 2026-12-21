@@ -23,13 +23,8 @@ import { MoreMenu } from '@/components/vedute/more-menu'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Select } from '@/components/vedute/select'
 import { StatusChip } from '@/components/vedute/status-chip'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
@@ -41,14 +36,12 @@ import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/l
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
-function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, onPendingChange, inDialog = false }: {
+/** Figma E04：匯入放在彈出視窗，標題與說明由視窗提供。 */
+function ImportPanel({ classroomId, readOnly, onImported, onPendingChange }: {
   classroomId: string
   readOnly: boolean
-  classroomDetail: boolean
   onImported: () => void
   onPendingChange?: (pending: boolean) => void
-  /** Figma E04：教室詳細頁的匯入放在彈出視窗，標題與說明由視窗提供 */
-  inDialog?: boolean
 }) {
   const t = useT()
   const [text, setText] = useState('')
@@ -57,7 +50,6 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, onPen
   const [result, setResult] = useState<RosterImportResult>()
   const busy = useRef(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
-  const SubmitButton = inDialog ? VeduteButton : Button
 
   function copyCredentials() {
     return copyToClipboard((result?.credentials ?? []).map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))
@@ -131,51 +123,25 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, onPen
           accept=".csv,.txt,text/csv,text/plain"
           onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
         />
-        <VeduteButton variant="quiet" disabled={readOnly} onClick={() => fileInput.current?.click()}>
+        <VeduteButton variant="quiet" disabled={readOnly} aria-describedby="roster-file-name" onClick={() => fileInput.current?.click()}>
           <CloudUpload aria-hidden="true" />
           {t('teacher.roster.browseFile')}
         </VeduteButton>
-        <span className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.fileLabel')}</span>
+        <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.noFile')}</span>
       </div>
     </>
   )
   const body = (
     <>
         <form onSubmit={submit} noValidate className="space-y-3">
-          {inDialog ? dialogFields : (
-          <>
-          <div className="space-y-1.5">
-            <Label htmlFor="roster-text">{t('teacher.roster.textLabel')}</Label>
-            <Textarea
-              id="roster-text"
-              disabled={readOnly}
-              rows={6}
-              placeholder={t('teacher.roster.textPlaceholder')}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="font-mono"
-              spellCheck={false}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="roster-file">{t('teacher.roster.fileLabel')}</Label>
-            <Input id="roster-file" disabled={readOnly} type="file" accept=".csv,.txt,text/csv,text/plain" className={classroomDetail ? 'min-h-11' : undefined} onChange={(e) => void onFile(e)} />
-          </div>
-          </>
-          )}
-          {error ? (
-            inDialog ? <VeduteAlert kind="error">{error}</VeduteAlert> : (
-              <Alert variant="destructive" role="alert">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )
-          ) : null}
-          <div className={inDialog ? 'flex justify-end' : undefined}>
-            <SubmitButton type="submit" disabled={pending || readOnly}>
-              {classroomDetail && readOnly ? <LockKeyhole aria-hidden="true" /> : null}
+          {dialogFields}
+          {error ? <VeduteAlert kind="error">{error}</VeduteAlert> : null}
+          <div className="flex justify-end">
+            <VeduteButton type="submit" disabled={pending || readOnly}>
+              {readOnly ? <LockKeyhole aria-hidden="true" /> : null}
               {pending ? t('teacher.working') : t('teacher.roster.importButton')}
-              {inDialog ? <CloudUpload aria-hidden="true" /> : null}
-            </SubmitButton>
+              <CloudUpload aria-hidden="true" />
+            </VeduteButton>
           </div>
         </form>
         {/* 常駐的 live region，內容出現時才會被朗讀 */}
@@ -234,11 +200,7 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, onPen
                       ))}
                     </TableBody>
                   </Table>
-                  {classroomDetail ? (
-                    <Button type="button" variant="outline" size="sm" onClick={copyCredentials}>{copyLabel}</Button>
-                  ) : (
-                    <VeduteButton variant="quiet" onClick={copyCredentials}>{copyLabel}</VeduteButton>
-                  )}
+                  <VeduteButton variant="quiet" onClick={copyCredentials}>{copyLabel}</VeduteButton>
                 </div>
               ) : null}
             </section>
@@ -246,16 +208,7 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, onPen
         </div>
     </>
   )
-  if (inDialog) return <div className="space-y-3">{body}</div>
-  return (
-    <Card>
-      <CardContent className="space-y-3">
-        <h2 className="text-lg font-medium">{t('teacher.roster.importHeading')}</h2>
-        <p className="text-muted-foreground text-sm">{t('teacher.roster.importHelp')}</p>
-        {body}
-      </CardContent>
-    </Card>
-  )
+  return <div className="space-y-3">{body}</div>
 }
 
 type AccountAction = { kind: 'remove'; email: string; id: string } | { kind: 'disable'; email: string; id: string } | { kind: 'delete'; email: string; id: string; studentNumber: string }
@@ -486,12 +439,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     const label = text ?? s.email ?? s.student_number
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
-    return (
-      // 點擊範圍 44 高，但用負邊距收回，姓名行的視覺高度和沒有連結的姓名一樣
-      <Link to={to} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
-        <span className="min-w-0 wrap-anywhere">{label}</span>
-      </Link>
-    )
+    return <Link to={to} className="vedute-title-link wrap-anywhere">{label}</Link>
   }
 
   const [importing, setImporting] = useState(false)
@@ -567,7 +515,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   )
 
   return (
-    <div className={classroomDetail ? 'space-y-4' : 'max-w-5xl space-y-4 [&_.vedute-button:focus-visible]:outline-solid'}>
+    <div className={classroomDetail ? 'space-y-4' : 'max-w-5xl space-y-4'}>
       {classroomDetail ? null : (
         <>
           <h2 className="sr-only">{t('teacher.roster.heading', { name: classroom.name })}</h2>
@@ -650,7 +598,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
 
       <Dialog open={importing && !classroom.is_archived} onOpenChange={(open) => { if (!importPending) setImporting(open) }}>
         <DialogContent
-          className={classroomDetail ? 'max-h-dvh overflow-y-auto' : 'max-h-dvh overflow-y-auto [&_.vedute-button:focus-visible]:outline-solid'}
+          className="max-h-dvh overflow-y-auto"
           showCloseButton={classroomDetail}
           onCloseAutoFocus={classroomDetail ? undefined : (event) => {
             event.preventDefault()
@@ -670,7 +618,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
             <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
             <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
           </DialogHeader>
-          <ImportPanel classroomId={classroom.id} classroomDetail={classroomDetail} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={classroomDetail ? undefined : setImportPending} inDialog />
+          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={classroomDetail ? undefined : setImportPending} />
         </DialogContent>
       </Dialog>
       <ResetPasswordDialog target={toReset} onClose={() => {
@@ -722,10 +670,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
           )
         }
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="disable-reason">{t('teacher.roster.reasonLabel')}</Label>
-          <Input id="disable-reason" className={classroomDetail ? undefined : 'min-h-11'} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        </div>
+        <Field id="disable-reason" label={t('teacher.roster.reasonLabel')} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
       </AccountDialog>
 
       <AccountDialog
@@ -746,10 +691,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
           )
         }
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="delete-confirm">{t('teacher.roster.deleteConfirmLabel', { email: action?.kind === 'delete' ? action.studentNumber : '' })}</Label>
-          <Input id="delete-confirm" className={classroomDetail ? undefined : 'min-h-11'} value={confirmText} autoComplete="off" onChange={(e) => setConfirmText(e.target.value)} />
-        </div>
+        <Field id="delete-confirm" label={t('teacher.roster.deleteConfirmLabel', { email: action?.kind === 'delete' ? action.studentNumber : '' })} value={confirmText} autoComplete="off" onChange={(e) => setConfirmText(e.target.value)} />
       </AccountDialog>
     </div>
   )

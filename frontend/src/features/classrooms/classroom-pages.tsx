@@ -174,7 +174,7 @@ function DistributionPanel({ stats, detail }: { stats: ReturnType<typeof useFetc
               <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
                 <Link
                   to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
-                  className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk"
+                  className="vedute-title-link"
                 >
                   {activity.title}
                 </Link>

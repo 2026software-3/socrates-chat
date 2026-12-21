@@ -1,3 +1,6 @@
+pub mod scoring;
+pub mod store;
+
 use std::collections::BTreeMap;
 
 use axum::{
@@ -15,12 +18,12 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::RequireStudent,
+    catalog::topic_dimensions::{Dimension, Localized},
     chat::owned_conversation,
-    diagnostics::{self, AiActivity},
     error::{ApiError, db_error_class},
-    radar_scoring::{self, PROMPT_VERSION},
-    radar_store::{self, CompleteError, Scores},
-    topic_dimensions::{Dimension, Localized},
+    observability::diagnostics::{self, AiActivity},
+    radar::scoring::PROMPT_VERSION,
+    radar::store::{CompleteError, Scores},
 };
 
 pub fn routes() -> Router<AppState> {
@@ -56,6 +59,8 @@ pub(crate) struct RadarDimension {
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct RadarView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exploration: Option<crate::exploration::ExplorationView>,
     scale: String,
     status: RadarStatus,
     /// 現在是否可以呼叫 `radar/retry`（失敗、尚未開始，或計算已超過逾時上限）
@@ -106,7 +111,7 @@ struct Job {
     classroom: Option<Uuid>,
     title: String,
     guiding_questions: Vec<String>,
-    dimensions: Vec<radar_scoring::Dimension>,
+    dimensions: Vec<scoring::Dimension>,
 }
 
 impl Row {
@@ -131,6 +136,7 @@ impl Row {
         let status = self.status();
         let ready = status == RadarStatus::Ready;
         RadarView {
+            exploration: None,
             scale: self.radar_scale,
             status,
             retryable: !self.archived
@@ -147,6 +153,7 @@ impl Row {
 
     fn pending_view(&self) -> RadarView {
         RadarView {
+            exploration: None,
             scale: self.radar_scale.clone(),
             status: RadarStatus::Pending,
             retryable: false,
@@ -166,7 +173,7 @@ impl Row {
             .dimensions?
             .0
             .into_iter()
-            .map(|dimension| radar_scoring::Dimension {
+            .map(|dimension| scoring::Dimension {
                 name: dimension.name.get(&language).to_owned(),
                 description: dimension.description.get(&language).to_owned(),
                 id: dimension.id,
@@ -212,10 +219,17 @@ async fn fetch<'e>(
 }
 
 async fn view(state: &AppState, id: Uuid) -> Result<RadarView, ApiError> {
-    Ok(fetch(&state.pool, id, state.config.generation_stale_secs())
+    let mut view = fetch(&state.pool, id, state.config.generation_stale_secs())
         .await?
         .ok_or_else(ApiError::not_found)?
-        .view())
+        .view();
+    if state.config.exploration_view_enabled {
+        let preview = crate::exploration::view(state, id).await?;
+        if preview.status != "unavailable" {
+            view.exploration = Some(preview);
+        }
+    }
+    Ok(view)
 }
 
 pub(crate) struct Claimed {
@@ -237,7 +251,7 @@ pub(crate) async fn claim_after_summary_best_effort(
         else {
             return Ok(None);
         };
-        let attempt = radar_store::claim(&mut *savepoint, id, stale_secs).await?;
+        let attempt = store::claim(&mut *savepoint, id, stale_secs).await?;
         savepoint.commit().await?;
         Ok::<_, sqlx::Error>(attempt.map(|attempt| Claimed { attempt, job }))
     };
@@ -257,14 +271,14 @@ pub(crate) fn spawn_claimed(state: AppState, id: Uuid, claimed: Claimed) {
 }
 
 async fn run_claimed(state: &AppState, id: Uuid, attempt: i32, job: Job) {
-    crate::telemetry::in_component_span("background_job", "radar_scoring", async {
+    crate::observability::telemetry::in_component_span("background_job", "radar_scoring", async {
         let job_metric = state.metrics.track_background_job("radar_scoring");
         match run(state, id, attempt, &job).await {
             Ok(true) => job_metric.finish("ok"),
             Ok(false) => job_metric.finish("failed"),
             Err(e) => {
                 tracing::error!(class = %db_error_class(&e), "radar scoring bookkeeping failed");
-                let _ = radar_store::fail(&state.pool, id, attempt).await;
+                let _ = store::fail(&state.pool, id, attempt).await;
                 job_metric.finish("failed");
             }
         }
@@ -275,22 +289,17 @@ async fn run_claimed(state: &AppState, id: Uuid, attempt: i32, job: Job) {
 async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<bool, sqlx::Error> {
     let turns = crate::summary::load_messages_for(state, id).await?;
     let rubric = if job.stance {
-        crate::radar_store::Rubric::stance(job.dimensions.iter().map(|d| d.id.clone()).collect())
+        crate::radar::store::Rubric::stance(job.dimensions.iter().map(|d| d.id.clone()).collect())
     } else {
-        radar_scoring::rubric_for(&job.dimensions)
+        scoring::rubric_for(&job.dimensions)
     };
     let request = if job.stance {
-        radar_scoring::build_stance_request(
-            &job.title,
-            &job.guiding_questions,
-            &job.dimensions,
-            &turns,
-        )
+        scoring::build_stance_request(&job.title, &job.guiding_questions, &job.dimensions, &turns)
     } else {
-        radar_scoring::build_request(&job.title, &job.guiding_questions, &job.dimensions, &turns)
+        scoring::build_request(&job.title, &job.guiding_questions, &job.dimensions, &turns)
     };
     let version = if job.stance {
-        radar_scoring::STANCE_VERSION
+        scoring::STANCE_VERSION
     } else {
         PROMPT_VERSION
     };
@@ -309,7 +318,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<bool
                 state,
                 Some(&route.model),
                 retry,
-                radar_scoring::score(
+                scoring::score(
                     route.ai.as_ref(),
                     request.clone(),
                     &rubric,
@@ -323,11 +332,11 @@ async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<bool
         }
     }
     let Some(scores) = scores else {
-        radar_store::fail(&state.pool, id, attempt).await?;
+        store::fail(&state.pool, id, attempt).await?;
         return Ok(false);
     };
     let mut tx = state.pool.begin().await?;
-    match radar_store::complete(&mut *tx, id, attempt, &scores, &rubric, version).await {
+    match store::complete(&mut *tx, id, attempt, &scores, &rubric, version).await {
         Ok(true) => {
             let values: Vec<i32> = scores.values().map(|score| i32::from(*score)).collect();
             if !job.stance {
@@ -341,7 +350,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i32, job: &Job) -> Result<bool
         Err(CompleteError::Db(e)) => Err(e),
         Err(CompleteError::Invalid(_)) => {
             drop(tx);
-            radar_store::fail(&state.pool, id, attempt).await?;
+            store::fail(&state.pool, id, attempt).await?;
             Ok(false)
         }
     }
@@ -392,7 +401,7 @@ pub(crate) async fn retry(
     }
     let pending = row.pending_view();
     let job = row.job().ok_or_else(not_retryable)?;
-    let attempt = radar_store::claim(&mut *tx, id, stale)
+    let attempt = store::claim(&mut *tx, id, stale)
         .await?
         .ok_or_else(not_retryable)?;
     // 提交與執行交給背景任務：請求在提交當下或之後被取消（斷線、請求逾時）時，

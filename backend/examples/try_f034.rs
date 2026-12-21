@@ -3,17 +3,17 @@ use std::{env, error::Error, sync::Arc, time::Duration};
 use serde::Deserialize;
 use serde_json::{Map, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{OpenAiProvider, collect_background},
-    config::load_openai_keys,
-    key_pool::KeyPool,
-    pii::MaskingAi,
-    topic_dimensions::{
+    catalog::topic_dimensions::{
         PROMPT_VERSION, build_request, build_translation_request, parse_generation,
         parse_translation, translation_text,
     },
+    config::load_openai_keys,
 };
 
-const CASES: &str = include_str!("../eval/f03_4_cases.json");
+const CASES: &str = include_str!("../eval/cases/f03_4_cases.json");
 const REVIEW_VERSION: &str = "f03.4-review-v1";
 
 #[derive(Deserialize)]

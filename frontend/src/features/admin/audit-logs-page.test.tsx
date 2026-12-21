@@ -60,6 +60,19 @@ describe('AuditLogsPage', () => {
     expect(within(table).getByText(/gpt-4.1-mini/)).toBeInTheDocument()
   })
 
+  it('names direct database access instead of showing its code', async () => {
+    mockMe(makeMe({ admin: true }))
+    mockAuditLogs(() =>
+      pageOf([{ ...entry, action: 'database_accessed', target: 'socrates-ntnu-db-1', old_value: null, new_value: null }]),
+    )
+
+    renderApp(<AuditLogsPage />, { route: '/admin/audit-logs' })
+
+    const table = await screen.findByRole('table', { name: '稽核紀錄' })
+    expect(within(table).getByTitle('database_accessed')).toHaveTextContent('直接存取資料庫')
+    expect(within(table).queryByText('database_accessed')).not.toBeInTheDocument()
+  })
+
   it('sends action, actor ID, and target filters and validates invalid actor UUIDs', async () => {
     mockMe(makeMe({ admin: true }))
     const queries = mockAuditLogs()
@@ -78,9 +91,9 @@ describe('AuditLogsPage', () => {
     await user.type(screen.getByLabelText('目標物件'), 'classroom:a')
     await user.click(screen.getByRole('button', { name: '查詢' }))
 
-    await waitFor(() => expect(last(queries).get('action')).toBe('roster.import'))
-    expect(last(queries).get('actor_id')).toBe(ACTOR_ID)
-    expect(last(queries).get('target')).toBe('classroom:a')
+    await waitFor(() => expect(last(queries)!.get('action')).toBe('roster.import'))
+    expect(last(queries)!.get('actor_id')).toBe(ACTOR_ID)
+    expect(last(queries)!.get('target')).toBe('classroom:a')
   })
 
   it('shows empty and retryable error states', async () => {

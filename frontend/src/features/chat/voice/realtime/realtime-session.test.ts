@@ -172,9 +172,9 @@ describe('realtime session', () => {
     sendFrame()
     const appends = FakeSocket.last.ofType('input_audio_buffer.append')
     expect(appends.map((e) => (e.sglang as { seq: number }).seq)).toEqual([0, 1])
-    expect(appends[0].event_id).toEqual(expect.any(String))
-    expect(appends[0].event_id).not.toBe(appends[1].event_id)
-    expect(decodePcm16(appends[0].audio as string).length).toBe(1600)
+    expect(appends[0]!.event_id).toEqual(expect.any(String))
+    expect(appends[0]!.event_id).not.toBe(appends[1]!.event_id)
+    expect(decodePcm16(appends[0]!.audio as string).length).toBe(1600)
     session.close()
   })
 
@@ -225,7 +225,7 @@ describe('realtime session', () => {
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
     expect(cb.onPhase).toHaveBeenLastCalledWith('speaking')
     expect(cb.onSettled).not.toHaveBeenCalled()
-    audio.sources[0].onended?.()
+    audio.sources[0]!.onended?.()
     expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
     expect(cb.onSettled).toHaveBeenCalledTimes(1)
     session.close()
@@ -247,13 +247,13 @@ describe('realtime session', () => {
     ws.event(audioDelta('resp_1'))
     ws.event(audioDelta('resp_1'))
     ws.event({ type: 'input_audio_buffer.speech_started' })
-    expect(audio.sources[0].stop).toHaveBeenCalled()
-    expect(audio.sources[1].stop).toHaveBeenCalled()
+    expect(audio.sources[0]!.stop).toHaveBeenCalled()
+    expect(audio.sources[1]!.stop).toHaveBeenCalled()
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
     expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
     const [truncate] = ws.ofType('conversation.item.truncate')
     expect(truncate).toMatchObject({ item_id: 'item_1', content_index: 0, audio_end_ms: 0 })
-    expect(truncate.event_id).toEqual(expect.any(String))
+    expect(truncate!.event_id).toEqual(expect.any(String))
     ws.event(audioDelta('resp_1'))
     ws.event({ type: 'response.output_text.delta', response_id: 'resp_1', delta: '遲到' })
     expect(audio.sources).toHaveLength(2)
@@ -280,7 +280,7 @@ describe('realtime session', () => {
     ctx.currentTime += 0.3
     ws.event({ type: 'input_audio_buffer.speech_started' })
     const [truncate] = ws.ofType('conversation.item.truncate')
-    expect(truncate.audio_end_ms).toBeLessThan(500)
+    expect(truncate!.audio_end_ms).toBeLessThan(500)
     session.close()
   })
 
@@ -293,7 +293,7 @@ describe('realtime session', () => {
     expect(cb.onReplyFailed).toHaveBeenCalledTimes(1)
     expect(cb.onClosed).toHaveBeenCalledWith('replyFailed')
     expect(micClose).toHaveBeenCalled()
-    expect(cb.onReplyFailed.mock.invocationCallOrder[0]).toBeLessThan(cb.onReplyEnd.mock.invocationCallOrder[0])
+    expect(cb.onReplyFailed.mock.invocationCallOrder[0]).toBeLessThan(cb.onReplyEnd.mock.invocationCallOrder[0]!)
   })
 
   it('closes with classroomUnavailable when the failed notice carries the classroom code', async () => {
@@ -621,9 +621,9 @@ describe('realtime session', () => {
     ws.event(created('resp_1'))
     ws.event(audioDelta('resp_1'))
     session.interrupt()
-    expect(audio.sources[0].stop).toHaveBeenCalled()
+    expect(audio.sources[0]!.stop).toHaveBeenCalled()
     const [cancel] = ws.ofType('response.cancel')
-    expect(Object.keys(cancel).sort()).toEqual(['event_id', 'type'])
+    expect(Object.keys(cancel!).sort()).toEqual(['event_id', 'type'])
     expect(ws.ofType('conversation.item.truncate')).toHaveLength(1)
     session.close()
   })
@@ -648,9 +648,9 @@ describe('realtime session', () => {
       sendFrame()
       const appends = ws.ofType('input_audio_buffer.append')
       expect(appends.map((e) => (e.sglang as { seq: number }).seq)).toEqual([0, 1, 2])
-      expect(Math.max(...levels(appends[0]))).toBeGreaterThan(0)
-      expect(Math.max(...levels(appends[1]))).toBe(0)
-      expect(Math.max(...levels(appends[2]))).toBe(0)
+      expect(Math.max(...levels(appends[0]!))).toBeGreaterThan(0)
+      expect(Math.max(...levels(appends[1]!))).toBe(0)
+      expect(Math.max(...levels(appends[2]!))).toBe(0)
       session.close()
     })
 
@@ -660,9 +660,9 @@ describe('realtime session', () => {
       ws.event(created('resp_1'))
       ws.event(audioDelta('resp_1'))
       ws.event(done('resp_1'))
-      audio.sources[0].onended?.()
+      audio.sources[0]!.onended?.()
       sendFrame()
-      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]))).toBeGreaterThan(0)
+      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]!))).toBeGreaterThan(0)
       session.close()
     })
 
@@ -673,7 +673,7 @@ describe('realtime session', () => {
       ws.event(audioDelta('resp_1'))
       session.interrupt()
       sendFrame()
-      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]))).toBeGreaterThan(0)
+      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]!))).toBeGreaterThan(0)
       session.close()
     })
 
@@ -683,7 +683,7 @@ describe('realtime session', () => {
       ws.event(created('resp_1'))
       session.setInterruptible(true)
       sendFrame()
-      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]))).toBeGreaterThan(0)
+      expect(Math.max(...levels(ws.ofType('input_audio_buffer.append')[0]!))).toBeGreaterThan(0)
       session.close()
     })
   })
@@ -770,7 +770,7 @@ describe('realtime session', () => {
       ws.drop()
       expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
       expect(cb.onSettled).toHaveBeenCalledTimes(1)
-      expect(audio.sources[0].stop).toHaveBeenCalled()
+      expect(audio.sources[0]!.stop).toHaveBeenCalled()
       expect(captureStop).toHaveBeenCalled()
     })
 
@@ -889,10 +889,10 @@ describe('realtime session', () => {
     }
     expect(cb.onClosed).toHaveBeenCalledWith('lost')
     expect(cb.onReplyEnd).toHaveBeenCalledTimes(1)
-    expect(audio.sources[0].stop).toHaveBeenCalled()
+    expect(audio.sources[0]!.stop).toHaveBeenCalled()
     expect(captureStop).toHaveBeenCalled()
     expect(micClose).toHaveBeenCalled()
-    expect(audio.instances[0].close).toHaveBeenCalled()
+    expect(audio.instances[0]!.close).toHaveBeenCalled()
   })
 
   it('treats a fatal error as lost and keeps going on a recoverable one', async () => {
@@ -949,7 +949,7 @@ describe('realtime session', () => {
     await flush()
     expect(cb.onClosed).toHaveBeenCalledWith(reason)
     expect(FakeSocket.last).toBe(before)
-    expect(audio.instances[0].close).toHaveBeenCalled()
+    expect(audio.instances[0]!.close).toHaveBeenCalled()
   })
 
   it('treats losing the microphone as a device failure', async () => {
@@ -966,7 +966,7 @@ describe('realtime session', () => {
     expect(FakeSocket.last.close).toHaveBeenCalledTimes(1)
     expect(captureStop).toHaveBeenCalledTimes(1)
     expect(micClose).toHaveBeenCalledTimes(1)
-    expect(audio.instances[0].close).toHaveBeenCalledTimes(1)
+    expect(audio.instances[0]!.close).toHaveBeenCalledTimes(1)
     expect(cb.onClosed).not.toHaveBeenCalled()
   })
 
@@ -1000,5 +1000,137 @@ describe('realtime session', () => {
     finish({ stop: captureStop })
     await flush()
     expect(captureStop).toHaveBeenCalled()
+  })
+
+  describe('microphone permission decides whether the socket opens in parallel', () => {
+    const settle = async () => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    }
+    const stubPermission = (state: string) => {
+      vi.stubGlobal('navigator', { permissions: { query: vi.fn(() => Promise.resolve({ state })) } })
+    }
+    /** 麥克風停在 getUserMedia：由測試決定何時成功或失敗 */
+    function pendingMicrophone() {
+      let resolve: (mic: never) => void = () => {}
+      let reject: (e: unknown) => void = () => {}
+      vi.mocked(openMicrophone).mockImplementationOnce(
+        () =>
+          new Promise((res, rej) => {
+            resolve = res as never
+            reject = rej
+          }),
+      )
+      return {
+        resolve: () => resolve({ stream: {} as MediaStream, diagnostics: { features: {} }, close: micClose } as never),
+        reject: (e: unknown) => reject(e),
+      }
+    }
+    const accepted = { type: 'sglang.input_audio.accepted', seq: 0 }
+
+    it('opens the socket before the microphone is ready when permission is already granted', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      FakeSocket.last.open()
+      await settle()
+      expect(startFrameCapture).not.toHaveBeenCalled()
+
+      mic.resolve()
+      await settle()
+      expect(startFrameCapture).toHaveBeenCalledTimes(1)
+      session.close()
+    })
+
+    it('waits for the microphone before reporting listening, whichever side is slower', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      FakeSocket.last.open()
+      FakeSocket.last.event(accepted)
+      await settle()
+      expect(cb.onPhase).not.toHaveBeenCalledWith('listening')
+      mic.resolve()
+      await settle()
+      expect(cb.onPhase).toHaveBeenLastCalledWith('listening')
+      session.close()
+    })
+
+    it('keeps the old order when permission is not granted yet: no socket until the microphone is open', async () => {
+      stubPermission('prompt')
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).toBe(before)
+      mic.resolve()
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      session.close()
+    })
+
+    it('treats an unavailable permissions api as not granted', async () => {
+      vi.stubGlobal('navigator', {})
+      const mic = pendingMicrophone()
+      const before = FakeSocket.last
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      expect(FakeSocket.last).toBe(before)
+      mic.resolve()
+      await settle()
+      expect(FakeSocket.last).not.toBe(before)
+      session.close()
+    })
+
+    it('opens only one socket when the microphone is ready before the permission answer', async () => {
+      let answer: (status: { state: string }) => void = () => {}
+      vi.stubGlobal('navigator', { permissions: { query: vi.fn(() => new Promise((resolve) => (answer = resolve))) } })
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const ws = FakeSocket.last
+      answer({ state: 'granted' })
+      await settle()
+      expect(FakeSocket.last).toBe(ws)
+      expect(ws.close).not.toHaveBeenCalled()
+      session.close()
+    })
+
+    it('closes the early socket when the microphone is refused', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const ws = FakeSocket.last
+      ws.open()
+      mic.reject(new MicrophoneError('permission'))
+      await settle()
+      expect(cb.onClosed).toHaveBeenCalledWith('permission')
+      expect(cb.onClosed).toHaveBeenCalledTimes(1)
+      expect(ws.close).toHaveBeenCalled()
+      expect(startFrameCapture).not.toHaveBeenCalled()
+      session.close()
+    })
+
+    it('retries a failed early connection without waiting for or re-opening the microphone', async () => {
+      stubPermission('granted')
+      const mic = pendingMicrophone()
+      const session = createRealtimeSession('conv1', 'zh-TW', cb, true)
+      await settle()
+      const first = FakeSocket.last
+      first.drop()
+      await settle()
+      await vi.advanceTimersByTimeAsync(1000)
+      const second = FakeSocket.last
+      expect(second).not.toBe(first)
+      second.open()
+      mic.resolve()
+      await settle()
+      expect(openMicrophone).toHaveBeenCalledTimes(1)
+      expect(startFrameCapture).toHaveBeenCalledTimes(1)
+      session.close()
+    })
   })
 })

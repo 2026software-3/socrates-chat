@@ -38,14 +38,14 @@ describe('E71 standalone student accounts', () => {
     const rows = within(list!).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    expect(within(rows[0]).getByRole('link', { name })).toHaveAttribute(
+    expect(within(rows[0]!).getByRole('link', { name })).toHaveAttribute(
       'href', `/teacher/classrooms/${ROOM_A}/students/${registered.id}`,
     )
-    expect(within(rows[0]).getByText(email)).toBeInTheDocument()
-    expect(within(rows[0]).getByText(registered.student_number)).toBeInTheDocument()
-    expect(within(rows[0]).getByText('使用中')).toHaveClass('vedute-status-chip')
-    expect(within(rows[1]).getByRole('link', { name: noEmail.student_number })).toBeInTheDocument()
-    expect(within(rows[1]).getByText('已停用')).toHaveClass('vedute-status-chip')
+    expect(within(rows[0]!).getByText(email)).toBeInTheDocument()
+    expect(within(rows[0]!).getByText(registered.student_number)).toBeInTheDocument()
+    expect(within(rows[0]!).getByText('使用中')).toHaveClass('vedute-status-chip')
+    expect(within(rows[1]!).getByRole('link', { name: noEmail.student_number })).toBeInTheDocument()
+    expect(within(rows[1]!).getByText('已停用')).toHaveClass('vedute-status-chip')
   })
 
   it('opens a teacher-only action menu and retains the row when the backend refuses deletion', async () => {
