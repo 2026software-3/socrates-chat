@@ -1,4 +1,4 @@
-import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, School, Search, Trash2, UserMinus, UserRound, X } from 'lucide-react'
+import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, School, Trash2, UserMinus, UserRound, X } from 'lucide-react'
 import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -255,7 +255,7 @@ export function RosterPage() {
           classroomPicker={
             <Select
               label={<span className="sr-only">{t('teacher.roster.classroomLabel')}</span>}
-              className="vedute-search pl-3"
+              inset
               value={current.id}
               onValueChange={setSelected}
               options={list.map((c) => ({
@@ -488,13 +488,12 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   }
 
   const searchInput = (
-    <div className="relative w-full min-w-0 sm:flex-1">
-      <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-ink-soft" />
+    <div className="w-full min-w-0 sm:flex-1">
       <Field
         {...searchField}
-        className="vedute-search"
+        hideLabel
         placeholder={t('teacher.roster.searchPlaceholder')}
-        label={<span className="sr-only">{t('teacher.roster.searchLabel')}</span>}
+        label={t('teacher.roster.searchLabel')}
       />
     </div>
   )
@@ -507,7 +506,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
     >
       {searchInput}
       <div className="flex items-end gap-2 md:contents">
-        <div className="min-w-0 flex-1 md:contents">{classroomPicker}</div>
+        <div className="min-w-0 flex-1 md:w-64 md:flex-none">{classroomPicker}</div>
         <VeduteButton type="submit" variant="quiet">{t('teacher.roster.searchButton')}</VeduteButton>
       </div>
     </form>

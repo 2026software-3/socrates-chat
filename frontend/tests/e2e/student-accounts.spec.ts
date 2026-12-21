@@ -64,6 +64,9 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(page.getByText(/查看學生帳號、所屬教室與帳號狀態/)).toHaveCount(1)
     await expect(page.getByText('學生人數：4')).toBeVisible()
     const roster = list(page)
+    // 下拉的文字與箭頭不貼底線兩端
+    await expect(picker(page)).toHaveCSS('padding-left', '8px')
+    await expect(picker(page)).toHaveCSS('padding-right', '8px')
     await expect(roster.getByRole('listitem')).toHaveCount(3)
     await expect(roster.getByText(ACCOUNT_NUMBER)).toBeVisible()
     await expect(roster.getByText('未提供電子郵件')).toBeVisible()
