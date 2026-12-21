@@ -1,3 +1,5 @@
+import { mockStudentAccounts } from '@/test/e2e-student-accounts'
+import { ACCOUNTS_SCENARIO } from '@/test/e2e-student-accounts-data'
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
@@ -593,6 +595,8 @@ const scenarioHandlers = Object.keys(scenarioModules)
 export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
+  const accountsScenario = sessionStorage.getItem(ACCOUNTS_SCENARIO)
+  if (accountsScenario) mockStudentAccounts(worker, accountsScenario)
   const topicBankScenario = sessionStorage.getItem(TOPIC_BANK_SCENARIO)
   if (topicBankScenario) mockTopicBank(worker, topicBankScenario)
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
