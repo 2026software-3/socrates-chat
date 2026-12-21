@@ -28,7 +28,7 @@ export const catalog = {
 export const defaults = { clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
 const builders = { clothes: buildClothes, shoes: buildShoes, accessory: buildAccessory }
 
-export function createCompanion() {
+export function createCompanion({ decorate, outfit = defaults } = {}) {
   const root = new Group()
   root.rotation.y = -0.12
   const slots = {
@@ -41,6 +41,7 @@ export function createCompanion() {
   for (const [key, node] of Object.entries(slots)) node.name = key
   slots.base.userData.part = true
   buildBase(slots.base)
+  decorate?.(slots.base)
   const selected = {}
   function equip(key, id) {
     if (!Object.hasOwn(catalog, key) || !catalog[key].some((item) => item.id === id)) {
@@ -56,7 +57,8 @@ export function createCompanion() {
     part.name = id ?? 'placeholder'
     part.userData.part = true
     builders[key](part, id)
+    decorate?.(part)
   }
-  for (const [key, id] of Object.entries(defaults)) equip(key, id)
-  return { root, slots, equip, dispose: () => disposeTree(root) }
+  for (const [key, id] of Object.entries(outfit)) equip(key, id)
+  return { root, slots, selected, equip, dispose: () => disposeTree(root) }
 }

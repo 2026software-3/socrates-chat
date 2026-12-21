@@ -32,6 +32,7 @@ function eye(head, side) {
   oval(socket, '#29252b', [0, -0.008, 0.063], [0.043, 0.097, 0.014], null, 0.32)
   oval(socket, '#ffffff', [-0.022, 0.044, 0.078], [0.023, 0.03, 0.009], null, 0.2)
   const brow = group(socket, [0, 0.3, -0.025], [0, 0, -side * 0.17])
+  brow.name = 'brow'
   cord(brow, silver, 0.042, [
     [-0.16, -0.008, -0.016],
     [-0.07, 0.02, 0],
@@ -87,6 +88,7 @@ function hairAndBeard(head) {
 
 export function buildBase(base) {
   const head = group(base, headCenter, null, headScale)
+  head.name = 'face'
   oval(head, skin, [0, 0, 0], [1, 1.03, 0.92])
   for (const s of sides) {
     oval(head, skin, [0.97 * s, -0.02, 0], [0.145, 0.21, 0.135])

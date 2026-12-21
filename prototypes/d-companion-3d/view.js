@@ -9,18 +9,18 @@ import {
   Scene,
   WebGLRenderer,
 } from 'three'
+import { engrave } from './model/engraving.js'
 import { createCompanion } from './model/companion.js'
 import { disposeTree, mesh } from './model/shapes.js'
 
-export function createView(canvas) {
+export function createView(canvas, finish = 'original') {
   const context = canvas.getContext('webgl2', { alpha: true, antialias: true })
   if (!context) throw new Error('WebGL 2 unavailable')
   const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: true })
   renderer.toneMapping = ACESFilmicToneMapping
-  renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
   const scene = new Scene()
-  const model = createCompanion()
+  let model, plinth
   const camera = new PerspectiveCamera(34, 1, 0.1, 50)
   const key = new DirectionalLight(0xffffff, 2.3)
   key.position.set(-3, 6, 5)
@@ -32,13 +32,30 @@ export function createView(canvas) {
   fill.position.set(4, 3, 1)
   const rim = new DirectionalLight(0xfff1d8, 2)
   rim.position.set(0, 5, -4)
-  const plinth = new Group()
-  const stone = mesh(plinth, new CylinderGeometry(1.7, 1.76, 0.18, 64), '#ded8cd', {
-    position: [0, 0.09, 0],
-    roughness: 0.88,
-  })
-  stone.receiveShadow = true
-  scene.add(model.root, plinth, new HemisphereLight(0xfff8ed, 0xb4aea7, 2.1), key, fill, rim)
+  scene.add(new HemisphereLight(0xfff8ed, 0xb4aea7, 2.1), key, fill, rim)
+
+  function setFinish(next) {
+    if (model && next === finish) return
+    const decorate = next === 'vedute' ? engrave : undefined
+    const outfit = model?.selected
+    if (model) {
+      scene.remove(model.root, plinth)
+      model.dispose()
+      disposeTree(plinth)
+    }
+    finish = next
+    model = createCompanion({ decorate, outfit })
+    plinth = new Group()
+    const stone = mesh(plinth, new CylinderGeometry(1.7, 1.76, 0.18, 64), '#ded8cd', {
+      position: [0, 0.09, 0],
+      roughness: 0.88,
+    })
+    stone.receiveShadow = true
+    decorate?.(plinth)
+    renderer.shadowMap.enabled = !decorate
+    scene.add(model.root, plinth)
+  }
+  setFinish(finish)
 
   let angle = 0
   // Orbit the camera so lights stay fixed relative to the model, as in the source.
@@ -82,5 +99,13 @@ export function createView(canvas) {
     key.shadow.dispose()
     renderer.dispose()
   }
-  return { model, draw, thumbnail, dispose }
+  return {
+    get model() {
+      return model
+    },
+    setFinish,
+    draw,
+    thumbnail,
+    dispose,
+  }
 }

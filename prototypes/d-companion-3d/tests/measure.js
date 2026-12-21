@@ -9,7 +9,9 @@ for (let i = 0; i < 5; i++) {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-    await page.goto('http://127.0.0.1:4739/')
+    const url = new URL('http://127.0.0.1:4739/')
+    if (process.argv.includes('--vedute')) url.searchParams.set('finish', 'vedute')
+    await page.goto(url.href)
     await page.waitForFunction(() => performance.getEntriesByName('companion-visible').length)
     times.push(await page.evaluate(() => performance.getEntriesByName('companion-visible')[0].startTime))
     for (const name of await page.evaluate(() =>

@@ -51,7 +51,14 @@ function robe(parent, trim) {
     0.94,
   )
   for (const x of [-0.43, -0.23, 0, 0.23, 0.43]) {
-    oval(parent, linen, [x, 1.17, 0.38 - 0.15 * Math.abs(x)], [0.036, 0.48, 0.06], [0, 0, -0.12 * x], 0.95)
+    oval(
+      parent,
+      linen,
+      [x, 1.17, 0.38 - 0.15 * Math.abs(x)],
+      [0.036, 0.48, 0.06],
+      [0, 0, -0.12 * x],
+      0.95,
+    ).name = 'pleat'
   }
   ring(parent, sage, [0.694, 0.028, 10, 64], {
     position: [0, 0.7, 0],

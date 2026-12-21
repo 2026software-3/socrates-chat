@@ -7,6 +7,9 @@ const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
 const errors = []
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
   page.on('pageerror', (err) => errors.push(err.message))
   await page.goto(url)
   await page.locator('canvas[data-ready]').waitFor({ timeout: 10000 })
@@ -28,6 +31,24 @@ try {
   assert.equal(await page.locator('input[name="shoes"]:checked').inputValue(), 'sneakers')
   await page.getByRole('button', { name: '側面', exact: true }).click()
   assert.equal(await angle(), '90°')
+  // The finish must change the exported model itself, independent of the backdrop.
+  async function exportImage() {
+    const download = page.waitForEvent('download')
+    await page.locator('#export').click()
+    return readFile(await (await download).path())
+  }
+  const original = await exportImage()
+  const print = page.getByRole('button', { name: '銅版淡彩' })
+  assert.equal(await print.count(), 1)
+  await print.click()
+  assert.equal(await angle(), '90°')
+  assert.equal(await page.locator('input[name="accessory"]:checked').inputValue(), 'hoop')
+  const engraved = await exportImage()
+  assert.notDeepEqual(engraved, original)
+  await page.getByRole('button', { name: '原作' }).click()
+  assert.deepEqual(await exportImage(), original)
+  await print.click()
+  await select('古典長袍')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: /匯出縮圖/ }).click()
   const file = await download
@@ -76,9 +97,12 @@ try {
     }
   })
   await page.reload()
+  assert.ok(page.url().includes('finish=vedute'))
   await page.locator('#fallback').waitFor()
   assert.ok(await page.locator('#export').isDisabled())
+  await page.locator('#fallback img').evaluate((img) => img.decode())
   assert.ok(await page.locator('#fallback img').evaluate((img) => img.naturalWidth === 512))
+  assert.match(await page.locator('#fallback img').getAttribute('src'), /vedute.webp$/)
   assert.deepEqual(errors, [])
   console.log('Browser checks passed', stats)
 } finally {

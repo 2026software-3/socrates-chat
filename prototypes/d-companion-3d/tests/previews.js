@@ -22,8 +22,11 @@ try {
     const { createView } = await import('./view.js')
     const view = createView(document.createElement('canvas'))
     const fallback = await view.thumbnail()
+    view.setFinish('vedute')
+    const print = await view.thumbnail()
     view.dispose()
-    const photos = { default: btoa(String.fromCharCode(...new Uint8Array(await fallback.arrayBuffer()))) }
+    const encode = async (blob) => btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())))
+    const photos = { default: await encode(fallback), vedute: await encode(print) }
     const renderer = new WebGLRenderer({ alpha: true, antialias: true })
     renderer.setSize(300, 240)
     renderer.toneMapping = ACESFilmicToneMapping

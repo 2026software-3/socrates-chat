@@ -56,6 +56,10 @@ function rotate(value) {
 
 function enable(active) {
   loading.hidden = true
+  if (!active) {
+    const print = document.querySelector('.stage').dataset.print === 'vedute'
+    fallback.querySelector('img').src = print ? './images/vedute.webp' : './images/default.webp'
+  }
   fallback.hidden = active
   canvas.hidden = !active
   for (const section of form.querySelectorAll('fieldset')) {
@@ -64,8 +68,26 @@ function enable(active) {
   for (const button of document.querySelectorAll('button')) button.disabled = !active
 }
 
+const params = new URLSearchParams(location.search)
+const finishes = document.querySelectorAll('[data-finish]')
+function showFinish(name) {
+  for (const button of finishes) button.setAttribute('aria-pressed', button.dataset.finish === name)
+  document.querySelector('.stage').dataset.print = name
+}
+for (const button of finishes)
+  button.onclick = () => {
+    const name = button.dataset.finish
+    view.setFinish(name)
+    showFinish(name)
+    const url = new URL(location.href)
+    url.searchParams.set('finish', name)
+    history.replaceState(null, '', url)
+    schedule()
+  }
 try {
-  view = createView(canvas)
+  const initial = params.get('finish') === 'vedute' ? 'vedute' : 'original'
+  showFinish(initial)
+  view = createView(canvas, initial)
   draw()
   enable(true)
   canvas.dataset.ready = ''
