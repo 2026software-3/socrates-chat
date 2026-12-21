@@ -1,6 +1,6 @@
 //! Deterministic ADDC ledger replay and reversible candidate state. No AI or database calls.
 use crate::{
-    dialogue_scoring::{Parameters, Progress, Scores, saturation_factor},
+    dialogue_scoring::{Parameters, Progress, Scores, novelty_factor, saturation_factor},
     exploration_events::*,
 };
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,9 @@ pub struct Registry {
     /// 連續語意不明的回答數（`Parameters::ambiguous_limit` 用）。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ambiguous_streak: u32,
+    /// 整場累積的證據權重（只增不減，`Parameters::novelty_tau` 用）；未設定 novelty_tau 時永遠是 0。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub earned_weight: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,6 +228,7 @@ impl Registry {
             rejected_turns: 0,
             recent_lines: vec![],
             ambiguous_streak: 0,
+            earned_weight: 0.,
         })
     }
 
@@ -504,8 +508,10 @@ impl Registry {
             }
         }
         let mut progress = Progress::NoProgress;
-        // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）
+        // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）；
+        // 設了 novelty_tau 時，所有進展再乘上全場新意折扣（越後面的新線越不會把 H 拉回去）
         let mut gain: f64 = 0.;
+        let novelty = novelty_factor(self.earned_weight, self.parameters.novelty_tau);
         // 改寫立場、改採新立場（取代舊線）、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
         let mut breakthrough = !revised.is_empty() || !superseded.is_empty();
         let mut evidence_used = BTreeSet::new();
@@ -558,7 +564,10 @@ impl Registry {
             } else {
                 line_saturation(&self.branches, &revised, &bid)
             };
-            gain = gain.max(event.kind.progress().gain() * factor);
+            gain = gain.max(event.kind.progress().gain() * factor * novelty);
+            if self.parameters.novelty_tau.is_some() {
+                self.earned_weight += self.parameters.event_weights[event.kind.index()];
+            }
             if let Some(branch) = self.branches.iter_mut().find(|branch| branch.id == bid)
                 && !branch.evidence_refs.contains(&turn.student_id)
             {
@@ -703,7 +712,8 @@ impl Registry {
                     }
                     gain = gain.max(
                         Progress::MinorClarification.gain()
-                            * line_saturation(&self.branches, &revised, &debt.branch),
+                            * line_saturation(&self.branches, &revised, &debt.branch)
+                            * novelty,
                     );
                 }
             }

@@ -2,7 +2,10 @@
 
 use std::{
     collections::{HashMap, hash_map::Entry},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -79,9 +82,25 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+static MAINTENANCE_EPOCH: OnceLock<Instant> = OnceLock::new();
+
+#[inline]
+fn monotonic_ms() -> u64 {
+    let epoch = *MAINTENANCE_EPOCH.get_or_init(Instant::now);
+    u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX / 4) + 1
+}
+
+#[inline]
+fn pack_flag(on: bool, expires_ms: u64) -> u64 {
+    (expires_ms << 1) | u64::from(on)
+}
+
 /// 維護模式旗標的記憶體快取。資料庫是唯一的真相：快取過期就重讀，讀取失敗時沿用上一次的值。
+/// 熱路徑以單一 `AtomicU64` 無鎖讀取，避免每個 API 請求在多核心間爭搶同一把互斥鎖。
 #[derive(Default)]
 pub struct MaintenanceFlag {
+    /// bit 0: 目前維護狀態；bits 1..63: 到期時間（相對於 `MAINTENANCE_EPOCH` 的毫秒數，0 代表尚未初始化）。
+    fast: AtomicU64,
     state: Mutex<FlagState>,
 }
 
@@ -100,10 +119,20 @@ impl MaintenanceFlag {
 
     /// 讀取快取中的維護模式狀態（不觸發資料庫查詢，供指標抓取使用）。
     pub(crate) fn cached_is_on(&self) -> bool {
-        self.lock().on
+        (self.fast.load(Ordering::Acquire) & 1) != 0
     }
 
     pub(crate) async fn is_on(&self, pool: &PgPool) -> bool {
+        let now_ms = monotonic_ms();
+        let packed = self.fast.load(Ordering::Acquire);
+        if (packed >> 1) > now_ms {
+            return (packed & 1) != 0;
+        }
+        self.is_on_slow(pool).await
+    }
+
+    #[cold]
+    async fn is_on_slow(&self, pool: &PgPool) -> bool {
         self.is_on_with(|| async {
             // 最多等 1 秒，不讓資料庫故障拖慢每個請求
             match tokio::time::timeout(
@@ -133,6 +162,12 @@ impl MaintenanceFlag {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Option<bool>>,
     {
+        let now_ms = monotonic_ms();
+        let packed = self.fast.load(Ordering::Acquire);
+        if (packed >> 1) > now_ms {
+            return (packed & 1) != 0;
+        }
+        let cache_ms = u64::try_from(MAINTENANCE_CACHE.as_millis()).unwrap_or(2000);
         let started_version = {
             let mut st = self.lock();
             if st
@@ -143,6 +178,10 @@ impl MaintenanceFlag {
             }
             // 先記下檢查時間：資料庫讀不到時也只每 MAINTENANCE_CACHE 才再試一次；讀不到就沿用上一個值
             st.checked = Some(Instant::now());
+            self.fast.store(
+                pack_flag(st.on, monotonic_ms() + cache_ms),
+                Ordering::Release,
+            );
             st.version
         };
         let value = read().await;
@@ -153,15 +192,22 @@ impl MaintenanceFlag {
             st.on = v;
             st.checked = Some(Instant::now());
             st.version += 1;
+            self.fast
+                .store(pack_flag(v, monotonic_ms() + cache_ms), Ordering::Release);
         }
         st.on
     }
 
     fn set(&self, value: bool) {
+        let cache_ms = u64::try_from(MAINTENANCE_CACHE.as_millis()).unwrap_or(2000);
         let mut st = self.lock();
         st.on = value;
         st.checked = Some(Instant::now());
         st.version += 1;
+        self.fast.store(
+            pack_flag(value, monotonic_ms() + cache_ms),
+            Ordering::Release,
+        );
     }
 }
 
@@ -331,7 +377,7 @@ async fn audit(pool: &PgPool, actor: Uuid, action: &str, target: &str) -> Result
 }
 
 async fn translate(state: &AppState, language: &str, text: &str) -> Option<String> {
-    crate::telemetry::in_component_span("ai", "announcement_translation", async {
+    crate::observability::telemetry::in_component_span("ai", "announcement_translation", async {
         let started = std::time::Instant::now();
         let request = AiRequest {
             system: format!(
@@ -502,8 +548,8 @@ pub fn schedule_retry(state: &AppState, id: Uuid) -> bool {
         return false;
     };
     let state = state.clone();
-    tokio::spawn(crate::diagnostics::inherit_request(
-        crate::telemetry::in_component_span(
+    tokio::spawn(crate::observability::diagnostics::inherit_request(
+        crate::observability::telemetry::in_component_span(
             "background_job",
             "announcement_translation",
             async move {

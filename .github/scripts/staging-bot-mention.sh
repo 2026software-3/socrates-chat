@@ -247,7 +247,7 @@ cmd_format_reply() {
           ;;
         conflict)
           if [[ -n "$conflict_issue" ]]; then
-            printf '`main` 合進 `deploy/msi-cubi-staging` 有衝突，已更新衝突 issue #%s，請人工解衝突。%s\n' "$conflict_issue" "$run_suffix"
+            printf '`main` 合進 `deploy/msi-cubi-staging` 有衝突，衝突檔案記錄在 issue #%s，請人工解衝突。%s\n' "$conflict_issue" "$run_suffix"
           else
             printf '`main` 合進 `deploy/msi-cubi-staging` 有衝突，請檢查衝突 issue 並人工處理。%s\n' "$run_suffix"
           fi

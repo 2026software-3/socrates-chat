@@ -33,6 +33,12 @@ function rowFrameClass(variant: DirectoryRowVariant, tone: DirectoryRowTone) {
   return cn('border-l-3 py-3.5 pl-4 pr-3 md:px-4', statusToneClasses[tone])
 }
 
+/**
+ * Mobile: the stamp stays at the top left, centered on the first 54px of text. That is either a
+ * two-line title (27 + 27) or a one-line title with its first meta line (27 + 6 + 21).
+ */
+const stampClass = 'my-0.75 shrink-0 self-start md:my-0 md:self-auto'
+
 export type DirectoryRowProps = {
   variant?: DirectoryRowVariant
   tone?: DirectoryRowTone
@@ -42,6 +48,7 @@ export type DirectoryRowProps = {
   meta?: ReactNode
   trailing?: ReactNode
   actions?: ReactNode
+  secondaryAction?: ReactNode
   className?: string
 }
 
@@ -54,9 +61,11 @@ export function DirectoryRow({
   meta,
   trailing,
   actions,
+  secondaryAction,
   className,
 }: DirectoryRowProps) {
   const resolvedTone = tone ?? (variant === 'topic' ? 'topic' : 'active')
+  const column = stamp ? 'col-start-2' : 'col-span-full'
 
   return (
     <div
@@ -64,16 +73,17 @@ export function DirectoryRow({
       data-variant={variant}
       data-tone={resolvedTone}
       className={cn(
-        'flex items-start gap-3 md:items-center md:gap-4',
+        'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 md:flex md:gap-4',
         rowFrameClass(variant, resolvedTone),
+        secondaryAction && 'relative',
         className,
       )}
     >
-      {stamp && <div className="shrink-0">{stamp}</div>}
-      <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <div className="type-h3 min-w-0 line-clamp-2 text-ink">{title}</div>
+      {stamp && <div className={stampClass}>{stamp}</div>}
+      <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
+        <div className={cn(column, 'flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
+          <div className="flex items-center gap-x-2.5">
+            <div className="type-h3 min-w-0 line-clamp-2 wrap-anywhere text-ink">{title}</div>
             {status && <div className="shrink-0">{status}</div>}
           </div>
           {meta && (
@@ -82,11 +92,16 @@ export function DirectoryRow({
             </div>
           )}
         </div>
-        {(trailing || actions) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4">
+        {(trailing || actions || secondaryAction) && (
+          <div className={cn(column, 'flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4')}>
             {trailing && <div className="shrink-0">{trailing}</div>}
-            {actions && (
+            {(actions || secondaryAction) && (
               <div className={cn('flex shrink-0 items-center gap-1', !trailing && 'ml-auto')}>
+                {secondaryAction && (
+                  <div className="max-md:absolute max-md:top-3.5 max-md:right-3">
+                    {secondaryAction}
+                  </div>
+                )}
                 {actions}
               </div>
             )}
@@ -111,14 +126,14 @@ export function DirectoryRowSkeleton({
   return (
     <div
       className={cn(
-        'flex items-start gap-3 md:items-center md:gap-4',
+        'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 md:flex md:gap-4',
         rowFrameClass(variant, tone),
         className,
       )}
     >
-      <StampSkeleton />
-      <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className={stampClass}><StampSkeleton /></div>
+      <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
+        <div className="col-start-2 flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex items-center gap-2.5">
             <Skeleton className="h-6 w-2/5 min-w-28" />
             {variant === 'status' && <Skeleton className="h-5 w-14" />}
@@ -128,7 +143,7 @@ export function DirectoryRowSkeleton({
             <Skeleton className="h-4 w-20" />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4">
+        <div className="col-start-2 flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4">
           {showStage && <StageScaleSkeleton />}
           <Skeleton className={cn('h-11 w-28', !showStage && 'ml-auto')} />
         </div>

@@ -16,8 +16,8 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    classroom_ai_store::{self, ModelRef},
-    teacher_key_crypto::KeyCipher,
+    classrooms::ai_store::{self, ModelRef},
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
@@ -80,9 +80,11 @@ async fn rate_limiting_provider() -> String {
 #[sqlx::test]
 async fn failover_log_says_why_the_provider_refused_without_keys_or_bodies(pool: PgPool) {
     let logs = Captured::default();
-    socrates_chat_backend::logging::json_subscriber()
+    socrates_chat_backend::observability::logging::json_subscriber()
         .with_writer(logs.clone())
-        .with_env_filter(socrates_chat_backend::logging::env_filter(Some("trace")))
+        .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
+            Some("trace"),
+        ))
         .init();
 
     register_fixture_pool(&pool);
@@ -112,7 +114,7 @@ async fn failover_log_says_why_the_provider_refused_without_keys_or_bodies(pool:
     .await;
     assert!(added.status().is_success(), "{}", added.status());
     let classroom: Uuid = a.classroom.parse().unwrap();
-    classroom_ai_store::set(
+    ai_store::set(
         &db,
         classroom,
         ModelRef {
@@ -123,9 +125,7 @@ async fn failover_log_says_why_the_provider_refused_without_keys_or_bodies(pool:
     )
     .await
     .unwrap();
-    classroom_ai_store::clear_transitional(&db, classroom)
-        .await
-        .unwrap();
+    ai_store::clear_transitional(&db, classroom).await.unwrap();
 
     let conversation = start_conversation(&app, &a).await;
     let (_, events) = student_says_events(&app, &a, &conversation, STUDENT_MESSAGE).await;

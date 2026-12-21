@@ -1,11 +1,25 @@
-use std::num::NonZeroU32;
+pub mod admin;
 
+use std::{collections::HashMap, num::NonZeroU32};
+
+use axum::{Json, Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::points::{self, Entry, Source};
+use crate::{
+    AppState,
+    achievements::admin::Localized,
+    auth::RequireStudent,
+    error::ApiError,
+    points::{self, Entry, Source},
+    radar::store::Scores,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/api/achievements", get(list))
+}
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq, Eq)]
 pub struct Unlock {
@@ -80,18 +94,19 @@ pub async fn record_dimension_score_in_tx(
     user_id: Uuid,
     scores: &[i32],
 ) -> Result<Vec<Unlock>, sqlx::Error> {
-    if scores.len() != 6 || scores.iter().any(|score| !(0..=5).contains(score)) {
+    let Some(best) = qualifying_score(scores) else {
         return Ok(vec![]);
-    }
+    };
     lock_catalog_for_event(tx).await?;
-    unlock_matching(
-        tx,
-        user_id,
-        "dimension_score",
-        i64::from(*scores.iter().max().expect("scores has six entries")),
-        None,
-    )
-    .await
+    unlock_matching(tx, user_id, "dimension_score", best, None).await
+}
+
+/// Best dimension of one conversation, or None when its score set cannot qualify.
+fn qualifying_score(scores: &[i32]) -> Option<i64> {
+    if scores.len() != 6 || scores.iter().any(|score| !(0..=5).contains(score)) {
+        return None;
+    }
+    scores.iter().max().copied().map(i64::from)
 }
 
 /// Call only after a task reward has successfully been claimed.
@@ -199,6 +214,62 @@ async fn longest_streak(
     .await
 }
 
+/// Best qualifying score over the conversations that still exist (S-07.3 5.4). Stance radars
+/// measure agreement, not ability, and never award, so they are left out here as well.
+async fn best_dimension_score(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    let results: Vec<sqlx::types::Json<Scores>> = sqlx::query_scalar(
+        "SELECT r.scores FROM conversation_radar_results r
+         JOIN conversations c ON c.id = r.conversation_id
+         WHERE c.user_id = $1 AND r.status = 'ready' AND r.rules_version NOT LIKE 'radar-stance-%'",
+    )
+    .bind(user_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(results
+        .iter()
+        .filter_map(|scores| {
+            let values: Vec<i32> = scores.values().map(|score| i32::from(*score)).collect();
+            qualifying_score(&values)
+        })
+        .max()
+        .unwrap_or(0))
+}
+
+async fn has_ledger_entry(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    source_type: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM point_ledger WHERE user_id = $1 AND source_type = $2)",
+    )
+    .bind(user_id)
+    .bind(source_type)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// The value a condition type compares with its thresholds, for one student right now.
+async fn current_value(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    kind: &str,
+) -> Result<i64, sqlx::Error> {
+    match kind {
+        "completed_conversations" => completion_count(tx, user_id).await,
+        "consecutive_days" => longest_streak(tx, user_id).await,
+        "dimension_score" => best_dimension_score(tx, user_id).await,
+        "first_task_claim" => has_ledger_entry(tx, user_id, "task").await.map(i64::from),
+        "first_purchase" => has_ledger_entry(tx, user_id, "purchase")
+            .await
+            .map(i64::from),
+        _ => Ok(0),
+    }
+}
+
 /// Unlock every enabled, unlocked-not-yet level of `kind` whose threshold `value` reaches.
 /// `only` restricts the evaluation to one achievement (used by retroactive runs).
 async fn unlock_matching(
@@ -281,6 +352,13 @@ pub async fn backfill_in_tx(
         "first_purchase" => {
             "SELECT DISTINCT user_id FROM point_ledger WHERE source_type = 'purchase' ORDER BY user_id"
         }
+        // Same scope as `best_dimension_score`: conversations that still exist, stance excluded.
+        "dimension_score" => {
+            "SELECT DISTINCT c.user_id FROM conversation_radar_results r
+             JOIN conversations c ON c.id = r.conversation_id
+             WHERE r.status = 'ready' AND r.rules_version NOT LIKE 'radar-stance-%'
+             ORDER BY c.user_id"
+        }
         _ => return Ok(vec![]),
     };
     let candidates: Vec<Uuid> = sqlx::query_scalar(candidates_sql)
@@ -289,11 +367,7 @@ pub async fn backfill_in_tx(
     let mut unlocked = Vec::new();
     for user_id in candidates {
         lock_user(tx, user_id).await?;
-        let value = match kind.as_str() {
-            "completed_conversations" => completion_count(tx, user_id).await?,
-            "consecutive_days" => longest_streak(tx, user_id).await?,
-            _ => 1,
-        };
+        let value = current_value(tx, user_id, &kind).await?;
         unlocked.extend(unlock_matching(tx, user_id, &kind, value, Some(achievement_id)).await?);
     }
     Ok(unlocked)
@@ -304,4 +378,122 @@ pub async fn backfill(pool: &PgPool, achievement_id: &str) -> Result<Vec<Unlock>
     let unlocked = backfill_in_tx(&mut tx, achievement_id).await?;
     tx.commit().await?;
     Ok(unlocked)
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct StudentAchievementLevel {
+    level: i32,
+    threshold: i32,
+    /// 該級目前設定的點數；管理者修改後，不等於先前解鎖時實際入帳的點數
+    points: i32,
+    /// 本人解鎖這一級的時間；`null` 表示尚未解鎖
+    unlocked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct StudentAchievement {
+    id: String,
+    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`
+    condition_type: String,
+    /// `false` 表示已停用；只有本人解鎖過才會出現，且 `levels` 只含已解鎖的等級
+    enabled: bool,
+    /// 翻譯待完成的語言會是管理者輸入的原文
+    name: Localized,
+    /// `{n}` 以該級的 `threshold` 代入
+    description: Localized,
+    /// 與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。
+    /// 是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻
+    progress: i64,
+    levels: Vec<StudentAchievementLevel>,
+}
+
+#[derive(sqlx::FromRow)]
+struct CatalogRow {
+    id: String,
+    level: i32,
+    condition_type: String,
+    threshold: i32,
+    points: i32,
+    name_zh_tw: String,
+    name_en: String,
+    name_es: String,
+    description_zh_tw: String,
+    description_en: String,
+    description_es: String,
+    enabled: bool,
+    unlocked_at: Option<DateTime<Utc>>,
+}
+
+/// 學生讀取成就圖鑑與自己的解鎖狀態（S-07.3 第 6 節）。
+#[utoipa::path(
+    get,
+    path = "/api/achievements",
+    tag = "achievements",
+    summary = "我的成就",
+    responses((status = 200, description = "啟用中的成就，以及已停用但本人已解鎖的成就；依顯示排序", body = [StudentAchievement]))
+)]
+pub(crate) async fn list(
+    RequireStudent(cu): RequireStudent,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<StudentAchievement>>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let rows: Vec<CatalogRow> = sqlx::query_as(
+        "SELECT a.id, a.level, a.condition_type, a.threshold, a.points,
+                a.name_zh_tw, a.name_en, a.name_es,
+                a.description_zh_tw, a.description_en, a.description_es,
+                a.enabled, u.unlocked_at
+         FROM achievements a
+         LEFT JOIN achievement_unlocks u
+           ON u.achievement_id = a.id AND u.level = a.level AND u.user_id = $1
+         WHERE a.enabled OR u.user_id IS NOT NULL
+         ORDER BY (SELECT min(b.sort_order) FROM achievements b WHERE b.id = a.id), a.id, a.level",
+    )
+    .bind(cu.user.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut values: HashMap<String, i64> = HashMap::new();
+    let mut views: Vec<StudentAchievement> = Vec::new();
+    for row in rows {
+        let level = StudentAchievementLevel {
+            level: row.level,
+            threshold: row.threshold,
+            points: row.points,
+            unlocked_at: row.unlocked_at,
+        };
+        // Rows are ordered by the achievement's smallest sort_order (as `achievement_admin::fold`),
+        // so all levels of one achievement are adjacent even when their own orders interleave.
+        if let Some(last) = views.last_mut()
+            && last.id == row.id
+        {
+            last.levels.push(level);
+            continue;
+        }
+        let progress = match values.get(&row.condition_type) {
+            Some(value) => *value,
+            None => {
+                let value = current_value(&mut tx, cu.user.id, &row.condition_type).await?;
+                values.insert(row.condition_type.clone(), value);
+                value
+            }
+        };
+        views.push(StudentAchievement {
+            id: row.id,
+            condition_type: row.condition_type,
+            enabled: row.enabled,
+            name: Localized {
+                zh_tw: row.name_zh_tw,
+                en: row.name_en,
+                es: row.name_es,
+            },
+            description: Localized {
+                zh_tw: row.description_zh_tw,
+                en: row.description_en,
+                es: row.description_es,
+            },
+            progress,
+            levels: vec![level],
+        });
+    }
+    tx.commit().await?;
+    Ok(Json(views))
 }

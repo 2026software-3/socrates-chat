@@ -35,7 +35,8 @@ async fn request(
 }
 
 async fn settled(app: &Router, cookie: &str, conv: &str) -> Value {
-    for _ in 0..100 {
+    // 有測試會讓 AI 回覆刻意拖到 1.5 秒（超過一般 AI 逾時），預期成功的路徑要留足餘裕。
+    for _ in 0..1000 {
         let (status, body) = request(app, "GET", Some(cookie), conv).await;
         assert_eq!(status, StatusCode::OK);
         if body["status"] != "pending" {
@@ -317,7 +318,7 @@ async fn generate_with(
         .unwrap();
     request(&app, "POST", Some(&a.student), &conv).await;
     let view = settled(&app, &a.student, &conv).await;
-    socrates_chat_backend::diagnostics::flush().await;
+    socrates_chat_backend::observability::diagnostics::flush().await;
     let rows = diagnostic_rows(pool).await;
     (conv, view, rows)
 }

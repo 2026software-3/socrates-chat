@@ -85,6 +85,8 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("VOICE_ASR_MODEL", EnvKind::Config),
     ("VOICE_ASR_URL", EnvKind::Config),
     ("VOICE_MAX_SESSIONS", EnvKind::Config),
+    ("VOICE_NODE_ALLOW_INSECURE_HTTP", EnvKind::Config),
+    ("VOICE_NODE_URL", EnvKind::Config),
     ("VOICE_TTS_MODEL", EnvKind::Config),
     ("VOICE_TTS_URL", EnvKind::Config),
     ("VOICE_TTS_VOICE", EnvKind::Config),
@@ -115,6 +117,7 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
         "TEACHER_KEY_ENCRYPTION_KEYS",
         EnvKind::Secret { prod_only: false },
     ),
+    ("VOICE_NODE_TOKEN", EnvKind::Secret { prod_only: false }),
     // ---- ComposeInjected ----
     ("DATABASE_URL", EnvKind::ComposeInjected),
     ("GIT_COMMIT", EnvKind::ComposeInjected),

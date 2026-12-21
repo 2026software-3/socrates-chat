@@ -17,8 +17,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use socrates_chat_backend::{
     AppState, app,
-    cascade::{VoiceTrace, voice_trace},
     config::Config,
+    voice::cascade::{VoiceTrace, voice_trace},
 };
 use sqlx::PgPool;
 use tokio::time::{sleep, timeout};
@@ -169,7 +169,7 @@ fn logs() -> &'static CapturedLogs {
     LOGS.get_or_init(|| {
         let logs = CapturedLogs::default();
         tracing::subscriber::set_global_default(
-            socrates_chat_backend::logging::json_subscriber()
+            socrates_chat_backend::observability::logging::json_subscriber()
                 .with_writer(logs.clone())
                 .with_max_level(tracing::Level::INFO)
                 .finish(),

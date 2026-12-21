@@ -205,6 +205,257 @@ fn legacy_strategy_conversations_keep_their_original_prompt() {
     assert!(!strategy::is_prompt_version(store::LOCAL_PROMPT_VERSION));
 }
 
+/// v0.2.11 的提問規則（2026-12-20 上午）與 v0.2.10 的承接開場：只留在改版前建立的對話。
+const OPEN_QUESTION_RULES: [&str; 4] = [
+    "Do not open by restating or summarizing what the student just said",
+    "No yes/no questions",
+    "no forced 'A or B' choices",
+    "Build counterexamples and hypotheticals out of the student's own principle",
+];
+const ACKNOWLEDGE_OPENER: &str = "briefly acknowledge the student's actual position";
+/// 新版蘇格拉底提示（`addc-socratic-v1`）才有的段落。
+const SOCRATIC_SECTIONS: [&str; 5] = [
+    "HOW TO CHOOSE THIS TURN'S QUESTION",
+    "take the FIRST move below that applies",
+    "Never ask the student to design policies, procedures or concrete measures",
+    "THIS TURN (decided by the server)",
+    "RECORDING THE STUDENT'S REASONING",
+];
+
+/// 新對話（對照組與策略組、三種語言）都用新版蘇格拉底提示，不再有承接開場。
+#[test]
+fn new_conversations_use_the_socratic_prompt() {
+    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v2");
+    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v2-phase-a");
+    let registry = two_line_registry();
+    let control = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
+    let mut semantic_registry = registry;
+    semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+    let semantic = context(semantic_registry, strategy::PROMPT_VERSION);
+    for (language, name) in [
+        ("zh-TW", "Traditional Chinese (Taiwan)"),
+        ("en", "English"),
+        ("es", "Spanish (Spain)"),
+    ] {
+        let c = store::local_prompt(&control, "Synthetic topic", language);
+        let s = store::local_prompt(&semantic, "Synthetic topic", language);
+        assert!(c.starts_with(store::LOCAL_PROMPT_VERSION), "{c}");
+        assert!(c.contains(&format!("Reply in {name}.")), "{language}");
+        for prompt in [&c, &s] {
+            for section in SOCRATIC_SECTIONS {
+                assert!(prompt.contains(section), "{language}: missing {section:?}");
+            }
+            assert!(!prompt.contains(ACKNOWLEDGE_OPENER), "{language}");
+            assert!(!prompt.contains("Acknowledge the student's proposed reason"));
+        }
+        assert_eq!(
+            without_layer(&s),
+            c,
+            "{language}: the arms differ only by the layer"
+        );
+    }
+}
+
+/// v2 = v1 文字套用 `V2_EDITS`（新原則先對照先前立場、不重用情境、問句框架不連續、收尾回顧主線、新面向接續）。
+/// 每條原文在 v1 恰好出現一次，探索中與可收尾兩種回合都逐字對得上；v1 建立的對話（含策略組）照 v1 文字。
+#[test]
+fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
+    use socrates_chat_backend::{argument_registry::Candidate, exploration_socratic::V2_EDITS};
+    assert_eq!(store::SOCRATIC_V1_LOCAL_PROMPT_VERSION, "addc-socratic-v1");
+    assert_eq!(
+        strategy::SOCRATIC_V1_PROMPT_VERSION,
+        "addc-socratic-v1-phase-a"
+    );
+    for candidate in [Candidate::Exploring, Candidate::ConvergeReady] {
+        let mut registry = two_line_registry();
+        registry.parameters.faithful_closing = true;
+        registry.candidate = candidate;
+        let mut semantic_registry = registry.clone();
+        semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+        let v1 = context(registry.clone(), store::SOCRATIC_V1_LOCAL_PROMPT_VERSION);
+        let v2 = context(registry, store::LOCAL_PROMPT_VERSION);
+        let v1_semantic = context(semantic_registry, strategy::SOCRATIC_V1_PROMPT_VERSION);
+        for language in ["zh-TW", "en", "es"] {
+            let a = store::local_prompt(&v1, "Synthetic topic", language);
+            let b = store::local_prompt(&v2, "Synthetic topic", language);
+            let a_s = store::local_prompt(&v1_semantic, "Synthetic topic", language);
+            assert!(a.starts_with("addc-socratic-v1\n"), "{a}");
+            assert!(b.starts_with("addc-socratic-v2\n"), "{b}");
+            assert_eq!(
+                without_layer(&a_s),
+                a,
+                "{language}: v1-phase-a still wraps v1"
+            );
+            for section in SOCRATIC_SECTIONS {
+                assert!(a.contains(section), "{language}: v1 misses {section:?}");
+            }
+            let mut expected = a.replacen("addc-socratic-v1\n", "addc-socratic-v2\n", 1);
+            for (old, new) in V2_EDITS {
+                let closing_only = old.starts_with("Then restate");
+                if closing_only && candidate == Candidate::Exploring {
+                    assert!(!a.contains(old), "{language}: closing text while exploring");
+                    continue;
+                }
+                assert_eq!(
+                    a.matches(old).count(),
+                    1,
+                    "{language} {candidate:?}: {old:?}"
+                );
+                assert!(
+                    !a_s.contains(new),
+                    "{language}: v2 text leaked into v1-phase-a"
+                );
+                expected = expected.replacen(old, new, 1);
+            }
+            assert_eq!(
+                b, expected,
+                "{language} {candidate:?}: v2 is v1 plus V2_EDITS"
+            );
+        }
+    }
+}
+
+/// 改版前建立的對話（v0.2.10、v0.2.11 與它們的策略組 v0.3.1、v0.3.2，以及 v0.3.0）沿用原本的提示。
+#[test]
+fn existing_conversations_keep_their_original_prompts() {
+    let registry = two_line_registry();
+    let mut semantic_registry = registry.clone();
+    semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+    let acknowledging = context(registry.clone(), store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION);
+    let open = context(registry, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION);
+    let acknowledging_semantic = context(
+        semantic_registry.clone(),
+        strategy::ACKNOWLEDGING_PROMPT_VERSION,
+    );
+    let open_semantic = context(
+        semantic_registry.clone(),
+        strategy::OPEN_QUESTION_PROMPT_VERSION,
+    );
+    let legacy_semantic = context(semantic_registry, strategy::LEGACY_PROMPT_VERSION);
+    assert_eq!(
+        store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
+        "addc-local-v0.2.10"
+    );
+    assert_eq!(
+        store::OPEN_QUESTION_LOCAL_PROMPT_VERSION,
+        "addc-local-v0.2.11"
+    );
+    assert_eq!(
+        strategy::ACKNOWLEDGING_PROMPT_VERSION,
+        "addc-local-v0.3.1-phase-a"
+    );
+    assert_eq!(
+        strategy::OPEN_QUESTION_PROMPT_VERSION,
+        "addc-local-v0.3.2-phase-a"
+    );
+    for language in ["zh-TW", "en", "es"] {
+        let a = store::local_prompt(&acknowledging, "Synthetic topic", language);
+        let o = store::local_prompt(&open, "Synthetic topic", language);
+        let a_s = store::local_prompt(&acknowledging_semantic, "Synthetic topic", language);
+        let o_s = store::local_prompt(&open_semantic, "Synthetic topic", language);
+        let l_s = store::local_prompt(&legacy_semantic, "Synthetic topic", language);
+        assert!(
+            a.starts_with(store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
+            "{a}"
+        );
+        assert!(
+            o.starts_with(store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
+            "{o}"
+        );
+        for prompt in [&a, &a_s, &l_s] {
+            assert!(prompt.contains(ACKNOWLEDGE_OPENER), "{language}");
+            for rule in OPEN_QUESTION_RULES {
+                assert!(!prompt.contains(rule), "{language}: {rule:?} leaked");
+            }
+        }
+        for rule in OPEN_QUESTION_RULES {
+            assert!(
+                o.contains(rule) && o_s.contains(rule),
+                "{language}: {rule:?}"
+            );
+        }
+        assert!(!o.contains(ACKNOWLEDGE_OPENER), "{language}");
+        for prompt in [&a, &o, &a_s, &o_s, &l_s] {
+            for section in SOCRATIC_SECTIONS {
+                assert!(!prompt.contains(section), "{language}: {section:?} leaked");
+            }
+        }
+        // 舊版的帳本協定層都還在
+        for layer in [
+            "is not a request to end",
+            "Reference transport:",
+            "Question binding:",
+            "Evidence updates:",
+        ] {
+            assert!(
+                a.contains(layer) && o.contains(layer),
+                "{language}: {layer}"
+            );
+        }
+        assert_eq!(
+            without_layer(&a_s),
+            a,
+            "{language}: v0.3.1 still wraps v0.2.10"
+        );
+        assert_eq!(
+            without_layer(&o_s),
+            o,
+            "{language}: v0.3.2 still wraps v0.2.11"
+        );
+        for (prompt, version) in [
+            (&a_s, strategy::ACKNOWLEDGING_PROMPT_VERSION),
+            (&o_s, strategy::OPEN_QUESTION_PROMPT_VERSION),
+        ] {
+            assert!(
+                prompt.contains(&format!("{} {version}", strategy::LAYER_START)),
+                "{language}"
+            );
+        }
+    }
+    for version in [
+        strategy::ACKNOWLEDGING_PROMPT_VERSION,
+        strategy::OPEN_QUESTION_PROMPT_VERSION,
+    ] {
+        assert!(strategy::is_prompt_version(version));
+        assert!(!strategy::bounds_history(version));
+    }
+}
+
+/// 資料庫裡的既有對話在改版後照樣讀得到。
+#[sqlx::test]
+async fn existing_conversations_still_load(pool: PgPool) {
+    let a = seed_actors(&test_app(pool.clone())).await;
+    for (strategy_on, version) in [
+        (false, store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
+        (false, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
+        (false, store::SOCRATIC_V1_LOCAL_PROMPT_VERSION),
+        (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
+        (true, strategy::OPEN_QUESTION_PROMPT_VERSION),
+        (true, strategy::SOCRATIC_V1_PROMPT_VERSION),
+    ] {
+        let mut config = ab_config();
+        config.exploration_strategy_ab = None;
+        if !strategy_on {
+            config.exploration_strategy = None;
+        }
+        let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+        let id = start_conversation(&app, &a).await;
+        seed_student_message(&pool, &id, "Synthetic input").await;
+        let uuid: Uuid = id.parse().unwrap();
+        sqlx::query("UPDATE exploration_states SET prompt_version=$2 WHERE conversation_id=$1")
+            .bind(uuid)
+            .bind(version)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let loaded = store::context(&pool, uuid)
+            .await
+            .unwrap_or_else(|e| panic!("{version} should still load: {e}"))
+            .unwrap();
+        assert_eq!(loaded.prompt_version, version);
+    }
+}
+
 fn ab_config() -> socrates_chat_backend::config::Config {
     let mut c = test_config();
     c.exploration_local_active = true;

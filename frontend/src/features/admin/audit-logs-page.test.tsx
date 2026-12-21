@@ -91,9 +91,9 @@ describe('AuditLogsPage', () => {
     await user.type(screen.getByLabelText('目標物件'), 'classroom:a')
     await user.click(screen.getByRole('button', { name: '查詢' }))
 
-    await waitFor(() => expect(last(queries).get('action')).toBe('roster.import'))
-    expect(last(queries).get('actor_id')).toBe(ACTOR_ID)
-    expect(last(queries).get('target')).toBe('classroom:a')
+    await waitFor(() => expect(last(queries)!.get('action')).toBe('roster.import'))
+    expect(last(queries)!.get('actor_id')).toBe(ACTOR_ID)
+    expect(last(queries)!.get('target')).toBe('classroom:a')
   })
 
   it('shows empty and retryable error states', async () => {

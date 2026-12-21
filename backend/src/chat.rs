@@ -1,3 +1,6 @@
+pub mod dimension_dialogue;
+pub mod reply;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -11,11 +14,12 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    AppState, activity_store,
+    AppState,
     auth::RequireStudent,
+    catalog::activity_store,
+    chat::reply::EventStream,
     error::ApiError,
     pagination::{self, Page, Pagination},
-    reply::{self, EventStream},
     summary,
 };
 
@@ -30,11 +34,17 @@ pub fn routes() -> Router<AppState> {
         .route("/api/conversations/{id}/archive", post(archive))
         .route("/api/conversations/{id}/unarchive", post(unarchive))
         .route("/api/conversations/{id}/messages", post(send_message))
+        .route(
+            "/api/conversations/{id}/messages/{message_id}/edit",
+            post(edit_message),
+        )
 }
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Conversation {
     pub id: Uuid,
+    /// 這位學生的第幾場對話（「TAV.」版號），從 1 起算；建立時由資料庫編號，之後不變，號碼可能不連續
+    pub conversation_number: i32,
     pub activity_id: Option<Uuid>,
     pub topic_id: Option<Uuid>,
     /// 活動對話所屬的教室（取自活動，建立後不變）；從題目庫開始的個人練習為 null
@@ -90,7 +100,7 @@ macro_rules! conversation_columns {
     };
     ($title:literal, $activity_title:literal) => {
         concat!(
-        "SELECT id, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
+        "SELECT id, conversation_number, activity_id, topic_id, classroom_id, ", $activity_title, " AS activity_title, ",
                 $title, ", description, language, status, stage,
                 turn_count, converge_ready, dimension_rules, created_at,
                 COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) AS updated_at,
@@ -305,20 +315,27 @@ pub(crate) async fn list(
             None => None,
         };
     let rows = sqlx::query_as(concat!(
-        conversation_columns!(
-            "COALESCE(topic.translated, conversations.title) AS title",
-            "(SELECT COALESCE(a.translations -> ($7::text) ->> 'title', a.title)
-              FROM activities a WHERE a.id = conversations.activity_id)"
-        ),
-        ", ($7 <> 'zh-TW' AND topic.original IS NOT NULL AND topic.translated IS NULL) AS title_pending FROM conversations ",
-        "LEFT JOIN LATERAL (SELECT t.title AS original, t.translations -> ($7::text) ->> 'title' AS translated FROM topics t WHERE t.id = conversations.topic_id) topic ON true ",
+        "SELECT id, conversation_number, activity_id, topic_id, classroom_id,
+                (SELECT COALESCE(a.translations -> ($7::text) ->> 'title', a.title)
+                 FROM activities a WHERE a.id = conversations.activity_id) AS activity_title,
+                COALESCE(topic.translated, conversations.title) AS title,
+                description, language, status, stage,
+                turn_count, converge_ready, dimension_rules, conversations.created_at,
+                COALESCE(last_msg.last_created_at, conversations.created_at) AS updated_at,
+                ended_at,
+                archived_at IS NOT NULL AS is_archived,
+                src.classroom_name, src.classroom_archived IS TRUE AS classroom_archived,
+                ($7 <> 'zh-TW' AND topic.original IS NOT NULL AND topic.translated IS NULL) AS title_pending
+         FROM conversations
+         LEFT JOIN LATERAL (SELECT m.created_at AS last_created_at FROM messages m WHERE m.conversation_id = conversations.id ORDER BY m.created_at DESC LIMIT 1) last_msg ON true
+         LEFT JOIN LATERAL (SELECT t.title AS original, t.translations -> ($7::text) ->> 'title' AS translated FROM topics t WHERE t.id = conversations.topic_id) topic ON true ",
         classroom_join!(),
         "WHERE user_id = $1 AND (archived_at IS NOT NULL) = $2
            AND ($3::uuid IS NULL OR activity_id = $3)
            AND (
                 $4::timestamptz IS NULL OR
-                COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) < $4 OR
-                (COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) = $4 AND id > $5)
+                COALESCE(last_msg.last_created_at, conversations.created_at) < $4 OR
+                (COALESCE(last_msg.last_created_at, conversations.created_at) = $4 AND id > $5)
            )
          ORDER BY updated_at DESC, id ASC LIMIT $6"
     ))
@@ -417,6 +434,44 @@ pub async fn load_ai_history(
     .await?)
 }
 
+/// 單場詳情專用查詢：單次 LATERAL JOIN 同時取出題名翻譯與引導問題，避免 `detail` 再多跑一趟 `topics` 查詢。
+async fn owned_conversation_for_display(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    id: Uuid,
+    language: &str,
+) -> Result<Conversation, ApiError> {
+    sqlx::query_as(concat!(
+        conversation_columns!(
+            "CASE WHEN $3 <> 'zh-TW' AND topic.topic_exists IS NOT NULL
+                  THEN COALESCE(topic.translations -> ($3::text) ->> 'title', conversations.title)
+                  ELSE conversations.title END AS title"
+        ),
+        ", ($3 <> 'zh-TW' AND topic.topic_exists IS NOT NULL
+            AND topic.translations -> ($3::text) ->> 'title' IS NULL) AS title_pending,
+           COALESCE(
+               ARRAY(
+                   SELECT COALESCE(topic.translations -> conversations.language ->> ('q:' || question), question)
+                   FROM unnest(topic.guiding_questions) WITH ORDINALITY AS q(question, pos)
+                   ORDER BY pos
+               ),
+               '{}'
+           ) AS guiding_questions
+         FROM conversations
+         LEFT JOIN LATERAL (
+             SELECT t.id AS topic_exists, t.translations, t.guiding_questions
+             FROM topics t WHERE t.id = conversations.topic_id
+         ) topic ON true ",
+        classroom_join!(),
+        "WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(id)
+    .bind(user_id)
+    .bind(language)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
 #[utoipa::path(
     get,
     path = "/api/conversations/{id}",
@@ -432,42 +487,44 @@ pub(crate) async fn detail(
     Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<Detail>, ApiError> {
     let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
-    let mut conversation = owned_conversation(&state, cu.user.id, id).await?;
-    if let Some(topic_id) = conversation.topic_id
-        && language != "zh-TW"
-        && let Some((title,)) = sqlx::query_as::<_, (Option<String>,)>(
-            "SELECT translations -> ($2::text) ->> 'title' FROM topics WHERE id = $1",
-        )
-        .bind(topic_id)
-        .bind(language)
-        .fetch_optional(&state.pool)
-        .await?
-    {
-        conversation.title_pending = title.is_none();
-        if let Some(title) = title {
-            conversation.title = title;
-        }
-    }
-    // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
+    // 依序讀取對話、是否正在產生、訊息：對話列（收斂狀態等）一定不比訊息新，
+    // 回覆若在讀取之間完成，訊息裡已有它，前端就不會誤判成還沒回覆或提早顯示可以結束。
+    let mut conversation =
+        owned_conversation_for_display(&state.pool, cu.user.id, id, language).await?;
     let generating = state.live.is_live(id);
-    let messages = load_messages(&state, id).await?;
+    let (messages, voice_realtime) =
+        tokio::join!(load_messages(&state, id), voice_realtime_available(&state));
+    let messages = messages?;
     let suggest_end =
-        crate::reply::current_suggest_end(&state.pool, &conversation, messages.last()).await?;
+        crate::chat::reply::current_suggest_end(&state.pool, &conversation, messages.last())
+            .await?;
     let guiding_questions = std::mem::take(&mut conversation.guiding_questions);
     Ok(Json(Detail {
         conversation,
         messages,
         generating,
-        voice_realtime: match &state.voice_engine {
-            // 池化的引擎要 ASR 與 TTS 各有健康節點；注入的假實作（測試）沒有池，視為可用
-            Some(engine) => {
-                !engine.is_pooled() || state.voice_service_nodes.available(&state.pool).await
-            }
-            None => state.voice_nodes.any_available(&state).await,
-        },
+        voice_realtime,
         guiding_questions,
         suggest_end,
     }))
+}
+
+/// 即時語音可不可用：有健康的獨立語音節點（S-21），或內建引擎／舊 cascade 節點可用。
+async fn voice_realtime_available(state: &AppState) -> bool {
+    if state
+        .voice_service_nodes
+        .session_available(&state.pool)
+        .await
+    {
+        return true;
+    }
+    match &state.voice_engine {
+        // 池化的引擎要 ASR 與 TTS 各有健康節點；注入的假實作（測試）沒有池，視為可用
+        Some(engine) => {
+            !engine.is_pooled() || state.voice_service_nodes.available(&state.pool).await
+        }
+        None => state.voice_nodes.any_available(state).await,
+    }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -496,21 +553,14 @@ pub(crate) async fn send_message(
     Path(id): Path<Uuid>,
     Json(b): Json<NewMessage>,
 ) -> Result<EventStream, ApiError> {
-    let content = b.content.trim();
-    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(ApiError::invalid_message());
-    }
+    let content = checked_content(&b.content)?;
     let source = match b.source.as_deref() {
         None | Some("text") => "text",
         Some("speech-browser") => "speech-browser",
         Some("speech-openai") => "speech-openai",
         Some(_) => return Err(ApiError::bad_request("invalid_source", "訊息來源不正確")),
     };
-    let language = match b.language.as_deref() {
-        None => None,
-        Some(l @ ("zh-TW" | "en" | "es")) => Some(l),
-        Some(_) => return Err(ApiError::invalid_language()),
-    };
+    let language = checked_language(b.language.as_deref())?;
     match submit_message(&state, cu.user.id, id, content, source, language, false).await? {
         Submitted::Ended(first) => Ok(reply::single_event(first)),
         Submitted::Reply {
@@ -518,6 +568,195 @@ pub(crate) async fn send_message(
             first,
         } => reply::begin_stream(state, cu.user.id, *conversation, first).await,
     }
+}
+
+/// 學生訊息的內容限制：去掉前後空白後不可空白、最多 [`MAX_MESSAGE_CHARS`] 字。
+fn checked_content(content: &str) -> Result<&str, ApiError> {
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(ApiError::invalid_message());
+    }
+    Ok(content)
+}
+
+/// 這一回合的對話語言；省略時沿用對話目前的語言。
+fn checked_language(language: Option<&str>) -> Result<Option<&str>, ApiError> {
+    match language {
+        None => Ok(None),
+        Some(l @ ("zh-TW" | "en" | "es")) => Ok(Some(l)),
+        Some(_) => Err(ApiError::invalid_language()),
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct EditedMessage {
+    /// 修改後的內容；限制與一般送出相同
+    content: String,
+    /// 前端畫面上最後一則訊息的 ID。與資料庫不同時拒絕：另一個分頁已經送出或編輯過，畫面已過期
+    last_message_id: Uuid,
+    /// 同一般送出：這一回合的對話語言，省略時沿用對話目前的語言
+    #[serde(default)]
+    language: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/conversations/{id}/messages/{message_id}/edit",
+    tag = "conversations",
+    summary = "編輯先前的學生訊息並以 SSE 串流新的 AI 回覆（回退＝編輯）",
+    description = "刪除所選訊息之後的所有訊息，對話狀態與回合數恢復成送出所選訊息當時，所選訊息改為修改後的內容（時間改為現在、來源改為 text），再串流新的回覆。任何檢查失敗都不刪除訊息。回覆失敗時回退已完成，可用 `GET /api/conversations/{id}/stream` 重試。",
+    params(
+        ("id" = Uuid, Path, description = "對話 ID"),
+        ("message_id" = Uuid, Path, description = "所選的學生訊息 ID")
+    ),
+    request_body = EditedMessage,
+    responses(
+        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
+        (status = 400, description = "invalid_message / invalid_language", body = crate::error::ErrorBody),
+        (status = 404, description = "not_found：對話或訊息不存在，或不屬於自己", body = crate::error::ErrorBody),
+        (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody)
+    )
+)]
+pub(crate) async fn edit_message(
+    RequireStudent(cu): RequireStudent,
+    State(state): State<AppState>,
+    Path((id, message_id)): Path<(Uuid, Uuid)>,
+    Json(b): Json<EditedMessage>,
+) -> Result<EventStream, ApiError> {
+    let content = checked_content(&b.content)?;
+    let language = checked_language(b.language.as_deref())?;
+    let edit = Edit {
+        message_id,
+        last_seen: b.last_message_id,
+        content,
+        language,
+    };
+    let (conversation, first) = rewind(&state, cu.user.id, id, edit).await?;
+    reply::begin_stream(state, cu.user.id, conversation, first).await
+}
+
+struct Edit<'a> {
+    message_id: Uuid,
+    last_seen: Uuid,
+    content: &'a str,
+    language: Option<&'a str>,
+}
+
+/// 所選訊息的位置與送出它當時的對話狀態（F-43.1）。狀態為空值即功能上線前送出，或是 AI 訊息
+/// （資料庫限制只有學生訊息能存狀態，且四欄一起存）。
+#[derive(FromRow)]
+struct RewindTarget {
+    seq: i64,
+    rewind_stage: Option<i16>,
+    rewind_converge_ready: Option<bool>,
+    rewind_covered_dimensions: Option<Vec<String>>,
+    rewind_turn_count: Option<i32>,
+}
+
+/// 回退＝編輯（S-02.5）：在同一個交易內取得產生回覆的權利、刪除所選訊息之後的所有訊息、
+/// 恢復送出所選訊息當時的對話狀態與回合數，並改寫所選訊息。回傳已反映恢復後狀態的對話，
+/// 與串流的第一個事件（改寫好的學生訊息）。任何檢查失敗都整個回滾，不刪除訊息、也不佔住回覆。
+async fn rewind(
+    state: &AppState,
+    user: Uuid,
+    id: Uuid,
+    edit: Edit<'_>,
+) -> Result<(Conversation, Event), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let mut conversation = crate::classrooms::writable_conversation(&mut tx, user, id).await?;
+    if conversation.status != "active" {
+        return Err(ApiError::conversation_ended());
+    }
+    // 與一般送出共用「同一時間只有一條回覆」；這個 UPDATE 也鎖住對話列，之後的檢查不會被別的送出插隊
+    let claimed = sqlx::query(concat!(
+        "UPDATE conversations SET generating_since = now()
+         WHERE id = $1 AND status = 'active' AND ",
+        generation_unclaimed!(),
+    ))
+    .bind(id)
+    .bind(state.config.generation_stale_secs())
+    .execute(&mut *tx)
+    .await?;
+    if claimed.rows_affected() == 0 {
+        return Err(ApiError::reply_in_progress());
+    }
+    let target: RewindTarget = sqlx::query_as(
+        "SELECT seq, rewind_stage, rewind_converge_ready, rewind_covered_dimensions, rewind_turn_count
+         FROM messages WHERE id = $1 AND conversation_id = $2",
+    )
+    .bind(edit.message_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let (Some(stage), Some(converge_ready), Some(covered), Some(turn)) = (
+        target.rewind_stage,
+        target.rewind_converge_ready,
+        target.rewind_covered_dimensions,
+        target.rewind_turn_count,
+    ) else {
+        return Err(ApiError::conflict(
+            "message_not_editable",
+            "這則訊息不能編輯",
+        ));
+    };
+    // 前端只看得到畫面上顯示的訊息，所以和最後一則「會顯示的」訊息比對
+    let last: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND ",
+        heard_only!(),
+        " ORDER BY seq DESC LIMIT 1",
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if last != Some(edit.last_seen) {
+        return Err(ApiError::conflict(
+            "conversation_changed",
+            "對話已更新，請重新載入",
+        ));
+    }
+    // 之後的訊息以順序判斷，包含畫面上不顯示的列，才不會留下看不到、卻進入 AI 上下文的內容
+    sqlx::query("DELETE FROM messages WHERE conversation_id = $1 AND seq > $2")
+        .bind(id)
+        .bind(target.seq)
+        .execute(&mut *tx)
+        .await?;
+    let message: Message = sqlx::query_as(
+        "UPDATE messages SET content = $2, source = 'text', created_at = now() WHERE id = $1
+         RETURNING id, role, content, source, question_type, created_at",
+    )
+    .bind(edit.message_id)
+    .bind(edit.content)
+    .fetch_one(&mut *tx)
+    .await?;
+    // 回合數取自訊息上存下的值：修改後的訊息就是那一回合，不加 1，也就不會觸發舊規則的回合上限
+    let language: String = sqlx::query_scalar(
+        "UPDATE conversations SET stage = $2, converge_ready = $3, covered_dimensions = $4,
+                turn_count = $5, language = COALESCE($6, language)
+         WHERE id = $1 RETURNING language",
+    )
+    .bind(id)
+    .bind(stage)
+    .bind(converge_ready)
+    .bind(&covered)
+    .bind(turn)
+    .bind(edit.language)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let first = reply::event(
+        "message",
+        serde_json::to_value(SentMessage {
+            message,
+            auto_ended: false,
+        })
+        .map_err(|_| ApiError::internal())?,
+    );
+    conversation.stage = stage;
+    conversation.converge_ready = converge_ready;
+    conversation.turn_count = turn;
+    conversation.language = language;
+    Ok((conversation, first))
 }
 
 pub(crate) enum Submitted {

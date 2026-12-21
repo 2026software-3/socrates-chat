@@ -13,9 +13,9 @@ async fn a_book_can_be_created_with_only_a_title(pool: PgPool) {
     assert!(active);
 }
 use socrates_chat_backend::{
-    activity_store,
-    book_store::{self, BookData},
-    classroom_store,
+    books::store::{self as book_store, BookData},
+    catalog::activity_store,
+    classrooms::store as classroom_store,
 };
 use uuid::Uuid;
 

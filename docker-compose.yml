@@ -16,7 +16,7 @@ services:
       retries: 15
 
   # 後端 ＋ 前端建置產物，單一容器、單一網址（S-08.1）。設定沿用專案根目錄的 .env，
-  # 下列三項為容器內需要的覆寫。RUN_MIGRATIONS 讓後端啟動時套用 migration（正式與 staging 目前都這樣做，見 docs/ntnu-ops.md §8）。
+  # 下列三項為容器內需要的覆寫。RUN_MIGRATIONS 讓後端啟動時套用 migration（正式與 staging 目前都這樣做，見 docs/ops/ntnu-ops.md §8）。
   app:
     profiles: ["app"]
     build: .
@@ -45,6 +45,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # 打本機 /ready（資料庫可連線才算健康）。映像是 distroless，沒有 shell 與 curl，
+    # 所以呼叫 binary 自己的 healthcheck 子命令。只標示狀態，不會因此重啟容器。
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/socrates-chat-backend", "healthcheck"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      # 啟動時資料庫重試最長約 2 分鐘（backend/src/startup_retry.rs），這段期間的失敗不計入
+      start_period: 150s
     ports:
       - "127.0.0.1:3000:3000"
 
@@ -106,7 +115,7 @@ services:
   # 對外入口（NTNU 是 Cloudflare Tunnel 的 cloudflared → proxy:80）接到代理，代理轉發到 app:3000；本機可用 127.0.0.1:${PROXY_PORT:-3080} 測試；
   # 後端連不上時回三語靜態停機頁（503）。刻意不 depends_on app：app 停掉時代理要還活著。
   # 後端的 TRUSTED_PROXIES 要包含 compose 網段（例如 172.16.0.0/12），登入限流才看得到真實來源 IP。
-  # 維運與回退步驟見 docs/ntnu-ops.md；驗證見 scripts/verify-proxy.sh。
+  # 維運與回退步驟見 docs/ops/ntnu-ops.md；驗證見 scripts/verify-proxy.sh。
   proxy:
     profiles: ["proxy"]
     # 版本固定，升級前要重跑 scripts/verify-proxy.sh。

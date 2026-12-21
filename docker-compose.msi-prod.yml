@@ -1,9 +1,9 @@
 # NTNU 正式環境在 msi_cubi 上的疊加檔。
-# 使用（在 /var/lib/socrates-prod；日常部署走自動部署，見 docs/ntnu-ops.md §4）：
+# 使用（在 /var/lib/socrates-prod；日常部署走自動部署，見 docs/ops/ntnu-ops.md §4）：
 #   F="-f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml"
 #   docker compose $F --profile app --profile cascade --profile proxy --profile tunnel up -d --no-build
 # 非機密設定放在進版控的 deploy/prod.env（於 .env 之後載入）；主機端 .env 不進版控，僅放機密與主機參數（見 deploy/prod.secrets.example）。
-# 新語音引擎的模型檔由一次性服務 voice-models 放進 voice_models 卷（見下方；第一次上線前的手動步驟在 docs/ntnu-ops.md §13）。
+# 新語音引擎的模型檔由一次性服務 voice-models 放進 voice_models 卷（見下方；第一次上線前的手動步驟在 docs/ops/ntnu-ops.md §13）。
 # 沒有 DEMO_MODE（測試堆疊的 browser-test/compose.yml 才有，不可對公網開放）。
 # 資料庫放命名 volume pgdata_v2；舊的 socrates-ntnu_pgdata 留作退路，不要 down -v。
 name: socrates-ntnu
@@ -35,7 +35,7 @@ services:
       - "${PROXY_TAILNET_IP:-100.71.164.60}:3001:3001"
     depends_on:
       # 模型沒放好（下載失敗、SHA256 不符）就不啟動 app：後端載入不到 VOICE_VAD_MODEL 會直接結束，起來也只是反覆重啟。
-      # 注意：compose 會先把 app 換成新容器再檢查相依，所以失敗的部署會讓正式環境停擺到修好為止（docs/ntnu-ops.md §13）。
+      # 注意：compose 會先把 app 換成新容器再檢查相依，所以失敗的部署會讓正式環境停擺到修好為止（docs/ops/ntnu-ops.md §13）。
       # 第一次上線新引擎前，root 先手動跑一次 voice-models，讓部署時模型已在卷裡（步驟見 §13）。
       voice-models:
         condition: service_completed_successfully

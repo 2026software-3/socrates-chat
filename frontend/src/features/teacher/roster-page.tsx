@@ -152,7 +152,24 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="roster-file">{t('teacher.roster.fileLabel')}</Label>
-            <Input id="roster-file" disabled={readOnly} type="file" accept=".csv,.txt,text/csv,text/plain" className={classroomDetail ? 'min-h-11' : undefined} onChange={(e) => void onFile(e)} />
+            {/* #794：原生檔案欄的文字跟著瀏覽器語言，改用自訂按鈕與檔名提示；原生欄保留給 Label 與上傳 */}
+            <input
+              ref={fileInput}
+              id="roster-file"
+              type="file"
+              tabIndex={-1}
+              className="sr-only"
+              disabled={readOnly}
+              accept=".csv,.txt,text/csv,text/plain"
+              onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
+            />
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <VeduteButton variant="quiet" disabled={readOnly} aria-describedby="roster-file-name" onClick={() => fileInput.current?.click()}>
+                <CloudUpload aria-hidden="true" />
+                {t('teacher.roster.browseFile')}
+              </VeduteButton>
+              <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.noFile')}</span>
+            </div>
           </div>
           </>
           )}
@@ -527,11 +544,8 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
     return classroomDetail ? (
-      // 點擊範圍 44 高，但用負邊距收回，姓名行的視覺高度和沒有連結的姓名一樣
-      <Link to={to} className="-my-2 inline-flex min-h-11 max-w-full items-center underline decoration-chalk decoration-1 underline-offset-4 focus-visible:outline-2 -outline-offset-2 focus-visible:outline-chalk">
-        <span className="min-w-0 wrap-anywhere">{label}</span>
-      </Link>
-    ) : <Link to={to} className="underline-offset-4 hover:underline">{label}</Link>
+      <Link to={to} className="vedute-title-link">{label}</Link>
+    ) : <Link to={to} className="decoration-chalk underline-offset-4 hover:underline">{label}</Link>
   }
 
   const [importing, setImporting] = useState(false)
