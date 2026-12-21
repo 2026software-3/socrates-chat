@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RosterPage } from '@/features/teacher/roster-page'
 import { classroom, mockClassrooms, renderTeacherPage, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { StudentRow } from '@/lib/types'
@@ -449,7 +449,15 @@ describe('RosterPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     await screen.findByText('PASSWORD2')
     expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '複製全部（CSV）' })).toBeInTheDocument()
+
+    // 瀏覽器拒絕寫入時也不能顯示已複製
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(write).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument()
+    write.mockRestore()
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(await screen.findByRole('button', { name: '已複製' })).toBeInTheDocument()
   })
 
   it('does not offer password reset to a plain teacher', async () => {

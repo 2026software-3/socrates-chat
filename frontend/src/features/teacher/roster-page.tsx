@@ -59,8 +59,7 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
   const [copiedCount, setCopiedCount] = useState(0)
 
   function copyCredentials() {
-    setCopiedCount(credentials.length)
-    return copyToClipboard(credentials.map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))
+    return copyToClipboard(credentials.map((c) => `${c.student_number},${c.temporary_password}`).join('\n'), () => setCopiedCount(credentials.length))
   }
 
   const copyLabel = t(isCopied && copiedCount === credentials.length ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
