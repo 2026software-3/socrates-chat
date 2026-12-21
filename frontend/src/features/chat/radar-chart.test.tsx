@@ -21,11 +21,11 @@ describe('RadarResult', () => {
     expect(chart).toHaveAttribute('data-testid', 'radar-chart')
     const items = screen.getAllByRole('listitem')
     expect(items).toHaveLength(6)
-    expect(within(items[0]).getByText('合成傾向1')).toBeInTheDocument()
-    expect(within(items[0]).getByText('5 / 5')).toBeInTheDocument()
-    expect(within(items[1]).getByText('合成傾向2')).toBeInTheDocument()
-    expect(within(items[1]).getByText('0 / 5')).toBeInTheDocument()
-    expect(within(items[5]).getByText('2 / 5')).toBeInTheDocument()
+    expect(within(items[0]!).getByText('合成傾向1')).toBeInTheDocument()
+    expect(within(items[0]!).getByText('5 / 5')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('合成傾向2')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('0 / 5')).toBeInTheDocument()
+    expect(within(items[5]!).getByText('2 / 5')).toBeInTheDocument()
   })
 
   it('plots each score on its own axis, starting from the top', async () => {
@@ -39,7 +39,7 @@ describe('RadarResult', () => {
 
   it('keeps each dimension description in an expandable block', async () => {
     await renderResult(makeRadar())
-    const first = screen.getAllByRole('listitem')[0]
+    const first = screen.getAllByRole('listitem')[0]!
     const details = first.querySelector('details')!
     expect(details).not.toHaveAttribute('open')
     expect(within(details).getByText('合成說明1')).toBeInTheDocument()
@@ -57,7 +57,7 @@ describe('RadarResult', () => {
     ['es', 'Tendencia sintética 3', 'Descripción sintética 3', 'ni un diagnóstico psicológico'],
   ] as const)('shows names and descriptions in the interface language (%s)', async (lang, name, description, disclaimer) => {
     await renderResult(makeRadar(), lang)
-    const third = screen.getAllByRole('listitem')[2]
+    const third = screen.getAllByRole('listitem')[2]!
     expect(within(third).getByText(name)).toBeInTheDocument()
     expect(within(third).getByText(description)).toBeInTheDocument()
     expect(within(third).getByText('3 / 5')).toBeInTheDocument()
@@ -68,10 +68,10 @@ describe('RadarResult', () => {
   it('shortens a long name on the axis but keeps it whole in the list', async () => {
     const long = '這是一個非常非常非常長的合成維度名稱用來測試'
     const radar = makeRadar()
-    radar.dimensions![0].name.zh_tw = long
+    radar.dimensions![0]!.name.zh_tw = long
     await renderResult(radar)
 
-    expect(within(screen.getAllByRole('listitem')[0]).getByText(long)).toBeInTheDocument()
+    expect(within(screen.getAllByRole('listitem')[0]!).getByText(long)).toBeInTheDocument()
     const axisLabel = screen.getByTestId('radar-chart').querySelector('text')!
     expect(axisLabel.textContent).toBe(`${long.slice(0, 13)}…`)
   })
@@ -166,7 +166,7 @@ it('wraps long dimension names on the chart instead of cutting them to a shared 
   const names = ['允許AI協助發想大綱與結構', '允許AI生成核心論點但需標註來源與修改痕跡']
   const radar = makeRadar({
     scores: { d1: 1, d2: -1 },
-    dimensions: makeRadar().dimensions!.map((d, i) => (i < 2 ? { ...d, name: { ...d.name, zh_tw: names[i] } } : d)),
+    dimensions: makeRadar().dimensions!.map((d, i) => (i < 2 ? { ...d, name: { ...d.name, zh_tw: names[i]! } } : d)),
   })
   Object.assign(radar, { scale: 'stance' })
   mockMe(makeMe({ student: true }))

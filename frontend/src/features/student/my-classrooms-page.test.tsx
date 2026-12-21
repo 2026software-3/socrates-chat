@@ -43,11 +43,11 @@ it('groups by classroom ID, orders duplicate names by ID, and uses the nearest a
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
     '/classrooms/room-a/activities', '/classrooms/room-b/activities', '/classrooms/room-c/activities',
   ])
-  const first = links[0].closest('li')!
+  const first = links[0]!.closest('li')!
   expect(within(first).getByText('3 項可選活動')).toBeInTheDocument()
   expect(within(first).getByText(/2099 年 1 月 15 日/)).toBeInTheDocument()
   expect(within(first).queryByText(/2099 年 2 月 1 日/)).not.toBeInTheDocument()
-  expect(within(links[2].closest('li')!).queryByText('最近截止')).not.toBeInTheDocument()
+  expect(within(links[2]!.closest('li')!).queryByText('最近截止')).not.toBeInTheDocument()
 })
 
 it('orders classrooms by name even when the newest activity is in a later classroom', async () => {
@@ -66,7 +66,7 @@ it('opens only the chosen classroom and returns to the classroom directory', asy
   mockCatalog()
   renderStudent()
   const list = await screen.findByRole('list', { name: '目前有可選活動的教室' })
-  await userEvent.click(within(list).getAllByRole('link')[0])
+  await userEvent.click(within(list).getAllByRole('link')[0]!)
   expect(await screen.findByText('合成活動 a1')).toBeInTheDocument()
   expect(screen.queryByText('合成活動 b')).not.toBeInTheDocument()
   expect(screen.queryByText('無截止合成教室')).not.toBeInTheDocument()

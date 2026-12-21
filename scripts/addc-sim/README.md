@@ -12,7 +12,7 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
   --sim <addc_sim 執行檔> \
   --key-file <OpenAI 金鑰檔，不要放進 repo> \
   --parameters backend/eval/dialogue_scoring/local-research-parameters.json \
-  --versions addc-local-v0.2.11 addc-socratic-v1 \
+  --versions addc-socratic-v1 addc-socratic-v2 \
   --runs 2 --max-turns 12 --out <輸出目錄>
 ```
 
@@ -32,5 +32,10 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
 | `policy_question` | 要學生提具體做法、措施或政策 |
 | `multiple_questions` | 一則回覆問了不只一個問題 |
 | `missed_contradiction` | 學生剛前後矛盾，AI 沒處理 |
+| `reused_case` | 拿出 AI 先前回合已經提過的情境或反例（換句話說也算） |
+| `missed_new_principle` | 學生剛提出新原則，AI 沒檢驗它和先前立場的關係 |
+| `repeated_frame` | 問句沿用上一則 AI 問題的同一個句型框架 |
+| `abrupt_new_aspect` | 開新面向卻和學生剛說的話沒有銜接 |
+| `closing_misses_main_line` | 收尾回覆只摘要最後一則，沒回顧整場主線（`closing_misses_main_line_of_closings` 是佔收尾回覆的比例） |
 
 判讀由受測的同一個模型做，只當作趨勢參考；要定論時另外請不含專案記憶的外部評審盲評對話紀錄。

@@ -119,7 +119,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
     probe.remove()
     return color
   })
-  for (const [control, selected] of [[pageTwo, pageTwo], [nextPage, pager.getByRole('button', { name: '第 3 頁' })]]) {
+  for (const [control, selected] of [[pageTwo, pageTwo], [nextPage, pager.getByRole('button', { name: '第 3 頁' })]] as const) {
     await control.hover()
     await expect(control).toHaveCSS('color', COLOR_CHALK)
     await expect(control).toHaveCSS('background-color', TRANSPARENT)
@@ -231,6 +231,12 @@ test('Vedute visual baseline and accessibility', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: '無法載入學生名單。' })).toHaveCSS('font-size', '13px')
   const disabled = page.getByRole('button', { name: '儲存中…' })
   await expect(disabled).toHaveCSS('opacity', '1')
+  await expect(disabled).toHaveCSS('border-top-color', COLOR_INK_SOFT)
+  // 純圖示按鈕停用時仍不加框（DESIGN.md「純圖示按鈕不加框」），只把圖示改成淡墨
+  const disabledIcon = page.getByRole('button', { name: '無法編輯' })
+  await expect(disabledIcon).toBeDisabled()
+  await expect(disabledIcon).toHaveCSS('border-top-color', TRANSPARENT)
+  await expect(disabledIcon).toHaveCSS('color', COLOR_INK_SOFT)
   await expect(page.getByRole('textbox', { name: '活動名稱' })).toHaveCSS('box-shadow', 'none')
   const locked = page.getByRole('switch', { name: '公開反思' })
   expect(await locked.evaluate((element) => getComputedStyle(element, '::before').borderStyle)).toBe('solid')

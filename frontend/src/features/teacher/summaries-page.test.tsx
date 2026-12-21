@@ -297,7 +297,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const q = new URL(request.url).searchParams.get('q')
         seen.push(q)
-        return HttpResponse.json(page(q ? [rows[1]] : [rows[0]]))
+        return HttpResponse.json(page(q ? [rows[1]!] : [rows[0]!]))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -332,8 +332,8 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const params = new URL(request.url).searchParams
         seen.push({ cursor: params.get('cursor'), q: params.get('q') })
-        if (params.get('q')) return HttpResponse.json(page([rows[1]]))
-        return HttpResponse.json(params.get('cursor') ? page([rows[1]]) : page([rows[0]], 'c2'))
+        if (params.get('q')) return HttpResponse.json(page([rows[1]!]))
+        return HttpResponse.json(params.get('cursor') ? page([rows[1]!]) : page([rows[0]!], 'c2'))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -378,7 +378,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const cursor = new URL(request.url).searchParams.get('cursor')
         cursors.push(cursor)
-        return HttpResponse.json(cursor ? page([rows[1]]) : page([rows[0]], 'opaque+/='))
+        return HttpResponse.json(cursor ? page([rows[1]!]) : page([rows[0]!], 'opaque+/='))
       }),
     )
     renderTeacherPage(<SummariesPage />)
@@ -399,7 +399,7 @@ describe('SummariesPage', () => {
       http.get('/api/summaries', ({ request }) => {
         const cursor = new URL(request.url).searchParams.get('cursor')
         cursors.push(cursor)
-        return cursor ? apiError(400, 'invalid_cursor') : HttpResponse.json(page([rows[0]], 'stale'))
+        return cursor ? apiError(400, 'invalid_cursor') : HttpResponse.json(page([rows[0]!], 'stale'))
       }),
     )
     renderTeacherPage(<SummariesPage />)

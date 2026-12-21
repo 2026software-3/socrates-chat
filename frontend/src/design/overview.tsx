@@ -96,6 +96,7 @@ export function DesignOverview() {
           <Button variant="ghost">上一步</Button>
           <Button variant="link" asChild><a href="#notifications">操作通知說明</a></Button>
           <Button variant="icon" aria-label="編輯"><Pencil aria-hidden="true" /></Button>
+          <Button variant="icon" aria-label="無法編輯" disabled><Pencil aria-hidden="true" /></Button>
           <Button disabled>儲存中…</Button>
         </div>
       </section>

@@ -29,7 +29,7 @@ function monitor() {
 
 function speakIntoMic() {
   const node = FakeWorkletNode.last
-  const emit = (s: Float32Array) => node.emit(s)
+  const emit = (s: Float32Array) => node!.emit(s)
   feed(noiseSource(48_000, -60), 1200, emit)
   feed(voicedSource(48_000, -20), 600, emit)
 }
@@ -82,18 +82,18 @@ describe('barge-in monitor', () => {
     m.start('element')
     await settle()
     expect(last()).toMatchObject({ state: 'starting', echoRisk: 'low' })
-    FakeWorkletNode.last.emit(new Float32Array(960))
+    FakeWorkletNode.last!.emit(new Float32Array(960))
     expect(last()).toMatchObject({ state: 'monitoring', echoRisk: 'low' })
-    expect(last().microphone?.features.echoCancellation.status).toBe('active')
-    expect(tracks[0].readyState).toBe('live')
-    expect(FakeAudioContext.last.resume).toHaveBeenCalled()
+    expect(last()!.microphone?.features.echoCancellation.status).toBe('active')
+    expect(tracks[0]!.readyState).toBe('live')
+    expect(FakeAudioContext.last!.resume).toHaveBeenCalled()
   })
 
   it('fires once on speech and releases the microphone first', async () => {
     const { tracks } = installMediaDevices()
     const { m, onSpeech } = monitor()
     let liveWhenFired: string | undefined
-    onSpeech.mockImplementation(() => (liveWhenFired = tracks[0].readyState))
+    onSpeech.mockImplementation(() => (liveWhenFired = tracks[0]!.readyState))
     m.unlock()
     m.start('element')
     await settle()
@@ -106,9 +106,9 @@ describe('barge-in monitor', () => {
     installMediaDevices()
     const { m } = monitor()
     m.unlock()
-    expect(FakeAudioContext.last.resume).toHaveBeenCalledTimes(1)
+    expect(FakeAudioContext.last!.resume).toHaveBeenCalledTimes(1)
     await settle()
-    expect(FakeAudioContext.last.state).toBe('suspended')
+    expect(FakeAudioContext.last!.state).toBe('suspended')
   })
 
   it('leaves the context alone if monitoring began while unlocking', async () => {
@@ -117,7 +117,7 @@ describe('barge-in monitor', () => {
     m.unlock()
     m.start('element')
     await settle()
-    expect(FakeAudioContext.last.state).toBe('running')
+    expect(FakeAudioContext.last!.state).toBe('running')
   })
 
   it('resumes even when the context still looks running during a pending suspend', async () => {
@@ -126,12 +126,12 @@ describe('barge-in monitor', () => {
     m.start('element')
     await settle()
     const ctx = FakeAudioContext.last
-    ctx.suspend.mockImplementationOnce(() => Promise.resolve())
-    ctx.resume.mockClear()
+    ctx!.suspend.mockImplementationOnce(() => Promise.resolve())
+    ctx!.resume.mockClear()
     m.stop()
     m.start('element')
     await settle()
-    expect(ctx.resume).toHaveBeenCalled()
+    expect(ctx!.resume).toHaveBeenCalled()
   })
 
   it('does not claim to be listening until audio really flows', async () => {
@@ -141,9 +141,9 @@ describe('barge-in monitor', () => {
     await settle()
     expect(statuses.map((s) => s.state)).not.toContain('monitoring')
     const updates = statuses.length
-    FakeWorkletNode.last.emit(new Float32Array(960))
-    FakeWorkletNode.last.emit(new Float32Array(960))
-    FakeWorkletNode.last.emit(new Float32Array(960))
+    FakeWorkletNode.last!.emit(new Float32Array(960))
+    FakeWorkletNode.last!.emit(new Float32Array(960))
+    FakeWorkletNode.last!.emit(new Float32Array(960))
     expect(statuses).toHaveLength(updates + 1)
   })
 
@@ -152,8 +152,8 @@ describe('barge-in monitor', () => {
     const { m, last, onSpeech } = monitor()
     m.start('element')
     await settle()
-    tracks[0].muteBySystem()
-    expect(tracks[0].readyState).toBe('ended')
+    tracks[0]!.muteBySystem()
+    expect(tracks[0]!.readyState).toBe('ended')
     expect(last()).toMatchObject({ state: 'failed', failure: 'muted' })
     expect(warn).toHaveBeenCalled()
     m.start('element')
@@ -167,7 +167,7 @@ describe('barge-in monitor', () => {
     const { m } = monitor()
     m.start('element')
     await settle()
-    tracks[0].muteBySystem()
+    tracks[0]!.muteBySystem()
     m.close()
     m.start('element')
     await settle()
@@ -179,8 +179,8 @@ describe('barge-in monitor', () => {
     const { m, onSpeech, last } = monitor()
     m.start('element')
     await settle()
-    expect(last().echoRisk).toBe('high')
-    const emit = (s: Float32Array) => FakeWorkletNode.last.emit(s)
+    expect(last()!.echoRisk).toBe('high')
+    const emit = (s: Float32Array) => FakeWorkletNode.last!.emit(s)
     feed(voicedSource(48_000, -35), 1500, emit)
     feed(voicedSource(48_000, -26, 210), 800, emit)
     expect(onSpeech).not.toHaveBeenCalled()
@@ -193,11 +193,11 @@ describe('barge-in monitor', () => {
     await settle()
     const node = FakeWorkletNode.last
     m.stop()
-    expect(tracks[0].stop).toHaveBeenCalledTimes(1)
-    expect(node.disconnect).toHaveBeenCalled()
-    expect(FakeAudioContext.last.suspend).toHaveBeenCalled()
-    expect(last().state).toBe('idle')
-    expect(last().microphone).toBeDefined()
+    expect(tracks[0]!.stop).toHaveBeenCalledTimes(1)
+    expect(node!.disconnect).toHaveBeenCalled()
+    expect(FakeAudioContext.last!.suspend).toHaveBeenCalled()
+    expect(last()!.state).toBe('idle')
+    expect(last()!.microphone).toBeDefined()
   })
 
   it('survives rapid start and stop without leaking tracks or nodes', async () => {
@@ -230,8 +230,8 @@ describe('barge-in monitor', () => {
     const stale = FakeWorkletNode.last
     m.start('element')
     await settle()
-    stale.emit(new Float32Array(960))
-    feed(voicedSource(48_000, -20), 2000, (s) => stale.emit(s))
+    stale!.emit(new Float32Array(960))
+    feed(voicedSource(48_000, -20), 2000, (s) => stale!.emit(s))
     expect(onSpeech).not.toHaveBeenCalled()
   })
 
@@ -240,16 +240,16 @@ describe('barge-in monitor', () => {
     const { m, last } = monitor()
     m.unlock()
     let loaded: () => void = () => {}
-    FakeAudioContext.last.audioWorklet.addModule.mockImplementationOnce(() => new Promise<void>((r) => (loaded = r)))
+    FakeAudioContext.last!.audioWorklet.addModule.mockImplementationOnce(() => new Promise<void>((r) => (loaded = r)))
     m.start('element')
     await settle()
     expect(tracks).toHaveLength(1)
     m.stop()
     loaded()
     await settle()
-    expect(tracks[0].readyState).toBe('ended')
+    expect(tracks[0]!.readyState).toBe('ended')
     expect(FakeWorkletNode.instances).toHaveLength(0)
-    expect(last().state).toBe('idle')
+    expect(last()!.state).toBe('idle')
   })
 
   it('reconnects once after the device disappears', async () => {
@@ -258,12 +258,12 @@ describe('barge-in monitor', () => {
     m.start('element')
     await settle()
     const node = FakeWorkletNode.last
-    tracks[0].unplug()
+    tracks[0]!.unplug()
     await settle()
     expect(getUserMedia).toHaveBeenCalledTimes(2)
-    expect(node.disconnect).toHaveBeenCalled()
-    FakeWorkletNode.last.emit(new Float32Array(960))
-    expect(last().state).toBe('monitoring')
+    expect(node!.disconnect).toHaveBeenCalled()
+    FakeWorkletNode.last!.emit(new Float32Array(960))
+    expect(last()!.state).toBe('monitoring')
   })
 
   it('gives up without throwing when the device is gone for good', async () => {
@@ -300,7 +300,7 @@ describe('barge-in monitor', () => {
     m.start('element')
     await settle()
     expect(last()).toMatchObject({ state: 'failed', failure: 'capture' })
-    expect(tracks[0].readyState).toBe('ended')
+    expect(tracks[0]!.readyState).toBe('ended')
   })
 
   it('reports unsupported when there is no AudioContext', async () => {
@@ -317,8 +317,8 @@ describe('barge-in monitor', () => {
     installMediaDevices()
     const { m } = monitor()
     m.unlock()
-    FakeAudioContext.last.state = 'suspended'
-    FakeAudioContext.last.resume.mockImplementationOnce(() => Promise.reject(new Error('blocked')))
+    FakeAudioContext.last!.state = 'suspended'
+    FakeAudioContext.last!.resume.mockImplementationOnce(() => Promise.reject(new Error('blocked')))
     m.start('element')
     await settle()
     expect(warn).toHaveBeenCalled()
@@ -333,8 +333,8 @@ describe('barge-in monitor', () => {
     const ctx = FakeAudioContext.last
     m.close()
     m.close()
-    expect(tracks[0].readyState).toBe('ended')
-    expect(ctx.close).toHaveBeenCalledTimes(1)
+    expect(tracks[0]!.readyState).toBe('ended')
+    expect(ctx!.close).toHaveBeenCalledTimes(1)
     m.unlock()
     expect(FakeAudioContext.instances).toHaveLength(2)
   })

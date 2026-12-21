@@ -20,6 +20,7 @@ AI 行為評估的資料與紀錄。執行方式與版本規則寫在各實驗�
 | F-10.2 輪流語音對話 | [`f10_2_README.md`](experiments/f10_2_README.md) | `cases/f10_2_cases.json` |
 | F-14.1 書單推薦 | [`f14_1_README.md`](experiments/f14_1_README.md) | `cases/f14_1_cases.json` |
 | F-24.1 人格雷達 | [`f24_1_README.md`](experiments/f24_1_README.md) | `cases/f24_1_cases.json` |
+| F-41.16.3 總結思考軌跡 | [`f41_16_3_README.md`](experiments/f41_16_3_README.md) | `cases/f41_16_3_cases.json` |
 | #635 即時行為評估 | [`f635_README.md`](experiments/f635_README.md) | 無（執行器內建合成輸入） |
 
 規格依據以 `docs/specs/` 為準；這裡的說明不新增或取代產品規格。

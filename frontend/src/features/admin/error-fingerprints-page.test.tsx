@@ -68,24 +68,24 @@ describe('ErrorFingerprintsPage', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '錯誤指紋' })).toBeInTheDocument()
     const list = await screen.findByRole('list', { name: '錯誤指紋' })
     const [first, second] = within(list).getAllByRole('listitem')
-    expect(within(first).getByText('src/ai.rs:412')).toBeInTheDocument()
-    const errorBadge = within(first).getByText('ERROR')
+    expect(within(first!).getByText('src/ai.rs:412')).toBeInTheDocument()
+    const errorBadge = within(first!).getByText('ERROR')
     expect(errorBadge).toBeInTheDocument()
     expect(errorBadge.className).toContain('text-error')
-    expect(within(first).getByText('12 次')).toBeInTheDocument()
-    expect(within(first).getByText('timeout · ai_unavailable')).toBeInTheDocument()
-    expect(within(first).getByRole('img', { name: '逐小時趨勢，單小時最高 7 次' })).toBeInTheDocument()
-    expect(within(first).getByRole('link', { name: '查看最近一次追蹤' })).toHaveAttribute(
+    expect(within(first!).getByText('12 次')).toBeInTheDocument()
+    expect(within(first!).getByText('timeout · ai_unavailable')).toBeInTheDocument()
+    expect(within(first!).getByRole('img', { name: '逐小時趨勢，單小時最高 7 次' })).toBeInTheDocument()
+    expect(within(first!).getByRole('link', { name: '查看最近一次追蹤' })).toHaveAttribute(
       'href',
       `/admin/traces/${TRACE_ID}`,
     )
 
-    const warnBadge = within(second).getByText('WARN')
+    const warnBadge = within(second!).getByText('WARN')
     expect(warnBadge).toBeInTheDocument()
     expect(warnBadge.className).toContain('text-ochra')
-    expect(within(second).getByText('1,234 次')).toBeInTheDocument()
-    expect(within(second).queryByRole('link', { name: '查看最近一次追蹤' })).not.toBeInTheDocument()
-    expect(within(second).queryByRole('img')).not.toBeInTheDocument()
+    expect(within(second!).getByText('1,234 次')).toBeInTheDocument()
+    expect(within(second!).queryByRole('link', { name: '查看最近一次追蹤' })).not.toBeInTheDocument()
+    expect(within(second!).queryByRole('img')).not.toBeInTheDocument()
   })
 
   it('describes a daily trend for the 30-day view and refetches when the period or level changes', async () => {

@@ -57,6 +57,8 @@ type ReplyStream = { id: string; take: SentenceSplitter; speech?: SpeechTurn }
 export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
   const [mode, setModeState] = useState<VoiceMode>('off')
   const [phase, setPhaseState] = useState<VoicePhase>('idle')
+  // 備援辨識（OpenAI）要等錄音停止才有文字，停頓偵測不會觸發，只能手動結束（#1025）
+  const [manualFinish, setManualFinish] = useState(false)
   const [notice, setNotice] = useState<VoiceNotice>()
   const [countdown, setCountdown] = useState(0)
   const [autoSend, setAutoSendState] = useState(loadAutoSend)
@@ -221,6 +223,8 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
           recRef.current = undefined
           if (phaseRef.current === 'transcribing') setPhase('idle')
           else if (modeRef.current === 'dictate' && phaseRef.current === 'listening') setPhase('idle')
+          // 瀏覽器辨識無法自動重啟時會直接結束：語音對話回到暫停，才會出現「說話」（#1025 review）
+          else if (modeRef.current === 'converse' && phaseRef.current === 'listening') setPhase('idle')
         },
         onError: (kind) => {
           if (recRef.current !== rec) return
@@ -247,6 +251,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
       })
       recRef.current = rec
       sourceRef.current = rec.source
+      setManualFinish(rec_isOpenAi(rec))
       setPhase('listening')
       setMode(m)
       timers.current.hint = window.setTimeout(() => setNotice((n) => (n === 'speechFailed' ? n : 'hint')), HINT_AFTER_MS)
@@ -381,12 +386,19 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
     [],
   )
 
+  // 開麥克風前先停掉訊息重播並作廢它的後續：不然重播的聲音會被辨識進草稿，播完時 speakReply 還會改掉正在聆聽的狀態（#1025）
+  function cancelPlayback() {
+    ++speakTurnRef.current
+    speakerRef.current?.stop()
+  }
+
   return {
     mode,
     phase,
     notice,
     countdown,
     autoSend,
+    manualFinish,
     audioStatus,
     stopDictationForEdit,
     toggleDictate() {
@@ -406,6 +418,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
         if (phaseRef.current !== 'speaking') startListening('converse')
         return
       }
+      cancelPlayback()
       startListening('dictate')
     },
     toggleConverse() {
@@ -414,6 +427,7 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
         return
       }
       stopRecognizer()
+      cancelPlayback()
       setMode('converse')
       // 這裡還在點擊事件內：之後 AI 開始說話時已經沒有使用者手勢了
       ensureMonitor().unlock()
@@ -436,6 +450,10 @@ export function useVoice(host: VoiceHost, reply: VoiceReply | undefined) {
     replay() {
       const r = lastReplyRef.current
       if (r) void speakReply((onStart) => ensureSpeaker().speak(r.text, onStart))
+    },
+    /** 重播任一則蘇格拉底訊息（訊息旁的小喇叭，#1025）。 */
+    replayText(text: string) {
+      void speakReply((onStart) => ensureSpeaker().speak(text, onStart))
     },
     setAutoSend(on: boolean) {
       autoSendRef.current = on

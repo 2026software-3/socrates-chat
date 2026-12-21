@@ -2,11 +2,13 @@ import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Link } from 'react-router'
-import { ArrowRight } from 'lucide-react'
+import { Link, useNavigate } from 'react-router'
+import { ArrowRight, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
+import { InfoHint } from '@/components/vedute/info-hint'
+import { MoreMenu } from '@/components/vedute/more-menu'
 import companion from '@/assets/dialogue-companion.png'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
@@ -171,6 +173,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     [detail.id, detail.guiding_questions],
   )
   const [summaryReady, setSummaryReady] = useState(false)
+  const [realtimeLive, setRealtimeLive] = useState(false)
+  const navigate = useNavigate()
 
   async function endDiscussion() {
     if (ending) return
@@ -203,13 +207,29 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     else endedTitle.current?.focus({ preventScroll: true })
   }
 
-  const endControl = (
-    <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
-      onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+  const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
+  // 頁首「結束討論」旁：隱私鎖頭與「更多」（回報此對話的問題），輸入區因此只佔一列（#1025，2026-12-20）
+  const endControl = ended ? null : (
+    // 鎖頭與更多是 44×44 圖示鈕，觸控區互相重疊 8 讓圖示靠近（留白 20）；結束討論與更多圖示的留白也約 20
+    <div className="flex items-center">
+      <div className="flex items-center -space-x-2">
+      <InfoHint kind="privacy" standalone label={t('chat.privacyLabel')}>
+        <span className="flex flex-col gap-2">
+          <span>{t('chat.privacy')}</span>
+          {realtimeLive ? <span>{t('voice.realtime.privacy')}</span> : null}
+        </span>
+      </InfoHint>
+      <MoreMenu label={t('chat.more')} items={[{ label: t('complaints.report'), icon: Flag, onSelect: () => navigate(reportPath) }]} />
+      </div>
+      <span className="ms-1">
+        <EndDiscussion ended={ended} suggestEnd={suggestEnd} pending={ending} error={endError}
+          onClearError={() => setEndError(undefined)} onConfirm={endDiscussion} />
+      </span>
+    </div>
   )
   const report = (
     <VeduteButton variant="link" className="dialogue-report" asChild>
-      <Link to={`/complaint?conversation=${encodeURIComponent(detail.id)}`}>{t('complaints.report')}</Link>
+      <Link to={reportPath}>{t('complaints.report')}</Link>
     </VeduteButton>
   )
 
@@ -265,7 +285,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
-          footer={!ended ? report : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+          onRealtimeLiveChange={setRealtimeLive}
+          footer={!ended ? undefined : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
             <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
