@@ -165,13 +165,14 @@ describe('student topic detail page', () => {
     expect(body).toEqual({ activity_id: 'act-1', topic_id: 'top-1' })
   })
 
-  it('shows R02 classroom activity metadata including publisher name, description, status chip, and back link', async () => {
+  it('shows R02 classroom activity header, path, status chip, topic title, metadata, description, and back link', async () => {
     mockCatalog([topic()], [makeActivity()])
     renderDetail('/topics/top-1?activity=act-1')
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
-    expect(screen.getAllByText('倫理學第一次討論')).toHaveLength(2)
-    expect(screen.getAllByText('哲學概論 A 班')).toHaveLength(2)
+    expect(await screen.findByRole('heading', { level: 1, name: '倫理學第一次討論' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(screen.getByText('討論題目')).toBeInTheDocument()
+    expect(screen.getByText('哲學概論 A 班')).toBeInTheDocument()
     expect(screen.getByText('進行中')).toBeInTheDocument()
     expect(screen.getByText('發布人：林老師')).toBeInTheDocument()
     expect(screen.getByText(/發布時間/)).toBeInTheDocument()
@@ -184,7 +185,7 @@ describe('student topic detail page', () => {
     mockCatalog([topic()], [makeActivity({ publisher_name: null })])
     renderDetail('/topics/top-1?activity=act-1')
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.queryByText(/發布人/)).toBeNull()
   })
 
@@ -253,7 +254,7 @@ describe('student topic detail page', () => {
     )
 
     const view = renderDetail('/topics/top-1?activity=act-1')
-    await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })
+    await screen.findByRole('heading', { level: 2, name: 'Trolley problem' })
     await waitFor(() => {
       expect(bookRequests).toBe(1)
       expect(screen.queryByRole('region', { name: '教師推薦書籍' })).not.toBeInTheDocument()
@@ -289,7 +290,7 @@ describe('student topic detail page', () => {
     mockCatalog([topic()], [makeActivity({ status: 'closed' })])
     renderDetail('/topics/top-1?activity=act-1')
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByText('已結束')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
   })
@@ -315,7 +316,7 @@ describe('student topic detail page', () => {
     )
     renderDetail('/topics/top-1?activity=act-1')
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /查看總結/ })).toHaveTextContent('查看我的對話')
   })
 
@@ -352,7 +353,8 @@ describe('student topic detail page', () => {
     const link = await screen.findByRole('link', { name: '倫理學第一次討論' })
     expect(link).toHaveAttribute('href', '/topics/top-1?activity=act-1')
     await userEvent.click(link)
-    expect(await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '倫理學第一次討論' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Trolley problem' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '返回活動列表' })).toHaveAttribute('href', '/classrooms/room-a/activities')
   })
 
@@ -373,7 +375,7 @@ describe('student topic detail page', () => {
       ],
     )
     renderDetail('/topics/top-1?activity=act-1')
-    await screen.findByRole('heading', { level: 1, name: 'Trolley problem' })
+    await screen.findByRole('heading', { level: 2, name: 'Trolley problem' })
     expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Trolley problem/ }))
     expect(await screen.findByText('chat page')).toBeInTheDocument()
