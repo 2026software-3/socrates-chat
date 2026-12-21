@@ -49,9 +49,8 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(rows.nth(1).getByText('已停用', { exact: true })).toBeVisible()
     const stamp = rows.first().locator('[data-vedute-stamp]')
     await expect(stamp).toContainText('QVAEST.')
-    const stampSize = info.project.name === 'mobile' ? 48 : 64
-    await expect(stamp).toHaveCSS('width', `${stampSize}px`)
-    await expect(stamp).toHaveCSS('height', `${stampSize}px`)
+    await expect(stamp).toHaveCSS('width', '64px')
+    await expect(stamp).toHaveCSS('height', '64px')
 
     const title = row(page, LONG_TOPIC_TITLE).getByText(LONG_TOPIC_TITLE, { exact: true })
     const titleMetrics = await title.evaluate((element) => {

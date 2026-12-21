@@ -127,7 +127,7 @@ export const classroomsMessages = defineMessages({
     'classrooms.students': 'Estudiantes',
     'classrooms.student': 'Estudiante',
     'classrooms.activity': 'Actividad',
-    'classrooms.distribution': 'Distribución de argumentos',
+    'classrooms.distribution': 'Argumentos',
     'classrooms.distributionNote': 'Solo se muestran cantidades y proporciones, nunca estudiantes individuales.',
     'classrooms.topicCompleted': '{count} completadas',
     'classrooms.ungroupedSegment': 'Sin agrupar',

@@ -20,25 +20,39 @@ import type { Conversation, Page as PageResult } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 export function ConversationListPage() {
+  const t = useT()
   const [params, setParams] = useSearchParams()
   const archived = params.get('archived') === 'true'
   // 每一頁記下游標與前面已列出的筆數，版號才能跨頁連續編下去
   const [pages, setPages] = useState<{ cursor: string | null; offset: number }[]>([{ cursor: null, offset: 0 }])
   const { cursor, offset } = pages[pages.length - 1]!
   return (
-    <ConversationList
-      key={`${archived}:${cursor ?? ''}`}
-      archived={archived}
-      cursor={cursor}
-      offset={offset}
-      onViewChange={(next) => {
-        setParams(next ? { archived: 'true' } : {})
-        setPages([{ cursor: null, offset: 0 }])
-      }}
-      onNext={(next, count) => setPages((previous) => [...previous, { cursor: next, offset: offset + count }])}
-      onPrevious={pages.length > 1 ? () => setPages((previous) => previous.slice(0, -1)) : undefined}
-      onRestart={() => setPages([{ cursor: null, offset: 0 }])}
-    />
+    <div className="flex flex-col gap-4">
+      <PageHeader title={t('chat.list.title')} description={t('chat.list.subtitle')} />
+      {/* 頁籤留在會隨分頁重建的清單外面，切換時底線動畫與鍵盤焦點才不會中斷 */}
+      <Tabs
+        value={archived ? 'archived' : 'active'}
+        onValueChange={(next) => {
+          setParams(next === 'archived' ? { archived: 'true' } : {})
+          setPages([{ cursor: null, offset: 0 }])
+        }}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
+      >
+        <TabsList aria-label={t('archiveView.label')}>
+          <TabsTrigger value="active">{t('archiveView.active')}</TabsTrigger>
+          <TabsTrigger value="archived">{t('archiveView.archived')}</TabsTrigger>
+        </TabsList>
+        <ConversationList
+          key={`${archived}:${cursor ?? ''}`}
+          archived={archived}
+          cursor={cursor}
+          offset={offset}
+          onNext={(next, count) => setPages((previous) => [...previous, { cursor: next, offset: offset + count }])}
+          onPrevious={pages.length > 1 ? () => setPages((previous) => previous.slice(0, -1)) : undefined}
+          onRestart={() => setPages([{ cursor: null, offset: 0 }])}
+        />
+      </Tabs>
+    </div>
   )
 }
 
@@ -46,13 +60,12 @@ type ConversationListProps = {
   archived: boolean
   cursor: string | null
   offset: number
-  onViewChange: (archived: boolean) => void
   onNext: (cursor: string, count: number) => void
   onPrevious?: () => void
   onRestart: () => void
 }
 
-function ConversationList({ archived, cursor, offset, onViewChange, onNext, onPrevious, onRestart }: ConversationListProps) {
+function ConversationList({ archived, cursor, offset, onNext, onPrevious, onRestart }: ConversationListProps) {
   const t = useT()
   const { lang } = useI18n()
   const query = new URLSearchParams({ language: lang })
@@ -103,68 +116,59 @@ function ConversationList({ archived, cursor, offset, onViewChange, onNext, onPr
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader title={t('chat.list.title')} description={t('chat.list.subtitle')} />
-      <Tabs value={view} onValueChange={(next) => onViewChange(next === 'archived')}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList aria-label={t('archiveView.label')}>
-            <TabsTrigger value="active">{t('archiveView.active')}</TabsTrigger>
-            <TabsTrigger value="archived">{t('archiveView.archived')}</TabsTrigger>
-          </TabsList>
-          {items?.length || editing ? (
-            <Button ref={editButton} variant="quiet" onClick={() => setEditing(!editing)}>
-              {editing ? <Check aria-hidden /> : <Pencil aria-hidden />}
-              {t(editing ? 'chat.list.doneEditing' : 'chat.list.edit')}
-            </Button>
-          ) : null}
-        </div>
-        <TabsContent value={view} className="flex flex-col gap-4 pt-2">
-          {loading && !data ? (
-            <div role="status" className="flex flex-col gap-3">
-              <span className="sr-only">{t('common.loading')}</span>
-              {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} showStage />)}
-            </div>
-          ) : null}
-          {error && !data ? (
-            <Alert kind="error">
-              <p>{errorText(t, error)}</p>
-              {error.requestId && <p className="type-note">{t('common.requestId', { id: error.requestId })}</p>}
-              <Button variant="quiet" onClick={isInvalidCursor(error) && cursor ? onRestart : reload}>{t('common.retry')}</Button>
-            </Alert>
-          ) : null}
-          {items?.length === 0 ? (
-            <div className="flex flex-col items-start gap-2 border border-ink-faint p-6">
-              <p className="type-body">{t(archived ? 'chat.list.emptyArchived' : 'chat.list.empty')}</p>
-              <Button asChild variant="link"><Link to="/">{t('chat.list.browse')}</Link></Button>
-            </div>
-          ) : null}
-          {items?.length ? (
-            <ul role="list" aria-label={t('chat.list.title')} className="flex flex-col gap-3">
-              {items.map((c) => (
-                <li key={c.id}>
-                  <ConversationRow
-                    conversation={c}
-                    numeral={offset + data!.items.indexOf(c) + 1}
-                    editing={editing}
-                    onArchive={() => void toggleArchive(c)}
-                    onDelete={(button) => {
-                      deleteButton.current = button
-                      setDeleteError(undefined)
-                      setTarget(c)
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {onPrevious || nextCursor ? (
-            <nav aria-label={t('chat.list.pagination')} className="flex gap-2">
-              {onPrevious ? <Button variant="quiet" onClick={onPrevious}>{t('chat.list.previous')}</Button> : null}
-              {nextCursor ? <Button variant="quiet" disabled={loading} onClick={() => onNext(nextCursor, data?.items.length ?? 0)}>{t('chat.list.next')}</Button> : null}
-            </nav>
-          ) : null}
-        </TabsContent>
-      </Tabs>
+    <>
+      {items?.length || editing ? (
+        <Button ref={editButton} variant="quiet" onClick={() => setEditing(!editing)}>
+          {editing ? <Check aria-hidden /> : <Pencil aria-hidden />}
+          {t(editing ? 'chat.list.doneEditing' : 'chat.list.edit')}
+        </Button>
+      ) : null}
+      <TabsContent value={view} className="col-span-full flex flex-col gap-4 pt-2">
+        {loading && !data ? (
+          <div role="status" className="flex flex-col gap-3">
+            <span className="sr-only">{t('common.loading')}</span>
+            {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} showStage />)}
+          </div>
+        ) : null}
+        {error && !data ? (
+          <Alert kind="error">
+            <p>{errorText(t, error)}</p>
+            {error.requestId && <p className="type-note">{t('common.requestId', { id: error.requestId })}</p>}
+            <Button variant="quiet" onClick={isInvalidCursor(error) && cursor ? onRestart : reload}>{t('common.retry')}</Button>
+          </Alert>
+        ) : null}
+        {items?.length === 0 ? (
+          <div className="flex flex-col items-start gap-2 border border-ink-faint p-6">
+            <p className="type-body">{t(archived ? 'chat.list.emptyArchived' : 'chat.list.empty')}</p>
+            <Button asChild variant="link"><Link to="/">{t('chat.list.browse')}</Link></Button>
+          </div>
+        ) : null}
+        {items?.length ? (
+          <ul role="list" aria-label={t('chat.list.title')} className="flex flex-col gap-3">
+            {items.map((c) => (
+              <li key={c.id}>
+                <ConversationRow
+                  conversation={c}
+                  numeral={offset + data!.items.indexOf(c) + 1}
+                  editing={editing}
+                  onArchive={() => void toggleArchive(c)}
+                  onDelete={(button) => {
+                    deleteButton.current = button
+                    setDeleteError(undefined)
+                    setTarget(c)
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {onPrevious || nextCursor ? (
+          <nav aria-label={t('chat.list.pagination')} className="flex gap-2">
+            {onPrevious ? <Button variant="quiet" onClick={onPrevious}>{t('chat.list.previous')}</Button> : null}
+            {nextCursor ? <Button variant="quiet" disabled={loading} onClick={() => onNext(nextCursor, data?.items.length ?? 0)}>{t('chat.list.next')}</Button> : null}
+          </nav>
+        ) : null}
+      </TabsContent>
       <ConfirmDialog
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -184,7 +188,7 @@ function ConversationList({ archived, cursor, offset, onViewChange, onNext, onPr
         onConfirm={confirmDelete}
         destructive
       />
-    </div>
+    </>
   )
 }
 
