@@ -428,6 +428,30 @@ describe('RosterPage', () => {
     expect(await screen.findByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })).toBeInTheDocument()
   })
 
+  it('stops saying copied once a later import adds passwords', async () => {
+    mockRoster([])
+    let call = 0
+    server.use(
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => {
+        call += 1
+        return HttpResponse.json({ ...IMPORTED, credentials: [{ student_number: `1234567${call}A`, temporary_password: `PASSWORD${call}` }] })
+      }),
+    )
+    setup()
+    await openImport()
+    const field = screen.getByLabelText('名單（姓名,學號）')
+    await userEvent.type(field, '甲')
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    await userEvent.click(await screen.findByRole('button', { name: '複製全部（CSV）' }))
+    expect(await screen.findByRole('button', { name: '已複製' })).toBeInTheDocument()
+
+    await userEvent.type(field, '乙')
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    await screen.findByText('PASSWORD2')
+    expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '複製全部（CSV）' })).toBeInTheDocument()
+  })
+
   it('does not offer password reset to a plain teacher', async () => {
     mockRoster(['alice@example.com'])
     setup()

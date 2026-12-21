@@ -55,11 +55,15 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
   const busy = useRef(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
 
+  // 複製後又匯入新的一批時，剪貼簿不含新密碼，不能再顯示「已複製」
+  const [copiedCount, setCopiedCount] = useState(0)
+
   function copyCredentials() {
+    setCopiedCount(credentials.length)
     return copyToClipboard(credentials.map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))
   }
 
-  const copyLabel = t(isCopied ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
+  const copyLabel = t(isCopied && copiedCount === credentials.length ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
