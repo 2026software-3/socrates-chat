@@ -381,6 +381,7 @@ export function UptimeTimelineStrip({
 
   const active = selectedSlot !== null ? slots[selectedSlot] : undefined
 
+  const lastSlot = slots.at(-1)
   return (
     <div className="space-y-1.5" onMouseLeave={() => setSelectedSlot(null)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -423,7 +424,7 @@ export function UptimeTimelineStrip({
       </svg>
       <div aria-hidden="true" className="type-note flex justify-between text-ink-soft tabular-nums">
         <span>{slots[0] ? dateFmt.format(new Date(slots[0].start)) : ''}</span>
-        <span>{slots[slots.length - 1] ? dateFmt.format(new Date(slots[slots.length - 1].end)) : ''}</span>
+        <span>{lastSlot ? dateFmt.format(new Date(lastSlot.end)) : ''}</span>
       </div>
     </div>
   )

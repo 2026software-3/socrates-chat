@@ -139,7 +139,7 @@ describe('TeachersPage', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: '移除' }))
     await waitFor(() => expect(screen.queryByText('a+b@example.com')).not.toBeInTheDocument())
     expect(calls).toEqual([{ method: 'DELETE', url: `/api/admin/teachers/${encodeURIComponent('a+b@example.com')}` }])
-    expect(calls[0].url).toBe('/api/admin/teachers/a%2Bb%40example.com')
+    expect(calls[0]!.url).toBe('/api/admin/teachers/a%2Bb%40example.com')
   })
 
   it('cancelling the confirmation sends nothing', async () => {

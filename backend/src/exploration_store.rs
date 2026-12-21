@@ -28,8 +28,10 @@ pub async fn initialize(
 
 pub const LOCAL_RULE_VERSION: &str = "addc-local-v0.2.3";
 pub const LEGACY_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.3";
-/// 新建立的動態維度對話用的提示（`exploration_socratic`，2026-12-20 重寫）。
+/// 新建立的動態維度對話用的提示（`exploration_socratic`，2026-12-20 重寫；v2 同日加兩條規則）。
 pub const LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::PROMPT_VERSION;
+/// `addc-socratic-v1` 建立的對話照 v1 文字。
+pub const SOCRATIC_V1_LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::V1_PROMPT_VERSION;
 /// v0.2.11（2026-12-20）：提問方式比照維度對話 v23／v24。改版前建立的對話照原樣保留（`legacy_prompt`）。
 pub const OPEN_QUESTION_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.11";
 /// v0.2.10：先簡短承接學生立場再提問。改版前建立的對話照原樣保留，提示逐字不變。
@@ -43,6 +45,7 @@ fn uses_local_references(context: &Context) -> bool {
             "addc-local-v0.2.9",
             ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
             OPEN_QUESTION_LOCAL_PROMPT_VERSION,
+            SOCRATIC_V1_LOCAL_PROMPT_VERSION,
             LOCAL_PROMPT_VERSION,
         ]
         .contains(&context.prompt_version.as_str())
@@ -144,10 +147,12 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
                 "addc-local-v0.2.9",
                 ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
                 OPEN_QUESTION_LOCAL_PROMPT_VERSION,
+                SOCRATIC_V1_LOCAL_PROMPT_VERSION,
                 LOCAL_PROMPT_VERSION,
                 crate::exploration_strategy::LEGACY_PROMPT_VERSION,
                 crate::exploration_strategy::ACKNOWLEDGING_PROMPT_VERSION,
                 crate::exploration_strategy::OPEN_QUESTION_PROMPT_VERSION,
+                crate::exploration_strategy::SOCRATIC_V1_PROMPT_VERSION,
                 crate::exploration_strategy::PROMPT_VERSION,
             ]
             .contains(&prompt_version.as_str()))
@@ -359,9 +364,9 @@ pub fn prompt(context: &Context, language: &str) -> String {
 /// 新版提示（`exploration_socratic`，含它的策略組）把防繞圈、新面向與收尾都寫在「這回合」一段裡，
 /// 下面三個附加段只給舊版對話。
 fn integrates_turn_directives(context: &Context) -> bool {
-    context.prompt_version == LOCAL_PROMPT_VERSION
+    crate::exploration_socratic::is_version(&context.prompt_version)
         || crate::exploration_strategy::control_prompt_version(&context.prompt_version)
-            == Some(LOCAL_PROMPT_VERSION)
+            .is_some_and(crate::exploration_socratic::is_version)
 }
 
 /// 防繞圈（`Parameters::drill_limit`）：AI 最近幾題大多問同一條線時，要求這回合離開這條線。
@@ -548,7 +553,7 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
             crate::exploration_strategy::LAYER_END
         );
     }
-    if context.prompt_version == LOCAL_PROMPT_VERSION {
+    if crate::exploration_socratic::is_version(&context.prompt_version) {
         return crate::exploration_socratic::system_prompt(context, title, language);
     }
     legacy_prompt::local_prompt(context, title, language)

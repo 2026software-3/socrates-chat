@@ -156,7 +156,7 @@ async fn english_conversation_uses_an_english_prompt_and_version(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(version, "v1.24/en");
+    assert_eq!(version, "v1.25/en");
 }
 
 #[sqlx::test]
@@ -649,4 +649,57 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
             .await
             .unwrap();
     assert!(g.is_none());
+}
+
+/// 詳情要先讀對話列、再讀訊息：回覆若在兩次讀取之間寫入，訊息一定已含那則回覆，
+/// 不會出現對話列已收斂、訊息卻還停在學生那一則的組合。用 `topics` 的鎖讓對話列查詢停住，
+/// 在這段期間寫入 AI 回覆並把對話標成可收斂，再看詳情回傳的兩者是否一致。
+#[sqlx::test]
+async fn detail_never_returns_conversation_state_newer_than_its_messages(pool: PgPool) {
+    // 連線數要夠讓詳情的各查詢同時取得連線，否則平行讀取也會因排隊而碰巧依序執行
+    let wide = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = test_app(wide);
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    seed_student_message(&pool, &conv, "我覺得要看結果").await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE topics IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let reading = tokio::spawn({
+        let app = app.clone();
+        let student = a.student.clone();
+        let path = format!("/api/conversations/{conv}");
+        async move { json_body(send(&app, get(&path, Some(&student))).await).await }
+    });
+    wait_until_blocked_on_lock(&pool).await;
+    sqlx::query("INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'ai', $2)")
+        .bind(id)
+        .bind("那你會怎麼權衡不同人的結果？")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversations SET converge_ready = true WHERE id = $1")
+        .bind(id)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    writer.commit().await.unwrap();
+
+    let detail = reading.await.unwrap();
+    assert_eq!(detail["converge_ready"], true);
+    let roles: Vec<&str> = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["student", "ai"]);
 }

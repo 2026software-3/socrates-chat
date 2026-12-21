@@ -181,8 +181,12 @@ export function SystemAiPage() {
                             disabled={busy !== undefined || i === 0}
                             onClick={() =>
                               updateFallbacks((list) => {
+                                const current = list[i]
+                                const neighbor = list[i - 1]
+                                if (!current || !neighbor) return list
                                 const next = [...list]
-                                ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
+                                next[i] = neighbor
+                                next[i - 1] = current
                                 return next
                               })
                             }
@@ -197,8 +201,12 @@ export function SystemAiPage() {
                             disabled={busy !== undefined || i === fallbacks.length - 1}
                             onClick={() =>
                               updateFallbacks((list) => {
+                                const current = list[i]
+                                const neighbor = list[i + 1]
+                                if (!current || !neighbor) return list
                                 const next = [...list]
-                                ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
+                                next[i] = neighbor
+                                next[i + 1] = current
                                 return next
                               })
                             }

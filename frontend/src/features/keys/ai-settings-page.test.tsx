@@ -202,8 +202,8 @@ describe('ClassroomAiSettingsPage', () => {
       ['openai', 'fb-three'],
     ].entries()) {
       await userEvent.click(screen.getByRole('button', { name: '新增備援' }))
-      await userEvent.selectOptions(screen.getByLabelText('供應商', { selector: `#fallback-${i + 1}-provider` }), provider)
-      await userEvent.type(screen.getByLabelText('模型 ID', { selector: `#fallback-${i + 1}-model` }), model)
+      await userEvent.selectOptions(screen.getByLabelText('供應商', { selector: `#fallback-${i + 1}-provider` }), provider!)
+      await userEvent.type(screen.getByLabelText('模型 ID', { selector: `#fallback-${i + 1}-model` }), model!)
     }
     expect(screen.queryByRole('button', { name: '新增備援' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '上移備援 1' })).toBeDisabled()

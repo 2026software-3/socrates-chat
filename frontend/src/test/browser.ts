@@ -1,3 +1,5 @@
+import { mockStudentAccounts } from '@/test/e2e-student-accounts'
+import { ACCOUNTS_SCENARIO } from '@/test/e2e-student-accounts-data'
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
@@ -7,10 +9,12 @@ import { E2E_ACCOUNTS, E2E_PASSWORD, E2E_SESSION_KEY, type E2eRole } from '@/tes
 import { mockClassrooms } from '@/test/e2e-classrooms'
 import { mockClassroomRoster } from '@/test/e2e-classroom-roster'
 import { TRANSCRIPT_SCENARIO } from '@/test/e2e-transcript-data'
+import { mockTopicBank } from '@/test/e2e-topic-bank'
+import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, Classroom, Me, Roles } from '@/lib/types'
+import type { Available, Classroom, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
@@ -61,7 +65,7 @@ const CLASSROOMS: Classroom[] = [
   { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
 ]
 
-const CATALOG: Available = {
+const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProgress, TopicProgress] }] } = {
   activities: [
     {
       id: 'act-1',
@@ -584,13 +588,17 @@ const e2eHandlers = [
 const scenarioModules = import.meta.glob<Record<string, unknown>>('./*-handlers.ts', { eager: true })
 const scenarioHandlers = Object.keys(scenarioModules)
   .sort()
-  .flatMap((path) => Object.entries(scenarioModules[path]))
+  .flatMap((path) => Object.entries(scenarioModules[path] ?? {}))
   .filter(([name, value]) => name.endsWith('Handlers') && Array.isArray(value))
   .flatMap(([, value]) => value as RequestHandler[])
 
 export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
+  const accountsScenario = sessionStorage.getItem(ACCOUNTS_SCENARIO)
+  if (accountsScenario) mockStudentAccounts(worker, accountsScenario)
+  const topicBankScenario = sessionStorage.getItem(TOPIC_BANK_SCENARIO)
+  if (topicBankScenario) mockTopicBank(worker, topicBankScenario)
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
   if (transcriptScenario) mockTranscript(worker, transcriptScenario, currentRole() === 'admin')
   const distributionScenario = sessionStorage.getItem(DISTRIBUTION_SCENARIO)
