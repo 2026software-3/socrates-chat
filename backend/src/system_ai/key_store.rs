@@ -141,6 +141,57 @@ pub async fn delete(
         .await
 }
 
+/// 一次查詢取得多個供應商的系統 key（解密後），避免路由迴圈中逐供應商 N+1 查詢與重複解密。
+pub async fn keys_for_providers(
+    pool: &PgPool,
+    cipher: &KeyCipher,
+    providers: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<UsableKey>>, sqlx::Error> {
+    if providers.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    type Row = (
+        String,
+        Uuid,
+        Vec<u8>,
+        String,
+        String,
+        Option<DateTime<Utc>>,
+        Option<i32>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT provider, id, ciphertext, encryption_key_id, status, status_at, retry_after_secs
+           FROM system_api_keys
+          WHERE provider = ANY($1)
+          ORDER BY created_at, id",
+    )
+    .bind(providers)
+    .fetch_all(pool)
+    .await?;
+    let mut by_provider: std::collections::HashMap<String, Vec<UsableKey>> =
+        std::collections::HashMap::with_capacity(providers.len());
+    for (provider, id, ct, key_id, status, status_at, retry) in rows {
+        match cipher.decrypt(&key_id, &ct) {
+            Ok(secret) => {
+                by_provider
+                    .entry(provider)
+                    .or_default()
+                    .push(UsableKey::from_parts(
+                        id,
+                        KeyStatus::parse(&status),
+                        status_at,
+                        retry.map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
+                        secret,
+                    ));
+            }
+            Err(_) => {
+                tracing::warn!(key_id = %id, "system api key could not be decrypted");
+            }
+        }
+    }
+    Ok(by_provider)
+}
+
 /// 某供應商的 key（解密後），依建立順序。解密失敗的項目略過並記一筆不含內容的警告。
 pub async fn keys_for(
     pool: &PgPool,
@@ -242,6 +293,37 @@ pub async fn set_status_after(
 pub struct Setting {
     pub provider: String,
     pub model: String,
+}
+
+/// 一次查詢取得系統主模型與備援模型清單（1 條連線、1 次往返），避免路由熱路徑分開查兩次。
+pub async fn get_route_settings(
+    pool: &PgPool,
+) -> Result<Option<(Setting, Vec<Setting>)>, sqlx::Error> {
+    type Row = (String, String, Vec<String>, Vec<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT s.provider, s.model,
+                COALESCE(
+                    (SELECT array_agg(f.provider ORDER BY f.position) FROM system_ai_fallbacks f),
+                    '{}'::text[]
+                ),
+                COALESCE(
+                    (SELECT array_agg(f.model ORDER BY f.position) FROM system_ai_fallbacks f),
+                    '{}'::text[]
+                )
+           FROM system_ai_settings s",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some((provider, model, fb_providers, fb_models)) = row else {
+        return Ok(None);
+    };
+    let primary = Setting { provider, model };
+    let fallbacks = fb_providers
+        .into_iter()
+        .zip(fb_models)
+        .map(|(provider, model)| Setting { provider, model })
+        .collect();
+    Ok(Some((primary, fallbacks)))
 }
 
 pub async fn get_setting(pool: &PgPool) -> Result<Option<Setting>, sqlx::Error> {
