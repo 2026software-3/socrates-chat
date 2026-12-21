@@ -1,6 +1,7 @@
 import { useEffect, useId } from 'react'
 import {
   Calendar,
+  Eye,
   Lightbulb,
   MessageSquare,
   RotateCw,
@@ -14,6 +15,7 @@ import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { useSummary } from '@/features/chat/use-summary'
+import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import { formatDate } from '@/lib/format'
@@ -23,7 +25,10 @@ type Props = {
   topicTitle?: string
   turnCount?: number
   classroomName?: string | null
+  classroomActivity?: boolean
+  stage?: 1 | 2 | 3
   endedAt?: string | null
+  onRetryDetail?: () => void
   pollMs?: number
   maxPollMs?: number
   onReadyChange?: (ready: boolean) => void
@@ -34,7 +39,10 @@ export function SummaryPanel({
   topicTitle,
   turnCount,
   classroomName,
+  classroomActivity,
+  stage,
   endedAt,
+  onRetryDetail,
   pollMs,
   maxPollMs,
   onReadyChange,
@@ -49,30 +57,42 @@ export function SummaryPanel({
     onReadyChange?.(ready)
   }, [ready, onReadyChange])
 
-  const completedSource = state.kind === 'ready' ? (state.summary.completed_at ?? endedAt ?? null) : (endedAt ?? null)
-  const completed = completedSource ? formatDate(completedSource, lang) : ''
+  const completed = state.kind === 'ready' ? formatDate(state.summary.completed_at, lang) : ''
+  const ended = formatDate(endedAt ?? null, lang)
   const translation = state.kind === 'ready' && state.summary.translation?.language === lang ? state.summary.translation : null
+  const claim = state.kind === 'ready' ? state.summary.claim?.trim() : null
+  const stance = state.kind === 'ready' ? translation?.stance?.trim() || state.summary.stance?.trim() : null
+  const reasons = state.kind === 'ready' ? translation?.reasons?.trim() || state.summary.reasons?.trim() : null
 
   return (
     <section
       role="region"
       aria-labelledby={titleId}
-      className="space-y-5 rounded-none border border-ink bg-surface p-4 md:p-6"
+      className="min-w-0 space-y-5 rounded-none border border-ink bg-surface p-4 md:p-6 lg:flex-1"
     >
       <header className="space-y-4">
         <div className="flex items-start gap-3.5 md:gap-4">
           <div className="min-w-0 flex-1 space-y-1">
+            <p className="type-note text-ink-soft">{t('chat.summary.ended')}</p>
             <h2 id={titleId} className="type-h2 text-ink">
               {t('chat.summary.title')}
             </h2>
             {topicTitle ? (
               <p className="type-body-strong wrap-break-word text-ink">{topicTitle}</p>
             ) : null}
-            {classroomName || typeof turnCount === 'number' || completed ? (
+            {classroomName || classroomActivity || typeof turnCount === 'number' || ended || completed ? (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
                 {classroomName ? <Meta icon={School} variant="bibliographic" value={classroomName} /> : null}
                 {typeof turnCount === 'number' ? (
                   <Meta icon={MessageSquare} variant="bibliographic" value={t('chat.round', { count: turnCount })} />
+                ) : null}
+                {ended && endedAt ? (
+                  <Meta icon={Calendar} variant="bibliographic" value={
+                    <time dateTime={endedAt}>{t('chat.summary.endedAt', { date: ended })}</time>
+                  } />
+                ) : null}
+                {classroomActivity ? (
+                  <Meta icon={Eye} variant="bibliographic" value={t('chat.summary.teacherVisibility')} />
                 ) : null}
                 {completed ? (
                   <Meta icon={Calendar} variant="bibliographic" value={t('chat.summary.completedAt', { date: completed })} />
@@ -81,6 +101,13 @@ export function SummaryPanel({
             ) : null}
           </div>
         </div>
+        {onRetryDetail ? (
+          <Alert kind="error" className="space-y-2">
+            <p>{t('chat.summary.detailError')}</p>
+            <Button variant="quiet" onClick={onRetryDetail}>{t('common.retry')}</Button>
+          </Alert>
+        ) : null}
+        {stage ? <ResponsiveStageScale stage={stage} /> : null}
         <div aria-hidden="true" className="space-y-0.5">
           <div className="border-b border-ink" />
           <div className="border-b border-ink" />
@@ -150,24 +177,27 @@ export function SummaryPanel({
 
         {state.kind === 'ready' ? (
           <>
-            {state.summary.claim ? (
+            {!claim && !stance && !reasons ? (
+              <p className="type-body text-ink-soft">{t('chat.summary.empty')}</p>
+            ) : null}
+            {claim ? (
               <div data-vedute-claim="" className="border-l-[3px] border-ink bg-paper px-4 py-3.5">
                 <p className="type-note text-ink-soft">{t('chat.summary.claim')}</p>
-                <p className="type-h3 mt-1 wrap-break-word text-ink">{state.summary.claim}</p>
+                <p className="type-h3 mt-1 wrap-break-word text-ink">{claim}</p>
               </div>
             ) : null}
 
-            {(translation?.stance ?? state.summary.stance) || (translation?.reasons ?? state.summary.reasons) ? (
+            {stance || reasons ? (
               <div className="space-y-4">
                 <SummaryIconRow
                   icon={ShieldCheck}
                   label={t('chat.summary.stance')}
-                  text={translation?.stance ?? state.summary.stance}
+                  text={stance}
                 />
                 <SummaryIconRow
                   icon={Lightbulb}
                   label={t('chat.summary.reasons')}
-                  text={translation?.reasons ?? state.summary.reasons}
+                  text={reasons}
                 />
               </div>
             ) : null}
@@ -193,7 +223,7 @@ export function SummaryPanel({
   )
 }
 
-function SummaryIconRow({ icon: Icon, label, text }: { icon: LucideIcon; label: string; text: string | null }) {
+function SummaryIconRow({ icon: Icon, label, text }: { icon: LucideIcon; label: string; text: string | null | undefined }) {
   if (!text) return null
   return (
     <div className="flex items-start gap-3">

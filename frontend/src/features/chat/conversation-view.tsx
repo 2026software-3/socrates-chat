@@ -3,7 +3,7 @@ import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMess
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
-import { ArrowRight, Flag } from 'lucide-react'
+import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
@@ -29,6 +29,7 @@ import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
+import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
@@ -153,6 +154,13 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   }, [loaded.id, runtime])
 
   const ended = status === 'ended'
+  // 同頁結束時才補讀最終回合數與時間。失敗時可單獨重試，不重建對話串或總結。
+  const needsFinalDetail = ended && detail.status !== 'ended'
+  const finalDetail = useServerResource(
+    needsFinalDetail ? `/api/conversations/${detail.id}?language=${lang}` : null,
+    api.get<ConversationDetail>,
+  )
+  const saved = detail.status === 'ended' ? detail : finalDetail.data
   const messageEdit = useMessageEdit({
     conversationId: loaded.id,
     enabled: !ended && !detail.classroom_archived,
@@ -167,6 +175,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const viewport = useRef<HTMLDivElement>(null)
   const endedTitle = useRef<HTMLHeadingElement>(null)
   const endedSummary = useRef<HTMLElement>(null)
+  const [radarDetail, setRadarDetail] = useState<HTMLElement | null>(null)
   const completionTarget = useRef<'review' | 'summary'>('review')
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
@@ -197,6 +206,12 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     endedSummary.current?.focus({ preventScroll: true })
   }
 
+  function reviewConversation() {
+    if (viewport.current) viewport.current.scrollTop = 0
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0
+    endedTitle.current?.focus({ preventScroll: true })
+  }
+
   function dismissCompletion(target: 'review' | 'summary') {
     completionTarget.current = target
     setCompletionOpen(false)
@@ -204,7 +219,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   function restoreCompletionFocus() {
     if (completionTarget.current === 'summary') goToSummary()
-    else endedTitle.current?.focus({ preventScroll: true })
+    else reviewConversation()
   }
 
   const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
@@ -228,7 +243,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     </div>
   )
   const report = (
-    <VeduteButton variant="link" className="dialogue-report" asChild>
+    <VeduteButton variant="link" className="dialogue-report whitespace-normal" asChild>
       <Link to={reportPath}>{t('complaints.report')}</Link>
     </VeduteButton>
   )
@@ -293,28 +308,51 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         />
       </div>
         {ended ? (
-          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
+          <section
+            ref={endedSummary}
+            tabIndex={-1}
+            aria-label={t('chat.end.summary')}
+            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:max-w-262 lg:flex-row lg:items-start lg:py-10"
+          >
             <SummaryPanel
               conversationId={detail.id}
               topicTitle={detail.title}
-              turnCount={detail.turn_count}
+              turnCount={saved?.status === 'ended' ? saved.turn_count : undefined}
+              onRetryDetail={needsFinalDetail && finalDetail.error !== undefined && !finalDetail.loading ? finalDetail.reload : undefined}
+              classroomActivity={detail.activity_id != null}
+              stage={saved?.status === 'ended' ? saved.stage : stage}
               classroomName={detail.classroom_name}
-              endedAt={detail.ended_at}
+              endedAt={saved?.ended_at}
               pollMs={pollMs}
               maxPollMs={maxPollMs}
               onReadyChange={setSummaryReady}
             />
-            {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
-            {report}
-            {summaryReady ? (
-              <div className="flex justify-end pt-2">
-                <VeduteButton asChild variant="primary" className="w-full sm:w-auto">
+            <div className="flex min-w-0 flex-col gap-3 lg:w-94 lg:shrink-0">
+              {summaryReady ? (
+                <>
+                  <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} />
+                  <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} />
+                </>
+              ) : null}
+              <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
+                <Eye aria-hidden />{t('chat.summary.reviewConversation')}
+              </VeduteButton>
+              <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+              {radarDetail ? (
+                <VeduteButton variant="quiet" className="whitespace-normal" onClick={() => {
+                  radarDetail.scrollIntoView({ block: 'center' })
+                  radarDetail.focus({ preventScroll: true })
+                }}>
+                  <ChartColumn aria-hidden />{t('chat.summary.radarDetails')}
+                </VeduteButton>
+              ) : null}
+              {report}
+              {summaryReady ? (
+                <VeduteButton asChild variant="primary" className="w-full">
                   <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
                 </VeduteButton>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </section>
         ) : null}
       </div>

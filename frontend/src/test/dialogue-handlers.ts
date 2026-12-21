@@ -1,6 +1,7 @@
 import { delay, http, HttpResponse } from 'msw'
 import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat/test-data'
 import type { ArgumentNode } from '@/features/chat/argument-tree-panel'
+import { recommendationReady } from './recommendations-data'
 
 const encoder = new TextEncoder()
 const first = '如果交換位置，你還會採用同一個判斷標準嗎？'
@@ -13,7 +14,8 @@ const initialMessages = [
   makeMessage({ id: 'preview-5', role: 'ai', content: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？' }),
 ]
 const history = Array.from({ length: 8 }, (_, index) => initialMessages.map((entry) => ({ ...entry, id: `${index}-${entry.id}` }))).flat()
-const endPreviews = ['dialogue-end', 'dialogue-end-error']
+const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es']
+const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', ...resultPreviews]
 const treeRoot: ArgumentNode = {
   id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
   evidence: '應考量不同選擇可能造成的傷害。', parent: null, relation: null, origin: 'user',
@@ -77,23 +79,34 @@ export const dialogueHandlers = [
     const messages = scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38) : initialMessages
     const id = `dialogue-${scenario}`
     const ended = endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended'
+    if (ended && scenario === 'detail-retry' && !sessionStorage.getItem('detail-failed')) {
+      sessionStorage.setItem('detail-failed', '1')
+      return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
+    }
+    const showResults = ended && resultPreviews.includes(id)
     return HttpResponse.json(makeDetail({
-      id, title, language, activity_id: 'act-1',
+      id, title, language, activity_id: scenario === 'detail-retry' ? null : 'act-1',
       ...(ended ? { status: 'ended', ended_at: '2026-03-05T09:00:00Z' } : {}),
       turn_count: scenario === 'wrap' ? 15 : messages.filter((part) => part.role === 'student').length,
-      stage: scenario === 'wrap' ? 3 : 1, converge_ready: scenario === 'wrap',
+      ...(showResults ? { classroom_name: '合成 A 班' } : {}),
+      stage: scenario === 'wrap' ? 3 : showResults ? 2 : 1, converge_ready: scenario === 'wrap',
     }, messages))
   }),
   ...endPreviews.flatMap((id) => {
     const path = `/api/conversations/${id}`
-    const summary = makeSummary({ stance: '合成立場：減少傷害', reasons: '合成理由：同時考量責任。' })
+    const summary = makeSummary({
+      ...(resultPreviews.includes(id) ? { claim: '選擇傷害較少的方案，也要為自己的決定負責。' } : {}),
+      stance: '合成立場：減少傷害', reasons: '合成理由：同時考量責任。',
+    })
     return [
       http.post(`${path}/end`, () => {
         if (id.endsWith('-error')) return HttpResponse.json({ error: { code: 'reply_in_progress', request_id: 'dialogue-e2e' } }, { status: 409 })
         sessionStorage.setItem(id, 'ended')
         return HttpResponse.json(summary, { status: 202 })
       }),
-      http.get(`${path}/summary`, () => HttpResponse.json(summary)),
+      http.get(`${path}/summary`, () => HttpResponse.json(id === 'dialogue-detail-retry'
+        ? makeSummary({ claim: null, stance: null, reasons: null })
+        : summary)),
       http.get(`${path}/radar`, () => HttpResponse.json(makeRadar())),
       http.get(`${path}/argument-tree`, () => HttpResponse.json({
         status: 'ready', tree: { topic_id: 't1', title: '電車難題', node_count: 3, review_status: 'ready', root: treeRoot },
@@ -101,6 +114,8 @@ export const dialogueHandlers = [
       })),
     ]
   }),
+  ...resultPreviews.map((id) => http.get(`/api/conversations/${id}/recommendations`, () =>
+    HttpResponse.json(recommendationReady))),
   http.post('/api/conversations/dialogue-:scenario/messages', async ({ params, request }) => {
     const { content } = await request.json() as { content: string }
     return stream(request.signal, String(params.scenario), makeMessage({ id: 'preview-sent', content }))

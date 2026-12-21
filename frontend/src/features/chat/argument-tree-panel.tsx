@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { Network, X } from 'lucide-react'
+import { Button } from '@/components/vedute/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { usePollJob } from '@/lib/ai-jobs'
@@ -88,10 +89,13 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
       setOpen(next)
     }}>
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={busy}>{t('chat.tree.button')}</Button>
+        <Button variant="quiet" disabled={busy}><Network aria-hidden />{t('chat.tree.button')}</Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
+      <DialogContent showCloseButton={false} className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+        <DialogClose asChild>
+          <Button variant="icon" aria-label={t('chat.tree.close')} className="absolute top-2 right-2"><X aria-hidden /></Button>
+        </DialogClose>
+        <DialogHeader className="pr-11">
           <DialogTitle>{t('chat.tree.title')}</DialogTitle>
           <DialogDescription>{t('chat.tree.note')}</DialogDescription>
         </DialogHeader>
@@ -102,7 +106,7 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
           <Alert variant="destructive" role="alert">
             <AlertTitle>{t('chat.tree.failed')}</AlertTitle>
             {state.kind === 'error' ? <AlertDescription>{errorText(t, state.error)}</AlertDescription> : null}
-            <Button variant="outline" className="mt-3" onClick={() => restart({ spec: treeSpec(conversationId, true) })}>
+            <Button variant="quiet" className="mt-3" onClick={() => restart({ spec: treeSpec(conversationId, true) })}>
               {t('chat.tree.retry')}
             </Button>
           </Alert>
@@ -110,7 +114,7 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
         {state.kind === 'slow' ? (
           <Alert role="status">
             <AlertTitle>{t('chat.tree.slow')}</AlertTitle>
-            <Button variant="outline" className="mt-3" onClick={() => restart({})}>
+            <Button variant="quiet" className="mt-3" onClick={() => restart({})}>
               {t('chat.tree.check')}
             </Button>
           </Alert>
@@ -144,7 +148,7 @@ function TreeNode({ node, root = false }: { node: ArgumentNode; root?: boolean }
         </svg>
       ) : null}
       <details open className="mb-3 rounded-lg border bg-card p-3">
-        <summary className="cursor-pointer break-words text-sm font-medium">
+        <summary className="min-h-11 cursor-pointer break-words text-sm font-medium">
           <span>{node.label}</span>
           <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
             <Badge variant={root ? 'default' : 'secondary'}>{t(kindKey)}</Badge>
