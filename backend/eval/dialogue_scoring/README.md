@@ -23,7 +23,8 @@
 其餘公式與參數保持既有值。這些數值未經校準。
 不應將 F 解讀成已校準機率、完成率或人格評分。
 [`local-research-parameters-novelty.json`](local-research-parameters-novelty.json) 是同一組設定加上
-全場新意預算 `novelty_tau=100`（2026-12-21，待需求方確認），讓一直開新維度的對話也一定收得了尾。
+全場新意預算 `novelty_tau=150`，並把收尾門檻提高到 `ready_threshold=0.85`、`stagnation_threshold=0.9`
+（2026-12-21，待需求方確認）：讓一直開新維度的對話也一定收得了尾，收尾時約 15 回合。τ=150 這組尚未以模擬驗證。
 
 啟動與測試見 [local-testing.md](local-testing.md)。
 固定人工案例見 [local-event-cases.md](local-event-cases.md)。

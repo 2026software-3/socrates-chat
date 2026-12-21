@@ -1414,3 +1414,19 @@ fn the_novelty_budget_is_optional_and_validated() {
         assert_eq!(p.validate().is_ok(), valid, "{tau}");
     }
 }
+
+/// 建議的新意預算參數檔（`local-research-parameters-novelty.json`）讀得進來且合法：
+/// 部署時整份貼進 `EXPLORATION_PARAMETERS_JSON`，不合法會讓服務起不來。
+#[test]
+fn the_suggested_novelty_parameters_are_valid() {
+    let parameters: Parameters = serde_json::from_str(include_str!(
+        "../eval/dialogue_scoring/local-research-parameters-novelty.json"
+    ))
+    .unwrap();
+    parameters.validate().unwrap();
+    assert!(parameters.novelty_tau.is_some());
+    let base = research_parameters();
+    assert_ne!(parameters.version, base.version);
+    assert!(parameters.ready_threshold > base.ready_threshold);
+    assert!(parameters.stagnation_threshold > base.stagnation_threshold);
+}

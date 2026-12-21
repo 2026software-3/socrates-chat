@@ -969,7 +969,7 @@ Given / When / Then：
 - 這回合所有進展（含新核心主張、解決矛盾、改寫立場、結清債務）對 H 的作用再乘上 e^(−W/novelty_tau)。
 - 學生照樣可以開新的維度，線、事件、P、D 與雷達圖都照算；只是越後面開的新線越不會把 H 拉回去。
 - 收斂保證：有進展的回合一定新增權重至少 min(event_weights) 的事件，折扣單調趨近 0；折扣低於 1 − stagnation_threshold 之後 H 等比收斂到門檻以上，伺服器一定會判定可收尾（不設固定回合上限）。被拒收的回合不更新 H，照舊。
-- 沒設定時停用，序列化不變；和其他研究參數一樣只能在 local-active 或指定教室使用。參數只套用在設定後新建立的對話。建議值見 `backend/eval/dialogue_scoring/local-research-parameters-novelty.json`（`novelty_tau=100`）。
+- 沒設定時停用，序列化不變；和其他研究參數一樣只能在 local-active 或指定教室使用。參數只套用在設定後新建立的對話。建議值見 `backend/eval/dialogue_scoring/local-research-parameters-novelty.json`：`novelty_tau=150`，並把收尾門檻提高到 `ready_threshold=0.85`、`stagnation_threshold=0.9`，讓收尾落在約 15 回合（外部盲評 26 場顯示 13～18 回合品質最好，12 回合以下多被評為太短、24 回合以上多被評為太長）。τ=150 這組尚未以模擬驗證；鄰近的 τ=200 實測收尾平均 16.3 回合（8 場）。
 - 同時發現但未採用：AI 剛問的那一題綁著的債務在學生回答前就計入 D，只要 AI 有在提問 F 就被壓著。讓它寬限一回合會使所有對話提早到第 5～7 回合就可收尾，要搭配重新校準收尾門檻，留待之後討論。
 
 ## ADDC v0.3 Phase A 本地探索策略（2026-12-03）
