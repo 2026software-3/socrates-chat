@@ -202,6 +202,18 @@ test('student cannot access either management route', async ({ page, loginAs }, 
   expect(reads).toEqual([])
 })
 
+test('switching classrooms by keyboard keeps focus on the picker', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, 'teacher')
+  await picker(page).press('Enter')
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await expect(picker(page)).toContainText('合成封存教室')
+  await expect(picker(page)).toBeFocused()
+})
+
 test('the no-classroom management link has a full touch target', async ({ page, loginAs }) => {
   await loginAs('teacher')
   await open(page, 'teacher', 'no-classrooms')
@@ -226,8 +238,21 @@ test('mobile teacher checks import, removal and permanent deletion confirmation'
   await expect44(copyAll)
   await copyAll.press('Enter')
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`${ACCOUNT_NUMBER},${ACCOUNT_PASSWORD}`)
+  // 臨時密碼只顯示一次：Escape、點背景都先確認，取消後密碼還在
+  const password = page.getByText(ACCOUNT_PASSWORD, { exact: true })
+  const closing = page.getByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })
   await page.keyboard.press('Escape')
+  await expect(closing).toBeVisible()
+  await recordDialog(page, closing, 'import-close-mobile')
+  await closing.getByRole('button', { name: '取消' }).press('Enter')
+  await expect(closing).toHaveCount(0)
+  await expect(password).toBeVisible()
+  await page.mouse.click(2, 2)
+  await expect(closing).toBeVisible()
+  await closing.getByRole('button', { name: '已複製，關閉' }).press('Enter')
+  await expect(closing).toHaveCount(0)
   await expect(imported).toHaveCount(0)
+  await expect(password).toHaveCount(0)
   await expect(add).toBeFocused()
 
   let removals = 0

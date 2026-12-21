@@ -382,6 +382,18 @@ describe('RosterPage', () => {
     expect(await screen.findByRole('heading', { name: '臨時密碼（新帳號）' })).toBeInTheDocument()
     expect(screen.getByText('12345678A')).toBeInTheDocument()
     expect(screen.getByText('ABCD2345WXYZ')).toBeInTheDocument()
+
+    // Escape 不會直接丟掉密碼：先問，取消就留在原畫面
+    await userEvent.keyboard('{Escape}')
+    const confirm = await screen.findByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })
+    await userEvent.click(within(confirm).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByText('ABCD2345WXYZ')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '關閉匯入學生名單' }))
+    await userEvent.click(await screen.findByRole('button', { name: '已複製，關閉' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText('ABCD2345WXYZ')).not.toBeInTheDocument()
   })
 
   it('does not offer password reset to a plain teacher', async () => {
@@ -496,8 +508,11 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await userEvent.type(screen.getByRole('searchbox'), 'a')
     await selectClassroom('2026 秋季班')
+    expect(screen.getByRole('searchbox')).toHaveValue('')
     expect(await screen.findByText('zoe@example.com')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '教室' })).toHaveFocus())
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '2026 秋季班 的學生名單' })).toBeInTheDocument()
     await openImport()

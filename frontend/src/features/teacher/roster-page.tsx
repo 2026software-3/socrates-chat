@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Field } from '@/components/vedute/field'
 import { Textarea as VeduteTextarea } from '@/components/vedute/textarea'
 import { Meta } from '@/components/vedute/meta'
@@ -36,11 +37,13 @@ import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/l
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
-function ImportPanel({ classroomId, readOnly, onImported, onPendingChange }: {
+function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentialsChange }: {
   classroomId: string
   readOnly: boolean
   onImported: () => void
-  onPendingChange?: (pending: boolean) => void
+  onPendingChange: (pending: boolean) => void
+  /** 畫面上是否有只顯示這一次的臨時密碼。 */
+  onCredentialsChange: (shown: boolean) => void
 }) {
   const t = useT()
   const [text, setText] = useState('')
@@ -76,14 +79,16 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange }: {
     }
     busy.current = true
     setPending(true)
-    onPendingChange?.(true)
+    onPendingChange(true)
     setError(undefined)
     setResult(undefined)
+    onCredentialsChange(false)
     try {
       const r = await api.post<RosterImportResult>(`/api/classrooms/${classroomId}/roster/import`, {
         text,
       })
       setResult(r)
+      onCredentialsChange((r.credentials?.length ?? 0) > 0)
       setText('')
       onImported()
     } catch (err) {
@@ -91,7 +96,7 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange }: {
     } finally {
       busy.current = false
       setPending(false)
-      onPendingChange?.(false)
+      onPendingChange(false)
     }
   }
 
@@ -250,7 +255,6 @@ export function RosterPage() {
       ) : null}
       {list && list.length > 0 && current ? (
         <ClassroomRoster
-          key={current.id}
           classroom={current}
           classroomPicker={
             <Select
@@ -318,6 +322,14 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   const [confirmText, setConfirmText] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
+  // 換教室時清掉上一間的搜尋與錯誤；不用 key 重建整塊，教室下拉才留得住鍵盤焦點。
+  const [shownId, setShownId] = useState(classroom.id)
+  if (shownId !== classroom.id) {
+    setShownId(classroom.id)
+    setInput('')
+    setQuery('')
+    setActionError(undefined)
+  }
   const busy = useRef(false)
   const importTrigger = useRef<HTMLButtonElement>(null)
   const accountTrigger = useRef<HTMLElement | null>(null)
@@ -443,6 +455,19 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
 
   const [importing, setImporting] = useState(false)
   const [importPending, setImportPending] = useState(false)
+  const [credentialsShown, setCredentialsShown] = useState(false)
+  const [confirmingClose, setConfirmingClose] = useState(false)
+  // 臨時密碼只顯示這一次，關掉就拿不回來，所以先確認再關。
+  function closeImport() {
+    if (importPending) return
+    if (credentialsShown) setConfirmingClose(true)
+    else setImporting(false)
+  }
+  function discardCredentials() {
+    setConfirmingClose(false)
+    setCredentialsShown(false)
+    setImporting(false)
+  }
   const onImported = () => {
     setActionError(undefined)
     roster.reload()
@@ -594,7 +619,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
         </div>
       ) : null}
 
-      <Dialog open={importing && !classroom.is_archived} onOpenChange={(open) => { if (!importPending) setImporting(open) }}>
+      <Dialog open={importing && !classroom.is_archived} onOpenChange={(open) => { if (!open) closeImport() }}>
         <DialogContent
           className="max-h-dvh overflow-y-auto"
           showCloseButton={classroomDetail}
@@ -616,9 +641,17 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
             <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
             <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
           </DialogHeader>
-          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={classroomDetail ? undefined : setImportPending} />
+          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={setImportPending} onCredentialsChange={setCredentialsShown} />
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={confirmingClose}
+        onOpenChange={setConfirmingClose}
+        title={t('teacher.roster.credsCloseTitle')}
+        description={t('teacher.roster.credsCloseBody')}
+        confirmLabel={t('teacher.roster.credsCloseConfirm')}
+        onConfirm={discardCredentials}
+      />
       <ResetPasswordDialog target={toReset} onClose={() => {
         setToReset(undefined)
         if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
