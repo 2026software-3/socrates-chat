@@ -6,7 +6,8 @@ use serde_json::Value;
 use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 
-const GOOD: &str = r#"{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-P1","kind":"premise","label":"節省時間","source_round":1,"evidence":"可以省時。","parent":"TREE-C0","relation":"support","origin":"user"}]}"#;
+const GOOD: &str = r#"{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-P1","kind":"premise","label":"節省時間","source_round":1,"evidence":"可以省時。","parent":"TREE-C0","relation":"support","origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
+const SHIFTED: &str = r#"{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-H0","kind":"claim","label":"原立場：支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-C0","kind":"claim","label":"目前立場：不使用工具","source_round":2,"evidence":"後來我改成不要使用工具。","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"original","root_id":"TREE-H0"},{"status":"current","root_id":"TREE-C0"}],"transitions":[{"from_root":"TREE-H0","to_root":"TREE-C0","source_round":2,"evidence":"後來我改成不要使用工具。","label":"從支持使用轉為不使用"}]}"#;
 
 async fn fixture(pool: &PgPool, ai: Arc<FakeAi>) -> (Router, Actors, String) {
     let app = test_app_with_ai(pool.clone(), ai);
@@ -64,7 +65,12 @@ async fn owner_generates_validated_tree_and_reads_it_after_reloading(pool: PgPoo
     assert_eq!(tree["tree"]["node_count"], 2);
     assert_eq!(tree["tree"]["root"]["id"], "TREE-C0");
     assert!(tree["completed_at"].is_string());
-    assert!(tree["prompt_version"].as_str().unwrap().contains("v2.1.1"));
+    assert!(
+        tree["prompt_version"]
+            .as_str()
+            .unwrap()
+            .ends_with("v3/zh-TW")
+    );
     assert_eq!(
         request(&app, "POST", Some(&a.student), &conv).await.0,
         StatusCode::OK
@@ -91,6 +97,31 @@ async fn owner_generates_validated_tree_and_reads_it_after_reloading(pool: PgPoo
     assert!(!reqs[0].messages[0].content.contains("user@example.com"));
     assert!(payload.get("student_name").is_none());
     assert!(payload["rounds"][0].get("source_message_indices").is_none());
+}
+
+#[sqlx::test]
+async fn two_roots_and_transition_are_saved_without_rejection(pool: PgPool) {
+    let ai = FakeAi::with(vec![Reply(vec![SHIFTED])]);
+    let (app, a, conv) = fixture(&pool, ai).await;
+    let id = conv.parse::<uuid::Uuid>().unwrap();
+    sqlx::query(
+        "INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'ai', '後來怎麼想？')",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_student_message(&pool, &conv, "後來我改成不要使用工具。").await;
+    assert_eq!(
+        request(&app, "POST", Some(&a.student), &conv).await.0,
+        StatusCode::ACCEPTED
+    );
+    let result = settled(&app, &a.student, &conv).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(result["tree"]["root"]["id"], "TREE-C0");
+    assert_eq!(result["tree"]["original_root"]["id"], "TREE-H0");
+    assert_eq!(result["tree"]["transitions"][0]["from_root"], "TREE-H0");
+    assert_eq!(result["tree"]["node_count"], 2);
 }
 
 #[sqlx::test]
