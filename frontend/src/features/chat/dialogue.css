@@ -87,3 +87,12 @@
   .dialogue-thinking { animation: none; background: none; -webkit-text-fill-color: currentColor; }
   .dialogue-caret, .dialogue-ink-in { animation: none; }
 }
+
+/* 語音對話的條狀波形（#1025）：不量音量，只表示正在收音或播放 */
+.vedute-voice-wave > span { transform-origin: center; animation: voice-wave 1s ease-in-out infinite; }
+.vedute-voice-wave > span:nth-child(2n) { animation-delay: 160ms; }
+.vedute-voice-wave > span:nth-child(3n) { animation-delay: 320ms; }
+@keyframes voice-wave { 50% { transform: scaleY(0.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .vedute-voice-wave > span { animation: none; }
+}

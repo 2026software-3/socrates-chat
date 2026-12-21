@@ -11,7 +11,7 @@
 同時符合以下條件的動態維度（`local_active`）對話：
 
 1. 參數版本等於 `--parameter-version`（建立時的參數快照）。
-2. 對照組的提示詞版本是 `--control-prompt`（預設 `addc-local-v0.2.10`），策略組是 `--strategy-prompt`（預設 `addc-local-v0.3.1-phase-a`）。這兩個版本的基底提示詞相同。2026-12-20 起新對話改用開放式提問的 `addc-local-v0.2.11`／`addc-local-v0.3.2-phase-a`（基底同樣相同），分析這批要加 `--control-prompt addc-local-v0.2.11 --strategy-prompt addc-local-v0.3.2-phase-a`，`--since` 用部署時間，不和舊批混算。同日稍後重寫的 `addc-socratic-v1`／`addc-socratic-v1-phase-a` 上線後，再改用 `--control-prompt addc-socratic-v1 --strategy-prompt addc-socratic-v1-phase-a`，`--since` 用該次部署時間。
+2. 對照組的提示詞版本是 `--control-prompt`（預設 `addc-local-v0.2.10`），策略組是 `--strategy-prompt`（預設 `addc-local-v0.3.1-phase-a`）。這兩個版本的基底提示詞相同。2026-12-20 起新對話改用開放式提問的 `addc-local-v0.2.11`／`addc-local-v0.3.2-phase-a`（基底同樣相同），分析這批要加 `--control-prompt addc-local-v0.2.11 --strategy-prompt addc-local-v0.3.2-phase-a`，`--since` 用部署時間，不和舊批混算。同日稍後重寫的 `addc-socratic-v1`／`addc-socratic-v1-phase-a` 上線後，再改用 `--control-prompt addc-socratic-v1 --strategy-prompt addc-socratic-v1-phase-a`，`--since` 用該次部署時間。之後的 `addc-socratic-v2`／`addc-socratic-v2-phase-a` 同理，各版本分開分析。
 3. 在 `--since`（A/B 開始時間，即改成 `ab` 後重建 app 的時間）之後建立。
 4. 狀態裡記有分組（`state->'strategy_ab'->>'arm'`）。只開 `semantic` 時建立的對話沒有分組紀錄，不會混進來。
 

@@ -4,7 +4,7 @@
 //! 不連資料庫，也不呼叫 AI：模型呼叫與扮演學生交給外部腳本（`scripts/addc-sim/`），
 //! 兩邊透過 stdin／stdout 一行一個 JSON 交換。每個請求回一行 JSON；錯誤回 `{"error": "..."}`。
 //!
-//! - `{"cmd":"new","id":"s1","version":"addc-socratic-v1","language":"zh-TW","title":"...","parameters":{...}}`
+//! - `{"cmd":"new","id":"s1","version":"addc-socratic-v2","language":"zh-TW","title":"...","parameters":{...}}`
 //! - `{"cmd":"request","id":"s1","history":[{"role":"student"|"ai","content":"..."}]}`：最後一則必須是學生；
 //!   回 `{"system","messages","schema","schema_name"}`，照正式環境的結構化串流組成。
 //! - `{"cmd":"apply","id":"s1","reply":"...","exploration":{...}|null}`：照 `exploration_store::save` 驗證並更新帳本，

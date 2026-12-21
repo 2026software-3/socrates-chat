@@ -28,7 +28,7 @@ export function ScorePlot({ metric, label, rows, threshold }: {
   const path = rows.map((row, index) => {
     const value = sample(row)
     if (value === null) return ''
-    const connected = index > 0 && sample(rows[index - 1]) !== null
+    const connected = index > 0 && sample(rows[index - 1]!) !== null
     return `${connected ? 'L' : 'M'}${x(row.revision)},${y(value)}`
   }).join(' ')
   return <section className="rounded border p-2">

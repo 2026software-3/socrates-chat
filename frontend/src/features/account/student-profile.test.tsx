@@ -79,7 +79,7 @@ describe('student profile card', () => {
     expect(within(card).getByText(/合成 A 班/)).toBeInTheDocument()
     expect(within(card).getByText(/合成 B 班/)).toBeInTheDocument()
     expect(within(card).getByText(/已封存/)).toBeInTheDocument()
-    await userEvent.click(screen.getAllByRole('button', { name: '說明' })[0])
+    await userEvent.click(screen.getAllByRole('button', { name: '說明' })[0]!)
     expect((await screen.findAllByText('個人資料僅教師與本人可見。')).length).toBeGreaterThan(0)
   })
 

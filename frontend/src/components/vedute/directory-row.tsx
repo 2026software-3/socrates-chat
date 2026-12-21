@@ -83,7 +83,7 @@ export function DirectoryRow({
       <div className="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-4">
         <div className={cn(column, 'flex min-w-0 flex-1 flex-col gap-1.5', secondaryAction && 'max-md:pr-11')}>
           <div className="flex items-center gap-x-2.5">
-            <div className="type-h3 min-w-0 line-clamp-2 text-ink">{title}</div>
+            <div className="type-h3 min-w-0 line-clamp-2 wrap-anywhere text-ink">{title}</div>
             {status && <div className="shrink-0">{status}</div>}
           </div>
           {meta && (
