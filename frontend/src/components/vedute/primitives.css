@@ -47,7 +47,7 @@
 .vedute-switch:focus-visible,
 .vedute-tab:focus-visible,
 .vedute-tab-content:focus-visible {
-  @apply ring-0 outline-2 outline-offset-2 outline-chalk;
+  @apply ring-0 outline-2 outline-offset-2 outline-solid outline-chalk;
 }
 
 .vedute-button[data-vedute-variant="primary"] {

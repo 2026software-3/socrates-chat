@@ -50,8 +50,9 @@ export function mockClassrooms(worker: SetupWorker, scenario: 'management' | 'er
     ),
     http.delete<{ id: string }, { confirm_name: string }>('/api/classrooms/:id', async ({ params, request }) => {
       const index = rooms.findIndex(({ id }) => id === params.id)
-      if (index < 0) return error(404, 'not_found')
-      if ((await request.json()).confirm_name !== rooms[index].name) return error(400, 'invalid_confirmation')
+      const room = rooms[index]
+      if (!room) return error(404, 'not_found')
+      if ((await request.json()).confirm_name !== room.name) return error(400, 'invalid_confirmation')
       rooms.splice(index, 1)
       return new HttpResponse(null, { status: 204 })
     }),

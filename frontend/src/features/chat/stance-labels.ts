@@ -24,7 +24,8 @@ export function labelLines(name: string): string[] {
   } else {
     for (let i = 0; i < glyphs.length; i += width) lines.push(glyphs.slice(i, i + width).join(''))
   }
-  if (lines.length <= 2) return lines
-  const second = Array.from(lines[1])
-  return [lines[0], `${second.slice(0, Math.max(1, width - 1)).join('')}…`]
+  const [first, secondLine, third] = lines
+  if (first === undefined || secondLine === undefined || third === undefined) return lines
+  const second = Array.from(secondLine)
+  return [first, `${second.slice(0, Math.max(1, width - 1)).join('')}…`]
 }

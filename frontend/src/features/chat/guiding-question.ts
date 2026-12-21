@@ -5,5 +5,5 @@ export function pickGuidingQuestion(conversationId: string, questions: string[])
     h ^= conversationId.charCodeAt(i)
     h = Math.imul(h, 16777619)
   }
-  return questions[(h >>> 0) % questions.length]
+  return questions[(h >>> 0) % questions.length] ?? null
 }

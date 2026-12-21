@@ -1228,6 +1228,10 @@ fn the_socratic_prompt_only_allows_a_questionless_reply_when_the_server_may_clos
     let closing = local_prompt(&context, "Synthetic topic", "zh-TW");
     assert!(closing.contains("close this turn by default"));
     assert!(closing.contains("restate only what the student actually said"));
+    assert!(
+        closing.contains("retrace the main line of the whole discussion"),
+        "the closing reply reviews the whole discussion, not just the last exchange"
+    );
     assert!(!closing.contains("End your reply with exactly one question"));
     assert!(
         closing_guard(&context).is_none(),

@@ -37,14 +37,14 @@ it('keeps the radar axis cutoff configurable for local experiments', async () =>
 })
 it('marks a line the student has since replaced as revised and keeps it on the map', async () => {
   const view = make(3)
-  view.axes[0].status = 'superseded'
+  view.axes[0]!.status = 'superseded'
   renderApp(<ExplorationChart view={view} />)
   await screen.findByText('探索成果')
   expect(screen.getAllByTestId('exploration-axis')).toHaveLength(3)
   const marks = screen.getAllByTestId('exploration-superseded')
   expect(marks).toHaveLength(1)
   expect(marks[0]).toHaveTextContent('已修正')
-  expect(screen.getAllByTestId('exploration-axis')[0]).toContainElement(marks[0])
+  expect(screen.getAllByTestId('exploration-axis')[0]).toContainElement(marks[0]!)
 })
 
 it('describes autonomous model termination without claiming the old closing rules were used', async () => {
@@ -55,7 +55,7 @@ it('describes autonomous model termination without claiming the old closing rule
 it('shows uncapped axis evidence above 100 without a percentage denominator or clipping', async () => {
   mockMe(makeMe({ student: true }))
   const view = make(1)
-  view.axes[0].score = 185
+  view.axes[0]!.score = 185
   renderApp(<ExplorationChart view={{ ...view, axis_cap: null }} />)
   expect(await screen.findByText('核心論點0: 185')).toBeInTheDocument()
   expect(screen.getAllByTestId('exploration-axis')).toHaveLength(1)

@@ -21,8 +21,9 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
   }
   const polygon = (radii: number[]) => radii.map((radius, i) => point(i, radius).map((v) => v.toFixed(1)).join(',')).join(' ')
   const radius = (score: number) => (100 * (score + 2)) / 4
-  const complete = dimensions.every((d) => scores[d.id] !== undefined)
-  const empty = dimensions.every((d) => scores[d.id] === undefined)
+  const orderedScores = dimensions.map((dimension) => scores[dimension.id])
+  const complete = orderedScores.every((score) => score !== undefined)
+  const empty = orderedScores.every((score) => score === undefined)
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground text-sm">{t('chat.stance.note')}</p>
@@ -34,10 +35,10 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
             const [x, y] = point(i, 100)
             return <line key={d.id} x1={220} y1={160} x2={x} y2={y} className="stroke-border" />
           })}
-          {complete ? <polygon data-testid="radar-shape" points={polygon(dimensions.map((d) => radius(scores[d.id])))} className="fill-primary/25 stroke-primary" strokeWidth={2} /> : dimensions.map((d, i) => {
+          {complete ? <polygon data-testid="radar-shape" points={polygon(orderedScores.map(radius))} className="fill-primary/25 stroke-primary" strokeWidth={2} /> : dimensions.map((d, i) => {
             const next = (i + 1) % dimensions.length
-            const a = scores[d.id]
-            const b = scores[dimensions[next].id]
+            const a = orderedScores[i]
+            const b = orderedScores[next]
             if (a === undefined || b === undefined) return null
             const [x1, y1] = point(i, radius(a))
             const [x2, y2] = point(next, radius(b))
@@ -70,12 +71,13 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
           <ul className="space-y-2">
             {dimensions.map((d, index) => {
               const score = scores[d.id]
+              const levelKey = score === undefined ? undefined : levelKeys[score + 2]
               return (
                 <li key={d.id}>
                   <details className="rounded-lg border p-3">
                     <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer text-sm font-medium break-words">
                       {d.name[labels[lang]]}{' '}
-                      <span className="text-muted-foreground font-normal">{score === undefined ? t('chat.stance.unknown') : t('chat.stance.value', { value: score, label: t(levelKeys[score + 2]) })}</span>
+                      <span className="text-muted-foreground font-normal">{score === undefined || !levelKey ? t('chat.stance.unknown') : t('chat.stance.value', { value: score, label: t(levelKey) })}</span>
                     </summary>
                     <p className="mt-2 text-sm break-words whitespace-pre-wrap">{d.description[labels[lang]]}</p>
                   </details>

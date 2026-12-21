@@ -441,20 +441,18 @@ async fn generate(
     if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
     }
-    let dimension_context = if conv.dimension_rules && !local {
-        Some(
-            dimension_context(&state.pool, conv.id)
-                .await
-                .map_err(|_| event("error", json!({"code":"internal"})))?,
-        )
-    } else {
-        None
-    };
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
-    let route = match state
-        .ai_for_conversation(conv.classroom_id, Some(conv.id))
-        .await
-    {
+    let dim_fut = async {
+        if conv.dimension_rules && !local {
+            dimension_context(&state.pool, conv.id).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let route_fut = state.ai_for_conversation(conv.classroom_id, Some(conv.id));
+    let (dim_res, route_res) = tokio::join!(dim_fut, route_fut);
+    let dimension_context = dim_res.map_err(|_| event("error", json!({"code":"internal"})))?;
+    let route = match route_res {
         Ok(route) => route,
         Err(error) => {
             activity.record_unreached(state, &error);
@@ -1163,18 +1161,30 @@ pub(crate) async fn current_suggest_end(
     conv: &Conversation,
     last: Option<&Message>,
 ) -> Result<bool, sqlx::Error> {
+    let last_ai = last
+        .filter(|m| m.role == "ai")
+        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
+    // 先檢查不需查詢資料庫的捷徑：AI 已道別直接為 true，尚未達到收斂條件則必為 false
+    if suggest_end(false, false, last_ai) {
+        return Ok(true);
+    }
+    if !conv.converge_ready {
+        return Ok(false);
+    }
     let coverage_ready = if conv.dimension_rules {
-        let (dimensions, covered, _, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
-            .bind(conv.id)
-            .fetch_one(pool)
-            .await?;
+        // 詳情頁只需要題目維度與已覆蓋維度，不必掃描 messages 做 unnest 聚合
+        let (dimensions, covered): (Option<serde_json::Value>, Vec<String>) = sqlx::query_as(
+            "SELECT t.dimensions, c.covered_dimensions
+               FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id
+              WHERE c.id = $1",
+        )
+        .bind(conv.id)
+        .fetch_one(pool)
+        .await?;
         coverage_complete(dimensions.as_ref(), &covered)
     } else {
         true
     };
-    let last_ai = last
-        .filter(|m| m.role == "ai")
-        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
     Ok(suggest_end(conv.converge_ready, coverage_ready, last_ai))
 }
 

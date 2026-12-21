@@ -32,11 +32,46 @@ fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("pii masking rules must compile")
 }
 
+/// 所有規則中最少需要的 ASCII 數字數（學號 8 碼、身分證 9 碼、市話／手機 ≥ 8 碼）。
+const MIN_ID_OR_PHONE_DIGITS: usize = 8;
+
+/// 單趟掃描快速檢查是否可能含有 email 或 8 碼以上證號／電話，無關文字直接跳過 4 個正則引擎。
+#[inline]
+fn scan_pii_hints(bytes: &[u8]) -> (bool, bool) {
+    let mut has_at = false;
+    let mut digits = 0usize;
+    for &b in bytes {
+        if b == b'@' {
+            has_at = true;
+            if digits >= MIN_ID_OR_PHONE_DIGITS {
+                return (true, true);
+            }
+        } else if b.is_ascii_digit() {
+            digits += 1;
+            if has_at && digits >= MIN_ID_OR_PHONE_DIGITS {
+                return (true, true);
+            }
+        }
+    }
+    (has_at, digits >= MIN_ID_OR_PHONE_DIGITS)
+}
+
 pub(crate) fn mask(text: String) -> String {
-    let emails_masked = mask_with(text, &EMAIL, "[EMAIL]");
+    let (has_at, has_digits) = scan_pii_hints(text.as_bytes());
+    if !has_at && !has_digits {
+        return text;
+    }
+    let after_email = if has_at {
+        mask_with(text, &EMAIL, "[EMAIL]")
+    } else {
+        text
+    };
+    if !has_digits {
+        return after_email;
+    }
     IDS_AND_PHONES
         .iter()
-        .fold(emails_masked, |text, (re, placeholder)| {
+        .fold(after_email, |text, (re, placeholder)| {
             mask_with(text, re, placeholder)
         })
 }

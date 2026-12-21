@@ -100,9 +100,9 @@ describe('AdminAnnouncementsPage', () => {
     await userEvent.selectOptions(screen.getByLabelText('類型'), 'downtime')
     await userEvent.click(screen.getByRole('button', { name: '發佈公告' }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0].body).toMatchObject({ kind: 'downtime', text_zh_tw: '明晚停機更新' })
-    expect(calls[0].body).not.toHaveProperty('ends_at')
-    expect(calls[0].body).not.toHaveProperty('starts_at')
+    expect(calls[0]!.body).toMatchObject({ kind: 'downtime', text_zh_tw: '明晚停機更新' })
+    expect(calls[0]!.body).not.toHaveProperty('ends_at')
+    expect(calls[0]!.body).not.toHaveProperty('starts_at')
     expect(await screen.findByText('明晚停機更新')).toBeInTheDocument()
   })
 
@@ -114,7 +114,7 @@ describe('AdminAnnouncementsPage', () => {
     await userEvent.type(screen.getByLabelText('結束時間'), '2026-11-21T10:00')
     await userEvent.click(screen.getByRole('button', { name: '發佈公告' }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    const body = calls[0].body as { starts_at: string; ends_at: string }
+    const body = calls[0]!.body as { starts_at: string; ends_at: string }
     expect(body.starts_at).toBe(new Date('2026-11-20T10:00').toISOString())
     expect(body.ends_at).toBe(new Date('2026-11-21T10:00').toISOString())
   })
@@ -182,9 +182,9 @@ describe('AdminAnnouncementsPage', () => {
     render()
     const list = await screen.findByRole('list', { name: '公告清單' })
     const [done, pending] = within(list).getAllByRole('listitem')
-    expect(within(done).queryByRole('button', { name: /重新翻譯/ })).toBeNull()
+    expect(within(done!).queryByRole('button', { name: /重新翻譯/ })).toBeNull()
 
-    await userEvent.click(within(pending).getByRole('button', { name: '重新翻譯「翻譯中的公告」' }))
+    await userEvent.click(within(pending!).getByRole('button', { name: '重新翻譯「翻譯中的公告」' }))
     await waitFor(() => expect(calls).toContainEqual({ method: 'POST', url: '/api/admin/announcements/a3/retranslate' }))
     await waitFor(() => expect(within(list).getAllByRole('listitem')[1]).not.toHaveTextContent('翻譯尚未完成'))
     expect(within(list).queryByRole('button', { name: /重新翻譯/ })).toBeNull()

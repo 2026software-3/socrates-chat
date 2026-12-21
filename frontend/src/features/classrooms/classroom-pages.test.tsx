@@ -551,8 +551,8 @@ describe('activity claim distribution', () => {
     mockApi()
     renderAt(path)
     const first = (await screen.findAllByTestId('claim-group'))[0]
-    await userEvent.click(within(first).getByText('拉桿'))
-    expect(within(first).getByText('救五人比救一人重要')).toBeInTheDocument()
+    await userEvent.click(within(first!).getByText('拉桿'))
+    expect(within(first!).getByText('救五人比救一人重要')).toBeInTheDocument()
   })
 
   it('draws no radar chart and mentions no ethical school', async () => {
@@ -588,7 +588,7 @@ describe('activity claim distribution', () => {
     renderAt(path)
     const buttons = await screen.findAllByRole('button', { name: '重新分組' })
     expect(buttons).toHaveLength(2)
-    await userEvent.click(buttons[1])
+    await userEvent.click(buttons[1]!)
     expect(body).toBeUndefined()
     const confirm = await screen.findByRole('alertdialog')
     await userEvent.click(within(confirm).getByRole('button', { name: '重新分組' }))

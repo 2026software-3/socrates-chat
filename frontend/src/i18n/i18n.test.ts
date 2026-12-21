@@ -19,7 +19,7 @@ describe('i18n', () => {
     const placeholders = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join(',')
     for (const [key, zh] of Object.entries(dictionaries['zh-TW'])) {
       for (const lang of LANGS) {
-        const text = dictionaries[lang][key]
+        const text = dictionaries[lang][key]!
         expect(text.trim(), `${lang}:${key}`).not.toBe('')
         expect(placeholders(text), `${lang}:${key}`).toBe(placeholders(zh))
       }
@@ -57,7 +57,7 @@ describe('i18n', () => {
       /StatusCode::[A-Z_]+\s*=>\s*\("([a-z][a-z0-9_]+)"/g,
     ]
     for (const pattern of patterns) {
-      for (const match of files.matchAll(pattern)) codes.add(match[1])
+      for (const match of files.matchAll(pattern)) codes.add(match[1]!)
     }
 
     for (const code of codes) {

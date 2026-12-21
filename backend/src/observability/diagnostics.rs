@@ -111,13 +111,14 @@ pub fn routes() -> Router<AppState> {
 #[derive(Clone)]
 struct RequestContext {
     id: Uuid,
-    route: String,
+    route: crate::observability::access_log::RouteLabel,
 }
 
 tokio::task_local! {
     static CONTEXT: RequestContext;
 }
 
+#[cfg(test)]
 pub(crate) fn scope_request<F: Future>(
     id: Uuid,
     route: &str,
@@ -126,14 +127,22 @@ pub(crate) fn scope_request<F: Future>(
     CONTEXT.scope(
         RequestContext {
             id,
-            route: route.to_owned(),
+            route: crate::observability::access_log::RouteLabel::Owned(route.to_owned()),
         },
         future,
     )
 }
 
+pub(crate) fn scope_request_label<F: Future>(
+    id: Uuid,
+    route: crate::observability::access_log::RouteLabel,
+    future: F,
+) -> impl Future<Output = F::Output> {
+    CONTEXT.scope(RequestContext { id, route }, future)
+}
+
 pub(crate) fn current_route() -> Option<String> {
-    CONTEXT.try_with(|ctx| ctx.route.clone()).ok()
+    CONTEXT.try_with(|ctx| ctx.route.as_str().to_owned()).ok()
 }
 
 /// Tokio tasks do not inherit task-local state. Capture the initiating request,
@@ -317,8 +326,8 @@ fn insert(state: &AppState, event: Event) {
     let context = CONTEXT
         .try_with(Clone::clone)
         .unwrap_or_else(|_| RequestContext {
-            id: Uuid::new_v4(),
-            route: "<background>".into(),
+            id: crate::observability::telemetry::fast_uuid_v4(),
+            route: crate::observability::access_log::RouteLabel::Static("<background>"),
         });
     let anonymous =
         event.user.is_none() && event.failure.is_some() && !matches!(event.kind, Kind::Ai);
@@ -359,7 +368,7 @@ fn insert(state: &AppState, event: Event) {
         .bind(event.kind.code())
         .bind(event.failure.map(Failure::code))
         .bind(event.function)
-        .bind(&context.route)
+        .bind(context.route.as_str())
         .bind(event.status as i16)
         .bind(event.error_code)
         .bind(event.user)
