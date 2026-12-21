@@ -1,7 +1,11 @@
 use std::future::Future;
 
+use axum::http::HeaderValue;
+use rand::RngExt;
 use tracing::Instrument;
 use uuid::Uuid;
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 pub const TRACEPARENT_HEADER: &str = "traceparent";
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -54,10 +58,47 @@ impl TraceContext {
 
     /// 序列化為標準 W3C `traceparent` 標頭值（`00-<trace_id>-<span_id>-<flags>`）。
     pub fn traceparent(&self) -> String {
+        let mut buf = [0u8; 55];
+        if self.write_traceparent_buf(&mut buf) {
+            // SAFETY: buf only contains ASCII lowercase hex digits and '-'.
+            return String::from_utf8(buf.to_vec()).unwrap_or_else(|_| {
+                format!(
+                    "00-{}-{}-{:02x}",
+                    self.trace_id, self.span_id, self.trace_flags
+                )
+            });
+        }
         format!(
             "00-{}-{}-{:02x}",
             self.trace_id, self.span_id, self.trace_flags
         )
+    }
+
+    /// 直接寫入 55-byte 堆疊緩衝區建立 `HeaderValue`，避免每請求額外配置 `String`。
+    pub(crate) fn traceparent_header(&self) -> Option<HeaderValue> {
+        let mut buf = [0u8; 55];
+        if self.write_traceparent_buf(&mut buf) {
+            return HeaderValue::from_bytes(&buf).ok();
+        }
+        HeaderValue::from_str(&self.traceparent()).ok()
+    }
+
+    fn write_traceparent_buf(&self, buf: &mut [u8; 55]) -> bool {
+        let tid = self.trace_id.as_bytes();
+        let sid = self.span_id.as_bytes();
+        if tid.len() != 32 || sid.len() != 16 {
+            return false;
+        }
+        buf[0] = b'0';
+        buf[1] = b'0';
+        buf[2] = b'-';
+        buf[3..35].copy_from_slice(tid);
+        buf[35] = b'-';
+        buf[36..52].copy_from_slice(sid);
+        buf[52] = b'-';
+        buf[53] = HEX_LOWER[(self.trace_flags >> 4) as usize];
+        buf[54] = HEX_LOWER[(self.trace_flags & 0x0f) as usize];
+        true
     }
 }
 
@@ -105,20 +146,58 @@ fn parse_traceparent(raw: &str) -> Option<ParsedTraceparent> {
     })
 }
 
+#[inline]
+fn encode_hex_u128(value: u128) -> String {
+    let bytes = value.to_be_bytes();
+    let mut out = [0u8; 32];
+    for (i, &b) in bytes.iter().enumerate() {
+        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
+    }
+    String::from_utf8(out.to_vec()).unwrap_or_default()
+}
+
+#[inline]
+fn encode_hex_u64(value: u64) -> String {
+    let bytes = value.to_be_bytes();
+    let mut out = [0u8; 16];
+    for (i, &b) in bytes.iter().enumerate() {
+        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
+    }
+    String::from_utf8(out.to_vec()).unwrap_or_default()
+}
+
+/// 透過執行緒本地 ChaCha12 CSPRNG 產生 UUIDv4，避免每個 HTTP 請求呼叫 OS `getrandom`。
+#[inline]
+pub(crate) fn fast_uuid_v4() -> Uuid {
+    let mut bytes: [u8; 16] = rand::rng().random();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+#[inline]
+pub(crate) fn fast_sample_roll() -> u8 {
+    (rand::rng().random::<u32>() % 100) as u8
+}
+
 fn generate_trace_id() -> String {
+    let mut rng = rand::rng();
     loop {
-        let value = Uuid::new_v4().as_u128();
+        let value: u128 = rng.random();
         if value != 0 {
-            return format!("{value:032x}");
+            return encode_hex_u128(value);
         }
     }
 }
 
 fn generate_span_id() -> String {
+    let mut rng = rand::rng();
     loop {
-        let value = (Uuid::new_v4().as_u128() >> 64) as u64;
+        let value: u64 = rng.random();
         if value != 0 {
-            return format!("{value:016x}");
+            return encode_hex_u64(value);
         }
     }
 }

@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    time::Duration,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
@@ -13,6 +14,18 @@ const BUCKETS: usize = BUCKET_UPPER_MS.len() + 1;
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_UNWRITTEN_HOURS_KEPT: usize = 48;
+const SHARDS: usize = 32;
+
+static NEXT_SHARD: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static SHARD_IDX: usize = NEXT_SHARD.fetch_add(1, Ordering::Relaxed) & (SHARDS - 1);
+}
+
+#[inline]
+fn shard_idx() -> usize {
+    SHARD_IDX.with(|&idx| idx)
+}
 
 #[derive(Clone, Copy, Default)]
 struct Counts {
@@ -34,40 +47,126 @@ impl Counts {
 }
 
 #[derive(Default)]
+struct ShardState {
+    hour_secs: i64,
+    counts: Counts,
+    older: BTreeMap<i64, Counts>,
+}
+
+#[repr(align(64))]
+#[derive(Default)]
+struct CachePaddedShard(std::sync::Mutex<ShardState>);
+
 pub(crate) struct RequestStats {
+    shards: Box<[CachePaddedShard]>,
     pending: std::sync::Mutex<BTreeMap<DateTime<Utc>, Counts>>,
 }
 
-fn current_hour() -> DateTime<Utc> {
-    Utc::now()
-        .duration_trunc(TimeDelta::hours(1))
-        .unwrap_or_else(|_| Utc::now())
+impl Default for RequestStats {
+    fn default() -> Self {
+        let mut shards = Vec::with_capacity(SHARDS);
+        for _ in 0..SHARDS {
+            shards.push(CachePaddedShard::default());
+        }
+        Self {
+            shards: shards.into_boxed_slice(),
+            pending: std::sync::Mutex::default(),
+        }
+    }
+}
+
+#[inline]
+fn current_hour_secs() -> i64 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    secs.div_euclid(3600) * 3600
+}
+
+#[inline]
+fn bucket_index(duration_ms: u64) -> usize {
+    if duration_ms <= 50 {
+        return 0;
+    }
+    if duration_ms <= 100 {
+        return 1;
+    }
+    if duration_ms <= 250 {
+        return 2;
+    }
+    if duration_ms <= 500 {
+        return 3;
+    }
+    if duration_ms <= 1000 {
+        return 4;
+    }
+    if duration_ms <= 2000 {
+        return 5;
+    }
+    if duration_ms <= 3000 {
+        return 6;
+    }
+    if duration_ms <= 5000 {
+        return 7;
+    }
+    if duration_ms <= 10000 {
+        return 8;
+    }
+    9
 }
 
 impl RequestStats {
     pub(crate) fn record(&self, status: u16, duration_ms: u64) {
-        let mut counts = Counts {
-            total: 1,
-            ..Counts::default()
+        let hour = current_hour_secs();
+        let bucket = bucket_index(duration_ms);
+        let class = if (200..=599).contains(&status) {
+            usize::from(status / 100).checked_sub(2)
+        } else {
+            None
         };
-        if let 200..=599 = status
-            && let Some(class) = usize::from(status / 100).checked_sub(2)
-        {
-            counts.classes[class] = 1;
+        let mut shard = lock(&self.shards[shard_idx()].0);
+        if shard.hour_secs != hour {
+            if shard.counts.total > 0 {
+                let prev_hour = shard.hour_secs;
+                let prev = std::mem::take(&mut shard.counts);
+                shard.older.entry(prev_hour).or_default().add(&prev);
+            }
+            shard.hour_secs = hour;
         }
-        let bucket = BUCKET_UPPER_MS
-            .iter()
-            .position(|&upper| duration_ms <= upper)
-            .unwrap_or(BUCKETS - 1);
-        counts.buckets[bucket] = 1;
-        lock(&self.pending)
-            .entry(current_hour())
-            .or_default()
-            .add(&counts);
+        shard.counts.total += 1;
+        if let Some(c) = class {
+            shard.counts.classes[c] += 1;
+        }
+        shard.counts.buckets[bucket] += 1;
+    }
+
+    fn drain_shards_into(&self, dst: &mut BTreeMap<DateTime<Utc>, Counts>) {
+        for padded in &self.shards {
+            let mut shard = lock(&padded.0);
+            if shard.counts.total > 0 {
+                let hour_secs = shard.hour_secs;
+                let counts = std::mem::take(&mut shard.counts);
+                if let Some(hour) = DateTime::from_timestamp(hour_secs, 0) {
+                    dst.entry(hour).or_default().add(&counts);
+                }
+            }
+            if !shard.older.is_empty() {
+                let older = std::mem::take(&mut shard.older);
+                for (hour_secs, counts) in older {
+                    if let Some(hour) = DateTime::from_timestamp(hour_secs, 0) {
+                        dst.entry(hour).or_default().add(&counts);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) async fn flush(&self, pool: &PgPool) -> bool {
-        let taken = std::mem::take(&mut *lock(&self.pending));
+        let taken = {
+            let mut pending = lock(&self.pending);
+            self.drain_shards_into(&mut pending);
+            std::mem::take(&mut *pending)
+        };
         let mut failed = BTreeMap::new();
         for (hour, counts) in taken {
             match tokio::time::timeout(FLUSH_TIMEOUT, write_hour(pool, hour, &counts)).await {
@@ -357,13 +456,42 @@ mod tests {
         stats.record(200, 10);
         stats.record(503, 6000);
         stats.record(404, 20000);
-        let pending = lock(&stats.pending);
+        let mut pending = lock(&stats.pending);
+        stats.drain_shards_into(&mut pending);
         let counts = pending.values().next().unwrap();
         assert_eq!(counts.total, 3);
         assert_eq!(counts.classes, [1, 0, 1, 1]);
         assert_eq!(counts.buckets[0], 1);
         assert_eq!(counts.buckets[8], 1);
         assert_eq!(counts.buckets[9], 1);
+    }
+
+    #[test]
+    fn concurrent_sharded_records_aggregate_exact_totals() {
+        use std::sync::Arc;
+        let stats = Arc::new(RequestStats::default());
+        let threads = 8usize;
+        let per_thread = 500usize;
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let s = Arc::clone(&stats);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..per_thread {
+                    s.record(if i % 5 == 0 { 500 } else { 200 }, 10);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let mut pending = lock(&stats.pending);
+        stats.drain_shards_into(&mut pending);
+        let total: i64 = pending.values().map(|c| c.total).sum();
+        let c2xx: i64 = pending.values().map(|c| c.classes[0]).sum();
+        let c5xx: i64 = pending.values().map(|c| c.classes[3]).sum();
+        assert_eq!(total, (threads * per_thread) as i64);
+        assert_eq!(c2xx, (threads * (per_thread - per_thread / 5)) as i64);
+        assert_eq!(c5xx, (threads * (per_thread / 5)) as i64);
     }
 
     #[test]

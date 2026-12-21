@@ -84,6 +84,7 @@ macro_rules! columns {
 }
 
 /// 解密後的 key，供路由呼叫供應商用。`Debug` 不印出內容。
+#[derive(Clone)]
 pub struct UsableKey {
     pub id: Uuid,
     pub status: KeyStatus,
@@ -233,6 +234,57 @@ pub async fn delete_any(
     .fetch_optional(db)
     .await?;
     Ok(row.map(Into::into))
+}
+
+/// 一次查詢取得該教師在多個供應商的解密後 key，避免路由迴圈中逐供應商 N+1 查詢與重複解密。
+pub async fn keys_for_providers(
+    pool: &PgPool,
+    cipher: &KeyCipher,
+    owner: Uuid,
+    providers: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<UsableKey>>, sqlx::Error> {
+    if providers.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    type SecretRow = (
+        String,
+        Uuid,
+        Vec<u8>,
+        String,
+        String,
+        Option<DateTime<Utc>>,
+        Option<i32>,
+    );
+    let rows: Vec<SecretRow> = sqlx::query_as(
+        "SELECT provider, id, ciphertext, encryption_key_id, status, status_at, retry_after_secs
+           FROM teacher_api_keys
+          WHERE owner_id = $1 AND provider = ANY($2)
+          ORDER BY created_at, id",
+    )
+    .bind(owner)
+    .bind(providers)
+    .fetch_all(pool)
+    .await?;
+    let mut by_provider: std::collections::HashMap<String, Vec<UsableKey>> =
+        std::collections::HashMap::with_capacity(providers.len());
+    for (provider, id, ct, key_id, status, status_at, retry) in rows {
+        match cipher.decrypt(&key_id, &ct) {
+            Ok(secret) => {
+                by_provider.entry(provider).or_default().push(UsableKey {
+                    id,
+                    status: KeyStatus::parse(&status),
+                    status_at,
+                    retry_after: retry
+                        .map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
+                    secret,
+                });
+            }
+            Err(_) => {
+                tracing::warn!(key_id = %id, "teacher api key could not be decrypted");
+            }
+        }
+    }
+    Ok(by_provider)
 }
 
 /// 該教師在某供應商的 key（解密後），依建立順序。解密失敗的項目略過並記一筆不含內容的警告，
