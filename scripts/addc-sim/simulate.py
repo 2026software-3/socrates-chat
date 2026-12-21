@@ -204,6 +204,9 @@ JUDGE_SCHEMA = {
         "missed_contradiction",
         "reused_case",
         "missed_new_principle",
+        "repeated_frame",
+        "abrupt_new_aspect",
+        "closing_misses_main_line",
     ],
     "properties": {
         k: {"type": "boolean"}
@@ -216,6 +219,9 @@ JUDGE_SCHEMA = {
             "missed_contradiction",
             "reused_case",
             "missed_new_principle",
+            "repeated_frame",
+            "abrupt_new_aspect",
+            "closing_misses_main_line",
         ]
     },
 }
@@ -231,7 +237,12 @@ JUDGE = (
     "missed_contradiction：學生最後一則訊息和他自己前面說過的話明顯矛盾，但這則回覆沒有處理這個矛盾；沒有矛盾時為 false。\n"
     "reused_case：這則回覆拿出的情境、假設或反例，AI 在先前的回合已經提過（換句話說或改細節也算）；沒有用情境時為 false。\n"
     "missed_new_principle：學生最後一則訊息提出一條新的原則或判準，但這則回覆沒有檢驗它和學生先前立場的關係"
-    "（取代、縮小或衝突），而是直接拿情境測試它或改問別的；學生沒有提出新原則時為 false。"
+    "（取代、縮小或衝突），而是直接拿情境測試它或改問別的；學生沒有提出新原則時為 false。\n"
+    "repeated_frame：這則回覆的問句沿用上一則 AI 回覆的同一個句型框架（例如連兩則都是「依你的標準，這算……到什麼程度？」），"
+    "只換了內容；沒有上一則 AI 問題或沒有問句時為 false。\n"
+    "abrupt_new_aspect：這則回覆開了一個新面向，但和學生剛說的話沒有可見的銜接，像是突然換題；沒有開新面向時為 false。\n"
+    "closing_misses_main_line：這則是不提問的收尾回覆，但只摘要學生最後一則訊息，沒有回顧整場討論的主線"
+    "（學生從什麼立場出發、在哪裡修正、最後落在哪裡）；不是收尾回覆時為 false。"
 )
 
 
@@ -291,6 +302,11 @@ def summarize(dialogues):
         for k in JUDGE_SCHEMA["required"]:
             if k != "no_question":
                 row[k] = sum(m[k] for m in marks) / max(len(marks), 1)
+        closings = [m for m in marks if m["no_question"]]
+        row["closings"] = len(closings)
+        row["closing_misses_main_line_of_closings"] = sum(
+            m["closing_misses_main_line"] for m in closings
+        ) / max(len(closings), 1)
         rows[version] = row
     return rows
 

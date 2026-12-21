@@ -34,5 +34,8 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
 | `missed_contradiction` | 學生剛前後矛盾，AI 沒處理 |
 | `reused_case` | 拿出 AI 先前回合已經提過的情境或反例（換句話說也算） |
 | `missed_new_principle` | 學生剛提出新原則，AI 沒檢驗它和先前立場的關係 |
+| `repeated_frame` | 問句沿用上一則 AI 問題的同一個句型框架 |
+| `abrupt_new_aspect` | 開新面向卻和學生剛說的話沒有銜接 |
+| `closing_misses_main_line` | 收尾回覆只摘要最後一則，沒回顧整場主線（`closing_misses_main_line_of_closings` 是佔收尾回覆的比例） |
 
 判讀由受測的同一個模型做，只當作趨勢參考；要定論時另外請不含專案記憶的外部評審盲評對話紀錄。

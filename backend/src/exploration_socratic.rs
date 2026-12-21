@@ -10,8 +10,8 @@
 //! 怎麼記錄學生的論證（帳本協定去重後的單一版本），最後是帳本資料。帳本 schema、評分與研究參數都不變，
 //! 伺服器的驗證照舊。舊版提示只留給改版前建立的對話（`exploration_store::legacy_prompt`）。
 //!
-//! v2（2026-12-20）只在 v1 上加兩條規則：不重用自己已經提過的情境；學生提出新原則時，先檢驗它和先前立場的關係。
-//! staging 實測 v1 第 4、5 輪重複第 1 輪的反例，也沒點出學生新原則和先前立場的矛盾。v1 建立的對話照 v1 文字。
+//! v2（2026-12-20／21）在 v1 上改五處（`V2_EDITS`）：新原則先對照先前立場、不重用提過的情境、
+//! 同一個問句框架不連續使用、收尾回顧整場主線、新面向從目前的線接過去。v1 建立的對話照 v1 文字。
 use crate::{
     argument_registry::Candidate,
     exploration_events::{DebtType, EventType, SCHEMA_VERSION},
@@ -21,7 +21,7 @@ use serde_json::json;
 
 /// 新建立的動態維度對話用的提示版本。
 pub const PROMPT_VERSION: &str = "addc-socratic-v2";
-/// v1 建立的對話照原文字（沒有 v2 的兩條規則）。
+/// v1 建立的對話照原文字（不套用 `V2_EDITS`）。
 pub const V1_PROMPT_VERSION: &str = "addc-socratic-v1";
 
 /// 這個模組產生的提示版本（含舊的 v1）。
@@ -29,12 +29,39 @@ pub fn is_version(version: &str) -> bool {
     version == PROMPT_VERSION || version == V1_PROMPT_VERSION
 }
 
-/// v2：學生提出新原則時先檢驗它和先前立場的關係（接在第 1 個做法後面）。
-const MOVE_1_END: &str = "never change the subject while it is open.\n";
-const NEW_PRINCIPLE: &str = "   A new principle or criterion belongs here too: when the student puts one forward, first examine how it relates to what they held before (does it replace, narrow or conflict with an earlier position?), naming that earlier position in their own key words, before testing the new principle with cases.\n";
-/// v2：不重用自己已經提過的情境（接在「不重問已回答的問題」後面）。
-const NO_REPEAT_END: &str = "If their answer was brief, ask for the reason behind it.\n";
-const NO_REUSED_CASE: &str = "- Never reuse a case, scenario or counterexample you have already posed in this discussion, even reworded or with details changed. To test the same principle again, build a genuinely different case.\n";
+/// v2 在 v1 文字上的改動（v1 原文, v2 新文），依序套用在「選問題」「怎麼寫回覆」與「這回合」三段。
+/// 每條 v1 原文在對應段落恰好出現一次（測試確認），v1 建立的對話不套用。
+/// 2026-12-20：新原則先對照先前立場、不重用提過的情境（staging v1 第 4、5 輪重複第 1 輪的反例）。
+/// 2026-12-21：同一個問句框架不連續使用、收尾回顧整場主線、新面向從目前的線接過去
+/// （v2 離線對話「依你的標準……到什麼程度」用了 7 次、收尾只摘要最後一題、轉題突兀）。
+pub const V2_EDITS: [(&str, &str); 5] = [
+    (
+        "never change the subject while it is open.\n",
+        "never change the subject while it is open.\n   A new principle or criterion belongs here too: when the student puts one forward, first examine how it relates to what they held before (does it replace, narrow or conflict with an earlier position?), naming that earlier position in their own key words, before testing the new principle with cases.\n",
+    ),
+    (
+        "asked as a question of principle.",
+        "asked as a question of principle. Bridge to it from the current line: start from something the student has just said (one of their key words, or a doubt or question they left open) and let the question itself show how the new aspect grows out of it. Never jump to an unrelated aspect, and never open one about rules, procedures or disclosure that someone else should set.",
+    ),
+    (
+        "instead of repeating one template such as \"How would you judge ...\" every turn.\n",
+        "instead of repeating one template such as \"How would you judge ...\" every turn.\n- Never reuse the question frame of your previous reply (for example two replies in a row ending in \"依你的標準，這算……到什麼程度？\", \"what does your principle say about ...?\" or \"how would ... be judged?\"). When a case is the right move again, ask something different about it: which feature of the case decides the verdict, what would have to change for the verdict to flip, or what the case shows about the key word.\n",
+    ),
+    (
+        "If their answer was brief, ask for the reason behind it.\n",
+        "If their answer was brief, ask for the reason behind it.\n- Never reuse a case, scenario or counterexample you have already posed in this discussion, even reworded or with details changed. To test the same principle again, build a genuinely different case.\n",
+    ),
+    (
+        "Then restate only what the student actually said, in their own words where possible, adding no conclusion, criterion, generalization or certainty they did not express; if they mostly said it depends or were unsure, say exactly that. One or two short neutral sentences, no praise, no question.",
+        "Then retrace the main line of the whole discussion, not just the last exchange: the position the student started from, the point or points where they revised or sharpened it, and where they ended. In doing so, restate only what the student actually said, in their own words where possible, adding no conclusion, criterion, generalization or certainty they did not express; if they mostly said it depends or were unsure, say exactly that. Two to four short neutral sentences, no praise, no question.",
+    ),
+];
+
+fn apply_v2_edits(text: &str) -> String {
+    V2_EDITS.iter().fold(text.to_owned(), |text, (old, new)| {
+        text.replacen(old, new, 1)
+    })
+}
 
 /// 輸出格式段的頭尾標記：結構化串流時整段換成「依 schema 回一個 JSON 物件」（見 `structured_transport`）。
 pub const FORMAT_START: &str = "\nOUTPUT FORMAT (delimited)\n";
@@ -255,24 +282,27 @@ fn output_format(language: &str) -> String {
 
 /// 完整的系統提示。伺服器另外附上的只有策略層（語意策略組）。版本取自 `context.prompt_version`（v1 或 v2）。
 pub fn system_prompt(context: &Context, title: &str, language: &str) -> String {
-    let (version, method, style) = if context.prompt_version == V1_PROMPT_VERSION {
-        (V1_PROMPT_VERSION, METHOD.to_owned(), STYLE.to_owned())
+    let directives = turn_directives(context, language);
+    let (version, method, style, directives) = if context.prompt_version == V1_PROMPT_VERSION {
+        (
+            V1_PROMPT_VERSION,
+            METHOD.to_owned(),
+            STYLE.to_owned(),
+            directives,
+        )
     } else {
         (
             PROMPT_VERSION,
-            METHOD.replacen(MOVE_1_END, &format!("{MOVE_1_END}{NEW_PRINCIPLE}"), 1),
-            STYLE.replacen(
-                NO_REPEAT_END,
-                &format!("{NO_REPEAT_END}{NO_REUSED_CASE}"),
-                1,
-            ),
+            apply_v2_edits(METHOD),
+            apply_v2_edits(STYLE),
+            apply_v2_edits(&directives),
         )
     };
     format!(
         "{version}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{method}\n\n{style}\n\n{}\n\n{}\n{}\n\nLEDGER (data)\n{}",
         language_name(language),
         json!({"title": title}),
-        turn_directives(context, language),
+        directives,
         recording(context),
         output_format(language),
         ledger(context)
