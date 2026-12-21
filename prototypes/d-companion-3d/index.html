@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>我的蘇格拉底 · 造型工坊</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./node_modules/three/build/three.module.js" } }
+    </script>
+    <script type="module" src="./studio.js"></script>
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="undo" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8" /></symbol>
+      <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></symbol>
+      <symbol id="orbit" viewBox="0 0 24 24">
+        <path d="M8 7C-2 8-1 17 12 17s14-9 4-10M9 14l3 3-3 3" />
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6" /></symbol>
+      <symbol id="empty" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="m5.6 18.4 12.8-12.8" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></symbol>
+      <symbol id="clothes" viewBox="0 0 24 24">
+        <path d="M8 4 2 7l2 5 3-1v10h10V11l3 1 2-5-6-3a4 4 0 0 1-8 0Z" />
+      </symbol>
+      <symbol id="shoes" viewBox="0 0 24 24">
+        <path d="M3 8v10h18v-3q0-2-4-3l-6-6q-4 5-8 2Zm0 7h18m-8-7-2 2m4 0-2 2" />
+      </symbol>
+      <symbol id="accessory" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="14" r="4.5" />
+        <circle cx="17.5" cy="14" r="4.5" />
+        <path d="M11 14q1-2 2 0M2 14l2-8q.5-2 3-1m15 9-2-8q-.5-2-3-1" />
+      </symbol>
+      <symbol id="hat" viewBox="0 0 24 24">
+        <path d="M6 12q-10 5 6 6 16-1 6-6M6 14l1-8q1-2 5 0 4-2 5 0l1 8q-6 2-12 0Zm.5-3q5 2 11 0" />
+      </symbol>
+    </svg>
+    <header>
+      <svg class="seal" aria-hidden="true" viewBox="0 0 50 48" fill="currentColor">
+        <path d="M1 13 25 1l24 12v2H1Zm7-1h34L25 4ZM4 16h42v2H4zM4 39h42v3H4zM1 43h48v3H1z" />
+        <path id="pillar" d="M6 19h7v2h-1v15h1v2H6v-2h1V21H6Zm3 3v14h1V22Z" />
+        <use href="#pillar" x="10" />
+        <use href="#pillar" x="21" />
+        <use href="#pillar" x="31" />
+        <circle cx="25" cy="9" r="1.7" />
+      </svg>
+      <h1>我的蘇格拉底<span>SOCRATES · ATELIER</span></h1>
+      <div class="actions">
+        <button id="reset" disabled aria-label="恢復預設">
+          <svg><use href="#undo" /></svg><span>恢復預設</span>
+        </button>
+        <button id="export" disabled>
+          <svg><use href="#save" /></svg>匯出縮圖
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="stage" aria-label="造型預覽" data-style="etching">
+        <div class="picture">
+          <div class="scenery" aria-hidden="true"></div>
+          <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="style-picker">
+            <select aria-label="預覽風格">
+              <option value="etching">古典版畫</option>
+              <option value="gallery">現代藝廊</option>
+              <option value="blueprint">科技藍圖</option>
+            </select>
+            <svg><use href="#arrow" /></svg>
+          </div>
+          <div class="angle">
+            <svg><use href="#orbit" /></svg><output id="degrees">0°</output>
+          </div>
+          <div id="loading" aria-label="載入角色中"></div>
+          <canvas aria-label="蘇格拉底，拖曳或用左右方向鍵旋轉" tabindex="0"></canvas>
+          <div id="fallback" hidden>
+            <img src="./images/default.webp" alt="古典長袍與涼鞋的蘇格拉底" />
+            <p>無法載入 3D，僅顯示預設造型。</p>
+          </div>
+        </div>
+        <nav aria-label="旋轉角色">
+          <button disabled data-step="-30" aria-label="向左旋轉 30 度">
+            <svg><use href="#arrow" /></svg>
+          </button>
+          <button disabled data-view="0" aria-pressed="true">正面</button>
+          <button disabled data-view="90" aria-pressed="false">側面</button>
+          <button disabled data-view="180" aria-pressed="false">背面</button>
+          <button disabled data-step="30" aria-label="向右旋轉 30 度">
+            <svg><use href="#arrow" /></svg>
+          </button>
+        </nav>
+      </section>
+      <form aria-label="選擇部件"></form>
+    </main>
+    <footer>
+      <span
+        ><svg><use href="#orbit" /></svg>拖曳角色或使用方向鍵旋轉</span
+      >
+      <span>透明背景 · 512 × 512 WebP</span>
+    </footer>
+    <div id="status" role="status"></div>
+  </body>
+</html>
