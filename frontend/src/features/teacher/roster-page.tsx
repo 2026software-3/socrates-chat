@@ -37,24 +37,26 @@ import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/l
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
-function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentialsChange }: {
+function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentials }: {
   classroomId: string
   readOnly: boolean
   onImported: () => void
   onPendingChange: (pending: boolean) => void
-  /** 畫面上是否有只顯示這一次的臨時密碼。 */
-  onCredentialsChange: (shown: boolean) => void
+  /** 出現只顯示這一次的臨時密碼時呼叫。 */
+  onCredentials: () => void
 }) {
   const t = useT()
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const [result, setResult] = useState<RosterImportResult>()
+  // 臨時密碼只回傳一次：同一視窗內連續匯入時逐批累積，不隨下一次匯入清掉
+  const [credentials, setCredentials] = useState<NonNullable<RosterImportResult['credentials']>>([])
   const busy = useRef(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
 
   function copyCredentials() {
-    return copyToClipboard((result?.credentials ?? []).map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))
+    return copyToClipboard(credentials.map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))
   }
 
   const copyLabel = t(isCopied ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
@@ -82,13 +84,16 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
     onPendingChange(true)
     setError(undefined)
     setResult(undefined)
-    onCredentialsChange(false)
     try {
       const r = await api.post<RosterImportResult>(`/api/classrooms/${classroomId}/roster/import`, {
         text,
       })
       setResult(r)
-      onCredentialsChange((r.credentials?.length ?? 0) > 0)
+      const created = r.credentials ?? []
+      if (created.length > 0) {
+        setCredentials((previous) => [...previous, ...created])
+        onCredentials()
+      }
       setText('')
       onImported()
     } catch (err) {
@@ -182,31 +187,31 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
                   ))}
                 </ul>
               ) : null}
-              {result.credentials && result.credentials.length > 0 ? (
-                <div className="space-y-2 border-t pt-3">
-                  <h4 className="font-medium">{t('teacher.roster.credsHeading')}</h4>
-                  <Alert>
-                    <AlertDescription>{t('teacher.roster.credsHelp')}</AlertDescription>
-                  </Alert>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('teacher.roster.credsStudentNumber')}</TableHead>
-                        <TableHead>{t('teacher.roster.credsPassword')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {result.credentials.map((c) => (
-                        <TableRow key={c.student_number}>
-                          <TableCell className="break-all">{c.student_number}</TableCell>
-                          <TableCell className="font-mono">{c.temporary_password}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                  <VeduteButton variant="quiet" onClick={copyCredentials}>{copyLabel}</VeduteButton>
-                </div>
-              ) : null}
+            </section>
+          ) : null}
+          {credentials.length > 0 ? (
+            <section aria-labelledby="roster-creds-title" className="mt-3 space-y-2 rounded-md border p-3">
+              <h3 id="roster-creds-title" className="font-medium">{t('teacher.roster.credsHeading')}</h3>
+              <Alert>
+                <AlertDescription>{t('teacher.roster.credsHelp')}</AlertDescription>
+              </Alert>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('teacher.roster.credsStudentNumber')}</TableHead>
+                    <TableHead>{t('teacher.roster.credsPassword')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {credentials.map((c) => (
+                    <TableRow key={`${c.student_number}-${c.temporary_password}`}>
+                      <TableCell className="break-all">{c.student_number}</TableCell>
+                      <TableCell className="font-mono">{c.temporary_password}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <VeduteButton variant="quiet" onClick={copyCredentials}>{copyLabel}</VeduteButton>
             </section>
           ) : null}
         </div>
@@ -641,7 +646,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
             <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
             <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
           </DialogHeader>
-          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={setImportPending} onCredentialsChange={setCredentialsShown} />
+          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={setImportPending} onCredentials={() => setCredentialsShown(true)} />
         </DialogContent>
       </Dialog>
       <ConfirmDialog

@@ -396,6 +396,38 @@ describe('RosterPage', () => {
     expect(screen.queryByText('ABCD2345WXYZ')).not.toBeInTheDocument()
   })
 
+  it('keeps earlier temporary passwords when importing again, even if that import fails', async () => {
+    mockRoster([])
+    let call = 0
+    server.use(
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => {
+        call += 1
+        if (call === 2) return apiError(500, 'internal')
+        return HttpResponse.json({ ...IMPORTED, credentials: [{ student_number: `1234567${call}A`, temporary_password: `PASSWORD${call}` }] })
+      }),
+    )
+    setup()
+    await openImport()
+    const importAgain = async () => {
+      await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
+      await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    }
+    await importAgain()
+    expect(await screen.findByText('PASSWORD1')).toBeInTheDocument()
+    await importAgain()
+    // 一則是密碼說明，另一則是這次的錯誤
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
+    expect(screen.getByText('PASSWORD1')).toBeInTheDocument()
+    await importAgain()
+    expect(await screen.findByText('PASSWORD3')).toBeInTheDocument()
+    expect(screen.getByText('PASSWORD1')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(await navigator.clipboard.readText()).toBe('12345671A,PASSWORD1\n12345673A,PASSWORD3')
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })).toBeInTheDocument()
+  })
+
   it('does not offer password reset to a plain teacher', async () => {
     mockRoster(['alice@example.com'])
     setup()
