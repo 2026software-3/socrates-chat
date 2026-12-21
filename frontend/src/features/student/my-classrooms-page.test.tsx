@@ -134,7 +134,7 @@ it.each([
 it('checks the verified classroom when returning from a scoped activity topic', async () => {
   server.use(http.get('/api/catalog', () => HttpResponse.json({
     activities,
-    topics: [{ id: 'a1', title: '合成題目 a1', description: '', is_active: true, title_pending: false,
+    topics: [{ id: 'a1', title: '合成題目 a1', description: '', book_count: 0, practice_count: 0, is_active: true, title_pending: false,
       pending_questions: [], guiding_questions: ['合成引導問題？'] }],
   })))
   renderStudent('/classrooms/room-a/activities')
