@@ -434,27 +434,6 @@ pub async fn load_ai_history(
     .await?)
 }
 
-/// 僅在該對話確實屬於 `user_id` 時才讀取訊息，讓 `detail` 可安全與 `owned_conversation` 並行而絕不讀出他人訊息。
-async fn load_messages_for_owner(
-    state: &AppState,
-    user_id: Uuid,
-    conversation_id: Uuid,
-) -> Result<Vec<Message>, ApiError> {
-    Ok(sqlx::query_as(concat!(
-        "SELECT id, role, ",
-        heard_content!(),
-        " AS content, source, question_type, created_at FROM messages
-         WHERE conversation_id = $1 AND ",
-        heard_only!(),
-        " AND EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND user_id = $2)
-         ORDER BY seq",
-    ))
-    .bind(conversation_id)
-    .bind(user_id)
-    .fetch_all(&state.pool)
-    .await?)
-}
-
 /// 單場詳情專用查詢：單次 LATERAL JOIN 同時取出題名翻譯與引導問題，避免 `detail` 再多跑一趟 `topics` 查詢。
 async fn owned_conversation_for_display(
     pool: &sqlx::PgPool,
@@ -508,15 +487,14 @@ pub(crate) async fn detail(
     Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<Detail>, ApiError> {
     let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
-    // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
+    // 依序讀取對話、是否正在產生、訊息：對話列（收斂狀態等）一定不比訊息新，
+    // 回覆若在讀取之間完成，訊息裡已有它，前端就不會誤判成還沒回覆或提早顯示可以結束。
+    let mut conversation =
+        owned_conversation_for_display(&state.pool, cu.user.id, id, language).await?;
     let generating = state.live.is_live(id);
-    let (conv_res, msg_res, voice_realtime) = tokio::join!(
-        owned_conversation_for_display(&state.pool, cu.user.id, id, language),
-        load_messages_for_owner(&state, cu.user.id, id),
-        voice_realtime_available(&state),
-    );
-    let mut conversation = conv_res?;
-    let messages = msg_res?;
+    let (messages, voice_realtime) =
+        tokio::join!(load_messages(&state, id), voice_realtime_available(&state));
+    let messages = messages?;
     let suggest_end =
         crate::chat::reply::current_suggest_end(&state.pool, &conversation, messages.last())
             .await?;
