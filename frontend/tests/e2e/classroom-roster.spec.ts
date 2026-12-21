@@ -217,9 +217,6 @@ test('a student cannot open the staff roster or send a roster request', async ({
   expect(requests).toEqual([])
 })
 
-// 名單列（寬螢幕表格、手機卡片）的「更正學號」「刪除帳號」按鈕在 main 上就有 label-content-name-mismatch，與檔案欄無關、另案處理
-const ROSTER_ROWS = ['table', 'ul[aria-label]']
-
 // #794：學生帳號頁的檔案選擇改成自訂按鈕，按鈕與未選檔提示跟著介面語言，不再顯示瀏覽器語言
 test('labels the roster file picker in the interface language and shows the chosen file', async ({ page, loginAs }) => {
   await loginAs('teacher')
@@ -231,7 +228,7 @@ test('labels the roster file picker in the interface language and shows the chos
   await expect(browse).toHaveAccessibleDescription('未選擇檔案')
   await expect44(browse)
   await expectNoOverflow(page)
-  await expectNoA11yViolations(page, { exclude: ROSTER_ROWS })
+  await expectNoA11yViolations(page)
   await page.keyboard.press('Escape')
 
   await page.getByRole('banner').getByRole('button', { name: /合成教師/ }).click()
@@ -247,6 +244,6 @@ test('labels the roster file picker in the interface language and shows the chos
   await expect(english).toHaveAccessibleDescription('section-b.csv')
   await expect(page.getByLabel('Roster (name,student ID)')).toHaveValue('合成甲,12345678D\n')
   await english.evaluate((element) => element.scrollIntoView({ block: 'center' }))
-  await expectNoA11yViolations(page, { exclude: ROSTER_ROWS })
+  await expectNoA11yViolations(page)
   await expectScreenshot(page, 'teacher-roster-file-picker.png', { fullPage: false })
 })

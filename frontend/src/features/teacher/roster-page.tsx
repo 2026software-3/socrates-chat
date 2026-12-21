@@ -35,8 +35,7 @@ import { api, isApiError } from '@/lib/api'
 import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
-/** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
-/** Figma E04：匯入放在彈出視窗，標題與說明由視窗提供。 */
+/** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
 function ImportPanel({ classroomId, readOnly, onImported, onPendingChange }: {
   classroomId: string
   readOnly: boolean
