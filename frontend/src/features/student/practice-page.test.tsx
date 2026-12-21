@@ -7,7 +7,7 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const topic = {
-  id: 'practice-topic', title: '合成題目：自由意志', description: '合成關鍵詞', is_active: true,
+  id: 'practice-topic', title: '合成題目：自由意志', description: '合成關鍵詞', book_count: 0, practice_count: 0, is_active: true,
   title_pending: true, pending_questions: [], guiding_questions: ['選擇的條件是什麼？'],
 }
 
@@ -24,7 +24,6 @@ it.each([
   ['zh-TW', { book_count: 1, practice_count: 0 }, '題目書單 1 本', null],
   ['zh-TW', { book_count: 0, practice_count: 2 }, null, '練習過 2 場'],
   ['zh-TW', { book_count: 0, practice_count: 0 }, null, null],
-  ['zh-TW', {}, null, null],
 ] as const)('renders practice topic counts in %s with %j', async (lang, counts, books, practice) => {
   mockMe(makeMe({ student: true }, { language: lang }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({ activities: [], topics: [{ ...topic, ...counts }] })))

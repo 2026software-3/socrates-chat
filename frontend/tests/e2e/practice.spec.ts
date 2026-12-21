@@ -14,16 +14,13 @@ test('opens the old link, searches, reads guiding questions and starts a practic
   await expect(topics.getByText(/題目書單|練習過/)).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   await page.evaluate(() => document.fonts.ready)
-  const mobile = testInfo.project.name === 'mobile'
-  const offsets = await topics.locator('[data-vedute-directory-row]').evaluateAll((rows, isMobile) => rows.map((row) => {
-    const stamp = row.firstElementChild!.getBoundingClientRect()
-    const content = row.children[1]!.firstElementChild!.getBoundingClientRect()
-    return isMobile
-      ? Math.abs(stamp.top - content.top)
-      : Math.abs((stamp.top + stamp.height / 2) - (content.top + content.height / 2))
-  }), mobile)
+  // 章印和標題＋資訊那一塊垂直置中，三種寬度都一樣
+  const offsets = await topics.locator('[data-vedute-directory-row]').evaluateAll((rows) => rows.map((row) => {
+    const center = (node: Element) => { const { y, height } = node.getBoundingClientRect(); return y + height / 2 }
+    return Math.abs(center(row.firstElementChild!) - center(row.children[1]!.firstElementChild!))
+  }))
   expect(offsets).toHaveLength(3)
-  for (const offset of offsets) expect(offset).toBeLessThanOrEqual(mobile ? 4 : 1)
+  for (const offset of offsets) expect(offset).toBeLessThanOrEqual(1)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'practice.png')
 

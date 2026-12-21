@@ -2,8 +2,8 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{
-    Actors, get, import_roster_linking_emails, json_body, json_req, login_as, seed_actors, send,
-    test_app,
+    Actors, add_student, get, import_roster_linking_emails, json_body, json_req, login_as,
+    seed_actors, send, test_app,
 };
 use serde_json::json;
 use sqlx::PgPool;
@@ -471,4 +471,121 @@ async fn activity_books_enforce_auth_and_catalog_visibility(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+/// 個人練習題目列的兩個數字（#858）。
+async fn topic_counts(app: &axum::Router, cookie: &str, topic: &str) -> (i64, i64) {
+    let res = send(app, get("/api/catalog", Some(cookie))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+    let item = body["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == topic)
+        .unwrap();
+    (
+        item["book_count"].as_i64().unwrap(),
+        item["practice_count"].as_i64().unwrap(),
+    )
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn catalog_topics_count_active_books_and_own_practice(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let actors = seed_actors(&app).await;
+    let (activity, t1, t2) = setup_activity(&app, &actors).await;
+    publish(&app, &actors.teacher, &activity).await;
+    let other = add_student(&app, &actors, "other-sub", "other@example.com").await;
+    assert_eq!(topic_counts(&app, &actors.student, &t1).await, (0, 0));
+
+    // 四部作品：兩部可用（其中一部有兩個版本）、一部停用、一部的版本全部停用
+    let mut works = Vec::new();
+    for title in ["可用一", "可用二", "作品停用", "版本停用"] {
+        let res = send(
+            &app,
+            json_req(
+                "POST",
+                "/api/books",
+                Some(&actors.teacher),
+                Some(json!({ "title": title, "authors": "合成作者", "language": "zh-TW" })),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        works.push(Uuid::parse_str(json_body(res).await["work_id"].as_str().unwrap()).unwrap());
+    }
+    let topic = Uuid::parse_str(&t1).unwrap();
+    for work in &works {
+        sqlx::query("INSERT INTO topic_books (topic_id, book_id) VALUES ($1, $2)")
+            .bind(topic)
+            .bind(work)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO books (work_id, title, authors, language) VALUES ($1, 'Second edition', '合成作者', 'en')")
+        .bind(works[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE book_works SET is_active = false WHERE id = $1")
+        .bind(works[2])
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE books SET is_active = false WHERE work_id = $1")
+        .bind(works[3])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // 本人練習兩場（一場封存仍計入）、活動對話一場、別人練習一場
+    let mut mine = Vec::new();
+    for (cookie, body) in [
+        (&actors.student, json!({ "topic_id": t1 })),
+        (&actors.student, json!({ "topic_id": t1 })),
+        (
+            &actors.student,
+            json!({ "activity_id": activity, "topic_id": t1 }),
+        ),
+        (&other, json!({ "topic_id": t1 })),
+    ] {
+        let res = send(
+            &app,
+            json_req("POST", "/api/conversations", Some(cookie), Some(body)),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        mine.push(Uuid::parse_str(json_body(res).await["id"].as_str().unwrap()).unwrap());
+    }
+    sqlx::query("UPDATE conversations SET archived_at = now() WHERE id = $1")
+        .bind(mine[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(topic_counts(&app, &actors.student, &t1).await, (2, 2));
+    assert_eq!(topic_counts(&app, &actors.student, &t2).await, (0, 0));
+    assert_eq!(topic_counts(&app, &other, &t1).await, (2, 1));
+
+    // 刪除的對話不算
+    let res = send(
+        &app,
+        json_req(
+            "DELETE",
+            &format!("/api/conversations/{}", mine[1]),
+            Some(&actors.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(topic_counts(&app, &actors.student, &t1).await, (2, 1));
+
+    // 教師題目庫的回傳不受影響
+    let res = send(&app, get("/api/topics", Some(&actors.teacher))).await;
+    let listed = json_body(res).await;
+    assert!(listed[0].get("book_count").is_none());
+    assert!(listed[0].get("practice_count").is_none());
 }

@@ -66,9 +66,10 @@ export type StudentActivity = Activity & {
 }
 
 export type StudentCatalogTopic = Topic & {
-  /** 暫定欄位，正式學生 Catalog API 欄位待 #858 後端確認。 */
-  book_count?: number
-  practice_count?: number
+  /** 題目書單中可用的書目數。 */
+  book_count: number
+  /** 本人對這題的個人練習場數，含已封存。 */
+  practice_count: number
 }
 
 export type Available = { activities: StudentActivity[]; topics: StudentCatalogTopic[] }

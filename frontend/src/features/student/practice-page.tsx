@@ -109,7 +109,7 @@ export function PracticePage() {
       {topics.length ? (
         <ul role="list" aria-label={t('student.available.topics')} className="flex flex-col gap-3">
           {topics.map(({ topic, numeral }) => {
-            const { book_count: bookCount = 0, practice_count: practiceCount = 0 } = topic
+            const { book_count: bookCount, practice_count: practiceCount } = topic
             return (
               <li key={topic.id}>
                 <DirectoryRow
