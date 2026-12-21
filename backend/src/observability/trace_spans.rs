@@ -51,7 +51,10 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const DETAIL_SPAN_LIMIT: i64 = 500;
 const PAGE_RESOURCE: &str = "admin_traces";
 /// 這些路由的請求量大又沒有診斷價值，連隨機取樣與慢請求都不收。
-const IGNORED_ROUTES: [&str; 3] = ["/health", "/ready", "/api/admin/metrics"];
+#[inline]
+pub(crate) fn is_ignored_route(route: &str) -> bool {
+    matches!(route, "/health" | "/ready" | "/api/admin/metrics")
+}
 
 static PENDING_WRITES: Semaphore = Semaphore::const_new(MAX_PENDING_WRITES);
 static HOURLY_CAP: HourlyCap = HourlyCap::new();
@@ -176,12 +179,10 @@ impl Collector {
 /// 跨過 HTTP 回應邊界（SSE 串流與背景 `tokio::spawn` 工作）的追蹤錨點，
 /// 讓衍生工作能把 span 合併回進行中的請求，或在請求結束後補寫進同一條 `trace_id`。
 pub(crate) struct AsyncTraceAnchor {
-    pool: PgPool,
-    capture: CaptureConfig,
-    metrics: Arc<crate::observability::metrics::Metrics>,
+    state: AppState,
     root_trace: TraceContext,
-    route: String,
-    root_started_at: DateTime<Utc>,
+    route: crate::observability::access_log::RouteLabel,
+    root_started: Instant,
     root_http_status: AtomicU16,
     parent_finished: AtomicBool,
     parent_saved: AtomicBool,
@@ -192,16 +193,15 @@ impl AsyncTraceAnchor {
     pub(crate) fn new(
         state: &AppState,
         root_trace: TraceContext,
-        route: String,
+        route: crate::observability::access_log::RouteLabel,
+        root_started: Instant,
         parent_collector: Arc<Collector>,
     ) -> Self {
         Self {
-            pool: state.pool.clone(),
-            capture: state.config.trace_capture,
-            metrics: state.metrics.clone(),
+            state: state.clone(),
             root_trace,
             route,
-            root_started_at: Utc::now(),
+            root_started,
             root_http_status: AtomicU16::new(200),
             parent_finished: AtomicBool::new(false),
             parent_saved: AtomicBool::new(false),
@@ -253,9 +253,9 @@ pub(crate) fn inherit_span_collector<F: Future>(future: F) -> impl Future<Output
             return output;
         }
         let failure = task_collector.failure_seen();
-        let slow = elapsed >= anchor.capture.slow_threshold;
+        let slow = elapsed >= anchor.state.config.trace_capture.slow_threshold;
         let parent_saved = anchor.parent_saved.load(Ordering::Acquire);
-        if IGNORED_ROUTES.contains(&anchor.route.as_str())
+        if is_ignored_route(anchor.route.as_str())
             || (!failure && !slow && (!parent_saved || task_collector.is_empty()))
         {
             return output;
@@ -263,24 +263,22 @@ pub(crate) fn inherit_span_collector<F: Future>(future: F) -> impl Future<Output
         if !anchor.parent_saved.swap(true, Ordering::AcqRel) {
             let hour = u64::try_from(Utc::now().timestamp() / 3600).unwrap_or(0);
             if !HOURLY_CAP.take(hour, MAX_STORED_TRACES_PER_HOUR) {
-                anchor.metrics.record_trace_span_dropped("hourly_cap");
+                anchor.state.metrics.record_trace_span_dropped("hourly_cap");
                 tracing::warn!(class = "hourly_cap", "async trace write dropped");
                 return output;
             }
         }
         let Ok(permit) = PENDING_WRITES.try_acquire() else {
-            anchor.metrics.record_trace_span_dropped("backlog");
+            anchor.state.metrics.record_trace_span_dropped("backlog");
             tracing::warn!(class = "backlog", "async trace write dropped");
             return output;
         };
         let status = anchor.root_http_status.load(Ordering::Relaxed).max(200);
-        let total_duration = (Utc::now() - anchor.root_started_at)
-            .to_std()
-            .unwrap_or(elapsed);
+        let total_duration = anchor.root_started.elapsed().max(elapsed);
         let rows = rows_for(
             &task_collector,
             &anchor.root_trace,
-            &anchor.route,
+            anchor.route.as_str(),
             status,
             failure,
             total_duration,
@@ -288,7 +286,7 @@ pub(crate) fn inherit_span_collector<F: Future>(future: F) -> impl Future<Output
         );
         match tokio::time::timeout(
             WRITE_TIMEOUT,
-            write(&anchor.pool, &anchor.root_trace.trace_id, rows),
+            write(&anchor.state.pool, &anchor.root_trace.trace_id, rows),
         )
         .await
         {
@@ -392,12 +390,12 @@ pub(crate) fn finish_with_anchor(
         collector.failure.store(true, Ordering::Relaxed);
     }
     anchor.root_http_status.store(status, Ordering::Relaxed);
-    if IGNORED_ROUTES.contains(&anchor.route.as_str()) {
+    if is_ignored_route(anchor.route.as_str()) {
         anchor.parent_finished.store(true, Ordering::Release);
         return;
     }
     let failure = collector.failure_seen();
-    let roll = (uuid::Uuid::new_v4().as_u128() % 100) as u8;
+    let roll = crate::observability::telemetry::fast_sample_roll();
     let keep = should_keep(&state.config.trace_capture, status, failure, duration, roll);
     anchor.parent_saved.store(keep, Ordering::Release);
     anchor.parent_finished.store(true, Ordering::Release);
@@ -422,7 +420,7 @@ pub(crate) fn finish_with_anchor(
     let rows = rows_for(
         collector,
         &anchor.root_trace,
-        &anchor.route,
+        anchor.route.as_str(),
         status,
         failure,
         duration,
@@ -947,5 +945,14 @@ mod tests {
         for bad in ["101", "-1", "x"] {
             assert!(CaptureConfig::parse(None, Some(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn ignored_route_matcher_matches_expected_routes() {
+        for route in ["/health", "/ready", "/api/admin/metrics"] {
+            assert!(is_ignored_route(route), "{route}");
+        }
+        assert!(!is_ignored_route("/api/conversations"));
+        assert!(!is_ignored_route("/api/me"));
     }
 }

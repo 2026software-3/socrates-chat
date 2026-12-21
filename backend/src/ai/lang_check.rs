@@ -7,7 +7,7 @@
 //! 不算，中文與拼音文字的視窗才包含差不多份量的內容。英文與西班牙文同為
 //! 拉丁字母，由 `lingua` 判斷整個視窗的拉丁字母部分屬於哪一種。
 
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use lingua::{Language, LanguageDetector, LanguageDetectorBuilder};
 
@@ -17,6 +17,71 @@ pub const MIN_UNITS: usize = 4;
 /// 在 OpenCC 簡轉繁字表（`STCharacters.txt`，Apache-2.0）中以自己為繁體候選之一的字，繁體文字裡也是
 /// 正確用字（台、后、里、范、游……）。由該字表產生，見 THIRD-PARTY-NOTICES。
 const SHARED_HANZI: &str = "㐹万丑丰了于云亘仆仇价仿伙余佛佣俊修借僵克党冬准凌几凶出划刮制千升卜占卷厂厘只台叶吁吃合吊同后向周咨咸咽哄唇喂噪回困夫夸奸姜娘它家尸局岩岳巨布帘席干幸广庵弦彩征御志念恤愈愿戚才扎托扣折抵拐挂挨挽据搜斗旋昆暗曲朱朴杆杠杯杰松板极柜栗核梁欲沈沾泛注涂涌淀游漓熏玩璇症皂矩确私秋种筑系胄背胜胡腊腌膻致舍芸苔苹范荐蒙蔑虫蚝蜡蝎表谷跖辟适郁酸采里雕面";
+
+/// CJK BMP 範圍（Ext-A 0x3400..=0x4DBF、基本區 0x4E00..=0x9FFF、相容區 0xF900..=0xFAFF）的簡體字位元表。
+/// 啟動首次使用時一次由 `hanconv` + `SHARED_HANZI` 建置（~3.5 KB，常駐 L1 cache），
+/// 把每字兩次 String 配置＋字典查詢降為單次 O(1) 位元測試。
+struct SimplifiedBitset {
+    /// 0x3400..=0x9FFF（27,648 字 = 432 個 u64，含中間少量非 CJK 區間以換取無分支索引）
+    main: [u64; (0x9FFF - 0x3400 + 1) / 64],
+    /// 0xF900..=0xFAFF（512 字 = 8 個 u64）
+    compat: [u64; 512 / 64],
+}
+
+impl SimplifiedBitset {
+    fn build() -> Self {
+        let mut table = Self {
+            main: [0u64; (0x9FFF - 0x3400 + 1) / 64],
+            compat: [0u64; 512 / 64],
+        };
+        let mut buf = [0u8; 4];
+        let mut mark_range = |start: u32, end: u32, bits: &mut [u64], base: u32| {
+            for cp in start..=end {
+                let Some(c) = char::from_u32(cp) else {
+                    continue;
+                };
+                if SHARED_HANZI.contains(c) {
+                    continue;
+                }
+                let s: &str = c.encode_utf8(&mut buf);
+                if hanconv::s2t(s) != s && hanconv::t2s(s) == s {
+                    let idx = (cp - base) as usize;
+                    bits[idx >> 6] |= 1u64 << (idx & 63);
+                }
+            }
+        };
+        mark_range(0x3400, 0x4DBF, &mut table.main, 0x3400);
+        mark_range(0x4E00, 0x9FFF, &mut table.main, 0x3400);
+        mark_range(0xF900, 0xFAFF, &mut table.compat, 0xF900);
+        table
+    }
+
+    #[inline]
+    fn contains(&self, c: char) -> bool {
+        let cp = c as u32;
+        if (0x3400..=0x9FFF).contains(&cp) {
+            let idx = (cp - 0x3400) as usize;
+            return ((self.main[idx >> 6] >> (idx & 63)) & 1) != 0;
+        }
+        if (0xF900..=0xFAFF).contains(&cp) {
+            let idx = (cp - 0xF900) as usize;
+            return ((self.compat[idx >> 6] >> (idx & 63)) & 1) != 0;
+        }
+        is_simplified_slow(c)
+    }
+}
+
+static SIMPLIFIED: LazyLock<SimplifiedBitset> = LazyLock::new(SimplifiedBitset::build);
+
+#[cold]
+fn is_simplified_slow(c: char) -> bool {
+    if SHARED_HANZI.contains(c) {
+        return false;
+    }
+    let mut buf = [0u8; 4];
+    let s: &str = c.encode_utf8(&mut buf);
+    hanconv::s2t(s) != s && hanconv::t2s(s) == s
+}
 
 static DETECTOR: LazyLock<LanguageDetector> = LazyLock::new(|| {
     LanguageDetectorBuilder::from_languages(&[
@@ -83,38 +148,43 @@ impl Share {
     }
 }
 
+#[inline]
 fn is_cjk(c: char) -> bool {
     matches!(c,
         '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{2FFFF}')
 }
 
+#[inline]
 fn is_latin(c: char) -> bool {
     c.is_ascii_alphabetic() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}')
 }
 
+#[inline]
 fn is_simplified(c: char) -> bool {
-    if SHARED_HANZI.contains(c) {
-        return false;
-    }
-    let mut buf = [0u8; 4];
-    let s: &str = c.encode_utf8(&mut buf);
-    hanconv::s2t(s) != s && hanconv::t2s(s) == s
+    SIMPLIFIED.contains(c)
 }
 
 pub fn foreign_share(target: &str, text: &str) -> Share {
-    if !matches!(target, "zh-TW" | "en" | "es") {
-        return Share::default();
-    }
+    let is_zh = match target {
+        "zh-TW" => true,
+        "en" | "es" => false,
+        _ => return Share::default(),
+    };
     let mut share = Share::default();
     let mut latin = String::new();
     let mut latin_words = 0;
     // 正在讀的詞：Some(true) 是拉丁字母詞，Some(false) 是其他文字（日文假名、韓文、西里爾字母……）
     let mut word: Option<bool> = None;
+    let simplified = if is_zh { Some(&*SIMPLIFIED) } else { None };
     for c in text.chars() {
         if is_cjk(c) {
             word = None;
             share.judged += 1;
-            if target != "zh-TW" || is_simplified(c) {
+            if let Some(table) = simplified {
+                if table.contains(c) {
+                    share.foreign += 1;
+                }
+            } else {
                 share.foreign += 1;
             }
             continue;
@@ -126,22 +196,23 @@ pub fn foreign_share(target: &str, text: &str) -> Share {
                 share.judged += 1;
                 if is_latin_word {
                     latin_words += 1;
-                    latin.push(' ');
-                    if target == "zh-TW" {
+                    if is_zh {
                         share.foreign += 1;
+                    } else {
+                        latin.push(' ');
                     }
                 } else {
                     share.foreign += 1;
                 }
             }
-            if word == Some(true) {
+            if !is_zh && word == Some(true) {
                 latin.push(c);
             }
             continue;
         }
         word = None;
     }
-    if target != "zh-TW" && latin_words >= MIN_UNITS {
+    if !is_zh && latin_words >= MIN_UNITS {
         let other = match DETECTOR.detect_language_of(&latin) {
             Some(Language::English) => target != "en",
             Some(Language::Spanish) => target != "es",
@@ -174,6 +245,8 @@ pub struct Monitor {
     settings: GuardSettings,
     retries_left: u32,
     pending: String,
+    scan_pos: usize,
+    scan_units: Units,
     passing: bool,
     lead: Option<Lead>,
 }
@@ -191,6 +264,8 @@ impl Monitor {
             settings,
             retries_left: settings.max_retries,
             pending: String::new(),
+            scan_pos: 0,
+            scan_units: Units::default(),
             passing: false,
             lead: None,
         }
@@ -207,21 +282,67 @@ impl Monitor {
         };
         self.pending.push_str(&text);
         if self.passing {
+            self.scan_pos = 0;
+            self.scan_units = Units::default();
             out.passed = std::mem::take(&mut self.pending);
             return out;
         }
-        while let Some(cut) = self.next_window() {
-            let window: String = self.pending.drain(..cut).collect();
-            match self.judge(window, false) {
-                Ok(window) => out.passed.push_str(&window),
-                Err(rejected) => {
-                    out.rejected = Some(rejected);
-                    return out;
+        let mut consumed = 0usize;
+        let mut cur_scan_pos = self.scan_pos;
+        let mut cur_scan_units = self.scan_units;
+        loop {
+            match next_window_in_from(
+                &self.pending[consumed..],
+                self.settings.window_units,
+                cur_scan_pos,
+                cur_scan_units,
+            ) {
+                Ok(cut) => {
+                    let window_end = consumed + cut;
+                    match judge_slice(
+                        &self.target,
+                        self.settings.max_foreign_share,
+                        &mut self.retries_left,
+                        &mut self.passing,
+                        &self.pending[consumed..window_end],
+                        false,
+                    ) {
+                        Ok(()) => {
+                            out.passed.push_str(&self.pending[consumed..window_end]);
+                            consumed = window_end;
+                            cur_scan_pos = 0;
+                            cur_scan_units = Units::default();
+                        }
+                        Err(rejected) => {
+                            self.pending.clear();
+                            self.scan_pos = 0;
+                            self.scan_units = Units::default();
+                            out.rejected = Some(rejected);
+                            return out;
+                        }
+                    }
+                    if self.passing {
+                        out.passed.push_str(&self.pending[consumed..]);
+                        self.pending.clear();
+                        self.scan_pos = 0;
+                        self.scan_units = Units::default();
+                        return out;
+                    }
+                }
+                Err((next_pos, next_units)) => {
+                    self.scan_pos = next_pos;
+                    self.scan_units = next_units;
+                    break;
                 }
             }
-            if self.passing {
-                out.passed.push_str(&std::mem::take(&mut self.pending));
-                break;
+        }
+        if consumed > 0 {
+            if consumed == self.pending.len() {
+                self.pending.clear();
+                self.scan_pos = 0;
+                self.scan_units = Units::default();
+            } else {
+                self.pending.drain(..consumed);
             }
         }
         out
@@ -232,6 +353,8 @@ impl Monitor {
             let rest = strip_repeat(&lead.sent, &lead.buffer);
             self.pending.push_str(&rest);
         }
+        self.scan_pos = 0;
+        self.scan_units = Units::default();
         let window = std::mem::take(&mut self.pending);
         if window.is_empty() || self.passing {
             return Pushed {
@@ -239,9 +362,16 @@ impl Monitor {
                 rejected: None,
             };
         }
-        match self.judge(window, true) {
-            Ok(passed) => Pushed {
-                passed,
+        match judge_slice(
+            &self.target,
+            self.settings.max_foreign_share,
+            &mut self.retries_left,
+            &mut self.passing,
+            &window,
+            true,
+        ) {
+            Ok(()) => Pushed {
+                passed: window,
                 rejected: None,
             },
             Err(rejected) => Pushed {
@@ -254,46 +384,19 @@ impl Monitor {
     /// 模型接續時常把已送出的文字再寫一次，記下來以便去掉。
     pub fn begin_continuation(&mut self, sent: &str) {
         self.pending.clear();
+        self.scan_pos = 0;
+        self.scan_units = Units::default();
         self.lead = Some(Lead {
             sent: sent.to_string(),
             buffer: String::new(),
         });
     }
 
-    /// 回覆最後一段可能不足 [`MIN_UNITS`]（例如結尾的「谢谢。」）：漢字逐字判斷、不靠統計偵測，
-    /// 所以最後一段只要有漢字就照樣判斷；拼音文字的短句仍不判斷。
-    fn judge(&mut self, window: String, last: bool) -> Result<String, Rejected> {
-        let max = self.settings.max_foreign_share;
-        let mut share = foreign_share(&self.target, &window);
-        if last && share.judged < MIN_UNITS {
-            let hanzi: String = window.chars().filter(|&c| is_cjk(c)).collect();
-            share = foreign_share(&self.target, &hanzi);
-            if share.judged == 0 || share.ratio() <= max {
-                return Ok(window);
-            }
-        } else if !share.exceeds(max) {
-            return Ok(window);
-        }
-        if self.retries_left == 0 {
-            self.passing = true;
-            return Ok(window);
-        }
-        self.retries_left -= 1;
-        self.pending.clear();
-        Err(Rejected { share })
-    }
-
-    fn next_window(&self) -> Option<usize> {
-        let limit = after_units(&self.pending, self.settings.window_units);
-        let search = &self.pending[..limit.unwrap_or(self.pending.len())];
-        first_sentence_end(search).or(limit)
-    }
-
     /// 新串流還在逐字重複前文時先不放行：要看到不同的內容才知道重複到哪裡。
     /// 重複可能從前文開頭或後段任一個詞、子句的開頭開始，只要還可能是其中之一就繼續等。
-    fn take_lead(&mut self, text: &str) -> Option<String> {
+    fn take_lead<'a>(&mut self, text: &'a str) -> Option<Cow<'a, str>> {
         let Some(lead) = self.lead.as_mut() else {
-            return Some(text.to_string());
+            return Some(Cow::Borrowed(text));
         };
         lead.buffer.push_str(text);
         let buffered = lead.buffer.trim_start();
@@ -308,8 +411,83 @@ impl Monitor {
         }
         let rest = strip_repeat(&lead.sent, &lead.buffer);
         self.lead = None;
-        Some(rest)
+        Some(Cow::Owned(rest))
     }
+}
+
+/// 回覆最後一段可能不足 [`MIN_UNITS`]（例如結尾的「谢谢。」）：漢字逐字判斷、不靠統計偵測，
+/// 所以最後一段只要有漢字就照樣判斷；拼音文字的短句仍不判斷。
+fn judge_slice(
+    target: &str,
+    max: f64,
+    retries_left: &mut u32,
+    passing: &mut bool,
+    window: &str,
+    last: bool,
+) -> Result<(), Rejected> {
+    let mut share = foreign_share(target, window);
+    if last && share.judged < MIN_UNITS {
+        let mut hanzi_judged = 0usize;
+        let mut hanzi_foreign = 0usize;
+        let is_zh = target == "zh-TW";
+        let supported = matches!(target, "zh-TW" | "en" | "es");
+        if supported {
+            for c in window.chars() {
+                if is_cjk(c) {
+                    hanzi_judged += 1;
+                    if !is_zh || is_simplified(c) {
+                        hanzi_foreign += 1;
+                    }
+                }
+            }
+        }
+        share = Share {
+            judged: hanzi_judged,
+            foreign: hanzi_foreign,
+        };
+        if share.judged == 0 || share.ratio() <= max {
+            return Ok(());
+        }
+    } else if !share.exceeds(max) {
+        return Ok(());
+    }
+    if *retries_left == 0 {
+        *passing = true;
+        return Ok(());
+    }
+    *retries_left -= 1;
+    Err(Rejected { share })
+}
+
+/// 從 `(scan_pos, scan_units)` 接續掃描 `text`，同時找第一個句尾或達到 `window_units + 1` 的切點；
+/// 若尚未出現切點，回傳 `Err((next_scan_pos, next_scan_units))` 供下一個串流片段接續（O(N)）。
+fn next_window_in_from(
+    text: &str,
+    window_units: usize,
+    scan_pos: usize,
+    mut units: Units,
+) -> Result<usize, (usize, Units)> {
+    let mut resume_pos = scan_pos;
+    let mut resume_units = units;
+    for (rel_i, c) in text[scan_pos..].char_indices() {
+        let i = scan_pos + rel_i;
+        let units_before = units;
+        let started = units.feed(c);
+        if started && units.count == window_units + 1 {
+            return Ok(i);
+        }
+        if units.count >= MIN_UNITS && is_sentence_end(text, i, c) {
+            let end = i + c.len_utf8();
+            let spaces = text[end..].len() - text[end..].trim_start_matches([' ', '\t']).len();
+            return Ok(end + spaces);
+        }
+        if c == '.' && i + 1 == text.len() {
+            return Err((i, units_before));
+        }
+        resume_pos = i + c.len_utf8();
+        resume_units = units;
+    }
+    Err((resume_pos, resume_units))
 }
 
 /// 前文中重複可能開始的位置：開頭，以及空白或標點之後。漢字詞沒有分隔，
@@ -370,26 +548,14 @@ fn is_sentence_end(text: &str, i: usize, c: char) -> bool {
     }
 }
 
-fn first_sentence_end(text: &str) -> Option<usize> {
-    let mut units = Units::default();
-    for (i, c) in text.char_indices() {
-        units.feed(c);
-        if units.count >= MIN_UNITS && is_sentence_end(text, i, c) {
-            let end = i + c.len_utf8();
-            let spaces = text[end..].len() - text[end..].trim_start_matches([' ', '\t']).len();
-            return Some(end + spaces);
-        }
-    }
-    None
-}
-
-#[derive(Default)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Units {
     count: usize,
     in_word: bool,
 }
 
 impl Units {
+    #[inline]
     fn feed(&mut self, c: char) -> bool {
         if is_cjk(c) {
             self.in_word = false;
@@ -408,17 +574,6 @@ impl Units {
         }
         false
     }
-}
-
-/// 要看到第 `n + 1` 個單位開始才切：最後一個詞可能還在串流中，不能切在詞中間。
-fn after_units(text: &str, n: usize) -> Option<usize> {
-    let mut units = Units::default();
-    for (i, c) in text.char_indices() {
-        if units.feed(c) && units.count == n + 1 {
-            return Some(i);
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -703,6 +858,74 @@ mod tests {
         m.push(EN);
         m.push(" ¿No?");
         assert!(m.finish().rejected.is_none());
+    }
+
+    #[test]
+    fn simplified_bitset_matches_hanconv_across_cjk_samples() {
+        for ch in [
+            '们',
+            '谢',
+            '讨',
+            '论',
+            '台',
+            '后',
+            '里',
+            '范',
+            '游',
+            '繁',
+            '體',
+            '電',
+            '車',
+            '倫',
+            '理',
+            '\u{3400}',
+            '\u{4DBF}',
+            '\u{4E00}',
+            '\u{9FFF}',
+            '\u{F900}',
+            '\u{FAFF}',
+            '\u{20000}',
+        ] {
+            assert_eq!(is_simplified(ch), is_simplified_slow(ch), "char {ch:?}");
+        }
+    }
+
+    #[test]
+    fn incremental_monitor_matches_single_shot_across_char_splits() {
+        let cases = [
+            (
+                "zh-TW",
+                "你認為功利主義能解決電車難題嗎？如果改變規則會發生什麼事！最後再想想看。",
+            ),
+            (
+                "en",
+                "Why did you pick option 3.5 here? Consider whether fairness matters. Next point is about duty.",
+            ),
+            (
+                "es",
+                "¿Por qué eliges esta postura? Piensa en el valor 2.5 de la regla. Luego explica tu razón.",
+            ),
+        ];
+        for (lang, text) in cases {
+            let mut whole = Monitor::new(lang, GuardSettings::default());
+            let mut whole_out = whole.push(text).passed;
+            whole_out.push_str(&whole.finish().passed);
+
+            let mut streamed = Monitor::new(lang, GuardSettings::default());
+            let mut streamed_out = String::new();
+            for ch in text.chars() {
+                let mut buf = [0u8; 4];
+                let p = streamed.push(ch.encode_utf8(&mut buf));
+                assert!(p.rejected.is_none(), "lang={lang}");
+                streamed_out.push_str(&p.passed);
+            }
+            let fin = streamed.finish();
+            assert!(fin.rejected.is_none(), "lang={lang}");
+            streamed_out.push_str(&fin.passed);
+
+            assert_eq!(streamed_out, whole_out, "lang={lang}");
+            assert_eq!(streamed_out, text, "lang={lang}");
+        }
     }
 
     impl Monitor {
