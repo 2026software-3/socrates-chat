@@ -77,7 +77,7 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     await page.evaluate(() => document.fonts.ready)
     const [stamp, heading, block] = await Promise.all([
       closed.locator('[data-vedute-stamp]').boundingBox(), closed.locator('.type-h3').boundingBox(),
-      closed.locator('.type-h3').locator('xpath=../..').boundingBox(),
+      closed.locator('.type-h3').locator('xpath=..').boundingBox(),
     ])
     expect(heading!.height).toBe(54)
     expect(Math.abs(stamp!.y + stamp!.height / 2 - (block!.y + block!.height / 2))).toBeLessThanOrEqual(1)

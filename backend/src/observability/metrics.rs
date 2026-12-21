@@ -1,9 +1,12 @@
 use std::{
-    collections::BTreeMap,
+    borrow::Borrow,
+    cell::RefCell,
+    collections::HashMap,
     fmt::Write as _,
+    hash::{Hash, Hasher},
     sync::{
         Arc, RwLock,
-        atomic::{AtomicI64, AtomicU64, Ordering},
+        atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -28,24 +31,234 @@ pub const PROMETHEUS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=ut
 
 const MAX_SERIES: usize = 512;
 const OVERFLOW_LABEL: &str = "<overflow>";
+const METRIC_SHARDS: usize = 16;
+const MAX_HIST_BUCKETS: usize = 14;
+const TLS_CACHE_SIZE: usize = 64;
 
-fn overflow_key(len: usize) -> Vec<String> {
-    vec![OVERFLOW_LABEL.to_owned(); len]
+static NEXT_METRIC_SHARD: AtomicUsize = AtomicUsize::new(0);
+static NEXT_VEC_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static METRIC_SHARD: usize =
+        NEXT_METRIC_SHARD.fetch_add(1, Ordering::Relaxed) & (METRIC_SHARDS - 1);
+    static COUNTER_CACHE: RefCell<Box<[Option<CounterCacheEntry>]>> =
+        RefCell::new(vec![None; TLS_CACHE_SIZE].into_boxed_slice());
+    static HIST_CACHE: RefCell<Box<[Option<HistCacheEntry>]>> =
+        RefCell::new(vec![None; TLS_CACHE_SIZE].into_boxed_slice());
+}
+
+#[inline]
+fn metric_shard() -> usize {
+    METRIC_SHARD.with(|&s| s)
+}
+
+#[repr(align(64))]
+#[derive(Default)]
+struct Padded<T>(T);
+
+struct ShardedCounter {
+    shards: Box<[Padded<AtomicU64>]>,
+}
+
+impl ShardedCounter {
+    fn new() -> Self {
+        let mut shards = Vec::with_capacity(METRIC_SHARDS);
+        for _ in 0..METRIC_SHARDS {
+            shards.push(Padded(AtomicU64::new(0)));
+        }
+        Self {
+            shards: shards.into_boxed_slice(),
+        }
+    }
+
+    #[inline]
+    fn fetch_add(&self, delta: u64, order: Ordering) {
+        self.shards[metric_shard()].0.fetch_add(delta, order);
+    }
+
+    fn load(&self, order: Ordering) -> u64 {
+        self.shards.iter().map(|s| s.0.load(order)).sum()
+    }
+}
+
+pub(crate) struct ShardedGauge {
+    shards: Box<[Padded<AtomicI64>]>,
+}
+
+impl ShardedGauge {
+    fn new() -> Self {
+        let mut shards = Vec::with_capacity(METRIC_SHARDS);
+        for _ in 0..METRIC_SHARDS {
+            shards.push(Padded(AtomicI64::new(0)));
+        }
+        Self {
+            shards: shards.into_boxed_slice(),
+        }
+    }
+
+    #[inline]
+    fn fetch_add(&self, delta: i64, order: Ordering) {
+        self.shards[metric_shard()].0.fetch_add(delta, order);
+    }
+
+    #[inline]
+    fn fetch_sub(&self, delta: i64, order: Ordering) {
+        self.shards[metric_shard()].0.fetch_sub(delta, order);
+    }
+
+    /// 跨分片加總；因不同執行緒分片非原子快照，極端競態下可能短暫出現負和，對外夾限在 >= 0。
+    fn load(&self, order: Ordering) -> i64 {
+        self.shards
+            .iter()
+            .map(|s| s.0.load(order))
+            .sum::<i64>()
+            .max(0)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct LabelKey(Box<[Box<str>]>);
+
+impl LabelKey {
+    fn from_slices(labels: &[&str]) -> Self {
+        Self(
+            labels
+                .iter()
+                .map(|s| (*s).into())
+                .collect::<Vec<Box<str>>>()
+                .into_boxed_slice(),
+        )
+    }
+
+    #[inline]
+    fn matches(&self, labels: &[&str]) -> bool {
+        self.0.len() == labels.len()
+            && self
+                .0
+                .iter()
+                .zip(labels.iter())
+                .all(|(a, b)| a.as_ref() == *b)
+    }
+}
+
+trait SliceKey {
+    fn len(&self) -> usize;
+    fn get(&self, idx: usize) -> &str;
+}
+
+impl SliceKey for LabelKey {
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> &str {
+        &self.0[idx]
+    }
+}
+
+struct LookupKey<'a>(&'a [&'a str]);
+
+impl SliceKey for LookupKey<'_> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> &str {
+        self.0[idx]
+    }
+}
+
+impl<'a> Borrow<dyn SliceKey + 'a> for LabelKey {
+    fn borrow(&self) -> &(dyn SliceKey + 'a) {
+        self
+    }
+}
+
+impl PartialEq for dyn SliceKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        for i in 0..self.len() {
+            if self.get(i) != other.get(i) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Eq for dyn SliceKey + '_ {}
+
+impl Hash for dyn SliceKey + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for i in 0..self.len() {
+            self.get(i).hash(state);
+        }
+    }
+}
+
+impl Hash for LabelKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn SliceKey).hash(state);
+    }
+}
+
+#[inline]
+fn cache_slot(vec_id: u64, labels: &[&str]) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ vec_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for s in labels {
+        for &b in s.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    ((h ^ (h >> 32)) as usize) & (TLS_CACHE_SIZE - 1)
+}
+
+#[derive(Clone)]
+struct CounterCacheEntry {
+    vec_id: u64,
+    key: LabelKey,
+    counter: Arc<ShardedCounter>,
+}
+
+#[derive(Clone)]
+struct HistCacheEntry {
+    vec_id: u64,
+    key: LabelKey,
+    hist: Arc<Histogram>,
+}
+
+fn overflow_key(len: usize) -> LabelKey {
+    LabelKey(
+        (0..len)
+            .map(|_| Box::<str>::from(OVERFLOW_LABEL))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    )
 }
 
 fn bounded_key<V>(
-    map: &BTreeMap<Vec<String>, V>,
-    key: Vec<String>,
+    map: &HashMap<LabelKey, V>,
+    key: LabelKey,
     label_count: usize,
-) -> Vec<String> {
+) -> (LabelKey, bool) {
     let overflow = overflow_key(label_count);
     let has_overflow = map.contains_key(&overflow);
     let normal_cap = MAX_SERIES.saturating_sub(1);
     let normal_count = map.len() - usize::from(has_overflow);
     if normal_count >= normal_cap {
-        overflow
+        (overflow, true)
     } else {
-        key
+        (key, false)
     }
 }
 
@@ -66,18 +279,21 @@ fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
 }
 
 struct CounterVec {
+    id: u64,
     label_names: &'static [&'static str],
-    series: RwLock<BTreeMap<Vec<String>, Arc<AtomicU64>>>,
+    series: RwLock<HashMap<LabelKey, Arc<ShardedCounter>>>,
 }
 
 impl CounterVec {
     fn new(label_names: &'static [&'static str]) -> Self {
         Self {
+            id: NEXT_VEC_ID.fetch_add(1, Ordering::Relaxed),
             label_names,
-            series: RwLock::new(BTreeMap::new()),
+            series: RwLock::new(HashMap::new()),
         }
     }
 
+    #[inline]
     fn inc(&self, labels: &[&str]) {
         self.inc_by(labels, 1);
     }
@@ -87,56 +303,108 @@ impl CounterVec {
             return;
         }
         debug_assert_eq!(labels.len(), self.label_names.len());
-        let key: Vec<String> = labels.iter().map(|s| (*s).to_owned()).collect();
-        if let Some(counter) = read_lock(&self.series).get(&key) {
+        let slot = cache_slot(self.id, labels);
+        let hit = COUNTER_CACHE.with(|cache| {
+            if let Ok(guard) = cache.try_borrow()
+                && let Some(entry) = &guard[slot]
+                && entry.vec_id == self.id
+                && entry.key.matches(labels)
+            {
+                entry.counter.fetch_add(delta, Ordering::Relaxed);
+                return true;
+            }
+            false
+        });
+        if hit {
+            return;
+        }
+        self.inc_by_slow(labels, delta, slot);
+    }
+
+    #[cold]
+    fn inc_by_slow(&self, labels: &[&str], delta: u64, slot: usize) {
+        let lookup = LookupKey(labels);
+        let existing = read_lock(&self.series)
+            .get(&lookup as &dyn SliceKey)
+            .cloned();
+        if let Some(counter) = existing {
             counter.fetch_add(delta, Ordering::Relaxed);
+            let key = LabelKey::from_slices(labels);
+            COUNTER_CACHE.with(|cache| {
+                if let Ok(mut guard) = cache.try_borrow_mut() {
+                    guard[slot] = Some(CounterCacheEntry {
+                        vec_id: self.id,
+                        key,
+                        counter,
+                    });
+                }
+            });
             return;
         }
         let mut map = write_lock(&self.series);
-        if let Some(counter) = map.get(&key) {
+        if let Some(counter) = map.get(&lookup as &dyn SliceKey) {
             counter.fetch_add(delta, Ordering::Relaxed);
             return;
         }
-        let target_key = bounded_key(&map, key, self.label_names.len());
-        map.entry(target_key)
-            .or_insert_with(|| Arc::new(AtomicU64::new(0)))
-            .fetch_add(delta, Ordering::Relaxed);
+        let key = LabelKey::from_slices(labels);
+        let (target_key, overflowed) = bounded_key(&map, key.clone(), self.label_names.len());
+        let counter = Arc::clone(
+            map.entry(target_key)
+                .or_insert_with(|| Arc::new(ShardedCounter::new())),
+        );
+        drop(map);
+        counter.fetch_add(delta, Ordering::Relaxed);
+        if !overflowed {
+            COUNTER_CACHE.with(|cache| {
+                if let Ok(mut guard) = cache.try_borrow_mut() {
+                    guard[slot] = Some(CounterCacheEntry {
+                        vec_id: self.id,
+                        key,
+                        counter,
+                    });
+                }
+            });
+        }
     }
 
     fn render(&self, out: &mut String, name: &str, help: &str) {
         let _ = writeln!(out, "# HELP {name} {help}");
         let _ = writeln!(out, "# TYPE {name} counter");
-        for (values, counter) in read_lock(&self.series).iter() {
+        let guard = read_lock(&self.series);
+        let mut entries: Vec<(&LabelKey, &Arc<ShardedCounter>)> = guard.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (values, counter) in entries {
             let v = counter.load(Ordering::Relaxed);
-            write_metric_line(out, name, self.label_names, values, v);
+            write_metric_line_boxes(out, name, self.label_names, &values.0, v);
         }
     }
 }
 
 struct GaugeVec {
     label_names: &'static [&'static str],
-    series: RwLock<BTreeMap<Vec<String>, Arc<AtomicI64>>>,
+    series: RwLock<HashMap<LabelKey, Arc<AtomicI64>>>,
 }
 
 impl GaugeVec {
     fn new(label_names: &'static [&'static str]) -> Self {
         Self {
             label_names,
-            series: RwLock::new(BTreeMap::new()),
+            series: RwLock::new(HashMap::new()),
         }
     }
 
     fn get_or_create(&self, labels: &[&str]) -> Option<Arc<AtomicI64>> {
         debug_assert_eq!(labels.len(), self.label_names.len());
-        let key: Vec<String> = labels.iter().map(|s| (*s).to_owned()).collect();
-        if let Some(g) = read_lock(&self.series).get(&key) {
+        let lookup = LookupKey(labels);
+        if let Some(g) = read_lock(&self.series).get(&lookup as &dyn SliceKey) {
             return Some(Arc::clone(g));
         }
         let mut map = write_lock(&self.series);
-        if let Some(g) = map.get(&key) {
+        if let Some(g) = map.get(&lookup as &dyn SliceKey) {
             return Some(Arc::clone(g));
         }
-        let target_key = bounded_key(&map, key, self.label_names.len());
+        let key = LabelKey::from_slices(labels);
+        let (target_key, _) = bounded_key(&map, key, self.label_names.len());
         let g = map
             .entry(target_key)
             .or_insert_with(|| Arc::new(AtomicI64::new(0)));
@@ -146,34 +414,56 @@ impl GaugeVec {
     fn render(&self, out: &mut String, name: &str, help: &str) {
         let _ = writeln!(out, "# HELP {name} {help}");
         let _ = writeln!(out, "# TYPE {name} gauge");
-        for (values, gauge) in read_lock(&self.series).iter() {
+        let guard = read_lock(&self.series);
+        let mut entries: Vec<(&LabelKey, &Arc<AtomicI64>)> = guard.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (values, gauge) in entries {
             let v = gauge.load(Ordering::Relaxed);
-            write_metric_line(out, name, self.label_names, values, v);
+            write_metric_line_boxes(out, name, self.label_names, &values.0, v);
         }
     }
 }
 
-/// 單一數值直方圖（Histogram）；寫入時只對命中的單一桶位做原子加一，匯出時轉為累計分桶。
+struct HistogramShard {
+    buckets: [AtomicU64; MAX_HIST_BUCKETS],
+    sum_micros: AtomicU64,
+}
+
+impl Default for HistogramShard {
+    fn default() -> Self {
+        Self {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            sum_micros: AtomicU64::new(0),
+        }
+    }
+}
+
+/// 單一數值直方圖（Histogram）；每個執行緒只寫入自己的快取行分片，匯出時再跨分片加總並轉為累計分桶。
 /// `le="+Inf"` 與 `_count` 共用同一份桶位總和，確保並行寫入時仍嚴格滿足 Prometheus 直方圖不變量。
 struct Histogram {
     bounds: &'static [f64],
-    buckets: Vec<AtomicU64>,
-    sum_micros: AtomicU64,
+    shards: Box<[Padded<HistogramShard>]>,
 }
 
 impl Histogram {
     fn new(bounds: &'static [f64]) -> Self {
-        let mut buckets = Vec::with_capacity(bounds.len() + 1);
-        for _ in 0..=bounds.len() {
-            buckets.push(AtomicU64::new(0));
+        assert!(
+            bounds.len() < MAX_HIST_BUCKETS,
+            "histogram bucket count {} exceeds MAX_HIST_BUCKETS {}",
+            bounds.len(),
+            MAX_HIST_BUCKETS
+        );
+        let mut shards = Vec::with_capacity(METRIC_SHARDS);
+        for _ in 0..METRIC_SHARDS {
+            shards.push(Padded(HistogramShard::default()));
         }
         Self {
             bounds,
-            buckets,
-            sum_micros: AtomicU64::new(0),
+            shards: shards.into_boxed_slice(),
         }
     }
 
+    #[inline]
     fn observe(&self, duration: Duration) {
         let secs = duration.as_secs_f64();
         let idx = self
@@ -181,16 +471,28 @@ impl Histogram {
             .iter()
             .position(|&upper| secs <= upper)
             .unwrap_or(self.bounds.len());
-        self.buckets[idx].fetch_add(1, Ordering::Relaxed);
+        let shard = &self.shards[metric_shard()].0;
+        shard.buckets[idx].fetch_add(1, Ordering::Relaxed);
         let micros = u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
-        self.sum_micros.fetch_add(micros, Ordering::Relaxed);
+        shard.sum_micros.fetch_add(micros, Ordering::Relaxed);
     }
 
-    fn render(&self, out: &mut String, name: &str, label_names: &[&str], values: &[String]) {
+    fn render_boxes(
+        &self,
+        out: &mut String,
+        name: &str,
+        label_names: &[&str],
+        values: &[Box<str>],
+    ) {
         let mut cumulative: u64 = 0;
         for (idx, bound) in self.bounds.iter().enumerate() {
-            cumulative += self.buckets[idx].load(Ordering::Relaxed);
-            write_histogram_bucket(
+            let bucket_sum: u64 = self
+                .shards
+                .iter()
+                .map(|s| s.0.buckets[idx].load(Ordering::Relaxed))
+                .sum();
+            cumulative += bucket_sum;
+            write_histogram_bucket_boxes(
                 out,
                 name,
                 label_names,
@@ -199,17 +501,27 @@ impl Histogram {
                 cumulative,
             );
         }
-        let inf_total = cumulative + self.buckets[self.bounds.len()].load(Ordering::Relaxed);
-        write_histogram_bucket(out, name, label_names, values, "+Inf", inf_total);
-        let sum_secs = self.sum_micros.load(Ordering::Relaxed) as f64 / 1_000_000.0;
-        write_metric_line(
+        let inf_extra: u64 = self
+            .shards
+            .iter()
+            .map(|s| s.0.buckets[self.bounds.len()].load(Ordering::Relaxed))
+            .sum();
+        let inf_total = cumulative + inf_extra;
+        write_histogram_bucket_boxes(out, name, label_names, values, "+Inf", inf_total);
+        let total_micros: u64 = self
+            .shards
+            .iter()
+            .map(|s| s.0.sum_micros.load(Ordering::Relaxed))
+            .sum();
+        let sum_secs = total_micros as f64 / 1_000_000.0;
+        write_metric_line_boxes(
             out,
             &format!("{name}_sum"),
             label_names,
             values,
             format_f64(sum_secs),
         );
-        write_metric_line(
+        write_metric_line_boxes(
             out,
             &format!("{name}_count"),
             label_names,
@@ -217,57 +529,142 @@ impl Histogram {
             inf_total,
         );
     }
+
+    #[cfg(test)]
+    fn render(&self, out: &mut String, name: &str, label_names: &[&str], values: &[String]) {
+        let boxed: Vec<Box<str>> = values.iter().map(|s| s.as_str().into()).collect();
+        self.render_boxes(out, name, label_names, &boxed);
+    }
 }
 
 struct HistogramVec {
+    id: u64,
     label_names: &'static [&'static str],
     bounds: &'static [f64],
-    series: RwLock<BTreeMap<Vec<String>, Arc<Histogram>>>,
+    series: RwLock<HashMap<LabelKey, Arc<Histogram>>>,
 }
 
 impl HistogramVec {
     fn new(label_names: &'static [&'static str], bounds: &'static [f64]) -> Self {
         Self {
+            id: NEXT_VEC_ID.fetch_add(1, Ordering::Relaxed),
             label_names,
             bounds,
-            series: RwLock::new(BTreeMap::new()),
+            series: RwLock::new(HashMap::new()),
         }
     }
 
     fn observe(&self, labels: &[&str], duration: Duration) {
         debug_assert_eq!(labels.len(), self.label_names.len());
-        let key: Vec<String> = labels.iter().map(|s| (*s).to_owned()).collect();
-        if let Some(hist) = read_lock(&self.series).get(&key) {
+        let slot = cache_slot(self.id, labels);
+        let hit = HIST_CACHE.with(|cache| {
+            if let Ok(guard) = cache.try_borrow()
+                && let Some(entry) = &guard[slot]
+                && entry.vec_id == self.id
+                && entry.key.matches(labels)
+            {
+                entry.hist.observe(duration);
+                return true;
+            }
+            false
+        });
+        if hit {
+            return;
+        }
+        self.observe_slow(labels, duration, slot);
+    }
+
+    #[cold]
+    fn observe_slow(&self, labels: &[&str], duration: Duration, slot: usize) {
+        let lookup = LookupKey(labels);
+        let existing = read_lock(&self.series)
+            .get(&lookup as &dyn SliceKey)
+            .cloned();
+        if let Some(hist) = existing {
             hist.observe(duration);
+            let key = LabelKey::from_slices(labels);
+            HIST_CACHE.with(|cache| {
+                if let Ok(mut guard) = cache.try_borrow_mut() {
+                    guard[slot] = Some(HistCacheEntry {
+                        vec_id: self.id,
+                        key,
+                        hist,
+                    });
+                }
+            });
             return;
         }
         let mut map = write_lock(&self.series);
-        if let Some(hist) = map.get(&key) {
+        if let Some(hist) = map.get(&lookup as &dyn SliceKey) {
             hist.observe(duration);
             return;
         }
-        let target_key = bounded_key(&map, key, self.label_names.len());
-        map.entry(target_key)
-            .or_insert_with(|| Arc::new(Histogram::new(self.bounds)))
-            .observe(duration);
+        let key = LabelKey::from_slices(labels);
+        let (target_key, overflowed) = bounded_key(&map, key.clone(), self.label_names.len());
+        let hist = Arc::clone(
+            map.entry(target_key)
+                .or_insert_with(|| Arc::new(Histogram::new(self.bounds))),
+        );
+        drop(map);
+        hist.observe(duration);
+        if !overflowed {
+            HIST_CACHE.with(|cache| {
+                if let Ok(mut guard) = cache.try_borrow_mut() {
+                    guard[slot] = Some(HistCacheEntry {
+                        vec_id: self.id,
+                        key,
+                        hist,
+                    });
+                }
+            });
+        }
     }
 
     fn render(&self, out: &mut String, name: &str, help: &str) {
         let _ = writeln!(out, "# HELP {name} {help}");
         let _ = writeln!(out, "# TYPE {name} histogram");
-        for (values, hist) in read_lock(&self.series).iter() {
-            hist.render(out, name, self.label_names, values);
+        let guard = read_lock(&self.series);
+        let mut entries: Vec<(&LabelKey, &Arc<Histogram>)> = guard.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (values, hist) in entries {
+            hist.render_boxes(out, name, self.label_names, &values.0);
         }
     }
 }
 
 pub(crate) struct InFlightGuard {
-    gauge: Arc<AtomicI64>,
+    gauge: Arc<ShardedGauge>,
 }
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         self.gauge.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// 借用版進行中請求 RAII 守衛：免 `Arc::clone`，同時保證在 `RequestGuard::disarm()` 後
+/// 即使發生 panic 也會釋放 `http_requests_in_flight`；SSE 串流透過 `into_owned()` 交棒給 `StreamLog`。
+pub(crate) struct InFlightRef<'a> {
+    metrics: &'a Metrics,
+}
+
+impl<'a> InFlightRef<'a> {
+    #[inline]
+    pub(crate) fn adopt(metrics: &'a Metrics) -> Self {
+        Self { metrics }
+    }
+
+    #[inline]
+    pub(crate) fn into_owned(self) -> InFlightGuard {
+        let gauge = Arc::clone(&self.metrics.http_requests_in_flight);
+        std::mem::forget(self);
+        InFlightGuard { gauge }
+    }
+}
+
+impl Drop for InFlightRef<'_> {
+    fn drop(&mut self) {
+        self.metrics.dec_http_in_flight();
     }
 }
 
@@ -308,7 +705,7 @@ impl Drop for BackgroundJobGuard {
 }
 
 pub struct Metrics {
-    http_requests_in_flight: Arc<AtomicI64>,
+    http_requests_in_flight: Arc<ShardedGauge>,
     http_requests_total: CounterVec,
     http_requests_aborted_total: CounterVec,
     http_request_errors_total: CounterVec,
@@ -344,7 +741,7 @@ impl Default for Metrics {
 impl Metrics {
     pub fn new() -> Self {
         Self {
-            http_requests_in_flight: Arc::new(AtomicI64::new(0)),
+            http_requests_in_flight: Arc::new(ShardedGauge::new()),
             http_requests_total: CounterVec::new(&["method", "route", "status_class"]),
             http_requests_aborted_total: CounterVec::new(&["method", "route"]),
             http_request_errors_total: CounterVec::new(&["route", "error_code"]),
@@ -375,11 +772,22 @@ impl Metrics {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn track_http_in_flight(&self) -> InFlightGuard {
         self.http_requests_in_flight.fetch_add(1, Ordering::Relaxed);
         InFlightGuard {
             gauge: Arc::clone(&self.http_requests_in_flight),
         }
+    }
+
+    #[inline]
+    pub(crate) fn inc_http_in_flight(&self) {
+        self.http_requests_in_flight.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn dec_http_in_flight(&self) {
+        self.http_requests_in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 
     pub(crate) fn record_http_request(
@@ -793,6 +1201,38 @@ fn write_scalar_gauge(out: &mut String, name: &str, help: &str, value: i64) {
     let _ = writeln!(out, "{name} {value}");
 }
 
+fn write_metric_line_boxes(
+    out: &mut String,
+    name: &str,
+    label_names: &[&str],
+    values: &[Box<str>],
+    value: impl std::fmt::Display,
+) {
+    let _ = write!(out, "{name}{{");
+    for (i, (k, v)) in label_names.iter().zip(values.iter()).enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{k}=\"{}\"", escape_label_value(v));
+    }
+    let _ = writeln!(out, "}} {value}");
+}
+
+fn write_histogram_bucket_boxes(
+    out: &mut String,
+    name: &str,
+    label_names: &[&str],
+    values: &[Box<str>],
+    le: &str,
+    count: u64,
+) {
+    let _ = write!(out, "{name}_bucket{{");
+    for (k, v) in label_names.iter().zip(values.iter()) {
+        let _ = write!(out, "{k}=\"{}\",", escape_label_value(v));
+    }
+    let _ = writeln!(out, "le=\"{le}\"}} {count}");
+}
+
 fn write_metric_line(
     out: &mut String,
     name: &str,
@@ -808,21 +1248,6 @@ fn write_metric_line(
         let _ = write!(out, "{k}=\"{}\"", escape_label_value(v));
     }
     let _ = writeln!(out, "}} {value}");
-}
-
-fn write_histogram_bucket(
-    out: &mut String,
-    name: &str,
-    label_names: &[&str],
-    values: &[String],
-    le: &str,
-    count: u64,
-) {
-    let _ = write!(out, "{name}_bucket{{");
-    for (k, v) in label_names.iter().zip(values.iter()) {
-        let _ = write!(out, "{k}=\"{}\",", escape_label_value(v));
-    }
-    let _ = writeln!(out, "le=\"{le}\"}} {count}");
 }
 
 /// 以固定時間比對 `Authorization: Bearer <token>` 是否符合 `METRICS_TOKEN`（依 RFC 6750／9110 不區分 scheme 大小寫）。
@@ -1074,6 +1499,18 @@ mod tests {
 
         headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer "));
         assert_eq!(extract_bearer_token(&headers), None);
+    }
+
+    #[test]
+    fn sharded_gauge_clamps_cross_shard_transient_negative_sum_to_zero() {
+        let gauge = ShardedGauge::new();
+        // 模擬執行緒 A 在分片 0 加 1、任務移至執行緒 B 在分片 1 減 1，而讀取端先看到分片 1 減 1
+        gauge.shards[1].0.fetch_sub(1, Ordering::Relaxed);
+        assert_eq!(gauge.load(Ordering::Relaxed), 0);
+        gauge.shards[0].0.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(gauge.load(Ordering::Relaxed), 0);
+        gauge.shards[0].0.fetch_add(2, Ordering::Relaxed);
+        assert_eq!(gauge.load(Ordering::Relaxed), 2);
     }
 
     #[test]

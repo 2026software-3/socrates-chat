@@ -93,7 +93,26 @@ pub const LONG_RUNNING_ROUTES: [&str; 14] = [
 ];
 
 #[derive(Clone)]
-pub struct AppState {
+pub struct AppState(Arc<AppStateInner>);
+
+impl std::ops::Deref for AppState {
+    type Target = AppStateInner;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for AppState {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+#[derive(Clone)]
+pub struct AppStateInner {
     pub pool: PgPool,
     pub config: Arc<Config>,
     pub identity: Arc<dyn IdentityProvider>,
@@ -128,6 +147,8 @@ pub struct AppState {
     pub(crate) process_started_at: chrono::DateTime<chrono::Utc>,
     pub(crate) last_cleanup: Arc<std::sync::atomic::AtomicI64>,
     pub(crate) version: String,
+    pub(crate) enable_hsts: bool,
+    pub(crate) static_files: Option<(ServeDir, ServeDir<ServeFile>)>,
 }
 
 impl AppState {
@@ -170,7 +191,16 @@ impl AppState {
             )
             .with_token_cipher(config.teacher_key_cipher.clone()),
         );
-        Self {
+        let enable_hsts = config.app_base_url.starts_with("https://");
+        let static_files = config.frontend_dir.as_ref().map(|dir| {
+            (
+                ServeDir::new(dir).precompressed_gzip(),
+                ServeDir::new(dir)
+                    .precompressed_gzip()
+                    .fallback(ServeFile::new(dir.join("index.html")).precompressed_gzip()),
+            )
+        });
+        Self(Arc::new(AppStateInner {
             pool,
             service_monitor: Arc::new(observability::service_monitor::Monitor::with_metrics(
                 &config.monitored_services,
@@ -213,11 +243,13 @@ impl AppState {
             )),
             key_rotation: Arc::default(),
             route_endpoint: None,
-        }
+            enable_hsts,
+            static_files,
+        }))
     }
 
     pub fn with_book_source(mut self, source: Arc<dyn books::sources::BookSource>) -> Self {
-        self.book_source = source;
+        Arc::make_mut(&mut self.0).book_source = source;
         self
     }
 
@@ -225,7 +257,7 @@ impl AppState {
         mut self,
         search: Arc<dyn books::web_search::BookWebSearch>,
     ) -> Self {
-        self.book_web_search = Some(search);
+        Arc::make_mut(&mut self.0).book_web_search = Some(search);
         self
     }
 
@@ -246,53 +278,57 @@ impl AppState {
     }
 
     pub fn with_voice(mut self, voice: Arc<dyn VoiceProvider>) -> Self {
-        self.voice = voice;
+        Arc::make_mut(&mut self.0).voice = voice;
         self
     }
 
     pub fn with_voice_engine(mut self, engine: Arc<voice::orchestrator::VoiceEngine>) -> Self {
-        self.voice_engine = Some(engine);
+        Arc::make_mut(&mut self.0).voice_engine = Some(engine);
         self
     }
 
     pub fn with_google_translation(mut self, key: &str) -> Self {
-        self.google_translation =
-            summary::google_translation::GoogleTranslation::with_metrics(key, self.metrics.clone());
+        let metrics = self.metrics.clone();
+        Arc::make_mut(&mut self.0).google_translation =
+            summary::google_translation::GoogleTranslation::with_metrics(key, metrics);
         self
     }
 
     pub fn with_key_verifier(mut self, verifier: Arc<dyn ai::providers::KeyVerifier>) -> Self {
-        self.key_verifier = verifier;
+        Arc::make_mut(&mut self.0).key_verifier = verifier;
         self
     }
 
     pub fn with_model_lister(mut self, lister: Arc<dyn ai::providers::ModelLister>) -> Self {
-        self.model_lister = lister;
+        Arc::make_mut(&mut self.0).model_lister = lister;
         self
     }
 
     pub fn with_model_list_limit(mut self, max: usize, window: std::time::Duration) -> Self {
-        self.model_list_limit = Arc::new(user_limit::UserLimiter::new(max, window));
+        Arc::make_mut(&mut self.0).model_list_limit =
+            Arc::new(user_limit::UserLimiter::new(max, window));
         self
     }
 
     pub fn with_model_verifier(mut self, verifier: Arc<dyn ai::providers::ModelVerifier>) -> Self {
-        self.model_verifier = verifier;
+        Arc::make_mut(&mut self.0).model_verifier = verifier;
         self
     }
 
     pub fn with_route_endpoint(mut self, endpoint: impl Into<String>) -> Self {
-        self.route_endpoint = Some(endpoint.into());
+        Arc::make_mut(&mut self.0).route_endpoint = Some(endpoint.into());
         self
     }
 
     pub fn with_key_test_limit(mut self, max: usize, window: std::time::Duration) -> Self {
-        self.key_test_limit = Arc::new(user_limit::UserLimiter::new(max, window));
+        Arc::make_mut(&mut self.0).key_test_limit =
+            Arc::new(user_limit::UserLimiter::new(max, window));
         self
     }
 
     pub fn with_translation_limit(mut self, max: usize, window: std::time::Duration) -> Self {
-        self.translation_limit = Arc::new(user_limit::UserLimiter::new(max, window));
+        Arc::make_mut(&mut self.0).translation_limit =
+            Arc::new(user_limit::UserLimiter::new(max, window));
         self
     }
 }
@@ -347,6 +383,20 @@ mod maintenance_exempt_tests {
                 maintenance_exempt(&path),
                 frontend.is_match(&path),
                 "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_running_route_matcher_matches_constant_list() {
+        for route in super::LONG_RUNNING_ROUTES {
+            assert!(super::is_long_running_route(route), "{route}");
+        }
+        for route in crate::openapi::document().paths.paths.into_keys() {
+            assert_eq!(
+                super::is_long_running_route(&route),
+                super::LONG_RUNNING_ROUTES.contains(&route.as_str()),
+                "{route}"
             );
         }
     }
@@ -824,15 +874,15 @@ mod timeout_observability_tests {
         }
 
         let mut state = dummy_state(Duration::from_secs(5));
-        state.ai = Arc::new(StubAi(Ok(
-            r#"{"stance":"Keep rule","reasons":"Fairness"}"#.into()
+        Arc::make_mut(&mut state.0).ai = Arc::new(StubAi(Ok(
+            r#"{"stance":"Keep rule","reasons":"Fairness"}"#.into(),
         )));
         let translated = summary::translation::via_ai(&state, "en", ["守規則", "公平"])
             .await
             .expect("ok AI summary translation");
         assert_eq!(translated.stance, "Keep rule");
 
-        state.ai = Arc::new(StubAi(Err(AiError::unclassified())));
+        Arc::make_mut(&mut state.0).ai = Arc::new(StubAi(Err(AiError::unclassified())));
         assert!(
             summary::translation::via_ai(&state, "en", ["守規則", "公平"])
                 .await
@@ -843,6 +893,132 @@ mod timeout_observability_tests {
         assert!(prom.contains("socrates_translations_total{provider=\"ai\",outcome=\"ok\"} 1"));
         assert!(prom.contains("socrates_translations_total{provider=\"ai\",outcome=\"error\"} 1"));
         assert!(prom.contains("socrates_translation_duration_seconds_count{provider=\"ai\"} 2"));
+    }
+
+    #[tokio::test]
+    async fn http_pipeline_preserves_csrf_body_limit_headers_and_rejections() {
+        use axum::{body::Bytes, routing::post};
+
+        let state = dummy_state(Duration::from_secs(5));
+        let router = with_layers(
+            Router::new()
+                .route("/health", get(health))
+                .route("/api/docs", get(|| async { "docs" }))
+                .route(
+                    "/api/echo",
+                    post(|body: Bytes| async move { format!("len={}", body.len()) }),
+                )
+                .route(
+                    "/internal/cascade/ping",
+                    post(|body: Bytes| async move { format!("int={}", body.len()) }),
+                ),
+            state.clone(),
+        );
+
+        // 1. /health 回傳標準 JSON、安全標頭（含 HSTS）與追蹤標頭
+        let res = router
+            .clone()
+            .oneshot(Request::get("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json"
+        );
+        assert_eq!(
+            res.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+            CSP_DEFAULT
+        );
+        assert_eq!(
+            res.headers()
+                .get(header::STRICT_TRANSPORT_SECURITY)
+                .unwrap(),
+            HSTS
+        );
+        assert!(
+            res.headers()
+                .contains_key(observability::telemetry::REQUEST_ID_HEADER)
+        );
+        assert!(
+            res.headers()
+                .contains_key(observability::telemetry::TRACEPARENT_HEADER)
+        );
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        assert_eq!(body.as_ref(), br#"{"status":"ok"}"#);
+
+        // 2. /api/docs 使用 CSP_API_DOCS
+        let res = router
+            .clone()
+            .oneshot(Request::get("/api/docs").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            res.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+            CSP_API_DOCS
+        );
+
+        // 3. POST /api/echo 缺少 Origin 時被 CSRF 擋下，仍帶安全標頭與 request_id
+        let res = router
+            .clone()
+            .oneshot(Request::post("/api/echo").body(Body::from("hi")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(
+            res.headers()
+                .contains_key(observability::telemetry::REQUEST_ID_HEADER)
+        );
+        assert_eq!(res.headers().get(header::X_FRAME_OPTIONS).unwrap(), "DENY");
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "csrf");
+        assert!(json["error"]["request_id"].is_string());
+
+        // 4. /internal/cascade/* 免 CSRF 檢查
+        let res = router
+            .clone()
+            .oneshot(
+                Request::post("/internal/cascade/ping")
+                    .body(Body::from("ok"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // 5. 超過 DefaultBodyLimit（64 KiB）轉成結構化 413 payload_too_large
+        let oversized = vec![b'a'; MAX_BODY_BYTES + 1];
+        let res = router
+            .clone()
+            .oneshot(
+                Request::post("/api/echo")
+                    .header(header::ORIGIN, "https://app.test")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "payload_too_large");
+
+        // 6. 方法不符轉成結構化 405 method_not_allowed 且保留 Allow 標頭
+        let res = router
+            .clone()
+            .oneshot(Request::get("/api/echo").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert!(res.headers().contains_key(header::ALLOW));
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"]["code"], "method_not_allowed");
+
+        // 所有請求完成後 in-flight 必須歸零
+        let prom = state.metrics.render(&state);
+        assert!(prom.contains("socrates_http_requests_in_flight 0\n"));
     }
 }
 
@@ -931,25 +1107,10 @@ fn public_routes(state: &AppState) -> Router<AppState> {
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     router
         .fallback(fallback)
-        // 最內層：維護模式開啟時擋下非管理者；其餘層（CSRF、逾時、request ID、安全標頭）照常包住它
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            maintenance_gate,
-        ))
-        .layer(middleware::from_fn(api_rejections))
-        .layer(middleware::from_fn_with_state(state.clone(), check_origin))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            request_timeout,
-        ))
-        // 最外層：讓所有錯誤回應（含 CSRF 拒絕）都帶 request ID
-        .layer(middleware::from_fn_with_state(state.clone(), request_id))
-        // 真正的最外層：所有回應（含錯誤與 CSRF 拒絕）都補上安全標頭
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            security_headers,
-        ))
+        // 合併所有請求中介層為單一層：避免每請求 6 次 Box::pin、6 次 state clone 與重複路由解析，
+        // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
+        .layer(middleware::from_fn_with_state(state.clone(), http_pipeline))
         .with_state(state)
 }
 
@@ -982,11 +1143,23 @@ async fn openapi_json() -> impl IntoResponse {
     static DOC: LazyLock<String> = LazyLock::new(|| {
         serde_json::to_string(&openapi::document()).expect("openapi document serializes")
     });
-    ([(header::CONTENT_TYPE, "application/json")], DOC.as_str())
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        DOC.as_str(),
+    )
 }
 
-async fn health() -> Json<Health> {
-    Json(Health { status: "ok" })
+async fn health() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        r#"{"status":"ok"}"#,
+    )
 }
 
 /// 就緒檢查（S-09.3）：以 `SELECT 1` 確認資料庫連得上，失敗或逾時回 503。
@@ -1046,16 +1219,19 @@ fn database_unavailable() -> Response {
 async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path();
     let is_api = is_api_path(path);
-    let Some(dir) = state.config.frontend_dir.as_ref().filter(|_| !is_api) else {
+    let Some((hashed_files, spa_files)) = state.static_files.as_ref().filter(|_| !is_api) else {
         return ApiError::not_found().into_response();
     };
     let hashed = path.starts_with("/assets/");
-    let files = ServeDir::new(dir).precompressed_gzip();
     let served = if hashed {
-        files.oneshot(req).await.map(IntoResponse::into_response)
+        hashed_files
+            .clone()
+            .oneshot(req)
+            .await
+            .map(IntoResponse::into_response)
     } else {
-        files
-            .fallback(ServeFile::new(dir.join("index.html")).precompressed_gzip())
+        spa_files
+            .clone()
             .oneshot(req)
             .await
             .map(IntoResponse::into_response)
@@ -1075,32 +1251,176 @@ async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     res
 }
 
-async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let request_uuid = uuid::Uuid::new_v4();
+#[inline]
+fn is_long_running_route(route: &str) -> bool {
+    matches!(
+        route,
+        "/api/books/search"
+            | "/api/books/{id}/editions"
+            | "/api/admin/announcements"
+            | "/api/admin/announcements/{id}"
+            | "/api/admin/announcements/{id}/retranslate"
+            | "/api/summaries/{id}/translation"
+            | "/api/voice/transcribe"
+            | "/api/voice/speech"
+            | "/api/classrooms/{id}/roster/import"
+            | "/api/teacher/keys/{id}/test"
+            | "/api/teacher/keys/models"
+            | "/api/admin/system-ai/model"
+            | "/api/admin/system-ai/models"
+            | "/api/admin/system-ai/keys/{id}/test"
+    )
+}
+
+#[inline]
+fn apply_security_headers(res: &mut Response, csp: &'static str, enable_hsts: bool) {
+    let headers = res.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(csp),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if enable_hsts {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static(HSTS),
+        );
+    }
+}
+
+#[inline]
+fn normalize_api_rejection(res: Response) -> Response {
+    if res.extensions().get::<error::ErrorCode>().is_some() {
+        return res;
+    }
+    let (code, message) = match res.status() {
+        StatusCode::BAD_REQUEST => ("bad_request", "請求格式不正確"),
+        StatusCode::METHOD_NOT_ALLOWED => ("method_not_allowed", "不支援此方法"),
+        StatusCode::PAYLOAD_TOO_LARGE => ("payload_too_large", "請求內容過大"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支援的內容類型"),
+        StatusCode::UNPROCESSABLE_ENTITY => ("invalid_body", "請求內容不符合格式"),
+        _ => return res,
+    };
+    let (original, _) = res.into_parts();
+    let mut replaced = ApiError::new(original.status, code, message).into_response();
+    for (name, value) in &original.headers {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+            replaced.headers_mut().append(name.clone(), value.clone());
+        }
+    }
+    replaced.extensions_mut().extend(original.extensions);
+    replaced
+}
+
+async fn run_guarded(
+    state: &AppState,
+    req: Request,
+    next: Next,
+    route: &str,
+    is_api: bool,
+) -> Response {
+    use axum::extract::FromRequestParts;
+
+    // 1. CSRF 來源檢查（安全方法與內部端點免檢）
+    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if !safe
+        && !req
+            .uri()
+            .path()
+            .starts_with(voice::cascade::INTERNAL_PREFIX)
+    {
+        let origin = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok());
+        if origin != Some(state.config.app_base_url.as_str()) {
+            tracing::warn!(method = %req.method(), route, "csrf origin rejected");
+            return ApiError::forbidden("csrf", "請求來源不被允許").into_response();
+        }
+    }
+
+    // 2. 維護模式閘門（熱路徑為無鎖 AtomicU64 讀取）
+    let path = req.uri().path();
+    let gated = is_api || path.starts_with("/internal/");
+    let req = if !gated
+        || maintenance_exempt(path)
+        || (path == "/api/admin/metrics"
+            && observability::metrics::has_valid_metrics_token(state, req.headers()))
+        || !state.maintenance.is_on(&state.pool).await
+    {
+        req
+    } else {
+        let (mut parts, body) = req.into_parts();
+        match auth::AnyCurrentUser::from_request_parts(&mut parts, state).await {
+            Ok(user) if user.0.roles.admin => {
+                parts
+                    .extensions
+                    .insert(auth::MaintenanceAuthenticatedUser(user));
+                Request::from_parts(parts, body)
+            }
+            Ok(_) => return announcements::MAINTENANCE_ERROR.into_response(),
+            Err(e) => {
+                tracing::debug!(
+                    code = e.code,
+                    "maintenance gate could not resolve the session"
+                );
+                return announcements::MAINTENANCE_ERROR.into_response();
+            }
+        }
+    };
+
+    // 3. 執行 handler 並在需要時將框架純文字拒絕轉為結構化 API 錯誤
+    let res = next.run(req).await;
+    if is_api {
+        normalize_api_rejection(res)
+    } else {
+        res
+    }
+}
+
+async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let request_uuid = observability::telemetry::fast_uuid_v4();
     let id = request_uuid.to_string();
     let trace = observability::telemetry::TraceContext::from_traceparent(
         req.headers()
             .get(observability::telemetry::TRACEPARENT_HEADER)
             .and_then(|v| v.to_str().ok()),
     );
-    let traceparent = trace.traceparent();
+    let traceparent_hdr = trace.traceparent_header();
+    let request_id_hdr = HeaderValue::from_bytes(id.as_bytes()).ok();
     let method = req.method().clone();
-    let route = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str)
-        .unwrap_or(observability::access_log::FALLBACK_ROUTE)
-        .to_string();
+    let route_label =
+        observability::access_log::RouteLabel::from_matched(req.extensions().get::<MatchedPath>());
+    let route_str = route_label.as_str();
+    let path = req.uri().path();
+    let is_api = is_api_path(path);
+    let csp = if path == "/api/docs" || path.starts_with("/api/docs/") {
+        CSP_API_DOCS
+    } else {
+        CSP_DEFAULT
+    };
+    let limit = if is_long_running_route(route_str) {
+        state.config.long_request_timeout()
+    } else {
+        state.config.request_timeout
+    };
     let span = tracing::info_span!(
         "http_request",
         request_id = %id,
         trace_id = %trace.trace_id,
         span_id = %trace.span_id,
         parent_span_id = trace.parent_span_id.as_deref(),
-        method = %method,
-        route = %route
+        method = method.as_str(),
+        route = route_str
     );
-    let in_flight = state.metrics.track_http_in_flight();
     let started = Instant::now();
     let guard = observability::access_log::RequestGuard::new(
         span.clone(),
@@ -1109,63 +1429,112 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
             request_id: id.clone(),
             trace_id: trace.trace_id.clone(),
             span_id: trace.span_id.clone(),
-            method: method.to_string(),
-            route: route.clone(),
+            method,
+            route: route_label.clone(),
             status: 0,
             duration_ms: 0,
             error_code: None,
+            dynamic_error_code: None,
         },
-        state.metrics.clone(),
-        in_flight,
+        &state.metrics,
     );
-    let spans = Arc::new(observability::trace_spans::Collector::default());
-    let root_trace = trace.clone();
-    let anchor = Arc::new(observability::trace_spans::AsyncTraceAnchor::new(
-        &state,
-        root_trace.clone(),
-        route.clone(),
-        spans.clone(),
-    ));
-    let mut res = error::REQUEST_ID
-        .scope(
-            id,
-            observability::telemetry::scope_trace(
-                trace,
-                observability::trace_spans::scope_anchor(
-                    anchor.clone(),
-                    observability::trace_spans::scope(
-                        spans.clone(),
-                        observability::diagnostics::scope_request(
-                            request_uuid,
-                            &route,
-                            next.run(req).instrument(span.clone()),
+    let ignored_trace = observability::trace_spans::is_ignored_route(route_str);
+    let anchor = if ignored_trace {
+        None
+    } else {
+        let spans = Arc::new(observability::trace_spans::Collector::default());
+        Some((
+            spans.clone(),
+            Arc::new(observability::trace_spans::AsyncTraceAnchor::new(
+                &state,
+                trace.clone(),
+                route_label.clone(),
+                started,
+                spans,
+            )),
+        ))
+    };
+
+    let state_ref = &state;
+    let timed_fut = async {
+        match tokio::time::timeout(limit, run_guarded(state_ref, req, next, route_str, is_api))
+            .await
+        {
+            Ok(res) => res,
+            Err(_) => {
+                state_ref.metrics.record_http_timeout(route_str);
+                tracing::warn!(
+                    route = %route_str,
+                    timeout_ms = limit.as_millis() as u64,
+                    "request timed out"
+                );
+                ApiError::new(StatusCode::REQUEST_TIMEOUT, "request_timeout", "請求逾時")
+                    .into_response()
+            }
+        }
+    };
+
+    let mut res = if let Some((spans, anchor_ref)) = anchor.as_ref() {
+        error::REQUEST_ID
+            .scope(
+                id,
+                observability::telemetry::scope_trace(
+                    trace,
+                    observability::trace_spans::scope_anchor(
+                        anchor_ref.clone(),
+                        observability::trace_spans::scope(
+                            spans.clone(),
+                            observability::diagnostics::scope_request_label(
+                                request_uuid,
+                                route_label.clone(),
+                                timed_fut.instrument(span.clone()),
+                            ),
                         ),
                     ),
                 ),
-            ),
-        )
-        .await;
+            )
+            .await
+    } else {
+        error::REQUEST_ID
+            .scope(
+                id,
+                observability::telemetry::scope_trace(
+                    trace,
+                    observability::diagnostics::scope_request_label(
+                        request_uuid,
+                        route_label.clone(),
+                        timed_fut.instrument(span.clone()),
+                    ),
+                ),
+            )
+            .await
+    };
+
     let (in_flight, mut entry) = guard.disarm();
-    if let Ok(v) = HeaderValue::from_str(&entry.request_id) {
+    if let Some(v) = request_id_hdr {
         res.headers_mut()
             .insert(observability::telemetry::REQUEST_ID_HEADER, v);
     }
-    if let Ok(v) = HeaderValue::from_str(&traceparent) {
+    if let Some(v) = traceparent_hdr {
         res.headers_mut()
             .insert(observability::telemetry::TRACEPARENT_HEADER, v);
     }
+    apply_security_headers(&mut res, csp, state.enable_hsts);
+
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
     let error_code = res
         .extensions()
         .get::<error::ErrorCode>()
-        .map(|code| code.0.to_string());
+        .map(|code| code.0);
     entry.status = status;
     entry.duration_ms = duration_ms;
     entry.error_code = error_code;
+    let anchor = anchor.map(|(_, a)| a);
     if is_event_stream(&res) {
         let (parts, body) = res.into_parts();
+        let in_flight = in_flight.into_owned();
         let mut log = observability::access_log::StreamLog::new(
             span,
             started,
@@ -1183,13 +1552,15 @@ async fn request_id(State(state): State<AppState>, req: Request, next: Next) -> 
         return Response::from_parts(parts, body);
     }
     state.request_stats.record(status, duration_ms);
-    observability::trace_spans::finish_with_anchor(&state, &anchor, status, elapsed, false);
+    if let Some(anchor) = &anchor {
+        observability::trace_spans::finish_with_anchor(&state, anchor, status, elapsed, false);
+    }
     state.metrics.record_http_request(
-        &entry.method,
-        &entry.route,
+        entry.method.as_str(),
+        entry.route.as_str(),
         status,
         elapsed,
-        entry.error_code.as_deref(),
+        entry.error_code_str(),
     );
     observability::access_log::record(&span, &entry);
     drop(in_flight);
@@ -1218,126 +1589,6 @@ fn maintenance_exempt(path: &str) -> bool {
     ) || path.starts_with("/api/docs")
 }
 
-async fn maintenance_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    use axum::extract::FromRequestParts;
-
-    let path = req.uri().path();
-    let gated = is_api_path(path) || path.starts_with("/internal/");
-    if !gated
-        || maintenance_exempt(path)
-        || (path == "/api/admin/metrics"
-            && observability::metrics::has_valid_metrics_token(&state, req.headers()))
-        || !state.maintenance.is_on(&state.pool).await
-    {
-        return next.run(req).await;
-    }
-    let (mut parts, body) = req.into_parts();
-    match auth::AnyCurrentUser::from_request_parts(&mut parts, &state).await {
-        Ok(user) if user.0.roles.admin => {
-            parts
-                .extensions
-                .insert(auth::MaintenanceAuthenticatedUser(user));
-            next.run(Request::from_parts(parts, body)).await
-        }
-        Ok(_) => announcements::MAINTENANCE_ERROR.into_response(),
-        Err(e) => {
-            tracing::debug!(
-                code = e.code,
-                "maintenance gate could not resolve the session"
-            );
-            announcements::MAINTENANCE_ERROR.into_response()
-        }
-    }
-}
-
-/// 框架本身的拒絕（`Json`／`Path`／`Query` 解析失敗、方法不符、本文過大）是純文字，沒有 API error code。
-/// `/api` 底下統一轉成標準錯誤格式，讓前端與 request log 都拿得到固定的 code；
-/// 原回應的標頭（例如 405 的 `Allow`）與 extension（例如不進 ring 的標記）都保留。
-async fn api_rejections(req: Request, next: Next) -> Response {
-    let is_api = is_api_path(req.uri().path());
-    let res = next.run(req).await;
-    if !is_api || res.extensions().get::<error::ErrorCode>().is_some() {
-        return res;
-    }
-    let (code, message) = match res.status() {
-        StatusCode::BAD_REQUEST => ("bad_request", "請求格式不正確"),
-        StatusCode::METHOD_NOT_ALLOWED => ("method_not_allowed", "不支援此方法"),
-        StatusCode::PAYLOAD_TOO_LARGE => ("payload_too_large", "請求內容過大"),
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => ("unsupported_media_type", "不支援的內容類型"),
-        StatusCode::UNPROCESSABLE_ENTITY => ("invalid_body", "請求內容不符合格式"),
-        _ => return res,
-    };
-    let (original, _) = res.into_parts();
-    let mut replaced = ApiError::new(original.status, code, message).into_response();
-    for (name, value) in &original.headers {
-        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
-            replaced.headers_mut().append(name.clone(), value.clone());
-        }
-    }
-    replaced.extensions_mut().extend(original.extensions);
-    replaced
-}
-
-/// 請求逾時：從收到請求到送出回應標頭為止（含讀取 body 與 handler 處理），
-/// 避免慢速送出 body 的連線（slow-loris）長時間占用。逾時時中止 handler（交易未提交即回滾），
-/// 回 `408 request_timeout`。
-async fn request_timeout(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let route = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str)
-        .unwrap_or(observability::access_log::FALLBACK_ROUTE)
-        .to_string();
-    let limit = if LONG_RUNNING_ROUTES.contains(&route.as_str()) {
-        state.config.long_request_timeout()
-    } else {
-        state.config.request_timeout
-    };
-    match tokio::time::timeout(limit, next.run(req)).await {
-        Ok(res) => res,
-        Err(_) => {
-            state.metrics.record_http_timeout(&route);
-            tracing::warn!(
-                route = %route,
-                timeout_ms = limit.as_millis() as u64,
-                "request timed out"
-            );
-            ApiError::new(StatusCode::REQUEST_TIMEOUT, "request_timeout", "請求逾時")
-                .into_response()
-        }
-    }
-}
-
-async fn check_origin(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Result<Response, ApiError> {
-    let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-    // 內部端點只認共用密鑰、不看 cookie，瀏覽器帶不上身分，沒有 CSRF 問題
-    if !safe
-        && !req
-            .uri()
-            .path()
-            .starts_with(voice::cascade::INTERNAL_PREFIX)
-    {
-        let origin = req
-            .headers()
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok());
-        if origin != Some(state.config.app_base_url.as_str()) {
-            let route = req
-                .extensions()
-                .get::<MatchedPath>()
-                .map(MatchedPath::as_str)
-                .unwrap_or(observability::access_log::FALLBACK_ROUTE);
-            tracing::warn!(method = %req.method(), route, "csrf origin rejected");
-            return Err(ApiError::forbidden("csrf", "請求來源不被允許"));
-        }
-    }
-    Ok(next.run(req).await)
-}
-
 /// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（React 的 `style` 屬性）；
 /// `blob:` 給語音播放與圖片預覽。圖片另外放行推薦書封的來源（S-06.3 §7.1）：Google Books、Open Library，
 /// 以及 Open Library 轉址後的 archive.org（CSP 也檢查轉址後的網域）。
@@ -1354,38 +1605,6 @@ form-action 'self'";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";
-
-/// 只有 `APP_BASE_URL` 是 https 時才送 HSTS（http 開發環境送了會讓瀏覽器之後拒絕 http）。
-async fn security_headers(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let path = req.uri().path();
-    let csp = if path == "/api/docs" || path.starts_with("/api/docs/") {
-        CSP_API_DOCS
-    } else {
-        CSP_DEFAULT
-    };
-    let mut res = next.run(req).await;
-    let headers = res.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(csp),
-    );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    if state.config.app_base_url.starts_with("https://") {
-        headers.insert(
-            header::STRICT_TRANSPORT_SECURITY,
-            HeaderValue::from_static(HSTS),
-        );
-    }
-    res
-}
 
 pub mod argument_registry;
 pub mod dialogue_scoring;

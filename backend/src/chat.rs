@@ -315,20 +315,27 @@ pub(crate) async fn list(
             None => None,
         };
     let rows = sqlx::query_as(concat!(
-        conversation_columns!(
-            "COALESCE(topic.translated, conversations.title) AS title",
-            "(SELECT COALESCE(a.translations -> ($7::text) ->> 'title', a.title)
-              FROM activities a WHERE a.id = conversations.activity_id)"
-        ),
-        ", ($7 <> 'zh-TW' AND topic.original IS NOT NULL AND topic.translated IS NULL) AS title_pending FROM conversations ",
-        "LEFT JOIN LATERAL (SELECT t.title AS original, t.translations -> ($7::text) ->> 'title' AS translated FROM topics t WHERE t.id = conversations.topic_id) topic ON true ",
+        "SELECT id, conversation_number, activity_id, topic_id, classroom_id,
+                (SELECT COALESCE(a.translations -> ($7::text) ->> 'title', a.title)
+                 FROM activities a WHERE a.id = conversations.activity_id) AS activity_title,
+                COALESCE(topic.translated, conversations.title) AS title,
+                description, language, status, stage,
+                turn_count, converge_ready, dimension_rules, conversations.created_at,
+                COALESCE(last_msg.last_created_at, conversations.created_at) AS updated_at,
+                ended_at,
+                archived_at IS NOT NULL AS is_archived,
+                src.classroom_name, src.classroom_archived IS TRUE AS classroom_archived,
+                ($7 <> 'zh-TW' AND topic.original IS NOT NULL AND topic.translated IS NULL) AS title_pending
+         FROM conversations
+         LEFT JOIN LATERAL (SELECT m.created_at AS last_created_at FROM messages m WHERE m.conversation_id = conversations.id ORDER BY m.created_at DESC LIMIT 1) last_msg ON true
+         LEFT JOIN LATERAL (SELECT t.title AS original, t.translations -> ($7::text) ->> 'title' AS translated FROM topics t WHERE t.id = conversations.topic_id) topic ON true ",
         classroom_join!(),
         "WHERE user_id = $1 AND (archived_at IS NOT NULL) = $2
            AND ($3::uuid IS NULL OR activity_id = $3)
            AND (
                 $4::timestamptz IS NULL OR
-                COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) < $4 OR
-                (COALESCE((SELECT MAX(created_at) FROM messages WHERE conversation_id = conversations.id), conversations.created_at) = $4 AND id > $5)
+                COALESCE(last_msg.last_created_at, conversations.created_at) < $4 OR
+                (COALESCE(last_msg.last_created_at, conversations.created_at) = $4 AND id > $5)
            )
          ORDER BY updated_at DESC, id ASC LIMIT $6"
     ))
@@ -427,6 +434,44 @@ pub async fn load_ai_history(
     .await?)
 }
 
+/// 單場詳情專用查詢：單次 LATERAL JOIN 同時取出題名翻譯與引導問題，避免 `detail` 再多跑一趟 `topics` 查詢。
+async fn owned_conversation_for_display(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    id: Uuid,
+    language: &str,
+) -> Result<Conversation, ApiError> {
+    sqlx::query_as(concat!(
+        conversation_columns!(
+            "CASE WHEN $3 <> 'zh-TW' AND topic.topic_exists IS NOT NULL
+                  THEN COALESCE(topic.translations -> ($3::text) ->> 'title', conversations.title)
+                  ELSE conversations.title END AS title"
+        ),
+        ", ($3 <> 'zh-TW' AND topic.topic_exists IS NOT NULL
+            AND topic.translations -> ($3::text) ->> 'title' IS NULL) AS title_pending,
+           COALESCE(
+               ARRAY(
+                   SELECT COALESCE(topic.translations -> conversations.language ->> ('q:' || question), question)
+                   FROM unnest(topic.guiding_questions) WITH ORDINALITY AS q(question, pos)
+                   ORDER BY pos
+               ),
+               '{}'
+           ) AS guiding_questions
+         FROM conversations
+         LEFT JOIN LATERAL (
+             SELECT t.id AS topic_exists, t.translations, t.guiding_questions
+             FROM topics t WHERE t.id = conversations.topic_id
+         ) topic ON true ",
+        classroom_join!(),
+        "WHERE id = $1 AND user_id = $2",
+    ))
+    .bind(id)
+    .bind(user_id)
+    .bind(language)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
 #[utoipa::path(
     get,
     path = "/api/conversations/{id}",
@@ -442,25 +487,14 @@ pub(crate) async fn detail(
     Query(query): Query<crate::catalog::CatalogLanguage>,
 ) -> Result<Json<Detail>, ApiError> {
     let language = crate::catalog::display_language(query.language.as_deref(), &cu.user.language)?;
-    let mut conversation = owned_conversation(&state, cu.user.id, id).await?;
-    if let Some(topic_id) = conversation.topic_id
-        && language != "zh-TW"
-        && let Some((title,)) = sqlx::query_as::<_, (Option<String>,)>(
-            "SELECT translations -> ($2::text) ->> 'title' FROM topics WHERE id = $1",
-        )
-        .bind(topic_id)
-        .bind(language)
-        .fetch_optional(&state.pool)
-        .await?
-    {
-        conversation.title_pending = title.is_none();
-        if let Some(title) = title {
-            conversation.title = title;
-        }
-    }
-    // 先看是否正在產生再載入訊息：回覆若在兩者之間完成，訊息裡已有它，前端就不會誤判成還沒回覆
+    // 依序讀取對話、是否正在產生、訊息：對話列（收斂狀態等）一定不比訊息新，
+    // 回覆若在讀取之間完成，訊息裡已有它，前端就不會誤判成還沒回覆或提早顯示可以結束。
+    let mut conversation =
+        owned_conversation_for_display(&state.pool, cu.user.id, id, language).await?;
     let generating = state.live.is_live(id);
-    let messages = load_messages(&state, id).await?;
+    let (messages, voice_realtime) =
+        tokio::join!(load_messages(&state, id), voice_realtime_available(&state));
+    let messages = messages?;
     let suggest_end =
         crate::chat::reply::current_suggest_end(&state.pool, &conversation, messages.last())
             .await?;
@@ -469,7 +503,7 @@ pub(crate) async fn detail(
         conversation,
         messages,
         generating,
-        voice_realtime: voice_realtime_available(&state).await,
+        voice_realtime,
         guiding_questions,
         suggest_end,
     }))
