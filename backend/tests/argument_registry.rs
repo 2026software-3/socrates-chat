@@ -1302,3 +1302,115 @@ fn only_an_existing_line_untouched_this_turn_can_be_superseded() {
         "a superseded line is history"
     );
 }
+
+fn research_parameters() -> Parameters {
+    serde_json::from_str(include_str!(
+        "../eval/dialogue_scoring/local-research-parameters.json"
+    ))
+    .unwrap()
+}
+
+/// 每回合都開一條新維度（新核心主張＋新理由）時，各回合的 F、H 與狀態。
+fn open_a_new_line_every_turn(parameters: Parameters, turns: usize) -> (Registry, Vec<Candidate>) {
+    let mut r = Registry::new(parameters).unwrap();
+    r.local_autonomy = true;
+    let mut candidates = vec![];
+    for i in 0..turns {
+        let mut b = empty();
+        let reference = format!("n{i}");
+        b["branch_operations"] = json!([{"op":"ADD","reference":reference,"proposition":format!("Claim {i}"),
+            "label":format!("Aspect {i}"),"evidence":format!("claim{i}")}]);
+        b["events"] = json!([
+            {"branch":reference,"kind":"CORE_CLAIM","proposition":format!("Claim {i}"),"evidence":format!("claim{i}"),"previous_question_id":null},
+            {"branch":reference,"kind":"NEW_REASON","proposition":format!("Reason {i}"),"evidence":format!("reason{i}"),"previous_question_id":null}]);
+        b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+        b["next_question"] = json!({"text":"Why?","branch":reference,"debt":null,"opens_topic":false,"pending_label":null});
+        let text = format!("claim{i} because reason{i}");
+        r.apply(
+            &Batch::parse(&b).unwrap(),
+            TurnEvidence {
+                student_id: Uuid::new_v4(),
+                student_text: &text,
+                reply_text: "Why?",
+                previous_question_heard: true,
+            },
+        )
+        .unwrap();
+        candidates.push(r.candidate);
+    }
+    (r, candidates)
+}
+
+/// 全場新意預算（novelty_tau，2026-12-21）：學生每回合都提出新的維度時，舊算法的 H 每回合都被拉回去，
+/// 永遠到不了收尾門檻；設了預算後新維度照樣記下、分數照算，但越後面的新線越不會拉低 H，一定會收尾。
+#[test]
+fn a_novelty_budget_lets_new_dimensions_grow_but_always_converges() {
+    let turns = 40;
+    let (old, old_candidates) = open_a_new_line_every_turn(research_parameters(), turns);
+    assert!(
+        old_candidates.iter().all(|c| *c == Candidate::Exploring),
+        "without a budget, a new line every turn never converges"
+    );
+    assert_eq!(old.earned_weight, 0., "not tracked without novelty_tau");
+
+    let mut parameters = research_parameters();
+    parameters.novelty_tau = Some(150.);
+    let (r, candidates) = open_a_new_line_every_turn(parameters, turns);
+    let first_ready = candidates
+        .iter()
+        .position(|c| *c != Candidate::Exploring)
+        .expect("a novelty budget always converges");
+    assert!(
+        (5..=20).contains(&first_ready),
+        "early new lines still count as progress, later ones converge: ready at turn {}",
+        first_ready + 1
+    );
+    assert_eq!(
+        r.branches.len(),
+        turns,
+        "every new dimension is still recorded"
+    );
+    assert_eq!(r.scores.p, old.scores.p, "scores are unchanged");
+    assert_eq!(r.earned_weight, 15. * turns as f64);
+    assert!(
+        candidates[first_ready..]
+            .iter()
+            .all(|c| *c != Candidate::Exploring),
+        "once the budget is spent, more new lines do not revoke readiness"
+    );
+}
+
+/// 第一回合沒有折扣：設了預算的對話一開始和舊算法完全一樣。
+#[test]
+fn the_novelty_budget_does_not_change_the_first_turn() {
+    let mut parameters = research_parameters();
+    parameters.novelty_tau = Some(150.);
+    let (old, _) = open_a_new_line_every_turn(research_parameters(), 1);
+    let (new, _) = open_a_new_line_every_turn(parameters, 1);
+    assert_eq!(old.scores, new.scores);
+}
+
+/// 舊快照（沒有 novelty_tau、earned_weight）照樣讀得到，序列化不變；預算超出範圍時參數不合法。
+#[test]
+fn the_novelty_budget_is_optional_and_validated() {
+    let parameters = research_parameters();
+    let serialized = serde_json::to_value(&parameters).unwrap();
+    assert!(serialized.get("novelty_tau").is_none());
+    let r = Registry::new(parameters.clone()).unwrap();
+    let snapshot = serde_json::to_value(&r).unwrap();
+    assert!(snapshot.get("earned_weight").is_none());
+    let loaded: Registry = serde_json::from_value(snapshot).unwrap();
+    assert_eq!(loaded.earned_weight, 0.);
+    for (tau, valid) in [
+        (150., true),
+        (20., true),
+        (5000., true),
+        (0., false),
+        (10., false),
+        (f64::INFINITY, false),
+    ] {
+        let mut p = parameters.clone();
+        p.novelty_tau = Some(tau);
+        assert_eq!(p.validate().is_ok(), valid, "{tau}");
+    }
+}
