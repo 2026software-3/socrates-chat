@@ -18,4 +18,5 @@ mod system_ai_api;
 mod topic_guiding_questions;
 mod trace_spans;
 mod voice;
+mod voice_node_relay;
 mod voice_nodes;

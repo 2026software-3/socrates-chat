@@ -23,18 +23,20 @@ function analyze({ samples, sampleRate }: DetectorFrame): Analysis {
   const factor = Math.max(1, Math.floor(sampleRate / ANALYSIS_RATE))
   const n = Math.floor(samples.length / factor)
   const x = new Float32Array(n)
+  // The sample and frame indices below are bounded by the typed-array lengths.
   let mean = 0
   for (let i = 0; i < n; i++) {
     let sum = 0
-    for (let j = 0; j < factor; j++) sum += samples[i * factor + j]
+    for (let j = 0; j < factor; j++) sum += samples[i * factor + j]!
     x[i] = sum / factor
-    mean += x[i]
+    mean += x[i]!
   }
   mean /= n
   let energy = 0
   for (let i = 0; i < n; i++) {
-    x[i] -= mean
-    energy += x[i] * x[i]
+    x[i] = x[i]! - mean
+    const centered = x[i]!
+    energy += centered * centered
   }
   if (energy === 0) return { levelDb: SILENCE_DB, periodicity: 0, f0: 0 }
   const levelDb = 10 * Math.log10(energy / n)
@@ -49,9 +51,11 @@ function analyze({ samples, sampleRate }: DetectorFrame): Analysis {
     let a = 0
     let b = 0
     for (let i = 0; i + lag < n; i++) {
-      cross += x[i] * x[i + lag]
-      a += x[i] * x[i]
-      b += x[i + lag] * x[i + lag]
+      const current = x[i]!
+      const delayed = x[i + lag]!
+      cross += current * delayed
+      a += current * current
+      b += delayed * delayed
     }
     const similarity = a > 0 && b > 0 ? cross / Math.sqrt(a * b) : 0
     if (similarity > periodicity) {
@@ -78,10 +82,12 @@ export function createSpeechDetector({ calibrationMs, marginDb, minVoicedMs }: D
 
   const remember = (at: number, db: number, f0: number, frameMs: number) => {
     levels.push({ at, db })
-    while (levels[0].at < elapsedMs - LEVEL_WINDOW_MS) levels.shift()
+    for (let oldest = levels[0]; oldest && oldest.at < elapsedMs - LEVEL_WINDOW_MS; oldest = levels[0]) {
+      levels.shift()
+    }
     const sorted = levels.map((l) => l.db).sort((a, b) => b - a)
     const sustained = sorted[Math.min(Math.ceil(SUSTAINED_MS / frameMs), sorted.length) - 1]
-    ambientDb = Math.max(ambientDb, sustained)
+    if (sustained !== undefined) ambientDb = Math.max(ambientDb, sustained)
     if (f0 > 0 && db >= MIN_LEVEL_DB) {
       lowestF0 = Math.min(lowestF0, f0)
       highestF0 = Math.max(highestF0, f0)
@@ -102,7 +108,7 @@ export function createSpeechDetector({ calibrationMs, marginDb, minVoicedMs }: D
         return false
       }
 
-      while (candidates.length > 0 && candidates[0].at < elapsedMs - 2 * minVoicedMs) {
+      for (let first = candidates[0]; first && first.at < elapsedMs - 2 * minVoicedMs; first = candidates[0]) {
         const old = candidates.shift()
         if (old) {
           candidateMs -= old.ms

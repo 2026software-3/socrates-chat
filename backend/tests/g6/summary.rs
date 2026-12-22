@@ -128,7 +128,7 @@ async fn spanish_conversation_uses_spanish_summary_prompt_transcript_and_version
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(version, "v1.24/es");
+    assert_eq!(version, "v1.25/es");
 }
 
 #[sqlx::test]
@@ -526,7 +526,7 @@ async fn backfill_saves_each_language_independently_and_retries_only_missing_ver
         .unwrap();
 
     let delay = Duration::from_secs(60);
-    let pass = || socrates_chat_backend::summary_translation::process_batch(&state, delay);
+    let pass = || socrates_chat_backend::summary::translation::process_batch(&state, delay);
     assert_eq!(pass().await.unwrap(), 2);
     let versions = || {
         sqlx::query_as::<_, (String, Option<String>)>(

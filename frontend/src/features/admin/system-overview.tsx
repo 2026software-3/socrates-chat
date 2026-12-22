@@ -344,32 +344,35 @@ function RecentErrors({ errors }: { errors: DiagnosticEvent[] }) {
           <p className="type-body text-ink-soft">{t('admin.overview.recentEmpty')}</p>
         ) : (
           <ul className="divide-y divide-ink-faint">
-            {errors.map((e, i) => (
-              <li
-                key={`${e.request_id}-${i}`}
-                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <Meta
-                    icon={Clock}
-                    variant="bibliographic"
-                    value={<time dateTime={e.occurred_at}>{date.format(new Date(e.occurred_at))}</time>}
-                  />
-                  <span className="type-body-strong text-ink">{t(KIND_LABEL[e.kind])}</span>
-                  <AdminStatusBadge tone={e.failure_class === 'invalid_output' ? 'draft' : 'error'}>
-                    {t(CLASS_LABEL[e.failure_class])}
-                  </AdminStatusBadge>
-                  <span className="type-body text-ink-soft">
-                    {FUNCTION_LABEL[e.function] ? t(FUNCTION_LABEL[e.function]) : e.function}
-                  </span>
-                </div>
-                <Button asChild variant="link" className="px-0 whitespace-normal break-all text-left">
-                  <Link to={`/admin/diagnostics?request_id=${encodeURIComponent(e.request_id)}`}>
-                    {e.request_id}
-                  </Link>
-                </Button>
-              </li>
-            ))}
+            {errors.map((e, i) => {
+              const functionLabel = FUNCTION_LABEL[e.function]
+              return (
+                <li
+                  key={`${e.request_id}-${i}`}
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <Meta
+                      icon={Clock}
+                      variant="bibliographic"
+                      value={<time dateTime={e.occurred_at}>{date.format(new Date(e.occurred_at))}</time>}
+                    />
+                    <span className="type-body-strong text-ink">{t(KIND_LABEL[e.kind])}</span>
+                    <AdminStatusBadge tone={e.failure_class === 'invalid_output' ? 'draft' : 'error'}>
+                      {t(CLASS_LABEL[e.failure_class])}
+                    </AdminStatusBadge>
+                    <span className="type-body text-ink-soft">
+                      {functionLabel ? t(functionLabel) : e.function}
+                    </span>
+                  </div>
+                  <Button asChild variant="link" className="px-0 whitespace-normal break-all text-left">
+                    <Link to={`/admin/diagnostics?request_id=${encodeURIComponent(e.request_id)}`}>
+                      {e.request_id}
+                    </Link>
+                  </Button>
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

@@ -1,5 +1,5 @@
 #!/bin/sh
-# staging 的語音模型初始化（一次性服務 staging-voice-models 執行；docs/ntnu-ops.md §12）。
+# staging 的語音模型初始化（一次性服務 staging-voice-models 執行；docs/ops/ntnu-ops.md §12）。
 #
 # 把新語音引擎要讀的兩個 ONNX 模型放進 /models（命名卷 voice_models_staging）：
 #   - Silero VAD v5.1.2（語音活動偵測）

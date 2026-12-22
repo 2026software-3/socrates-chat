@@ -1,9 +1,51 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "typescript", "oxc"],
-  "ignorePatterns": ["dist", "src/components/ui/**"],
+  "ignorePatterns": ["dist"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+    "react/only-export-components": [
+      "warn",
+      {
+        "allowConstantExport": true
+      }
+    ]
+  },
+  "jsPlugins": [
+    "./scripts/frontend-lint/index.mjs"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/{app,features,components/vedute,components/ui,lib}/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/import-boundaries": "error"
+      }
+    },
+    {
+      "files": [
+        "src/features/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/feature-runtime": "error",
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Use src/lib/api to send requests."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/features/**/*.test.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/feature-runtime": "off",
+        "no-restricted-globals": "off"
+      }
+    }
+  ]
 }

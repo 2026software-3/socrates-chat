@@ -1,22 +1,15 @@
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { Button } from '@/components/vedute/button'
 import { DEMO_EXTRA_REPLIES, DEMO_REPLIES, DEMO_TOPIC_ID } from '@/features/chat/demo-replies-data'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { useServerResource } from '@/lib/use-server-resource'
 
 /** 後端有開 `DEMO_MODE` 才有 `/api/demo/accounts`；沒開是 404，快速回覆就不出現。 */
+const readDemoMode = (_key: string, signal: AbortSignal) => api.get('/api/demo/accounts', signal).then(() => true)
+
 function useDemoMode(): boolean {
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    api
-      .get('/api/demo/accounts', controller.signal)
-      .then(() => setOn(true))
-      .catch(() => {})
-    return () => controller.abort()
-  }, [])
-  return on
+  return useServerResource('demo-mode', readDemoMode).data === true
 }
 
 /**
@@ -45,8 +38,6 @@ export function DemoReplies({ topicId, disabled }: { topicId: string | null; dis
         <p className="text-muted-foreground text-xs">{t('chat.demo.hint')}</p>
       </div>
       <Button
-        type="button"
-        size="sm"
         className="h-auto justify-start py-1.5 text-left whitespace-normal"
         disabled={disabled}
         onClick={() => fill(DEMO_REPLIES[next]!)}
@@ -59,9 +50,7 @@ export function DemoReplies({ topicId, disabled }: { topicId: string | null; dis
           {DEMO_REPLIES.map((text, i) => (
             <li key={text}>
               <Button
-                type="button"
-                variant="secondary"
-                size="sm"
+                variant="quiet"
                 className="h-auto w-full justify-start py-1.5 text-left whitespace-normal"
                 disabled={disabled}
                 onClick={() => fill(text)}
@@ -73,9 +62,7 @@ export function DemoReplies({ topicId, disabled }: { topicId: string | null; dis
           {DEMO_EXTRA_REPLIES.map((r) => (
             <li key={r.key}>
               <Button
-                type="button"
-                variant="outline"
-                size="sm"
+                variant="ghost"
                 className="h-auto w-full justify-start py-1.5 text-left whitespace-normal"
                 disabled={disabled}
                 onClick={() => fill(r.text)}

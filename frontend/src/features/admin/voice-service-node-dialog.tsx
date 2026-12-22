@@ -14,10 +14,11 @@ import { api } from '@/lib/api'
 
 export type NodeDialogTarget = { mode: 'create' } | { mode: 'edit'; node: VoiceServiceNodeRow }
 
-const KINDS: VoiceServiceKind[] = ['asr', 'tts']
+const KINDS: VoiceServiceKind[] = ['asr', 'tts', 'session']
 const KIND_LABEL: Record<VoiceServiceKind, MessageKey> = {
   asr: 'admin.services.nodes.kind.asr',
   tts: 'admin.services.nodes.kind.tts',
+  session: 'admin.services.nodes.kind.session',
 }
 const STATUSES: NodeStatus[] = ['active', 'draining', 'disabled']
 const STATUS_LABEL: Record<NodeStatus, MessageKey> = {
@@ -63,19 +64,29 @@ function NodeForm({
   const [kind, setKind] = useState<VoiceServiceKind>(editing?.kind ?? 'tts')
   const [url, setUrl] = useState(editing?.url ?? '')
   const [status, setStatus] = useState<NodeStatus>(editing?.node_status ?? 'active')
+  const [token, setToken] = useState('')
+  const [clearToken, setClearToken] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
+  const nodeKind = editing?.kind ?? kind
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (pending) return
     setPending(true)
     setError(undefined)
+    // 密鑰只在有輸入或要清除時才送；留空且沒有清除就不動既有的密鑰
+    const newToken = token.trim()
     try {
       if (editing) {
-        await api.patch(`/api/admin/voice-service-nodes/${editing.id}`, { name, url, status })
+        const body: Record<string, string> = { name, url, status }
+        if (clearToken) body.token = ''
+        else if (newToken) body.token = newToken
+        await api.patch(`/api/admin/voice-service-nodes/${editing.id}`, body)
       } else {
-        await api.post('/api/admin/voice-service-nodes', { name, kind, url })
+        const body: Record<string, string> = { name, kind, url }
+        if (kind === 'session' && newToken) body.token = newToken
+        await api.post('/api/admin/voice-service-nodes', body)
       }
       onSaved()
       onClose()
@@ -136,9 +147,47 @@ function NodeForm({
             onChange={(e) => setUrl(e.target.value)}
           />
           <p id="node-url-hint" className="type-note text-ink-soft">
-            {t('admin.services.nodes.urlHint')}
+            {t(nodeKind === 'session' ? 'admin.services.nodes.urlHintSession' : 'admin.services.nodes.urlHint')}
           </p>
         </div>
+
+        {nodeKind === 'session' ? (
+          <div className="space-y-1.5">
+            <Label htmlFor="node-token">{t('admin.services.nodes.tokenLabel')}</Label>
+            <Input
+              id="node-token"
+              type="password"
+              value={token}
+              autoComplete="new-password"
+              spellCheck={false}
+              aria-describedby="node-token-hint"
+              disabled={clearToken}
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <p id="node-token-hint" className="type-note text-ink-soft">
+              {t(
+                clearToken
+                  ? 'admin.services.nodes.tokenHintClear'
+                  : editing?.token_set
+                    ? 'admin.services.nodes.tokenHintSet'
+                    : 'admin.services.nodes.tokenHint',
+              )}
+            </p>
+            {editing?.token_set ? (
+              <Button
+                type="button"
+                variant={clearToken ? 'primary' : 'quiet'}
+                aria-pressed={clearToken}
+                onClick={() => {
+                  setClearToken((on) => !on)
+                  setToken('')
+                }}
+              >
+                {t('admin.services.nodes.clearToken')}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {editing ? (
           <div role="group" aria-label={t('admin.services.nodes.statusGroup')} className="space-y-1.5">

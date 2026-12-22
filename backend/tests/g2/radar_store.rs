@@ -2,7 +2,7 @@ use crate::common;
 
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::radar_store::{self, CompleteError, InvalidScores, Rubric, Scores};
+use socrates_chat_backend::radar::store::{self, CompleteError, InvalidScores, Rubric, Scores};
 use sqlx::{PgPool, migrate::Migrator};
 use std::borrow::Cow;
 use uuid::Uuid;
@@ -133,44 +133,34 @@ fn rubric_requires_every_dimension_within_the_scale_and_no_extras() {
 #[sqlx::test]
 async fn retry_keeps_summary_and_old_generations_cannot_overwrite_results(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    assert!(radar_store::get(&pool, id).await.unwrap().is_none());
-    let first = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    assert!(store::get(&pool, id).await.unwrap().is_none());
+    let first = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(first, 1);
-    assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(radar_store::fail(&pool, id, first).await.unwrap());
-    let failed = radar_store::get(&pool, id).await.unwrap().unwrap();
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
+    assert!(store::fail(&pool, id, first).await.unwrap());
+    let failed = store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(failed.status, "failed");
     assert!(failed.scores.is_none());
-    let second = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let second = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(second, 2);
     assert!(
-        !radar_store::complete(&pool, id, first, &scores(), &rubric(), "test/v1")
+        !store::complete(&pool, id, first, &scores(), &rubric(), "test/v1")
             .await
             .unwrap()
     );
-    assert!(!radar_store::fail(&pool, id, first).await.unwrap());
+    assert!(!store::fail(&pool, id, first).await.unwrap());
     assert!(
-        radar_store::complete(&pool, id, second, &scores(), &rubric(), "test/v2")
+        store::complete(&pool, id, second, &scores(), &rubric(), "test/v2")
             .await
             .unwrap()
     );
-    let ready = radar_store::get(&pool, id).await.unwrap().unwrap();
+    let ready = store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(ready.status, "ready");
     assert_eq!(ready.scores.unwrap().0, scores());
     assert_eq!(ready.rules_version.as_deref(), Some("test/v2"));
     assert!(ready.completed_at.is_some());
-    assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(!radar_store::fail(&pool, id, second).await.unwrap());
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
+    assert!(!store::fail(&pool, id, second).await.unwrap());
     let summary: (String, String) =
         sqlx::query_as("SELECT status,stance FROM summaries WHERE conversation_id=$1")
             .bind(id)
@@ -183,18 +173,18 @@ async fn retry_keeps_summary_and_old_generations_cannot_overwrite_results(pool: 
 #[sqlx::test]
 async fn invalid_completion_leaves_no_partial_scores_and_can_be_marked_failed(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let attempt = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     let mut incomplete = scores();
     incomplete.remove("d6");
     let mut too_high = scores();
     too_high.insert("d1".into(), 6);
     for value in [&incomplete, &too_high] {
-        let error = radar_store::complete(&pool, id, attempt, value, &rubric(), "test/v1")
+        let error = store::complete(&pool, id, attempt, value, &rubric(), "test/v1")
             .await
             .unwrap_err();
         assert!(matches!(error, CompleteError::Invalid(_)), "{error:?}");
     }
-    let error = radar_store::complete(&pool, id, attempt, &scores(), &rubric(), " \t")
+    let error = store::complete(&pool, id, attempt, &scores(), &rubric(), " \t")
         .await
         .unwrap_err();
     let CompleteError::Db(error) = error else {
@@ -204,17 +194,17 @@ async fn invalid_completion_leaves_no_partial_scores_and_can_be_marked_failed(po
         error.as_database_error().unwrap().code().as_deref(),
         Some("23514")
     );
-    let result = radar_store::get(&pool, id).await.unwrap().unwrap();
+    let result = store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(result.status, "pending");
     assert!(result.scores.is_none());
     assert!(result.rules_version.is_none());
-    assert!(radar_store::fail(&pool, id, attempt).await.unwrap());
+    assert!(store::fail(&pool, id, attempt).await.unwrap());
 }
 
 #[sqlx::test]
 async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let attempt = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     for (conversation_status, summary_status) in [
         ("ended", "pending"),
         ("ended", "failed"),
@@ -233,11 +223,11 @@ async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
             .await
             .unwrap();
         assert!(
-            !radar_store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
+            !store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
                 .await
                 .unwrap()
         );
-        let result = radar_store::get(&pool, id).await.unwrap().unwrap();
+        let result = store::get(&pool, id).await.unwrap().unwrap();
         assert_eq!(result.status, "pending");
         assert!(result.scores.is_none());
     }
@@ -252,7 +242,7 @@ async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        radar_store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
+        store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
             .await
             .unwrap()
     );
@@ -261,7 +251,7 @@ async fn completion_requires_the_summary_to_still_be_ready(pool: PgPool) {
 #[sqlx::test]
 async fn fail_does_not_depend_on_the_summary(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let attempt = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     sqlx::query(
         "UPDATE summaries SET status='pending', completed_at=NULL WHERE conversation_id=$1",
     )
@@ -269,9 +259,9 @@ async fn fail_does_not_depend_on_the_summary(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    assert!(radar_store::fail(&pool, id, attempt).await.unwrap());
+    assert!(store::fail(&pool, id, attempt).await.unwrap());
     assert_eq!(
-        radar_store::get(&pool, id).await.unwrap().unwrap().status,
+        store::get(&pool, id).await.unwrap().unwrap().status,
         "failed"
     );
 }
@@ -279,49 +269,33 @@ async fn fail_does_not_depend_on_the_summary(pool: PgPool) {
 #[sqlx::test]
 async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let first = radar_store::recompute(&pool, id, STALE)
-        .await
-        .unwrap()
-        .unwrap();
+    let first = store::recompute(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(first, 1);
     assert!(
-        radar_store::complete(&pool, id, first, &scores(), &rubric(), "rules/v1")
+        store::complete(&pool, id, first, &scores(), &rubric(), "rules/v1")
             .await
             .unwrap()
     );
-    assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let second = radar_store::recompute(&pool, id, STALE)
-        .await
-        .unwrap()
-        .unwrap();
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
+    let second = store::recompute(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(second, 2);
-    let pending = radar_store::get(&pool, id).await.unwrap().unwrap();
+    let pending = store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(pending.status, "pending");
     assert!(pending.scores.is_none());
     assert!(pending.rules_version.is_none());
+    assert!(store::recompute(&pool, id, STALE).await.unwrap().is_none());
     assert!(
-        radar_store::recompute(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        !radar_store::complete(&pool, id, first, &scores(), &rubric(), "rules/v1")
+        !store::complete(&pool, id, first, &scores(), &rubric(), "rules/v1")
             .await
             .unwrap()
     );
     let newer: Scores = scores().into_iter().map(|(k, v)| (k, 5 - v)).collect();
     assert!(
-        radar_store::complete(&pool, id, second, &newer, &rubric(), "rules/v2")
+        store::complete(&pool, id, second, &newer, &rubric(), "rules/v2")
             .await
             .unwrap()
     );
-    let ready = radar_store::get(&pool, id).await.unwrap().unwrap();
+    let ready = store::get(&pool, id).await.unwrap().unwrap();
     assert_eq!(ready.scores.unwrap().0, newer);
     assert_eq!(ready.rules_version.as_deref(), Some("rules/v2"));
     sqlx::query("UPDATE summaries SET status='failed' WHERE conversation_id=$1")
@@ -329,14 +303,9 @@ async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: 
         .execute(&pool)
         .await
         .unwrap();
-    assert!(
-        radar_store::recompute(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(store::recompute(&pool, id, STALE).await.unwrap().is_none());
     assert_eq!(
-        radar_store::get(&pool, id).await.unwrap().unwrap().status,
+        store::get(&pool, id).await.unwrap().unwrap().status,
         "ready"
     );
 }
@@ -345,51 +314,35 @@ async fn ready_result_can_be_recomputed_and_the_old_generation_is_ignored(pool: 
 async fn concurrent_claims_only_start_one_attempt_and_startup_recovery_allows_retry(pool: PgPool) {
     let id = ready_conversation(&pool).await;
     let (one, two) = tokio::join!(
-        radar_store::claim(&pool, id, STALE),
-        radar_store::claim(&pool, id, STALE)
+        store::claim(&pool, id, STALE),
+        store::claim(&pool, id, STALE)
     );
     let claimed: Vec<i32> = [one.unwrap(), two.unwrap()].into_iter().flatten().collect();
     assert_eq!(claimed, [1]);
     age_pending(&pool, id, STALE + 60.0).await;
-    assert_eq!(
-        radar_store::recover_orphaned(&pool, STALE).await.unwrap(),
-        1
-    );
-    assert_eq!(
-        radar_store::recover_orphaned(&pool, STALE).await.unwrap(),
-        0
-    );
-    assert_eq!(radar_store::claim(&pool, id, STALE).await.unwrap(), Some(2));
+    assert_eq!(store::recover_orphaned(&pool, STALE).await.unwrap(), 1);
+    assert_eq!(store::recover_orphaned(&pool, STALE).await.unwrap(), 0);
+    assert_eq!(store::claim(&pool, id, STALE).await.unwrap(), Some(2));
 }
 
 #[sqlx::test]
 async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let first = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let first = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     age_pending(&pool, id, STALE - 60.0).await;
-    assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
     age_pending(&pool, id, STALE + 60.0).await;
-    let second = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let second = store::claim(&pool, id, STALE).await.unwrap().unwrap();
     assert_eq!(second, first + 1);
     assert!(
-        !radar_store::complete(&pool, id, first, &scores(), &rubric(), "test/v1")
+        !store::complete(&pool, id, first, &scores(), &rubric(), "test/v1")
             .await
             .unwrap()
     );
-    assert!(!radar_store::fail(&pool, id, first).await.unwrap());
+    assert!(!store::fail(&pool, id, first).await.unwrap());
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
     assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        radar_store::complete(&pool, id, second, &scores(), &rubric(), "test/v2")
+        store::complete(&pool, id, second, &scores(), &rubric(), "test/v2")
             .await
             .unwrap()
     );
@@ -398,35 +351,24 @@ async fn stale_pending_can_be_reclaimed_and_the_old_worker_is_ignored(pool: PgPo
 #[sqlx::test]
 async fn recovery_leaves_fresh_pending_and_finished_results_alone(pool: PgPool) {
     let id = ready_conversation(&pool).await;
-    let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    let attempt = store::claim(&pool, id, STALE).await.unwrap().unwrap();
+    assert_eq!(store::recover_orphaned(&pool, STALE).await.unwrap(), 0);
     assert_eq!(
-        radar_store::recover_orphaned(&pool, STALE).await.unwrap(),
-        0
-    );
-    assert_eq!(
-        radar_store::get(&pool, id).await.unwrap().unwrap().status,
+        store::get(&pool, id).await.unwrap().unwrap().status,
         "pending"
     );
     assert!(
-        radar_store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
+        store::complete(&pool, id, attempt, &scores(), &rubric(), "test/v1")
             .await
             .unwrap()
     );
     age_pending(&pool, id, STALE + 60.0).await;
+    assert_eq!(store::recover_orphaned(&pool, STALE).await.unwrap(), 0);
     assert_eq!(
-        radar_store::recover_orphaned(&pool, STALE).await.unwrap(),
-        0
-    );
-    assert_eq!(
-        radar_store::get(&pool, id).await.unwrap().unwrap().status,
+        store::get(&pool, id).await.unwrap().unwrap().status,
         "ready"
     );
-    assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
 }
 
 #[sqlx::test]
@@ -441,9 +383,9 @@ async fn results_are_isolated_by_conversation_and_cascade_on_deletion(pool: PgPo
         .map(|(key, score)| (key, 5 - score))
         .collect();
     for (id, value) in [(first, scores()), (second, other_scores.clone())] {
-        let attempt = radar_store::claim(&pool, id, STALE).await.unwrap().unwrap();
+        let attempt = store::claim(&pool, id, STALE).await.unwrap().unwrap();
         assert!(
-            radar_store::complete(&pool, id, attempt, &value, &rubric(), "test/v1")
+            store::complete(&pool, id, attempt, &value, &rubric(), "test/v1")
                 .await
                 .unwrap()
         );
@@ -453,9 +395,9 @@ async fn results_are_isolated_by_conversation_and_cascade_on_deletion(pool: PgPo
         .execute(&pool)
         .await
         .unwrap();
-    assert!(radar_store::get(&pool, first).await.unwrap().is_none());
+    assert!(store::get(&pool, first).await.unwrap().is_none());
     assert_eq!(
-        radar_store::get(&pool, second)
+        store::get(&pool, second)
             .await
             .unwrap()
             .unwrap()
@@ -481,27 +423,17 @@ async fn calculation_requires_an_ended_conversation_and_successful_summary(pool:
             .await
             .unwrap();
         sqlx::query("UPDATE summaries SET status=$2, completed_at=CASE WHEN $2='pending' THEN NULL ELSE now() END WHERE conversation_id=$1").bind(id).bind(summary_status).execute(&pool).await.unwrap();
-        assert!(
-            radar_store::claim(&pool, id, STALE)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(radar_store::get(&pool, id).await.unwrap().is_none());
+        assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
+        assert!(store::get(&pool, id).await.unwrap().is_none());
     }
     sqlx::query("DELETE FROM summaries WHERE conversation_id=$1")
         .bind(id)
         .execute(&pool)
         .await
         .unwrap();
+    assert!(store::claim(&pool, id, STALE).await.unwrap().is_none());
     assert!(
-        radar_store::claim(&pool, id, STALE)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        radar_store::claim(&pool, Uuid::new_v4(), STALE)
+        store::claim(&pool, Uuid::new_v4(), STALE)
             .await
             .unwrap()
             .is_none()

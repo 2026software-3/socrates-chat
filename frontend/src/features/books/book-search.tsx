@@ -31,7 +31,8 @@ export function BookSearch({ title, disabled, choose }: { title: string; disable
     try {
       const found = await api.get<BookCandidate[]>(`/api/books/search?q=${encodeURIComponent(text)}`, ctrl.signal)
       if (ctrl.signal.aborted || latest.current.disabled || (fill ? latest.current.title : latest.current.query).trim() !== text) return
-      if (fill && found.length === 1) latest.current.choose(found[0], true)
+      const [first] = found
+      if (fill && first && found.length === 1) latest.current.choose(first, true)
       else setResults(found)
     }
     catch (err) { if (!isAbortError(err)) setFailed(true) }

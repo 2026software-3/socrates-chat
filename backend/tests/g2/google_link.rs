@@ -1,7 +1,14 @@
+use std::sync::Arc;
+
 use crate::common;
+use async_trait::async_trait;
 use axum::{Router, body::Body, http::Request, http::Response, http::StatusCode};
 use common::*;
 use serde_json::json;
+use socrates_chat_backend::{
+    AppState,
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
+};
 use sqlx::PgPool;
 
 async fn emailless_student(app: &Router, a: &Actors, student_id: &str) -> String {
@@ -248,5 +255,46 @@ async fn unlinking_clears_the_email_and_the_student_id_still_signs_in(pool: PgPo
             .await
             .status(),
         StatusCode::UNAUTHORIZED
+    );
+}
+
+/// Google 暫時連不上的身分供應者。
+struct UnreachableIdentity;
+
+#[async_trait]
+impl IdentityProvider for UnreachableIdentity {
+    async fn start(&self) -> Result<AuthRequest, IdentityError> {
+        Err(IdentityError)
+    }
+
+    async fn finish(&self, _: &str, _: &str, _: &str) -> Result<Identity, IdentityError> {
+        Err(IdentityError)
+    }
+}
+
+#[sqlx::test]
+async fn when_google_is_unreachable_the_browser_is_sent_back_with_an_error(pool: PgPool) {
+    let seeding = test_app(pool.clone());
+    let a = seed_actors(&seeding).await;
+    let cookie = emailless_student(&seeding, &a, "11234567A").await;
+    let down = socrates_chat_backend::app(AppState::new(
+        pool,
+        test_config(),
+        Arc::new(UnreachableIdentity),
+        FakeAi::with(vec![]),
+    ));
+
+    let res = send(&down, get("/api/auth/google/login", None)).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        location(&res),
+        format!("{APP_URL}/login?error=login_failed")
+    );
+
+    let res = send(&down, get("/api/auth/google/link", Some(&cookie))).await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        location(&res),
+        format!("{APP_URL}/account?link_error=link_failed")
     );
 }

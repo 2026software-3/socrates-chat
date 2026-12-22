@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
     config::Config,
-    voice_nodes::{FAILURES_TO_DEGRADE, NodeId},
-    voice_orchestrator::{RealtimeAsr, RealtimeTts},
-    voice_service_nodes::{ENV_ASR, ENV_TTS, Kind, PooledAsr, PooledTts},
+    voice::nodes::{FAILURES_TO_DEGRADE, NodeId},
+    voice::orchestrator::{RealtimeAsr, RealtimeTts},
+    voice::service_nodes::{ENV_ASR, ENV_TTS, Kind, PooledAsr, PooledTts},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -621,7 +621,7 @@ async fn when_every_node_fails_the_request_fails_after_one_retry(pool: PgPool) {
 /// 請求本身被拒的再試也沒用。
 #[sqlx::test]
 async fn the_error_class_survives_so_callers_can_tell_transient_from_final(pool: PgPool) {
-    use socrates_chat_backend::voice_orchestrator::VoiceBackendError;
+    use socrates_chat_backend::voice::orchestrator::VoiceBackendError;
     let (sick, picky) = (fake().await, fake().await);
     sick.set_status(503);
     picky.set_status(400);
@@ -761,7 +761,7 @@ async fn the_services_page_lists_service_nodes_and_dedupes_monitored_urls(pool: 
     let f = fake().await;
     let mut config = test_config();
     config.voice_direct.tts_url = Some("http://127.0.0.1:2/v1".into());
-    config.monitored_services = socrates_chat_backend::service_monitor::MonitoredService::parse(
+    config.monitored_services = socrates_chat_backend::observability::service_monitor::MonitoredService::parse(
         &json!([
             {"name": "tts", "label": "TTS", "impact": "Voice", "url": "http://127.0.0.1:2/health"},
             {"name": "other", "label": "Other", "impact": "Misc", "url": "http://127.0.0.1:3/health"}
@@ -906,4 +906,241 @@ async fn unreachable_and_missing_nodes_are_counted_per_kind(pool: PgPool) {
     assert!(tts(&r).synthesize_pcm("hi", "en").await.is_err());
     assert_eq!(request_count(&r, &a.admin, "tts", "unreachable").await, 1);
     assert_eq!(request_count(&r, &a.admin, "tts", "no_node").await, 0);
+}
+
+/// 節點密鑰加密用的測試金鑰（與教師 key 相同做法，`TEACHER_KEY_ENCRYPTION_KEYS`）。
+const TOKEN_KEY: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+fn with_token_key(mut config: Config) -> Config {
+    config.teacher_key_cipher = Some(Arc::new(
+        socrates_chat_backend::teacher_keys::crypto::KeyCipher::parse(TOKEN_KEY).unwrap(),
+    ));
+    config
+}
+
+/// 資料庫裡節點密鑰的密文與金鑰編號（沒有密鑰時兩者都是 `None`）。
+async fn stored_token(pool: &PgPool, id: &str) -> (Option<Vec<u8>>, Option<String>) {
+    sqlx::query_as("SELECT token_ciphertext, token_key_id FROM voice_service_nodes WHERE id = $1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_session_node_keeps_its_own_token_encrypted_and_never_shows_it(pool: PgPool) {
+    let r = rig(pool.clone(), with_token_key(test_config()));
+    let a = seed_actors(&r.app).await;
+    let (status, created) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["token_set"], true);
+    assert!(!created.to_string().contains("s3cret-token"), "{created}");
+    let id = created["id"].as_str().unwrap();
+
+    let (ciphertext, key_id) = stored_token(&pool, id).await;
+    let ciphertext = ciphertext.expect("the token is stored");
+    assert_eq!(key_id.as_deref(), Some("k1"));
+    assert!(
+        !ciphertext.windows(10).any(|w| w == b"s3cret-tok"),
+        "the stored bytes are not the plaintext"
+    );
+
+    let res = send(&r.app, json_req("GET", NODES, Some(a.admin.as_str()), None)).await;
+    let listed = json_body(res).await;
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "laptop")
+        .unwrap();
+    assert_eq!(row["token_set"], true);
+    assert!(!listed.to_string().contains("s3cret-token"));
+
+    // 改成新的密鑰；空字串清除；不傳 token 的修改不動密鑰
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"token": "rotated-token"})).await,
+        StatusCode::OK
+    );
+    let (rotated, _) = stored_token(&pool, id).await;
+    assert_ne!(rotated.as_deref(), Some(ciphertext.as_slice()));
+    // 同一個主機與埠（只差結尾斜線）不算換位址
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"url": "http://100.64.0.5:8300/"})).await,
+        StatusCode::OK
+    );
+    assert!(stored_token(&pool, id).await.0.is_some());
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"token": ""})).await,
+        StatusCode::OK
+    );
+    assert_eq!(stored_token(&pool, id).await, (None, None));
+}
+
+#[sqlx::test]
+async fn a_token_belongs_only_to_a_session_node(pool: PgPool) {
+    let r = rig(pool, with_token_key(test_config()));
+    let a = seed_actors(&r.app).await;
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "asr1", "kind": "asr", "url": "http://10.0.0.5/v1", "token": "x"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(got["error"]["code"], "token_not_for_kind");
+
+    let node = add(&r, &a.admin, "tts1", "tts", "http://10.0.0.5:8100/v1").await;
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"token": "x"})).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[sqlx::test]
+async fn saving_a_token_needs_the_encryption_key(pool: PgPool) {
+    let r = rig(pool.clone(), test_config());
+    let a = seed_actors(&r.app).await;
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
+    )
+    .await;
+    // 不退回明文保存，也不建立節點
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(got["error"]["code"], "token_encryption_unavailable");
+    let count: (i64,) =
+        sqlx::query_as("SELECT count(*) FROM voice_service_nodes WHERE name = 'laptop'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count.0, 0);
+}
+
+#[sqlx::test]
+async fn moving_a_session_node_drops_the_token_unless_a_new_one_is_given(pool: PgPool) {
+    let r = rig(pool.clone(), with_token_key(test_config()));
+    let a = seed_actors(&r.app).await;
+    let (status, created) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "laptop", "kind": "session", "url": "http://100.64.0.5:8300", "token": "s3cret-token"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+
+    // 管理頁每次都送出網址：沒換位址就保留密鑰
+    assert_eq!(
+        patch(
+            &r,
+            &a.admin,
+            id,
+            json!({"name": "laptop2", "url": "http://100.64.0.5:8300"})
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert!(stored_token(&pool, id).await.0.is_some());
+
+    // 換主機、換埠都不能把舊密鑰帶到新位址
+    for url in ["http://100.64.0.6:8300", "http://100.64.0.6:9300"] {
+        assert_eq!(
+            patch(&r, &a.admin, id, json!({"token": "s3cret-token"})).await,
+            StatusCode::OK
+        );
+        let res = send(
+            &r.app,
+            json_req(
+                "PATCH",
+                &format!("{NODES}/{id}"),
+                Some(a.admin.as_str()),
+                Some(json!({"url": url})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["token_set"], false, "{url}");
+        assert_eq!(stored_token(&pool, id).await, (None, None), "{url}");
+    }
+
+    // 換位址時一起給新密鑰：保存新的
+    assert_eq!(
+        patch(
+            &r,
+            &a.admin,
+            id,
+            json!({"url": "http://100.64.0.7:8300", "token": "next-token"})
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert!(stored_token(&pool, id).await.0.is_some());
+}
+
+#[sqlx::test]
+async fn a_session_node_needs_https_outside_loopback_and_the_tailnet(pool: PgPool) {
+    let r = rig(pool.clone(), test_config());
+    let a = seed_actors(&r.app).await;
+    let _ = add(
+        &r,
+        &a.admin,
+        "tls",
+        "session",
+        "https://voice.internal:8300",
+    )
+    .await;
+
+    // 內網位址但不是本機或 tailnet：明文不收
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "lan", "kind": "session", "url": "http://192.168.1.5:8300"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(got["error"]["code"], "session_url_requires_https");
+
+    let node = add(&r, &a.admin, "laptop", "session", "http://100.64.0.5:8300").await;
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"url": "http://10.0.0.5:8300"})).await,
+        StatusCode::BAD_REQUEST
+    );
+    let url: (String,) = sqlx::query_as("SELECT url FROM voice_service_nodes WHERE id = $1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(url.0, "http://100.64.0.5:8300");
+}
+
+#[sqlx::test]
+async fn the_deployer_can_allow_plain_http_to_other_hosts(pool: PgPool) {
+    let mut config = test_config();
+    config.voice_direct.allow_insecure_node_http = true;
+    let r = rig(pool, config);
+    let a = seed_actors(&r.app).await;
+    // 同一份 compose 的服務名稱
+    let node = add(&r, &a.admin, "compose", "session", "http://voice-node:8300").await;
+    let id = node["id"].as_str().unwrap();
+    assert_eq!(
+        patch(&r, &a.admin, id, json!({"url": "http://192.168.1.5:8300"})).await,
+        StatusCode::OK
+    );
+    // 開關只放寬明文 http，不放寬「節點必須是內網」
+    let (status, got) = create_status(
+        &r,
+        &a.admin,
+        json!({"name": "public", "kind": "session", "url": "http://example.com:8300"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    assert_eq!(got["error"]["code"], "service_url_not_internal");
 }

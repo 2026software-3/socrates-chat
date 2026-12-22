@@ -123,8 +123,8 @@ async fn switching_language_mid_conversation_uses_that_languages_prompt(pool: Pg
     assert_eq!(
         versions,
         [
-            Some("v1.24/zh-TW".to_string()),
-            Some("v1.24/en".to_string())
+            Some("v1.25/zh-TW".to_string()),
+            Some("v1.25/en".to_string())
         ]
     );
 }
@@ -196,7 +196,7 @@ async fn omitted_language_keeps_the_current_one(pool: PgPool) {
     say(&s, "Because five is more than one.", None).await;
     let (current, versions) = languages(&pool, &s.conv).await;
     assert_eq!(current, "en");
-    assert!(versions.iter().all(|v| v.as_deref() == Some("v1.24/en")));
+    assert!(versions.iter().all(|v| v.as_deref() == Some("v1.25/en")));
 }
 
 #[sqlx::test]
@@ -254,8 +254,8 @@ async fn switching_language_while_a_reply_is_generating_only_affects_the_next_tu
     assert_eq!(
         versions,
         [
-            Some("v1.24/zh-TW".to_string()),
-            Some("v1.24/en".to_string())
+            Some("v1.25/zh-TW".to_string()),
+            Some("v1.25/en".to_string())
         ]
     );
 }

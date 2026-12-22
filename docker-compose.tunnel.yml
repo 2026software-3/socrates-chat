@@ -1,7 +1,7 @@
 # Cloudflare Tunnel（正式環境的對外入口）。疊在正式環境的其他 compose 檔上（見 docker-compose.msi-prod.yml）：
 #   docker compose -f docker-compose.yml -f docker-compose.intel.yml -f docker-compose.msi-prod.yml -f docker-compose.tunnel.yml \
 #     --profile app --profile cascade --profile proxy --profile tunnel up -d
-# 前置：Cloudflare Zero Trust → Networks → Tunnels 的遠端 ingress（見 docs/ntnu-ops.md §2）：
+# 前置：Cloudflare Zero Trust → Networks → Tunnels 的遠端 ingress（見 docs/ops/ntnu-ops.md §2）：
 #   se3socrateschat.ntnu.cc、socrates.ray-dev.stream → http://proxy:80；staging.se3socrateschat.ntnu.cc → http://staging-proxy:80
 # （cloudflared 與 proxy 都在 edge 網路上，所以用服務名 proxy。）
 # token 放不進版控的 .env：CLOUDFLARE_TUNNEL_TOKEN=...（不要寫進這個檔案）。

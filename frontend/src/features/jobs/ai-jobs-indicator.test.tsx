@@ -90,7 +90,7 @@ describe('AiJobsIndicator', () => {
     await screen.findByRole('button', { name: /AI 工作中（1）/ })
     await wake()
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
-    expect(toast.success.mock.calls[0][0]).toBe('對話總結已完成')
+    expect(toast.success.mock.calls[0]![0]).toBe('對話總結已完成')
     expect(screen.queryByText(/AI 工作中/)).toBeNull()
   })
 

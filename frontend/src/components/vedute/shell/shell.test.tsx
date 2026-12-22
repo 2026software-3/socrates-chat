@@ -82,7 +82,7 @@ describe('shell area definitions and route resolution', () => {
   it('defines exact Roman-numbered legend items per role matching DESIGN.md', () => {
     expect(AREAS_BY_ROLE.student.map((a) => [a.numeral, a.building, a.to])).toEqual([
       ['I', 'basilica', '/'],
-      ['II', 'vesta', '/#practice'],
+      ['II', 'vesta', '/practice'],
       ['III', 'rostra', '/conversations'],
       ['IV', 'saturn', '/tasks'],
       ['V', 'castor', '/parts'],
@@ -121,6 +121,8 @@ describe('shell area definitions and route resolution', () => {
   it('resolves current area including grouped sub-pages and #practice anchor', () => {
     expect(resolveCurrentArea('student', '/', '')?.id).toBe('classrooms')
     expect(resolveCurrentArea('student', '/', '#practice')?.id).toBe('practice')
+    expect(resolveCurrentArea('student', '/practice', '')?.id).toBe('practice')
+    expect(resolveCurrentArea('student', '/practice/t1', '')?.id).toBe('practice')
     expect(resolveCurrentArea('student', '/conversations', '')?.id).toBe('conversations')
     expect(resolveCurrentArea('student', '/tasks', '')?.id).toBe('tasks')
     expect(resolveCurrentArea('student', '/parts', '')?.id).toBe('companion')
@@ -381,7 +383,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     expect(screen.queryByRole('dialog', { name: /Pianta del Foro/i })).not.toBeInTheDocument()
   })
 
-  it('scrolls to #practice and scrolls back to top when returning to classrooms (/)', async () => {
+  it('navigates between personal practice and the classroom home', async () => {
     mockViewport(1440)
     mockMe(makeMe({ student: true }))
     server.use(
@@ -393,23 +395,17 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
       ),
       http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
     )
-    const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
     renderApp(null, { route: '/' })
     const nav = await screen.findByRole('navigation', { name: '主導覽' })
-    await screen.findByText('自由意志')
-    scrollSpy.mockClear()
-
+    await screen.findByText('目前沒有可選活動的教室。')
     await userEvent.click(within(nav).getByRole('link', { name: /個人練習/ }))
-    await waitFor(() =>
-      expect(scrollSpy.mock.instances.some((el) => (el as HTMLElement).id === 'practice')).toBe(true),
-    )
+    expect(await screen.findByRole('heading', { level: 1, name: '個人練習' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: '自由意志' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('aria-current', 'page')
 
-    scrollSpy.mockClear()
     await userEvent.click(within(nav).getByRole('link', { name: /我的教室/ }))
-    await waitFor(() =>
-      expect(scrollSpy.mock.instances.includes(document.documentElement)).toBe(true),
-    )
-    scrollSpy.mockRestore()
+    expect(await screen.findByRole('heading', { level: 1, name: '我的教室' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: /我的教室/ })).toHaveAttribute('aria-current', 'page')
   })
 
   it('shows all landmarks in WorkShell and omits sidebar/footer in FocusShell', async () => {
@@ -430,6 +426,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
       http.get('/api/conversations/c1', () =>
         HttpResponse.json({
           id: 'c1',
+          conversation_number: 1,
           activity_id: null,
           activity_title: null,
           topic_id: 't1',
@@ -460,8 +457,11 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     renderApp(null, { route: '/conversations/c1' })
     const header = await screen.findByRole('banner')
     expect(within(header).getByRole('link', { name: /返回我的對話/ })).toBeInTheDocument()
-    expect(await within(header).findByText('正義是什麼？')).toBeInTheDocument()
-    expect(await within(header).findByText('講壇・第 1 輪')).toBeInTheDocument()
+    expect(await within(header).findByText('對話')).toBeInTheDocument()
+    expect(within(header).queryByText('正義是什麼？')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '正義是什麼？' })).toBeInTheDocument()
+    expect(within(header).getByText('講壇')).toBeInTheDocument()
+    expect(screen.getByText('回合：1')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
     expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument()
   })

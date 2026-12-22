@@ -42,7 +42,7 @@ export function PrivacySettingsSection() {
 
   // 同學只會看到顯示名稱；沒設定時不能拿電子郵件代替（電子郵件永不公開）。
   const name = auth.me.display_name?.trim() || null
-  const initial = name ? [...name][0].toUpperCase() : '?'
+  const initial = [...(name ?? '')][0]?.toUpperCase() ?? '?'
 
   return (
     <div className="space-y-6">

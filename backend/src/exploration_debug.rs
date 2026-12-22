@@ -164,7 +164,7 @@ pub(crate) fn measurement(
     kind: &str,
     retry: i32,
     elapsed_ms: f64,
-    trace: &crate::diagnostics::AiSnapshot,
+    trace: &crate::observability::diagnostics::AiSnapshot,
     success: bool,
 ) -> Value {
     json!({"kind":kind,"retry":retry,"success":success,"latency_ms":elapsed_ms,

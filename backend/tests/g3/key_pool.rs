@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use socrates_chat_backend::key_pool::{KeyPool, merge_keys, parse_key_lines};
+use socrates_chat_backend::ai::key_pool::{KeyPool, merge_keys, parse_key_lines};
 
 fn pool(n: usize) -> KeyPool {
     KeyPool::new((1..=n).map(|i| format!("k{i}")).collect()).unwrap()

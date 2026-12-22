@@ -19,13 +19,13 @@ describe('startFrameCapture', () => {
     const ctx = context()
     await startFrameCapture(ctx, stream(), { frameMs: 20, onFrame: (f) => frames.push(f), onError: () => {} })
     const node = FakeWorkletNode.last
-    expect(node.options.processorOptions).toEqual({ frameSamples: 960 })
-    expect(node.options.channelCount).toBe(1)
-    expect(FakeAudioContext.last.sources[0].connect).toHaveBeenCalledWith(node)
-    node.emit(new Float32Array(960).fill(0.5))
+    expect(node!.options.processorOptions).toEqual({ frameSamples: 960 })
+    expect(node!.options.channelCount).toBe(1)
+    expect(FakeAudioContext.last!.sources[0]!.connect).toHaveBeenCalledWith(node)
+    node!.emit(new Float32Array(960).fill(0.5))
     expect(frames).toHaveLength(1)
-    expect(frames[0].sampleRate).toBe(48_000)
-    expect(frames[0].samples[0]).toBe(0.5)
+    expect(frames[0]!.sampleRate).toBe(48_000)
+    expect(frames[0]!.samples[0]).toBe(0.5)
   })
 
   it('loads the worklet module once per context', async () => {
@@ -33,7 +33,7 @@ describe('startFrameCapture', () => {
     const one = await startFrameCapture(ctx, stream(), { frameMs: 20, onFrame: () => {}, onError: () => {} })
     one.stop()
     await startFrameCapture(ctx, stream(), { frameMs: 20, onFrame: () => {}, onError: () => {} })
-    expect(FakeAudioContext.last.audioWorklet.addModule).toHaveBeenCalledTimes(1)
+    expect(FakeAudioContext.last!.audioWorklet.addModule).toHaveBeenCalledTimes(1)
   })
 
   it('stop disconnects everything and delivers no more frames', async () => {
@@ -42,11 +42,11 @@ describe('startFrameCapture', () => {
     const node = FakeWorkletNode.last
     capture.stop()
     capture.stop()
-    expect(node.disconnect).toHaveBeenCalledTimes(1)
-    expect(FakeAudioContext.last.sources[0].disconnect).toHaveBeenCalledTimes(1)
-    expect(node.port.close).toHaveBeenCalledTimes(1)
-    expect(node.port.onmessage).toBeNull()
-    node.emit(new Float32Array(960))
+    expect(node!.disconnect).toHaveBeenCalledTimes(1)
+    expect(FakeAudioContext.last!.sources[0]!.disconnect).toHaveBeenCalledTimes(1)
+    expect(node!.port.close).toHaveBeenCalledTimes(1)
+    expect(node!.port.onmessage).toBeNull()
+    node!.emit(new Float32Array(960))
     expect(onFrame).not.toHaveBeenCalled()
   })
 
@@ -67,7 +67,7 @@ describe('startFrameCapture', () => {
   it('reports a crashed processor', async () => {
     const onError = vi.fn()
     await startFrameCapture(context(), stream(), { frameMs: 20, onFrame: () => {}, onError })
-    FakeWorkletNode.last.onprocessorerror?.()
+    FakeWorkletNode.last!.onprocessorerror?.()
     expect(onError).toHaveBeenCalledTimes(1)
   })
 
@@ -90,7 +90,7 @@ describe('startFrameCapture', () => {
     const bad: DspStage = { name: 'b', provides: [], attach: () => Promise.reject(new Error('wasm failed')) }
     await expect(startFrameCapture(context(), stream(), { frameMs: 20, onFrame: () => {}, onError: () => {}, stages: [good, bad] })).rejects.toThrow('wasm failed')
     expect(detach).toHaveBeenCalledTimes(1)
-    expect(FakeAudioContext.last.sources[0].disconnect).toHaveBeenCalledTimes(1)
+    expect(FakeAudioContext.last!.sources[0]!.disconnect).toHaveBeenCalledTimes(1)
   })
 })
 

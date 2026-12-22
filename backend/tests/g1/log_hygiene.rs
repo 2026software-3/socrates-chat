@@ -18,10 +18,10 @@ use serde_json::json;
 use socrates_chat_backend::{
     AppState,
     ai::OpenAiProvider,
+    ai::key_pool::KeyPool,
     app,
-    classroom_ai_store::{self, ModelRef},
-    key_pool::KeyPool,
-    teacher_key_crypto::KeyCipher,
+    classrooms::ai_store::{self, ModelRef},
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
@@ -96,11 +96,13 @@ async fn failing_ai_base_url() -> String {
 #[sqlx::test]
 async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) {
     let logs = Captured::default();
-    socrates_chat_backend::logging::json_subscriber()
+    socrates_chat_backend::observability::logging::json_subscriber()
         .with_writer(logs.clone())
         // 正式程序的 filter，並以最詳細的 `RUST_LOG=trace` 檢驗：genai 會在 trace 層級印出回應本文，
         // 一定要被擋掉（教師 key 的呼叫走 genai，F-40.2）
-        .with_env_filter(socrates_chat_backend::logging::env_filter(Some("trace")))
+        .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
+            Some("trace"),
+        ))
         .init();
 
     let provider = OpenAiProvider::new(
@@ -265,7 +267,7 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     .await;
     assert_eq!(duplicate.status(), StatusCode::CONFLICT);
     let classroom: Uuid = a.classroom.parse().unwrap();
-    classroom_ai_store::set(
+    ai_store::set(
         &notification_pool,
         classroom,
         ModelRef {
@@ -276,7 +278,7 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     )
     .await
     .unwrap();
-    classroom_ai_store::clear_transitional(&notification_pool, classroom)
+    ai_store::clear_transitional(&notification_pool, classroom)
         .await
         .unwrap();
     let routed = start_conversation(&app, &a).await;

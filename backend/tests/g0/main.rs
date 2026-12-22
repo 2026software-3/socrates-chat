@@ -12,6 +12,7 @@ mod book_recommendations;
 mod chat;
 mod claims;
 mod conversation_guiding_questions;
+mod conversation_number;
 mod conversation_pagination;
 mod conversation_title_migration;
 mod radar;

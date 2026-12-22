@@ -7,21 +7,51 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const RULE_VERSION: &str = "addc-local-v0.3.0-phase-a";
-/// v0.3.1（staging A/B，#801）：對照組 v0.2.10 的完整提示詞（含結束規則、同一份帳本、同樣的對話歷史）
-/// 加上有頭尾標記的策略層。評分規則沒變，所以 `RULE_VERSION` 不動。
-pub const PROMPT_VERSION: &str = "addc-local-v0.3.1-phase-a";
+/// 新對話的策略組（2026-12-20）：對照組 `addc-socratic-v2` 的完整提示詞加上有頭尾標記的策略層。
+/// 評分規則沒變，所以 `RULE_VERSION` 不動。
+pub const PROMPT_VERSION: &str = "addc-socratic-v2-phase-a";
+/// `addc-socratic-v1` 的策略組。既有對話照原樣保留。
+pub const SOCRATIC_V1_PROMPT_VERSION: &str = "addc-socratic-v1-phase-a";
+/// v0.3.2（2026-12-20）：對照組 v0.2.11 的完整提示詞加上策略層。既有對話照原樣保留。
+pub const OPEN_QUESTION_PROMPT_VERSION: &str = "addc-local-v0.3.2-phase-a";
+/// v0.3.1（staging A/B，#801）：對照組 v0.2.10 的完整提示詞（先承接學生立場）加上策略層。既有對話照原樣保留。
+pub const ACKNOWLEDGING_PROMPT_VERSION: &str = "addc-local-v0.3.1-phase-a";
 /// 既有的策略對話：基底重新排序帳本、截斷對話歷史、沒有結束規則。照原樣保留，不升級。
 pub const LEGACY_PROMPT_VERSION: &str = "addc-local-v0.3.0-phase-a";
 pub const PROTOCOL_PATCH_VERSION: &str = "phase-a-protocol-20261203-3";
-/// v0.3.1 策略層的頭尾標記：標記之外的提示詞與對照組逐字相同。
+/// v0.3.1 起策略層的頭尾標記：標記之外的提示詞與對照組逐字相同。
 pub const LAYER_START: &str = "\nSEMANTIC_STRATEGY_LAYER";
 pub const LAYER_END: &str = "\nEND_SEMANTIC_STRATEGY_LAYER";
 
 pub fn is_prompt_version(version: &str) -> bool {
-    version == PROMPT_VERSION || version == LEGACY_PROMPT_VERSION
+    [
+        PROMPT_VERSION,
+        SOCRATIC_V1_PROMPT_VERSION,
+        OPEN_QUESTION_PROMPT_VERSION,
+        ACKNOWLEDGING_PROMPT_VERSION,
+        LEGACY_PROMPT_VERSION,
+    ]
+    .contains(&version)
 }
 
-/// 只有舊版策略對話截斷對話歷史；v0.3.1 與對照組看到一樣的歷史。
+/// 包住對照組完整提示詞的策略版本，回傳它的對照組版本；v0.3.0 不是這種結構，回傳 `None`。
+pub fn control_prompt_version(version: &str) -> Option<&'static str> {
+    match version {
+        PROMPT_VERSION => Some(crate::exploration_store::LOCAL_PROMPT_VERSION),
+        SOCRATIC_V1_PROMPT_VERSION => {
+            Some(crate::exploration_store::SOCRATIC_V1_LOCAL_PROMPT_VERSION)
+        }
+        OPEN_QUESTION_PROMPT_VERSION => {
+            Some(crate::exploration_store::OPEN_QUESTION_LOCAL_PROMPT_VERSION)
+        }
+        ACKNOWLEDGING_PROMPT_VERSION => {
+            Some(crate::exploration_store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION)
+        }
+        _ => None,
+    }
+}
+
+/// 只有舊版策略對話截斷對話歷史；v0.3.1 起與對照組看到一樣的歷史。
 pub fn bounds_history(prompt_version: &str) -> bool {
     prompt_version == LEGACY_PROMPT_VERSION
 }
@@ -486,7 +516,7 @@ pub fn prompt(context: &crate::exploration_store::Context) -> String {
 
 /// Request-only reminder after the bounded history. Never persisted as student text.
 pub fn append_protocol_note(req: &mut crate::ai::AiRequest) {
-    let tag = crate::dimension_dialogue::new_note_tag();
+    let tag = crate::chat::dimension_dialogue::new_note_tag();
     req.system.push_str(&format!(
         "\nLocal protocol patch: {PROTOCOL_PATCH_VERSION}."
     ));

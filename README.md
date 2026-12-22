@@ -82,13 +82,13 @@ docker compose --profile app up --build    # http://localhost:3000
 
 ### 匯入示範資料（選用）
 
-以 `DEMO_MODE=true` 啟動後端一次（會建立示範教師與 10 位學生，帳號與公開的固定密碼見 [`backend/src/demo_accounts.json`](backend/src/demo_accounts.json)，登入頁也會列出來、點一下填入），再執行（全部是合成資料，不需要管理者密碼）：
+以 `DEMO_MODE=true` 啟動後端一次（會建立示範教師與 10 位學生，帳號與公開的固定密碼見 [`backend/src/demo/demo_accounts.json`](backend/src/demo/demo_accounts.json)，登入頁也會列出來、點一下填入），再執行（全部是合成資料，不需要管理者密碼）：
 
 ```bash
 ./scripts/seed-demo.sh
 ```
 
-會建立 3 間教室（含 1 間已封存）、5 個題目、9 個活動（草稿、已發布、已停止開放、預定開放，另有 1 個尚無對話、留給現場示範的活動）、約 26 場對話（已完成的含逐則訊息、AI 總結與主張分組；另有進行中、總結產生中與總結失敗的；也有英文與西班牙文的學生對話）。可重複執行，會先清掉上次的示範資料。**示範模式的密碼是公開的，只用在展示環境**，且示範帳號不含管理者。發表流程與講稿見 [`docs/demo-script.md`](docs/demo-script.md)。
+會建立 3 間教室（含 1 間已封存）、5 個題目、9 個活動（草稿、已發布、已停止開放、預定開放，另有 1 個尚無對話、留給現場示範的活動）、約 26 場對話（已完成的含逐則訊息、AI 總結與主張分組；另有進行中、總結產生中與總結失敗的；也有英文與西班牙文的學生對話）。可重複執行，會先清掉上次的示範資料。**示範模式的密碼是公開的，只用在展示環境**，且示範帳號不含管理者。發表流程與講稿見 [`docs/demo/demo-script.md`](docs/demo/demo-script.md)。
 
 ### 教師書庫與初始書目匯入
 
@@ -105,7 +105,7 @@ cd backend
 cargo run --locked --bin import-books -- /path/to/books.csv
 ```
 
-格式見 [books.csv 範例](backend/examples/books.csv)。僅 `title` 必填，多位作者用分號分隔；接受 BOM、引號內逗號與跨行簡介。有效列逐筆儲存；錯誤、重複／疑似重複列不覆寫。只補缺值，多個外部候選或服務失敗仍建立有效書目，於 JSON 報告列行號、書名與待補原因。未設定金鑰時可先匯入，再由管理者補資料。初始匯入每筆先建立獨立作品，不綁題目／活動，也不自動標示教師推薦；重複列不建立額外空作品。
+格式見 [books.csv 範例](backend/examples/data/books.csv)。僅 `title` 必填，多位作者用分號分隔；接受 BOM、引號內逗號與跨行簡介。有效列逐筆儲存；錯誤、重複／疑似重複列不覆寫。只補缺值，多個外部候選或服務失敗仍建立有效書目，於 JSON 報告列行號、書名與待補原因。未設定金鑰時可先匯入，再由管理者補資料。初始匯入每筆先建立獨立作品，不綁題目／活動，也不自動標示教師推薦；重複列不建立額外空作品。
 
 同時只接受一個匯入作業；第二個直接回報忙碌，不排程。匯入中斷時已完成列保留，修正後可重跑並依去重規則跳過已存在書目。使用真實外部服務時會消耗專案查詢額度；相關規則與已知來源限制見 [S-06.3](docs/specs/S-06.3-book-recommendations.md)。
 
@@ -125,7 +125,7 @@ npm run record
 
 ### 正式環境
 
-正式環境（NTNU，主機 msi_cubi）與 staging 由 GitHub Actions 自動部署，流程與維運見 [`docs/ntnu-ops.md`](docs/ntnu-ops.md)。規格上正式環境的部署方式仍未定案（S-09）；目前 app 啟動時套用 migration（`RUN_MIGRATIONS=true`），與 [S-09.3](docs/specs/S-09.3-ops-procedures.md) 的規格不同，維持現狀直到維運負責人決定。`COOKIE_SECURE=true` 必須保持。
+正式環境（NTNU，主機 msi_cubi）與 staging 由 GitHub Actions 自動部署，流程與維運見 [`docs/ops/ntnu-ops.md`](docs/ops/ntnu-ops.md)。規格上正式環境的部署方式仍未定案（S-09）；目前 app 啟動時套用 migration（`RUN_MIGRATIONS=true`），與 [S-09.3](docs/specs/S-09.3-ops-procedures.md) 的規格不同，維持現狀直到維運負責人決定。`COOKIE_SECURE=true` 必須保持。
 
 ## 參與開發
 
