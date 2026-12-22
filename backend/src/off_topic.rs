@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::{AiError, StructuredRequest, route::OffTopicRoute},
+    ai::{AiError, AiProvider, StructuredRequest},
     chat::{Conversation, Message},
     observability::diagnostics::{AiActivity, Failure},
 };
@@ -36,7 +36,7 @@ const DECISION: &str = "off_topic";
 pub struct Settings {
     /// 離題機率達到這個值（含）就攔下。
     pub threshold: f64,
-    /// 一次檢查的總時限；超過就放行。
+    /// 每個判斷模型的時限；超過就改試下一個備援，全部失敗才放行。
     pub timeout: Duration,
     /// 主模型供應商是 Gemini 的教室用這個決策模型判斷；`None` 表示不用。
     pub gemini_decisions_model: Option<String>,
@@ -89,34 +89,45 @@ impl Method {
     }
 }
 
-/// 管理者選的判斷模型；沒有設定時照 `Settings` 的預設。
-#[derive(Debug, Clone)]
+/// 一個判斷模型：供應商、模型與呼叫方式。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelChoice {
     pub provider: String,
     pub model: String,
     pub method: Method,
 }
 
-pub(crate) async fn model_choice(pool: &PgPool) -> Result<Option<ModelChoice>, sqlx::Error> {
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT provider, model, method FROM off_topic_model")
-            .fetch_optional(pool)
-            .await?;
-    Ok(row.map(|(provider, model, method)| ModelChoice {
-        provider,
-        model,
-        method: if method == Method::Decisions.as_str() {
-            Method::Decisions
-        } else {
-            Method::Json
-        },
-    }))
+/// 管理者選的判斷模型，依嘗試順序（第一個是主模型）；空的表示沒有設定，照 `Settings` 的預設。
+pub(crate) async fn model_choices(pool: &PgPool) -> Result<Vec<ModelChoice>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT provider, model, method FROM (
+             SELECT 0 AS position, provider, model, method FROM off_topic_model
+             UNION ALL
+             SELECT position, provider, model, method FROM off_topic_fallbacks
+         ) c ORDER BY position",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(provider, model, method)| ModelChoice {
+            provider,
+            model,
+            method: if method == Method::Decisions.as_str() {
+                Method::Decisions
+            } else {
+                Method::Json
+            },
+        })
+        .collect())
 }
 
-pub(crate) async fn set_model_choice(
-    db: impl sqlx::PgExecutor<'_>,
+/// 整組取代主模型與備援；`conn` 要在交易裡。
+pub(crate) async fn set_model_choices(
+    conn: &mut PgConnection,
     actor: Uuid,
-    choice: &ModelChoice,
+    primary: &ModelChoice,
+    fallbacks: &[ModelChoice],
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO off_topic_model (provider, model, method, updated_by)
@@ -124,22 +135,70 @@ pub(crate) async fn set_model_choice(
          ON CONFLICT (singleton) DO UPDATE
             SET provider = $1, model = $2, method = $3, updated_by = $4, updated_at = now()",
     )
-    .bind(&choice.provider)
-    .bind(&choice.model)
-    .bind(choice.method.as_str())
+    .bind(&primary.provider)
+    .bind(&primary.model)
+    .bind(primary.method.as_str())
     .bind(actor)
-    .execute(db)
+    .execute(&mut *conn)
     .await?;
+    sqlx::query("DELETE FROM off_topic_fallbacks")
+        .execute(&mut *conn)
+        .await?;
+    for (position, f) in (1_i16..).zip(fallbacks) {
+        sqlx::query(
+            "INSERT INTO off_topic_fallbacks (position, provider, model, method)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(position)
+        .bind(&f.provider)
+        .bind(&f.model)
+        .bind(f.method.as_str())
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
 }
 
-/// 清除設定；原本有設定才回傳它的供應商。
-pub(crate) async fn clear_model_choice(
-    db: impl sqlx::PgExecutor<'_>,
+/// 清除主模型與備援；原本有設定才回傳主模型的供應商。`conn` 要在交易裡。
+pub(crate) async fn clear_model_choices(
+    conn: &mut PgConnection,
 ) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query("DELETE FROM off_topic_fallbacks")
+        .execute(&mut *conn)
+        .await?;
     sqlx::query_scalar("DELETE FROM off_topic_model RETURNING provider")
-        .fetch_optional(db)
+        .fetch_optional(conn)
         .await
+}
+
+/// 用教師 key 的教室可以試的判斷模型：只留教師選的供應商，學生內容不會送到別家。
+///
+/// 先試主模型供應商（學生看到的那一家）的模型，管理者沒有選這一家時用 `Settings` 的預設；
+/// 都失敗才輪到教師設為備援的供應商。主模型供應商沒有判斷模型可用時回傳空的，用教室原本的 AI 路由。
+pub(crate) fn classroom_choices(
+    chosen: Vec<ModelChoice>,
+    primary: &str,
+    fallbacks: &[String],
+    settings: &Settings,
+) -> Vec<ModelChoice> {
+    let (mut choices, others): (Vec<_>, Vec<_>) =
+        chosen.into_iter().partition(|c| c.provider == primary);
+    if choices.is_empty() {
+        let Some(model) = settings.decisions_model(primary) else {
+            return Vec::new();
+        };
+        choices.push(ModelChoice {
+            provider: primary.to_owned(),
+            model: model.to_owned(),
+            method: Method::Decisions,
+        });
+    }
+    choices.extend(
+        others
+            .into_iter()
+            .filter(|c| fallbacks.contains(&c.provider)),
+    );
+    choices
 }
 
 /// 一次檢查的結果；`probability` 為 `None` 表示檢查沒有成功（放行）。
@@ -163,6 +222,7 @@ impl Detection {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Input {
     pub topic: String,
     pub question: String,
@@ -333,12 +393,7 @@ async fn detect(
     let activity = AiActivity::new("off_topic_check", Some(user), conversation.classroom_id);
     let result = activity
         .run(state, None, 0, async {
-            tokio::time::timeout(
-                settings.timeout,
-                probability(state, settings, conversation, input),
-            )
-            .await
-            .unwrap_or_else(|_| Err(AiError::classified(Failure::Timeout)))
+            probability(state, settings, conversation, input).await
         })
         .await;
     let (probability, model) = match result {
@@ -352,26 +407,41 @@ async fn detect(
     }
 }
 
+pub(crate) async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, AiError>>,
+) -> Result<T, AiError> {
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or_else(|_| Err(AiError::classified(Failure::Timeout)))
+}
+
 async fn probability(
     state: &AppState,
     settings: &Settings,
     conversation: &Conversation,
     input: Input,
 ) -> Result<(f64, String), AiError> {
-    let ai = match state
-        .off_topic_route(conversation.classroom_id, settings)
-        .await
-    {
-        Some(OffTopicRoute::Decisions(target)) => return target.probability(input).await,
-        Some(OffTopicRoute::Json(ai)) => ai,
-        None => {
-            state
-                .ai_for_conversation(conversation.classroom_id, Some(conversation.id))
-                .await?
-                .ai
-        }
-    };
-    let completion = ai.complete_json(request(&input)).await?;
+    let classroom = conversation.classroom_id;
+    let route = within(settings.timeout, async {
+        Ok(state.off_topic_route(classroom, settings).await)
+    })
+    .await?;
+    if let Some(route) = route {
+        return route.probability(&input, settings.timeout).await;
+    }
+    within(settings.timeout, async {
+        let route = state
+            .ai_for_conversation(classroom, Some(conversation.id))
+            .await?;
+        ask_json(route.ai.as_ref(), &input).await
+    })
+    .await
+}
+
+/// 請一般模型以 JSON 回傳機率；一併回傳實際回答的模型。
+pub(crate) async fn ask_json(ai: &dyn AiProvider, input: &Input) -> Result<(f64, String), AiError> {
+    let completion = ai.complete_json(request(input)).await?;
     let probability = parse(&completion.content)
         .ok_or_else(|| AiError::invalid_output().with_model(&completion.model))?;
     Ok((probability, completion.model))
@@ -452,6 +522,47 @@ mod tests {
         assert_eq!(detection(Some(0.49)).status(), "on_topic");
         assert_eq!(detection(None).status(), "unavailable");
         assert!(!detection(None).blocks());
+    }
+
+    #[test]
+    fn classrooms_only_get_models_of_providers_the_teacher_chose() {
+        let model = |provider: &str, model: &str| ModelChoice {
+            provider: provider.into(),
+            model: model.into(),
+            method: Method::Decisions,
+        };
+        let settings = Settings {
+            threshold: 0.5,
+            timeout: Settings::DEFAULT_TIMEOUT,
+            gemini_decisions_model: Some("default".into()),
+            openai_decisions_model: None,
+        };
+        let chosen = vec![
+            model("openai", "o"),
+            model("gemini", "g1"),
+            model("deepseek", "d"),
+            model("gemini", "g2"),
+        ];
+        let choices = |primary, fallbacks: &[&str]| {
+            let fallbacks: Vec<String> = fallbacks.iter().map(|f| f.to_string()).collect();
+            classroom_choices(chosen.clone(), primary, &fallbacks, &settings)
+                .into_iter()
+                .map(|c| c.model)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(choices("gemini", &[]), ["g1", "g2"]);
+        // 教師的主模型供應商先試，教師設為備援的供應商排在後面
+        assert_eq!(choices("gemini", &["openai"]), ["g1", "g2", "o"]);
+        assert!(choices("anthropic", &["gemini"]).is_empty());
+        assert_eq!(
+            classroom_choices(
+                vec![model("openai", "o")],
+                "gemini",
+                &["openai".into()],
+                &settings
+            ),
+            [model("gemini", "default"), model("openai", "o")]
+        );
     }
 
     #[test]

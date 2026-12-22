@@ -425,13 +425,25 @@ const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 /// 供應商收到的一次判斷請求：（呼叫方式, 模型, key）。
 type Call = (&'static str, String, String);
 
+/// 管理者選的一個判斷模型：（供應商、模型、呼叫方式）。
+type Chosen<'a> = (&'a str, &'a str, &'a str);
+
+/// 名稱是這些的模型會失敗，其他都判定離題。
+const HANGS: &str = "hangs";
+const LIMITED: &str = "limited";
+const GARBLED: &str = "garbled";
+
+#[derive(Default)]
 struct Check<'a> {
     /// 教室的主模型供應商；`None` 是過渡中的教室（系統 key）
     classroom: Option<&'a str>,
+    /// 教師為教室設的備援供應商
+    classroom_fallbacks: &'a [&'a str],
     /// 部署預設啟用決策模型的供應商
     defaults: &'a [&'a str],
-    /// 管理者選的（供應商、模型、呼叫方式）
-    chosen: Option<(&'a str, &'a str, &'a str)>,
+    chosen: Option<Chosen<'a>>,
+    /// 管理者選的備援，依嘗試順序
+    fallbacks: &'a [Chosen<'a>],
 }
 
 /// 學生送出一則訊息，回傳看到的文字與供應商收到的判斷請求。
@@ -450,8 +462,14 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
                 .trim_start_matches("Bearer ")
                 .to_owned();
             let model = body["model"].as_str().unwrap().to_owned();
-            calls.lock().unwrap().push((method, model, key));
-            Json(if method == "json" {
+            calls.lock().unwrap().push((method, model.clone(), key));
+            match model.as_str() {
+                HANGS => std::future::pending().await,
+                LIMITED => return (StatusCode::TOO_MANY_REQUESTS, Json(json!({}))),
+                GARBLED => return (StatusCode::OK, Json(json!({}))),
+                _ => {}
+            }
+            let body = if method == "json" {
                 json!({
                     "id": "x", "object": "chat.completion", "model": "m",
                     "choices": [{"index": 0, "finish_reason": "stop", "message": {
@@ -468,7 +486,8 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
                 json!({"answers": [
                     {"type": "predicate", "name": "off_topic", "probability": 0.9}
                 ]})
-            })
+            };
+            (StatusCode::OK, Json(body))
         }
     };
     let fake = Router::new()
@@ -485,6 +504,8 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
     config.teacher_key_cipher = Some(cipher.clone());
     config.classroom_ai_routing = true;
     let settings = config.off_topic.as_mut().unwrap();
+    // 卡住的模型要等到逾時才換下一個；其他模型立刻回應，3 秒留有餘裕
+    settings.timeout = Duration::from_secs(3);
     let default = |p| {
         case.defaults
             .contains(&p)
@@ -521,7 +542,13 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
                 provider: provider.into(),
                 model: "classroom-model".into(),
             };
-            ai_store::set(pool, classroom, model, vec![]).await.unwrap();
+            let fallbacks = case.classroom_fallbacks.iter().map(|p| ModelRef {
+                provider: p.to_string(),
+                model: "classroom-fallback".into(),
+            });
+            ai_store::set(pool, classroom, model, fallbacks.collect())
+                .await
+                .unwrap();
         }
         None => {
             sqlx::query("UPDATE classrooms SET ai_transitional = true")
@@ -538,6 +565,19 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
             .execute(pool)
             .await
             .unwrap();
+    }
+    for (position, (provider, model, method)) in (1_i16..).zip(case.fallbacks) {
+        sqlx::query(
+            "INSERT INTO off_topic_fallbacks (position, provider, model, method)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(position)
+        .bind(provider)
+        .bind(model)
+        .bind(method)
+        .execute(pool)
+        .await
+        .unwrap();
     }
     let (_, events) = student_says_events(&app, &a, &conv, "晚餐吃什麼").await;
     let calls = calls.lock().unwrap().clone();
@@ -556,6 +596,7 @@ async fn classrooms_use_the_default_decision_model_of_their_own_provider(pool: P
             classroom: Some("gemini"),
             defaults: &["gemini"],
             chosen: None,
+            ..Default::default()
         },
     )
     .await;
@@ -581,6 +622,7 @@ async fn openai_classrooms_can_have_a_default_decision_model_too(pool: PgPool) {
             classroom: Some("openai"),
             defaults: &["openai"],
             chosen: None,
+            ..Default::default()
         },
     )
     .await;
@@ -600,6 +642,7 @@ async fn the_chosen_model_applies_to_classrooms_of_the_same_provider(pool: PgPoo
             classroom: Some("openai"),
             defaults: &["openai"],
             chosen: Some(("openai", "chosen-model", "json")),
+            ..Default::default()
         },
     )
     .await;
@@ -616,6 +659,7 @@ async fn the_chosen_provider_never_sees_classrooms_of_another_provider(pool: PgP
             classroom: Some("openai"),
             defaults: &["gemini"],
             chosen: Some(("gemini", "chosen-model", "decisions")),
+            ..Default::default()
         },
     )
     .await;
@@ -635,6 +679,7 @@ async fn system_conversations_use_the_chosen_model_with_the_system_key(pool: PgP
             classroom: None,
             defaults: &["gemini"],
             chosen: Some(("gemini", "chosen-model", "decisions")),
+            ..Default::default()
         },
     )
     .await;
@@ -657,9 +702,124 @@ async fn a_chosen_general_model_answers_with_json(pool: PgPool) {
             classroom: None,
             defaults: &[],
             chosen: Some(("openai", "chosen-model", "json")),
+            ..Default::default()
         },
     )
     .await;
     assert_eq!(shown, WARNING);
     assert_eq!(calls, [call("json", "chosen-model", "system-openai")]);
+}
+
+async fn detection(pool: &PgPool) -> (String, Option<String>) {
+    sqlx::query_as("SELECT status, model FROM off_topic_detections")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// 逾時、限流、回應格式錯誤都依序換下一個；備援可以是別家供應商、別種呼叫方式，用那一家的系統 key。
+#[sqlx::test]
+async fn fallbacks_are_tried_in_order_until_one_answers(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            chosen: Some(("gemini", HANGS, "decisions")),
+            fallbacks: &[
+                ("openai", LIMITED, "json"),
+                ("gemini", GARBLED, "decisions"),
+                ("openai", "last-model", "decisions"),
+            ],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(
+        calls,
+        [
+            call("decisions", HANGS, "system-gemini"),
+            call("json", LIMITED, "system-openai"),
+            call("decisions", GARBLED, "system-gemini"),
+            call("decisions", "last-model", "system-openai"),
+        ]
+    );
+    assert_eq!(
+        detection(&pool).await,
+        ("off_topic".into(), Some("last-model".into()))
+    );
+    // 判斷模型被限流不影響同一把 key 用在教學對話
+    let cooling: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM system_api_keys WHERE status <> 'ok'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cooling, 0);
+}
+
+#[sqlx::test]
+async fn the_message_goes_through_only_after_every_model_failed(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            chosen: Some(("gemini", GARBLED, "decisions")),
+            fallbacks: &[("openai", LIMITED, "decisions")],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_ne!(shown, WARNING);
+    assert_eq!(
+        calls,
+        [
+            call("decisions", GARBLED, "system-gemini"),
+            call("decisions", LIMITED, "system-openai"),
+        ]
+    );
+    assert_eq!(detection(&pool).await, ("unavailable".into(), None));
+}
+
+/// 教室的主模型供應商先試（不論管理者的順序），再試教師自己設為備援的供應商，都用教師的 key。
+#[sqlx::test]
+async fn classrooms_fall_back_to_providers_their_teacher_chose(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("gemini"),
+            classroom_fallbacks: &["openai"],
+            chosen: Some(("openai", "second", "json")),
+            fallbacks: &[("gemini", GARBLED, "decisions")],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(
+        calls,
+        [
+            call("decisions", GARBLED, "teacher-gemini"),
+            call("json", "second", "teacher-openai"),
+        ]
+    );
+}
+
+/// 教師沒選的供應商不當備援：寧可放行，也不把學生內容送過去或改用系統 key。
+#[sqlx::test]
+async fn fallbacks_the_teacher_did_not_choose_never_see_the_classroom(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("gemini"),
+            chosen: Some(("gemini", GARBLED, "decisions")),
+            fallbacks: &[("openai", "other-provider", "decisions")],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_ne!(shown, WARNING);
+    assert_eq!(
+        calls.first(),
+        Some(&call("decisions", GARBLED, "teacher-gemini"))
+    );
+    assert!(calls.iter().all(|c| c.2.starts_with("teacher-gemini")));
+    assert_eq!(detection(&pool).await, ("unavailable".into(), None));
 }
