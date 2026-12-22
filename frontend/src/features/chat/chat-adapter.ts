@@ -14,7 +14,8 @@ export type ChatAdapterOptions = {
   takeVoiceTurn?: () => AsyncIterable<string> | undefined
   onSent?: (sent: SentMessage) => void
   onDone?: (done: StreamDone) => void
-  onEnded?: () => void
+  /** 對話已在別處結束；unsent 表示這則訊息被拒絕、沒有保存。 */
+  onEnded?: (result: { unsent: boolean }) => void
   /** 編輯送出（S-02.5）已開好的串流：第一個事件（改寫好的訊息）已讀走，接著只剩新回覆。 */
   takeEdit?: () => PendingEdit | undefined
 }
@@ -118,7 +119,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatAdapter {
           }
         }
         if (isApiError(e) && e.code === 'conversation_ended') {
-          options.onEnded?.()
+          options.onEnded?.({ unsent: !persisted.has(last.id) })
           return
         }
         yield { status: { type: 'incomplete', reason: 'error', error: isApiError(e) ? e.code : 'internal' } }

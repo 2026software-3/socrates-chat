@@ -110,6 +110,28 @@ test('personal practice keeps an empty summary and retries final details indepen
   await expect(page).toHaveURL(/\/complaint\?conversation=dialogue-detail-retry$/)
 })
 
+test('a discussion ended elsewhere shows the saved conversation and says the message was not sent', async ({ page }) => {
+  await page.goto('/conversations/dialogue-ended-elsewhere')
+  await page.getByRole('textbox', { name: '訊息輸入' }).fill('這則訊息沒有送成功')
+  await page.getByRole('button', { name: '送出' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: '對話已在其他地方結束，這則訊息沒有送出。' })).toHaveCount(1)
+  const log = page.getByRole('log')
+  await expect(log.getByText('我在另一個分頁補上了最後的想法。')).toBeVisible()
+  await expect(log.getByText('謝謝你的思考，討論到此結束。')).toBeVisible()
+  await expect(log.getByText('這則訊息沒有送成功')).toHaveCount(0)
+  await expect(page.getByText('回合：3')).toHaveCount(2)
+  await expectNoA11yViolations(page)
+  // Toast 浮在頁尾列上方，不能蓋住「查看摘要」
+  await expect.poll(async () => {
+    const toast = (await page.locator('.vedute-toast').boundingBox())!
+    const button = (await page.getByRole('button', { name: '查看摘要' }).boundingBox())!
+    return toast.y + toast.height <= button.y
+  }).toBe(true)
+  await expectScreenshot(page, 'ended-elsewhere.png', { fullPage: false })
+  await page.getByRole('button', { name: '關閉', exact: true }).click()
+  await expect(page.locator('.vedute-toast')).toHaveCount(0)
+})
+
 test('a refused end keeps the confirmation and never shows completion', async ({ page }) => {
   await page.goto('/conversations/dialogue-end-error')
   const end = page.getByRole('button', { name: '結束討論', exact: true })

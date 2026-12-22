@@ -7,6 +7,7 @@ import { ConversationPage } from '@/features/chat/conversation-page'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { makeDetail, makeMessage, makeRadar, makeRadarState, makeSummary } from '@/features/chat/test-data'
 import { recommendationReady } from '@/test/recommendations-data'
+import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 import { formatDate } from '@/lib/format'
 import type { ConversationDetail, StreamDone, SummaryView } from '@/lib/types'
@@ -54,12 +55,20 @@ function mockSummaries(...list: SummaryView[]) {
   return calls
 }
 
+function SwitchToEnglish() {
+  const { setLang } = useI18n()
+  return <button type="button" onClick={() => setLang('en')}>switch-en</button>
+}
+
 function renderPage(opts: { lang?: Lang } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
-    <Routes>
-      <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
-    </Routes>,
+    <>
+      <SwitchToEnglish />
+      <Routes>
+        <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
+      </Routes>
+    </>,
     { route: '/conversations/c1', lang: opts.lang },
   )
 }
@@ -744,6 +753,97 @@ describe('ConversationPage: suggest end', () => {
 describe('ConversationPage: ending', () => {
   const endedAt = '2026-03-07T06:00:00Z'
   const notice = '授課教師可查看本次完整對話與摘要'
+
+  // 另一個分頁先多聊一回合再結束；這個分頁還停在舊內容
+  function mockEndedElsewhere({ failures = 0 } = {}) {
+    let refused = false
+    let left = failures
+    server.use(
+      http.get('/api/conversations/c1', () => {
+        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1, stage: 1 }, [
+          makeMessage({ id: 'm1', content: '共同的想法' }),
+          makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
+        ]))
+        if (left-- > 0) return apiError(500, 'internal')
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, stage: 3, ended_at: endedAt }, [
+          makeMessage({ id: 'm1', content: '共同的想法' }),
+          makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
+          makeMessage({ id: 'm3', content: '另一個分頁的最後想法' }),
+          makeMessage({ id: 'm4', role: 'ai', content: '另一個分頁的結束語', question_type: 'wrap_up' }),
+        ]))
+      }),
+      http.post('/api/conversations/c1/messages', () => {
+        refused = true
+        return apiError(409, 'conversation_ended')
+      }),
+    )
+    mockSummaries(makeSummary())
+  }
+
+  it('replaces a refused message with the saved conversation when it ended elsewhere', async () => {
+    mockEndedElsewhere()
+    const { container } = renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+    expect(log.getByText('另一個分頁的結束語')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+    expect(log.queryByText(/尚未回答/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('alert').map((el) => el.textContent)).toContain('對話已在其他地方結束，這則訊息沒有送出。')
+    // 頁首與摘要卡用同一份最終資料
+    await waitFor(() => expect(screen.getAllByText('回合：2')).toHaveLength(2))
+    const scales = [...container.querySelectorAll('[data-vedute-stage-scale]')]
+    expect(new Set(scales.map((el) => el.getAttribute('data-stage')))).toEqual(new Set(['3']))
+  })
+
+  it('keeps the shown conversation when the final refresh fails, then corrects it on retry', async () => {
+    mockEndedElsewhere({ failures: 1 })
+    renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    const retry = await panel.findByRole('button', { name: '重試' })
+    expect(log.getByText('共同的追問')).toBeInTheDocument()
+    await userEvent.click(retry)
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+  })
+
+  it('corrects the conversation after a failed refresh when the interface language changes', async () => {
+    mockEndedElsewhere({ failures: 1 })
+    renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    await screen.findByText('無法更新對話結束資訊，請重試。')
+    await userEvent.click(screen.getByRole('button', { name: 'switch-en' }))
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+  })
+
+  it('does not rebuild the conversation when it already matches the saved one', async () => {
+    let done = false
+    server.use(
+      http.get('/api/conversations/c1', () => HttpResponse.json(done
+        ? makeDetail({ status: 'ended', turn_count: 1, ended_at: endedAt }, [
+            makeMessage({ id: 'srv-1', content: '新的想法' }),
+            makeMessage({ id: 'ai-new', role: 'ai', content: '謝謝你的思考。', question_type: 'wrap_up' }),
+          ])
+        : makeDetail({ turn_count: 0 }, []))),
+      http.post('/api/conversations/c1/messages', () => {
+        done = true
+        return postSse(delta('謝謝你的思考。'), doneFrame({ ended: true, question_type: 'wrap_up' }))
+      }),
+    )
+    mockSummaries(makeSummary())
+    renderPage()
+    await send('新的想法')
+    const log = await screen.findByRole('log')
+    const reply = (await within(log).findByText('謝謝你的思考。')).closest('[data-role="ai"]')
+    const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    await panel.findByText(/\d.*結束$/)
+    expect(log.querySelector('[data-role="ai"]')).toBe(reply)
+    expect(screen.queryByText('對話已在其他地方結束，這則訊息沒有送出。')).not.toBeInTheDocument()
+  })
 
   it('retries only the final detail after a failed refresh and keeps the received summary', async () => {
     let ended = false

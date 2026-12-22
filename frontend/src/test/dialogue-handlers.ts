@@ -14,8 +14,13 @@ const initialMessages = [
   makeMessage({ id: 'preview-5', role: 'ai', content: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？' }),
 ]
 const history = Array.from({ length: 8 }, (_, index) => initialMessages.map((entry) => ({ ...entry, id: `${index}-${entry.id}` }))).flat()
+const endedElsewhere = [
+  ...initialMessages,
+  makeMessage({ id: 'elsewhere-1', content: '我在另一個分頁補上了最後的想法。' }),
+  makeMessage({ id: 'elsewhere-2', role: 'ai', content: '謝謝你的思考，討論到此結束。', question_type: 'wrap_up' }),
+]
 const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es']
-const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', ...resultPreviews]
+const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', ...resultPreviews]
 const treeRoot: ArgumentNode = {
   id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
   evidence: '應考量不同選擇可能造成的傷害。', parent: null, relation: null, origin: 'user',
@@ -76,7 +81,8 @@ export const dialogueHandlers = [
     const language = scenario === 'es' ? 'es' : scenario === 'en' ? 'en' : 'zh-TW'
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
-    const messages = scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38) : initialMessages
+    const messages = scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+      : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
     const ended = endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended'
     if (ended && scenario === 'detail-retry' && !sessionStorage.getItem('detail-failed')) {
@@ -117,6 +123,10 @@ export const dialogueHandlers = [
   ...resultPreviews.map((id) => http.get(`/api/conversations/${id}/recommendations`, () =>
     HttpResponse.json(recommendationReady))),
   http.post('/api/conversations/dialogue-:scenario/messages', async ({ params, request }) => {
+    if (params.scenario === 'ended-elsewhere') {
+      sessionStorage.setItem('dialogue-ended-elsewhere', 'ended')
+      return HttpResponse.json({ error: { code: 'conversation_ended', request_id: 'dialogue-e2e' } }, { status: 409 })
+    }
     const { content } = await request.json() as { content: string }
     return stream(request.signal, String(params.scenario), makeMessage({ id: 'preview-sent', content }))
   }),
