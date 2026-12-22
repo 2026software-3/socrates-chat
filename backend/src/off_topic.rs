@@ -29,7 +29,7 @@ pub(crate) use warning_version;
 
 const INSTRUCTIONS: &str = include_str!("off_topic/instructions.txt");
 /// 改動 `instructions.txt` 時遞增；存在每筆判斷結果上。
-const INSTRUCTIONS_VERSION: &str = "v3";
+const INSTRUCTIONS_VERSION: &str = "v4";
 const DECISION: &str = "off_topic";
 
 #[derive(Debug, Clone)]
