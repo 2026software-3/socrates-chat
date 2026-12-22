@@ -742,7 +742,7 @@ async fn generate(
                 break;
             }
             // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
-            Err((error, false)) if structured && error.rejects_schema() => {
+            Err((error, false, _)) if structured && error.rejects_schema() => {
                 tracing::warn!(
                     http_status = ?error.http_status,
                     schema_ignored = error.is_schema_ignored(),
