@@ -37,6 +37,18 @@ function renderPanel(
 }
 
 describe('SummaryPanel: Vedute layout and states', () => {
+  it.each([
+    ['2026-03-05T09:00:00Z', /結束$/, /^完成於/],
+    [null, /^完成於/, /結束$/],
+  ])('shows only one date when ended_at is %s', async (endedAt, shown, hidden) => {
+    mockSummaryEndpoint(makeSummary({ completed_at: '2026-03-05T09:01:00Z' }))
+    renderPanel({ endedAt })
+
+    const region = await screen.findByRole('region', { name: 'AI 學習總結' })
+    expect(await within(region).findByText((text) => /\d/.test(text) && shown.test(text))).toBeInTheDocument()
+    expect(within(region).queryByText((text) => /\d/.test(text) && hidden.test(text))).not.toBeInTheDocument()
+  })
+
   it('renders Vedute engraving header, claim block, icon rows, Caeruleum AI note, and primary back link', async () => {
     mockSummaryEndpoint(
       makeSummary({
@@ -49,7 +61,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
 
     const region = await screen.findByRole('region', { name: 'AI 學習總結' })
     await within(region).findByText('你的最終主張')
-    // 「回到我的對話」移到整頁最後，由 ConversationView 放置
+    // 返回動作由 ConversationView 的操作區提供。
     expect(within(region).queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
 
     expect(within(region).queryByText('TAV.')).not.toBeInTheDocument()
@@ -136,7 +148,18 @@ describe('SummaryPanel: Vedute layout and states', () => {
     await within(region).findByText('這份總結由 AI 產生，你無法編輯。')
     expect(region.querySelector('[data-vedute-claim]')).toBeNull()
     expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(0)
+    expect(within(region).getByText('目前沒有摘要內容。')).toBeVisible()
     expect(within(region).getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+  })
+
+  it('keeps partial content and omits blank fields without reporting an empty summary', async () => {
+    mockSummaryEndpoint(makeSummary({ claim: '  ', stance: null, reasons: '仍有理由' }))
+    renderPanel()
+    const region = await screen.findByRole('region', { name: 'AI 學習總結' })
+    expect(await within(region).findByText('仍有理由')).toBeVisible()
+    expect(region.querySelector('[data-vedute-claim]')).toBeNull()
+    expect(region.querySelectorAll('[data-vedute-icon-box]')).toHaveLength(1)
+    expect(within(region).queryByText('目前沒有摘要內容。')).toBeNull()
   })
 
   it('renders translated labels in English and Spanish (S-12.1)', async () => {

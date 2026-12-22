@@ -5,8 +5,11 @@ import { Link, Route, Routes } from 'react-router'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
-import { makeDetail, makeMessage, makeRadarState, makeSummary } from '@/features/chat/test-data'
+import { makeDetail, makeMessage, makeRadar, makeRadarState, makeSummary } from '@/features/chat/test-data'
+import { recommendationReady } from '@/test/recommendations-data'
+import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
+import { formatDate } from '@/lib/format'
 import type { ConversationDetail, StreamDone, SummaryView } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
@@ -52,12 +55,20 @@ function mockSummaries(...list: SummaryView[]) {
   return calls
 }
 
+function SwitchToEnglish() {
+  const { setLang } = useI18n()
+  return <button type="button" onClick={() => setLang('en')}>switch-en</button>
+}
+
 function renderPage(opts: { lang?: Lang } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
-    <Routes>
-      <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
-    </Routes>,
+    <>
+      <SwitchToEnglish />
+      <Routes>
+        <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
+      </Routes>
+    </>,
     { route: '/conversations/c1', lang: opts.lang },
   )
 }
@@ -387,13 +398,16 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () =>
-        postSse(delta('謝謝你的討論。'), doneFrame({ ended: true })),
+        postSse(delta('謝謝你的討論。'), doneFrame({ stage: 2, ended: true })),
       ),
     )
     mockSummaries(makeSummary())
     renderPage()
     await send('我的想法')
     expect(await screen.findByText('合成立場：支持扳動拉桿')).toBeInTheDocument()
+    const summary = screen.getByRole('region', { name: 'AI 學習總結' })
+    const scale = within(summary).getByRole('list', { name: '追問階段' })
+    expect(within(scale).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
     expect(screen.getByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
   })
@@ -737,6 +751,203 @@ describe('ConversationPage: suggest end', () => {
 })
 
 describe('ConversationPage: ending', () => {
+  const endedAt = '2026-03-07T06:00:00Z'
+  const notice = '授課教師可查看本次完整對話與摘要'
+
+  // 另一個分頁先多聊一回合再結束；這個分頁還停在舊內容
+  function mockEndedElsewhere({ failures = 0 } = {}) {
+    let refused = false
+    let left = failures
+    server.use(
+      http.get('/api/conversations/c1', () => {
+        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1, stage: 1 }, [
+          makeMessage({ id: 'm1', content: '共同的想法' }),
+          makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
+        ]))
+        if (left-- > 0) return apiError(500, 'internal')
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, stage: 3, ended_at: endedAt }, [
+          makeMessage({ id: 'm1', content: '共同的想法' }),
+          makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
+          makeMessage({ id: 'm3', content: '另一個分頁的最後想法' }),
+          makeMessage({ id: 'm4', role: 'ai', content: '另一個分頁的結束語', question_type: 'wrap_up' }),
+        ]))
+      }),
+      http.post('/api/conversations/c1/messages', () => {
+        refused = true
+        return apiError(409, 'conversation_ended')
+      }),
+    )
+    mockSummaries(makeSummary())
+  }
+
+  it('replaces a refused message with the saved conversation when it ended elsewhere', async () => {
+    mockEndedElsewhere()
+    const { container } = renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+    expect(log.getByText('另一個分頁的結束語')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+    expect(log.queryByText(/尚未回答/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('alert').map((el) => el.textContent)).toContain('對話已在其他地方結束，這則訊息沒有送出。')
+    // 頁首與摘要卡用同一份最終資料
+    await waitFor(() => expect(screen.getAllByText('回合：2')).toHaveLength(2))
+    const scales = [...container.querySelectorAll('[data-vedute-stage-scale]')]
+    expect(new Set(scales.map((el) => el.getAttribute('data-stage')))).toEqual(new Set(['3']))
+  })
+
+  it('drops the refused message even when the final refresh fails, then corrects the rest on retry', async () => {
+    mockEndedElsewhere({ failures: 1 })
+    renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    const retry = await panel.findByRole('button', { name: '重試' })
+    expect(log.getByText('共同的追問')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+    expect(screen.getByText('回合：1')).toBeInTheDocument()
+    await userEvent.click(retry)
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+  })
+
+  it('corrects the conversation after a failed refresh when the interface language changes', async () => {
+    mockEndedElsewhere({ failures: 1 })
+    renderPage()
+    await send('沒有送成功的想法')
+    const log = within(await screen.findByRole('log'))
+    await screen.findByText('無法更新對話結束資訊，請重試。')
+    await userEvent.click(screen.getByRole('button', { name: 'switch-en' }))
+    expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+  })
+
+  it('does not rebuild the conversation when it already matches the saved one', async () => {
+    let done = false
+    server.use(
+      http.get('/api/conversations/c1', () => HttpResponse.json(done
+        ? makeDetail({ status: 'ended', turn_count: 1, ended_at: endedAt }, [
+            makeMessage({ id: 'srv-1', content: '新的想法' }),
+            makeMessage({ id: 'ai-new', role: 'ai', content: '謝謝你的思考。', question_type: 'wrap_up' }),
+          ])
+        : makeDetail({ turn_count: 0 }, []))),
+      http.post('/api/conversations/c1/messages', () => {
+        done = true
+        return postSse(delta('謝謝你的思考。'), doneFrame({ ended: true, question_type: 'wrap_up' }))
+      }),
+    )
+    mockSummaries(makeSummary())
+    renderPage()
+    await send('新的想法')
+    const log = await screen.findByRole('log')
+    const reply = (await within(log).findByText('謝謝你的思考。')).closest('[data-role="ai"]')
+    const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    await panel.findByText(/\d.*結束$/)
+    expect(log.querySelector('[data-role="ai"]')).toBe(reply)
+    expect(screen.queryByText('對話已在其他地方結束，這則訊息沒有送出。')).not.toBeInTheDocument()
+  })
+
+  it('retries only the final detail after a failed refresh and keeps the received summary', async () => {
+    let ended = false
+    let refreshes = 0
+    server.use(
+      http.get('/api/conversations/c1', () => {
+        if (!ended) return HttpResponse.json(makeDetail({ turn_count: 3 }))
+        if (++refreshes === 1) return apiError(500, 'internal')
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt, stage: 2 }))
+      }),
+      http.post('/api/conversations/c1/messages', () => {
+        ended = true
+        return sse(messageFrame(true))
+      }),
+    )
+    const summaries = mockSummaries(makeSummary())
+    renderPage()
+    await send('最後一個想法')
+    const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    await panel.findByText('合成立場：支持扳動拉桿')
+    const alert = await panel.findByRole('alert')
+    expect(alert).toHaveTextContent('無法更新對話結束資訊')
+    expect(panel.queryByText('回合：3')).toBeNull()
+    expect(panel.queryByText(/\d.*結束/)).toBeNull()
+    await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
+    expect(await panel.findByText('回合：4')).toBeVisible()
+    expect(panel.getByText(`${formatDate(endedAt, 'zh-TW')} 結束`)).toBeVisible()
+    expect(panel.queryByRole('alert')).toBeNull()
+    expect(panel.getByText('合成立場：支持扳動拉桿')).toBeVisible()
+    expect(refreshes).toBe(2)
+    expect(summaries.count).toBe(1)
+  })
+
+  it.each([1, 2, 3] as const)('renders the saved stage %i in the reopened summary', async (stage) => {
+    mockDetail(makeDetail({ status: 'ended', stage }))
+    mockSummaries(makeSummary())
+    renderPage()
+    const summary = await screen.findByRole('region', { name: 'AI 學習總結' })
+    const scale = within(summary).getByRole('list', { name: '追問階段' })
+    expect(scale.querySelectorAll('[data-state="done"]')).toHaveLength(stage - 1)
+    expect(scale.querySelectorAll('[data-state="upcoming"]')).toHaveLength(3 - stage)
+    expect(scale.querySelector('[aria-current="step"]')).toHaveTextContent(['釐清', '論證', '挑戰'][stage - 1]!)
+    expect(summary.querySelector('[data-variant="compact"]')).toHaveAttribute('data-stage', String(stage))
+  })
+
+  it('shows the reopened activity header with the end date independent of summary completion', async () => {
+    const detail = makeDetail({
+      status: 'ended', classroom_name: '合成甲班', activity_id: 'a1', activity_title: '課堂討論',
+      ended_at: endedAt, turn_count: 7,
+    })
+    mockDetail(detail)
+    mockSummaries(makeSummary({ completed_at: '2026-03-08T06:00:00Z' }))
+    renderPage()
+    const summary = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    await summary.findByText('合成立場：支持扳動拉桿')
+    expect(summary.getByText('對話已結束')).toBeVisible()
+    expect(summary.getByText(detail.title)).toBeVisible()
+    expect(summary.getByText('合成甲班')).toBeVisible()
+    expect(summary.getByText('回合：7')).toBeVisible()
+    expect(summary.getByText(notice)).toBeVisible()
+    expect(summary.getByText(`${formatDate(endedAt, 'zh-TW')} 結束`)).toHaveAttribute('datetime', endedAt)
+  })
+
+  it('omits teacher notice and missing end date for personal practice in a classroom', async () => {
+    mockDetail(makeDetail({ status: 'ended', classroom_name: '合成甲班', ended_at: null }))
+    mockSummaries(makeSummary())
+    renderPage()
+    const summary = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    await summary.findByText('合成立場：支持扳動拉桿')
+    expect(summary.getByText('對話已結束')).toBeVisible()
+    expect(summary.queryByText(notice)).toBeNull()
+    expect(summary.queryByText(/\d.*結束/)).toBeNull()
+  })
+
+  it.each(['manual', 'automatic'])('refreshes final metadata after %s ending without reopening', async (mode) => {
+    let ended = false
+    server.use(
+      http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail(ended
+        ? { status: 'ended', ended_at: endedAt, turn_count: 4 }
+        : { turn_count: 3 }))),
+      http.post('/api/conversations/c1/messages', () => {
+        ended = true
+        return sse(messageFrame(true))
+      }),
+      http.post('/api/conversations/c1/end', () => {
+        ended = true
+        return HttpResponse.json(makeSummary())
+      }),
+    )
+    mockSummaries(makeSummary())
+    renderPage()
+    if (mode === 'automatic') {
+      await send('最後一個想法')
+    } else {
+      await userEvent.click(await screen.findByRole('button', { name: '結束討論' }))
+      await userEvent.click(await screen.findByRole('button', { name: '結束並產生總結' }))
+      await userEvent.click(await screen.findByRole('button', { name: '回顧對話' }))
+    }
+    const summary = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
+    expect(await summary.findByText('回合：4')).toBeVisible()
+    expect(summary.getByText(`${formatDate(endedAt, 'zh-TW')} 結束`)).toHaveAttribute('datetime', endedAt)
+  })
+
   it('auto_ended: goes straight to the summary without opening a stream', async () => {
     mockDetail(makeDetail())
     server.use(http.post('/api/conversations/c1/messages', () => sse(messageFrame(true))))
@@ -747,6 +958,10 @@ describe('ConversationPage: ending', () => {
     expect(screen.getByText('已結束')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
     expect(screen.getByText('最後一個想法')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '回顧完整對話' }))
+    expect(screen.getByRole('heading', { name: /合成題目：電車難題/ })).toHaveFocus()
+    await userEvent.click(screen.getByRole('button', { name: '查看摘要' }))
+    expect(screen.getByRole('region', { name: '查看摘要' })).toHaveFocus()
   })
 
   it('asks for confirmation, ends, polls while pending, then shows the ready summary', async () => {
@@ -866,6 +1081,51 @@ describe('ConversationPage: ending', () => {
     expect(screen.queryByRole('button', { name: '結束討論' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /已完成討論/ })).not.toBeInTheDocument()
     expect(screen.getByText('這份總結由 AI 產生，你無法編輯。')).toBeInTheDocument()
+  })
+
+  it('loads one summary and one set of results in reading order, leaving the tree lazy', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    const summaries = mockSummaries(makeSummary())
+    const requests = { radar: 0, books: 0, tree: 0 }
+    server.use(
+      http.get('/api/conversations/c1/radar', () => {
+        requests.radar++
+        return HttpResponse.json(makeRadar())
+      }),
+      http.get('/api/conversations/c1/recommendations', () => {
+        requests.books++
+        return HttpResponse.json(recommendationReady)
+      }),
+      http.get('/api/conversations/c1/argument-tree', () => {
+        requests.tree++
+        return apiError(500, 'internal')
+      }),
+    )
+    renderPage()
+    const results = await screen.findByRole('region', { name: '查看摘要' })
+    const summary = within(results).getByRole('region', { name: 'AI 學習總結' })
+    const radar = await within(results).findByRole('region', { name: '單場雷達圖' })
+    const books = within(results).getByRole('region', { name: '推薦書單' })
+    await within(books).findByText(recommendationReady.recommendations[0]!.question)
+    expect(summary).toAppearBefore(radar)
+    expect(radar).toAppearBefore(books)
+    expect(summaries.count).toBe(1)
+    expect(requests).toEqual({ radar: 1, books: 1, tree: 0 })
+    await userEvent.click(within(results).getByRole('button', { name: '查看邏輯樹' }))
+    await waitFor(() => expect(requests.tree).toBe(1))
+  })
+
+  it.each([
+    ['zh-TW', '回顧完整對話', '回到我的對話', '查看單場雷達詳情'],
+    ['en', 'Review full conversation', 'Back to my conversations', 'View radar details'],
+    ['es', 'Revisar la conversación completa', 'Volver a mis conversaciones', 'Ver detalles del radar'],
+  ] as const)('offers translated review and return actions without a dead radar button in %s', async (lang, review, back, radar) => {
+    mockDetail(makeDetail({ status: 'ended', activity_id: null }))
+    mockSummaries(makeSummary())
+    renderPage({ lang })
+    expect(await screen.findByRole('link', { name: back })).toHaveAttribute('href', '/conversations')
+    expect(screen.getByRole('button', { name: review })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: radar })).toBeNull()
   })
 
   it('puts "back to my conversations" last in the ended summary, after every other block', async () => {
