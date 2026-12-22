@@ -34,7 +34,8 @@ fn guarded() -> Config {
         off_topic: Some(Settings {
             threshold: 0.5,
             timeout: Duration::from_secs(10),
-            decisions_model: None,
+            gemini_decisions_model: None,
+            openai_decisions_model: None,
         }),
         ..test_config()
     }
@@ -419,8 +420,10 @@ async fn retrying_a_failed_reply_does_not_check_the_same_message_again(pool: PgP
 
 const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-/// 教室的主模型用 `provider`，回傳學生送出一則訊息後看到的文字與 Decisions API 被呼叫的次數。
-async fn with_decisions_model(pool: PgPool, provider: &str) -> (String, usize) {
+/// 教室的主模型用 `provider`，啟用 `enabled` 這幾家的決策模型；
+/// 回傳學生送出一則訊息後看到的文字與 Decisions API 被呼叫的次數。
+async fn with_decisions_model(pool: PgPool, provider: &str, enabled: &[&str]) -> (String, usize) {
+    let gemini = provider == "gemini";
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
     let fake = Router::new()
@@ -429,9 +432,16 @@ async fn with_decisions_model(pool: PgPool, provider: &str) -> (String, usize) {
             post(move |Json(body): Json<Value>| async move {
                 assert_eq!(body["model"], "decision-model");
                 counter.fetch_add(1, Ordering::SeqCst);
-                Json(json!({"answers": [
-                    {"type": "predicate", "name": "off_topic", "probability": 0.9}
-                ]}))
+                Json(if gemini {
+                    json!({
+                        "answers": {"off_topic": {"type": "noul", "noul": 0.9, "confidence": 0.9}},
+                        "usage": {"total_input_tokens": 819, "total_output_tokens": 0},
+                    })
+                } else {
+                    json!({"answers": [
+                        {"type": "predicate", "name": "off_topic", "probability": 0.9}
+                    ]})
+                })
             }),
         )
         .fallback(|| async { StatusCode::BAD_REQUEST });
@@ -444,7 +454,10 @@ async fn with_decisions_model(pool: PgPool, provider: &str) -> (String, usize) {
     let mut config = guarded();
     config.teacher_key_cipher = Some(cipher.clone());
     config.classroom_ai_routing = true;
-    config.off_topic.as_mut().unwrap().decisions_model = Some("decision-model".into());
+    let settings = config.off_topic.as_mut().unwrap();
+    let model = |p| enabled.contains(&p).then(|| "decision-model".to_string());
+    settings.gemini_decisions_model = model("gemini");
+    settings.openai_decisions_model = model("openai");
     let app = app(AppState::new(
         pool.clone(),
         config,
@@ -485,16 +498,31 @@ async fn with_decisions_model(pool: PgPool, provider: &str) -> (String, usize) {
 #[sqlx::test]
 async fn openai_classrooms_use_the_configured_decisions_model(pool: PgPool) {
     assert_eq!(
-        with_decisions_model(pool, "openai").await,
+        with_decisions_model(pool, "openai", &["openai"]).await,
         (WARNING.to_string(), 1)
     );
 }
 
-/// 教師沒有選 OpenAI，就算有 OpenAI key，學生內容也不送去 OpenAI。
 #[sqlx::test]
-async fn other_providers_never_reach_the_decisions_api(pool: PgPool) {
+async fn gemini_classrooms_use_the_decision_model_and_record_its_usage(pool: PgPool) {
     assert_eq!(
-        with_decisions_model(pool, "gemini").await,
+        with_decisions_model(pool.clone(), "gemini", &["gemini"]).await,
+        (WARNING.to_string(), 1)
+    );
+    let usage: (String, i64, i64) = sqlx::query_as(
+        "SELECT provider, requests, input_tokens FROM teacher_key_usage WHERE model = 'decision-model'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(usage, ("gemini".to_string(), 1, 819));
+}
+
+/// 教師選的供應商沒有啟用決策模型時，就算有別家的 key，學生內容也不送去別家。
+#[sqlx::test]
+async fn a_decision_model_of_another_provider_is_never_used(pool: PgPool) {
+    assert_eq!(
+        with_decisions_model(pool, "gemini", &["openai"]).await,
         (String::new(), 0)
     );
 }

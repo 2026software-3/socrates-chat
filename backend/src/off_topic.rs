@@ -38,15 +38,27 @@ pub struct Settings {
     pub threshold: f64,
     /// 一次檢查的總時限；超過就放行。
     pub timeout: Duration,
-    /// 有設定時，主模型供應商是 OpenAI 的教室改用 Decisions API 的這個模型；
-    /// 其餘一律用該對話原本的 AI 路由（教師選的供應商與模型，或系統 AI 設定）。
-    pub decisions_model: Option<String>,
+    /// 主模型供應商是 Gemini 的教室用這個決策模型判斷；`None` 表示不用。
+    pub gemini_decisions_model: Option<String>,
+    /// 主模型供應商是 OpenAI 的教室用這個決策模型判斷；`None`（預設）表示不用。
+    /// 沒有決策模型可用時，用該對話原本的 AI 路由（教師選的供應商與模型，或系統 AI 設定）。
+    pub openai_decisions_model: Option<String>,
 }
 
 impl Settings {
     pub const DEFAULT_THRESHOLD: f64 = 0.5;
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(3000);
+    pub const DEFAULT_GEMINI_DECISIONS_MODEL: &str = "gemini-decision-2";
     const MAX_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// 這家供應商要用的決策模型；沒有設定或沒有這種 API 時回 `None`。
+    pub(crate) fn decisions_model(&self, provider: &str) -> Option<&str> {
+        match provider {
+            "gemini" => self.gemini_decisions_model.as_deref(),
+            "openai" => self.openai_decisions_model.as_deref(),
+            _ => None,
+        }
+    }
 
     pub fn validate(&self) -> Result<(), String> {
         if !(self.threshold > 0.0 && self.threshold <= 1.0) {
@@ -266,11 +278,10 @@ async fn probability(
     conversation: &Conversation,
     input: Input,
 ) -> Result<(f64, String), AiError> {
-    if let (Some(model), Some(classroom)) = (&settings.decisions_model, conversation.classroom_id)
-        && let Some(target) = state.decisions_target(classroom).await
+    if let Some(classroom) = conversation.classroom_id
+        && let Some(target) = state.decisions_target(classroom, settings).await
     {
-        let probability = target.probability(model, input).await?;
-        return Ok((probability, model.clone()));
+        return target.probability(input).await;
     }
     let route = state
         .ai_for_conversation(conversation.classroom_id, Some(conversation.id))
@@ -363,7 +374,8 @@ mod tests {
         let settings = |threshold, ms| Settings {
             threshold,
             timeout: Duration::from_millis(ms),
-            decisions_model: None,
+            gemini_decisions_model: None,
+            openai_decisions_model: None,
         };
         assert!(settings(0.5, 3000).validate().is_ok());
         assert!(settings(1.0, 10_000).validate().is_ok());

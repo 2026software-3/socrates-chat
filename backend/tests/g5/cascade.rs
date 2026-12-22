@@ -342,7 +342,8 @@ async fn speaking_over_an_off_topic_notice_starts_a_new_turn(pool: PgPool) {
         off_topic: Some(socrates_chat_backend::off_topic::Settings {
             threshold: 0.5,
             timeout: std::time::Duration::from_secs(10),
-            decisions_model: None,
+            gemini_decisions_model: None,
+            openai_decisions_model: None,
         }),
         ..enabled()
     };

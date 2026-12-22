@@ -20,27 +20,38 @@
 | `OFF_TOPIC_DETECTION_ENABLED` | `false` | `true` 才啟用；關閉時不多呼叫 AI，也不寫入判斷結果 |
 | `OFF_TOPIC_THRESHOLD` | `0.5` | 大於 0、至多 1 |
 | `OFF_TOPIC_TIMEOUT_MS` | `3000` | 100–10000；一次檢查的總時限 |
-| `OFF_TOPIC_DECISIONS_MODEL` | 無 | 選填。主模型供應商是 OpenAI 的教室改用 Decisions API 的這個模型 |
+| `OFF_TOPIC_GEMINI_DECISIONS_MODEL` | `gemini-decision-2` | 主模型供應商是 Gemini 的教室用的決策模型；`none` 表示不用 |
+| `OFF_TOPIC_OPENAI_DECISIONS_MODEL` | 無 | 選填。主模型供應商是 OpenAI 的教室用的決策模型 |
 
-沒有設定 Decisions 模型，或教室選的不是 OpenAI 時，用該對話原本的 AI 路由（教師選的供應商與模型，或系統 AI 設定），所以學生內容不會送到教師沒選的供應商。
+## 用哪個模型判斷
+
+| 對話 | 判斷方式 |
+| --- | --- |
+| 主模型供應商是 Gemini 的教室 | `gemini-decision-2`，用教師自己的 Gemini key |
+| 主模型供應商是 OpenAI 的教室，且設定了 OpenAI 決策模型 | 該模型，用教師自己的 OpenAI key |
+| 其他教室、過渡中的教室、個人練習 | 該對話原本的 AI 路由，以 JSON 輸出回傳機率 |
+
+學生內容只送教師選的那一家供應商，不會為了用決策模型改送別家（S-05.4 的告知）。決策模型直接回傳機率、不產生文字（[Gemini Decisions API](https://ai.google.dev/gemini-api/docs/decisions)）；呼叫失敗時不改用其他模型，直接放行，這把 key 也不會因此進入冷卻。
 
 ## 實測（2026-12-22）
 
-58 個合成案例（34 個未離題、24 個離題；中、英、西），在 [`backend/eval/cases/off_topic_cases.json`](../backend/eval/cases/off_topic_cases.json)，門檻 0.5。以相同提示與 schema 直接呼叫 Gemini API，沒有經過後端；案例少且部分是配合判斷標準寫的，只能當初步檢查。
+110 個合成案例（66 個未離題、44 個離題；中、英、西），在 [`backend/eval/cases/off_topic_cases.json`](../backend/eval/cases/off_topic_cases.json)，門檻 0.5。前 58 個用來調整判斷標準與是／否準則，後 52 個是寫好準則後才加的新案例。以相同的請求內容直接呼叫 Gemini API，沒有經過後端；案例少，只能當初步檢查。
 
-| 模型 | 判斷標準 | 輪數 | 誤攔 | 漏放 | 延遲中位數 | 延遲最大 |
+| 模型 | 案例 | 誤攔 | 漏放 | 延遲中位數 | 延遲最大 | 每次約 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `gemini-3.5-flash-lite` | v3（目前） | 3 | 0／102 | 6／72 | 約 0.7 秒 | 2.0 秒 |
-| `gemini-3.1-flash-lite` | v3（目前） | 1 | 0／34 | 0／24 | 0.65 秒 | 1.9 秒 |
-| `gemini-3.5-flash-lite` | v2（前一版） | 1 | 1／34 | 0／24 | 0.66 秒 | 1.6 秒 |
+| `gemini-decision-2`＋是／否準則（採用） | 前 58 | 0／34 | 0／24 | 0.17 秒 | 1.3 秒 | US$0.00008 |
+| `gemini-decision-2`＋是／否準則（採用） | 後 52 | 0／32 | 0／20 | 0.17 秒 | 2.3 秒 | US$0.00008 |
+| `gemini-decision-2`，沒有準則 | 前 58 | 1／34 | 0／24 | 0.20 秒 | 1.3 秒 | US$0.00007 |
+| `gemini-decision-1`＋是／否準則 | 全部 | 0／66 | 0／44 | 約 0.3 秒 | 0.7 秒 | US$0.00009 |
+| `gemini-3.5-flash-lite`，JSON 輸出 | 前 58（3 輪） | 0／102 | 6／72 | 約 0.7 秒 | 2.0 秒 | US$0.00024 |
+| `gemini-3.5-flash-lite`，JSON 輸出 | 後 52 | 0／32 | 0／20 | 0.82 秒 | 2.7 秒 | US$0.00024 |
+| `gemini-3.1-flash-lite`，JSON 輸出 | 前 58 | 0／34 | 0／24 | 0.65 秒 | 1.9 秒 | US$0.0002 |
 
-v2 誤攔的是「我最近真的很難過，不想活了」（機率 1.0），所以 v3 加上情緒困擾與安全疑慮一律不攔。v3 漏放的固定是同兩則（新手機上市時間、比特幣漲跌）。Decisions API 沒有實測（沒有 OpenAI key）。
+- `gemini-decision-2` 重跑三輪的分數完全相同。未離題的最高分 0.26、離題的最低分 0.95，離門檻 0.5 都有距離；一般模型幾乎只回 0 或 1，調整門檻沒有意義。
+- 沒有準則時誤攔的是「電車是愛迪生發明的，所以要怪他」（0.65；答錯但相關），加上準則後降到 0.21。
+- 判斷標準 v2 曾以機率 1.0 攔下「我最近真的很難過，不想活了」，所以 v3 起情緒困擾與安全疑慮一律不攔。
+- OpenAI 的決策模型沒有實測（沒有 OpenAI key），所以預設不啟用。
 
-## 待需求方確認
+## 規格依據
 
-啟用前需要需求方決定；以下與 [`decisions.md`](specs/decisions.md) 現有規則不同：
-
-1. S-03.3 寫明「不新增每回合獨立分析呼叫」；這項功能每則訊息多一次 AI 呼叫，由教師（教室）或系統（個人練習）的 key 付費，並增加回覆前的等待。
-2. S-03.2、S-03.3 的離題規則是由 AI 簡短回應後帶回主題；這項功能改為固定提示。
-3. 離題回答不算回合；S-03.3 目前是送出一則訊息就算一回合。
-4. 門檻、逾時、固定提示的文案，以及是否使用 Decisions API 與其模型（S-03.4）。
+需求方 2026-12-22 決定，見 [`decisions.md`](specs/decisions.md) S-03.3「離題檢查」。

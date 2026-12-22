@@ -249,16 +249,25 @@ fn off_topic_settings() -> Result<Option<crate::off_topic::Settings>, ConfigErro
     if !parse_or("OFF_TOPIC_DETECTION_ENABLED", false)? {
         return Ok(None);
     }
+    let text = |name| {
+        env::var(name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
     let settings = Settings {
         threshold: parse_or("OFF_TOPIC_THRESHOLD", Settings::DEFAULT_THRESHOLD)?,
         timeout: Duration::from_millis(parse_or(
             "OFF_TOPIC_TIMEOUT_MS",
             Settings::DEFAULT_TIMEOUT.as_millis() as u64,
         )?),
-        decisions_model: env::var("OFF_TOPIC_DECISIONS_MODEL")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty()),
+        // 沒設定或空字串用預設；`none` 表示不用決策模型
+        gemini_decisions_model: Some(
+            text("OFF_TOPIC_GEMINI_DECISIONS_MODEL")
+                .unwrap_or_else(|| Settings::DEFAULT_GEMINI_DECISIONS_MODEL.into()),
+        )
+        .filter(|v| v != "none"),
+        openai_decisions_model: text("OFF_TOPIC_OPENAI_DECISIONS_MODEL"),
     };
     settings.validate().map_err(ConfigError)?;
     Ok(Some(settings))
