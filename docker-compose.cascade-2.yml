@@ -23,8 +23,8 @@ services:
     ports:
       - "${CASCADE_B_BIND:-127.0.0.1}:${CASCADE_B_PORT:-8111}:8110"
     volumes:
-      - cascade_cache:/root/.cache
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - cascade_cache:/cache
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8110/health', timeout=3)"]
       interval: 10s
