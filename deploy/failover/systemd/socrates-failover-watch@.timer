@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Socrates failover watch every 30 seconds (%i)
+
+[Timer]
+OnBootSec=60
+OnActiveSec=5
+OnUnitActiveSec=30
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target
