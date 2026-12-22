@@ -1,0 +1,62 @@
+import { Box3, Group, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Mesh } from 'three'
+import { print, release, type Studio } from '@/components/vedute/companion/engraving'
+import { parts, type Build } from '@/components/vedute/companion/parts'
+import { defaultOutfit, partIds, slots, type Slot } from '@/components/vedute/companion/parts-index'
+import { createView } from '@/components/vedute/companion/view'
+
+const webp = (canvas: HTMLCanvasElement) => canvas.toDataURL('image/webp', 0.9)
+
+/** One part on its own, without the body, on a transparent square. */
+function photographPart(slot: Slot, id: string, studio: Studio) {
+  const part = new Group()
+  ;(parts[slot] as Record<string, Build>)[id]!(part)
+  // Sleeves contain arms that belong to the figure, not to the garment. Sandals need the foot to read as sandals.
+  const skin = slot !== 'clothes' ? [] : (part.getObjectsByProperty('isMesh', true) as Mesh[]).filter((node) => node.userData.pigment === 'skin')
+  for (const node of skin) {
+    node.removeFromParent()
+    node.geometry.dispose()
+  }
+  // The two hoops hang a head apart; show them as a pair.
+  if (id === 'hoop') for (const hoop of part.children) hoop.position.x *= 0.17
+
+  const printed = print(part, studio)
+  const box = new Box3().setFromObject(printed)
+  const center = box.getCenter(new Vector3())
+  const radius = box.getSize(new Vector3()).length() / 2
+  const camera = new PerspectiveCamera(24, 1, 0.1, 50)
+  const direction = new Vector3(0.32, slot === 'shoes' ? 0.55 : 0.16, 1).normalize()
+  camera.position.copy(center).addScaledVector(direction, (radius * 1.04) / Math.sin((12 * Math.PI) / 180))
+  camera.lookAt(center)
+  studio.light.set(-0.4, 1, 0.9).normalize()
+
+  const renderer = new WebGLRenderer({ alpha: true, antialias: true })
+  renderer.setSize(512, 512, false)
+  renderer.render(new Scene().add(printed), camera)
+  const image = webp(renderer.domElement)
+  release(printed)
+  renderer.dispose()
+  renderer.forceContextLoss()
+  return image
+}
+
+/** Called by scripts/companion-images.ts; returns data URLs by file name. */
+export function photograph(only: string[]) {
+  const styles = getComputedStyle(document.documentElement)
+  const studio = { light: new Vector3(), color: (token: string) => styles.getPropertyValue(`--${token}`).trim() }
+  const images: Record<string, string> = {}
+  const wanted = (id: string) => !only.length || only.includes(id)
+  if (wanted('default')) {
+    const canvas = document.createElement('canvas')
+    const view = createView(canvas)
+    view.equip(defaultOutfit)
+    view.draw(512, 768, 0)
+    images['companion-default.webp'] = webp(canvas)
+    view.dispose()
+  }
+  for (const slot of slots) {
+    for (const id of partIds[slot]) {
+      if (wanted(id)) images[`companion-parts/${id}.webp`] = photographPart(slot, id, studio)
+    }
+  }
+  return images
+}
