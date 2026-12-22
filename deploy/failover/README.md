@@ -49,16 +49,22 @@ sudo ./deploy/failover/install.sh primary drill --user <帳號>
 | `tunnel-token` | `drill-primary` 的 tunnel token |
 | `smtp-credentials` | 一行：`帳號:應用程式密碼` |
 
+### 載入正式資料的複本
+
+演練用正式資料庫的複本（Ray 於 2026-12-22 決定，是「測試只用合成資料」的例外，只適用這次演練）。先在 repo 根目錄登記這次存取，再複製；對正式資料庫只執行唯讀的 `pg_dump`：
+
 ```bash
+scripts/db-access/db-access.sh --admin <管理者信箱> --reason "備援演練：複製資料庫到演練主站與備援 VM" --record-only
 cd /opt/socrates-failover
-primary/drill-site.sh drill seed --file <dump>   # custom format（pg_dump -Fc）
+primary/drill-site.sh drill seed --from socrates-ntnu-db-1 --dry-run
+primary/drill-site.sh drill seed --from socrates-ntnu-db-1
 primary/drill-site.sh drill up
 ```
 
-要複製正式資料，改用 `seed --from socrates-ntnu-db-1`（對正式資料庫只執行 `pg_dump`）。注意：
-
-- 複本含真實學生資料，並會同步到 VM。本 repo 的規範是測試只用合成資料；要用正式資料，先由維運負責人決定，並以 `scripts/db-access/db-access.sh --record-only` 登記這次存取。
-- app 會用複本裡的 AI key 執行背景工作，可能產生費用。`COMPLAINT_TO` 只填維運負責人。
+- 複本含真實學生資料，並會同步到 VM。演練結束當天照「清除演練資料」刪除。
+- `app.env` 的 `COMPLAINT_TO` 只填維運負責人；`TEACHER_KEY_ENCRYPTION_KEYS` 與正式站相同。
+- app 會用複本裡的 AI key 執行背景工作，可能產生費用。
+- 測試網址不要給學生：登入的是複本，寫入的內容不會回到正式站。
 
 ## 安裝：VM
 
@@ -131,9 +137,32 @@ primary/failback.sh drill
 - 保留的資料庫不會自動刪除。
 - 正式站切回前，先停用會自動重啟 app 的 watchdog 與自動部署。
 
+## 清除演練資料
+
+演練完成當天執行，VM 關機保留磁碟時也不會留著學生資料。`down -v` 會永久刪除演練的資料庫，執行前先確認專案名稱是演練用的，不是 `socrates-ntnu`。
+
+1. VM：
+
+   ```bash
+   vm/standbyctl.sh drill disable-auto
+   systemctl disable --now socrates-failover-watch@drill.timer
+   vm/standbyctl.sh drill compose down -v
+   rm -rf /var/lib/socrates-failover/drill
+   ```
+
+2. msi_cubi：
+
+   ```bash
+   sudo systemctl disable --now socrates-failover-sync@drill.timer socrates-failover-fence@drill.timer
+   primary/drill-site.sh drill compose down -v
+   sudo rm -rf /var/lib/socrates-failover/drill
+   ```
+
+要重測時，重跑 `install.sh` 與載入步驟。
+
 ## 12/30 正式啟用
 
-演練的執行個體先停掉：VM 執行 `standbyctl.sh drill disable-auto`，兩台都 `systemctl disable --now` 對應的 `@drill.timer`，VM 再執行 `standbyctl.sh drill compose down`。
+先確認「清除演練資料」已經做完，`drill` 的 timer 都停用。
 
 接著以 `prod` 重做安裝與啟用：
 
@@ -144,7 +173,7 @@ primary/failback.sh drill
 
 ## 收尾
 
-依序執行：VM `disable-auto`、停用所有 timer、確認 Cloudflare 指向主站、撤銷兩把 token、刪除 `/etc/socrates-failover` 與 `/var/lib/socrates-failover`、`primary/drill-site.sh drill compose down -v`（會刪掉演練資料庫）。VM 與 Google Cloud 資源照 Claude Doc 第 9 節刪除。
+依序執行：VM `disable-auto`、停用所有 timer、確認 Cloudflare 指向主站、撤銷兩把 token、確認「清除演練資料」已做完、刪除 `/etc/socrates-failover` 與 `/var/lib/socrates-failover`。VM 與 Google Cloud 資源照 Claude Doc 第 9 節刪除。
 
 ## 測試
 
