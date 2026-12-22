@@ -434,9 +434,21 @@ const LIMITED: &str = "limited";
 const GARBLED: &str = "garbled";
 
 #[derive(Default)]
+enum Place<'a> {
+    /// 個人練習（系統 key）
+    #[default]
+    Practice,
+    /// 主模型是這家供應商的教室
+    Classroom(&'a str),
+    /// 教師還沒設定模型的舊教室
+    Transitional,
+}
+
+#[derive(Default)]
 struct Check<'a> {
-    /// 教室的主模型供應商；`None` 是過渡中的教室（系統 key）
-    classroom: Option<&'a str>,
+    place: Place<'a>,
+    /// 教師在主模型供應商沒有 key
+    without_teacher_key: bool,
     /// 教師為教室設的備援供應商
     classroom_fallbacks: &'a [&'a str],
     /// 部署預設啟用決策模型的供應商
@@ -527,17 +539,31 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
         .fetch_one(pool)
         .await
         .unwrap();
-    let conv = start_conversation(&app, &a).await;
+    let conv = match case.place {
+        Place::Practice => {
+            let topic = seed_topic("電車難題").await;
+            let body = Some(json!({"topic_id": topic}));
+            let req = json_req("POST", "/api/conversations", Some(&a.student), body);
+            json_body(send(&app, req).await).await["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+        _ => start_conversation(&app, &a).await,
+    };
     for p in ["openai", "gemini"] {
-        let teacher = format!("teacher-{p}-key-1111-2222-3333");
-        keys::add(pool, &cipher, owner, p, &teacher).await.unwrap();
+        if !(case.without_teacher_key && matches!(case.place, Place::Classroom(own) if own == p)) {
+            let teacher = format!("teacher-{p}-key-1111-2222-3333");
+            keys::add(pool, &cipher, owner, p, &teacher).await.unwrap();
+        }
         let system = format!("system-{p}-key-1111-2222-3333");
         key_store::add(pool, &cipher, owner, p, &system)
             .await
             .unwrap();
     }
-    match case.classroom {
-        Some(provider) => {
+    match case.place {
+        Place::Practice => {}
+        Place::Classroom(provider) => {
             let model = ModelRef {
                 provider: provider.into(),
                 model: "classroom-model".into(),
@@ -550,7 +576,7 @@ async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
                 .await
                 .unwrap();
         }
-        None => {
+        Place::Transitional => {
             sqlx::query("UPDATE classrooms SET ai_transitional = true")
                 .execute(pool)
                 .await
@@ -593,7 +619,7 @@ async fn classrooms_use_the_default_decision_model_of_their_own_provider(pool: P
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("gemini"),
+            place: Place::Classroom("gemini"),
             defaults: &["gemini"],
             chosen: None,
             ..Default::default()
@@ -619,7 +645,7 @@ async fn openai_classrooms_can_have_a_default_decision_model_too(pool: PgPool) {
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("openai"),
+            place: Place::Classroom("openai"),
             defaults: &["openai"],
             chosen: None,
             ..Default::default()
@@ -639,7 +665,7 @@ async fn the_chosen_model_applies_to_classrooms_of_the_same_provider(pool: PgPoo
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("openai"),
+            place: Place::Classroom("openai"),
             defaults: &["openai"],
             chosen: Some(("openai", "chosen-model", "json")),
             ..Default::default()
@@ -656,7 +682,7 @@ async fn the_chosen_provider_never_sees_classrooms_of_another_provider(pool: PgP
     let (_, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("openai"),
+            place: Place::Classroom("openai"),
             defaults: &["gemini"],
             chosen: Some(("gemini", "chosen-model", "decisions")),
             ..Default::default()
@@ -672,11 +698,10 @@ async fn the_chosen_provider_never_sees_classrooms_of_another_provider(pool: PgP
 }
 
 #[sqlx::test]
-async fn system_conversations_use_the_chosen_model_with_the_system_key(pool: PgPool) {
+async fn personal_practice_uses_the_chosen_model_with_the_system_key(pool: PgPool) {
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: None,
             defaults: &["gemini"],
             chosen: Some(("gemini", "chosen-model", "decisions")),
             ..Default::default()
@@ -699,7 +724,6 @@ async fn a_chosen_general_model_answers_with_json(pool: PgPool) {
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: None,
             defaults: &[],
             chosen: Some(("openai", "chosen-model", "json")),
             ..Default::default()
@@ -778,16 +802,19 @@ async fn the_message_goes_through_only_after_every_model_failed(pool: PgPool) {
     assert_eq!(detection(&pool).await, ("unavailable".into(), None));
 }
 
-/// 教室的主模型供應商先試（不論管理者的順序），再試教師自己設為備援的供應商，都用教師的 key。
+/// 教室可以用同一家供應商的多個模型當備援，都用教師的 key；教師設為備援的供應商不用在離題檢查。
 #[sqlx::test]
-async fn classrooms_fall_back_to_providers_their_teacher_chose(pool: PgPool) {
+async fn classrooms_fall_back_only_within_their_primary_provider(pool: PgPool) {
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("gemini"),
+            place: Place::Classroom("gemini"),
             classroom_fallbacks: &["openai"],
-            chosen: Some(("openai", "second", "json")),
-            fallbacks: &[("gemini", GARBLED, "decisions")],
+            chosen: Some(("openai", "other-provider", "decisions")),
+            fallbacks: &[
+                ("gemini", GARBLED, "decisions"),
+                ("gemini", "second", "decisions"),
+            ],
             ..Default::default()
         },
     )
@@ -797,9 +824,48 @@ async fn classrooms_fall_back_to_providers_their_teacher_chose(pool: PgPool) {
         calls,
         [
             call("decisions", GARBLED, "teacher-gemini"),
-            call("json", "second", "teacher-openai"),
+            call("decisions", "second", "teacher-gemini"),
         ]
     );
+}
+
+/// 教師還沒設定模型的舊教室：教學對話仍用系統 key，但離題檢查不用，直接放行。
+#[sqlx::test]
+async fn transitional_classrooms_are_never_checked_with_the_system_key(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            place: Place::Transitional,
+            defaults: &["gemini", "openai"],
+            chosen: Some(("gemini", "chosen-model", "decisions")),
+            fallbacks: &[("openai", "second", "json")],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_ne!(shown, WARNING);
+    assert!(calls.is_empty(), "{calls:?}");
+    assert_eq!(detection(&pool).await, ("unavailable".into(), None));
+}
+
+/// 教師在主模型供應商沒有可用的 key：放行，不用系統 key，也不送到教師的其他供應商。
+#[sqlx::test]
+async fn classrooms_without_a_teacher_key_are_let_through(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            place: Place::Classroom("gemini"),
+            without_teacher_key: true,
+            defaults: &["gemini"],
+            chosen: Some(("gemini", "chosen-model", "decisions")),
+            fallbacks: &[("openai", "second", "decisions")],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_ne!(shown, WARNING);
+    assert!(calls.is_empty(), "{calls:?}");
+    assert_eq!(detection(&pool).await, ("unavailable".into(), None));
 }
 
 /// 教師沒選的供應商不當備援：寧可放行，也不把學生內容送過去或改用系統 key。
@@ -808,7 +874,7 @@ async fn fallbacks_the_teacher_did_not_choose_never_see_the_classroom(pool: PgPo
     let (shown, calls) = check_with(
         &pool,
         Check {
-            classroom: Some("gemini"),
+            place: Place::Classroom("gemini"),
             chosen: Some(("gemini", GARBLED, "decisions")),
             fallbacks: &[("openai", "other-provider", "decisions")],
             ..Default::default()

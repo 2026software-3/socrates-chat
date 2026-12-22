@@ -245,12 +245,11 @@ impl AppState {
         })
     }
 
-    /// 離題檢查要依序試的模型與 key；`None` 表示用這場對話原本的 AI 路由。
+    /// 離題檢查要依序試的模型與 key。
     ///
-    /// - 個人練習與過渡中的教室：管理者選的主模型與備援，用各供應商的系統 key。
-    /// - 其他教室：只用教師自己的 key，也只試教師選的供應商（見 `off_topic::classroom_choices`）。
-    ///
-    /// 沒有對應的模型、都沒有可用的 key 或查詢失敗都回 `None`。
+    /// - 個人練習：管理者選的主模型與備援，用各供應商的系統 key；`None` 表示用系統 AI 路由。
+    /// - 教室：只用教師自己的 key，也只試教室的主模型供應商（見 `off_topic::classroom_choices`）。
+    ///   過渡中的教室、教師不能用或沒有可用的 key 時回 `None`，呼叫端直接放行，**絕不改用系統 key**。
     pub(crate) async fn off_topic_route(
         &self,
         classroom: Option<Uuid>,
@@ -261,7 +260,7 @@ impl AppState {
             transitional: bool,
             owner: Option<Uuid>,
             provider: Option<String>,
-            fallbacks: Vec<String>,
+            model: Option<String>,
         }
         if !self.config.classroom_ai_routing {
             return None;
@@ -275,9 +274,7 @@ impl AppState {
                         CASE WHEN u.disabled_at IS NULL
                               AND EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
                              THEN u.id END AS owner,
-                        m.provider,
-                        ARRAY(SELECT f.provider FROM classroom_ai_fallbacks f
-                               WHERE f.classroom_id = c.id) AS fallbacks
+                        m.provider, m.model
                    FROM classrooms c
                    JOIN users u ON u.id = c.created_by
                    LEFT JOIN classroom_ai_models m ON m.classroom_id = c.id
@@ -287,11 +284,11 @@ impl AppState {
             .fetch_optional(&self.pool)
             .await
             .ok()??;
-            if !row.transitional {
-                choices =
-                    off_topic::classroom_choices(choices, &row.provider?, &row.fallbacks, settings);
-                teacher = Some((classroom, row.owner?));
+            if row.transitional {
+                return None;
             }
+            choices = off_topic::classroom_choices(choices, row.provider?, row.model?, settings);
+            teacher = Some((classroom, row.owner?));
         }
         let providers: Vec<&str> = choices.iter().map(|c| c.provider.as_str()).collect();
         let (keys, owner) = match teacher {

@@ -171,34 +171,27 @@ pub(crate) async fn clear_model_choices(
         .await
 }
 
-/// 用教師 key 的教室可以試的判斷模型：只留教師選的供應商，學生內容不會送到別家。
-///
-/// 先試主模型供應商（學生看到的那一家）的模型，管理者沒有選這一家時用 `Settings` 的預設；
-/// 都失敗才輪到教師設為備援的供應商。主模型供應商沒有判斷模型可用時回傳空的，用教室原本的 AI 路由。
+/// 教室可以試的判斷模型：只有教室的主模型供應商，也就是學生看到的那一家。
+/// 管理者沒有選這一家時，用 `Settings` 的預設決策模型，再沒有就用教室的主模型。
 pub(crate) fn classroom_choices(
-    chosen: Vec<ModelChoice>,
-    primary: &str,
-    fallbacks: &[String],
+    mut chosen: Vec<ModelChoice>,
+    provider: String,
+    model: String,
     settings: &Settings,
 ) -> Vec<ModelChoice> {
-    let (mut choices, others): (Vec<_>, Vec<_>) =
-        chosen.into_iter().partition(|c| c.provider == primary);
-    if choices.is_empty() {
-        let Some(model) = settings.decisions_model(primary) else {
-            return Vec::new();
+    chosen.retain(|c| c.provider == provider);
+    if chosen.is_empty() {
+        let (model, method) = match settings.decisions_model(&provider) {
+            Some(default) => (default.to_owned(), Method::Decisions),
+            None => (model, Method::Json),
         };
-        choices.push(ModelChoice {
-            provider: primary.to_owned(),
-            model: model.to_owned(),
-            method: Method::Decisions,
+        chosen.push(ModelChoice {
+            provider,
+            model,
+            method,
         });
     }
-    choices.extend(
-        others
-            .into_iter()
-            .filter(|c| fallbacks.contains(&c.provider)),
-    );
-    choices
+    chosen
 }
 
 /// 一次檢查的結果；`probability` 為 `None` 表示檢查沒有成功（放行）。
@@ -430,6 +423,10 @@ async fn probability(
     if let Some(route) = route {
         return route.probability(&input, settings.timeout).await;
     }
+    // 教室的學生訊息只用教師自己的 key 檢查；沒有可用的就放行，不改用系統 key
+    if classroom.is_some() && state.config.classroom_ai_routing {
+        return Err(AiError::classified(Failure::ClassroomUnavailable));
+    }
     within(settings.timeout, async {
         let route = state
             .ai_for_conversation(classroom, Some(conversation.id))
@@ -525,11 +522,11 @@ mod tests {
     }
 
     #[test]
-    fn classrooms_only_get_models_of_providers_the_teacher_chose() {
-        let model = |provider: &str, model: &str| ModelChoice {
+    fn classrooms_only_get_models_of_their_own_provider() {
+        let model = |provider: &str, model: &str, method| ModelChoice {
             provider: provider.into(),
             model: model.into(),
-            method: Method::Decisions,
+            method,
         };
         let settings = Settings {
             threshold: 0.5,
@@ -537,31 +534,21 @@ mod tests {
             gemini_decisions_model: Some("default".into()),
             openai_decisions_model: None,
         };
-        let chosen = vec![
-            model("openai", "o"),
-            model("gemini", "g1"),
-            model("deepseek", "d"),
-            model("gemini", "g2"),
-        ];
-        let choices = |primary, fallbacks: &[&str]| {
-            let fallbacks: Vec<String> = fallbacks.iter().map(|f| f.to_string()).collect();
-            classroom_choices(chosen.clone(), primary, &fallbacks, &settings)
-                .into_iter()
-                .map(|c| c.model)
-                .collect::<Vec<_>>()
+        let choices = |chosen, provider: &str| {
+            classroom_choices(chosen, provider.into(), "classroom".into(), &settings)
         };
-        assert_eq!(choices("gemini", &[]), ["g1", "g2"]);
-        // 教師的主模型供應商先試，教師設為備援的供應商排在後面
-        assert_eq!(choices("gemini", &["openai"]), ["g1", "g2", "o"]);
-        assert!(choices("anthropic", &["gemini"]).is_empty());
+        let g1 = model("gemini", "g1", Method::Decisions);
+        let g2 = model("gemini", "g2", Method::Json);
+        let openai = model("openai", "o", Method::Json);
+        let chosen = vec![openai.clone(), g1.clone(), g2.clone()];
+        assert_eq!(choices(chosen.clone(), "gemini"), [g1, g2]);
         assert_eq!(
-            classroom_choices(
-                vec![model("openai", "o")],
-                "gemini",
-                &["openai".into()],
-                &settings
-            ),
-            [model("gemini", "default"), model("openai", "o")]
+            choices(vec![openai], "gemini"),
+            [model("gemini", "default", Method::Decisions)]
+        );
+        assert_eq!(
+            choices(chosen, "deepseek"),
+            [model("deepseek", "classroom", Method::Json)]
         );
     }
 
