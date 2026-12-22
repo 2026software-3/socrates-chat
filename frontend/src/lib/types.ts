@@ -422,6 +422,13 @@ export type SystemAiKey = {
   unreported_requests_30d: number
 }
 
+export interface OffTopicModelItem {
+  provider: string
+  provider_name: string
+  model: string
+  method: 'decisions' | 'json'
+}
+
 export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
@@ -433,6 +440,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: (OffTopicModelItem & { fallbacks: OffTopicModelItem[] }) | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

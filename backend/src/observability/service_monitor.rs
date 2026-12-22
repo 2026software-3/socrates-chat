@@ -1366,6 +1366,7 @@ mod tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            off_topic: None,
             language_guard: crate::ai::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_secs(1),
             ai_total_timeout: Duration::from_secs(3),
