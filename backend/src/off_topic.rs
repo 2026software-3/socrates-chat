@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::{AiError, StructuredRequest},
+    ai::{AiError, StructuredRequest, route::OffTopicRoute},
     chat::{Conversation, Message},
     observability::diagnostics::{AiActivity, Failure},
 };
@@ -71,6 +71,77 @@ impl Settings {
     }
 }
 
+/// 怎麼呼叫判斷用的模型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// 決策 API：直接回傳機率，不產生文字
+    Decisions,
+    /// 一般模型：以結構化 JSON 輸出回傳機率
+    Json,
+}
+
+impl Method {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Decisions => "decisions",
+            Self::Json => "json",
+        }
+    }
+}
+
+/// 管理者選的判斷模型；沒有設定時照 `Settings` 的預設。
+#[derive(Debug, Clone)]
+pub(crate) struct ModelChoice {
+    pub provider: String,
+    pub model: String,
+    pub method: Method,
+}
+
+pub(crate) async fn model_choice(pool: &PgPool) -> Result<Option<ModelChoice>, sqlx::Error> {
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT provider, model, method FROM off_topic_model")
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(provider, model, method)| ModelChoice {
+        provider,
+        model,
+        method: if method == Method::Decisions.as_str() {
+            Method::Decisions
+        } else {
+            Method::Json
+        },
+    }))
+}
+
+pub(crate) async fn set_model_choice(
+    db: impl sqlx::PgExecutor<'_>,
+    actor: Uuid,
+    choice: &ModelChoice,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO off_topic_model (provider, model, method, updated_by)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (singleton) DO UPDATE
+            SET provider = $1, model = $2, method = $3, updated_by = $4, updated_at = now()",
+    )
+    .bind(&choice.provider)
+    .bind(&choice.model)
+    .bind(choice.method.as_str())
+    .bind(actor)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// 清除設定；原本有設定才回傳它的供應商。
+pub(crate) async fn clear_model_choice(
+    db: impl sqlx::PgExecutor<'_>,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("DELETE FROM off_topic_model RETURNING provider")
+        .fetch_optional(db)
+        .await
+}
+
 /// 一次檢查的結果；`probability` 為 `None` 表示檢查沒有成功（放行）。
 pub(crate) struct Detection {
     probability: Option<f64>,
@@ -99,6 +170,15 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    /// 驗證模型用的固定內容，不含任何學生資料。
+    pub(crate) fn probe() -> Self {
+        Self {
+            topic: "Is lying always wrong?".into(),
+            question: "Can a lie be kind?".into(),
+            answer: "Yes, sometimes.".into(),
+        }
+    }
+
     /// `history` 是教學 LLM 的歷史（已排除被攔下的回合）；`new` 是還沒存進資料庫的學生訊息。
     /// 上一則 AI 訊息之後的學生訊息都算這次的回答。
     fn new(conversation: &Conversation, history: &[Message], new: Option<&str>) -> Self {
@@ -278,15 +358,20 @@ async fn probability(
     conversation: &Conversation,
     input: Input,
 ) -> Result<(f64, String), AiError> {
-    if let Some(classroom) = conversation.classroom_id
-        && let Some(target) = state.decisions_target(classroom, settings).await
+    let ai = match state
+        .off_topic_route(conversation.classroom_id, settings)
+        .await
     {
-        return target.probability(input).await;
-    }
-    let route = state
-        .ai_for_conversation(conversation.classroom_id, Some(conversation.id))
-        .await?;
-    let completion = route.ai.complete_json(request(&input)).await?;
+        Some(OffTopicRoute::Decisions(target)) => return target.probability(input).await,
+        Some(OffTopicRoute::Json(ai)) => ai,
+        None => {
+            state
+                .ai_for_conversation(conversation.classroom_id, Some(conversation.id))
+                .await?
+                .ai
+        }
+    };
+    let completion = ai.complete_json(request(&input)).await?;
     let probability = parse(&completion.content)
         .ok_or_else(|| AiError::invalid_output().with_model(&completion.model))?;
     Ok((probability, completion.model))

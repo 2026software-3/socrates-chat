@@ -55,10 +55,14 @@ fn client() -> Result<&'static reqwest::Client, AiError> {
     Ok(CLIENT.get_or_init(|| created))
 }
 
+pub(crate) fn supports(provider: &str) -> bool {
+    matches!(provider, "gemini" | "openai")
+}
+
 /// 機率與（輸入、輸出）token 數；供應商沒有回報用量時後者是 `None`。
 type Outcome = (f64, Option<(i64, i64)>);
 
-/// 呼叫端負責逾時。`base` 以 `/` 結尾；`provider` 是 `Settings::decisions_model` 支援的供應商。
+/// 呼叫端負責逾時。`base` 以 `/` 結尾；`provider` 須符合 `supports`。
 pub(crate) async fn probability(
     provider: &str,
     base: &str,

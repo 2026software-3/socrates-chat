@@ -4506,6 +4506,212 @@
         }
       }
     },
+    "/api/admin/system-ai/off-topic-model": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "設定離題檢查用的模型（儲存前驗證）",
+        "operationId": "set_off_topic_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffTopicModelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_provider、invalid_model、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed"
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "驗證太頻繁（key_test_rate_limited）"
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "清除離題檢查的模型設定（改用預設）",
+        "operationId": "clear_off_topic_model",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/system-ai/usage": {
       "get": {
         "tags": [
@@ -20331,6 +20537,49 @@
           "teacher_api_key_deleted"
         ]
       },
+      "OffTopicModel": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model",
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          }
+        }
+      },
+      "OffTopicModelBody": {
+        "type": "object",
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "example": "gemini-decision-2",
+            "maxLength": 200
+          },
+          "provider": {
+            "type": "string",
+            "example": "gemini"
+          }
+        },
+        "additionalProperties": false
+      },
       "Overall": {
         "type": "string",
         "enum": [
@@ -20347,6 +20596,7 @@
           "encryption_configured",
           "host_model",
           "keys",
+          "off_topic_enabled",
           "providers"
         ],
         "properties": {
@@ -20363,6 +20613,21 @@
             "items": {
               "$ref": "#/components/schemas/SystemKeyItem"
             }
+          },
+          "off_topic_enabled": {
+            "type": "boolean",
+            "description": "離題檢查有沒有啟用（`OFF_TOPIC_DETECTION_ENABLED`）"
+          },
+          "off_topic_model": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OffTopicModel",
+                "description": "管理者選的離題檢查模型；沒有設定時用預設"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "providers": {
             "type": "array",

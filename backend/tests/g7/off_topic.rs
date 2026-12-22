@@ -2,14 +2,15 @@
 use crate::common;
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use axum::{Json, Router, http::StatusCode, routing::post};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
 use common::Script::*;
 use common::*;
 use serde_json::{Value, json};
@@ -18,6 +19,7 @@ use socrates_chat_backend::{
     classrooms::ai_store::{self, ModelRef},
     config::Config,
     off_topic::Settings,
+    system_ai::key_store,
     teacher_keys::{crypto::KeyCipher, store as keys},
 };
 use sqlx::PgPool;
@@ -420,44 +422,76 @@ async fn retrying_a_failed_reply_does_not_check_the_same_message_again(pool: PgP
 
 const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-/// 教室的主模型用 `provider`，啟用 `enabled` 這幾家的決策模型；
-/// 回傳學生送出一則訊息後看到的文字與 Decisions API 被呼叫的次數。
-async fn with_decisions_model(pool: PgPool, provider: &str, enabled: &[&str]) -> (String, usize) {
-    let gemini = provider == "gemini";
-    let hits = Arc::new(AtomicUsize::new(0));
-    let counter = hits.clone();
-    let fake = Router::new()
-        .route(
-            "/v1/decisions",
-            post(move |Json(body): Json<Value>| async move {
-                assert_eq!(body["model"], "decision-model");
-                counter.fetch_add(1, Ordering::SeqCst);
-                Json(if gemini {
-                    json!({
-                        "answers": {"off_topic": {"type": "noul", "noul": 0.9, "confidence": 0.9}},
-                        "usage": {"total_input_tokens": 819, "total_output_tokens": 0},
-                    })
-                } else {
-                    json!({"answers": [
-                        {"type": "predicate", "name": "off_topic", "probability": 0.9}
-                    ]})
+/// 供應商收到的一次判斷請求：（呼叫方式, 模型, key）。
+type Call = (&'static str, String, String);
+
+struct Check<'a> {
+    /// 教室的主模型供應商；`None` 是過渡中的教室（系統 key）
+    classroom: Option<&'a str>,
+    /// 部署預設啟用決策模型的供應商
+    defaults: &'a [&'a str],
+    /// 管理者選的（供應商、模型、呼叫方式）
+    chosen: Option<(&'a str, &'a str, &'a str)>,
+}
+
+/// 學生送出一則訊息，回傳看到的文字與供應商收到的判斷請求。
+/// 每家供應商都有教師 key（`teacher-…`）與系統 key（`system-…`）可用。
+async fn check_with(pool: &PgPool, case: Check<'_>) -> (String, Vec<Call>) {
+    let calls: Arc<Mutex<Vec<Call>>> = Arc::default();
+    let record = |method: &'static str| {
+        let calls = calls.clone();
+        move |headers: HeaderMap, Json(body): Json<Value>| async move {
+            let gemini = headers.get("x-goog-api-key");
+            let key = gemini
+                .or(headers.get("authorization"))
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .trim_start_matches("Bearer ")
+                .to_owned();
+            let model = body["model"].as_str().unwrap().to_owned();
+            calls.lock().unwrap().push((method, model, key));
+            Json(if method == "json" {
+                json!({
+                    "id": "x", "object": "chat.completion", "model": "m",
+                    "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                        "role": "assistant", "content": "{\"off_topic_probability\":0.9}"
+                    }}],
+                    "usage": {"prompt_tokens": 9, "completion_tokens": 1, "total_tokens": 10},
                 })
-            }),
-        )
+            } else if gemini.is_some() {
+                json!({
+                    "answers": {"off_topic": {"type": "noul", "noul": 0.9, "confidence": 0.9}},
+                    "usage": {"total_input_tokens": 819, "total_output_tokens": 0},
+                })
+            } else {
+                json!({"answers": [
+                    {"type": "predicate", "name": "off_topic", "probability": 0.9}
+                ]})
+            })
+        }
+    };
+    let fake = Router::new()
+        .route("/v1/decisions", post(record("decisions")))
+        .route("/v1/chat/completions", post(record("json")))
         .fallback(|| async { StatusCode::BAD_REQUEST });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, fake).await.unwrap() });
 
-    register_fixture_pool(&pool);
+    register_fixture_pool(pool);
     let cipher = Arc::new(KeyCipher::parse(ENC).unwrap());
     let mut config = guarded();
     config.teacher_key_cipher = Some(cipher.clone());
     config.classroom_ai_routing = true;
     let settings = config.off_topic.as_mut().unwrap();
-    let model = |p| enabled.contains(&p).then(|| "decision-model".to_string());
-    settings.gemini_decisions_model = model("gemini");
-    settings.openai_decisions_model = model("openai");
+    let default = |p| {
+        case.defaults
+            .contains(&p)
+            .then(|| "default-model".to_string())
+    };
+    settings.gemini_decisions_model = default("gemini");
+    settings.openai_decisions_model = default("openai");
     let app = app(AppState::new(
         pool.clone(),
         config,
@@ -469,48 +503,69 @@ async fn with_decisions_model(pool: PgPool, provider: &str, enabled: &[&str]) ->
     let classroom: Uuid = a.classroom.parse().unwrap();
     let owner: Uuid = sqlx::query_scalar("SELECT created_by FROM classrooms WHERE id = $1")
         .bind(classroom)
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await
         .unwrap();
     let conv = start_conversation(&app, &a).await;
     for p in ["openai", "gemini"] {
-        keys::add(
-            &pool,
-            &cipher,
-            owner,
-            p,
-            &format!("synthetic-{p}-key-1111-2222-3333"),
-        )
-        .await
-        .unwrap();
+        let teacher = format!("teacher-{p}-key-1111-2222-3333");
+        keys::add(pool, &cipher, owner, p, &teacher).await.unwrap();
+        let system = format!("system-{p}-key-1111-2222-3333");
+        key_store::add(pool, &cipher, owner, p, &system)
+            .await
+            .unwrap();
     }
-    let model = ModelRef {
-        provider: provider.into(),
-        model: "classroom-model".into(),
-    };
-    ai_store::set(&pool, classroom, model, vec![])
-        .await
-        .unwrap();
+    match case.classroom {
+        Some(provider) => {
+            let model = ModelRef {
+                provider: provider.into(),
+                model: "classroom-model".into(),
+            };
+            ai_store::set(pool, classroom, model, vec![]).await.unwrap();
+        }
+        None => {
+            sqlx::query("UPDATE classrooms SET ai_transitional = true")
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+    if let Some((provider, model, method)) = case.chosen {
+        sqlx::query("INSERT INTO off_topic_model (provider, model, method) VALUES ($1, $2, $3)")
+            .bind(provider)
+            .bind(model)
+            .bind(method)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
     let (_, events) = student_says_events(&app, &a, &conv, "晚餐吃什麼").await;
-    (text(&events.unwrap()), hits.load(Ordering::SeqCst))
+    let calls = calls.lock().unwrap().clone();
+    (text(&events.unwrap()), calls)
+}
+
+fn call(method: &'static str, model: &str, key: &str) -> Call {
+    (method, model.into(), format!("{key}-key-1111-2222-3333"))
 }
 
 #[sqlx::test]
-async fn openai_classrooms_use_the_configured_decisions_model(pool: PgPool) {
+async fn classrooms_use_the_default_decision_model_of_their_own_provider(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("gemini"),
+            defaults: &["gemini"],
+            chosen: None,
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
     assert_eq!(
-        with_decisions_model(pool, "openai", &["openai"]).await,
-        (WARNING.to_string(), 1)
-    );
-}
-
-#[sqlx::test]
-async fn gemini_classrooms_use_the_decision_model_and_record_its_usage(pool: PgPool) {
-    assert_eq!(
-        with_decisions_model(pool.clone(), "gemini", &["gemini"]).await,
-        (WARNING.to_string(), 1)
+        calls,
+        [call("decisions", "default-model", "teacher-gemini")]
     );
     let usage: (String, i64, i64) = sqlx::query_as(
-        "SELECT provider, requests, input_tokens FROM teacher_key_usage WHERE model = 'decision-model'",
+        "SELECT provider, requests, input_tokens FROM teacher_key_usage WHERE model = 'default-model'",
     )
     .fetch_one(&pool)
     .await
@@ -518,11 +573,93 @@ async fn gemini_classrooms_use_the_decision_model_and_record_its_usage(pool: PgP
     assert_eq!(usage, ("gemini".to_string(), 1, 819));
 }
 
-/// 教師選的供應商沒有啟用決策模型時，就算有別家的 key，學生內容也不送去別家。
 #[sqlx::test]
-async fn a_decision_model_of_another_provider_is_never_used(pool: PgPool) {
+async fn openai_classrooms_can_have_a_default_decision_model_too(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("openai"),
+            defaults: &["openai"],
+            chosen: None,
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
     assert_eq!(
-        with_decisions_model(pool, "gemini", &["openai"]).await,
-        (String::new(), 0)
+        calls,
+        [call("decisions", "default-model", "teacher-openai")]
     );
+}
+
+/// 管理者選的供應商與教室相同：用管理者選的模型，但付費與送出的都是教師自己的 key。
+#[sqlx::test]
+async fn the_chosen_model_applies_to_classrooms_of_the_same_provider(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("openai"),
+            defaults: &["openai"],
+            chosen: Some(("openai", "chosen-model", "json")),
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(calls, [call("json", "chosen-model", "teacher-openai")]);
+}
+
+/// 教師選了別家供應商：不把學生內容送到管理者選的那一家，也不用系統 key。
+#[sqlx::test]
+async fn the_chosen_provider_never_sees_classrooms_of_another_provider(pool: PgPool) {
+    let (_, calls) = check_with(
+        &pool,
+        Check {
+            classroom: Some("openai"),
+            defaults: &["gemini"],
+            chosen: Some(("gemini", "chosen-model", "decisions")),
+        },
+    )
+    .await;
+    // 退回教室原本的模型與教師 key；學生之後的教學回覆也只送同一家
+    assert_eq!(
+        calls.first(),
+        Some(&call("json", "classroom-model", "teacher-openai"))
+    );
+    assert!(calls.iter().all(|c| c.2.starts_with("teacher-openai")));
+}
+
+#[sqlx::test]
+async fn system_conversations_use_the_chosen_model_with_the_system_key(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: None,
+            defaults: &["gemini"],
+            chosen: Some(("gemini", "chosen-model", "decisions")),
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(calls, [call("decisions", "chosen-model", "system-gemini")]);
+    let usage: (String, i64) = sqlx::query_as(
+        "SELECT provider, input_tokens FROM system_ai_usage WHERE model = 'chosen-model'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(usage, ("gemini".to_string(), 819));
+}
+
+#[sqlx::test]
+async fn a_chosen_general_model_answers_with_json(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            classroom: None,
+            defaults: &[],
+            chosen: Some(("openai", "chosen-model", "json")),
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(calls, [call("json", "chosen-model", "system-openai")]);
 }

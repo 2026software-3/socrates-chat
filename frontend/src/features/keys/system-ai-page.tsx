@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ModelFields, whereLabel } from '@/features/keys/ai-settings-page'
+import { OffTopicModelForm } from '@/features/keys/off-topic-model-form'
 import { StatusBadge } from '@/features/keys/keys-page'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -145,6 +146,7 @@ export function SystemAiPage() {
           <Tabs defaultValue="model" className="gap-4">
             <TabsList variant="line" aria-label={t('systemAi.tabs')}>
               <TabsTrigger value="model">{t('systemAi.tab.model')}</TabsTrigger>
+              <TabsTrigger value="off-topic">{t('systemAi.tab.offTopic')}</TabsTrigger>
               <TabsTrigger value="keys">{t('systemAi.tab.keys')}</TabsTrigger>
               <TabsTrigger value="usage">{t('systemAi.tab.usage')}</TabsTrigger>
             </TabsList>
@@ -254,6 +256,16 @@ export function SystemAiPage() {
                 </div>
                 <p className="text-muted-foreground text-xs">{t('systemAi.model.note')}</p>
               </form>
+            </TabsContent>
+            <TabsContent value="off-topic" className="space-y-4">
+              <OffTopicModelForm
+                overview={overview}
+                listPath={`${BASE}/models`}
+                busy={busy !== undefined}
+                saving={busy === 'off-topic'}
+                onSave={(value, saved) => void run('off-topic', () => api.put(`${BASE}/off-topic-model`, value), t('systemAi.offTopic.saved'), saved)}
+                onClear={(cleared) => void run('off-topic-clear', () => api.delete(`${BASE}/off-topic-model`), t('systemAi.offTopic.cleared'), cleared)}
+              />
             </TabsContent>
             <TabsContent value="keys" className="space-y-6">
               <section className="space-y-2">
