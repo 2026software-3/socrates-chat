@@ -236,6 +236,12 @@ impl AiError {
         self.provider_code.as_deref() == Some(SCHEMA_IGNORED)
     }
 
+    /// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
+    /// 其他 4xx 是金鑰、額度或限流，不是格式問題。
+    pub(crate) fn rejects_schema(&self) -> bool {
+        matches!(self.http_status, Some(400 | 422)) || self.is_schema_ignored()
+    }
+
     pub const fn classified(class: crate::observability::diagnostics::Failure) -> Self {
         Self {
             class,
@@ -1871,6 +1877,43 @@ pub async fn collect_background(
     total: std::time::Duration,
 ) -> Result<String, AiError> {
     collect(ai, req, total, total).await
+}
+
+/// 背景工作要一個符合 `req.schema` 的 JSON 值，回傳原始文字，由呼叫端驗證內容。格式由供應商的結構化輸出保證；
+/// 供應商（教師選的模型不一定支援）拒絕 schema 時，把 schema 寫進提示、改用一般文字再要一次。
+/// 兩次合計不超過 `total`。
+pub async fn collect_json(
+    ai: &dyn AiProvider,
+    req: StructuredRequest,
+    total: std::time::Duration,
+) -> Result<String, AiError> {
+    let attempt = async {
+        match ai.complete_json(req.clone()).await {
+            Ok(done) => Ok(done.content),
+            Err(error) if error.rejects_schema() => {
+                tracing::warn!(
+                    http_status = ?error.http_status,
+                    schema = req.name,
+                    "provider rejected the JSON schema; asking for JSON in the prompt instead"
+                );
+                let text = AiRequest {
+                    system: format!(
+                        "{}\nReturn only one JSON value that matches this JSON Schema, with no other text: {}",
+                        req.system, req.schema
+                    ),
+                    messages: vec![ChatTurn {
+                        role: ChatRole::User,
+                        content: req.input.to_string(),
+                    }],
+                };
+                collect_background(ai, text, total).await
+            }
+            Err(error) => Err(error),
+        }
+    };
+    tokio::time::timeout(total, attempt)
+        .await
+        .map_err(|_| AiError::classified(crate::observability::diagnostics::Failure::Timeout))?
 }
 
 fn is_cjk(c: char) -> bool {

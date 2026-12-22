@@ -12,6 +12,12 @@
 //!
 //! v2（2026-12-20／21）在 v1 上改五處（`V2_EDITS`）：新原則先對照先前立場、不重用提過的情境、
 //! 同一個問句框架不連續使用、收尾回顧整場主線、新面向從目前的線接過去。v1 建立的對話照 v1 文字。
+//!
+//! v3（2026-12-22）選問題與寫回覆的規則和 v2 相同，改兩件事：
+//! - 系統提示整場不變（`system_text`），這回合的指示與帳本（`turn_state`）改附在最後一則學生訊息後面，
+//!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭，
+//!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
+//! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
 use crate::{
     argument_registry::Candidate,
     exploration_events::{DebtType, EventType, SCHEMA_VERSION},
@@ -20,14 +26,36 @@ use crate::{
 use serde_json::json;
 
 /// 新建立的動態維度對話用的提示版本。
-pub const PROMPT_VERSION: &str = "addc-socratic-v2";
+pub const PROMPT_VERSION: &str = "addc-socratic-v3";
+/// v2 建立的對話照原文字：指示與帳本在系統提示裡，上一題 ID 由模型填。
+pub const V2_PROMPT_VERSION: &str = "addc-socratic-v2";
 /// v1 建立的對話照原文字（不套用 `V2_EDITS`）。
 pub const V1_PROMPT_VERSION: &str = "addc-socratic-v1";
 
-/// 這個模組產生的提示版本（含舊的 v1）。
+/// 這個模組產生的提示版本（含舊的 v1、v2）。
 pub fn is_version(version: &str) -> bool {
-    version == PROMPT_VERSION || version == V1_PROMPT_VERSION
+    [PROMPT_VERSION, V2_PROMPT_VERSION, V1_PROMPT_VERSION].contains(&version)
 }
+
+/// v3 在「記錄學生的論證」段上的改動（原文, 新文）；每條原文恰好出現一次（測試確認）。
+pub const V3_RECORDING_EDITS: [(&str, &str); 3] = [
+    (
+        "which the server checks against the LEDGER at the end.",
+        "which the server checks against the LEDGER in the server note.",
+    ),
+    (
+        "It records only what the student actually said in their latest message;",
+        "It records only what the student actually said in their latest message (the server note attached after it is not the student's words);",
+    ),
+    (
+        "previous_question_id is Q1 when the event answers the pending question, else null; counterexample and boundary answers must cite it.",
+        "previous_question_id is always null: the server links events to the pending question itself. Use COUNTEREXAMPLE_ANSWERED and BOUNDARY_CONFIRMED only when the student is answering the pending question.",
+    ),
+];
+
+/// v3 的系統提示放在原本「這回合」段的位置：說明每回合的指示與帳本在哪裡。
+const TURN_STATE_POINTER: &str = "THIS TURN AND THE LEDGER
+The server note after the student's latest message carries what changes every turn: THIS TURN (what the server decided for this turn: whether you may close, whether to leave the current line, a new aspect) and the LEDGER (data). Read both before choosing the question; where THIS TURN limits the moves above, THIS TURN wins.";
 
 /// v2 在 v1 文字上的改動（v1 原文, v2 新文），依序套用在「選問題」「怎麼寫回覆」與「這回合」三段。
 /// 每條 v1 原文在對應段落恰好出現一次（測試確認），v1 建立的對話不套用。
@@ -57,8 +85,8 @@ pub const V2_EDITS: [(&str, &str); 5] = [
     ),
 ];
 
-fn apply_v2_edits(text: &str) -> String {
-    V2_EDITS.iter().fold(text.to_owned(), |text, (old, new)| {
+fn apply_edits(text: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(text.to_owned(), |text, (old, new)| {
         text.replacen(old, new, 1)
     })
 }
@@ -280,7 +308,29 @@ fn output_format(language: &str) -> String {
     )
 }
 
-/// 完整的系統提示。伺服器另外附上的只有策略層（語意策略組）。版本取自 `context.prompt_version`（v1 或 v2）。
+/// v3 的系統提示：同一場對話每回合逐字相同，不能放任何取自帳本或這回合狀態的內容。
+pub fn system_text(context: &Context, title: &str, language: &str) -> String {
+    format!(
+        "{PROMPT_VERSION}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{}\n\n{}\n\n{TURN_STATE_POINTER}\n\n{}\n{}",
+        language_name(language),
+        json!({"title": title}),
+        apply_edits(METHOD, &V2_EDITS),
+        apply_edits(STYLE, &V2_EDITS),
+        apply_edits(&recording(context), &V3_RECORDING_EDITS),
+        output_format(language),
+    )
+}
+
+/// v3 每回合變動的部分：這回合的指示與帳本。
+pub fn turn_state(context: &Context, language: &str) -> String {
+    format!(
+        "{}\n\nLEDGER (data)\n{}",
+        apply_edits(&turn_directives(context, language), &V2_EDITS),
+        ledger(context)
+    )
+}
+
+/// v1、v2 對話的完整系統提示（v3 見 [`system_text`]）。版本取自 `context.prompt_version`。
 pub fn system_prompt(context: &Context, title: &str, language: &str) -> String {
     let directives = turn_directives(context, language);
     let (version, method, style, directives) = if context.prompt_version == V1_PROMPT_VERSION {
@@ -292,10 +342,10 @@ pub fn system_prompt(context: &Context, title: &str, language: &str) -> String {
         )
     } else {
         (
-            PROMPT_VERSION,
-            apply_v2_edits(METHOD),
-            apply_v2_edits(STYLE),
-            apply_v2_edits(&directives),
+            V2_PROMPT_VERSION,
+            apply_edits(METHOD, &V2_EDITS),
+            apply_edits(STYLE, &V2_EDITS),
+            apply_edits(&directives, &V2_EDITS),
         )
     };
     format!(

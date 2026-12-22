@@ -298,8 +298,15 @@ async fn phase_a_saves_strategy_feedback_without_extra_calls_and_keeps_it_owner_
         assert!(requests[0].system.contains("PHASE_A_SEMANTIC_STRATEGY"));
         assert!(
             requests[1]
-                .system
+                .messages
+                .last()
+                .unwrap()
+                .content
                 .contains("Understand the reason without changing the position")
+        );
+        assert_eq!(
+            requests[0].system, requests[1].system,
+            "the system prompt stays cacheable across turns"
         );
         assert!(requests[1].messages.len() <= 12);
     }

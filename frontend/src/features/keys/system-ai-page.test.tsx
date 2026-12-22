@@ -259,7 +259,7 @@ describe('SystemAiPage', () => {
       noModelList,
       http.put('/api/admin/system-ai/off-topic-model', async ({ request }) => {
         bodies.push(await request.json())
-        data = { ...data, off_topic_model: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', method: 'json' } }
+        data = { ...data, off_topic_model: { provider: 'openai', provider_name: 'OpenAI', model: 'gpt-x', method: 'json', fallbacks: [] } }
         return HttpResponse.json(data)
       }),
       http.delete('/api/admin/system-ai/off-topic-model', () => {
@@ -277,11 +277,56 @@ describe('SystemAiPage', () => {
     await user.type(screen.getByLabelText('模型 ID'), ' gpt-x ')
     await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
     expect(await screen.findByText('已儲存離題檢查的模型。')).toBeInTheDocument()
-    expect(bodies).toEqual([{ provider: 'openai', model: 'gpt-x' }])
+    expect(bodies).toEqual([{ provider: 'openai', model: 'gpt-x', fallbacks: [] }])
     expect(await screen.findByText(/目前使用 OpenAI／gpt-x（一般模型）/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '改用預設' }))
     expect(await screen.findByText(/目前使用預設/)).toBeInTheDocument()
     expect(screen.getByLabelText('模型 ID')).toHaveValue('')
+  })
+
+  it('edits the ordered off-topic fallbacks and names the one that failed', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      noModelList,
+      http.put('/api/admin/system-ai/off-topic-model', async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ error: { code: 'model_not_found', message: '找不到這個模型', target: 'fallback_2' } }, { status: 400 })
+      }),
+    )
+    await open(
+      overview({
+        keys: [key],
+        off_topic_model: {
+          provider: 'openai',
+          provider_name: 'OpenAI',
+          model: 'main',
+          method: 'decisions',
+          fallbacks: [{ provider: 'anthropic', provider_name: 'Anthropic', model: 'first', method: 'json' }],
+        },
+      }),
+    )
+    await goTo('離題檢查')
+    expect(await screen.findByText(/OpenAI／main（決策模型）.*Anthropic／first（一般模型）/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '新增備援' }))
+    expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('供應商', { selector: '#off-topic-fallback-2-provider' }), 'openai')
+    await user.type(screen.getByLabelText('模型 ID', { selector: '#off-topic-fallback-2-model' }), ' second ')
+    await user.click(screen.getByRole('button', { name: '上移備援 2' }))
+    await user.click(screen.getByRole('button', { name: '驗證並儲存' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('備援 2：供應商找不到這個模型')
+    expect(bodies).toEqual([
+      {
+        provider: 'openai',
+        model: 'main',
+        fallbacks: [
+          { provider: 'openai', model: 'second' },
+          { provider: 'anthropic', model: 'first' },
+        ],
+      },
+    ])
+    // 沒存成功時保留編輯內容
+    expect(screen.getByLabelText('模型 ID', { selector: '#off-topic-fallback-1-model' })).toHaveValue(' second ')
   })
 
   it('shows why the off-topic model could not be saved', async () => {
