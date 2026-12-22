@@ -28,8 +28,10 @@ pub async fn initialize(
 
 pub const LOCAL_RULE_VERSION: &str = "addc-local-v0.2.3";
 pub const LEGACY_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.3";
-/// 新建立的動態維度對話用的提示（`exploration_socratic`，2026-12-20 重寫；v2 同日加兩條規則）。
+/// 新建立的動態維度對話用的提示（`exploration_socratic`，2026-12-20 重寫；v3 把每回合的狀態移出系統提示）。
 pub const LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::PROMPT_VERSION;
+/// `addc-socratic-v2` 建立的對話照 v2 文字。
+pub const SOCRATIC_V2_LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::V2_PROMPT_VERSION;
 /// `addc-socratic-v1` 建立的對話照 v1 文字。
 pub const SOCRATIC_V1_LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::V1_PROMPT_VERSION;
 /// v0.2.11（2026-12-20）：提問方式比照維度對話 v23／v24。改版前建立的對話照原樣保留（`legacy_prompt`）。
@@ -46,6 +48,7 @@ fn uses_local_references(context: &Context) -> bool {
             ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
             OPEN_QUESTION_LOCAL_PROMPT_VERSION,
             SOCRATIC_V1_LOCAL_PROMPT_VERSION,
+            SOCRATIC_V2_LOCAL_PROMPT_VERSION,
             LOCAL_PROMPT_VERSION,
         ]
         .contains(&context.prompt_version.as_str())
@@ -148,11 +151,13 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
                 ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
                 OPEN_QUESTION_LOCAL_PROMPT_VERSION,
                 SOCRATIC_V1_LOCAL_PROMPT_VERSION,
+                SOCRATIC_V2_LOCAL_PROMPT_VERSION,
                 LOCAL_PROMPT_VERSION,
                 crate::exploration_strategy::LEGACY_PROMPT_VERSION,
                 crate::exploration_strategy::ACKNOWLEDGING_PROMPT_VERSION,
                 crate::exploration_strategy::OPEN_QUESTION_PROMPT_VERSION,
                 crate::exploration_strategy::SOCRATIC_V1_PROMPT_VERSION,
+                crate::exploration_strategy::SOCRATIC_V2_PROMPT_VERSION,
                 crate::exploration_strategy::PROMPT_VERSION,
             ]
             .contains(&prompt_version.as_str()))
@@ -527,11 +532,79 @@ pub fn context_complete(r: &Registry) -> bool {
     compact.to_string().chars().count() <= 2000
 }
 
-/// 動態維度的系統提示詞。新對話用 `exploration_socratic`；改版前建立的對話照原提示（`legacy_prompt`）。
+/// 這個提示版本把每回合變動的狀態放在最後一則學生訊息後的提醒，系統提示整場不變（`addc-socratic-v3` 起）。
+/// 這些版本的上一題 ID 也由伺服器綁定，兩組對話同一套規則。
+fn separates_turn_state(version: &str) -> bool {
+    version == LOCAL_PROMPT_VERSION || version == crate::exploration_strategy::PROMPT_VERSION
+}
+
+/// 一回合的提示：`system` 是系統提示；`turn_state` 是要附在最後一則學生訊息後的內容（見 [`attach_turn_state`]），
+/// 舊版提示沒有這一段。
+pub struct LocalPrompt {
+    pub system: String,
+    pub turn_state: Option<String>,
+}
+
+/// 動態維度的提示，依版本決定每回合的狀態放哪裡。策略組＝對照組逐字不變，系統提示與提醒各接上一段有標記的策略層。
+pub fn local_prompt_parts(context: &Context, title: &str, language: &str) -> LocalPrompt {
+    if !separates_turn_state(&context.prompt_version) {
+        return LocalPrompt {
+            system: local_prompt(context, title, language),
+            turn_state: None,
+        };
+    }
+    let mut base = context.clone();
+    base.registry.strategy = None;
+    let strategy = context.registry.strategy.as_ref();
+    let language = strategy
+        .and_then(|s| s.policy.test_response_language.as_deref())
+        .unwrap_or(language);
+    let mut system = crate::exploration_socratic::system_text(&base, title, language);
+    let mut turn_state = crate::exploration_socratic::turn_state(&base, language);
+    if strategy.is_some() {
+        use crate::exploration_strategy::{LAYER_END, LAYER_START, rules, turn_state as state};
+        let version = &context.prompt_version;
+        system.push_str(&format!(
+            "{LAYER_START} {version}{}{LAYER_END}",
+            rules(context)
+        ));
+        turn_state.push_str(&format!(
+            "{LAYER_START} {version}{}{LAYER_END}",
+            state(context)
+        ));
+    }
+    LocalPrompt {
+        system,
+        turn_state: Some(turn_state),
+    }
+}
+
+/// 把這回合的狀態包進系統提醒、附在最後一則學生訊息後面，並在系統提示寫明只信任這個標籤。
+/// 只在請求裡，不寫進對話紀錄。`tag` 用 [`crate::chat::dimension_dialogue::note_tag`]，同一場對話固定，系統提示才不會每回合改變。
+pub fn attach_turn_state(req: &mut crate::ai::AiRequest, turn_state: &str, tag: &str) {
+    req.system.push_str("\n\n");
+    req.system
+        .push_str(&crate::chat::dimension_dialogue::note_rule(tag));
+    if let Some(last) = req.messages.last_mut() {
+        last.content.push_str("\n\n");
+        last.content
+            .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, turn_state));
+    }
+}
+
+/// 動態維度的完整提示文字，依模型讀到的順序。v3 起實際送出時分成兩處，見 [`local_prompt_parts`]。新對話用 `exploration_socratic`；改版前建立的對話照原提示（`legacy_prompt`）。
 ///
 /// 策略版本（staging A/B，#801）＝對照組的完整提示詞逐字不變，後面接上有頭尾標記的策略層；兩組的差別只在策略層。
 /// 舊版 v0.3.0 的策略對話維持原樣。
 pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
+    if separates_turn_state(&context.prompt_version) {
+        let parts = local_prompt_parts(context, title, language);
+        return format!(
+            "{}\n\n{}",
+            parts.system,
+            parts.turn_state.unwrap_or_default()
+        );
+    }
     if let Some(control) =
         crate::exploration_strategy::control_prompt_version(&context.prompt_version)
     {
@@ -577,7 +650,7 @@ pub fn parse_batch(context: &Context, raw: &serde_json::Value) -> Result<Batch, 
     crate::exploration_references::LocalReferences::new(&context.registry).decode(&mut resolved);
     let mut resolved: Batch = serde_json::from_value(resolved).map_err(|_| "invalid_schema")?;
     resolved.strategy_error = batch.strategy_error;
-    if phase_a {
+    if phase_a || separates_turn_state(&context.prompt_version) {
         // A reply answers the immediately preceding delivered server question.
         // The model supplies semantic evidence, never authoritative question IDs.
         for event in &mut resolved.events {
