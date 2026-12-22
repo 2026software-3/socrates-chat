@@ -65,7 +65,14 @@ export type StudentActivity = Activity & {
   completed: boolean
 }
 
-export type Available = { activities: StudentActivity[]; topics: Topic[] }
+export type StudentCatalogTopic = Topic & {
+  /** 題目書單中可用的書目數。 */
+  book_count: number
+  /** 本人對這題的個人練習場數，含已封存。 */
+  practice_count: number
+}
+
+export type Available = { activities: StudentActivity[]; topics: StudentCatalogTopic[] }
 
 export type ConversationStatus = 'active' | 'ended'
 
@@ -171,7 +178,21 @@ export type LocalizedText = { zh_tw: string; en: string; es: string }
 
 export type RadarDimension = { id: string; name: LocalizedText; description: LocalizedText }
 
+export type ExplorationView = {
+  /** null: uncapped axis evidence; absent: legacy cap 100. */
+  axis_cap?: number | null
+  schema_version: string
+  parameter_version: string | null
+  status: 'complete' | 'partial' | 'unavailable'
+  experimental: boolean
+  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[]; status: 'active' | 'superseded' }[]
+  remaining_questions: { id: string; branch_id: string; question: string; critical: boolean }[]
+  termination_reason: string | null
+}
+
 export type RadarView = {
+  exploration?: ExplorationView
+  /** Absent only for older servers; stance allows unknown (omitted) dimension scores. */
   scale?: 'legacy' | 'stance'
   status: RadarStatus
   retryable: boolean

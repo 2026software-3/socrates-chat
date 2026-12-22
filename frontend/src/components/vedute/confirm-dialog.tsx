@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AlertDialog as DialogPrimitive } from 'radix-ui'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -18,6 +18,8 @@ type Props = {
   error?: unknown
   onConfirm: () => void
   destructive?: boolean
+  /** 只是告知、沒有可取消的操作時隱藏「取消」，只留確認鈕（例如點數不足）。 */
+  acknowledgeOnly?: boolean
   /** 說明下方的摘要區塊（設計稿的灰底事實列）。 */
   children?: ReactNode
   onCloseAutoFocus?: (event: Event) => void
@@ -35,11 +37,18 @@ export function ConfirmDialog({
   error,
   onConfirm,
   destructive = false,
+  acknowledgeOnly = false,
   children,
   onCloseAutoFocus,
 }: Props) {
   const t = useT()
   const opener = useRef<HTMLElement | null>(null)
+  const confirmButton = useRef<HTMLButtonElement>(null)
+
+  // 沒有「取消」時，Radix 預設要聚焦的鈕不存在；打開時或中途改成只告知時，焦點放到確認鈕。
+  useEffect(() => {
+    if (open && acknowledgeOnly) confirmButton.current?.focus()
+  }, [open, acknowledgeOnly])
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next) }}>
@@ -47,8 +56,12 @@ export function ConfirmDialog({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <DialogPrimitive.Content
           className="fixed inset-x-6 top-1/2 z-50 mx-auto flex max-h-svh max-w-md -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-5 text-ink outline-none md:p-7"
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            if (acknowledgeOnly) {
+              event.preventDefault()
+              confirmButton.current?.focus()
+            }
           }}
           onCloseAutoFocus={(event) => {
             onCloseAutoFocus?.(event)
@@ -64,10 +77,13 @@ export function ConfirmDialog({
           {children ? <div className="type-note flex flex-col gap-1 bg-paper p-3">{children}</div> : null}
           {error ? <Alert kind="error">{errorText(t, error)}</Alert> : null}
           <div className="mt-2 flex flex-col-reverse gap-2 md:flex-row md:justify-end md:gap-3">
-            <DialogPrimitive.Cancel asChild>
-              <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
-            </DialogPrimitive.Cancel>
+            {acknowledgeOnly ? null : (
+              <DialogPrimitive.Cancel asChild>
+                <Button variant="quiet" disabled={pending}>{t('common.cancel')}</Button>
+              </DialogPrimitive.Cancel>
+            )}
             <Button
+              ref={confirmButton}
               variant={destructive ? 'destructive' : 'primary'}
               disabled={pending || confirmDisabled}
               onClick={onConfirm}

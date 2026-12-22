@@ -129,7 +129,7 @@ describe('complaint form', () => {
 })
 
 describe('report link in a conversation', () => {
-  it('links the conversation page to the form with the conversation id', async () => {
+  it('opens the form with the conversation id from the conversation page menu', async () => {
     const { makeDetail } = await import('@/features/chat/test-data')
     mockMe(makeMe({ student: true }))
     server.use(
@@ -137,7 +137,11 @@ describe('report link in a conversation', () => {
       http.get('/api/conversations/c1/summary', () => apiError(404, 'not_found')),
     )
     renderApp(null, { route: '/conversations/c1' })
-    const link = await screen.findByRole('link', { name: '回報此對話的問題' })
-    expect(link).toHaveAttribute('href', '/complaint?conversation=c1')
+    // 進行中的對話把回報收在頁首的「更多操作」裡（#1025）
+    await userEvent.click(await screen.findByRole('button', { name: '更多操作' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: '回報此對話的問題' }))
+    expect(await screen.findByLabelText('問題描述')).toBeInTheDocument()
+    // 帶著對話 id 時表單才會註明「不含對話內容」
+    expect(screen.getByText(/不含對話內容/)).toBeInTheDocument()
   })
 })

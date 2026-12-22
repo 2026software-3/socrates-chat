@@ -1,7 +1,6 @@
 //! 同一場對話同時間只允許一條回覆串流：開始前在資料庫原子 claim（`generating_since`），
 //! 結束時釋放；服務異常中斷造成的殘留 claim 會在逾時上限後視為過期。
-use crate::off_topic_runtime::GuardDecision;
-use chrono::{DateTime, Utc};
+
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -29,13 +28,13 @@ use crate::{
     AppState,
     ai::json_reply::ReplySplitter,
     ai::{
-        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta,
-        build_system_prompt, closing_instruction, continuation_instruction,
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, MetaSplitter, PromptContext,
+        TurnMeta, build_system_prompt, closing_instruction, continuation_instruction,
         continuation_instruction_structured, language_instruction, language_retry_instruction,
         rules_version,
     },
     auth::RequireStudent,
-    chat::{Conversation, Message, heard_only, load_messages},
+    chat::{Conversation, Message, heard_only, load_ai_history},
     error::ApiError,
     mutex::lock,
     observability::diagnostics::{self, AiActivity, Failure},
@@ -171,30 +170,24 @@ impl LiveReplies {
 }
 
 /// 嘗試取得這場對話的「正在產生回覆」權利；已有進行中的回覆時回傳 `false`。
-pub async fn claim_generation(
-    state: &AppState,
-    id: Uuid,
-) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
-    sqlx::query_scalar(concat!(
+pub async fn claim_generation(state: &AppState, id: Uuid) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(concat!(
         "UPDATE conversations SET generating_since = now()
          WHERE id = $1 AND status = 'active' AND ",
         generation_unclaimed!(),
-        " RETURNING generating_since",
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
-    .fetch_optional(&state.pool)
-    .await
+    .execute(&state.pool)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
-pub(crate) async fn release_generation(state: &AppState, id: Uuid, owner: Option<DateTime<Utc>>) {
-    if let Err(e) = sqlx::query(
-        "UPDATE conversations SET generating_since = NULL WHERE id = $1 AND generating_since = $2",
-    )
-    .bind(id)
-    .bind(owner)
-    .execute(&state.pool)
-    .await
+pub(crate) async fn release_generation(state: &AppState, id: Uuid) {
+    if let Err(e) = sqlx::query("UPDATE conversations SET generating_since = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&state.pool)
+        .await
     {
         tracing::error!(class = %crate::error::db_error_class(&e), "failed to release generation claim");
     }
@@ -233,32 +226,30 @@ pub(crate) async fn stream(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<EventStream, ApiError> {
-    let mut conversation = {
+    let conversation = {
         let mut conn = state.pool.acquire().await?;
         crate::classrooms::writable_conversation(&mut conn, cu.user.id, id).await?
     };
     if conversation.status != "active" {
         return Err(ApiError::conversation_ended());
     }
-    conversation.generation_claim = claim_generation(&state, id).await?;
-    if conversation.generation_claim.is_none() {
+    if !claim_generation(&state, id).await? {
         if let Some(rx) = state.live.join(id) {
             return Ok(event_stream(rx));
         }
-        conversation.generation_claim = claim_generation(&state, id).await?;
-        if conversation.generation_claim.is_none() {
+        if !claim_generation(&state, id).await? {
             return Err(ApiError::reply_in_progress());
         }
     }
-    let messages = match load_messages(&state, id).await {
+    let messages = match load_ai_history(&state, id).await {
         Ok(m) => m,
         Err(e) => {
-            release_generation(&state, id, conversation.generation_claim).await;
+            release_generation(&state, id).await;
             return Err(e);
         }
     };
     if messages.last().is_none_or(|m| m.role != "student") {
-        release_generation(&state, id, conversation.generation_claim).await;
+        release_generation(&state, id).await;
         return Err(ApiError::conflict("nothing_to_reply", "沒有待回覆的訊息"));
     }
     Ok(spawn_stream(
@@ -281,7 +272,7 @@ pub async fn begin_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<EventStream, ApiError> {
-    match load_messages(&state, conversation.id).await {
+    match load_ai_history(&state, conversation.id).await {
         Ok(messages) => Ok(spawn_stream(
             state,
             user,
@@ -292,7 +283,7 @@ pub async fn begin_stream(
             None,
         )),
         Err(e) => {
-            release_generation(&state, conversation.id, conversation.generation_claim).await;
+            release_generation(&state, conversation.id).await;
             Err(e)
         }
     }
@@ -306,10 +297,10 @@ pub(crate) async fn begin_text_stream(
     conversation: Conversation,
     first: Event,
 ) -> Result<(mpsc::UnboundedReceiver<ReplyText>, Abandoned), ApiError> {
-    let messages = match load_messages(&state, conversation.id).await {
+    let messages = match load_ai_history(&state, conversation.id).await {
         Ok(messages) => messages,
         Err(e) => {
-            release_generation(&state, conversation.id, conversation.generation_claim).await;
+            release_generation(&state, conversation.id).await;
             return Err(e);
         }
     };
@@ -354,163 +345,50 @@ fn spawn_stream(
             let mut failed = true;
             let mut job_outcome = "failed";
             let mut released = false;
-            let mut saved_message_id = None;
-            let student_message_id = messages
-                .last()
-                .filter(|message| message.role == "student")
-                .map(|message| message.id);
-            let detection = AssertUnwindSafe(async {
-                match student_message_id {
-                    Some(message_id) => {
-                        crate::off_topic_runtime::check_current_message(
-                            &state,
-                            id,
-                            message_id,
-                            conversation.generation_claim,
-                        )
-                        .await
-                    }
-                    None => GuardDecision::Allow,
-                }
-            })
-            .catch_unwind();
-
-            let detection_result = match &abandoned {
-                Some(abandoned) => tokio::select! {
-                    biased;
-
-                    () = abandoned.notified() => None,
-                    result = detection => Some(result),
-                },
-                None => Some(detection.await),
-            };
-
-            let last = if detection_result.is_none() {
-                job_outcome = "abandoned";
-                event("error", json!({"code": "abandoned"}))
-            } else if matches!(&detection_result, Some(Err(_))) {
-                job_outcome = "panicked";
-
-                tracing::error!(
-                    conversation_id = %id,
-                    "off-topic detection task panicked"
-                );
-
-                event("error", json!({"code": "internal"}))
-            } else if matches!(&detection_result, Some(Ok(GuardDecision::Stale))) {
-                job_outcome = "failed";
-                event("error", json!({"code": "conflict"}))
-            } else if matches!(&detection_result, Some(Ok(GuardDecision::Block))) {
-                let text = off_topic_warning(&conversation.language);
-
-                let claim = if reply.is_voice() {
-                    GenerationClaim::ReleaseAfterHeardSaved
-                } else {
-                    GenerationClaim::ReleaseWithReply
-                };
-
-                let saved = match student_message_id {
-                    Some(message_id) => {
-                        save_off_topic_reply(&state, &conversation, message_id, text, claim).await
-                    }
-                    None => Ok(None),
-                };
-
-                match saved {
-                    Ok(Some(saved)) => {
-                        reply.delta(text);
-
-                        failed = false;
-                        job_outcome = "ok";
-                        released = saved.released;
-                        saved_message_id = Some(saved.message_id);
-
-                        event(
-                            "done",
-                            json!({
-                                "message_id": saved.message_id,
-                                "question_type": null,
-                                "stage": saved.stage,
-                                "suggest_end": false,
-                                "ended": false,
-                            }),
-                        )
-                    }
-
-                    Ok(None) => event("error", json!({"code": "conflict"})),
-
-                    Err(e) => {
-                        tracing::error!(
-                            class = %crate::error::db_error_class(&e),
-                            "failed to save off-topic warning"
-                        );
-
-                        event("error", json!({"code": "internal"}))
-                    }
-                }
-            } else {
-                match state.charge_ai(user) {
-                    Err(_) => event("error", json!({"code": crate::ai::usage::EXCEEDED_CODE})),
-                    Ok(slot) => {
-                        let run = AssertUnwindSafe(generate(
-                            &state,
-                            user,
-                            &conversation,
-                            messages,
-                            &reply,
-                        ))
-                        .catch_unwind();
-                        let result = match &abandoned {
-                            Some(abandoned) => tokio::select! {
-                                result = run => Some(result),
-                                () = abandoned.notified() => None,
-                            },
-                            None => Some(run.await),
-                        };
-                        match result {
-                            Some(Ok(Ok(done))) => {
-                                failed = false;
-                                job_outcome = "ok";
-                                released = done.released;
-                                saved_message_id = Some(done.message_id);
-                                done.event
-                            }
-                            // 沒有得到回覆：不扣額度，AI 當機時的重試不該把學生鎖在外面
-                            Some(Ok(Err(error))) => {
-                                state.refund_ai(user, slot);
-                                error
-                            }
-                            Some(Err(_)) => {
-                                state.refund_ai(user, slot);
-                                job_outcome = "panicked";
-                                tracing::error!(conversation_id = %id, "reply generation task panicked");
-                                event("error", json!({"code": "internal"}))
-                            }
-                            None => {
-                                state.refund_ai(user, slot);
-                                job_outcome = "abandoned";
-                                event("error", json!({"code": "abandoned"}))
-                            }
+            let last = match state.charge_ai(user) {
+                Err(_) => event("error", json!({"code": crate::ai::usage::EXCEEDED_CODE})),
+                Ok(slot) => {
+                    let run =
+                        AssertUnwindSafe(generate(&state, user, &conversation, messages, &reply))
+                            .catch_unwind();
+                    let result = match &abandoned {
+                        Some(abandoned) => tokio::select! {
+                            result = run => Some(result),
+                            () = abandoned.notified() => None,
+                        },
+                        None => Some(run.await),
+                    };
+                    match result {
+                        Some(Ok(Ok(done))) => {
+                            failed = false;
+                            job_outcome = "ok";
+                            released = done.released;
+                            done.event
+                        }
+                        // 沒有得到回覆：不扣額度，AI 當機時的重試不該把學生鎖在外面
+                        Some(Ok(Err(error))) => {
+                            state.refund_ai(user, slot);
+                            error
+                        }
+                        Some(Err(_)) => {
+                            state.refund_ai(user, slot);
+                            job_outcome = "panicked";
+                            tracing::error!(conversation_id = %id, "reply generation task panicked");
+                            event("error", json!({"code": "internal"}))
+                        }
+                        None => {
+                            state.refund_ai(user, slot);
+                            job_outcome = "abandoned";
+                            event("error", json!({"code": "abandoned"}))
                         }
                     }
                 }
             };
-            if let (Some(chars), Some(message_id)) = (reply.seal(), saved_message_id)
-                && let Err(e) = sqlx::query(
-                    "UPDATE messages SET heard_chars = $2 WHERE id = $1 AND role = 'ai'",
-                )
-                .bind(message_id)
-                .bind(i32::try_from(chars).unwrap_or(i32::MAX))
-                .execute(&state.pool)
-                .await
-            {
-                tracing::error!(
-                    class = %crate::error::db_error_class(&e),
-                    "failed to save what was heard"
-                );
+            if let Some(chars) = reply.seal() {
+                save_heard(&state, id, chars).await;
             }
             if !released {
-                release_generation(&state, id, conversation.generation_claim).await;
+                release_generation(&state, id).await;
             }
             state.live.finish(reply, last, failed);
             job_metric.finish(job_outcome);
@@ -537,59 +415,47 @@ fn delta_event(text: &str) -> Event {
         .json_data(Delta { text })
         .expect("a string always serializes")
 }
-fn off_topic_warning(language: &str) -> &'static str {
-    match language {
-        "en" => {
-            "Your response appears to be off-topic. Please return to the original question and try again."
-        }
-        "es" => {
-            "Tu respuesta parece desviarse del tema. Por favor, vuelve a la pregunta original e inténtalo de nuevo."
-        }
-        _ => "你的回答似乎偏離了目前的討論主題，請回到原本的問題並重新回答。",
-    }
-}
+
 struct Done {
-    message_id: Uuid,
     event: Event,
     released: bool,
 }
+
 async fn generate(
     state: &AppState,
     user: Uuid,
     conv: &Conversation,
-    mut messages: Vec<Message>,
+    messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    let excluded = crate::off_topic_runtime::excluded_message_ids(&state.pool, conv.id)
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        return reply_off_topic(state, conv, &messages, reply).await;
+    }
+    let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
-        .map_err(|_| {
-            tracing::warn!("off-topic history filtering failed");
-            event("error", json!({"code": "internal"}))
-        })?;
-
-    let excluded: std::collections::HashSet<Uuid> = excluded.into_iter().collect();
-
-    messages.retain(|message| !excluded.contains(&message.id));
-    let effective_turn = crate::off_topic_runtime::effective_turn_count(&state.pool, conv.id)
-        .await
-        .map_err(|_| {
-            tracing::warn!("effective turn count lookup failed");
-            event("error", json!({"code": "internal"}))
-        })?;
-    let dimension_context = if conv.dimension_rules {
-        Some(
-            dimension_context(&state.pool, conv.id)
-                .await
-                .map_err(|_| event("error", json!({"code":"internal"})))?,
-        )
-    } else {
-        None
-    };
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
+    let local = exploration
+        .as_ref()
+        .is_some_and(|c| c.registry.local_autonomy);
+    let exploration_structured = exploration
+        .as_ref()
+        .and_then(|c| c.registry.strategy.as_ref())
+        .is_some_and(|s| s.policy.structured_output);
+    if local && !state.config.exploration_dynamic_available() {
+        return Err(event("error", json!({"code":"local_experiment_disabled"})));
+    }
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
-    let route = match state
-        .ai_for_conversation(conv.classroom_id, Some(conv.id))
-        .await
-    {
+    let dim_fut = async {
+        if conv.dimension_rules && !local {
+            dimension_context(&state.pool, conv.id).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+    let route_fut = state.ai_for_conversation(conv.classroom_id, Some(conv.id));
+    let (dim_res, route_res) = tokio::join!(dim_fut, route_fut);
+    let dimension_context = dim_res.map_err(|_| event("error", json!({"code":"internal"})))?;
+    let route = match route_res {
         Ok(route) => route,
         Err(error) => {
             activity.record_unreached(state, &error);
@@ -599,7 +465,13 @@ async fn generate(
     };
     // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
     // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
-    let mut structured = conv.dimension_rules && route.ai.supports_structured_chat();
+    // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示（策略模式另有自己的緩衝結構化輸出，不在此列）。
+    let mut structured = route.ai.supports_structured_chat()
+        && if exploration.is_some() {
+            local && !exploration_structured
+        } else {
+            conv.dimension_rules
+        };
     // 下面組請求時會移走 `messages`，所以先算：上一則 AI 回覆或學生這一則是另一種語言時，模型容易跟著回覆
     let settings = state.config.language_guard;
     let foreign = |m: &Message| {
@@ -615,20 +487,22 @@ async fn generate(
             .rev()
             .find(|m| m.role == "ai")
             .is_some_and(foreign);
-    let vague_note = conv.dimension_rules.then_some(()).and_then(|()| {
-        let student = messages.last().filter(|m| m.role == "student")?;
-        // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
-        let previous = messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "ai")
-            .map_or("", |m| m.content.as_str());
-        crate::chat::dimension_dialogue::vague_reply_note(
-            &conv.language,
-            &student.content,
-            previous,
-        )
-    });
+    let vague_note = (conv.dimension_rules && !local)
+        .then_some(())
+        .and_then(|()| {
+            let student = messages.last().filter(|m| m.role == "student")?;
+            // 第 1 回合沒有上一則 AI 訊息，含糊或附和的回答仍要附提醒（只是沒有上一個問題可以引）
+            let previous = messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "ai")
+                .map_or("", |m| m.content.as_str());
+            crate::chat::dimension_dialogue::vague_reply_note(
+                &conv.language,
+                &student.content,
+                previous,
+            )
+        });
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -676,7 +550,7 @@ async fn generate(
                     title: &conv.title,
                     guiding_questions: &conv.guiding_questions,
                     stage: conv.stage,
-                    turn: effective_turn,
+                    turn: conv.turn_count,
                     wrap_up_turn: state.config.wrap_up_turn,
                     language: &conv.language,
                 })
@@ -684,8 +558,9 @@ async fn generate(
             messages: history.clone(),
         };
         // 歷史裡一長串追問會蓋過系統提示，所以收尾指令也放在模型最後讀到的地方；只在請求裡，不寫進紀錄
-        if !conv.dimension_rules
-            && effective_turn >= state.config.wrap_up_turn as i32
+        if !local
+            && !conv.dimension_rules
+            && conv.turn_count >= state.config.wrap_up_turn as i32
             && let Some(last) = req.messages.last_mut()
         {
             last.content.push_str("\n\n");
@@ -698,9 +573,41 @@ async fn generate(
             last.content
                 .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, reminder));
         }
-        if risky && let Some(last) = req.messages.last_mut() {
+        if risky
+            && !local
+            && let Some(last) = req.messages.last_mut()
+        {
             last.content.push_str("\n\n");
             last.content.push_str(language_instruction(&conv.language));
+        }
+        if let Some(context) = &exploration {
+            if local {
+                req.system =
+                    crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+                if let Some(guard) = crate::exploration_store::loop_guard(context) {
+                    req.system.push_str(&guard);
+                }
+                if let Some(aspect) = crate::exploration_store::aspect_guard(context) {
+                    req.system.push_str(&aspect);
+                }
+                if let Some(closing) = crate::exploration_store::closing_guard(context) {
+                    req.system.push_str(&closing);
+                }
+                if structured {
+                    req.system = crate::exploration_store::structured_transport(&req.system);
+                }
+            } else {
+                req.system
+                    .push_str(&crate::exploration_store::prompt(context, &conv.language));
+            }
+            if context.registry.strategy.is_some() {
+                if crate::exploration_strategy::bounds_history(&context.prompt_version) {
+                    crate::exploration_strategy::bound_messages(&mut req.messages);
+                }
+                if !exploration_structured && !structured {
+                    crate::exploration_strategy::append_protocol_note(&mut req);
+                }
+            }
         }
         req
     };
@@ -710,6 +617,7 @@ async fn generate(
         settings,
     };
 
+    let mut measurements = Vec::new();
     let mut outcome = None;
     let mut classroom_unavailable = false;
     let mut retry = 0;
@@ -718,15 +626,42 @@ async fn generate(
         let (result, trace) = crate::observability::telemetry::in_component_span(
             "ai",
             "chat_reply",
-            diagnostics::traced(attempt(
-                route.ai.as_ref(),
-                state,
-                reply,
-                &req,
-                guard,
-                conv.dimension_rules,
-                structured,
-            )),
+            diagnostics::traced_usage(
+                async {
+                    if exploration.is_some() && !structured {
+                        attempt_exploration(
+                            route.ai.as_ref(),
+                            state,
+                            reply,
+                            &req,
+                            exploration_structured,
+                        )
+                        .await
+                    } else {
+                        attempt(
+                            route.ai.as_ref(),
+                            state,
+                            reply,
+                            &req,
+                            guard,
+                            conv.dimension_rules && !local,
+                            structured.then(|| {
+                                if local {
+                                    crate::exploration_structured::reply_schema(
+                                        exploration
+                                            .as_ref()
+                                            .is_some_and(|c| c.registry.strategy.is_some()),
+                                    )
+                                } else {
+                                    crate::chat::dimension_dialogue::reply_schema()
+                                }
+                            }),
+                        )
+                        .await
+                    }
+                },
+                local,
+            ),
         )
         .await;
         activity.record(
@@ -737,6 +672,38 @@ async fn generate(
             result.as_ref().err().map(|(error, _)| error),
             &trace,
         );
+        if local {
+            measurements.push(crate::exploration_debug::measurement(
+                "chat_reply",
+                retry,
+                started.elapsed().as_secs_f64() * 1000.,
+                &trace,
+                result.is_ok(),
+            ));
+            if exploration
+                .as_ref()
+                .is_some_and(|c| c.registry.strategy.is_some())
+                && let Some(m) = measurements.last_mut()
+            {
+                m["prompt_window"] = json!({"messages":req.messages.len(),
+                    "message_characters":req.messages.iter().map(|m|m.content.chars().count()).sum::<usize>(),
+                    "system_characters":req.system.chars().count(),"semantic_analysis":"shared_chat_call"});
+                m["structured_output"] = json!(exploration_structured);
+                m["streamed_structured"] = json!(structured);
+                if exploration_structured {
+                    m["structured_schema_version"] = json!(crate::exploration_structured::VERSION);
+                    m["response_delivery"] = json!("buffered_after_shape_validation");
+                    m["schema_characters"] = json!(
+                        crate::exploration_structured::schema()
+                            .to_string()
+                            .chars()
+                            .count()
+                    );
+                    m["prompt_window"]["scope"] =
+                        json!("context_before_structured_transport_wrapper");
+                }
+            }
+        }
         match result {
             Ok(r) => {
                 outcome = Some(r);
@@ -760,6 +727,16 @@ async fn generate(
             Err(_) => retry += 1,
         }
     }
+    if local && let Some(context) = &exploration {
+        crate::exploration_debug::record_calls(
+            state,
+            conv.id,
+            context.student_id,
+            "chat_reply",
+            &measurements,
+        )
+        .await;
+    }
     let Some((text, meta)) = outcome else {
         if classroom_unavailable {
             reply.fail_with(CLASSROOM_UNAVAILABLE);
@@ -773,14 +750,23 @@ async fn generate(
     } else {
         GenerationClaim::ReleaseWithReply
     };
-    match save_reply(state, conv, &text, &meta, claim, structured).await {
+    match save_reply(
+        state,
+        conv,
+        &text,
+        &meta,
+        claim,
+        structured,
+        exploration.as_ref(),
+    )
+    .await
+    {
         Ok(Some(saved)) => Ok(Done {
-            message_id: saved.message_id,
             event: event(
                 "done",
                 json!({
                     "message_id": saved.message_id,
-                    "question_type": meta.question_type,
+                    "question_type": saved.question_type,
                     "stage": saved.stage,
                     "suggest_end": saved.suggest_end,
                     "ended": saved.ended,
@@ -794,6 +780,98 @@ async fn generate(
             Err(event("error", json!({"code": "internal"})))
         }
     }
+}
+
+/// 判定離題：回固定提示，不呼叫教學 LLM。先存再顯示，存不成就不讓學生看到。
+async fn reply_off_topic(
+    state: &AppState,
+    conv: &Conversation,
+    messages: &[Message],
+    reply: &LiveReply,
+) -> Result<Done, Event> {
+    let text = crate::off_topic::warning(&conv.language);
+    let release = !reply.is_voice();
+    let student = messages.last().map(|m| m.id);
+    let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(event("error", json!({"code": "conflict"}))),
+        Err(e) => {
+            tracing::error!(class = %crate::error::db_error_class(&e), "failed to save off-topic reply");
+            return Err(event("error", json!({"code": "internal"})));
+        }
+    };
+    reply.delta(text);
+    // 提示不改變收斂狀態：之前已可以結束的對話，結束按鈕要留著
+    let suggest_end = current_suggest_end(&state.pool, conv, None)
+        .await
+        .unwrap_or(false);
+    Ok(Done {
+        event: event(
+            "done",
+            json!({
+                "message_id": message_id,
+                "question_type": null,
+                "stage": conv.stage,
+                "suggest_end": suggest_end,
+                "ended": false,
+            }),
+        ),
+        released: release,
+    })
+}
+
+/// 存固定提示並退回這一回合：回合數恢復成這次未回覆的第一則學生訊息送出之前。
+/// 對話已結束，或判斷的訊息已不是最後一則時不寫入，回傳 `None`。
+async fn save_off_topic_reply(
+    state: &AppState,
+    id: Uuid,
+    student: Option<Uuid>,
+    text: &str,
+    release: bool,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    let active: Option<bool> =
+        sqlx::query_scalar("SELECT status = 'active' FROM conversations WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let last: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND ",
+        heard_only!(),
+        " ORDER BY seq DESC LIMIT 1",
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if active != Some(true) || last.is_none() || last != student {
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE conversations c
+         SET turn_count = GREATEST(0, COALESCE((
+                 SELECT min(m.rewind_turn_count) FROM messages m
+                 WHERE m.conversation_id = c.id AND m.role = 'student'
+                   AND m.seq > COALESCE((SELECT max(a.seq) FROM messages a
+                                         WHERE a.conversation_id = c.id AND a.role = 'ai'), 0)
+             ), c.turn_count) - 1),
+             generating_since = CASE WHEN $2 THEN NULL ELSE generating_since END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(release)
+    .execute(&mut *tx)
+    .await?;
+    let message = sqlx::query_scalar(
+        "INSERT INTO messages (conversation_id, role, content, rules_version)
+         VALUES ($1, 'ai', $2, $3) RETURNING id",
+    )
+    .bind(id)
+    .bind(text)
+    .bind(crate::off_topic::warning_version!())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(message))
 }
 
 #[derive(Clone, Copy)]
@@ -848,6 +926,93 @@ fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
 
 /// 一次 AI 呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
 /// 語言檢驗攔下時從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
+async fn attempt_exploration(
+    ai: &dyn AiProvider,
+    state: &AppState,
+    reply: &LiveReply,
+    req: &AiRequest,
+    structured: bool,
+) -> Result<(String, TurnMeta), (AiError, bool)> {
+    if structured {
+        // Local experiment: one buffered structured completion, under the total
+        // response deadline. No JSON or unvalidated reply is streamed to students.
+        let completion = tokio::time::timeout(
+            state.config.ai_total_timeout,
+            ai.complete_json(crate::exploration_structured::request(req)),
+        )
+        .await
+        .map_err(|_| (AiError::classified(Failure::Timeout), false))?
+        .map_err(|e| (e, false))?;
+        let (text, meta) =
+            crate::exploration_structured::decode(&completion.content).map_err(|e| (e, false))?;
+        reply.delta(&text);
+        return Ok((text, meta));
+    }
+    let start = Instant::now();
+    // 建立連線與等待第一個片段共用同一個首 token 期限（S-03.5）
+    let first_token_deadline = start + state.config.ai_first_token_timeout;
+    let total_deadline = start + state.config.ai_total_timeout;
+
+    let mut stream = match timeout_at(first_token_deadline, ai.stream_chat(req.clone())).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(error)) => return Err((error, false)),
+        Err(_) => return Err((AiError::classified(Failure::Timeout), false)),
+    };
+    let mut got_chunk = false;
+    let mut emitted = false;
+    let mut splitter = MetaSplitter::default();
+    let mut text = String::new();
+    loop {
+        let limit = if got_chunk {
+            total_deadline
+        } else {
+            first_token_deadline.min(total_deadline)
+        };
+        let failure = match timeout_at(limit, stream.next()).await {
+            Err(_) => AiError::classified(Failure::Timeout),
+            Ok(Some(Err(error))) => error,
+            Ok(None) => break,
+            Ok(Some(Ok(AiChunk::ReasoningStarted))) => {
+                got_chunk = true;
+                continue;
+            }
+            Ok(Some(Ok(AiChunk::Text(chunk)))) => {
+                // 空片段（模型開始推理）也算首個 token，但沒有文字可送
+                got_chunk = true;
+                let out = splitter.push(&chunk);
+                if !out.is_empty() {
+                    emitted = true;
+                    text.push_str(&out);
+                    reply.delta(&out);
+                }
+                continue;
+            }
+        };
+        // 分隔標記已出現：回覆已完整，缺的只有 META，照常保存（同 `attempt`）
+        if splitter.has_meta() {
+            tracing::warn!(
+                class = ?failure.class,
+                "AI reply was complete; its metadata failed, keeping the reply"
+            );
+            break;
+        }
+        return Err((failure, emitted));
+    }
+    let delimited = splitter.has_meta();
+    let (rest, meta_raw) = splitter.finish();
+    if !rest.is_empty() {
+        emitted = true;
+        text.push_str(&rest);
+        reply.delta(&rest);
+    }
+    if text.trim().is_empty() {
+        return Err((AiError::invalid_output(), emitted));
+    }
+    let text = text.trim().to_string();
+    let meta = crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+    Ok((text, meta))
+}
+
 async fn attempt(
     ai: &dyn AiProvider,
     state: &AppState,
@@ -855,8 +1020,9 @@ async fn attempt(
     req: &AiRequest,
     guard: Guard<'_>,
     scrub: bool,
-    structured: bool,
+    schema: Option<crate::ai::ReplySchema>,
 ) -> Result<(String, TurnMeta), (AiError, bool)> {
+    let structured = schema.is_some();
     let start = Instant::now();
     let total_deadline = start + state.config.ai_total_timeout;
     let mut monitor = crate::ai::lang_check::Monitor::new(guard.language, guard.settings);
@@ -868,12 +1034,9 @@ async fn attempt(
         let first_token_deadline =
             (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
         let opened = timeout_at(first_token_deadline, async {
-            if structured {
-                ai.stream_chat_structured(
-                    request.clone(),
-                    crate::chat::dimension_dialogue::reply_schema(),
-                )
-                .await
+            if let Some(schema) = &schema {
+                ai.stream_chat_structured(request.clone(), schema.clone())
+                    .await
             } else {
                 ai.stream_chat(request.clone()).await
             }
@@ -896,11 +1059,14 @@ async fn attempt(
             } else {
                 first_token_deadline
             };
-            match timeout_at(limit, stream.next()).await {
-                Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
-                Ok(Some(Err(error))) => return Err((error, emitted)),
+            let failure = match timeout_at(limit, stream.next()).await {
+                Err(_) => AiError::classified(Failure::Timeout),
+                Ok(Some(Err(error))) => error,
                 Ok(None) => break,
-                Ok(Some(Ok(AiChunk::ReasoningStarted))) => got_chunk = true,
+                Ok(Some(Ok(AiChunk::ReasoningStarted))) => {
+                    got_chunk = true;
+                    continue;
+                }
                 Ok(Some(Ok(AiChunk::Text(chunk)))) => {
                     got_chunk = true;
                     got_text |= !chunk.is_empty();
@@ -917,8 +1083,19 @@ async fn attempt(
                         rejected = pushed.rejected;
                         break;
                     }
+                    continue;
                 }
+            };
+            // 回覆已完整送出，之後產生 META（例如探索 JSON）時逾時或斷線：學生已讀到整段回覆，
+            // 照常保存，只讓 META 缺漏（解析失敗的處理同一般的壞 META）。staging 2026-12-10。
+            if splitter.reply_complete() {
+                tracing::warn!(
+                    class = ?failure.class,
+                    "AI reply was complete; its metadata failed, keeping the reply"
+                );
+                break;
             }
+            return Err((failure, emitted));
         }
         if rejected.is_none() {
             let delimited = splitter.has_meta();
@@ -983,6 +1160,8 @@ async fn attempt(
 
 struct Saved {
     message_id: Uuid,
+    /// 存下的題型；學生要求結束、AI 沒再提問的動態回合一律是 `wrap_up`（見 `farewell_to_stop`）
+    question_type: Option<String>,
     stage: i16,
     suggest_end: bool,
     ended: bool,
@@ -1010,14 +1189,16 @@ pub(crate) fn suggest_end(
 /// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
 /// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
 /// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
-const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
+const DIMENSION_STATE_SQL: &str = concat!(
+    "SELECT t.dimensions, c.covered_dimensions,
         COALESCE((SELECT question_dimensions FROM messages
-                  WHERE conversation_id=c.id AND role='ai'
-AND rules_version IS DISTINCT FROM 'off-topic-guard-v1'
-ORDER BY seq DESC LIMIT 1), '{}'),
+                  WHERE conversation_id=c.id AND role='ai' AND rules_version IS DISTINCT FROM '",
+    crate::off_topic::warning_version!(),
+    "' ORDER BY seq DESC LIMIT 1), '{}'),
         COALESCE((SELECT array_agg(DISTINCT d) FROM messages m, unnest(m.question_dimensions) d
                   WHERE m.conversation_id=c.id AND m.role='ai'), '{}')
-     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
+     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1",
+);
 
 type DimensionState = (
     Option<serde_json::Value>,
@@ -1079,19 +1260,41 @@ pub(crate) async fn current_suggest_end(
     conv: &Conversation,
     last: Option<&Message>,
 ) -> Result<bool, sqlx::Error> {
+    let last_ai = last
+        .filter(|m| m.role == "ai")
+        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
+    // 先檢查不需查詢資料庫的捷徑：AI 已道別直接為 true，尚未達到收斂條件則必為 false
+    if suggest_end(false, false, last_ai) {
+        return Ok(true);
+    }
+    if !conv.converge_ready {
+        return Ok(false);
+    }
     let coverage_ready = if conv.dimension_rules {
-        let (dimensions, covered, _, _): DimensionState = sqlx::query_as(DIMENSION_STATE_SQL)
-            .bind(conv.id)
-            .fetch_one(pool)
-            .await?;
+        // 詳情頁只需要題目維度與已覆蓋維度，不必掃描 messages 做 unnest 聚合
+        let (dimensions, covered): (Option<serde_json::Value>, Vec<String>) = sqlx::query_as(
+            "SELECT t.dimensions, c.covered_dimensions
+               FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id
+              WHERE c.id = $1",
+        )
+        .bind(conv.id)
+        .fetch_one(pool)
+        .await?;
         coverage_complete(dimensions.as_ref(), &covered)
     } else {
         true
     };
-    let last_ai = last
-        .filter(|m| m.role == "ai")
-        .map(|m| (m.content.as_str(), m.question_type.as_deref()));
     Ok(suggest_end(conv.converge_ready, coverage_ready, last_ai))
+}
+
+/// 動態維度的這回合是否是對「學生要求結束」的道別：分析標學生 `engagement: end`，而 AI 回覆沒有以問號結尾。
+/// 只決定是否給結束按鈕，不結束對話，所以分析即使之後被伺服器拒收也照用。
+fn farewell_to_stop(exploration: Option<&serde_json::Value>, text: &str) -> bool {
+    exploration
+        .and_then(|e| e.get("engagement"))
+        .and_then(serde_json::Value::as_str)
+        == Some("end")
+        && !ends_with_question(text)
 }
 
 /// 回覆是否以問號結尾（全形或半形；結尾可再跟引號、括號與空白）。
@@ -1101,105 +1304,7 @@ pub(crate) fn ends_with_question(text: &str) -> bool {
     })
     .ends_with(['?', '？'])
 }
-async fn save_off_topic_reply(
-    state: &AppState,
-    conv: &Conversation,
-    student_message_id: Uuid,
-    text: &str,
-    claim: GenerationClaim,
-) -> Result<Option<Saved>, sqlx::Error> {
-    let mut tx = state.pool.begin().await?;
 
-    let (status, stage, owner): (String, i16, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT status, stage, generating_since
-         FROM conversations
-         WHERE id = $1
-         FOR UPDATE",
-    )
-    .bind(conv.id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    if status != "active" || owner.is_none() || owner != conv.generation_claim {
-        return Ok(None);
-    }
-
-    let valid: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1
-            FROM conversations c
-            JOIN off_topic_detections d
-              ON d.conversation_id = c.id
-            WHERE c.id = $1
-              AND c.generating_since IS NOT NULL
-              AND d.message_id = $2
-              AND d.context_version = c.context_version
-              AND d.turn_number = c.turn_count
-              AND d.status = 'off_topic'
-              AND d.message_id = (
-                  SELECT m.id
-                  FROM messages m
-                  WHERE m.conversation_id = c.id
-                  ORDER BY m.seq DESC
-                  LIMIT 1
-              )
-        )",
-    )
-    .bind(conv.id)
-    .bind(student_message_id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    if !valid {
-        return Ok(None);
-    }
-    let release = claim == GenerationClaim::ReleaseWithReply;
-
-    let message_id: Option<Uuid> = sqlx::query_scalar(concat!(
-        "WITH m AS (
-            INSERT INTO messages (
-                conversation_id,
-                role,
-                content,
-                rules_version
-            )
-            SELECT $1, 'ai', $2, 'off-topic-guard-v1'
-            WHERE (
-                SELECT role FROM messages
-                WHERE conversation_id = $1 AND ",
-        heard_only!(),
-        " ORDER BY seq DESC LIMIT 1
-            ) = 'student'
-            RETURNING id
-        ), c AS (
-            UPDATE conversations
-            SET generating_since =
-                CASE WHEN $3 THEN NULL ELSE generating_since END
-            WHERE id = $1
-              AND EXISTS (SELECT 1 FROM m)
-        )
-        SELECT id FROM m",
-    ))
-    .bind(conv.id)
-    .bind(text)
-    .bind(release)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some(message_id) = message_id else {
-        return Ok(None);
-    };
-
-    tx.commit().await?;
-
-    Ok(Some(Saved {
-        message_id,
-        stage,
-        suggest_end: false,
-        ended: false,
-        released: release,
-    }))
-}
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
@@ -1207,33 +1312,45 @@ async fn save_reply(
     meta: &TurnMeta,
     claim: GenerationClaim,
     structured: bool,
+    exploration: Option<&crate::exploration_store::Context>,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
-    let (status, stage, ready, owner): (String, i16, bool, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT status, stage, converge_ready, generating_since FROM conversations WHERE id = $1 FOR UPDATE",
+    let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
+        "SELECT status, stage, converge_ready FROM conversations WHERE id = $1 FOR UPDATE",
     )
     .bind(conv.id)
     .fetch_one(&mut *tx)
     .await?;
-    if status != "active" || owner.is_none() || owner != conv.generation_claim {
+    if status != "active" {
         return Ok(None);
     }
-    let effective_turn = crate::off_topic_runtime::effective_turn_count(&mut *tx, conv.id).await?;
     let new_stage = if meta.advance && stage < 3 {
         stage + 1
     } else {
         stage
     };
-    let converge_ready = ready || (stage == 3 && meta.advance);
-    let (covered, coverage_ready) = dimension_coverage(&mut tx, conv, meta).await?;
-    // 收尾是結束語，不是問句：模型把仍以問號結尾的訊息標成 `wrap_up` 時不結束對話（staging d05d6e43）。
-    let closing = meta.question_type.as_deref() == Some("wrap_up")
+    let local = exploration.is_some_and(|c| c.registry.local_autonomy);
+    // 學生明確要求結束整個討論、AI 這回合沒有再提問：這則回覆就是道別，記成 wrap_up，畫面才會給結束按鈕
+    // （2026-12-08 規則，2026-12-11 需求方決定動態維度也維持請學生按「結束討論」、不自動結束）。
+    // staging 2026-12-09～10 學生要求結束的 21 個動態回合裡，9 個 AI 道別卻沒標 wrap_up，學生看不到按鈕。
+    let question_type = if local && farewell_to_stop(meta.exploration.as_ref(), text) {
+        Some("wrap_up".to_owned())
+    } else {
+        meta.question_type.clone()
+    };
+    let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
+    let (covered, coverage_ready) = if local {
+        (Vec::new(), true)
+    } else {
+        dimension_coverage(&mut tx, conv, meta).await?
+    };
+    let mut closing = !local
+        && meta.question_type.as_deref() == Some("wrap_up")
         && !ends_with_question(text)
         && coverage_ready
         && (converge_ready
-            || (!conv.dimension_rules && effective_turn >= state.config.wrap_up_turn as i32));
-    let release = claim == GenerationClaim::ReleaseWithReply && !closing;
-    // 對話列已在上面鎖住，這個語句的快照在拿到鎖之後，與另開語句檢查相同。
+            || (!conv.dimension_rules && conv.turn_count >= state.config.wrap_up_turn as i32));
+    let mut release = claim == GenerationClaim::ReleaseWithReply && !closing;
     let saved: Option<(Uuid,)> = sqlx::query_as(concat!(
         "WITH m AS (
              INSERT INTO messages (conversation_id, role, content, rules_version, question_type,
@@ -1253,8 +1370,12 @@ async fn save_reply(
     ))
     .bind(conv.id)
     .bind(text)
-    .bind(if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured) } else { rules_version(&conv.language) })
-    .bind(&meta.question_type)
+    .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
+        let version = crate::exploration_store::local_rule_version(&context.registry);
+        // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
+        if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
+    } else if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
+    .bind(&question_type)
     .bind(&meta.reason)
     .bind(new_stage)
     .bind(converge_ready)
@@ -1266,6 +1387,33 @@ async fn save_reply(
     let Some((message_id,)) = saved else {
         return Ok(None);
     };
+    if let Some(context) = exploration {
+        let applied = crate::exploration_store::save(
+            &mut tx,
+            conv.id,
+            message_id,
+            context,
+            meta.exploration.as_ref(),
+            text,
+        )
+        .await?;
+        if local {
+            // The server's freshly evaluated scores decide, not legacy sticky readiness
+            // or the model's question_type/closing flag. Never end a rejected/replayed turn.
+            closing = applied
+                .as_ref()
+                .is_some_and(|r| r.candidate == crate::argument_registry::Candidate::WrappingUp);
+            converge_ready = applied
+                .as_ref()
+                .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
+            release = release && !closing;
+            sqlx::query("UPDATE conversations SET converge_ready=$2 WHERE id=$1")
+                .bind(conv.id)
+                .bind(converge_ready)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     let writable = match conv.classroom_id {
         Some(room) if closing => crate::classrooms::ensure_writable(&mut *tx, room)
             .await
@@ -1282,6 +1430,10 @@ async fn save_reply(
     } else {
         false
     };
+    if local && let Some(context) = exploration {
+        sqlx::query("UPDATE exploration_evaluations SET debug=jsonb_set(debug,'{actual_ended}',$3::jsonb) WHERE conversation_id=$1 AND student_message_id=$2 AND debug IS NOT NULL")
+            .bind(conv.id).bind(context.student_id).bind(json!(ended)).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     if ended {
         crate::summary::spawn_generation(state.clone(), conv.id, 1);
@@ -1292,8 +1444,9 @@ async fn save_reply(
         suggest_end: suggest_end(
             converge_ready,
             coverage_ready,
-            Some((text, meta.question_type.as_deref())),
+            Some((text, question_type.as_deref())),
         ),
+        question_type,
         ended,
         released: release,
     }))
@@ -1303,23 +1456,7 @@ async fn save_reply(
 mod tests {
     use super::*;
     use tokio::sync::mpsc::error::TryRecvError;
-    #[test]
-    fn off_topic_warning_supports_all_languages() {
-        assert_eq!(
-            off_topic_warning("zh-TW"),
-            "你的回答似乎偏離了目前的討論主題，請回到原本的問題並重新回答。"
-        );
 
-        assert_eq!(
-            off_topic_warning("en"),
-            "Your response appears to be off-topic. Please return to the original question and try again."
-        );
-
-        assert_eq!(
-            off_topic_warning("es"),
-            "Tu respuesta parece desviarse del tema. Por favor, vuelve a la pregunta original e inténtalo de nuevo."
-        );
-    }
     #[test]
     fn a_reply_ending_in_a_question_mark_is_not_a_closing() {
         for question in [

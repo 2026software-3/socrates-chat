@@ -17,6 +17,7 @@ mod ready;
 mod reset_password_by_student_number;
 mod student_number_correction;
 mod summary;
+mod summary_trajectory;
 mod teacher_keys_api;
 mod teacher_usage_api;
 mod topic_dimensions;

@@ -75,76 +75,7 @@ pub async fn end_conversation(
         .await?;
     Ok(true)
 }
-/// End a claimed teaching turn only after the off-topic guard
-/// has allowed the current answer.
-pub(crate) async fn end_at_effective_turn_limit(
-    state: &AppState,
-    id: Uuid,
-    message_id: Uuid,
-    owner: Option<DateTime<Utc>>,
-) -> Result<bool, sqlx::Error> {
-    let mut tx = state.pool.begin().await?;
 
-    let current: Option<(String, bool, Option<bool>)> = sqlx::query_as(
-        "SELECT status, dimension_rules,
-                    generating_since = $2
-             FROM conversations
-             WHERE id = $1
-             FOR UPDATE",
-    )
-    .bind(id)
-    .bind(owner)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    let Some((status, dimension_rules, claimed)) = current else {
-        return Ok(false);
-    };
-
-    if status != "active" || dimension_rules || claimed != Some(true) {
-        return Ok(false);
-    }
-
-    let latest: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM messages
-         WHERE conversation_id = $1
-           AND heard_chars IS DISTINCT FROM 0
-         ORDER BY seq DESC
-         LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-
-    if latest != Some(message_id) {
-        return Ok(false);
-    }
-
-    let effective_turn = crate::off_topic_runtime::effective_turn_count(&mut *tx, id).await?;
-
-    if effective_turn < state.config.max_turns as i32 {
-        return Ok(false);
-    }
-
-    sqlx::query(
-        "UPDATE conversations
-         SET generating_since = NULL
-         WHERE id = $1",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
-
-    let ended = end_conversation(&mut tx, id, state.config.generation_stale_secs()).await?;
-
-    if !ended {
-        return Ok(false);
-    }
-
-    tx.commit().await?;
-
-    Ok(true)
-}
 /// 服務啟動時呼叫：背景任務不會跨重啟存活，所以此時還是 pending 的總結都是孤兒，
 /// 標記為 failed 讓學生可以重試。
 pub async fn recover_orphaned(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
@@ -225,13 +156,21 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
         .fetch_one(&state.pool),
         load_messages_for(state, id),
     )?;
-    let req = AiRequest {
+    let local_context = crate::exploration_store::context(&state.pool, id)
+        .await?
+        .filter(|c| c.registry.local_autonomy);
+    let mut req = AiRequest {
         system: build_summary_prompt(&title, &guiding_questions, &language),
         messages: vec![ChatTurn {
             role: ChatRole::User,
             content: format_transcript(&turns, &language),
         }],
     };
+    // 逾時或結果不完整時自動重試 1 次（S-03.5）；仍失敗就標記 failed
+    if local_context.is_some() {
+        req.system.push_str("\nThis is a dynamic exploration conversation. Do not infer fixed dimension coverage or claim unresolved questions were answered. Report remaining uncertainty honestly.");
+    }
+    let mut measurements = Vec::new();
     let mut summary = None;
     let activity = AiActivity::new("summary", Some(owner), classroom).statuses(202, 202);
     let route = state.ai_for_conversation(classroom, Some(id)).await;
@@ -240,36 +179,108 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
     }
     for retry in 0..2 {
         let Ok(route) = &route else { break };
-        let generated = activity
-            .run(state, Some(&route.model), retry, async {
-                let raw = collect_background(
-                    route.ai.as_ref(),
-                    req.clone(),
-                    state.config.ai_total_timeout,
-                )
-                .await?;
-                parse_summary(&raw).ok_or(AiError::invalid_output())
-            })
+        let generated = if local_context.is_some() && state.config.exploration_dynamic_available() {
+            let started = std::time::Instant::now();
+            let (result, trace) = diagnostics::traced_usage(
+                async {
+                    let raw = collect_background(
+                        route.ai.as_ref(),
+                        req.clone(),
+                        state.config.ai_total_timeout,
+                    )
+                    .await?;
+                    parse_summary(&raw).ok_or(AiError::invalid_output())
+                },
+                true,
+            )
             .await;
+            activity.record(
+                state,
+                Some(&route.model),
+                retry,
+                started,
+                result.as_ref().err(),
+                &trace,
+            );
+            measurements.push(crate::exploration_debug::measurement(
+                "summary",
+                retry,
+                started.elapsed().as_secs_f64() * 1000.,
+                &trace,
+                result.is_ok(),
+            ));
+            result
+        } else {
+            activity
+                .run(state, Some(&route.model), retry, async {
+                    let raw = collect_background(
+                        route.ai.as_ref(),
+                        req.clone(),
+                        state.config.ai_total_timeout,
+                    )
+                    .await?;
+                    parse_summary(&raw).ok_or(AiError::invalid_output())
+                })
+                .await
+        };
         if let Ok(s) = generated {
-            summary = Some(s);
+            summary = Some(s.check_questions(&turns));
             break;
         }
     }
+    if let Some(context) = &local_context
+        && state.config.exploration_dynamic_available()
+    {
+        crate::exploration_debug::record_calls(
+            state,
+            id,
+            context.student_id,
+            "summary",
+            &measurements,
+        )
+        .await;
+    }
     match summary {
-        Some(s) => {
+        Some(mut s) => {
+            if let Some(context) = &local_context {
+                let remaining: Vec<_> = context
+                    .registry
+                    .debts
+                    .iter()
+                    .filter(|d| d.status == "open")
+                    .map(|d| format!("- {}", d.question))
+                    .collect();
+                if !remaining.is_empty() {
+                    let heading = match language.as_str() {
+                        "en" => "Unresolved questions (not resolved by ending)",
+                        "es" => "Preguntas pendientes (el cierre no las resuelve)",
+                        _ => "未解問題（對話結束不代表已解決）",
+                    };
+                    s.reasons
+                        .push_str(&format!("\n\n{heading}:\n{}", remaining.join("\n")));
+                }
+            }
+            // 總結、對話點數與成就判定在同一個交易內。
             let mut tx = state.pool.begin().await?;
             let updated = sqlx::query(
                 "UPDATE summaries SET status = 'ready', stance = $2, reasons = $3,
-                        rules_version = $4, completed_at = now(), claim = $6
+                        rules_version = $4, completed_at = now(), claim = $6,
+                        starting_point = $7, key_question = $8, take_away_question = $9
                  WHERE conversation_id = $1 AND attempt = $5 AND status = 'pending'",
             )
             .bind(id)
             .bind(s.stance)
             .bind(s.reasons)
-            .bind(rules_version(&language))
+            .bind(if let Some(context) = &local_context {
+                crate::exploration_store::local_rule_version(&context.registry)
+            } else {
+                rules_version(&language)
+            })
             .bind(attempt)
             .bind(s.claim.as_deref())
+            .bind(s.starting_point)
+            .bind(s.key_question)
+            .bind(s.take_away_question)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -277,15 +288,17 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             let mut recommend = false;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
-                recommend =
-                    crate::books::recommendations::claim_after_summary(&mut tx, id, &language)
-                        .await;
-                radar = crate::radar::claim_after_summary_best_effort(
-                    &mut tx,
-                    id,
-                    state.config.generation_stale_secs(),
-                )
-                .await;
+                if local_context.is_none() {
+                    recommend =
+                        crate::books::recommendations::claim_after_summary(&mut tx, id, &language)
+                            .await;
+                    radar = crate::radar::claim_after_summary_best_effort(
+                        &mut tx,
+                        id,
+                        state.config.generation_stale_secs(),
+                    )
+                    .await;
+                }
             }
             tx.commit().await?;
             if updated > 0 {
@@ -298,6 +311,8 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             if let Some(claimed) = radar {
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
+            // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結。
+            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群，所以不排除。
             if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
                 crate::summary::claims::assign_group(state, id, activity, &title, claim).await;
             }
@@ -321,21 +336,16 @@ pub(crate) async fn load_messages_for(
     state: &AppState,
     id: Uuid,
 ) -> Result<Vec<ChatTurn>, sqlx::Error> {
-    let excluded_ids = crate::off_topic_runtime::excluded_message_ids(&state.pool, id).await?;
-
     let rows: Vec<(String, String)> = sqlx::query_as(concat!(
         "SELECT role, ",
         crate::chat::heard_content!(),
         " FROM messages WHERE conversation_id = $1 AND ",
         crate::chat::heard_only!(),
-        " AND NOT (id = ANY($2::uuid[]))",
         " ORDER BY seq",
     ))
     .bind(id)
-    .bind(&excluded_ids)
     .fetch_all(&state.pool)
     .await?;
-
     Ok(rows
         .into_iter()
         .map(|(role, content)| ChatTurn {
@@ -352,6 +362,15 @@ pub struct SummaryView {
     pub reasons: Option<String>,
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
+    /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
+    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
+    pub starting_point: Option<String>,
+    /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
+    pub key_question: Option<String>,
+    /// 留給學生繼續想的問題，沒有答案。為 null 的情況同 `starting_point`。
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
+    pub take_away_question: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
     #[sqlx(json(nullable))]
     pub translation: Option<SummaryTranslation>,
@@ -360,7 +379,8 @@ pub struct SummaryView {
 
 async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView, ApiError> {
     sqlx::query_as(
-        "SELECT s.status, s.stance, s.reasons, s.claim, s.completed_at,
+        "SELECT s.status, s.stance, s.reasons, s.claim, s.starting_point, s.key_question,
+                s.take_away_question, s.completed_at,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,

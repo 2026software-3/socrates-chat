@@ -1,3 +1,4 @@
+import { ExplorationChart } from './exploration-chart'
 import { StanceRadar } from './stance-radar'
 import { useI18n, useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -78,6 +79,7 @@ export function RadarResult({ radar }: { radar: RadarView }) {
   const t = useT()
   const { lang } = useI18n()
   const axes = toAxes(radar, lang)
+  if (radar.exploration) return <ExplorationChart view={radar.exploration} />
   if (radar.scale === 'stance') return <StanceRadar radar={radar} />
 
   if (!axes) {

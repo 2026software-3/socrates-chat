@@ -22,12 +22,12 @@ use crate::ai::key_pool::{KeyPool, parse_retry_after};
 
 /// 提示與規則的版本；記錄在每則 AI 回覆上（S-03.2），修改提示時一併更新。
 /// 送出前的個資遮蔽規則（`pii`，S-02.6）也併入這個版本，遮蔽規則變動時同樣遞增。
-pub const RULES_VERSION: &str = "v1.24/zh-TW";
+pub const RULES_VERSION: &str = "v1.25/zh-TW";
 
 pub fn rules_version(language: &str) -> &'static str {
     match language {
-        "en" => "v1.24/en",
-        "es" => "v1.24/es",
+        "en" => "v1.25/en",
+        "es" => "v1.25/es",
         _ => RULES_VERSION,
     }
 }
@@ -417,6 +417,7 @@ impl MetaSplitter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMeta {
+    pub exploration: Option<serde_json::Value>,
     pub question_type: Option<String>,
     pub advance: bool,
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
@@ -444,6 +445,8 @@ pub fn parse_meta(raw: &str) -> TurnMeta {
 pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMeta {
     #[derive(Deserialize)]
     struct Raw {
+        #[serde(default)]
+        exploration: Option<serde_json::Value>,
         question_type: Option<String>,
         #[serde(default)]
         advance: bool,
@@ -453,6 +456,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
     }
     match extract_json::<Raw>(raw) {
         Some(r) => TurnMeta {
+            exploration: r.exploration,
             question_type: r
                 .question_type
                 .filter(|q| QUESTION_TYPES.contains(&q.as_str())),
@@ -468,6 +472,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
                 "turn META could not be parsed"
             );
             TurnMeta {
+                exploration: None,
                 question_type: None,
                 advance: false,
                 reason: None,
@@ -1250,6 +1255,9 @@ impl OpenAiProvider {
             }
             tracing::debug!(key = lease.index + 1, "sending AI request");
             attempts += 1;
+            if let Some(t) = crate::observability::diagnostics::current_trace() {
+                t.request_sent();
+            }
             let res = self
                 .http
                 .post(format!("{}/{}", self.base_url, endpoint))
@@ -1290,6 +1298,11 @@ pub enum SseItem {
     /// 推理模型的推理內容；文字不保留，只用來表示模型已開始回應
     Reasoning,
     Done,
+    FinishReason,
+    Usage {
+        input: Option<u64>,
+        output: Option<u64>,
+    },
     Ignore,
     /// 串流內的錯誤區塊（HTTP 已回 200，內容卻是 `error`）。`capacity` 表示容量或限流類的錯誤
     /// （429、gRPC 的 ResourceExhausted），換一個模型有機會成功；其他錯誤換模型沒有幫助。
@@ -1361,8 +1374,14 @@ pub fn parse_sse_line(line: &str) -> Result<SseItem, AiError> {
     {
         return Ok(SseItem::Reasoning);
     }
+    if v["usage"].is_object() {
+        return Ok(SseItem::Usage {
+            input: v["usage"]["prompt_tokens"].as_u64(),
+            output: v["usage"]["completion_tokens"].as_u64(),
+        });
+    }
     if v["choices"][0]["finish_reason"].is_string() {
-        return Ok(SseItem::Done);
+        return Ok(SseItem::FinishReason);
     }
     Ok(SseItem::Ignore)
 }
@@ -1381,7 +1400,26 @@ impl SseDecoder {
         while let Some(i) = self.buf[start..].iter().position(|&b| b == b'\n') {
             let line = std::str::from_utf8(&self.buf[start..start + i])
                 .map_err(|_| AiError::unclassified())?;
-            items.push(parse_sse_line(line.trim_end())?);
+            let item = parse_sse_line(line.trim_end())?;
+            let has_usage = matches!(&item, SseItem::Usage { .. });
+            let has_finish = matches!(&item, SseItem::FinishReason);
+            items.push(item);
+            // Some compatible providers combine the final text, finish reason and usage.
+            if line.contains("\"usage\"")
+                && let Some(data) = line
+                    .strip_prefix("data:")
+                    .and_then(|d| serde_json::from_str::<serde_json::Value>(d.trim()).ok())
+            {
+                if !has_usage && data["usage"].is_object() {
+                    items.push(SseItem::Usage {
+                        input: data["usage"]["prompt_tokens"].as_u64(),
+                        output: data["usage"]["completion_tokens"].as_u64(),
+                    });
+                }
+                if !has_finish && data["choices"][0]["finish_reason"].is_string() {
+                    items.push(SseItem::FinishReason);
+                }
+            }
             start += i + 1;
         }
         self.buf.drain(..start);
@@ -1396,6 +1434,8 @@ struct ChatBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -1429,6 +1469,9 @@ impl OpenAiProvider {
             model: &target.model,
             reasoning_effort: self.reasoning_effort.as_deref(),
             stream: true,
+            stream_options: crate::observability::diagnostics::current_trace()
+                .filter(|t| t.capture_usage)
+                .map(|_| serde_json::json!({"include_usage":true})),
         };
         let is_last_model = index == self.targets.len() - 1;
         self.send_with_failover(&target.keys, "chat/completions", &body, is_last_model)
@@ -1484,49 +1527,51 @@ impl OpenAiProvider {
         trace: Option<std::sync::Arc<crate::observability::diagnostics::AiTrace>>,
     ) -> AiStream {
         let (tx, rx) = mpsc::channel(32);
-        tokio::spawn(crate::observability::telemetry::inherit_trace(async move {
-            let note = |attempts: i32, index: usize| {
-                if let Some(trace) = &trace {
-                    trace.note(attempts, &self.targets[index].model);
-                }
-            };
-            let mut current = res;
-            loop {
-                match pump(current, &tx).await {
-                    Pump::Finished => return,
-                    Pump::Failed(error) => {
-                        let _ = tx
-                            .send(Err(error
-                                .with_model(&self.targets[index].model)
-                                .add_attempts(attempts)))
-                            .await;
-                        return;
+        tokio::spawn(crate::observability::diagnostics::inherit_ai_trace(
+            crate::observability::telemetry::inherit_trace(async move {
+                let note = |attempts: i32, index: usize| {
+                    if let Some(trace) = &trace {
+                        trace.note(attempts, &self.targets[index].model);
                     }
-                    Pump::CapacityBeforeContent => {
-                        // 呼叫端已經放棄（例如首字逾時後重試）：不要再替沒人讀的回覆消耗備援額度
-                        if tx.is_closed() {
+                };
+                let mut current = res;
+                loop {
+                    match pump_with_usage(current, &tx, trace.as_deref()).await {
+                        Pump::Finished => return,
+                        Pump::Failed(error) => {
+                            let _ = tx
+                                .send(Err(error
+                                    .with_model(&self.targets[index].model)
+                                    .add_attempts(attempts)))
+                                .await;
                             return;
                         }
-                        tracing::warn!(
-                            model = %self.targets[index].model,
-                            "AI model reported a capacity error before any content, trying the next model"
-                        );
-                        match self.first_available(index + 1, &req).await {
-                            Ok((next, res, current_attempts)) => {
-                                current = res;
-                                index = next;
-                                attempts += current_attempts;
-                                note(attempts, index);
-                            }
-                            Err(error) => {
-                                let _ = tx.send(Err(error.add_attempts(attempts))).await;
+                        Pump::CapacityBeforeContent => {
+                            // 呼叫端已經放棄（例如首字逾時後重試）：不要再替沒人讀的回覆消耗備援額度
+                            if tx.is_closed() {
                                 return;
+                            }
+                            tracing::warn!(
+                                model = %self.targets[index].model,
+                                "AI model reported a capacity error before any content, trying the next model"
+                            );
+                            match self.first_available(index + 1, &req).await {
+                                Ok((next, res, current_attempts)) => {
+                                    current = res;
+                                    index = next;
+                                    attempts += current_attempts;
+                                    note(attempts, index);
+                                }
+                                Err(error) => {
+                                    let _ = tx.send(Err(error.add_attempts(attempts))).await;
+                                    return;
+                                }
                             }
                         }
                     }
                 }
-            }
-        }));
+            }),
+        ));
         ReceiverStream::new(rx).boxed()
     }
 }
@@ -1539,7 +1584,13 @@ enum Pump {
     CapacityBeforeContent,
 }
 
-async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>>) -> Pump {
+async fn pump_with_usage(
+    res: reqwest::Response,
+    tx: &mpsc::Sender<Result<AiChunk, AiError>>,
+    trace: Option<&crate::observability::diagnostics::AiTrace>,
+) -> Pump {
+    let capture = trace.is_some_and(|t| t.capture_usage);
+    let mut finish_seen = false;
     let mut bytes = res.bytes_stream();
     let mut decoder = SseDecoder::default();
     let mut started = false;
@@ -1579,9 +1630,21 @@ async fn pump(res: reqwest::Response, tx: &mpsc::Sender<Result<AiChunk, AiError>
                     });
                 }
                 SseItem::Done => return Pump::Finished,
+                SseItem::FinishReason if !capture => return Pump::Finished,
+                SseItem::FinishReason => {
+                    finish_seen = true;
+                }
+                SseItem::Usage { input, output } => {
+                    if let Some(t) = trace {
+                        t.usage(input, output);
+                    }
+                }
                 SseItem::Reasoning | SseItem::Ignore => {}
             }
         }
+    }
+    if capture && finish_seen {
+        return Pump::Finished;
     }
     // 連線在看到結束標記前就斷了：視為失敗，不能當作完整回覆
     Pump::Failed(AiError::classified(
@@ -1752,6 +1815,153 @@ const MAX_CLAIM_HARD_CHARS: usize = 10 * MAX_CLAIM_CHARS;
 /// 群組名稱的硬性字元上限；名稱有唯一索引，過長會讓寫入失敗。
 const MAX_GROUP_NAME_HARD_CHARS: usize = 10 * MAX_GROUP_NAME_CHARS;
 
+/// 起點的長度上限（單位同主張）。
+const MAX_STARTING_POINT_UNITS: usize = 60;
+/// 關鍵追問與帶走的問題的長度上限（單位同上）。
+const MAX_QUESTION_UNITS: usize = 120;
+
+/// 去掉前後空白；空白或超過 `max` 個單位時回傳 `None`，不截斷成半句。
+fn within_units(s: &str, max: usize) -> Option<String> {
+    let s = s.trim();
+    (clip_units(s, max)? == s && s.chars().count() <= 10 * max).then(|| s.to_string())
+}
+
+fn is_question(s: &str) -> bool {
+    s.ends_with(['?', '？']) && s.contains(char::is_alphanumeric)
+}
+
+/// 全形標點視為半形，模型抄寫時標點寬度不同仍算同一句。
+fn fold_width(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
+    }
+}
+
+/// `before` 結束在句子或行的開頭：中間只隔空白、引號與 `¿`、`¡`，前面是訊息開頭、換行或句末標點。
+/// 從逗號後面開始的半句（例如前面還有「如果……」的條件）不算完整的提問。
+fn starts_a_sentence(before: &str) -> bool {
+    before
+        .chars()
+        .rev()
+        .find(|c| {
+            !(*c != '\n' && c.is_whitespace()
+                || matches!(
+                    fold_width(*c),
+                    '"' | '\''
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '«'
+                        | '»'
+                        | '¿'
+                        | '¡'
+                ))
+        })
+        .is_none_or(|c| matches!(fold_width(c), '\n' | '.' | '!' | '?' | '。' | '…'))
+}
+
+/// 欄位裡和某則訊息共有的連續片段達到這個長度（中日韓文字，一字算一個）就算照抄。
+/// 8 字約是一個子句；改寫時共用的多半是「公平」「人數」「你認為」這類 2 到 4 字的詞，不會被誤判。
+const MIN_COPIED_CJK_CHARS: usize = 8;
+/// 同上，用於以空白分詞的語言（英文、西班牙文），單位是詞。6 個詞約是一個子句；
+/// 常見的問句開頭（「what do you think about」「¿qué piensas de」）在 5 個詞以內，改寫不會被誤判。
+const MIN_COPIED_WORDS: usize = 6;
+
+/// 只留文字與數字（不分大小寫、全半形）切成單位：中日韓文字一字一個，其他連續的字母與數字一個詞一個。
+fn copy_units(s: &str) -> Vec<String> {
+    let mut units = Vec::new();
+    let mut word = String::new();
+    for c in s.chars().map(fold_width) {
+        let cjk = c.is_alphanumeric() && u32::from(c) >= 0x2E80;
+        if c.is_alphanumeric() && !cjk {
+            word.extend(c.to_lowercase());
+            continue;
+        }
+        if !word.is_empty() {
+            units.push(std::mem::take(&mut word));
+        }
+        if cjk {
+            units.push(c.to_string());
+        }
+    }
+    if !word.is_empty() {
+        units.push(word);
+    }
+    units
+}
+
+fn is_cjk_unit(u: &str) -> bool {
+    u.chars().next().is_some_and(|c| u32::from(c) >= 0x2E80)
+}
+
+/// `text` 是否照抄了對話裡任何一方的話（品質把關，見 `Summary::check_questions`）：整段出現在某則訊息裡，或含有某則訊息中夠長的連續片段
+/// （見 `MIN_COPIED_CJK_CHARS`、`MIN_COPIED_WORDS`）。只比對文字與數字，所以只差空白、標點或引號的也算。
+fn copies_a_turn(text: &str, turns: &[ChatTurn]) -> bool {
+    let needle = copy_units(text);
+    if needle.is_empty() {
+        return false;
+    }
+    turns.iter().any(|t| {
+        let said = copy_units(&t.content);
+        if said.windows(needle.len()).any(|w| w == needle.as_slice()) {
+            return true;
+        }
+        (0..needle.len()).any(|i| {
+            (0..said.len()).any(|j| {
+                let (mut cjk, mut words) = (0, 0);
+                for (a, b) in needle[i..].iter().zip(&said[j..]) {
+                    if a != b {
+                        break;
+                    }
+                    if is_cjk_unit(a) {
+                        cjk += 1;
+                    } else {
+                        words += 1;
+                    }
+                    if cjk >= MIN_COPIED_CJK_CHARS || words >= MIN_COPIED_WORDS {
+                        return true;
+                    }
+                }
+                false
+            })
+        })
+    })
+}
+
+/// 在引導者說過的話裡找 `quote`（忽略空白與標點寬度），回傳對話裡的原句；
+/// 從半句中間開始的不算（見 `starts_a_sentence`）。
+fn find_in_facilitator_turns(quote: &str, turns: &[ChatTurn]) -> Option<String> {
+    let visible = |s: &str| -> Vec<(usize, char)> {
+        s.char_indices()
+            .filter(|(_, c)| !c.is_whitespace())
+            .map(|(i, c)| (i, fold_width(c)))
+            .collect()
+    };
+    let needle = visible(quote);
+    if needle.is_empty() {
+        return None;
+    }
+    turns
+        .iter()
+        .filter(|t| t.role == ChatRole::Assistant)
+        .find_map(|t| {
+            let said = visible(&t.content);
+            let found = said.windows(needle.len()).find(|w| {
+                w.iter().map(|(_, c)| c).eq(needle.iter().map(|(_, c)| c))
+                    && starts_a_sentence(&t.content[..w[0].0])
+            })?;
+            let (last, _) = *found.last()?;
+            let end = last + t.content[last..].chars().next()?.len_utf8();
+            Some(t.content[found[0].0..end].to_string())
+        })
+}
+
 fn clip_claim(s: &str) -> Option<String> {
     clip(&clip_units(s, MAX_CLAIM_CHARS)?, MAX_CLAIM_HARD_CHARS)
 }
@@ -1776,6 +1986,30 @@ pub struct Summary {
     pub reasons: String,
     /// 學生最終主張的一句短句（分組用）；沒給時為 `None`，不影響總結本身。
     pub claim: Option<String>,
+    /// 學生最初的想法；沒給或格式不符時為 `None`，以下兩欄同。
+    pub starting_point: Option<String>,
+    /// 引導者問過的一句提問；模型給的是抄寫，要經 `check_questions` 換成對話裡的原句。
+    pub key_question: Option<String>,
+    /// 留給學生繼續想的問題。
+    pub take_away_question: Option<String>,
+}
+
+impl Summary {
+    /// 對照對話檢查：關鍵追問必須是引導者真的問過的原句，否則為空。起點與帶走的問題照抄任何一方的話
+    /// （含夠長的片段）時為空，這是品質把關：提示要求起點用自己的話改寫、帶走的問題是新問題。
+    /// 三欄都不送翻譯（S-12.1），所以不靠這項檢查擋原文外送。
+    pub fn check_questions(mut self, turns: &[ChatTurn]) -> Self {
+        self.key_question = self.key_question.and_then(|q| {
+            let unquoted = q.trim_matches(['「', '」', '"', '“', '”', '«', '»']);
+            [q.as_str(), unquoted]
+                .into_iter()
+                .filter(|q| is_question(q))
+                .find_map(|q| find_in_facilitator_turns(q, turns))
+        });
+        self.starting_point = self.starting_point.filter(|s| !copies_a_turn(s, turns));
+        self.take_away_question = self.take_away_question.filter(|q| !copies_a_turn(q, turns));
+        self
+    }
 }
 
 /// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
@@ -1813,12 +2047,22 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Summarize only the student's argument from the transcript. Do not add your own views or judge whether the argument is correct.\n\
              Output one JSON object whose stance and reasons values are non-empty strings:\n\
              {{\"stance\":\"the student's main position\",\"reasons\":\"the student's core reasons\",\
-             \"claim\":\"one short sentence stating the student's final claim\"}}\n\
+             \"claim\":\"one short sentence stating the student's final claim\",\
+             \"starting_point\":\"the student's initial idea, or null\",\
+             \"key_question\":\"one question the facilitator asked, copied word for word, or null\",\
+             \"take_away_question\":\"one question for the student to keep thinking about, or null\"}}\n\
              claim must state only the final position, without reasons, in at most 30 words. \
              Use only what the student said: the facilitator's wording that the student merely echoed or agreed to is not the student's position, \
              and a position the student later withdrew does not count. If the student never stated a position of their own \
              (only vague replies such as \"whatever\" or \"it depends\" without a reason, agreement with the facilitator, refusals or off-topic messages), \
-             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position. Output JSON only."
+             claim must be exactly \"No clear position\" and stance must say that the student did not state a clear position.\n\
+             starting_point: the student's own idea at the start, before the facilitator's questions changed it, restated in your words in one sentence of at most 30 words. \
+             Do not copy the student's sentences. Use null if the student never stated an idea of their own.\n\
+             key_question: the one facilitator question that did most to make the student rethink. Copy that question word for word, including its question mark; \
+             never reword, merge, or invent one. Use null if there is none.\n\
+             take_away_question: one new question, at most 40 words and ending with a question mark, that continues this discussion. \
+             Only ask: do not give or hint at an answer, do not evaluate or grade the student, and do not repeat a question the facilitator already asked.\n\
+             If the discussion is too short or does not show the student's idea changing, being refined, or deepening, use null for all three of these fields; do not make anything up. Output JSON only."
         ),
         "es" => format!(
             "Eres quien registra una discusión filosófica. Escribe el resumen únicamente en español. \
@@ -1826,23 +2070,43 @@ pub fn build_summary_prompt(title: &str, guiding_questions: &[String], language:
              Resume solo el argumento del estudiante según la conversación. No añadas opiniones propias ni juzgues si el argumento es correcto.\n\
              Devuelve un objeto JSON cuyos valores stance y reasons sean cadenas no vacías:\n\
              {{\"stance\":\"postura principal del estudiante\",\"reasons\":\"razones centrales del estudiante\",\
-             \"claim\":\"una frase breve con la afirmación final del estudiante\"}}\n\
+             \"claim\":\"una frase breve con la afirmación final del estudiante\",\
+             \"starting_point\":\"la idea inicial del estudiante, o null\",\
+             \"key_question\":\"una pregunta que hizo el facilitador, copiada literalmente, o null\",\
+             \"take_away_question\":\"una pregunta para que el estudiante siga pensando, o null\"}}\n\
              claim debe contener solo la postura final, sin razones y en un máximo de 30 palabras. \
              Usa solo lo que dijo el estudiante: las palabras del facilitador que solo repitió o aceptó no son su postura, \
              y una postura que retiró después no cuenta. Si nunca expresó una postura propia \
              (solo respuestas vagas como «da igual» o «depende» sin razón, acuerdo con el facilitador, rechazos o mensajes fuera de tema), \
-             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara. Devuelve únicamente JSON."
+             claim debe ser exactamente «Sin postura clara» y stance debe decir que no expresó una postura clara.\n\
+             starting_point: la idea propia del estudiante al principio, antes de que las preguntas del facilitador la cambiaran, reformulada con tus palabras en una frase de hasta 30 palabras. \
+             No copies las frases del estudiante. Usa null si nunca expresó una idea propia.\n\
+             key_question: la pregunta del facilitador que más hizo replantearse su idea al estudiante. Cópiala literalmente, con sus signos de interrogación; \
+             no la reformules, no combines varias y no inventes ninguna. Usa null si no la hay.\n\
+             take_away_question: una pregunta nueva, de hasta 40 palabras y terminada en signo de interrogación, que continúe esta discusión. \
+             Solo pregunta: no des ni insinúes una respuesta, no evalúes ni califiques al estudiante y no repitas una pregunta que el facilitador ya hizo.\n\
+             Si la conversación es demasiado corta o no muestra que la idea del estudiante cambie, se matice o se profundice, usa null en estos tres campos; no inventes nada. Devuelve únicamente JSON."
         ),
         _ => format!(
             "你是哲學討論的紀錄整理者，只使用繁體中文。以下是學生與引導者就「{title}」{topic_extra}\
              的完整對話。請只依對話內容整理學生的論點，不加入你自己的看法，也不評論論點的對錯。\n\
              輸出一個 JSON 物件，stance、reasons 為不可為空的字串：\n\
              {{\"stance\":\"學生的主要立場\",\"reasons\":\"學生提出的核心理由\",\
-             \"claim\":\"學生最終主張的一句短句\"}}\n\
+             \"claim\":\"學生最終主張的一句短句\",\
+             \"starting_point\":\"學生最初的想法，或 null\",\
+             \"key_question\":\"引導者問過的一句提問，逐字照抄，或 null\",\
+             \"take_away_question\":\"留給學生繼續想的一個問題，或 null\"}}\n\
              claim：學生最終主張的一句短句（30 字內，不含理由，例如「該拉桿」「不拉桿」「視情況而定」）。\n\
              只依學生自己說的話：學生只是附和或照抄引導者的說法不算他的立場，學生後來收回的說法也不算。\
              學生從頭到尾沒有說出自己的立場（只回「都可以」「看情況」這類沒有理由的話、附和引導者、拒答或離題）時，\
              claim 一律寫「未明確表態」，stance 也要寫明學生沒有表明立場。\n\
+             starting_point：學生一開始、還沒因追問而改變前的想法，用你的話改寫成一句（30 字內），不照抄學生的句子；\
+             學生從頭到尾沒有說出自己的想法時寫 null。\n\
+             key_question：引導者問過的提問中，最能讓學生重新思考的一句。逐字照抄那個問句（含問號），\
+             不改寫、不合併、不自己編；沒有就寫 null。\n\
+             take_away_question：接續這場討論的一個新問題（50 字內，以問號結尾）。只提問：不給答案、不暗示答案，\
+             不評價學生也不打分數，不重複引導者問過的問題。\n\
+             對話太短，或看不出學生的想法有改變、修正或加深時，這三欄都寫 null，不要編造。\n\
              只輸出 JSON。"
         ),
     }
@@ -1900,18 +2164,33 @@ pub(crate) fn validated_summary_translation(
     })
 }
 
+/// 思考軌跡與帶走的問題不合格時為 `None`，不讓整份總結失敗；兩個問題另外要經 `check_questions`。
 pub fn parse_summary(raw: &str) -> Option<Summary> {
     #[derive(Deserialize)]
     struct Raw {
         stance: String,
         reasons: String,
         claim: Option<String>,
+        #[serde(default)]
+        starting_point: serde_json::Value,
+        #[serde(default)]
+        key_question: serde_json::Value,
+        #[serde(default)]
+        take_away_question: serde_json::Value,
     }
     let r: Raw = extract_json(raw)?;
+    let question = |v: &serde_json::Value| within_units(v.as_str()?, MAX_QUESTION_UNITS);
     Some(Summary {
         stance: clip(&r.stance, MAX_SUMMARY_FIELD_CHARS)?,
         reasons: clip(&r.reasons, MAX_SUMMARY_FIELD_CHARS)?,
         claim: r.claim.and_then(|c| clip_claim(&c)),
+        starting_point: r
+            .starting_point
+            .as_str()
+            .and_then(|s| within_units(s, MAX_STARTING_POINT_UNITS))
+            .filter(|s| !is_no_clear_claim(s) && !s.eq_ignore_ascii_case("null")),
+        key_question: question(&r.key_question),
+        take_away_question: question(&r.take_away_question).filter(|q| is_question(q)),
     })
 }
 
@@ -2095,6 +2374,205 @@ mod tests {
             "} reversed {",
         ] {
             assert!(parse_summary(bad).is_none(), "{bad}");
+        }
+    }
+
+    fn turn(role: ChatRole, content: &str) -> ChatTurn {
+        ChatTurn {
+            role,
+            content: content.into(),
+        }
+    }
+
+    fn checked_key_question(quote: &str, turns: &[ChatTurn]) -> Option<String> {
+        let raw = serde_json::json!({"stance": "a", "reasons": "b", "key_question": quote});
+        parse_summary(&raw.to_string())
+            .unwrap()
+            .check_questions(turns)
+            .key_question
+    }
+
+    #[test]
+    fn a_key_question_must_have_been_asked_by_the_facilitator() {
+        let turns = [
+            turn(ChatRole::User, "Why not save everyone?"),
+            turn(
+                ChatRole::Assistant,
+                "You count lives.\nWould you  still pull it, if the one were a friend?",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "Dices «salvar a más». ¿Salvar a más es siempre justo?",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "真的嗎！？「公平」對你來說是什麼意思？",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "If you value fairness, should everyone get an equal vote?",
+            ),
+            turn(ChatRole::Assistant, "你說要公平，那公平是什麼？"),
+            turn(
+                ChatRole::Assistant,
+                "Let me ask again:\n  \"Is a lie ever kind?\"",
+            ),
+        ];
+        for (quote, expected) in [
+            (
+                "Would you still pull it, if the one were a friend?",
+                Some("Would you  still pull it, if the one were a friend?"),
+            ),
+            (
+                "¿Salvar a más es siempre justo?",
+                Some("¿Salvar a más es siempre justo?"),
+            ),
+            (
+                "「公平」對你來說是什麼意思?",
+                Some("「公平」對你來說是什麼意思？"),
+            ),
+            (
+                "“Would you still pull it, if the one were a friend?”",
+                Some("Would you  still pull it, if the one were a friend?"),
+            ),
+            ("Would you still pull it, if the one were a child?", None),
+            ("ould you still pull it, if the one were a friend?", None),
+            ("Why not save everyone?", None),
+            ("You count lives.", None),
+            ("？", None),
+            ("should everyone get an equal vote?", None),
+            ("那公平是什麼？", None),
+            ("Is a lie ever kind?", Some("Is a lie ever kind?")),
+        ] {
+            assert_eq!(
+                checked_key_question(quote, &turns).as_deref(),
+                expected,
+                "{quote}"
+            );
+        }
+        assert_eq!(checked_key_question("Why?", &[]), None);
+    }
+
+    #[test]
+    fn a_take_away_question_must_not_copy_any_part_of_a_facilitator_turn() {
+        let turns = [turn(
+            ChatRole::Assistant,
+            "If you value fairness, should everyone get an equal vote?",
+        )];
+        let take_away = |q: &str| {
+            let raw = serde_json::json!({"stance": "a", "reasons": "b", "take_away_question": q});
+            parse_summary(&raw.to_string())
+                .unwrap()
+                .check_questions(&turns)
+                .take_away_question
+        };
+        assert_eq!(take_away("should everyone get an equal vote?"), None);
+        assert_eq!(
+            take_away("Is an equal vote always fair?").as_deref(),
+            Some("Is an equal vote always fair?")
+        );
+    }
+
+    #[test]
+    fn a_long_enough_quote_embedded_in_a_trajectory_field_counts_as_a_copy() {
+        let turns = [
+            turn(
+                ChatRole::User,
+                "I think we should always save the larger group of people.",
+            ),
+            turn(
+                ChatRole::Assistant,
+                "What do you think about the one person?",
+            ),
+            turn(ChatRole::User, "我覺得救五個人比救一個人好。"),
+        ];
+        let checked = |start: &str, question: &str| {
+            let raw = serde_json::json!({
+                "stance": "a", "reasons": "b", "starting_point": start, "take_away_question": question,
+            });
+            let s = parse_summary(&raw.to_string())
+                .unwrap()
+                .check_questions(&turns);
+            (s.starting_point, s.take_away_question)
+        };
+        // 嵌進較長的句子裡：中文 8 字、英文 6 個詞以上的連續片段就算照抄。
+        assert_eq!(
+            checked(
+                "The student said: I think we should always save the larger group.",
+                "You said we should always save the larger group; why?",
+            ),
+            (None, None)
+        );
+        assert_eq!(
+            checked(
+                "學生表示：救五個人比救一個人好",
+                "你說救五個人比救一個好，那價值呢？"
+            ),
+            (None, None)
+        );
+        // 一般改寫只共用關鍵詞或常見的問句開頭，不算照抄。
+        assert_eq!(
+            checked(
+                "At first, the size of the group mattered most.",
+                "What do you think makes a larger group count for more?",
+            ),
+            (
+                Some("At first, the size of the group mattered most.".into()),
+                Some("What do you think makes a larger group count for more?".into())
+            )
+        );
+        assert_eq!(
+            checked("一開始認為人多的一方該優先", "救五個人一定比較好嗎？"),
+            (
+                Some("一開始認為人多的一方該優先".into()),
+                Some("救五個人一定比較好嗎？".into())
+            )
+        );
+    }
+
+    #[test]
+    fn trajectory_fields_are_dropped_instead_of_cut_when_they_do_not_fit() {
+        let parse = |start: &str, question: &str| {
+            let raw = serde_json::json!({
+                "stance": "a", "reasons": "b", "starting_point": start, "take_away_question": question,
+            });
+            let s = parse_summary(&raw.to_string()).unwrap();
+            (s.starting_point, s.take_away_question)
+        };
+        let words = |n: usize| vec!["wording"; n].join(" ");
+        let (start, question) = parse(
+            &words(MAX_STARTING_POINT_UNITS),
+            &(words(MAX_QUESTION_UNITS) + "?"),
+        );
+        assert!(start.is_some() && question.is_some());
+        let (start, question) = parse(
+            &words(MAX_STARTING_POINT_UNITS + 1),
+            &(words(MAX_QUESTION_UNITS + 1) + "?"),
+        );
+        assert_eq!((start, question), (None, None));
+        assert_eq!(parse(&"x".repeat(5000), "No question here."), (None, None));
+        assert_eq!(parse("", "？").1, None);
+        for empty in ["null", "No clear position", "未明確表態"] {
+            assert_eq!(parse(empty, "").0, None, "{empty}");
+        }
+    }
+
+    #[test]
+    fn summary_prompts_ask_for_the_trajectory_and_allow_null_in_every_language() {
+        for (language, too_short) in [
+            ("zh-TW", "對話太短"),
+            ("en", "too short"),
+            ("es", "demasiado corta"),
+        ] {
+            let prompt = build_summary_prompt("t", &[], language);
+            for expected in [
+                "starting_point",
+                "key_question",
+                "take_away_question",
+                too_short,
+            ] {
+                assert!(prompt.contains(expected), "{language}: {expected}");
+            }
         }
     }
 
@@ -2346,6 +2824,7 @@ mod tests {
         assert_eq!(
             m,
             TurnMeta {
+                exploration: None,
                 question_type: None,
                 advance: false,
                 reason: None,
@@ -2394,6 +2873,24 @@ mod tests {
     }
 
     #[test]
+    fn combined_final_chunk_keeps_text_usage_and_finish_signal() {
+        let mut decoder = SseDecoder::default();
+        let frame = serde_json::json!({"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7}});
+        let items = decoder.push(format!("data: {frame}\n").as_bytes()).unwrap();
+        assert_eq!(
+            items,
+            vec![
+                SseItem::Delta("ok".into()),
+                SseItem::Usage {
+                    input: Some(11),
+                    output: Some(7)
+                },
+                SseItem::FinishReason
+            ]
+        );
+    }
+
+    #[test]
     fn sse_line_parsing() {
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{\"content\":\"嗨\"}}]}"),
@@ -2402,7 +2899,7 @@ mod tests {
         assert_eq!(parse_sse_line("data: [DONE]"), Ok(SseItem::Done));
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"),
-            Ok(SseItem::Done)
+            Ok(SseItem::FinishReason)
         );
         assert_eq!(
             parse_sse_line("data: {\"choices\":[{\"delta\":{}}]}"),
@@ -2709,6 +3206,7 @@ mod tests {
                 model: "m",
                 reasoning_effort,
                 stream: true,
+                stream_options: None,
             })
             .unwrap()
         };
@@ -2986,8 +3484,8 @@ mod tests {
                 assert!(p.contains(rule), "{language} 缺少語音對話規則：{rule}");
             }
         }
-        assert_eq!(rules_version("en"), "v1.24/en");
-        assert_eq!(rules_version("es"), "v1.24/es");
+        assert_eq!(rules_version("en"), "v1.25/en");
+        assert_eq!(rules_version("es"), "v1.25/es");
     }
 
     #[test]
@@ -3071,6 +3569,34 @@ mod tests {
         let text =
             collect_background(&ai, any_request(), std::time::Duration::from_millis(200)).await;
         assert!(text.is_err());
+    }
+
+    #[tokio::test]
+    async fn local_usage_is_read_after_finish_reason_and_scoped_to_each_request() {
+        use axum::{Json, Router, http::header, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app=Router::new().route("/chat/completions",post(|Json(body):Json<serde_json::Value>|async move {
+            assert_eq!(body["stream_options"]["include_usage"],true);
+            ([(header::CONTENT_TYPE,"text/event-stream")],"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7}}\ndata: [DONE]\n")
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let keys = Arc::new(KeyPool::new(vec!["synthetic-test-key".into()]).unwrap());
+        let mut ai = OpenAiProvider::new(&url, keys, "synthetic-model");
+        ai.http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (result, trace) = crate::observability::diagnostics::traced_usage(
+            collect_background(&ai, any_request(), Duration::from_secs(5)),
+            true,
+        )
+        .await;
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(trace.requests, 1);
+        let usage = trace.usage.unwrap();
+        assert_eq!((usage.input, usage.output), (Some(11), Some(7)));
+        let (_, other) = crate::observability::diagnostics::traced_usage(async {}, true).await;
+        assert!(other.usage.is_none());
+        assert_eq!(other.requests, 0);
+        server.abort();
     }
 
     #[tokio::test]

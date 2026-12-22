@@ -82,6 +82,14 @@ impl IdentityProvider for FakeIdentity {
 
 pub fn test_config() -> Config {
     Config {
+        exploration_shadow: false,
+        exploration_local_active: false,
+        exploration_view_enabled: false,
+        exploration_parameters: Default::default(),
+        exploration_strategy: None,
+        exploration_strategy_ab: None,
+        exploration_active_classrooms: Vec::new(),
+        exploration_dynamic_all: false,
         database_url: String::new(),
         app_base_url: APP_URL.to_string(),
         google_client_id: "test-client".to_string(),
@@ -120,6 +128,7 @@ pub fn test_config() -> Config {
         voice_direct: socrates_chat_backend::voice::orchestrator::DirectVoiceConfig::default(),
         wrap_up_turn: 3,
         max_turns: 5,
+        off_topic: None,
         language_guard: socrates_chat_backend::ai::lang_check::GuardSettings::default(),
         ai_first_token_timeout: Duration::from_millis(1000),
         ai_total_timeout: Duration::from_secs(3),
@@ -300,22 +309,6 @@ pub fn test_app_with_config(pool: PgPool, ai: Arc<FakeAi>, config: Config) -> Ro
     register_fixture_pool(&pool);
     let router = app(AppState::new(pool, config, Arc::new(FakeIdentity), ai));
     TASKS_AT_START.with(|c| c.set(alive_tasks()));
-    router
-}
-pub fn test_app_with_off_topic(
-    pool: PgPool,
-    ai: Arc<FakeAi>,
-    provider: Arc<dyn socrates_chat_backend::off_topic::provider::OffTopicProvider>,
-) -> Router {
-    register_fixture_pool(&pool);
-
-    let state = AppState::new(pool, test_config(), Arc::new(FakeIdentity), ai)
-        .with_off_topic_provider(provider);
-
-    let router = app(state);
-
-    TASKS_AT_START.with(|c| c.set(alive_tasks()));
-
     router
 }
 

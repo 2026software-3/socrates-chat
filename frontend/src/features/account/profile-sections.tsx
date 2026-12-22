@@ -21,7 +21,7 @@ export function Avatar({ name, className }: { name: string | null; className: st
       aria-hidden="true"
       className={`flex shrink-0 items-center justify-center rounded-full border border-ink bg-paper-deep font-serif font-bold text-ink ${className}`}
     >
-      {name ? [...name][0].toUpperCase() : '?'}
+      {[...(name ?? '')][0]?.toUpperCase() ?? '?'}
     </div>
   )
 }

@@ -64,6 +64,11 @@ opt-level = 3
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
 
+# 正式建置啟用 ThinLTO 與單一 codegen unit，提升跨 crate 內聯與熱路徑最佳化（維持 unwind 供 catch_unwind 使用）
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [lints.clippy]
 dbg_macro = "warn"
 todo = "warn"

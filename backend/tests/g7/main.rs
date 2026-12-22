@@ -14,6 +14,7 @@ mod list_pagination;
 mod login_ip_limit;
 mod message_claims;
 mod observability_logs;
+mod off_topic;
 mod roster_import_format;
 mod summary_pagination;
 mod tasks_contract;

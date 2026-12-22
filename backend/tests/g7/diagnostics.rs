@@ -374,7 +374,10 @@ async fn provider_quota_is_distinct_from_rate_limiting_and_discards_provider_tex
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    let config = test_config();
+    let mut config = test_config();
+    // Exercise quota classification, independently of the short timeout-path fixture budget.
+    config.ai_first_token_timeout = config.request_timeout;
+    config.ai_total_timeout = config.request_timeout;
     let keys = Arc::new(
         KeyPool::new(vec!["test-key".to_string()])
             .unwrap()
@@ -463,7 +466,10 @@ async fn quota_on_primary_still_uses_fallback(pool: PgPool, primary: Primary) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-    let config = test_config();
+    let mut config = test_config();
+    // Exercise quota fallback, independently of the short timeout-path fixture budget.
+    config.ai_first_token_timeout = config.request_timeout;
+    config.ai_total_timeout = config.request_timeout;
     let keys = Arc::new(
         KeyPool::new(vec!["test-key".to_string()])
             .unwrap()

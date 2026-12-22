@@ -7,11 +7,13 @@ import { LangSwitcher } from '@/components/lang-switcher'
 import { TopicDetailPage } from '@/features/student/topic-detail-page'
 import { makeConversation } from '@/features/chat/test-data'
 import { api } from '@/lib/api'
-import type { Available, StudentActivity, StudentBook, Topic } from '@/lib/types'
+import type { Available, StudentActivity, StudentBook, StudentCatalogTopic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const topic = (over: Partial<Topic> = {}): Topic => ({
+const topic = (over: Partial<StudentCatalogTopic> = {}): StudentCatalogTopic => ({
+  book_count: 0,
+  practice_count: 0,
   id: 'top-1',
   title: 'Trolley problem',
   description: '',
@@ -62,7 +64,7 @@ const makeBook = (over: Partial<StudentBook> = {}): StudentBook => ({
   ...over,
 })
 
-function mockCatalog(topics: Topic[], activities: Available['activities'] = [], books: StudentBook[] = []) {
+function mockCatalog(topics: StudentCatalogTopic[], activities: Available['activities'] = [], books: StudentBook[] = []) {
   server.use(
     http.get('/api/catalog', () => HttpResponse.json({ activities, topics })),
     http.get('/api/catalog/activities/:activityId/topics/:topicId/books', () => HttpResponse.json(books)),
@@ -114,8 +116,8 @@ describe('student topic detail page', () => {
     mockCatalog([{ ...topic({ guiding_questions: ['Who is responsible?', '意圖重要嗎？'] }), pending_questions: [1] }])
     renderDetail()
     const items = await screen.findAllByRole('listitem')
-    expect(within(items[0]).queryByRole('button', { name: '注意' })).toBeNull()
-    await userEvent.click(within(items[1]).getByRole('button', { name: '注意' }))
+    expect(within(items[0]!).queryByRole('button', { name: '注意' })).toBeNull()
+    await userEvent.click(within(items[1]!).getByRole('button', { name: '注意' }))
     expect((await screen.findAllByText(/翻譯尚待完成/)).length).toBeGreaterThan(0)
   })
 
@@ -498,7 +500,7 @@ describe('S02 activity deadline on the topic detail page', () => {
     await waitFor(() => expect(setTimer).toHaveBeenCalledWith(expect.any(Function), timeToDeadline))
 
     const deadlineTimer = setTimer.mock.calls.findIndex(([, delay]) => delay === timeToDeadline)
-    const handle = setTimer.mock.results[deadlineTimer].value
+    const handle = setTimer.mock.results[deadlineTimer]!.value
     expect(clearTimer).not.toHaveBeenCalledWith(handle)
     detail.unmount()
     expect(clearTimer).toHaveBeenCalledWith(handle)

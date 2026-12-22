@@ -71,7 +71,8 @@ export function StageScale({
       {roundLabel && (
         <span className="type-note whitespace-nowrap text-ink-soft">{roundLabel}</span>
       )}
-      <ol aria-label={ariaLabel} className="m-0 flex list-none items-start gap-1.5 p-0">
+      {/* 兩短一長：平常展開目前階段，滑到哪一段就換展開哪一段；總寬固定，不隨語言變長（樣式在 primitives.css）。 */}
+      <ol aria-label={ariaLabel} className="vedute-stage-scale">
         {STAGE_INDICES.map((idx) => {
           const state = idx < currentIndex ? 'done' : idx === currentIndex ? 'current' : 'upcoming'
           const isCurrent = state === 'current'
@@ -82,18 +83,15 @@ export function StageScale({
               key={idx}
               data-state={state}
               aria-current={isCurrent ? 'step' : undefined}
-              className="flex flex-col items-start gap-1"
+              className="vedute-stage-step"
             >
               <span
                 aria-hidden="true"
-                className={cn(
-                  'block h-1 w-9 md:w-12',
-                  filled ? 'bg-caeruleum' : 'bg-caeruleum-wash',
-                )}
+                className={cn('block h-1', filled ? 'bg-caeruleum' : 'bg-caeruleum-wash')}
               />
               <span
                 className={cn(
-                  'type-note whitespace-nowrap',
+                  'vedute-stage-step-label type-note',
                   isCurrent ? 'font-bold text-caeruleum' : 'text-ink-soft',
                 )}
               >
@@ -136,8 +134,8 @@ export function StageScaleSkeleton({
       <div className="flex items-start gap-1.5">
         {STAGE_INDICES.map((idx) => (
           <div key={idx} className="flex flex-col gap-1">
-            <Skeleton className="h-1 w-9 rounded-none md:w-12" />
-            <Skeleton className="h-4 w-7" />
+            <Skeleton className={cn('h-1 rounded-none', idx === 0 ? 'w-18' : 'w-5')} />
+            {idx === 0 && <Skeleton className="h-4 w-7" />}
           </div>
         ))}
       </div>

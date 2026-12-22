@@ -163,7 +163,9 @@ function ActivityForm({
       <div className="grid gap-3 lg:grid-cols-2">
         {(['opensAt', 'closesAt'] as const).map((field) => {
           // 已存在且未改動的過去時間要能顯示，所以 min 取「現在」與原值中較早者
-          const floor = [nowLocal(), initial[field]].filter(Boolean).sort()[0]
+          const now = nowLocal()
+          const original = initial[field]
+          const floor = original && original < now ? original : now
           const min = field === 'closesAt' && values.opensAt > floor ? values.opensAt : floor
           return (
             <Field

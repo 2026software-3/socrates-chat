@@ -1,41 +1,34 @@
-# Off-topic detection integration (proposed rollout notes)
+# 離題檢查
 
-- Advisory statistics only; no change to teaching replies or dimension coverage.
-- Opt in with `OFF_TOPIC_DETECTION_ENABLED=1`; default disabled. Teacher-owned OpenAI keys only, no system fallback. Existing PII masking is applied on the outbound path.
-- Candidate: gpt-6-luna, instructions v2, threshold 0.30. Independent synthetic holdout: 93/100 accuracy, precision 92.16%, recall 94%, F1 0.9307. Accuracy/precision/F1 did not meet provisional targets. Do not enable broadly without review.
-- One record per conversation and teaching turn. Unavailable is not off-topic. Rate denominator is checked turns. Missing records are not evidence of relevance.
-- Pending recovery is lazy: reading repository statistics marks pending rows older than five minutes unavailable. No automatic paid retries. This is a provisional timeout, not a durable job queue.
-- Rewind integration contract: while holding the conversation lock, edit the student message and delete later messages, restore the rewind snapshot, then call `off_topic_runtime::advance_context` with the edited turn and message in the same transaction. After commit call `spawn` with its returned context. Do not spawn on rollback. The existing rewind endpoint is not implemented in the supplied baseline. Savepoint failure can leave stale statistics; the eventual rewind handler must ensure invalidation succeeds or explicitly report incomplete statistics.
-- No new public statistics endpoint or UI is introduced; authorization and display requirements need maintainer approval.
-- Worker test injects a synthetic probability at the provider boundary; it does not test actual teacher-key HTTP routing or a paid request.
+學生訊息送進教學 LLM 前先判斷是否離題；判定離題就回固定提示，不呼叫教學 LLM。**預設關閉**，程式在 `backend/src/off_topic.rs`。
 
-## Validation
+## 行為
 
-Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked --lib` and the relevant integration tests against an isolated PostgreSQL instance. Keep the feature disabled during regression tests.
+- 判斷輸入：題目與引導問題、上一則 AI 提問、這次尚未回覆的學生訊息，送出前先遮蔽個資。
+- 離題機率達到門檻（含）就攔下，依對話語言回中、英、西其中一種固定提示。
+- 被攔下的回合不算回合數；學生訊息與提示都留在紀錄，總結與教師看得到，只從教學 LLM 的歷史排除。
+- 檢查失敗、逾時、供應商不支援或 AI 不可用時一律放行。
+- 會達到回合上限的那一則在保存前先檢查：離題就不結束對話，否則照原規則結束。
+- 編輯訊息後重新判斷；重試回覆時沿用同一則訊息已有的結果。
+- 判斷標準（`backend/src/off_topic/instructions.txt`）明列不攔下：答錯、不知道、想結束、拒答、質疑提示，以及任何情緒困擾或安全疑慮。
+- 每次結果存在 `off_topic_detections`（不含訊息內容）；目前沒有對外的統計 API 或畫面。
 
-## Suggested PR title
+## 設定
 
-feat(chat): add opt-in per-turn off-topic statistics
+| 環境變數 | 預設 | 說明 |
+| --- | --- | --- |
+| `OFF_TOPIC_DETECTION_ENABLED` | `false` | `true` 才啟用；關閉時不多呼叫 AI，也不寫入判斷結果 |
+| `OFF_TOPIC_THRESHOLD` | `0.5` | 大於 0、至多 1 |
+| `OFF_TOPIC_TIMEOUT_MS` | `3000` | 100–10000；一次檢查的總時限 |
+| `OFF_TOPIC_DECISIONS_MODEL` | 無 | 選填。主模型供應商是 OpenAI 的教室改用 Decisions API 的這個模型 |
 
-## PR review notes
+沒有設定 Decisions 模型，或教室選的不是 OpenAI 時，用該對話原本的 AI 路由（教師選的供應商與模型，或系統 AI 設定），所以學生內容不會送到教師沒選的供應商。
 
-Teacher-owned keys, asynchronous advisory statistics, per-turn request identity, savepoint isolation and migration. Explicitly disclose provisional model quality, deferred rewind endpoint, lazy recovery, and absence of a public statistics API. No issue number is assumed.
+## 待需求方確認
 
-## Off-topic guard behavior
+啟用前需要需求方決定；以下與 [`decisions.md`](specs/decisions.md) 現有規則不同：
 
-- Disabled by default.
-- Threshold: 0.50, inclusive.
-- Block off-topic answers before teaching LLM calls.
-- Return localized warnings.
-- Rejected answers do not consume effective teaching turns.
-- Exclude rejected answers and warnings from teaching history.
-- Fail open on detection errors.
-- Protect generation ownership.
-
-## Validation status
-
-- Cargo check, fmt and Clippy passed.
-- Message claims: 11/11.
-- Rewind regression: 16/16.
-- Voice regression: 29/29.
-- Dedicated concurrency, enabled voice/rewind tests, live API validation and full regression remain pending.
+1. S-03.3 寫明「不新增每回合獨立分析呼叫」；這項功能每則訊息多一次 AI 呼叫，由教師（教室）或系統（個人練習）的 key 付費，並增加回覆前的等待。
+2. S-03.2、S-03.3 的離題規則是由 AI 簡短回應後帶回主題；這項功能改為固定提示。
+3. 離題回答不算回合；S-03.3 目前是送出一則訊息就算一回合。
+4. 門檻、逾時、固定提示的文案，以及是否使用 Decisions API 與其模型（S-03.4）。

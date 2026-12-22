@@ -29,7 +29,7 @@ use crate::{
         AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
         StructuredRequest, SystemAiUnavailable,
     },
-    classrooms::ai_store,
+    classrooms::ai_store::ModelRef,
     observability::diagnostics::Failure,
     system_ai::key_store,
     teacher_keys::store::{self as keys, KeyStatus, UsableKey},
@@ -75,64 +75,117 @@ impl AppState {
         let Some(classroom) = classroom.filter(|_| self.config.classroom_ai_routing) else {
             return Ok(self.system_route().await);
         };
-        let row: Option<(Uuid, bool, bool, bool)> = sqlx::query_as(
-            "SELECT c.created_by, c.ai_transitional, u.disabled_at IS NOT NULL,
-                    EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
-               FROM classrooms c JOIN users u ON u.id = c.created_by
+        #[derive(sqlx::FromRow)]
+        struct ClassroomRouteRow {
+            owner: Uuid,
+            transitional: bool,
+            disabled: bool,
+            is_teacher: bool,
+            primary_provider: Option<String>,
+            primary_model: Option<String>,
+            fallback_providers: Vec<String>,
+            fallback_models: Vec<String>,
+            start_position: i16,
+        }
+        // 單一 SQL 查詢一次取回教室權限、主/備援模型與對話備援黏著位置（1 條連線、1 次往返，
+        // 過渡或未設定模型時不掃描備援與對話表），避免低連線池上限下多連線展開放大排隊。
+        let row: Option<ClassroomRouteRow> = sqlx::query_as(
+            "SELECT c.created_by AS owner,
+                    c.ai_transitional AS transitional,
+                    u.disabled_at IS NOT NULL AS disabled,
+                    EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email) AS is_teacher,
+                    m.provider AS primary_provider,
+                    m.model AS primary_model,
+                    CASE WHEN NOT c.ai_transitional AND m.provider IS NOT NULL THEN
+                        COALESCE(
+                            (SELECT array_agg(f.provider ORDER BY f.position)
+                               FROM classroom_ai_fallbacks f WHERE f.classroom_id = c.id),
+                            '{}'::text[]
+                        )
+                    ELSE '{}'::text[] END AS fallback_providers,
+                    CASE WHEN NOT c.ai_transitional AND m.provider IS NOT NULL THEN
+                        COALESCE(
+                            (SELECT array_agg(f.model ORDER BY f.position)
+                               FROM classroom_ai_fallbacks f WHERE f.classroom_id = c.id),
+                            '{}'::text[]
+                        )
+                    ELSE '{}'::text[] END AS fallback_models,
+                    CASE WHEN NOT c.ai_transitional AND m.provider IS NOT NULL AND $2::uuid IS NOT NULL THEN
+                        COALESCE(
+                            (SELECT CASE WHEN conv.ai_fallback_at > now() - make_interval(secs => $3)
+                                         THEN conv.ai_fallback_position ELSE 0::smallint END
+                               FROM conversations conv WHERE conv.id = $2),
+                            0::smallint
+                        )
+                    ELSE 0::smallint END AS start_position
+               FROM classrooms c
+               JOIN users u ON u.id = c.created_by
+               LEFT JOIN classroom_ai_models m ON m.classroom_id = c.id
               WHERE c.id = $1",
         )
         .bind(classroom)
+        .bind(conversation)
+        .bind(FALLBACK_STICKY.as_secs_f64())
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| {
             tracing::error!(class = %crate::error::db_error_class(&e), "classroom AI route lookup failed");
             unavailable(classroom, "lookup_failed")
         })?;
-        let Some((owner, transitional, disabled, is_teacher)) = row else {
+        let Some(row) = row else {
             return Err(unavailable(classroom, "classroom_not_found"));
         };
-        if transitional {
+        if row.transitional {
             return Ok(self.system_route().await);
         }
-        if disabled {
+        if row.disabled {
             return Err(unavailable(classroom, "owner_disabled"));
         }
-        if !is_teacher {
+        if !row.is_teacher {
             return Err(unavailable(classroom, "owner_not_teacher"));
         }
+        let owner = row.owner;
         let cipher = self
             .config
             .teacher_key_cipher
             .as_deref()
             .ok_or_else(|| unavailable(classroom, "key_encryption_not_configured"))?;
-        let setting = ai_store::get(&self.pool, classroom)
-            .await
-            .map_err(|_| unavailable(classroom, "lookup_failed"))?
-            .ok_or_else(|| unavailable(classroom, "model_not_configured"))?;
+        let (Some(primary_provider), Some(primary_model)) =
+            (row.primary_provider, row.primary_model)
+        else {
+            return Err(unavailable(classroom, "model_not_configured"));
+        };
         // 同一場對話已換用備援就從那個位置開始，不跳回主模型
         // 但只黏 `FALLBACK_STICKY`：過了就重新從主模型開始，主模型的 key 恢復後對話不會永遠卡在備援。
-        let start_position: i16 = match conversation {
-            Some(id) => sqlx::query_scalar(
-                "SELECT CASE WHEN ai_fallback_at > now() - make_interval(secs => $2)
-                                 THEN ai_fallback_position ELSE 0::smallint END
-                       FROM conversations WHERE id = $1",
-            )
-            .bind(id)
-            .bind(FALLBACK_STICKY.as_secs_f64())
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|_| unavailable(classroom, "lookup_failed"))?
-            .unwrap_or(0),
-            None => 0,
-        };
-        let mut models = vec![setting.primary.clone()];
-        models.extend(setting.fallbacks.iter().cloned());
+        let mut models = Vec::with_capacity(1 + row.fallback_providers.len());
+        models.push(ModelRef {
+            provider: primary_provider,
+            model: primary_model,
+        });
+        for (provider, model) in row.fallback_providers.into_iter().zip(row.fallback_models) {
+            models.push(ModelRef { provider, model });
+        }
         // 記下的位置超出目前清單（不應發生，設定變更時會歸零）：從主模型開始，不讓對話卡住
-        let start_position = if usize::try_from(start_position).is_ok_and(|p| p < models.len()) {
-            start_position
+        let start_position = if usize::try_from(row.start_position).is_ok_and(|p| p < models.len())
+        {
+            row.start_position
         } else {
             0
         };
+        let mut provider_ids: Vec<&'static str> = Vec::with_capacity(models.len());
+        for (position, m) in models.iter().enumerate() {
+            if (position as i16) < start_position {
+                continue;
+            }
+            if let Some(provider) = providers::find(&m.provider)
+                && !provider_ids.contains(&provider.id)
+            {
+                provider_ids.push(provider.id);
+            }
+        }
+        let all_by_provider = keys::keys_for_providers(&self.pool, cipher, owner, &provider_ids)
+            .await
+            .map_err(|_| unavailable(classroom, "lookup_failed"))?;
         let mut targets = Vec::new();
         let mut any_key = false;
         for (position, m) in models.into_iter().enumerate() {
@@ -143,11 +196,12 @@ impl AppState {
             let Some(provider) = providers::find(&m.provider) else {
                 continue;
             };
-            let all = keys::keys_for(&self.pool, cipher, owner, provider.id)
-                .await
-                .map_err(|_| unavailable(classroom, "lookup_failed"))?;
+            let Some(all) = all_by_provider.get(provider.id) else {
+                continue;
+            };
             any_key |= !all.is_empty();
-            let mut usable: Vec<UsableKey> = all.into_iter().filter(is_eligible).collect();
+            let mut usable: Vec<UsableKey> =
+                all.iter().filter(|k| is_eligible(k)).cloned().collect();
             if usable.is_empty() {
                 continue;
             }
@@ -190,54 +244,41 @@ impl AppState {
         })
     }
 
-    /// Decisions uses only the classroom owner's OpenAI key, never a system key.
-    pub(crate) async fn off_topic_probability(
-        &self,
-        classroom: Uuid,
-        topic: String,
-        question: String,
-        answer: String,
-    ) -> Option<f64> {
-        let (owner, transitional, disabled, is_teacher): (Uuid, bool, bool, bool) = sqlx::query_as(
-            "SELECT c.created_by, c.ai_transitional, u.disabled_at IS NOT NULL,
-                        EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
-                 FROM classrooms c JOIN users u ON u.id = c.created_by WHERE c.id = $1",
+    /// 教室的主模型供應商是 OpenAI、且有可用的教師 key 時，離題檢查可以改用 Decisions API。
+    /// 其他供應商、過渡中（系統 key）的教室與查詢失敗都回 `None`：教師沒選 OpenAI，內容就不送 OpenAI。
+    pub(crate) async fn decisions_target(&self, classroom: Uuid) -> Option<DecisionsTarget> {
+        if !self.config.classroom_ai_routing {
+            return None;
+        }
+        let provider = providers::find("openai")?;
+        let owner: Uuid = sqlx::query_scalar(
+            "SELECT c.created_by FROM classrooms c
+               JOIN users u ON u.id = c.created_by
+               JOIN classroom_ai_models m ON m.classroom_id = c.id
+              WHERE c.id = $1 AND NOT c.ai_transitional AND u.disabled_at IS NULL
+                AND m.provider = $2
+                AND EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)",
         )
         .bind(classroom)
+        .bind(provider.id)
         .fetch_optional(&self.pool)
         .await
         .ok()??;
-        if transitional || disabled || !is_teacher || !self.config.classroom_ai_routing {
-            return None;
-        }
         let cipher = self.config.teacher_key_cipher.as_deref()?;
-        let mut usable: Vec<UsableKey> = keys::keys_for(&self.pool, cipher, owner, "openai")
+        let key = keys::keys_for(&self.pool, cipher, owner, provider.id)
             .await
             .ok()?
             .into_iter()
-            .filter(is_eligible)
-            .collect();
-        if usable.is_empty() {
-            return None;
-        }
-        let start = self.key_rotation.fetch_add(1, Ordering::Relaxed) % usable.len();
-        usable.rotate_left(start);
-        let key = usable.first()?;
-        let config = crate::off_topic::config::DetectorConfig::default();
-        let model = config.model.clone();
-        let detector =
-            crate::off_topic::detector::OffTopicDetector::new(key.secret(), config).ok()?;
-        let result = detector
-            .detect(
-                &crate::ai::pii::mask(topic),
-                &crate::ai::pii::mask(question),
-                &crate::ai::pii::mask(answer),
-            )
-            .await;
-        if let Err(e) = usage::record(&self.pool, key.id, classroom, "openai", &model, None).await {
-            usage::log_record_failure(&e);
-        }
-        result.ok().map(|r| r.probability)
+            .find(is_eligible)?;
+        Some(DecisionsTarget {
+            pool: self.pool.clone(),
+            classroom,
+            endpoint: self
+                .route_endpoint
+                .clone()
+                .unwrap_or_else(|| provider.endpoint.to_owned()),
+            key,
+        })
     }
 
     pub(crate) async fn system_route(&self) -> Route {
@@ -255,20 +296,31 @@ impl AppState {
             return None;
         }
         let cipher = self.config.teacher_key_cipher.as_deref()?;
-        let primary = key_store::get_setting(&self.pool).await.ok()??;
-        let mut models = vec![primary];
-        models.extend(key_store::get_fallbacks(&self.pool).await.ok()?);
+        let (primary, fallbacks) = key_store::get_route_settings(&self.pool).await.ok()??;
+        let mut models = Vec::with_capacity(1 + fallbacks.len());
+        models.push(primary);
+        models.extend(fallbacks);
+        let mut provider_ids: Vec<&'static str> = Vec::with_capacity(models.len());
+        for m in &models {
+            if let Some(provider) = providers::find(&m.provider)
+                && !provider_ids.contains(&provider.id)
+            {
+                provider_ids.push(provider.id);
+            }
+        }
+        let all_by_provider = key_store::keys_for_providers(&self.pool, cipher, &provider_ids)
+            .await
+            .ok()?;
         let mut targets = Vec::new();
         for (position, m) in models.into_iter().enumerate() {
             let Some(provider) = providers::find(&m.provider) else {
                 continue;
             };
-            let mut usable: Vec<UsableKey> = key_store::keys_for(&self.pool, cipher, provider.id)
-                .await
-                .ok()?
-                .into_iter()
-                .filter(is_eligible)
-                .collect();
+            let Some(all) = all_by_provider.get(provider.id) else {
+                continue;
+            };
+            let mut usable: Vec<UsableKey> =
+                all.iter().filter(|k| is_eligible(k)).cloned().collect();
             if usable.is_empty() {
                 continue;
             }
@@ -296,6 +348,42 @@ impl AppState {
             ai: Arc::new(MaskingAi::new(Arc::new(routed))),
             model,
         })
+    }
+}
+
+pub(crate) struct DecisionsTarget {
+    pool: PgPool,
+    classroom: Uuid,
+    endpoint: String,
+    key: UsableKey,
+}
+
+impl DecisionsTarget {
+    pub(crate) async fn probability(
+        &self,
+        model: &str,
+        input: crate::off_topic::Input,
+    ) -> Result<f64, AiError> {
+        let result = crate::off_topic::decisions::probability(
+            &self.endpoint,
+            self.key.secret(),
+            model,
+            input,
+        )
+        .await;
+        if let Err(e) = usage::record(
+            &self.pool,
+            self.key.id,
+            self.classroom,
+            "openai",
+            model,
+            None,
+        )
+        .await
+        {
+            usage::log_record_failure(&e);
+        }
+        result
     }
 }
 
