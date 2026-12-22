@@ -1,0 +1,17 @@
+/** Identifiers only, so pages can use them without loading Three.js. */
+export const slots = ['clothes', 'shoes', 'accessory', 'hat'] as const
+export type Slot = (typeof slots)[number]
+/** The part worn in each slot; `null` leaves the slot empty. */
+export type Outfit = Record<Slot, string | null>
+
+/** These match the part identifiers of the backend and must never be renamed. */
+export const partIds = {
+  clothes: ['robe_classic', 'robe_trim', 'top_06'],
+  shoes: ['sandals', 'sneakers'],
+  accessory: ['round', 'sunglasses', 'hoop'],
+  hat: ['olive_wreath'],
+} as const satisfies Record<Slot, readonly string[]>
+
+export const defaultOutfit: Outfit = { clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
+
+export const isPart = (slot: Slot, id: string) => (partIds[slot] as readonly string[]).includes(id)

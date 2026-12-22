@@ -1,0 +1,50 @@
+# 3D 蘇格拉底
+
+共用元件 `<Companion outfit={outfit} />`。規則以 [S-07.1](../../../../../docs/specs/S-07.1-character-parts.md) 與 [DESIGN.md](../../../../../DESIGN.md)「蘇格拉底角色」為準。
+
+```tsx
+import { Companion } from '@/components/vedute/companion/companion'
+
+<Companion outfit={{ clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: 'olive_wreath' }} />
+```
+
+- 每個欄位放一個部件識別碼，`null` 是不穿戴。後端給了這個版本還不認得的識別碼時，該欄位當成空的。
+- 高度預設 400px，用 `className` 調整，例如 `className="h-60"`；無法顯示 3D 時的說明也算在這個高度裡。
+- 同一頁只放一個。Three.js 在元件出現時才下載。
+- 瀏覽器不支援 WebGL 2 時顯示固定的預設造型，**不會反映穿戴**，所以頁面要另外用文字標示目前穿戴的部件。
+
+## 新增一個部件
+
+以橄欖枝頭冠（`hats.ts` 的 `oliveWreath`）為例：
+
+1. 在 `parts-index.ts` 的 `partIds` 加上識別碼，與後端 `companion_parts.id` 相同，之後不可改名。
+2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線），其他形狀用 `mesh` 包住 Three.js 的 geometry。
+3. 每個形狀都要指定 `pigments.ts` 裡的顏料。銅版線條、外框與淡彩由顏料決定，不用另外設定材質；沒有合用的才新增，色碼寫在 `src/styles/tokens.css` 的 `--companion-*`。
+4. 在 `parts.ts` 登記這個函式。漏掉時 `npm run typecheck` 會失敗。
+5. 執行 `npm run dev`，打開 `/__design/companion`，換上部件並轉一圈，搭配其他部件檢查有沒有穿模。
+6. 產生縮圖：`npm run companion:images -- <識別碼>`，輸出 `src/assets/companion-parts/<識別碼>.webp`（512×512、透明）。
+7. 執行 `npx vitest run src/components/vedute/companion`。它會檢查每個部件的幾何、換裝後釋放資源，以及最重的一套穿搭不超過 45 個網格、10 萬個三角形。
+
+`model.test.ts` 裡的部件清單也要加上新的識別碼。
+
+## 位置
+
+Y 軸朝上，臉朝 +Z，鞋底在 y = 0.2。
+
+| 部件 | 座標 | 定位 |
+| --- | --- | --- |
+| 衣服 | 全身座標 | 肩膀約 y = 2.4；袖子用 `figure.ts` 的 `arm(part, side)`，跟手臂對齊 |
+| 鞋子 | 全身座標 | 每隻腳用 `ankle(side)` |
+| 配件、帽子 | 頭部座標：原點在頭的中心 | 頭頂 y = 1.03，眼睛 y = 0.05；兩側捲髮外緣約 x = ±1.1 |
+
+欄位是空的時候，衣服換成素色長衫，鞋子換成赤腳（`parts.ts` 的 `emptyParts`）。
+
+## 檔案
+
+| 檔案 | 內容 |
+| --- | --- |
+| `figure.ts` | 身體、臉、頭髮與鬍子 |
+| `engraving.ts` | 銅版淡彩的 shader；`print` 把一個部件依顏料合併成少數網格 |
+| `model.ts` | 換裝與釋放資源，不需要畫布 |
+| `view.ts` | 相機、底座與 WebGL |
+| `companion.tsx` | React 元件：旋轉、載入中、無法顯示 3D |
