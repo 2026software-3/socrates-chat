@@ -247,7 +247,8 @@ describe('createChatAdapter', () => {
     const onEnded = vi.fn()
     const adapter = createChatAdapter({ conversationId: 'c1', onEnded })
     const out = await drain(adapter.run(runOptions([userMsg('u1')])))
-    expect(onEnded).toHaveBeenCalledTimes(1)
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith({ unsent: true })
+    expect(adapter.refusedId()).toBe('u1')
     expect(out).toEqual([])
   })
 
@@ -256,7 +257,8 @@ describe('createChatAdapter', () => {
     const onEnded = vi.fn()
     const adapter = createChatAdapter({ conversationId: 'c1', onEnded })
     await drain(adapter.run(runOptions([userMsg('u1')])))
-    expect(onEnded).toHaveBeenCalledTimes(1)
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith({ unsent: false })
+    expect(adapter.refusedId()).toBeUndefined()
   })
 
   it('does not fail a completed reply when the onDone callback throws', async () => {

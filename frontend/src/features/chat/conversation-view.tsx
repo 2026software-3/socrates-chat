@@ -1,18 +1,20 @@
 import { wakeAiJobs } from '@/lib/ai-jobs-events'
-import { AssistantRuntimeProvider, useAuiState, useLocalRuntime, type ThreadMessageLike } from '@assistant-ui/react'
+import { AssistantRuntimeProvider, useAuiState, useLocalRuntime } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
-import { ArrowRight, Flag } from 'lucide-react'
+import { ArrowRight, ChartColumn, Eye, Flag } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useConversationWorkspace } from '@/components/vedute/shell/shell-context'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import companion from '@/assets/dialogue-companion.png'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
+import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
@@ -29,19 +31,10 @@ import { translate, useI18n, useT } from '@/i18n'
 import { DEFAULT_LANG, isLang } from '@/i18n/define'
 import { markAiUsageStale } from '@/lib/ai-usage-events'
 import { api } from '@/lib/api'
+import { useServerResource } from '@/lib/use-server-resource'
 import type { ConversationDetail, ConversationStatus } from '@/lib/types'
 
 export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
-
-function toInitialMessages(detail: ConversationDetail): ThreadMessageLike[] {
-  return detail.messages.map((m) => ({
-    id: m.id,
-    role: m.role === 'student' ? 'user' : 'assistant',
-    content: [{ type: 'text', text: m.content }],
-    createdAt: new Date(m.created_at),
-    ...(m.role === 'ai' ? { status: { type: 'complete', reason: 'stop' } as const } : {}),
-  }))
-}
 
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
@@ -53,6 +46,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
   const [completionOpen, setCompletionOpen] = useState(false)
+  const [unsentNotice, setUnsentNotice] = useState(false)
+  const [keptLastId, setKeptLastId] = useState<string>()
   const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
@@ -79,7 +74,10 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         onSent: (sent) => {
           if (sent.auto_ended) setStatus('ended')
         },
-        onEnded: () => setStatus('ended'),
+        onEnded: ({ unsent }) => {
+          setStatus('ended')
+          if (unsent) setUnsentNotice(true)
+        },
         onDone: (done) => {
           setStage(done.stage)
           setSuggestEnd(done.suggest_end)
@@ -90,7 +88,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       }),
     [loaded, messageSource, language, voiceTurns, editHandoff],
   )
-  const initialMessages = useMemo(() => toInitialMessages(loaded), [loaded])
+  const initialMessages = useMemo(() => toThreadMessages(loaded), [loaded])
   const runtime = useLocalRuntime(adapter, { initialMessages })
 
   const resumed = useRef(false)
@@ -152,7 +150,28 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
   }, [loaded.id, runtime])
 
+  const loadFinalDetail = useCallback(async (path: string, signal: AbortSignal) => {
+    // 被拒絕的訊息不等補讀結果就移除，補讀失敗時也不會留在紀錄裡
+    const refusedId = adapter.refusedId()
+    if (refusedId !== undefined) dropUnsent(runtime, refusedId, adapter.serverIdOf, signal, setKeptLastId)
+    const latest = await api.get<ConversationDetail>(path, signal)
+    if (latest.status === 'ended' && !signal.aborted) syncSavedThread(runtime, latest, signal)
+    return latest
+  }, [runtime, adapter])
+
   const ended = status === 'ended'
+  // 同頁結束時才補讀最終詳情，並讓對話串與後端一致（可能在另一個分頁聊完）。失敗時可單獨重試，不影響總結。
+  const needsFinalDetail = ended && loaded.status !== 'ended'
+  const finalDetail = useServerResource(
+    needsFinalDetail ? `/api/conversations/${detail.id}?language=${lang}` : null,
+    loadFinalDetail,
+  )
+  const saved = detail.status === 'ended' ? detail : finalDetail.data
+  const final = saved?.status === 'ended' ? saved : undefined
+  const unsentToast = useMemo<ToastNotification | null>(
+    () => unsentNotice ? { id: 'unsent', kind: 'error', message: t('chat.ended.unsent') } : null,
+    [unsentNotice, t],
+  )
   const messageEdit = useMessageEdit({
     conversationId: loaded.id,
     enabled: !ended && !detail.classroom_archived,
@@ -167,6 +186,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const viewport = useRef<HTMLDivElement>(null)
   const endedTitle = useRef<HTMLHeadingElement>(null)
   const endedSummary = useRef<HTMLElement>(null)
+  const [radarDetail, setRadarDetail] = useState<HTMLElement | null>(null)
   const completionTarget = useRef<'review' | 'summary'>('review')
   const guidingQuestion = useMemo(
     () => pickGuidingQuestion(detail.id, detail.guiding_questions ?? []),
@@ -197,6 +217,12 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     endedSummary.current?.focus({ preventScroll: true })
   }
 
+  function reviewConversation() {
+    if (viewport.current) viewport.current.scrollTop = 0
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0
+    endedTitle.current?.focus({ preventScroll: true })
+  }
+
   function dismissCompletion(target: 'review' | 'summary') {
     completionTarget.current = target
     setCompletionOpen(false)
@@ -204,7 +230,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
   function restoreCompletionFocus() {
     if (completionTarget.current === 'summary') goToSummary()
-    else endedTitle.current?.focus({ preventScroll: true })
+    else reviewConversation()
   }
 
   const reportPath = `/complaint?conversation=${encodeURIComponent(detail.id)}`
@@ -228,7 +254,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     </div>
   )
   const report = (
-    <VeduteButton variant="link" className="dialogue-report" asChild>
+    <VeduteButton variant="link" className="dialogue-report whitespace-normal" asChild>
       <Link to={reportPath}>{t('complaints.report')}</Link>
     </VeduteButton>
   )
@@ -268,25 +294,26 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
         <div className="dialogue-progress flex items-center gap-2 lg:items-start lg:justify-between">
           <div className="flex flex-wrap items-baseline gap-2">
-            <RoundCount uncounted={uncounted} />
+            <RoundCount uncounted={uncounted} saved={final?.turn_count} />
             {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
             {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
           </div>
-          <ResponsiveStageScale stage={stage} />
+          <ResponsiveStageScale stage={final?.stage ?? stage} />
         </div>
 
         <ChatThread
           opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
-          initialLastId={loaded.messages.at(-1)?.id}
+          initialLastId={final ? final.messages.at(-1)?.id : keptLastId ?? loaded.messages.at(-1)?.id}
           showComposer={!ended}
-          showUnanswered={!hasClosingRemark}
+          showUnanswered={final ? final.messages.at(-1)?.question_type !== 'wrap_up' : !hasClosingRemark}
           composerDisabled={ending}
           topicId={detail.topic_id}
           language={lang}
           onVoiceSource={(s: RecognitionSource) => messageSource.set(s)}
           realtime={realtime}
           onRealtimeLiveChange={setRealtimeLive}
-          footer={!ended ? undefined : <div className="flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+          footer={!ended ? undefined : <div className="relative flex flex-col gap-2 border-t border-paper-deep pt-3 lg:mx-6 lg:mb-5 lg:flex-row lg:items-center lg:justify-between">
+            <Toast notification={unsentToast} dismissLabel={t('voice.dismiss')} onDismiss={() => setUnsentNotice(false)} placement="anchor" />
             <p className="type-note text-ink-soft">{t('chat.ended.readonly')}</p>
             <VeduteButton variant="primary" onClick={goToSummary}>{t('chat.end.summary')}<ArrowRight aria-hidden /></VeduteButton>
           </div>}
@@ -294,28 +321,51 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         />
       </div>
         {ended ? (
-          <section ref={endedSummary} tabIndex={-1} aria-label={t('chat.end.summary')} className="mx-auto w-full max-w-3xl scroll-mt-18 space-y-4 px-4 py-6 md:px-8">
+          <section
+            ref={endedSummary}
+            tabIndex={-1}
+            aria-label={t('chat.end.summary')}
+            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:max-w-262 lg:flex-row lg:items-start lg:py-10"
+          >
             <SummaryPanel
               conversationId={detail.id}
               topicTitle={detail.title}
-              turnCount={detail.turn_count}
+              turnCount={final?.turn_count}
+              onRetryDetail={needsFinalDetail && finalDetail.error !== undefined && !finalDetail.loading ? finalDetail.reload : undefined}
+              classroomActivity={detail.activity_id != null}
+              stage={final?.stage ?? stage}
               classroomName={detail.classroom_name}
-              endedAt={detail.ended_at}
+              endedAt={saved?.ended_at}
               pollMs={pollMs}
               maxPollMs={maxPollMs}
               onReadyChange={setSummaryReady}
             />
-            {summaryReady ? <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            {summaryReady ? <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /> : null}
-            <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
-            {report}
-            {summaryReady ? (
-              <div className="flex justify-end pt-2">
-                <VeduteButton asChild variant="primary" className="w-full sm:w-auto">
+            <div className="flex min-w-0 flex-col gap-3 lg:w-94 lg:shrink-0">
+              {summaryReady ? (
+                <>
+                  <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} />
+                  <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} />
+                </>
+              ) : null}
+              <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
+                <Eye aria-hidden />{t('chat.summary.reviewConversation')}
+              </VeduteButton>
+              <ArgumentTreePanel conversationId={detail.id} topicTitle={detail.title} showRawData={false} />
+              {radarDetail ? (
+                <VeduteButton variant="quiet" className="whitespace-normal" onClick={() => {
+                  radarDetail.scrollIntoView({ block: 'center' })
+                  radarDetail.focus({ preventScroll: true })
+                }}>
+                  <ChartColumn aria-hidden />{t('chat.summary.radarDetails')}
+                </VeduteButton>
+              ) : null}
+              {report}
+              {summaryReady ? (
+                <VeduteButton asChild variant="primary" className="w-full">
                   <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
                 </VeduteButton>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </section>
         ) : null}
       </div>
@@ -327,9 +377,10 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 }
 
 /** 回合數扣掉後端沒計入的接話，並跟著對話串即時更新。 */
-function RoundCount({ uncounted }: { uncounted: number }) {
+function RoundCount({ uncounted, saved }: { uncounted: number; saved?: number }) {
   const t = useT()
-  const count = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
+  const shown = useAuiState((s) => s.thread.messages.filter((m) => m.role === 'user').length) - uncounted
+  const count = saved ?? shown
   return <span className="type-note text-ink-soft lg:type-h3 lg:font-medium">{t('chat.round', { count })}</span>
 }
 
