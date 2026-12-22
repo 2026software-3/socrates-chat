@@ -14,6 +14,7 @@ use crate::{
     ai::genai_provider::{AdapterKind, AiTarget, GenaiClient},
     ai::{AiProvider, AiRequest, ChatRole, ChatTurn, StructuredRequest},
     observability::diagnostics::Failure,
+    off_topic::{Input, Method, decisions},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -127,6 +128,14 @@ pub trait ModelVerifier: Send + Sync {
         model: &str,
         key: &str,
     ) -> Result<(), ModelCheckError>;
+
+    /// 離題檢查要用的模型：回傳可行的呼叫方式。
+    async fn verify_off_topic_model(
+        &self,
+        provider: &Provider,
+        model: &str,
+        key: &str,
+    ) -> Result<Method, ModelCheckError>;
 }
 
 pub struct HttpModelVerifier;
@@ -141,6 +150,39 @@ impl ModelVerifier for HttpModelVerifier {
     ) -> Result<(), ModelCheckError> {
         verify_model(provider, model, key).await
     }
+
+    async fn verify_off_topic_model(
+        &self,
+        provider: &Provider,
+        model: &str,
+        key: &str,
+    ) -> Result<Method, ModelCheckError> {
+        verify_off_topic_model_at(provider, provider.endpoint, model, key, MODEL_STEP_TIMEOUT).await
+    }
+}
+
+/// 供應商有決策 API 時先試它，不行再試一般模型的 JSON 輸出；送出的內容都是固定的探測字串。
+async fn verify_off_topic_model_at(
+    provider: &Provider,
+    endpoint: &str,
+    model: &str,
+    key: &str,
+    step_timeout: Duration,
+) -> Result<Method, ModelCheckError> {
+    if decisions::supports(provider.id) {
+        let probe = decisions::probability(provider.id, endpoint, key, model, Input::probe());
+        match tokio::time::timeout(step_timeout, probe).await {
+            Ok(Ok(_)) => return Ok(Method::Decisions),
+            Ok(Err(e)) if e.class == Failure::InvalidKey => {
+                return Err(ModelCheckError::AuthFailed);
+            }
+            _ => {}
+        }
+    }
+    let client = GenaiClient::new().map_err(|_| ModelCheckError::Other)?;
+    let target = client.provider(AiTarget::new(provider.adapter, endpoint, model, key));
+    retry_transient(|| probe_json(&target, step_timeout)).await?;
+    Ok(Method::Json)
 }
 
 async fn verify_key_at(
@@ -503,3 +545,54 @@ async fn probe_json(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod off_topic_model_tests {
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+
+    use super::*;
+
+    async fn verify(decisions: StatusCode, chat: StatusCode) -> Result<Method, ModelCheckError> {
+        let answers = json!({"answers": [{"name": "off_topic", "probability": 0.1}]});
+        let completion = json!({
+            "id": "x", "object": "chat.completion", "model": "m",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "{\"ok\":true}"}}],
+        });
+        let app = Router::new()
+            .route(
+                "/v1/decisions",
+                post(move || async move { (decisions, Json(answers)).into_response() }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post(move || async move { (chat, Json(completion)).into_response() }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        verify_off_topic_model_at(
+            find("openai").unwrap(),
+            &endpoint,
+            "m",
+            "synthetic-key",
+            MODEL_STEP_TIMEOUT,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_decision_api_is_preferred_and_json_output_is_the_fallback() {
+        let (ok, missing) = (StatusCode::OK, StatusCode::NOT_FOUND);
+        assert_eq!(verify(ok, missing).await, Ok(Method::Decisions));
+        assert_eq!(verify(missing, ok).await, Ok(Method::Json));
+        assert_eq!(
+            verify(missing, missing).await,
+            Err(ModelCheckError::ModelNotFound)
+        );
+        assert_eq!(
+            verify(StatusCode::UNAUTHORIZED, ok).await,
+            Err(ModelCheckError::AuthFailed)
+        );
+    }
+}

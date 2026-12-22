@@ -18,6 +18,7 @@ use crate::{
     auth::RequireAdmin,
     classrooms::ai_settings::{FALLBACK_TARGETS, check_error, entry},
     error::ApiError,
+    off_topic,
     system_ai::key_store::{self as store, SystemKey},
     teacher_keys::store::KeyStatus,
     teacher_keys::{self, KeyTestResult, ModelList, ModelsQuery, NewKey, ReplaceKey},
@@ -33,6 +34,10 @@ pub fn routes() -> Router<AppState> {
             put(set_model).delete(clear_model),
         )
         .route("/api/admin/system-ai/models", get(list_models))
+        .route(
+            "/api/admin/system-ai/off-topic-model",
+            put(set_off_topic_model).delete(clear_off_topic_model),
+        )
         .route("/api/admin/system-ai/usage", get(usage))
         .route("/api/admin/system-ai/keys", post(add_key))
         .route(
@@ -56,6 +61,15 @@ pub(crate) struct ModelSetting {
     model: String,
     /// 備援模型，依嘗試順序，最多 3 個，可跨供應商
     fallbacks: Vec<ModelChoiceItem>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct OffTopicModel {
+    provider: String,
+    provider_name: String,
+    model: String,
+    /// 儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）
+    method: &'static str,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -88,6 +102,10 @@ pub(crate) struct Overview {
     /// 主機設定的模型（`OPENAI_MODEL`）：`source` 是 `host_file` 時使用它
     host_model: String,
     keys: Vec<SystemKeyItem>,
+    /// 離題檢查有沒有啟用（`OFF_TOPIC_DETECTION_ENABLED`）
+    off_topic_enabled: bool,
+    /// 管理者選的離題檢查模型；沒有設定時用預設
+    off_topic_model: Option<OffTopicModel>,
     /// 可選的供應商（管理者不能呼叫教師的供應商名單）
     providers: Vec<teacher_keys::ProviderItem>,
 }
@@ -130,6 +148,15 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
                 .collect(),
         }),
         host_model: state.config.openai_model.clone(),
+        off_topic_enabled: state.config.off_topic.is_some(),
+        off_topic_model: off_topic::model_choice(&state.pool)
+            .await?
+            .map(|c| OffTopicModel {
+                provider_name: provider_name(&c.provider),
+                provider: c.provider,
+                model: c.model,
+                method: c.method.as_str(),
+            }),
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
         providers: providers::providers()
             .iter()
@@ -369,6 +396,108 @@ pub(crate) async fn clear_model(
             cu.user.id,
             "system_ai_model_cleared",
             target,
+            None,
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(overview_of(&state).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OffTopicModelBody {
+    #[schema(example = "gemini")]
+    provider: String,
+    #[schema(example = "gemini-decision-2", max_length = 200)]
+    model: String,
+}
+
+/// 選離題檢查用的供應商與模型。儲存前用該供應商的一把系統 key 送最小請求驗證（少量費用），
+/// 並測出呼叫方式：供應商的決策 API 可用就用它，否則用 JSON 輸出。
+/// 個人練習與過渡中的教室用系統 key；其他教室只在主模型供應商相同時套用，並用教師自己的 key。
+#[utoipa::path(
+    put,
+    path = "/api/admin/system-ai/off-topic-model",
+    tag = "admin",
+    summary = "設定離題檢查用的模型（儲存前驗證）",
+    request_body = OffTopicModelBody,
+    responses(
+        (status = 200, body = Overview),
+        (status = 400, description = "invalid_provider、invalid_model、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed"),
+        (status = 429, description = "驗證太頻繁（key_test_rate_limited）"),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn set_off_topic_model(
+    RequireAdmin(cu): RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<OffTopicModelBody>,
+) -> Result<Json<Overview>, ApiError> {
+    const TARGET: &str = "off_topic";
+    let e = entry(TARGET, &body.provider, &body.model)?;
+    let cipher = teacher_keys::cipher(&state)?;
+    let key = store::keys_for(&state.pool, cipher, e.provider.id)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(
+            ApiError::bad_request(
+                "no_key_for_provider",
+                "還沒有這個供應商的系統 key，請先新增",
+            )
+            .with_target(TARGET),
+        )?;
+    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "key_test_rate_limited",
+            "驗證太頻繁，請稍後再試",
+        ));
+    }
+    let method = state
+        .model_verifier
+        .verify_off_topic_model(e.provider, &e.model, key.secret())
+        .await
+        .map_err(|reason| check_error(reason, TARGET))?;
+    let choice = off_topic::ModelChoice {
+        provider: e.provider.id.to_owned(),
+        model: e.model,
+        method,
+    };
+    let mut tx = state.pool.begin().await?;
+    off_topic::set_model_choice(&mut *tx, cu.user.id, &choice).await?;
+    accounts::audit(
+        &mut *tx,
+        cu.user.id,
+        "off_topic_model_set",
+        &choice.provider,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(overview_of(&state).await?))
+}
+
+/// 清除設定，離題檢查改用預設的模型。
+#[utoipa::path(
+    delete,
+    path = "/api/admin/system-ai/off-topic-model",
+    tag = "admin",
+    summary = "清除離題檢查的模型設定（改用預設）",
+    responses((status = 200, body = Overview), crate::error::CommonErrors)
+)]
+pub(crate) async fn clear_off_topic_model(
+    RequireAdmin(cu): RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<Overview>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    if let Some(provider) = off_topic::clear_model_choice(&mut *tx).await? {
+        accounts::audit(
+            &mut *tx,
+            cu.user.id,
+            "off_topic_model_cleared",
+            &provider,
             None,
         )
         .await?;

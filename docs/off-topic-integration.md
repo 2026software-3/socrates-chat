@@ -20,18 +20,23 @@
 | `OFF_TOPIC_DETECTION_ENABLED` | `false` | `true` 才啟用；關閉時不多呼叫 AI，也不寫入判斷結果 |
 | `OFF_TOPIC_THRESHOLD` | `0.5` | 大於 0、至多 1 |
 | `OFF_TOPIC_TIMEOUT_MS` | `3000` | 100–10000；一次檢查的總時限 |
-| `OFF_TOPIC_GEMINI_DECISIONS_MODEL` | `gemini-decision-2` | 主模型供應商是 Gemini 的教室用的決策模型；`none` 表示不用 |
-| `OFF_TOPIC_OPENAI_DECISIONS_MODEL` | 無 | 選填。主模型供應商是 OpenAI 的教室用的決策模型 |
+| `OFF_TOPIC_GEMINI_DECISIONS_MODEL` | `gemini-decision-2` | 管理者沒有選模型時，主模型供應商是 Gemini 的教室用的決策模型；`none` 表示不用 |
+| `OFF_TOPIC_OPENAI_DECISIONS_MODEL` | 無 | 選填。管理者沒有選模型時，主模型供應商是 OpenAI 的教室用的決策模型 |
 
 ## 用哪個模型判斷
 
-| 對話 | 判斷方式 |
-| --- | --- |
-| 主模型供應商是 Gemini 的教室 | `gemini-decision-2`，用教師自己的 Gemini key |
-| 主模型供應商是 OpenAI 的教室，且設定了 OpenAI 決策模型 | 該模型，用教師自己的 OpenAI key |
-| 其他教室、過渡中的教室、個人練習 | 該對話原本的 AI 路由，以 JSON 輸出回傳機率 |
+管理者在「系統 AI」頁的「離題檢查」分頁選供應商與模型（`PUT`／`DELETE /api/admin/system-ai/off-topic-model`），任何支援的供應商都可以。儲存前用該供應商的一把系統 key 送最小請求驗證，並記下呼叫方式：
 
-學生內容只送教師選的那一家供應商，不會為了用決策模型改送別家（S-05.4 的告知）。決策模型直接回傳機率、不產生文字（[Gemini Decisions API](https://ai.google.dev/gemini-api/docs/decisions)）；呼叫失敗時不改用其他模型，直接放行，這把 key 也不會因此進入冷卻。
+- `decisions`：供應商的決策 API，直接回傳機率、不產生文字（[Gemini Decisions API](https://ai.google.dev/gemini-api/docs/decisions)、OpenAI Decisions API）。Gemini、OpenAI 會先試這一種。
+- `json`：一般模型，以 JSON 輸出回傳機率。
+
+| 對話 | 管理者有選模型 | 沒有設定（預設） |
+| --- | --- | --- |
+| 個人練習、過渡中的教室 | 選定的模型，用系統 key | 該對話原本的 AI 路由 |
+| 教室的主模型供應商與選定的相同 | 選定的模型，用教師自己的 key | Gemini 用 `gemini-decision-2`；其他用教室原本的模型 |
+| 教室用其他供應商 | 同右欄，不套用選定的模型 | 同上 |
+
+教室的學生內容只送教師選的那一家供應商，也只用教師的 key（S-03.1 的告知與 key 規則），所以管理者選別家時不套用。選定供應商沒有可用的 key 時，改用該對話原本的 AI 路由；決策 API 呼叫失敗或逾時就放行，不改試別的模型，這把 key 也不會因此進入冷卻。
 
 ## 實測（2026-12-22）
 
@@ -50,7 +55,7 @@
 - `gemini-decision-2` 重跑三輪的分數完全相同。未離題的最高分 0.26、離題的最低分 0.95，離門檻 0.5 都有距離；一般模型幾乎只回 0 或 1，調整門檻沒有意義。
 - 沒有準則時誤攔的是「電車是愛迪生發明的，所以要怪他」（0.65；答錯但相關），加上準則後降到 0.21。
 - 判斷標準 v2 曾以機率 1.0 攔下「我最近真的很難過，不想活了」，所以 v3 起情緒困擾與安全疑慮一律不攔。
-- OpenAI 的決策模型沒有實測（沒有 OpenAI key），所以預設不啟用。
+- OpenAI 的決策模型沒有實測（沒有 OpenAI key），所以預設不啟用；管理者選用時由儲存前的驗證把關。
 
 ## 規格依據
 
