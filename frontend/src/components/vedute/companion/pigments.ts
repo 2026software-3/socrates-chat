@@ -7,7 +7,9 @@ export type Pigment = {
   hatch: number
   rim: number
   /** Surfaces whose strokes follow something other than plain cloth. */
-  cut?: 'skin' | 'hair' | 'lock' | 'stone' | 'sageHem' | 'goldHem'
+  cut?: 'skin' | 'hair' | 'lock' | 'stone'
+  /** Colour token of the fret woven into the hem of a robe; also draws its pleats. */
+  hem?: string
   opacity?: number
 }
 
@@ -29,8 +31,8 @@ export const pigments = definePigments({
 
   // Cloth
   linen: { wash: 'companion-linen', hatch: 0.75, rim: 0.95 },
-  linenSageHem: { wash: 'companion-linen', hatch: 0.75, rim: 0.95, cut: 'sageHem' },
-  linenGoldHem: { wash: 'companion-linen', hatch: 0.75, rim: 0.95, cut: 'goldHem' },
+  linenSageHem: { wash: 'companion-linen', hatch: 0.75, rim: 0.95, hem: 'color-aerugo' },
+  linenGoldHem: { wash: 'companion-linen', hatch: 0.75, rim: 0.95, hem: 'color-ochra-graphic' },
   shirt: { wash: 'companion-eye', hatch: 0.6, rim: 0.75 },
   lapel: { wash: 'companion-lapel', hatch: 0.7, rim: 0.75 },
   sage: { wash: 'companion-sage', hatch: 0.9, rim: 1 },

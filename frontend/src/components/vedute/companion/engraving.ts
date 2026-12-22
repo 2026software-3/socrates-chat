@@ -2,7 +2,7 @@ import {
   BackSide, BufferAttribute, Color, Group, Matrix4, Mesh, ShaderMaterial, Vector3, type BufferGeometry, type Object3D,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { pigments, type PigmentName } from './pigments'
+import { pigments, type Pigment, type PigmentName } from './pigments'
 
 // Strokes are anchored in world space, bend around curved surfaces and follow the length of carved locks.
 const vertexShader = /* glsl */ `
@@ -18,6 +18,9 @@ const fragmentShader = /* glsl */ `
   varying vec3 world, surface, local; varying vec2 flow;
   uniform vec3 wash, ink, light;
   uniform float density, alpha;
+  #ifdef HEM
+    uniform vec3 hem;
+  #endif
   float cut(float phase, float weight) {
     float aa = max(fwidth(phase), .001);
     float dist = abs(fract(phase + .5) - .5);
@@ -87,7 +90,7 @@ const fragmentShader = /* glsl */ `
         motif=min(motif,max(abs(g.x-.86),abs(g.y-.50)-.27));
         motif=min(motif,max(abs(g.y-.23),.86-g.x));
         float pattern = 1.-smoothstep(.024,.08,min(dist,motif));
-        gl_FragColor=vec4(mix(mix(wash,HEM,pattern),ink,d*.6),1.);
+        gl_FragColor=vec4(mix(mix(wash,hem,pattern),ink,d*.6),1.);
         return;
       }
     #endif
@@ -100,8 +103,6 @@ const cuts = {
   hair: { CUT_HAIR: '' },
   lock: { CUT_LOCK: '' },
   stone: { CUT_STONE: '' },
-  sageHem: { HEM: 'vec3(.23,.39,.33)' },
-  goldHem: { HEM: 'vec3(.69,.52,.19)' },
 }
 
 // The shaders write display values directly, so keep the colours as authored.
@@ -111,15 +112,16 @@ const paint = (color: string) => ({ value: new Color(color).convertLinearToSRGB(
 export type Studio = { light: Vector3; color: (token: string) => string }
 
 function surfaceMaterial(name: PigmentName, { light, color }: Studio) {
-  const { wash, hatch, cut, opacity = 1 } = pigments[name]
+  const { wash, hatch, cut, hem, opacity = 1 }: Pigment = pigments[name]
   return new ShaderMaterial({
     vertexShader,
     fragmentShader,
-    defines: { ...(cut && cuts[cut]) },
+    defines: { ...(cut && cuts[cut]), ...(hem && { HEM: '' }) },
     transparent: opacity < 1,
     depthWrite: opacity === 1,
     uniforms: {
       wash: paint(color(wash)), ink: paint(color('color-ink')), light: { value: light }, density: { value: hatch }, alpha: { value: opacity },
+      ...(hem && { hem: paint(color(hem)) }),
     },
   })
 }

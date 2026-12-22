@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { Box3, Vector3, type Mesh, type BufferGeometry, type Object3D } from 'three'
+import { Box3, Vector3, type BufferGeometry, type Color, type Mesh, type Object3D, type ShaderMaterial } from 'three'
 import { createCompanion, type Companion } from './model'
 import { defaultOutfit, isPart, partIds, slots, type Slot } from './parts-index'
-import { pigments } from './pigments'
+import { pigments, type Pigment } from './pigments'
 
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
@@ -91,7 +91,21 @@ it.each(slots.flatMap((slot) => everyId(slot).map((id) => [slot, id] as const)))
 
 it('paints only with colours declared in tokens.css', () => {
   const tokens = readFileSync(new URL('../../../styles/tokens.css', import.meta.url), 'utf8')
-  for (const { wash } of Object.values(pigments)) expect(tokens).toMatch(new RegExp(`--${wash}: #[0-9A-F]{6};`))
+  const names = Object.values<Pigment>(pigments).flatMap(({ wash, hem }) => (hem ? [wash, hem] : [wash]))
+  for (const name of names) expect(tokens).toMatch(new RegExp(`--${name}: #[0-9A-F]{6};`))
+})
+
+it('draws the hem of each robe in the colour token of its pigment', () => {
+  const values: Record<string, string> = { 'color-aerugo': '#ff0000', 'color-ochra-graphic': '#0000ff' }
+  const painted = createCompanion({ light: new Vector3(), color: (token) => values[token] ?? 'white' })
+  const hem = (pigment: string) => {
+    const cloth = painted.slots.clothes.getObjectByName(pigment) as Mesh<BufferGeometry, ShaderMaterial>
+    return (cloth.material.uniforms.hem?.value as Color | undefined)?.getHexString('srgb-linear')
+  }
+  expect(hem('linenSageHem')).toBe('ff0000')
+  painted.equip('clothes', 'robe_trim')
+  expect(hem('linenGoldHem')).toBe('0000ff')
+  painted.dispose()
 })
 
 it('stays within the drawing budget in the heaviest outfit', () => {
