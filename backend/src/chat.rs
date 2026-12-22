@@ -798,7 +798,7 @@ pub(crate) async fn submit_message(
 ) -> Result<Submitted, ApiError> {
     let off_topic = crate::off_topic::check_at_turn_limit(state, user, id, content).await?;
     // 離題的回答不算回合，所以也不觸發回合上限；接著的回覆流程會回固定提示並把回合數退回
-    let max_turns = if off_topic.as_ref().is_some_and(|d| d.blocks()) {
+    let max_turns = if off_topic.as_ref().is_some_and(|(d, _)| d.blocks()) {
         i32::MAX
     } else {
         state.config.max_turns as i32
@@ -830,10 +830,14 @@ pub(crate) async fn submit_message(
     else {
         return Err(ApiError::reply_in_progress());
     };
-    if let Some(detection) = &off_topic {
+    if let Some((detection, _)) = &off_topic {
         crate::off_topic::record(&mut tx, id, m.id, detection).await?;
     }
     tx.commit().await?;
+    // 被攔下時由接著的回覆流程計一次；結束對話原本就不計
+    if let Some((_, slot)) = off_topic {
+        state.refund_ai(user, slot);
+    }
     // 第一個事件是保存好的學生訊息；之後才是 AI 回覆的 delta／done／error
     let first = reply::event(
         "message",

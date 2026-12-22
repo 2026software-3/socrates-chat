@@ -269,6 +269,51 @@ async fn leaving_during_the_check_at_the_turn_limit_leaves_nothing_stuck(pool: P
     assert!(auto_ended(&w.say("我會拉桿").await));
 }
 
+/// 同時送出兩則時只有一則存得下；被拒的那則仍計入額度，不能用來免費觸發 AI 呼叫。
+#[sqlx::test]
+async fn a_refused_message_at_the_turn_limit_keeps_its_ai_charge(pool: PgPool) {
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let w = world(
+        pool,
+        guarded(),
+        vec![Gated(vec![ON], gate.clone()), Gated(vec![ON], gate)],
+    )
+    .await;
+    w.set_turns(4).await;
+    let release = async {
+        wait_until_ai_called(&w.ai, 2).await;
+        open.send(true).unwrap();
+    };
+    let (first, second, ()) = tokio::join!(
+        student_says(&w.app, &w.a, &w.conv, "甲"),
+        student_says(&w.app, &w.a, &w.conv, "乙"),
+        release,
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+    assert_eq!(ai_calls_used(&w).await, 1);
+}
+
+#[sqlx::test]
+async fn no_check_is_made_at_the_turn_limit_while_a_reply_is_in_progress(pool: PgPool) {
+    let w = world(pool, guarded(), vec![]).await;
+    w.set_turns(4).await;
+    sqlx::query("UPDATE conversations SET generating_since = now() WHERE id = $1")
+        .bind(w.id)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let (status, _) = student_says(&w.app, &w.a, &w.conv, "甲").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(w.ai.request_count(), 0);
+}
+
+async fn ai_calls_used(w: &World) -> u64 {
+    let res = send(&w.app, get("/api/me/usage", Some(&w.a.student))).await;
+    json_body(res).await["used"].as_u64().unwrap()
+}
+
 #[sqlx::test]
 async fn blocked_answers_stay_out_of_the_teaching_history_but_reach_the_summary(pool: PgPool) {
     let w = world(

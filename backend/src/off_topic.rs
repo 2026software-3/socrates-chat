@@ -158,25 +158,31 @@ pub(crate) async fn blocks_reply(
 
 /// 這則訊息會讓對話達到回合上限而直接結束時，在保存前先檢查：離題的回答不該用掉最後一回合。
 /// 這時還沒寫入任何東西、也沒取得回覆權利，所以請求中斷不會留下卡住的對話。
-/// 功能關閉或還沒到上限時不做任何查詢以外的事，回傳 `None`。
+/// 功能關閉或還沒到上限時不呼叫 AI，回傳 `None`。一併回傳計入的額度：訊息確實存下後呼叫端才退回，
+/// 送出被拒（例如同時送出多則）時照計。
 pub(crate) async fn check_at_turn_limit(
     state: &AppState,
     user: Uuid,
     id: Uuid,
     content: &str,
-) -> Result<Option<Detection>, crate::error::ApiError> {
+) -> Result<Option<(Detection, std::time::Instant)>, crate::error::ApiError> {
     let Some(settings) = &state.config.off_topic else {
         return Ok(None);
     };
-    let at_limit: bool = sqlx::query_scalar(
+    // 已有回覆進行中時這次送出會被拒絕，不必先花一次 AI 呼叫
+    let at_limit: bool = sqlx::query_scalar(concat!(
         "SELECT EXISTS (
              SELECT 1 FROM conversations c
-             WHERE c.id = $1 AND c.user_id = $2 AND c.status = 'active'
-               AND c.turn_count + 1 >= $3 AND NOT c.dimension_rules
+             WHERE c.id = $1 AND c.user_id = $3 AND c.status = 'active'
+               AND c.turn_count + 1 >= $4 AND NOT c.dimension_rules
                AND NOT EXISTS (SELECT 1 FROM exploration_states x
-                               WHERE x.conversation_id = c.id AND x.mode = 'local_active'))",
-    )
+                               WHERE x.conversation_id = c.id AND x.mode = 'local_active')
+               AND ",
+        generation_unclaimed!(),
+        ")",
+    ))
     .bind(id)
+    .bind(state.config.generation_stale_secs())
     .bind(user)
     .bind(state.config.max_turns as i32)
     .fetch_one(&state.pool)
@@ -195,9 +201,7 @@ pub(crate) async fn check_at_turn_limit(
     let history = crate::chat::load_ai_history(state, id).await?;
     let input = Input::new(&conversation, &history, Some(content));
     let detection = detect(state, settings, user, &conversation, input).await;
-    // 被攔下時由接著的回覆流程計一次；結束對話原本就不計
-    state.refund_ai(user, slot);
-    Ok(Some(detection))
+    Ok(Some((detection, slot)))
 }
 
 pub(crate) async fn record(
