@@ -433,6 +433,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: { provider: string; provider_name: string; model: string; method: 'decisions' | 'json' } | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

@@ -170,6 +170,7 @@ impl Modify for SessionCookie {
         crate::voice::admin_service_nodes::list, crate::voice::admin_service_nodes::create,
         crate::voice::admin_service_nodes::update, crate::voice::admin_service_nodes::remove,
         crate::system_ai::overview, crate::system_ai::list_models, crate::system_ai::usage, crate::system_ai::set_model, crate::system_ai::clear_model,
+        crate::system_ai::set_off_topic_model, crate::system_ai::clear_off_topic_model,
         crate::system_ai::add_key, crate::system_ai::replace_key, crate::system_ai::delete_key,
         crate::system_ai::test_key,
         crate::student_notifications::list_unread, crate::student_notifications::mark_read,

@@ -31,6 +31,7 @@ use crate::{
     },
     classrooms::ai_store::ModelRef,
     observability::diagnostics::Failure,
+    off_topic::Method,
     system_ai::key_store,
     teacher_keys::store::{self as keys, KeyStatus, UsableKey},
     teacher_keys::usage,
@@ -244,6 +245,114 @@ impl AppState {
         })
     }
 
+    /// 離題檢查要用的模型與 key；`None` 表示用這場對話原本的 AI 路由。
+    ///
+    /// - 個人練習與過渡中的教室：管理者選的模型，用系統 key。
+    /// - 其他教室：只用教師自己在主模型供應商的 key，內容只送教師選的那一家。管理者選的供應商
+    ///   與教室相同就用管理者選的模型，否則用 `Settings` 為該供應商預設的決策模型。
+    ///
+    /// 沒有對應的模型、沒有可用的 key 或查詢失敗都回 `None`。
+    pub(crate) async fn off_topic_route(
+        &self,
+        classroom: Option<Uuid>,
+        settings: &crate::off_topic::Settings,
+    ) -> Option<OffTopicRoute> {
+        if !self.config.classroom_ai_routing {
+            return None;
+        }
+        let cipher = self.config.teacher_key_cipher.as_deref()?;
+        let chosen = crate::off_topic::model_choice(&self.pool).await.ok()?;
+        let teacher: Option<(Uuid, String, Uuid)> = match classroom {
+            None => None,
+            Some(classroom) => {
+                let (transitional, owner, provider): (bool, Option<Uuid>, Option<String>) =
+                    sqlx::query_as(
+                        "SELECT c.ai_transitional,
+                                CASE WHEN u.disabled_at IS NULL
+                                      AND EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
+                                     THEN u.id END,
+                                m.provider
+                           FROM classrooms c
+                           JOIN users u ON u.id = c.created_by
+                           LEFT JOIN classroom_ai_models m ON m.classroom_id = c.id
+                          WHERE c.id = $1",
+                    )
+                    .bind(classroom)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .ok()??;
+                if transitional {
+                    None
+                } else {
+                    Some((owner?, provider?, classroom))
+                }
+            }
+        };
+        let (provider, model, method, keys, owner) = match teacher {
+            None => {
+                let c = chosen?;
+                let provider = providers::find(&c.provider)?;
+                let keys = key_store::keys_for(&self.pool, cipher, provider.id)
+                    .await
+                    .ok()?;
+                let owner = Owner::System(SystemAiUnavailable::new(&self.config.openai_model));
+                (provider, c.model, c.method, keys, owner)
+            }
+            Some((teacher, provider, classroom)) => {
+                let provider = providers::find(&provider)?;
+                let (model, method) = match chosen.filter(|c| c.provider == provider.id) {
+                    Some(c) => (c.model, c.method),
+                    None => (
+                        settings.decisions_model(provider.id)?.to_owned(),
+                        Method::Decisions,
+                    ),
+                };
+                let keys = keys::keys_for(&self.pool, cipher, teacher, provider.id)
+                    .await
+                    .ok()?;
+                (provider, model, method, keys, Owner::Classroom(classroom))
+            }
+        };
+        let keys: Vec<UsableKey> = keys.into_iter().filter(is_eligible).collect();
+        if method == Method::Decisions {
+            return Some(OffTopicRoute::Decisions(DecisionsTarget {
+                pool: self.pool.clone(),
+                classroom: match owner {
+                    Owner::Classroom(id) => Some(id),
+                    Owner::System(_) => None,
+                },
+                provider: provider.id,
+                model,
+                endpoint: self
+                    .route_endpoint
+                    .clone()
+                    .unwrap_or_else(|| provider.endpoint.to_owned()),
+                key: keys.into_iter().next()?,
+            }));
+        }
+        if keys.is_empty() {
+            return None;
+        }
+        let routed = Routed {
+            pool: self.pool.clone(),
+            owner,
+            conversation: None,
+            endpoint: self.route_endpoint.clone(),
+            targets: vec![Target {
+                position: 0,
+                provider,
+                model,
+                keys,
+            }],
+            client: client().ok()?,
+            failed: Mutex::default(),
+            settled: AtomicI16::new(0),
+        };
+        Some(OffTopicRoute::Json(Arc::new(MaskingAi::new(Arc::new(
+            routed,
+        )))))
+    }
+
     pub(crate) async fn system_route(&self) -> Route {
         match self.configured_system_route().await {
             Some(route) => route,
@@ -311,6 +420,48 @@ impl AppState {
             ai: Arc::new(MaskingAi::new(Arc::new(routed))),
             model,
         })
+    }
+}
+
+/// 離題檢查的呼叫對象（見 `AppState::off_topic_route`）。
+pub(crate) enum OffTopicRoute {
+    Decisions(DecisionsTarget),
+    Json(Arc<dyn AiProvider>),
+}
+
+pub(crate) struct DecisionsTarget {
+    pool: PgPool,
+    /// `None` 是系統 key
+    classroom: Option<Uuid>,
+    provider: &'static str,
+    model: String,
+    endpoint: String,
+    key: UsableKey,
+}
+
+impl DecisionsTarget {
+    pub(crate) async fn probability(
+        self,
+        input: crate::off_topic::Input,
+    ) -> Result<(f64, String), AiError> {
+        let result = crate::off_topic::decisions::probability(
+            self.provider,
+            &self.endpoint,
+            self.key.secret(),
+            &self.model,
+            input,
+        )
+        .await;
+        let tokens = result.as_ref().ok().and_then(|(_, tokens)| *tokens);
+        let (pool, key, provider, model) = (&self.pool, self.key.id, self.provider, &self.model);
+        let recorded = match self.classroom {
+            Some(classroom) => usage::record(pool, key, classroom, provider, model, tokens).await,
+            None => key_store::record_usage(pool, key, provider, model, tokens).await,
+        };
+        if let Err(e) = recorded {
+            usage::log_record_failure(&e);
+        }
+        result.map(|(probability, _)| (probability, self.model))
     }
 }
 
