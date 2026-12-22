@@ -10,7 +10,7 @@
   "src/features/admin/guiding-questions-field.tsx": {"src/components/ui/button": 1, "src/components/ui/label": 1, "src/components/ui/textarea": 1},
   "src/features/admin/index.tsx": {"src/app/feature": 1, "src/features/classrooms/routes": 1, "src/features/staff": 1},
   "src/features/admin/metrics-page.tsx": {"setTimeout": 1, "useEffect-import": 1, "useEffect-use": 1},
-  "src/features/admin/reset-password-dialog.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1},
+  "src/features/admin/reset-password-dialog.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1},
   "src/features/admin/teachers-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1},
   "src/features/admin/topic-dimensions.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/dialog": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/components/ui/textarea": 1, "src/features/jobs/use-watched-job": 1},
   "src/features/admin/topics-page.tsx": {"setTimeout": 2, "src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/dialog": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/features/books/book-list": 1},
@@ -84,7 +84,7 @@
   "src/features/teacher/activities-page.tsx": {"setTimeout": 1, "src/components/ui/dialog": 1, "useEffect-import": 1, "useEffect-use": 1},
   "src/features/teacher/correct-student-number-dialog.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1},
   "src/features/teacher/index.tsx": {"src/app/feature": 1, "src/features/classrooms/routes": 1, "src/features/staff": 1},
-  "src/features/teacher/roster-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1, "src/components/ui/badge": 1, "src/components/ui/button": 1, "src/components/ui/card": 1, "src/components/ui/dialog": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/components/ui/table": 1, "src/components/ui/textarea": 1, "src/features/admin/reset-password-dialog": 1, "src/features/classrooms/use-base": 1},
+  "src/features/teacher/roster-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/alert-dialog": 1, "src/components/ui/dialog": 1, "src/components/ui/table": 1, "src/features/admin/reset-password-dialog": 1, "src/features/classrooms/use-base": 1},
   "src/features/teacher/summaries-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/card": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/features/classrooms/use-base": 1, "src/features/jobs/use-watched-job": 1},
   "src/features/teacher/test-helpers.tsx": {"src/components/ui/sonner": 1},
   "src/features/teacher/topic-bank.test.tsx": {"src/features/admin/topics-page": 1}

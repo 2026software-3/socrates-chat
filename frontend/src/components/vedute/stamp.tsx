@@ -32,11 +32,12 @@ const sizeStyles: Record<
   StampSize,
   { box: string; prefix: string; prefixCompact: string; numeral: string }
 > = {
+  // 目錄列的印章：手機也用 64，比右側兩行文字（54～60）略大並垂直置中（2026-12-21）。
   responsive: {
-    box: 'size-12 md:size-16',
-    prefix: 'type-stamp-label-sm md:type-stamp-label-md',
-    prefixCompact: 'type-stamp-label-compact-sm md:type-stamp-label-compact-md',
-    numeral: 'type-stamp-numeral-sm md:type-stamp-numeral-md',
+    box: 'size-16',
+    prefix: 'type-stamp-label-md',
+    prefixCompact: 'type-stamp-label-compact-md',
+    numeral: 'type-stamp-numeral-md',
   },
   md: {
     box: 'size-16',
