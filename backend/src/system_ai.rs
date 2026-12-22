@@ -16,11 +16,11 @@ use crate::{
     ai::providers::{self, KeyCheck},
     ai::usage_api::{self, RangeQuery, UsageReport},
     auth::RequireAdmin,
-    classrooms::ai_settings::{FALLBACK_TARGETS, check_error, entry},
+    classrooms::ai_settings::{Entry, FALLBACK_TARGETS, check_error, entry},
     error::ApiError,
     off_topic,
     system_ai::key_store::{self as store, SystemKey},
-    teacher_keys::store::KeyStatus,
+    teacher_keys::store::{KeyStatus, UsableKey},
     teacher_keys::{self, KeyTestResult, ModelList, ModelsQuery, NewKey, ReplaceKey},
 };
 
@@ -64,12 +64,23 @@ pub(crate) struct ModelSetting {
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct OffTopicModelItem {
+    provider: String,
+    provider_name: String,
+    model: String,
+    /// 儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）
+    method: &'static str,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct OffTopicModel {
     provider: String,
     provider_name: String,
     model: String,
     /// 儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）
     method: &'static str,
+    /// 備援模型，依嘗試順序，最多 3 個，可跨供應商
+    fallbacks: Vec<OffTopicModelItem>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -114,6 +125,23 @@ fn provider_name(id: &str) -> String {
     providers::find(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned())
 }
 
+fn off_topic_model(choices: Vec<off_topic::ModelChoice>) -> Option<OffTopicModel> {
+    let mut items = choices.into_iter().map(|c| OffTopicModelItem {
+        provider_name: provider_name(&c.provider),
+        provider: c.provider,
+        model: c.model,
+        method: c.method.as_str(),
+    });
+    let primary = items.next()?;
+    Some(OffTopicModel {
+        provider: primary.provider,
+        provider_name: primary.provider_name,
+        model: primary.model,
+        method: primary.method,
+        fallbacks: items.collect(),
+    })
+}
+
 async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
     let keys = store::list(&state.pool).await?;
     let usage = store::usage_by_key(&state.pool, USAGE_DAYS).await?;
@@ -149,14 +177,7 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
         }),
         host_model: state.config.openai_model.clone(),
         off_topic_enabled: state.config.off_topic.is_some(),
-        off_topic_model: off_topic::model_choice(&state.pool)
-            .await?
-            .map(|c| OffTopicModel {
-                provider_name: provider_name(&c.provider),
-                provider: c.provider,
-                model: c.model,
-                method: c.method.as_str(),
-            }),
+        off_topic_model: off_topic_model(off_topic::model_choices(&state.pool).await?),
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
         providers: providers::providers()
             .iter()
@@ -290,6 +311,45 @@ pub(crate) struct ModelBody {
     fallbacks: Vec<FallbackBody>,
 }
 
+/// 檢查主模型與備援的格式、找出各供應商的一把系統 key，並計入這位管理者的驗證次數。
+async fn entries_to_verify(
+    state: &AppState,
+    admin: Uuid,
+    body: &ModelBody,
+) -> Result<Vec<(Entry, UsableKey)>, ApiError> {
+    if body.fallbacks.len() > store::MAX_FALLBACKS {
+        return Err(ApiError::bad_request(
+            "too_many_fallbacks",
+            "備援模型最多 3 個",
+        ));
+    }
+    let mut entries = vec![entry("primary", &body.provider, &body.model)?];
+    for (i, f) in body.fallbacks.iter().enumerate() {
+        entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
+    }
+    let cipher = teacher_keys::cipher(state)?;
+    let mut checks = Vec::new();
+    for e in entries {
+        let keys = store::keys_for(&state.pool, cipher, e.provider.id).await?;
+        let key = keys.into_iter().next().ok_or(
+            ApiError::bad_request(
+                "no_key_for_provider",
+                "還沒有這個供應商的系統 key，請先新增",
+            )
+            .with_target(e.target),
+        )?;
+        checks.push((e, key));
+    }
+    if state.key_test_limit.try_acquire(admin).is_none() {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "key_test_rate_limited",
+            "驗證太頻繁，請稍後再試",
+        ));
+    }
+    Ok(checks)
+}
+
 /// 設定系統用途的主模型與備援（整組取代）。儲存前對主模型與每個備援，各用該供應商的一把系統 key
 /// 送一次最小的串流與 JSON 請求驗證（會產生少量費用），全部通過才儲存；任何一個供應商沒有系統 key 就不能設定。
 /// 錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）說明是哪一個。
@@ -311,36 +371,7 @@ pub(crate) async fn set_model(
     State(state): State<AppState>,
     Json(body): Json<ModelBody>,
 ) -> Result<Json<Overview>, ApiError> {
-    if body.fallbacks.len() > store::MAX_FALLBACKS {
-        return Err(ApiError::bad_request(
-            "too_many_fallbacks",
-            "備援模型最多 3 個",
-        ));
-    }
-    let mut entries = vec![entry("primary", &body.provider, &body.model)?];
-    for (i, f) in body.fallbacks.iter().enumerate() {
-        entries.push(entry(FALLBACK_TARGETS[i], &f.provider, &f.model)?);
-    }
-    let cipher = teacher_keys::cipher(&state)?;
-    let mut checks = Vec::new();
-    for e in &entries {
-        let keys = store::keys_for(&state.pool, cipher, e.provider.id).await?;
-        let key = keys.into_iter().next().ok_or(
-            ApiError::bad_request(
-                "no_key_for_provider",
-                "還沒有這個供應商的系統 key，請先新增",
-            )
-            .with_target(e.target),
-        )?;
-        checks.push((e, key));
-    }
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "key_test_rate_limited",
-            "驗證太頻繁，請稍後再試",
-        ));
-    }
+    let checks = entries_to_verify(&state, cu.user.id, &body).await?;
     let results = futures_util::future::join_all(checks.iter().map(|(e, key)| {
         state
             .model_verifier
@@ -350,10 +381,10 @@ pub(crate) async fn set_model(
     for ((e, _), result) in checks.iter().zip(results) {
         result.map_err(|reason| check_error(reason, e.target))?;
     }
-    let primary = &entries[0];
-    let fallbacks: Vec<store::Setting> = entries[1..]
+    let primary = &checks[0].0;
+    let fallbacks: Vec<store::Setting> = checks[1..]
         .iter()
-        .map(|e| store::Setting {
+        .map(|(e, _)| store::Setting {
             provider: e.provider.id.to_owned(),
             model: e.model.clone(),
         })
@@ -404,27 +435,19 @@ pub(crate) async fn clear_model(
     Ok(Json(overview_of(&state).await?))
 }
 
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OffTopicModelBody {
-    #[schema(example = "gemini")]
-    provider: String,
-    #[schema(example = "gemini-decision-2", max_length = 200)]
-    model: String,
-}
-
-/// 選離題檢查用的供應商與模型。儲存前用該供應商的一把系統 key 送最小請求驗證（少量費用），
+/// 選離題檢查用的主模型與備援（整組取代）；主模型逾時、出錯或限流時依序改用備援，全部失敗才放行。
+/// 儲存前對每個模型各用該供應商的一把系統 key 送最小請求驗證（少量費用），全部通過才儲存，
 /// 並測出呼叫方式：供應商的決策 API 可用就用它，否則用 JSON 輸出。
-/// 個人練習與過渡中的教室用系統 key；其他教室只在主模型供應商相同時套用，並用教師自己的 key。
+/// 個人練習用系統 key；教室只試教師為教室選的供應商（主模型，再來是備援），並用教師自己的 key，絕不用系統 key。
 #[utoipa::path(
     put,
     path = "/api/admin/system-ai/off-topic-model",
     tag = "admin",
-    summary = "設定離題檢查用的模型（儲存前驗證）",
-    request_body = OffTopicModelBody,
+    summary = "設定離題檢查用的主模型與備援（儲存前驗證）",
+    request_body = ModelBody,
     responses(
         (status = 200, body = Overview),
-        (status = 400, description = "invalid_provider、invalid_model、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed"),
+        (status = 400, description = "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"),
         (status = 429, description = "驗證太頻繁（key_test_rate_limited）"),
         crate::error::CommonErrors
     )
@@ -432,46 +455,31 @@ pub(crate) struct OffTopicModelBody {
 pub(crate) async fn set_off_topic_model(
     RequireAdmin(cu): RequireAdmin,
     State(state): State<AppState>,
-    Json(body): Json<OffTopicModelBody>,
+    Json(body): Json<ModelBody>,
 ) -> Result<Json<Overview>, ApiError> {
-    const TARGET: &str = "off_topic";
-    let e = entry(TARGET, &body.provider, &body.model)?;
-    let cipher = teacher_keys::cipher(&state)?;
-    let key = store::keys_for(&state.pool, cipher, e.provider.id)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(
-            ApiError::bad_request(
-                "no_key_for_provider",
-                "還沒有這個供應商的系統 key，請先新增",
-            )
-            .with_target(TARGET),
-        )?;
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "key_test_rate_limited",
-            "驗證太頻繁，請稍後再試",
-        ));
+    let checks = entries_to_verify(&state, cu.user.id, &body).await?;
+    let results = futures_util::future::join_all(checks.iter().map(|(e, key)| {
+        state
+            .model_verifier
+            .verify_off_topic_model(e.provider, &e.model, key.secret())
+    }))
+    .await;
+    let mut choices = Vec::with_capacity(checks.len());
+    for ((e, _), result) in checks.into_iter().zip(results) {
+        choices.push(off_topic::ModelChoice {
+            provider: e.provider.id.to_owned(),
+            method: result.map_err(|reason| check_error(reason, e.target))?,
+            model: e.model,
+        });
     }
-    let method = state
-        .model_verifier
-        .verify_off_topic_model(e.provider, &e.model, key.secret())
-        .await
-        .map_err(|reason| check_error(reason, TARGET))?;
-    let choice = off_topic::ModelChoice {
-        provider: e.provider.id.to_owned(),
-        model: e.model,
-        method,
-    };
+    let primary = &choices[0];
     let mut tx = state.pool.begin().await?;
-    off_topic::set_model_choice(&mut *tx, cu.user.id, &choice).await?;
+    off_topic::set_model_choices(&mut tx, cu.user.id, primary, &choices[1..]).await?;
     accounts::audit(
         &mut *tx,
         cu.user.id,
         "off_topic_model_set",
-        &choice.provider,
+        &primary.provider,
         None,
     )
     .await?;
@@ -479,7 +487,7 @@ pub(crate) async fn set_off_topic_model(
     Ok(Json(overview_of(&state).await?))
 }
 
-/// 清除設定，離題檢查改用預設的模型。
+/// 清除主模型與備援，離題檢查改用預設的模型。
 #[utoipa::path(
     delete,
     path = "/api/admin/system-ai/off-topic-model",
@@ -492,7 +500,7 @@ pub(crate) async fn clear_off_topic_model(
     State(state): State<AppState>,
 ) -> Result<Json<Overview>, ApiError> {
     let mut tx = state.pool.begin().await?;
-    if let Some(provider) = off_topic::clear_model_choice(&mut *tx).await? {
+    if let Some(provider) = off_topic::clear_model_choices(&mut tx).await? {
         accounts::audit(
             &mut *tx,
             cu.user.id,

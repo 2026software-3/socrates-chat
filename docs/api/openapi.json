@@ -4511,13 +4511,13 @@
         "tags": [
           "admin"
         ],
-        "summary": "設定離題檢查用的模型（儲存前驗證）",
+        "summary": "設定離題檢查用的主模型與備援（儲存前驗證）",
         "operationId": "set_off_topic_model",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OffTopicModelBody"
+                "$ref": "#/components/schemas/ModelBody"
               }
             }
           },
@@ -4534,7 +4534,7 @@
             }
           },
           "400": {
-            "description": "invalid_provider、invalid_model、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed"
+            "description": "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"
           },
           "401": {
             "description": "未登入（`unauthorized`）",
@@ -20543,6 +20543,38 @@
           "provider",
           "provider_name",
           "model",
+          "method",
+          "fallbacks"
+        ],
+        "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OffTopicModelItem"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商"
+          },
+          "method": {
+            "type": "string",
+            "description": "儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          }
+        }
+      },
+      "OffTopicModelItem": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model",
           "method"
         ],
         "properties": {
@@ -20560,25 +20592,6 @@
             "type": "string"
           }
         }
-      },
-      "OffTopicModelBody": {
-        "type": "object",
-        "required": [
-          "provider",
-          "model"
-        ],
-        "properties": {
-          "model": {
-            "type": "string",
-            "example": "gemini-decision-2",
-            "maxLength": 200
-          },
-          "provider": {
-            "type": "string",
-            "example": "gemini"
-          }
-        },
-        "additionalProperties": false
       },
       "Overall": {
         "type": "string",

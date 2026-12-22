@@ -777,7 +777,7 @@ async fn admin_chooses_any_provider_and_model_for_the_off_topic_check(pool: PgPo
     assert_eq!(r["off_topic_enabled"], false);
     assert_eq!(
         r["off_topic_model"],
-        json!({"provider": "gemini", "provider_name": "Google Gemini", "model": "gemini-decision-2", "method": "decisions"})
+        json!({"provider": "gemini", "provider_name": "Google Gemini", "model": "gemini-decision-2", "method": "decisions", "fallbacks": []})
     );
     let (_, r) = put("openai", "gpt-small").await;
     assert_eq!(r["off_topic_model"]["method"], "json");
@@ -830,4 +830,58 @@ async fn only_admins_can_choose_the_off_topic_model(pool: PgPool) {
             assert_eq!(s, StatusCode::FORBIDDEN);
         }
     }
+}
+
+#[sqlx::test]
+async fn off_topic_fallbacks_are_verified_ordered_and_replaced_as_a_whole(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "gemini", KEY_A).await;
+    add(&app, &a.admin, "openai", KEY_B).await;
+    let put = async |fallbacks: Value| {
+        let body =
+            json!({"provider": "gemini", "model": "gemini-decision-2", "fallbacks": fallbacks});
+        call(&app, "PUT", OFF_TOPIC, Some(&a.admin), Some(body)).await
+    };
+    let saved = json!([
+        {"provider": "openai", "provider_name": "OpenAI", "model": "gpt-small", "method": "json"},
+        {"provider": "gemini", "provider_name": "Google Gemini", "model": "gemini-decision-1", "method": "decisions"}
+    ]);
+    let (s, r) = put(json!([
+        {"provider": "openai", "model": " gpt-small "},
+        {"provider": "gemini", "model": "gemini-decision-1"}
+    ]))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["off_topic_model"]["model"], "gemini-decision-2");
+    assert_eq!(r["off_topic_model"]["fallbacks"], saved);
+    assert_eq!(fake.model_calls.lock().unwrap().len(), 3);
+
+    // 任何一個有問題都不儲存，並指出是哪一個
+    let x = json!({"provider": "openai", "model": "x"});
+    let (s, r) = put(json!([x, x, x, x])).await;
+    assert_eq!(
+        (s, code(&r)),
+        (StatusCode::BAD_REQUEST, "too_many_fallbacks")
+    );
+    let (s, r) = put(json!([x, {"provider": "deepseek", "model": "ds"}])).await;
+    assert_eq!(
+        (s, code(&r)),
+        (StatusCode::BAD_REQUEST, "no_key_for_provider")
+    );
+    assert_eq!(r["error"]["target"], "fallback_2");
+    let (_, r) = call(&app, "GET", BASE, Some(&a.admin), None).await;
+    assert_eq!(r["off_topic_model"]["fallbacks"], saved);
+
+    let (_, r) = put(json!([])).await;
+    assert_eq!(r["off_topic_model"]["fallbacks"], json!([]));
+    put(json!([x])).await;
+    let (_, r) = call(&app, "DELETE", OFF_TOPIC, Some(&a.admin), None).await;
+    assert_eq!(r["off_topic_model"], Value::Null);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM off_topic_fallbacks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

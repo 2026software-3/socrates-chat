@@ -136,7 +136,16 @@ fn context(registry: Registry, prompt_version: &str) -> Context {
 }
 
 /// 拿掉策略層（含頭尾標記）。標記之外的文字必須和對照組逐字相同。
+/// v3 起系統提示與每回合的提醒各有一段。
 fn without_layer(prompt: &str) -> String {
+    let once = without_first_layer(prompt);
+    if once.contains(strategy::LAYER_START) {
+        return without_layer(&once);
+    }
+    once
+}
+
+fn without_first_layer(prompt: &str) -> String {
     let start = prompt
         .find(strategy::LAYER_START)
         .unwrap_or_else(|| panic!("strategy layer start missing: {prompt}"));
@@ -225,8 +234,8 @@ const SOCRATIC_SECTIONS: [&str; 5] = [
 /// 新對話（對照組與策略組、三種語言）都用新版蘇格拉底提示，不再有承接開場。
 #[test]
 fn new_conversations_use_the_socratic_prompt() {
-    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v2");
-    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v2-phase-a");
+    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v3");
+    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v3-phase-a");
     let registry = two_line_registry();
     let control = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
     let mut semantic_registry = registry;
@@ -273,7 +282,7 @@ fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
         let mut semantic_registry = registry.clone();
         semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
         let v1 = context(registry.clone(), store::SOCRATIC_V1_LOCAL_PROMPT_VERSION);
-        let v2 = context(registry, store::LOCAL_PROMPT_VERSION);
+        let v2 = context(registry, store::SOCRATIC_V2_LOCAL_PROMPT_VERSION);
         let v1_semantic = context(semantic_registry, strategy::SOCRATIC_V1_PROMPT_VERSION);
         for language in ["zh-TW", "en", "es"] {
             let a = store::local_prompt(&v1, "Synthetic topic", language);
@@ -313,6 +322,142 @@ fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
             );
         }
     }
+}
+
+/// v3：每回合變動的東西（能不能收尾、帳本、策略狀態）都在提醒裡，系統提示與先前的對話逐字不變，
+/// 供應商的提示快取才涵蓋得到。v2 把這些夾在系統提示中間，快取只到那裡為止。
+#[test]
+fn v3_keeps_everything_before_the_latest_student_message_identical_across_turns() {
+    use socrates_chat_backend::{
+        ai::{AiRequest, ChatRole, ChatTurn},
+        argument_registry::Candidate,
+        chat::dimension_dialogue::note_tag,
+        exploration_socratic::V3_RECORDING_EDITS,
+    };
+    let turn = |role, text: &str| ChatTurn {
+        role,
+        content: text.into(),
+    };
+    let first = vec![turn(
+        ChatRole::User,
+        "我認為應該公平分配，因為每個人都需要水。",
+    )];
+    let mut second = first.clone();
+    second.push(turn(ChatRole::Assistant, "什麼樣的分配才算公平？"));
+    second.push(turn(ChatRole::User, "照需要的多少來分。"));
+    // 供應商看到的順序：系統提示，再來是逐則訊息
+    let flat = |r: &AiRequest| {
+        let mut text = r.system.clone();
+        for m in &r.messages {
+            text.push_str(&format!("\n{:?}: {}", m.role, m.content));
+        }
+        text
+    };
+    let shared = |a: &str, b: &str| a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let id = Uuid::from_u128(1);
+    let mut coverage = Vec::new();
+    for (arm, versions) in [
+        (
+            false,
+            [
+                store::SOCRATIC_V2_LOCAL_PROMPT_VERSION,
+                store::LOCAL_PROMPT_VERSION,
+            ],
+        ),
+        (
+            true,
+            [
+                strategy::SOCRATIC_V2_PROMPT_VERSION,
+                strategy::PROMPT_VERSION,
+            ],
+        ),
+    ] {
+        for version in versions {
+            let build = |registry: Registry, messages: &[ChatTurn]| {
+                let mut c = context(registry, version);
+                c.registry.strategy = arm.then(|| strategy::State::new(Policy::default()));
+                let parts = store::local_prompt_parts(&c, "Synthetic topic", "zh-TW");
+                let mut req = AiRequest {
+                    system: store::structured_transport(&parts.system),
+                    messages: messages.to_vec(),
+                };
+                if let Some(state) = &parts.turn_state {
+                    store::attach_turn_state(&mut req, state, &note_tag(id, messages));
+                }
+                req
+            };
+            let mut opening = Registry::new(Parameters::default()).unwrap();
+            opening.local_autonomy = true;
+            let mut later = two_line_registry();
+            later.parameters = opening.parameters.clone();
+            later.candidate = Candidate::ConvergeReady;
+            let (a, b) = (build(opening, &first), build(later, &second));
+            let common = shared(&flat(&a), &flat(&b));
+            let total = flat(&b).chars().count();
+            eprintln!("{version}: shared prefix {common} of {total} chars");
+            coverage.push(common as f64 / total as f64);
+            if version == versions[1] {
+                assert_eq!(a.system, b.system, "{version}: system prompt changed");
+                assert!(
+                    common >= a.system.chars().count() + first[0].content.chars().count(),
+                    "{version}: the earlier student message is part of the shared prefix"
+                );
+                let last = &b.messages.last().unwrap().content;
+                assert!(last.starts_with(&second[2].content), "{last}");
+                assert!(last.contains("close this turn by default"), "{last}");
+                assert!(last.contains("LEDGER (data)"), "{last}");
+                assert!(!b.system.contains("LEDGER (data)\n"));
+                assert_eq!(last.contains("STRATEGY STATE (data)"), arm);
+                for (old, new) in V3_RECORDING_EDITS {
+                    assert!(!b.system.contains(old), "{old}");
+                    assert_eq!(b.system.matches(new).count(), 1, "{new}");
+                }
+            } else {
+                assert_ne!(a.system, b.system, "{version} carries the state itself");
+                for (old, _) in V3_RECORDING_EDITS {
+                    assert_eq!(b.system.matches(old).count(), 1, "{old}");
+                }
+            }
+        }
+    }
+    assert!(coverage[1] > coverage[0] && coverage[3] > coverage[2]);
+}
+
+/// 通用策略層不寫死某個題目，也不要模型問二選一；舊版對話的文字不變。
+#[test]
+fn the_v3_strategy_rules_name_no_particular_topic_for_ambiguity() {
+    let mut registry = two_line_registry();
+    registry.strategy = Some(strategy::State::new(Policy::default()));
+    let v3 = context(registry.clone(), strategy::PROMPT_VERSION);
+    let v2 = context(registry, strategy::SOCRATIC_V2_PROMPT_VERSION);
+    let v3 = store::local_prompt(&v3, "Synthetic topic", "en");
+    let v2 = store::local_prompt(&v2, "Synthetic topic", "en");
+    let (old, new) = strategy::AMBIGUITY_EDIT;
+    assert!(v2.contains(old) && !v2.contains(new));
+    assert!(v3.contains(new) && !v3.contains(old));
+}
+
+/// v3 兩組都由伺服器把事件連到待答問題，模型填什麼都不影響；v2 對照組仍由模型填。
+#[test]
+fn v3_binds_the_pending_question_in_both_arms() {
+    let registry = two_line_registry();
+    let pending = registry.pending_question.as_ref().unwrap().id.clone();
+    let mut raw = base_batch();
+    raw["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":"Lives matter","evidence":"prefer","previous_question_id":null}]);
+    raw["progress_class"] = json!("NEW_REASON");
+    let bound = |version: &str, semantic: bool| {
+        let mut c = context(registry.clone(), version);
+        c.registry.strategy = semantic.then(|| strategy::State::new(Policy::default()));
+        store::parse_batch(&c, &raw).unwrap().events[0]
+            .previous_question_id
+            .clone()
+    };
+    assert_eq!(
+        bound(store::LOCAL_PROMPT_VERSION, false),
+        Some(pending.clone())
+    );
+    assert_eq!(bound(strategy::PROMPT_VERSION, true), Some(pending));
+    assert_eq!(bound(store::SOCRATIC_V2_LOCAL_PROMPT_VERSION, false), None);
 }
 
 /// 改版前建立的對話（v0.2.10、v0.2.11 與它們的策略組 v0.3.1、v0.3.2，以及 v0.3.0）沿用原本的提示。
@@ -429,9 +574,11 @@ async fn existing_conversations_still_load(pool: PgPool) {
         (false, store::ACKNOWLEDGING_LOCAL_PROMPT_VERSION),
         (false, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
         (false, store::SOCRATIC_V1_LOCAL_PROMPT_VERSION),
+        (false, store::SOCRATIC_V2_LOCAL_PROMPT_VERSION),
         (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
         (true, strategy::OPEN_QUESTION_PROMPT_VERSION),
         (true, strategy::SOCRATIC_V1_PROMPT_VERSION),
+        (true, strategy::SOCRATIC_V2_PROMPT_VERSION),
     ] {
         let mut config = ab_config();
         config.exploration_strategy_ab = None;
@@ -546,9 +693,18 @@ async fn ab_conversations_get_a_fixed_recorded_arm_and_the_same_base_prompt(pool
     let requests = ai.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
     let (c, s) = (&requests[0], &requests[1]);
-    assert!(c.system.contains("is not a request to end"), "{}", c.system);
+    let state = &c.messages.last().unwrap().content;
+    assert!(state.contains("is not a request to end"), "{state}");
     assert!(!c.system.contains("PHASE_A_SEMANTIC_STRATEGY"));
     assert!(s.system.contains("PHASE_A_SEMANTIC_STRATEGY"));
+    // 每場對話的標籤不同，比對前先換成同一個字串
+    let untagged = |text: &str| {
+        let Some(start) = text.find("system-note-") else {
+            return text.to_owned();
+        };
+        let tag = &text[start..start + "system-note-".len() + 32];
+        text.replace(tag, "TAG")
+    };
     assert_eq!(
         untagged(&without_layer(&s.system)),
         untagged(&c.system),
@@ -557,7 +713,14 @@ async fn ab_conversations_get_a_fixed_recorded_arm_and_the_same_base_prompt(pool
     let turns = |r: &socrates_chat_backend::ai::AiRequest| {
         r.messages
             .iter()
-            .map(|m| format!("{:?}:{}", m.role, untagged(&m.content)))
+            .map(|m| {
+                let text = if m.content.contains(strategy::LAYER_START) {
+                    without_layer(&m.content)
+                } else {
+                    m.content.clone()
+                };
+                format!("{:?}:{}", m.role, untagged(&text))
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(turns(s), turns(c), "both arms see the same history");

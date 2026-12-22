@@ -12,7 +12,7 @@ use serde_json::json;
 use socrates_chat_backend::{
     ai::key_pool::KeyPool,
     ai::pii::MaskingAi,
-    ai::{AiRequest, ChatRole, ChatTurn, OpenAiProvider},
+    ai::{ChatRole, ChatTurn, OpenAiProvider, StructuredRequest},
     config::load_openai_keys,
     radar::scoring::{Dimension, PROMPT_VERSION, build_request, rubric_for, score},
     radar::store::{Rubric, Scores},
@@ -53,7 +53,7 @@ struct Turn {
     content: String,
 }
 
-fn request(suite: &Suite, case: &Case) -> (AiRequest, Rubric) {
+fn request(suite: &Suite, case: &Case) -> (StructuredRequest, Rubric) {
     let topic = &suite.topics[&case.topic];
     let turns: Vec<ChatTurn> = case
         .turns
@@ -211,7 +211,7 @@ mod tests {
         for case in &suite.cases {
             let (request, _) = request(&suite, case);
             assert!(request.system.starts_with(PROMPT_VERSION));
-            let input = &request.messages[0].content;
+            let input = request.input.to_string();
             for other in &suite.cases {
                 for turn in other.turns.iter().filter(|turn| turn.role == "student") {
                     let own = case.turns.iter().any(|mine| mine.content == turn.content);
