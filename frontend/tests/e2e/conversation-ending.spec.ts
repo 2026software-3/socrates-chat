@@ -132,6 +132,37 @@ test('a discussion ended elsewhere shows the saved conversation and says the mes
   await expect(page.locator('.vedute-toast')).toHaveCount(0)
 })
 
+test('a refused message leaves the log at once, without replaying the previous reply', async ({ page }) => {
+  await page.goto('/conversations/dialogue-ended-elsewhere')
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  const log = page.getByRole('log')
+  await input.fill('先送出一則')
+  await page.getByRole('button', { name: '送出' }).click()
+  await expect(log.getByText('先送出一則')).toBeVisible()
+  await expect(input).toBeEnabled({ timeout: 15_000 })
+  const reply = await log.locator('[data-role="ai"]').last().innerText()
+  await page.evaluate(() => sessionStorage.setItem('elsewhere-detail-fails', '1'))
+  await input.fill('這則訊息沒有送成功')
+  // 記錄移除之後最後一則回覆的文字：不能從頭逐字重播
+  await log.evaluate((el) => {
+    const seen: string[] = []
+    Object.assign(window, { seenReplies: seen })
+    new MutationObserver(() => {
+      if (el.textContent?.includes('這則訊息沒有送成功')) { seen.length = 0; return }
+      seen.push([...el.querySelectorAll<HTMLElement>('[data-role="ai"] p')].at(-1)?.textContent ?? '')
+    }).observe(el, { childList: true, subtree: true, characterData: true })
+  })
+  await page.getByRole('button', { name: '送出' }).click()
+  await expect(page.getByText('無法更新對話結束資訊，請重試。')).toBeVisible()
+  await expect(log.getByText('這則訊息沒有送成功')).toHaveCount(0)
+  await expect(page.getByText('回合：3')).toHaveCount(1)
+  const seen = await page.evaluate(() => (window as unknown as { seenReplies: string[] }).seenReplies)
+  expect(seen.length).toBeGreaterThan(0)
+  for (const text of seen) expect(reply).toContain(text)
+  expect(new Set(seen).size).toBe(1)
+  await expectNoA11yViolations(page)
+})
+
 test('a refused end keeps the confirmation and never shows completion', async ({ page }) => {
   await page.goto('/conversations/dialogue-end-error')
   const end = page.getByRole('button', { name: '結束討論', exact: true })

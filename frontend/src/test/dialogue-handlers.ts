@@ -89,6 +89,10 @@ export const dialogueHandlers = [
       sessionStorage.setItem('detail-failed', '1')
       return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
     }
+    if (ended && scenario === 'ended-elsewhere' && sessionStorage.getItem('elsewhere-detail-fails')) {
+      sessionStorage.removeItem('elsewhere-detail-fails')
+      return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
+    }
     const showResults = ended && resultPreviews.includes(id)
     return HttpResponse.json(makeDetail({
       id, title, language, activity_id: scenario === 'detail-retry' ? null : 'act-1',
@@ -123,11 +127,11 @@ export const dialogueHandlers = [
   ...resultPreviews.map((id) => http.get(`/api/conversations/${id}/recommendations`, () =>
     HttpResponse.json(recommendationReady))),
   http.post('/api/conversations/dialogue-:scenario/messages', async ({ params, request }) => {
-    if (params.scenario === 'ended-elsewhere') {
+    const { content } = await request.json() as { content: string }
+    if (params.scenario === 'ended-elsewhere' && content.includes('沒有送成功')) {
       sessionStorage.setItem('dialogue-ended-elsewhere', 'ended')
       return HttpResponse.json({ error: { code: 'conversation_ended', request_id: 'dialogue-e2e' } }, { status: 409 })
     }
-    const { content } = await request.json() as { content: string }
     return stream(request.signal, String(params.scenario), makeMessage({ id: 'preview-sent', content }))
   }),
   http.post('/api/conversations/e2e-conv-1/messages', async ({ request }) => {

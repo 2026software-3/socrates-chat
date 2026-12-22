@@ -14,7 +14,7 @@ import companion from '@/assets/dialogue-companion.png'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
-import { syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
+import { dropUnsent, syncSavedThread, toThreadMessages } from '@/features/chat/saved-thread'
 import { useMessageSource } from '@/features/chat/use-message-source'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { createVoiceTurns } from '@/features/chat/voice/realtime/voice-turn'
@@ -47,6 +47,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [endError, setEndError] = useState<unknown>()
   const [completionOpen, setCompletionOpen] = useState(false)
   const [unsentNotice, setUnsentNotice] = useState(false)
+  const [keptLastId, setKeptLastId] = useState<string>()
   const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
   const [uncounted, setUncounted] = useState(() =>
@@ -150,10 +151,13 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   }, [loaded.id, runtime])
 
   const loadFinalDetail = useCallback(async (path: string, signal: AbortSignal) => {
+    // 被拒絕的訊息不等補讀結果就移除，補讀失敗時也不會留在紀錄裡
+    const refusedId = adapter.refusedId()
+    if (refusedId !== undefined) dropUnsent(runtime, refusedId, adapter.serverIdOf, signal, setKeptLastId)
     const latest = await api.get<ConversationDetail>(path, signal)
     if (latest.status === 'ended' && !signal.aborted) syncSavedThread(runtime, latest, signal)
     return latest
-  }, [runtime])
+  }, [runtime, adapter])
 
   const ended = status === 'ended'
   // 同頁結束時才補讀最終詳情，並讓對話串與後端一致（可能在另一個分頁聊完）。失敗時可單獨重試，不影響總結。
@@ -299,7 +303,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
 
         <ChatThread
           opening={guidingQuestion ?? translate(isLang(detail.language) ? detail.language : DEFAULT_LANG, 'chat.thread.start')}
-          initialLastId={(final ?? loaded).messages.at(-1)?.id}
+          initialLastId={final ? final.messages.at(-1)?.id : keptLastId ?? loaded.messages.at(-1)?.id}
           showComposer={!ended}
           showUnanswered={final ? final.messages.at(-1)?.question_type !== 'wrap_up' : !hasClosingRemark}
           composerDisabled={ending}

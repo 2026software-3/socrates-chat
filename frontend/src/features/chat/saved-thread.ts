@@ -27,13 +27,35 @@ export function syncSavedThread(runtime: AssistantRuntime, detail: Saved, signal
     })
     if (!same) thread.reset(toThreadMessages(detail))
   }
-  if (!thread.getState().isRunning) return sync()
-  // 回覆還在收尾時先等它結束，才不會被這一輪寫回舊內容
+  whenIdle(runtime, signal, sync)
+}
+
+/** 移除被拒絕的訊息（與它之後的空回覆）。留下的訊息改用後端 ID；onDropped 收到最後一則的 ID。 */
+export function dropUnsent(
+  runtime: AssistantRuntime,
+  unsentId: string,
+  serverIdOf: (localId: string) => string | undefined,
+  signal: AbortSignal,
+  onDropped: (lastId: string | undefined) => void,
+) {
+  whenIdle(runtime, signal, () => {
+    const { messages } = runtime.thread.getState()
+    const index = messages.findIndex((m) => m.id === unsentId)
+    if (index < 0) return
+    const kept = messages.slice(0, index).map((m) => ({ ...m, id: serverIdOf(m.id) ?? m.id }))
+    onDropped(kept.at(-1)?.id)
+    runtime.thread.reset(kept)
+  })
+}
+
+/** 回覆還在收尾時先等它結束，才不會被這一輪寫回舊內容。 */
+function whenIdle({ thread }: AssistantRuntime, signal: AbortSignal, run: () => void) {
+  if (!thread.getState().isRunning) return run()
   const stop = thread.subscribe(() => {
     if (thread.getState().isRunning) return
     stop()
     signal.removeEventListener('abort', stop)
-    sync()
+    run()
   })
   signal.addEventListener('abort', stop, { once: true })
 }

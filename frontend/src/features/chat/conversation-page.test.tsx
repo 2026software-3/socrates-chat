@@ -796,7 +796,7 @@ describe('ConversationPage: ending', () => {
     expect(new Set(scales.map((el) => el.getAttribute('data-stage')))).toEqual(new Set(['3']))
   })
 
-  it('keeps the shown conversation when the final refresh fails, then corrects it on retry', async () => {
+  it('drops the refused message even when the final refresh fails, then corrects the rest on retry', async () => {
     mockEndedElsewhere({ failures: 1 })
     renderPage()
     await send('沒有送成功的想法')
@@ -804,9 +804,10 @@ describe('ConversationPage: ending', () => {
     const panel = within(await screen.findByRole('region', { name: 'AI 學習總結' }))
     const retry = await panel.findByRole('button', { name: '重試' })
     expect(log.getByText('共同的追問')).toBeInTheDocument()
+    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
+    expect(screen.getByText('回合：1')).toBeInTheDocument()
     await userEvent.click(retry)
     expect(await log.findByText('另一個分頁的最後想法')).toBeInTheDocument()
-    expect(log.queryByText('沒有送成功的想法')).not.toBeInTheDocument()
   })
 
   it('corrects the conversation after a failed refresh when the interface language changes', async () => {
