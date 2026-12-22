@@ -65,7 +65,14 @@ export type StudentActivity = Activity & {
   completed: boolean
 }
 
-export type Available = { activities: StudentActivity[]; topics: Topic[] }
+export type StudentCatalogTopic = Topic & {
+  /** 題目書單中可用的書目數。 */
+  book_count: number
+  /** 本人對這題的個人練習場數，含已封存。 */
+  practice_count: number
+}
+
+export type Available = { activities: StudentActivity[]; topics: StudentCatalogTopic[] }
 
 export type ConversationStatus = 'active' | 'ended'
 
@@ -415,6 +422,13 @@ export type SystemAiKey = {
   unreported_requests_30d: number
 }
 
+export interface OffTopicModelItem {
+  provider: string
+  provider_name: string
+  model: string
+  method: 'decisions' | 'json'
+}
+
 export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
@@ -426,6 +440,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: (OffTopicModelItem & { fallbacks: OffTopicModelItem[] }) | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

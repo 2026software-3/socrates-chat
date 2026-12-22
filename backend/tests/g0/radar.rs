@@ -140,7 +140,7 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
         json!({"d1": 5, "d2": 0, "d3": 3, "d4": 1, "d5": 0, "d6": 2})
     );
     assert_eq!(body["retryable"], false);
-    assert_eq!(body["rules_version"], "radar-scoring-v1");
+    assert_eq!(body["rules_version"], "radar-scoring-v2");
     assert!(body["completed_at"].is_string());
     let dimensions = body["dimensions"].as_array().unwrap();
     assert_eq!(dimensions.len(), 6);
@@ -155,7 +155,7 @@ async fn a_ready_summary_scores_the_conversation_on_its_topic_dimensions(pool: P
     assert_eq!(f.ai.request_count(), 2);
     {
         let requests = f.ai.requests.lock().unwrap();
-        assert!(requests[1].system.starts_with("radar-scoring-v1"));
+        assert!(requests[1].system.starts_with("radar-scoring-v2"));
         let input = &requests[1].messages[0].content;
         assert!(input.contains(MESSAGE));
         assert!(input.contains("傾向1的第1級"));

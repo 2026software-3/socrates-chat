@@ -53,4 +53,4 @@ cargo run --locked --example try_main_argument_tree -- \
 - 先解析 JSON，再遮蔽 motion、問答與 metadata 字串，最後才序列化；結構識別碼不替換，應使用不含個資的 opaque ID。沿用 email、身分證、學號、電話規則，不能辨識所有姓名或自然語言個資。
 - 模型與引文驗證使用相同遮蔽後文字，只送題目、問答與 question_type。後者是 AI 追問策略，不是節點種類。
 - 驗證根、父節點、循環、輪次、逐字引文與種類／關係配對。一般語意重複與支持／反駁是否恰當仍須人工評估。
-- 提示版本 main-argument-tree-precision-v2.1.1；單次模型呼叫，不自動追加模型修訂。
+- 提示版本 main-argument-tree-precision-v2.1.2；單次模型呼叫，不自動追加模型修訂。
