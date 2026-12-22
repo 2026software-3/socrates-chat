@@ -120,3 +120,27 @@ async fn each_request_holds_only_its_own_conversation() {
     assert!(first.contains("First student") && !first.contains("Second student"));
     assert!(second.contains("Second student") && !second.contains("First student"));
 }
+
+/// 教師選的模型不接受 JSON schema 時，把 schema 寫進提示再要一次；限流等其他錯誤不換格式。
+#[tokio::test]
+async fn a_provider_that_rejects_the_schema_is_asked_for_json_in_the_prompt() {
+    const ANSWER: &str = r#"{"d1":1,"d2":1,"d3":1,"d4":1,"d5":1,"d6":1}"#;
+    let ai = FakeAi::with(vec![
+        Script::FailStatus(400),
+        Script::Reply(vec!["```json\n", ANSWER, "\n```"]),
+    ]);
+    assert_eq!(run(&ai, "Yes.").await.unwrap().len(), 6);
+    {
+        let requests = ai.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests[0].system.contains("JSON Schema"));
+        assert!(requests[1].system.contains("matches this JSON Schema"));
+        assert_eq!(
+            requests[0].messages[0].content,
+            requests[1].messages[0].content
+        );
+    }
+    let ai = FakeAi::with(vec![Script::FailStatus(429), Script::Reply(vec![ANSWER])]);
+    assert!(run(&ai, "Yes.").await.is_err());
+    assert_eq!(ai.request_count(), 1);
+}
