@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
@@ -71,4 +71,29 @@ it('switches to the still picture while the drawing context is lost', async () =
   expect(await screen.findByRole('img', { name: '蘇格拉底預設造型' })).toBeVisible()
   canvas.dispatchEvent(new Event('webglcontextrestored'))
   expect(await screen.findByRole('slider')).toBeVisible()
+})
+
+it('follows only the finger that started the drag', async () => {
+  render(show())
+  const figure = await screen.findByRole('slider')
+  Object.defineProperty(figure, 'clientWidth', { value: 360 })
+  figure.setPointerCapture = vi.fn()
+  fireEvent.pointerDown(figure, { pointerId: 1, isPrimary: true, button: 0, clientX: 100 })
+  fireEvent.pointerDown(figure, { pointerId: 2, isPrimary: false, button: 0, clientX: 200 })
+  fireEvent.pointerMove(figure, { pointerId: 2, clientX: 300 })
+  expect(figure).toHaveAttribute('aria-valuenow', '0')
+  fireEvent.lostPointerCapture(figure, { pointerId: 2 })
+  fireEvent.pointerMove(figure, { pointerId: 1, clientX: 130 })
+  expect(figure).toHaveAttribute('aria-valuenow', '30')
+  fireEvent.lostPointerCapture(figure, { pointerId: 1 })
+  fireEvent.pointerMove(figure, { pointerId: 1, clientX: 200 })
+  expect(figure).toHaveAttribute('aria-valuenow', '30')
+})
+
+it('lets the page replace the default height', async () => {
+  const { container } = render(<I18nProvider initial="zh-TW"><Companion outfit={defaultOutfit} className="h-60" /></I18nProvider>)
+  await screen.findByRole('slider')
+  const root = container.querySelector('[data-slot="companion"]')
+  expect(root).toHaveClass('h-60')
+  expect(root).not.toHaveClass('h-100')
 })

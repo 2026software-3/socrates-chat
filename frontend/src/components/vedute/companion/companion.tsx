@@ -22,14 +22,14 @@ function drawable(outfit: Outfit): Outfit {
 }
 
 /**
- * The 3D Socrates in front of the engraved forum. Set the height with `className`; the page owns the outfit.
+ * The 3D Socrates in front of the engraved forum. Set the height with `className` (`h-100` unless given); the page owns the outfit.
  * Without WebGL 2 it shows a still picture and a note, so pages must also state in text what is worn.
  */
 export function Companion({ outfit, className }: { outfit: Outfit; className?: string }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<View | null>(null)
-  const drag = useRef<{ x: number; angle: number } | null>(null)
+  const drag = useRef<{ pointerId: number; x: number; angle: number } | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [angle, setAngle] = useState(0)
 
@@ -97,21 +97,21 @@ export function Companion({ outfit, className }: { outfit: Outfit; className?: s
   function onPointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (!event.isPrimary || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { x: event.clientX, angle }
+    drag.current = { pointerId: event.pointerId, x: event.clientX, angle }
   }
   function onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
-    if (!drag.current) return
+    if (drag.current?.pointerId !== event.pointerId) return
     turnTo(drag.current.angle + ((event.clientX - drag.current.x) * 360) / event.currentTarget.clientWidth)
   }
 
   return (
-    <div className={cn('space-y-3', className)}>
+    <div data-slot="companion" className={cn('flex h-100 flex-col gap-3', className)}>
       <div className="vedute-companion">
         <canvas ref={canvasRef} hidden={state === 'unavailable'} tabIndex={state === 'ready' ? 0 : -1}
           role="slider" aria-label={t('companionFigure.label')} aria-hidden={state !== 'ready'}
           aria-valuemin={0} aria-valuemax={359} aria-valuenow={angle} aria-valuetext={t('companionFigure.angle', { degrees: angle })}
           onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-          onLostPointerCapture={() => { drag.current = null }} />
+          onLostPointerCapture={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null }} />
         {state === 'loading' && (
           <SkeletonRegion loadingLabel={t('common.loading')} className="vedute-companion-loading"><Skeleton className="size-full" /></SkeletonRegion>
         )}

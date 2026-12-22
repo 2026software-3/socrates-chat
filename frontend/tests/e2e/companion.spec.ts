@@ -31,6 +31,10 @@ test('turns the figure and changes its parts', async ({ page }) => {
   }
   await page.getByRole('combobox', { name: '帽子' }).blur()
   await expectScreenshot(page, 'companion-dressed.png')
+
+  // Pages choose the height; the figure must stay inside it.
+  await page.locator('[data-slot="companion"]').evaluate((element: HTMLElement) => { element.style.height = '240px' })
+  await expect.poll(async () => (await figure.boundingBox())!.height).toBeLessThanOrEqual(240)
 })
 
 test('shows a still picture without WebGL 2', async ({ page }) => {
@@ -41,6 +45,9 @@ test('shows a still picture without WebGL 2', async ({ page }) => {
   await page.getByRole('img', { name: '蘇格拉底預設造型' }).waitFor()
   await expect(page.getByText(/無法顯示 3D/)).toBeVisible()
   await expect(page.getByRole('slider')).toHaveCount(0)
+  const box = (await page.locator('[data-slot="companion"]').boundingBox())!
+  const note = (await page.getByText(/無法顯示 3D/).boundingBox())!
+  expect(note.y + note.height).toBeLessThanOrEqual(box.y + box.height)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'companion-still.png')
 })
