@@ -14,7 +14,8 @@ export type ChatAdapterOptions = {
   takeVoiceTurn?: () => AsyncIterable<string> | undefined
   onSent?: (sent: SentMessage) => void
   onDone?: (done: StreamDone) => void
-  onEnded?: () => void
+  /** 對話已在別處結束；unsent 表示這則訊息被拒絕、沒有保存。 */
+  onEnded?: (result: { unsent: boolean }) => void
   /** 編輯送出（S-02.5）已開好的串流：第一個事件（改寫好的訊息）已讀走，接著只剩新回覆。 */
   takeEdit?: () => PendingEdit | undefined
 }
@@ -24,6 +25,8 @@ export type PendingEdit = { sent: SentMessage; events: AsyncGenerator<SendEvent>
 export type ChatAdapter = ChatModelAdapter & {
   /** 對話串裡的訊息對應的後端訊息 ID；還沒存到後端（或不知道）時為 undefined。 */
   serverIdOf: (localId: string) => string | undefined
+  /** 因對話已結束而被後端拒絕、沒有保存的訊息。 */
+  refusedId: () => string | undefined
   /** 語音對話結束後，用重新載入的詳情補上對話串訊息的後端 ID。 */
   adoptServerIds: (pairs: Iterable<readonly [localId: string, serverId: string]>) => void
 }
@@ -32,6 +35,7 @@ export type ChatAdapter = ChatModelAdapter & {
 export function createChatAdapter(options: ChatAdapterOptions): ChatAdapter {
   const persisted = new Set<string>(options.persistedIds ?? [])
   const unconfirmed = new Map<string, string>()
+  let refusedId: string | undefined
   const serverIds = new Map<string, string>([...(options.savedIds ?? [])].map((id) => [id, id]))
   const notifyDone = (done: StreamDone, assistantId: string | undefined) => {
     if (assistantId && done.message_id) serverIds.set(assistantId, done.message_id)
@@ -42,6 +46,7 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatAdapter {
   }
   return {
     serverIdOf: (localId) => serverIds.get(localId),
+    refusedId: () => refusedId,
     adoptServerIds(pairs) {
       for (const [localId, serverId] of pairs) serverIds.set(localId, serverId)
     },
@@ -118,7 +123,9 @@ export function createChatAdapter(options: ChatAdapterOptions): ChatAdapter {
           }
         }
         if (isApiError(e) && e.code === 'conversation_ended') {
-          options.onEnded?.()
+          const unsent = !persisted.has(last.id)
+          if (unsent) refusedId = last.id
+          options.onEnded?.({ unsent })
           return
         }
         yield { status: { type: 'incomplete', reason: 'error', error: isApiError(e) ? e.code : 'internal' } }
