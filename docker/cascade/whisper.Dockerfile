@@ -6,6 +6,15 @@ ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1
 RUN pip install faster-whisper fastapi uvicorn python-multipart nvidia-ml-py "av>=14,<16" opencc-python-reimplemented
 RUN if [ "$WHISPER_GPU" = "1" ]; then pip install nvidia-cublas-cu12 nvidia-cudnn-cu12; fi
 
+# 模型與編譯快取放 /cache（掛 volume）；先建好目錄並給 app，新的 volume 才會沿用這個擁有者。
+# 既有 volume 由 root 建立時要先改擁有者，見 docs/ops/operations.md「語音服務的快取目錄」。
+ENV XDG_CACHE_HOME=/cache HF_HOME=/cache/huggingface
+RUN useradd --uid 1000 --create-home app \
+    && install -d -o app -g app /cache /cache/huggingface
+
 WORKDIR /app
 COPY scripts/whisper-server.py scripts/whisper_text.py scripts/whisper_echo.py /app/
+USER app
+HEALTHCHECK --interval=10s --timeout=5s --retries=30 --start-period=60s \
+    CMD ["python", "-c", "import os, urllib.request as u; u.urlopen(f\"http://127.0.0.1:{os.environ.get('WHISPER_PORT', '8000')}/openapi.json\", timeout=3)"]
 CMD ["python", "whisper-server.py"]
