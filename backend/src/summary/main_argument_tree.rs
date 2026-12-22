@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{ai::pii::mask, config::load_openai_keys};
 
-pub const PROMPT_VERSION: &str = "main-argument-tree-precision-v2.1.1";
+pub const PROMPT_VERSION: &str = "main-argument-tree-precision-v2.1.2";
 pub const SYSTEM_PROMPT: &str = include_str!("../../eval/main_argument_tree/prompt.md");
 pub const OUTPUT_SCHEMA: &str = include_str!("../../eval/main_argument_tree/output_schema.json");
 const MAX_NODES: usize = 150;
