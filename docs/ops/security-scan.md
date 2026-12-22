@@ -190,3 +190,20 @@ docker run --rm --network host -v "$PWD/zap-work:/zap/wrk:rw" \
      -d '{}'
    ```
 2. **登入限流與帳號鎖定**：可執行後端整合測試 `cd backend && cargo test login_rate_limit`，或在弱掃堆疊對同一合成帳號連送錯誤密碼，確認後續回 `429 too_many_attempts`。
+
+---
+
+## 6. 已評估的項目（掃描會再出現，不必重複回報）
+
+| 項目 | 結論 | 何時重新檢視 |
+| --- | --- | --- |
+| `libc6` CVE-2026-146838 | 追蹤：Debian 12 尚無修正（2026-12-19）。`Dockerfile` 的 `runtime-libs` 每次建置都取目前版本，釋出後重建映像即可 | Debian 釋出修正時 |
+| `rsa` 0.9.10 CVE-2023-49092（RUSTSEC-2023-0071） | 接受：`openidconnect` 鎖在 `rsa ^0.9`；本專案只用公鑰驗證簽章，理由見 `backend/.cargo/audit.toml` | `rsa` 或 `openidconnect` 釋出修正時 |
+| CSP `style-src 'unsafe-inline'` | 接受：見下方說明。`script-src` 沒有放寬，行內樣式無法執行程式 | sonner、Radix 都支援 nonce 時 |
+| 沒有 `Cross-Origin-Embedder-Policy` | 不加：`require-corp` 會擋掉外部書封（S-06.3 §7.1）；系統不使用需要跨來源隔離的功能（例如 `SharedArrayBuffer`） | 需要跨來源隔離時 |
+
+**`style-src` 為何不改用 nonce 或 hash**：sonner 在載入時、Radix（`react-remove-scroll`、捲動區）在互動時由 JavaScript 插入 `<style>`。
+
+- nonce：`index.html` 是預先壓縮的靜態檔，要改成每次請求改寫；sonner 也沒有傳入 nonce 的方法。
+- hash：sonner 的內容每次升級都會變；`react-remove-scroll` 的內容依捲軸寬度產生，無法事先算出。
+- 2026-12-22 以 Chromium 實測，拿掉 `'unsafe-inline'` 後 sonner 的樣式整份被擋，通知會失去版面。

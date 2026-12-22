@@ -1,0 +1,18 @@
+{
+  "name": "socrates-companion-spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 4739 --bind 127.0.0.1",
+    "test": "node --test tests/model.test.js",
+    "check:browser": "node tests/browser.js",
+    "measure": "node tests/measure.js",
+    "previews": "node tests/previews.js"
+  },
+  "dependencies": {
+    "three": "0.186.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}

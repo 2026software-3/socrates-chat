@@ -57,11 +57,30 @@ RUN apt-get update \
     && ln -sf "libonnxruntime.so.${ORT_VERSION}" /opt/ort/libonnxruntime.so \
     && rm -f /tmp/ort.whl
 
+# distroless 重建比 Debian 安全更新慢，映像又沒有 apt；這裡取出目前修正版的共享函式庫，覆蓋到最終映像。
+FROM debian:bookworm-slim AS runtime-libs
+# 遠端內容變了 BuildKit 才會讓快取失效，所以 Debian 一有更新，下面的下載就會重跑。
+ADD https://deb.debian.org/debian/dists/bookworm/InRelease /tmp/bookworm
+ADD https://deb.debian.org/debian-security/dists/bookworm-security/InRelease /tmp/bookworm-security
+WORKDIR /debs
+# status.d 是 distroless 記錄套件版本的地方，要一起更新，弱點掃描才會看到實際的版本。
+RUN apt-get update \
+    && apt-get download libc6 libgcc-s1 libgomp1 libssl3 libstdc++6 \
+    && mkdir -p /rootfs/var/lib/dpkg/status.d \
+    && for deb in *.deb; do \
+         name="$(dpkg-deb -f "$deb" Package)" \
+         && dpkg-deb -x "$deb" /rootfs \
+         && dpkg-deb -f "$deb" > "/rootfs/var/lib/dpkg/status.d/$name" \
+         && dpkg-deb --ctrl-tarfile "$deb" | tar -xO ./md5sums > "/rootfs/var/lib/dpkg/status.d/$name.md5sums" \
+         || exit 1; \
+       done
+
 # 使用 distroless cc-debian12:nonroot 作為最終執行環境：
 # - 後端（reqwest／lettre 用 rustls、sqlx 為純 Rust）不依賴 OpenSSL／libpq；
 # - libonnxruntime.so 需要 Bookworm glibc 2.36、libstdc++6 與 libgcc_s1（cc-debian12 已內建）；
 # - 映像不含 shell 與套件管理工具，以 LD_LIBRARY_PATH 取代 ldconfig 載入 /usr/local/lib 下的共享函式庫。
 FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=runtime-libs /rootfs/ /
 COPY --from=ort /opt/ort/ /usr/local/lib/
 COPY --from=api /api/target/release/socrates-chat-backend /usr/local/bin/socrates-chat-backend
 COPY --from=web /web/dist /app/dist
@@ -71,4 +90,7 @@ ENV LISTEN_ADDR=0.0.0.0:3000 \
     LD_LIBRARY_PATH=/usr/local/lib \
     ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so
 EXPOSE 3000
+# start-period 涵蓋啟動時資料庫重試的上限（backend/src/startup_retry.rs，約 2 分鐘）
+HEALTHCHECK --interval=30s --timeout=6s --retries=3 --start-period=150s \
+    CMD ["/usr/local/bin/socrates-chat-backend", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/socrates-chat-backend"]
