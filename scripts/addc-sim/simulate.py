@@ -15,10 +15,14 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 
 API = "https://api.openai.com/v1/chat/completions"
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 PATCH_HITS = {}
+# 這次執行的所有呼叫（AI、學生、判讀），用來估算費用
+USAGE = []
+USAGE_LOCK = Lock()
 # 不靠判讀模型的字面指標（只適用繁中回覆）：複述開場、在問題尾巴再黏一個「為什麼」
 ECHO_OPENER = re.compile(
     r"^(你說|你提到|你剛說|你認為|你覺得|你仍|既然|所以你|所以|了解|照你|依你|按你)"
@@ -95,7 +99,7 @@ def gemini_request(key, model, messages, schema):
 
 
 def call_model(key, model, messages, schema=None, name="reply"):
-    """回傳（文字, 用量）。用量：輸入 token、其中命中快取的 token、耗時秒數。"""
+    """回傳（文字, 用量）。用量：輸入、其中命中快取、輸出（不含思考）、思考 token，以及耗時秒數。"""
     gemini = model.startswith("gemini-")
     if gemini:
         url, headers, body = gemini_request(key, model, messages, schema)
@@ -117,13 +121,28 @@ def call_model(key, model, messages, schema=None, name="reply"):
                 used = data["usageMetadata"]
                 prompt = used["promptTokenCount"]
                 cached = used.get("cachedContentTokenCount", 0)
+                thought = used.get("thoughtsTokenCount", 0)
+                output = used.get("candidatesTokenCount", 0)
             else:
                 text = data["choices"][0]["message"]["content"]
                 used = data["usage"]
                 prompt = used["prompt_tokens"]
                 cached = (used.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
-            seconds = round(time.monotonic() - started, 1)
-            return text, {"prompt_tokens": prompt, "cached_tokens": cached, "seconds": seconds}
+                thought = (used.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
+                output = used["completion_tokens"] - thought
+            usage = {
+                "prompt_tokens": prompt,
+                "cached_tokens": cached,
+                "output_tokens": output,
+                "thought_tokens": thought,
+                "seconds": round(time.monotonic() - started, 1),
+            }
+            with USAGE_LOCK:
+                USAGE.append(usage)
+                if len(USAGE) % 50 == 0:
+                    spent = {k: sum(u[k] for u in USAGE) for k in usage if k != "seconds"}
+                    print(f"{len(USAGE)} calls: {json.dumps(spent)}", file=sys.stderr, flush=True)
+            return text, usage
         except Exception as e:  # 網路或限流時重試；花費上限用完時重試也沒用
             detail = e.read().decode() if isinstance(e, urllib.error.HTTPError) else ""
             if "spending cap" in detail:
@@ -368,6 +387,10 @@ def summarize(dialogues):
         later = [t["usage"] for d in ds for t in d["turns"][1:]]
         prompt = sum(u["prompt_tokens"] for u in later)
         row["mean_turns"] = len(turns) / len(ds)
+        for kind in ("output", "thought"):
+            row[f"mean_{kind}_tokens"] = sum(t["usage"][f"{kind}_tokens"] for t in turns) / max(
+                len(turns), 1
+            )
         row["mean_prompt_tokens"] = prompt / max(len(later), 1)
         row["cached_token_share"] = sum(u["cached_tokens"] for u in later) / max(prompt, 1)
         row["turns_with_cache_hit"] = sum(u["cached_tokens"] > 0 for u in later) / max(
@@ -423,6 +446,9 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         results = list(pool.map(one, jobs))
     dialogues = [d for d in results if "error" not in d]
+    keys = ("prompt_tokens", "cached_tokens", "output_tokens", "thought_tokens")
+    totals = {"calls": len(USAGE), **{k: sum(u[k] for u in USAGE) for k in keys}}
+    print(f"usage this run: {json.dumps(totals)}", file=sys.stderr)
     for d in results:
         if "error" in d:
             print(f"failed: {d}", file=sys.stderr)

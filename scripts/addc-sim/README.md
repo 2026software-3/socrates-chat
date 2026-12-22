@@ -38,5 +38,6 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
 | `abrupt_new_aspect` | 開新面向卻和學生剛說的話沒有銜接 |
 | `closing_misses_main_line` | 收尾回覆只摘要最後一則，沒回顧整場主線（`closing_misses_main_line_of_closings` 是佔收尾回覆的比例） |
 | `cached_token_share` | 第二回合起，AI 回覆的輸入 token 中供應商回報命中快取的比例（`turns_with_cache_hit` 是有命中的回合比例） |
+| `mean_output_tokens`、`mean_thought_tokens` | 每則 AI 回覆的輸出與思考 token；整批（含學生與判讀）的用量在結束時印到 stderr |
 
 判讀由受測的同一個模型做，只當作趨勢參考；要定論時另外請不含專案記憶的外部評審盲評對話紀錄。
