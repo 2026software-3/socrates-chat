@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -123,7 +124,10 @@ def call_model(key, model, messages, schema=None, name="reply"):
                 cached = (used.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
             seconds = round(time.monotonic() - started, 1)
             return text, {"prompt_tokens": prompt, "cached_tokens": cached, "seconds": seconds}
-        except Exception as e:  # 網路、限流或額度錯誤時重試
+        except Exception as e:  # 網路或限流時重試；花費上限用完時重試也沒用
+            detail = e.read().decode() if isinstance(e, urllib.error.HTTPError) else ""
+            if "spending cap" in detail:
+                raise RuntimeError("monthly spending cap reached") from e
             if attempt == 4:
                 raise
             print(f"retry after {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr)
@@ -173,6 +177,10 @@ def student_turn(key, model, scenario, persona, history):
         [{"role": "system", "content": system}, {"role": "user", "content": user}],
     )
     return text.strip()
+
+
+def case_id(version, scenario, persona, run):
+    return f"{version}_{scenario['id']}_{persona['id']}_{run}"
 
 
 def run_dialogue(args, key, params, version, scenario, persona, run):
@@ -393,9 +401,22 @@ def main():
     jobs = [(v, *case) for v in args.versions for case in cases[: args.dialogues]]
     random.shuffle(jobs)
 
+    # 每場對話跑完、判讀完各存一次：額度用完時再跑同一個指令，只補沒完成的部分
+    saved = Path(args.out) / "cases"
+    saved.mkdir(parents=True, exist_ok=True)
+
     def one(job):
+        path = saved / f"{case_id(*job)}.json"
         try:
-            return judge(args, key, run_dialogue(args, key, params, *job))
+            if path.exists():
+                dialogue = json.loads(path.read_text())
+            else:
+                dialogue = run_dialogue(args, key, params, *job)
+                path.write_text(json.dumps(dialogue, ensure_ascii=False))
+            if "marks" not in dialogue:
+                judge(args, key, dialogue)
+                path.write_text(json.dumps(dialogue, ensure_ascii=False))
+            return dialogue
         except Exception as e:  # 單場失敗不中斷整批，記下原因
             return {"version": job[0], "scenario": job[1]["id"], "error": repr(e)}
 
