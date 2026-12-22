@@ -26,8 +26,8 @@ RUN useradd --uid 1000 --create-home app \
 
 ENV KOKORO_DEVICE=auto
 WORKDIR /app
-COPY docker/cascade/kokoro_server.py docker/cascade/entrypoint.sh /app/
-RUN chmod +x /app/entrypoint.sh
+# 不沿用來源檔的權限：建置主機的 umask 可能讓檔案變成 0600，app 就讀不到
+COPY --chmod=0755 docker/cascade/kokoro_server.py docker/cascade/entrypoint.sh /app/
 USER app
 HEALTHCHECK --interval=10s --timeout=5s --retries=30 --start-period=120s \
     CMD ["python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=3)"]

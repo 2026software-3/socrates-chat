@@ -13,7 +13,8 @@ RUN useradd --uid 1000 --create-home app \
     && install -d -o app -g app /cache /cache/huggingface
 
 WORKDIR /app
-COPY scripts/whisper-server.py scripts/whisper_text.py scripts/whisper_echo.py /app/
+# 不沿用來源檔的權限：建置主機的 umask 可能讓檔案變成 0600，app 就讀不到
+COPY --chmod=0755 scripts/whisper-server.py scripts/whisper_text.py scripts/whisper_echo.py /app/
 USER app
 HEALTHCHECK --interval=10s --timeout=5s --retries=30 --start-period=60s \
     CMD ["python", "-c", "import os, urllib.request as u; u.urlopen(f\"http://127.0.0.1:{os.environ.get('WHISPER_PORT', '8000')}/openapi.json\", timeout=3)"]
