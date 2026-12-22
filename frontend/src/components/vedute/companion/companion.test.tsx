@@ -1,0 +1,74 @@
+import { StrictMode } from 'react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { I18nProvider } from '@/i18n'
+import { Companion } from './companion'
+import { defaultOutfit } from './parts-index'
+
+const createView = vi.hoisted(() => vi.fn())
+vi.mock('@/components/vedute/companion/load-view', () => ({ loadView: () => Promise.resolve({ createView }) }))
+
+const view = { equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }
+const show = (outfit = defaultOutfit) => (
+  <StrictMode><I18nProvider initial="zh-TW"><Companion outfit={outfit} /></I18nProvider></StrictMode>
+)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  createView.mockReturnValue(view)
+})
+
+it('shows a skeleton until the figure is ready, then rotates it with keys and buttons', async () => {
+  render(show())
+  expect(screen.getByRole('status')).toHaveTextContent('載入中')
+
+  const figure = await screen.findByRole('slider', { name: /蘇格拉底/ })
+  await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  expect(figure).toHaveAttribute('aria-valuenow', '0')
+
+  const user = userEvent.setup()
+  figure.focus()
+  await user.keyboard('{ArrowRight}')
+  expect(figure).toHaveAttribute('aria-valuenow', '15')
+  await user.keyboard('{Home}{ArrowLeft}')
+  expect(figure).toHaveAttribute('aria-valuenow', '345')
+  await user.click(screen.getByRole('button', { name: '向右轉' }))
+  expect(figure).toHaveAttribute('aria-valuenow', '30')
+})
+
+it('changes clothes on the same figure and ignores parts this version cannot draw', async () => {
+  const { rerender } = render(show())
+  await screen.findByRole('slider')
+  rerender(show({ ...defaultOutfit, clothes: 'top_06', hat: 'from_a_newer_release' }))
+  expect(view.equip).toHaveBeenLastCalledWith({ ...defaultOutfit, clothes: 'top_06', hat: null })
+  expect(createView).toHaveBeenCalledTimes(1)
+})
+
+it('releases the drawing context when it leaves the page', async () => {
+  const { unmount } = render(show())
+  await screen.findByRole('slider')
+  unmount()
+  expect(view.dispose).toHaveBeenCalledTimes(1)
+})
+
+it('falls back to a still picture with an explanation when 3D is unavailable', async () => {
+  createView.mockImplementation(() => { throw new Error('WebGL 2 unavailable') })
+  render(show())
+  expect(await screen.findByRole('img', { name: '蘇格拉底預設造型' })).toBeVisible()
+  expect(screen.getByRole('status')).toHaveTextContent('無法顯示 3D')
+  expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+it('switches to the still picture while the drawing context is lost', async () => {
+  const { container } = render(show())
+  await screen.findByRole('slider')
+  const canvas = container.querySelector('canvas')!
+  const lost = new Event('webglcontextlost', { cancelable: true })
+  canvas.dispatchEvent(lost)
+  expect(lost.defaultPrevented).toBe(true)
+  expect(await screen.findByRole('img', { name: '蘇格拉底預設造型' })).toBeVisible()
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  expect(await screen.findByRole('slider')).toBeVisible()
+})

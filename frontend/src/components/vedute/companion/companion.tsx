@@ -1,0 +1,129 @@
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { cn } from 'cn'
+import { RotateCcw, RotateCw } from 'lucide-react'
+import still from '@/assets/companion-default.webp'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { useT } from '@/i18n'
+import './companion.css'
+import { loadView } from './load-view'
+import { isPart, slots, type Outfit } from './parts-index'
+import type { View } from './view'
+
+/** A newer backend may offer parts this version cannot draw yet; leave those slots empty. */
+function drawable(outfit: Outfit): Outfit {
+  const known = { ...outfit }
+  for (const slot of slots) {
+    const id = outfit[slot]
+    if (id !== null && !isPart(slot, id)) known[slot] = null
+  }
+  return known
+}
+
+/**
+ * The 3D Socrates in front of the engraved forum. Set the height with `className`; the page owns the outfit.
+ * Without WebGL 2 it shows a still picture and a note, so pages must also state in text what is worn.
+ */
+export function Companion({ outfit, className }: { outfit: Outfit; className?: string }) {
+  const t = useT()
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const viewRef = useRef<View | null>(null)
+  const drag = useRef<{ x: number; angle: number } | null>(null)
+  const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [angle, setAngle] = useState(0)
+
+  const draw = useEffectEvent(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !viewRef.current) return
+    const scale = Math.min(window.devicePixelRatio, 2)
+    const width = Math.round(canvas.clientWidth * scale)
+    const height = Math.round(canvas.clientHeight * scale)
+    // A page can hide the figure, for example in an inactive tab.
+    if (width && height) viewRef.current.draw(width, height, angle)
+  })
+  const dress = useEffectEvent(() => viewRef.current?.equip(drawable(outfit)))
+
+  useEffect(() => {
+    const canvas = canvasRef.current!
+    let active = true
+    const observer = new ResizeObserver(() => draw())
+    const onLost = (event: Event) => {
+      // Without this the browser never restores the context.
+      event.preventDefault()
+      setState('unavailable')
+    }
+    const onRestored = () => setState('ready')
+
+    async function start() {
+      try {
+        const { createView } = await loadView()
+        if (!active) return
+        viewRef.current = createView(canvas)
+        canvas.addEventListener('webglcontextlost', onLost)
+        canvas.addEventListener('webglcontextrestored', onRestored)
+        dress()
+        observer.observe(canvas)
+        setState('ready')
+      } catch (error) {
+        console.warn('The 3D figure is unavailable', error)
+        if (active) setState('unavailable')
+      }
+    }
+    void start()
+
+    return () => {
+      active = false
+      observer.disconnect()
+      canvas.removeEventListener('webglcontextlost', onLost)
+      canvas.removeEventListener('webglcontextrestored', onRestored)
+      viewRef.current?.dispose()
+      viewRef.current = null
+    }
+  }, [])
+
+  const worn = slots.map((slot) => outfit[slot]).join()
+  useEffect(() => { dress() }, [worn])
+  useEffect(() => { draw() }, [worn, angle, state])
+
+  const turnTo = (degrees: number) => setAngle(((Math.round(degrees) % 360) + 360) % 360)
+
+  function onKeyDown(event: KeyboardEvent) {
+    const next = { ArrowLeft: angle - 15, ArrowDown: angle - 15, ArrowRight: angle + 15, ArrowUp: angle + 15, Home: 0 }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    turnTo(next)
+  }
+  function onPointerDown(event: PointerEvent<HTMLCanvasElement>) {
+    if (!event.isPrimary || event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { x: event.clientX, angle }
+  }
+  function onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
+    if (!drag.current) return
+    turnTo(drag.current.angle + ((event.clientX - drag.current.x) * 360) / event.currentTarget.clientWidth)
+  }
+
+  return (
+    <div className={cn('space-y-3', className)}>
+      <div className="vedute-companion">
+        <canvas ref={canvasRef} hidden={state === 'unavailable'} tabIndex={state === 'ready' ? 0 : -1}
+          role="slider" aria-label={t('companionFigure.label')} aria-hidden={state !== 'ready'}
+          aria-valuemin={0} aria-valuemax={359} aria-valuenow={angle} aria-valuetext={t('companionFigure.angle', { degrees: angle })}
+          onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+          onLostPointerCapture={() => { drag.current = null }} />
+        {state === 'loading' && (
+          <SkeletonRegion loadingLabel={t('common.loading')} className="vedute-companion-loading"><Skeleton className="size-full" /></SkeletonRegion>
+        )}
+        {state === 'unavailable' && <img src={still} alt={t('companionFigure.still')} width={512} height={768} />}
+        {state === 'ready' && (
+          <div className="vedute-companion-turn">
+            <Button variant="icon" aria-label={t('companionFigure.turnLeft')} onClick={() => turnTo(angle - 45)}><RotateCcw aria-hidden="true" /></Button>
+            <Button variant="icon" aria-label={t('companionFigure.turnRight')} onClick={() => turnTo(angle + 45)}><RotateCw aria-hidden="true" /></Button>
+          </div>
+        )}
+      </div>
+      {state === 'unavailable' && <Alert>{t('companionFigure.unavailable')}</Alert>}
+    </div>
+  )
+}

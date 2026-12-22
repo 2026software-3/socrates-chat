@@ -1,0 +1,44 @@
+@reference "../../../index.css";
+
+.vedute-companion {
+  @apply relative isolate h-100 overflow-hidden border border-ink-faint bg-paper;
+  background-image: radial-gradient(ellipse at 48% 36%, var(--color-surface), var(--color-paper) 70%, var(--color-paper-deep));
+}
+
+.vedute-companion::before {
+  @apply absolute inset-0 -z-10 bg-bottom bg-no-repeat;
+  content: '';
+  background-image: url('../../../assets/companion-forum.svg');
+  background-size: max(100%, 32rem) auto;
+  opacity: 0.55;
+}
+
+.vedute-companion::after {
+  @apply pointer-events-none absolute inset-2 border border-ink-faint;
+  content: '';
+}
+
+.vedute-companion > canvas {
+  @apply size-full cursor-grab outline-none;
+  touch-action: pan-y;
+}
+
+.vedute-companion > canvas:active {
+  @apply cursor-grabbing;
+}
+
+.vedute-companion > canvas:focus-visible {
+  @apply outline-2 -outline-offset-4 outline-chalk;
+}
+
+.vedute-companion > img {
+  @apply mx-auto h-full w-auto object-contain;
+}
+
+.vedute-companion-loading {
+  @apply absolute inset-0 p-4;
+}
+
+.vedute-companion-turn {
+  @apply absolute inset-x-3 bottom-3 flex justify-between;
+}
