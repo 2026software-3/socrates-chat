@@ -1,0 +1,35 @@
+# msi_cubi 演練主站：/etc/socrates-failover/drill/failover.conf（600，擁有者是執行腳本的帳號）
+
+# ---- Cloudflare ----
+HOSTNAME_PUBLIC=failover-test.ntnu.cc
+ZONE_ID=REPLACE_WITH_ZONE_ID
+PRIMARY_ORIGIN=drill-primary.ray-dev.stream
+STANDBY_ORIGIN=standby.ray-dev.stream
+# token B：SSL and Certificates 唯讀，只限這個 zone
+CF_TOKEN_FILE=$CONF_DIR/cloudflare-token
+
+# ---- 備援 VM ----
+VM_SSH=root@socrates-standby
+VM_ROOT=/opt/socrates-failover
+
+# ---- 演練主站 ----
+COMPOSE_PROJECT=socrates-drill
+DB_CONTAINER=$COMPOSE_PROJECT-db-1
+APP_CONTAINER=$COMPOSE_PROJECT-app-1
+CLOUDFLARED_CONTAINER=$COMPOSE_PROJECT-cloudflared-1
+APP_IMAGE=socrates-ntnu-app:REPLACE_WITH_TAG
+APP_PORT=3091
+# 只綁 tailnet 位址，讓 VM 檢查 /ready；ACL 要放行這個埠
+TAILNET_BIND=100.71.164.60:3090
+PRIMARY_READY_URL=http://100.71.164.60:3090/ready
+EDGE_SUBNET=172.29.253.0/24
+CLOUDFLARED_IMAGE=cloudflare/cloudflared:latest
+APP_ENV_FILE=$CONF_DIR/app.env
+DB_ENV_FILE=$CONF_DIR/db.env
+TUNNEL_TOKEN_FILE=$CONF_DIR/tunnel-token
+
+# ---- 通知信 ----
+SMTP_URL=smtp://smtp.gmail.com:587
+MAIL_FROM=REPLACE_WITH_SENDER
+MAIL_TO=REPLACE_WITH_RECIPIENT
+SMTP_CREDENTIALS_FILE=$CONF_DIR/smtp-credentials
