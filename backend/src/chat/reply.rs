@@ -510,12 +510,17 @@ async fn generate(
             content: m.content,
         })
         .collect();
+    // 同一場對話每回合用同一個標籤：系統提示不變，供應商才能快取提示與歷史
+    let note_tag = crate::chat::dimension_dialogue::note_tag(conv.id, &history);
     // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
     let build_request = |structured: bool| -> AiRequest {
         let turn_note = dimension_context
             .as_ref()
-            .and_then(|(dimensions, covered, _)| {
-                let reminders: Vec<String> = [
+            .map(|(dimensions, covered, asked)| {
+                [
+                    Some(crate::chat::dimension_dialogue::turn_state(
+                        conv, covered, asked,
+                    )),
                     crate::chat::dimension_dialogue::turn_note_for(
                         &conv.language,
                         dimensions,
@@ -527,24 +532,12 @@ async fn generate(
                 ]
                 .into_iter()
                 .flatten()
-                .collect();
-                (!reminders.is_empty()).then(|| {
-                    (
-                        crate::chat::dimension_dialogue::new_note_tag(),
-                        reminders.join("\n"),
-                    )
-                })
+                .collect::<Vec<String>>()
+                .join("\n")
             });
         let mut req = AiRequest {
-            system: if let Some((dimensions, covered, asked)) = &dimension_context {
-                crate::chat::dimension_dialogue::prompt_for(
-                    conv,
-                    dimensions,
-                    covered,
-                    asked,
-                    turn_note.as_ref().map(|(tag, _)| tag.as_str()),
-                    structured,
-                )
+            system: if let Some((dimensions, _, _)) = &dimension_context {
+                crate::chat::dimension_dialogue::prompt_for(conv, dimensions, &note_tag, structured)
             } else {
                 build_system_prompt(&PromptContext {
                     title: &conv.title,
@@ -566,12 +559,12 @@ async fn generate(
             last.content.push_str("\n\n");
             last.content.push_str(closing_instruction(&conv.language));
         }
-        if let Some((tag, reminder)) = &turn_note
+        if let Some(note) = &turn_note
             && let Some(last) = req.messages.last_mut()
         {
             last.content.push_str("\n\n");
             last.content
-                .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, reminder));
+                .push_str(&crate::chat::dimension_dialogue::wrap_note(&note_tag, note));
         }
         if risky
             && !local
@@ -582,8 +575,12 @@ async fn generate(
         }
         if let Some(context) = &exploration {
             if local {
-                req.system =
-                    crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+                let parts = crate::exploration_store::local_prompt_parts(
+                    context,
+                    &conv.title,
+                    &conv.language,
+                );
+                req.system = parts.system;
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
                 }
@@ -596,6 +593,9 @@ async fn generate(
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
+                if let Some(turn_state) = &parts.turn_state {
+                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                }
             } else {
                 req.system
                     .push_str(&crate::exploration_store::prompt(context, &conv.language));
@@ -605,7 +605,7 @@ async fn generate(
                     crate::exploration_strategy::bound_messages(&mut req.messages);
                 }
                 if !exploration_structured && !structured {
-                    crate::exploration_strategy::append_protocol_note(&mut req);
+                    crate::exploration_strategy::append_protocol_note(&mut req, &note_tag);
                 }
             }
         }
@@ -714,7 +714,7 @@ async fn generate(
                 break;
             }
             // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
-            Err((error, false)) if structured && schema_rejected(&error) => {
+            Err((error, false)) if structured && error.rejects_schema() => {
                 tracing::warn!(
                     http_status = ?error.http_status,
                     schema_ignored = error.is_schema_ignored(),
@@ -878,12 +878,6 @@ async fn save_off_topic_reply(
 struct Guard<'a> {
     language: &'a str,
     settings: crate::ai::lang_check::GuardSettings,
-}
-
-/// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
-/// 其他 4xx 是金鑰、額度或限流，不是格式問題。
-fn schema_rejected(error: &AiError) -> bool {
-    matches!(error.http_status, Some(400 | 422)) || error.is_schema_ignored()
 }
 
 fn continuation_request(
