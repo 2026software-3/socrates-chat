@@ -94,7 +94,7 @@ export function SummaryPanel({
                 {classroomActivity ? (
                   <Meta icon={Eye} variant="bibliographic" value={t('chat.summary.teacherVisibility')} />
                 ) : null}
-                {completed ? (
+                {completed && !ended ? (
                   <Meta icon={Calendar} variant="bibliographic" value={t('chat.summary.completedAt', { date: completed })} />
                 ) : null}
               </div>

@@ -100,14 +100,14 @@ export function RadarResult({ radar, detailsRef }: { radar: RadarView; detailsRe
           <ul className="space-y-2">
             {axes.map((axis, index) => (
               <li key={axis.id}>
-                <details className="rounded-lg border p-3">
-                  <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer text-sm font-medium break-words">
+                <details className="rounded-lg border px-3 open:pb-3">
+                  <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
                     <span>{axis.name}</span>
                     <span className="text-muted-foreground ml-2 font-normal">
                       {t('chat.radar.score', { value: axis.score, max: MAX })}
                     </span>
                   </summary>
-                  <p className="mt-2 text-sm break-words whitespace-pre-wrap">{axis.description}</p>
+                  <p className="text-sm break-words whitespace-pre-wrap">{axis.description}</p>
                 </details>
               </li>
             ))}

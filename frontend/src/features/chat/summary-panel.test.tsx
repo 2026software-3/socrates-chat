@@ -37,6 +37,18 @@ function renderPanel(
 }
 
 describe('SummaryPanel: Vedute layout and states', () => {
+  it.each([
+    ['2026-03-05T09:00:00Z', /結束$/, /^完成於/],
+    [null, /^完成於/, /結束$/],
+  ])('shows only one date when ended_at is %s', async (endedAt, shown, hidden) => {
+    mockSummaryEndpoint(makeSummary({ completed_at: '2026-03-05T09:01:00Z' }))
+    renderPanel({ endedAt })
+
+    const region = await screen.findByRole('region', { name: 'AI 學習總結' })
+    expect(await within(region).findByText((text) => /\d/.test(text) && shown.test(text))).toBeInTheDocument()
+    expect(within(region).queryByText((text) => /\d/.test(text) && hidden.test(text))).not.toBeInTheDocument()
+  })
+
   it('renders Vedute engraving header, claim block, icon rows, Caeruleum AI note, and primary back link', async () => {
     mockSummaryEndpoint(
       makeSummary({

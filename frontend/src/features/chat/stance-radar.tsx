@@ -74,12 +74,12 @@ export function StanceRadar({ radar, detailsRef }: { radar: RadarView; detailsRe
               const levelKey = score === undefined ? undefined : levelKeys[score + 2]
               return (
                 <li key={d.id}>
-                  <details className="rounded-lg border p-3">
-                    <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer text-sm font-medium break-words">
+                  <details className="rounded-lg border px-3 open:pb-3">
+                    <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
                       {d.name[labels[lang]]}{' '}
                       <span className="text-muted-foreground font-normal">{score === undefined || !levelKey ? t('chat.stance.unknown') : t('chat.stance.value', { value: score, label: t(levelKey) })}</span>
                     </summary>
-                    <p className="mt-2 text-sm break-words whitespace-pre-wrap">{d.description[labels[lang]]}</p>
+                    <p className="text-sm break-words whitespace-pre-wrap">{d.description[labels[lang]]}</p>
                   </details>
                 </li>
               )

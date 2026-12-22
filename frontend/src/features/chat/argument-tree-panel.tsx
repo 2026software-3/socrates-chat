@@ -147,15 +147,15 @@ function TreeNode({ node, root = false }: { node: ArgumentNode; root?: boolean }
           <path d="M1 0V18H18" stroke="currentColor" strokeWidth="2" />
         </svg>
       ) : null}
-      <details open className="mb-3 rounded-lg border bg-card p-3">
-        <summary className="min-h-11 cursor-pointer break-words text-sm font-medium">
+      <details open className="mb-3 rounded-lg border bg-card px-3 open:pb-3">
+        <summary className="min-h-11 cursor-pointer py-3 break-words text-sm font-medium">
           <span>{node.label}</span>
           <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
             <Badge variant={root ? 'default' : 'secondary'}>{t(kindKey)}</Badge>
             {node.relation ? <Badge variant="outline">{t(relationKey)}</Badge> : null}
           </span>
         </summary>
-        <p className="mt-2 text-xs text-muted-foreground">{t('chat.tree.round', { count: node.source_round })}</p>
+        <p className="text-xs text-muted-foreground">{t('chat.tree.round', { count: node.source_round })}</p>
         <blockquote className="mt-1 border-l-2 pl-3 text-sm whitespace-pre-wrap break-words">{node.evidence}</blockquote>
         {node.children.length > 0 ? (
           <ul className="mt-3 ml-2 border-l pl-5">{node.children.map((child) => <TreeNode key={child.id} node={child} />)}</ul>
