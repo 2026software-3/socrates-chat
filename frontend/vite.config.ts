@@ -26,6 +26,7 @@ function mswServiceWorker(): Plugin {
 const PURE_NODE_TESTS = [
   'scripts/design-lint.test.ts',
   'scripts/frontend-boundaries.test.ts',
+  'src/components/vedute/companion/model.test.ts',
   'src/components/vedute/scales.test.ts',
   'src/features/admin/metrics-model.test.ts',
   'src/features/admin/trace-model.test.ts',
