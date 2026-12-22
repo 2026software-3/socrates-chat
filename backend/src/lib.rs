@@ -57,6 +57,7 @@ pub mod error;
 pub mod healthcheck;
 pub mod mail;
 pub(crate) mod mutex;
+pub mod off_topic;
 pub mod openapi;
 pub mod pagination;
 pub mod points;
@@ -497,6 +498,7 @@ mod timeout_observability_tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            off_topic: None,
             language_guard: crate::ai::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_secs(1),
             ai_total_timeout: Duration::from_secs(3),

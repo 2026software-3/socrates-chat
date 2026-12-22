@@ -428,6 +428,9 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        return reply_off_topic(state, conv, &messages, reply).await;
+    }
     let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
         .map_err(|_| event("error", json!({"code":"internal"})))?;
@@ -820,6 +823,98 @@ async fn generate(
     }
 }
 
+/// 判定離題：回固定提示，不呼叫教學 LLM。先存再顯示，存不成就不讓學生看到。
+async fn reply_off_topic(
+    state: &AppState,
+    conv: &Conversation,
+    messages: &[Message],
+    reply: &LiveReply,
+) -> Result<Done, Event> {
+    let text = crate::off_topic::warning(&conv.language);
+    let release = !reply.is_voice();
+    let student = messages.last().map(|m| m.id);
+    let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(event("error", json!({"code": "conflict"}))),
+        Err(e) => {
+            tracing::error!(class = %crate::error::db_error_class(&e), "failed to save off-topic reply");
+            return Err(event("error", json!({"code": "internal"})));
+        }
+    };
+    reply.delta(text);
+    // 提示不改變收斂狀態：之前已可以結束的對話，結束按鈕要留著
+    let suggest_end = current_suggest_end(&state.pool, conv, None)
+        .await
+        .unwrap_or(false);
+    Ok(Done {
+        event: event(
+            "done",
+            json!({
+                "message_id": message_id,
+                "question_type": null,
+                "stage": conv.stage,
+                "suggest_end": suggest_end,
+                "ended": false,
+            }),
+        ),
+        released: release,
+    })
+}
+
+/// 存固定提示並退回這一回合：回合數恢復成這次未回覆的第一則學生訊息送出之前。
+/// 對話已結束，或判斷的訊息已不是最後一則時不寫入，回傳 `None`。
+async fn save_off_topic_reply(
+    state: &AppState,
+    id: Uuid,
+    student: Option<Uuid>,
+    text: &str,
+    release: bool,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    let active: Option<bool> =
+        sqlx::query_scalar("SELECT status = 'active' FROM conversations WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let last: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND ",
+        heard_only!(),
+        " ORDER BY seq DESC LIMIT 1",
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if active != Some(true) || last.is_none() || last != student {
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE conversations c
+         SET turn_count = GREATEST(0, COALESCE((
+                 SELECT min(m.rewind_turn_count) FROM messages m
+                 WHERE m.conversation_id = c.id AND m.role = 'student'
+                   AND m.seq > COALESCE((SELECT max(a.seq) FROM messages a
+                                         WHERE a.conversation_id = c.id AND a.role = 'ai'), 0)
+             ), c.turn_count) - 1),
+             generating_since = CASE WHEN $2 THEN NULL ELSE generating_since END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(release)
+    .execute(&mut *tx)
+    .await?;
+    let message = sqlx::query_scalar(
+        "INSERT INTO messages (conversation_id, role, content, rules_version)
+         VALUES ($1, 'ai', $2, $3) RETURNING id",
+    )
+    .bind(id)
+    .bind(text)
+    .bind(crate::off_topic::warning_version!())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(message))
+}
+
 #[derive(Clone, Copy)]
 struct Guard<'a> {
     language: &'a str,
@@ -1195,12 +1290,16 @@ pub(crate) fn suggest_end(
 /// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
 /// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
 /// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
-const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
+const DIMENSION_STATE_SQL: &str = concat!(
+    "SELECT t.dimensions, c.covered_dimensions,
         COALESCE((SELECT question_dimensions FROM messages
-                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}'),
+                  WHERE conversation_id=c.id AND role='ai' AND rules_version IS DISTINCT FROM '",
+    crate::off_topic::warning_version!(),
+    "' ORDER BY seq DESC LIMIT 1), '{}'),
         COALESCE((SELECT array_agg(DISTINCT d) FROM messages m, unnest(m.question_dimensions) d
                   WHERE m.conversation_id=c.id AND m.role='ai'), '{}')
-     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
+     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1",
+);
 
 type DimensionState = (
     Option<serde_json::Value>,

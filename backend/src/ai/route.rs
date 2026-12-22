@@ -244,6 +244,48 @@ impl AppState {
         })
     }
 
+    /// 教室的主模型供應商有決策模型（Gemini、OpenAI）、且有可用的教師 key 時，離題檢查改用 Decisions API。
+    /// 其他供應商、過渡中（系統 key）的教室與查詢失敗都回 `None`：內容只送教師選的那一家。
+    pub(crate) async fn decisions_target(
+        &self,
+        classroom: Uuid,
+        settings: &crate::off_topic::Settings,
+    ) -> Option<DecisionsTarget> {
+        if !self.config.classroom_ai_routing {
+            return None;
+        }
+        let (owner, provider): (Uuid, String) = sqlx::query_as(
+            "SELECT c.created_by, m.provider FROM classrooms c
+               JOIN users u ON u.id = c.created_by
+               JOIN classroom_ai_models m ON m.classroom_id = c.id
+              WHERE c.id = $1 AND NOT c.ai_transitional AND u.disabled_at IS NULL
+                AND EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)",
+        )
+        .bind(classroom)
+        .fetch_optional(&self.pool)
+        .await
+        .ok()??;
+        let provider = providers::find(&provider)?;
+        let model = settings.decisions_model(provider.id)?.to_owned();
+        let cipher = self.config.teacher_key_cipher.as_deref()?;
+        let key = keys::keys_for(&self.pool, cipher, owner, provider.id)
+            .await
+            .ok()?
+            .into_iter()
+            .find(is_eligible)?;
+        Some(DecisionsTarget {
+            pool: self.pool.clone(),
+            classroom,
+            provider: provider.id,
+            model,
+            endpoint: self
+                .route_endpoint
+                .clone()
+                .unwrap_or_else(|| provider.endpoint.to_owned()),
+            key,
+        })
+    }
+
     pub(crate) async fn system_route(&self) -> Route {
         match self.configured_system_route().await {
             Some(route) => route,
@@ -311,6 +353,45 @@ impl AppState {
             ai: Arc::new(MaskingAi::new(Arc::new(routed))),
             model,
         })
+    }
+}
+
+pub(crate) struct DecisionsTarget {
+    pool: PgPool,
+    classroom: Uuid,
+    provider: &'static str,
+    model: String,
+    endpoint: String,
+    key: UsableKey,
+}
+
+impl DecisionsTarget {
+    pub(crate) async fn probability(
+        self,
+        input: crate::off_topic::Input,
+    ) -> Result<(f64, String), AiError> {
+        let result = crate::off_topic::decisions::probability(
+            self.provider,
+            &self.endpoint,
+            self.key.secret(),
+            &self.model,
+            input,
+        )
+        .await;
+        let tokens = result.as_ref().ok().and_then(|(_, tokens)| *tokens);
+        if let Err(e) = usage::record(
+            &self.pool,
+            self.key.id,
+            self.classroom,
+            self.provider,
+            &self.model,
+            tokens,
+        )
+        .await
+        {
+            usage::log_record_failure(&e);
+        }
+        result.map(|(probability, _)| (probability, self.model))
     }
 }
 
