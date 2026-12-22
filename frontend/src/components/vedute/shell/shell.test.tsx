@@ -390,7 +390,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
       http.get('/api/catalog', () =>
         HttpResponse.json({
           activities: [],
-          topics: [{ id: 't1', title: '自由意志', description: 'desc', is_active: true, title_pending: false, pending_questions: [] }],
+          topics: [{ id: 't1', title: '自由意志', description: 'desc', book_count: 0, practice_count: 0, is_active: true, title_pending: false, pending_questions: [] }],
         }),
       ),
       http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
