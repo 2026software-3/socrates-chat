@@ -549,3 +549,185 @@ async fn incremental_grouping_names_groups_in_the_classroom_owners_language(pool
         );
     }
 }
+
+/// 動態維度對話（`EXPLORATION_DYNAMIC_ALL=true`）與舊對話的混合分群。
+/// 正式環境 2026-12-22 起新對話都走動態維度；活動內早先完成的舊對話不會變，兩種對話的主張要分到同一組群。
+fn dynamic_config() -> Config {
+    let mut config = test_config();
+    config.exploration_dynamic_all = true;
+    config
+}
+
+/// 開對話並結束它。`dynamic = false` 時刪掉探索狀態，模擬改版前建立、沒有動態維度的舊對話。
+async fn end_conversation_as(
+    app: &Router,
+    cookie: &str,
+    activity: &str,
+    ai: &Arc<FakeAi>,
+    pool: &PgPool,
+    n: usize,
+    dynamic: bool,
+) -> String {
+    let conv = start_from_activity(app, cookie, activity).await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+    if !dynamic {
+        sqlx::query("DELETE FROM exploration_states WHERE conversation_id = $1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let mode: Option<String> =
+        sqlx::query_scalar("SELECT mode FROM exploration_states WHERE conversation_id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        mode.as_deref(),
+        dynamic.then_some("local_active"),
+        "對話的維度模式與測試設定不符"
+    );
+    seed_student_message(pool, &conv, "我的想法").await;
+    send(
+        app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conv}/end"),
+            Some(cookie),
+            None,
+        ),
+    )
+    .await;
+    wait_for_requests(ai, n).await;
+    conv
+}
+
+#[sqlx::test]
+async fn dynamic_and_legacy_conversations_in_one_activity_share_a_group(pool: PgPool) {
+    let legacy = summary("該拉桿", "救五人比救一人重要");
+    let dynamic = summary("應該拉桿", "結果最重要");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(legacy.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+        Reply(vec![Box::leak(dynamic.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), dynamic_config());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+
+    let old = end_conversation_as(&app, &a.student, &act, &ai, &pool, 2, false).await;
+    wait_for_group(&pool, &old).await;
+    let new = end_conversation_as(&app, &student2, &act, &ai, &pool, 4, true).await;
+    wait_for_group(&pool, &new).await;
+
+    let d = class(&app, &a.teacher).await;
+    let topic = &d["activities"][0]["topics"][0];
+    let claims = topic["claims"].as_array().unwrap();
+    assert_eq!(claims.len(), 1, "新舊對話的主張歸成同一群：{claims:?}");
+    assert_eq!(claims[0]["name"], "拉桿");
+    assert_eq!(claims[0]["count"], 2);
+    assert_eq!(topic["ungrouped"], 0);
+
+    let reqs = ai.requests.lock().unwrap();
+    assert!(
+        reqs[3].system.contains("- 拉桿"),
+        "動態對話分組時看得到舊對話已建立的群組名稱"
+    );
+    assert_eq!(reqs[3].messages[0].content, "應該拉桿");
+}
+
+#[sqlx::test]
+async fn dynamic_conversations_grouped_first_are_seen_by_later_legacy_ones(pool: PgPool) {
+    let dynamic = summary("該拉桿", "理由甲");
+    let legacy = summary("應該拉桿", "理由乙");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(dynamic.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+        Reply(vec![Box::leak(legacy.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), dynamic_config());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+
+    let new = end_conversation_as(&app, &a.student, &act, &ai, &pool, 2, true).await;
+    wait_for_group(&pool, &new).await;
+    let old = end_conversation_as(&app, &student2, &act, &ai, &pool, 4, false).await;
+    wait_for_group(&pool, &old).await;
+
+    let d = class(&app, &a.teacher).await;
+    let topic = &d["activities"][0]["topics"][0];
+    assert_eq!(topic["claims"].as_array().unwrap().len(), 1);
+    assert_eq!(topic["claims"][0]["count"], 2);
+    assert_eq!(topic["ungrouped"], 0);
+}
+
+#[sqlx::test]
+async fn dynamic_conversation_without_a_position_joins_the_unclear_group_with_legacy_ones(
+    pool: PgPool,
+) {
+    let legacy = summary("未明確表態", "只說都可以");
+    let dynamic = summary("未明確表態", "附和引導者");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(legacy.into_boxed_str())]),
+        Reply(vec![Box::leak(dynamic.into_boxed_str())]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), dynamic_config());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+
+    let old = end_conversation_as(&app, &a.student, &act, &ai, &pool, 1, false).await;
+    wait_for_group(&pool, &old).await;
+    let new = end_conversation_as(&app, &student2, &act, &ai, &pool, 2, true).await;
+    wait_for_group(&pool, &new).await;
+
+    assert_eq!(ai.request_count(), 2, "沒有表態的主張不交給 AI 分組");
+    let d = class(&app, &a.teacher).await;
+    let topic = &d["activities"][0]["topics"][0];
+    assert_eq!(topic["claims"].as_array().unwrap().len(), 1);
+    assert_eq!(topic["claims"][0]["count"], 2);
+}
+
+/// 老師按「重新分組」時，動態維度與舊對話的主張一起送出、一起分組。
+#[sqlx::test]
+async fn regroup_includes_dynamic_and_legacy_claims_together(pool: PgPool) {
+    let legacy = summary("該拉桿", "理由甲");
+    let dynamic = summary("不該拉桿", "理由乙");
+    let ai = FakeAi::with(vec![
+        Reply(vec![Box::leak(legacy.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"拉桿\"}"]),
+        Reply(vec![Box::leak(dynamic.into_boxed_str())]),
+        Reply(vec!["{\"group\":\"不拉桿\"}"]),
+        Reply(vec![
+            "{\"groups\":[{\"name\":\"拉桿派\",\"members\":[1]},{\"name\":\"不拉桿派\",\"members\":[2]}]}",
+        ]),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), dynamic_config());
+    let a = seed_actors(&app).await;
+    let student2 = add_student(&app, &a, "sub-student2", "student2@example.com").await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+    let old = end_conversation_as(&app, &a.student, &act, &ai, &pool, 2, false).await;
+    wait_for_group(&pool, &old).await;
+    let new = end_conversation_as(&app, &student2, &act, &ai, &pool, 4, true).await;
+    wait_for_group(&pool, &new).await;
+
+    let (status, _) = regroup(&app, Some(&a.teacher), &act).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    {
+        let reqs = ai.requests.lock().unwrap();
+        let prompt = &reqs[4].system;
+        assert!(
+            prompt.contains("該拉桿") && prompt.contains("不該拉桿"),
+            "重新分組要同時帶上舊對話與動態對話的主張：{prompt}"
+        );
+    }
+    let d = class(&app, &a.teacher).await;
+    let topic = &d["activities"][0]["topics"][0];
+    assert_eq!(topic["claims"].as_array().unwrap().len(), 2);
+    assert_eq!(topic["ungrouped"], 0);
+}
