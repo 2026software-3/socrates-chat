@@ -894,7 +894,9 @@ async fn dynamic_turn_adds_no_vague_reminder_once_the_discussion_may_close(pool:
     says(&app, &a, &id, "看情況吧").await;
     // 這一回合會收尾，背景的總結也可能已送出請求，所以取第二次請求（這一回合的回覆），不取最後一次
     let requests = ai.requests.lock().unwrap();
-    assert_eq!(requests[1].messages.last().unwrap().content, "看情況吧");
+    let last = &requests[1].messages.last().unwrap().content;
+    assert!(last.starts_with("看情況吧"), "{last}");
+    assert!(!last.contains(VAGUE_NOTE), "{last}");
 }
 
 #[sqlx::test]

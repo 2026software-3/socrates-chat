@@ -601,8 +601,26 @@ async fn generate(
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
-                if let Some(turn_state) = &parts.turn_state {
-                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                // 敷衍回覆提醒（#904）：需求方 2026-12-14 決定動態模式保留，併進同一則回合狀態，標籤沿用同一場對話的 note_tag
+                match (&parts.turn_state, &vague_note) {
+                    (Some(turn_state), Some(note)) => {
+                        let combined = format!("{turn_state}\n\n{note}");
+                        crate::exploration_store::attach_turn_state(&mut req, &combined, &note_tag);
+                    }
+                    (Some(turn_state), None) => {
+                        crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                    }
+                    (None, Some(note)) => {
+                        req.system
+                            .push_str(&crate::exploration_store::reminder_rule(&note_tag));
+                        if let Some(last) = req.messages.last_mut() {
+                            last.content.push_str("\n\n");
+                            last.content.push_str(
+                                &crate::chat::dimension_dialogue::wrap_note(&note_tag, note),
+                            );
+                        }
+                    }
+                    (None, None) => {}
                 }
             } else {
                 req.system

@@ -157,14 +157,6 @@ fn without_first_layer(prompt: &str) -> String {
     format!("{}{}", &prompt[..start], &prompt[end..])
 }
 
-/// 伺服器提醒的標籤每次請求都隨機（學生才無法冒充）；比對兩組前換成固定字樣。
-fn untagged(text: &str) -> String {
-    regex::Regex::new("system-note-[0-9a-f]{32}")
-        .unwrap()
-        .replace_all(text, "system-note")
-        .into_owned()
-}
-
 #[test]
 fn strategy_prompt_minus_its_layer_is_the_control_prompt() {
     let registry = two_line_registry();
