@@ -14,6 +14,7 @@ use crate::{
     AppState,
     ai::{AiError, AiProvider, StructuredRequest},
     chat::{Conversation, Message},
+    classrooms::ai_store::ModelRef,
     observability::diagnostics::{AiActivity, Failure},
 };
 
@@ -171,27 +172,45 @@ pub(crate) async fn clear_model_choices(
         .await
 }
 
-/// 教室可以試的判斷模型：只有教室的主模型供應商，也就是學生看到的那一家。
-/// 管理者沒有選這一家時，用 `Settings` 的預設決策模型，再沒有就用教室的主模型。
+/// 一間教室最多試幾個判斷模型（與管理者的主模型加備援相同），限制學生最長的等待。
+const MAX_CLASSROOM_CHOICES: usize = 1 + crate::system_ai::key_store::MAX_FALLBACKS;
+
+/// 教室可以試的判斷模型：只用教師為教室選的供應商（`primary` 與 `fallbacks`）。
+///
+/// 先試主模型供應商，再試教師設為備援的供應商；同一組內照管理者的順序。管理者沒有列到的供應商
+/// 用 `Settings` 的預設決策模型，再沒有就用教師為它設的模型。
 pub(crate) fn classroom_choices(
-    mut chosen: Vec<ModelChoice>,
-    provider: String,
-    model: String,
+    chosen: Vec<ModelChoice>,
+    primary: ModelRef,
+    fallbacks: Vec<ModelRef>,
     settings: &Settings,
 ) -> Vec<ModelChoice> {
-    chosen.retain(|c| c.provider == provider);
-    if chosen.is_empty() {
-        let (model, method) = match settings.decisions_model(&provider) {
+    let default = |m: ModelRef| {
+        let (model, method) = match settings.decisions_model(&m.provider) {
             Some(default) => (default.to_owned(), Method::Decisions),
-            None => (model, Method::Json),
+            None => (m.model, Method::Json),
         };
-        chosen.push(ModelChoice {
-            provider,
+        ModelChoice {
+            provider: m.provider,
             model,
             method,
-        });
+        }
+    };
+    let (mut choices, mut others): (Vec<_>, Vec<_>) = chosen
+        .into_iter()
+        .partition(|c| c.provider == primary.provider);
+    if choices.is_empty() {
+        choices.push(default(primary));
     }
-    chosen
+    others.retain(|c| fallbacks.iter().any(|f| f.provider == c.provider));
+    choices.extend(others);
+    for fallback in fallbacks {
+        if !choices.iter().any(|c| c.provider == fallback.provider) {
+            choices.push(default(fallback));
+        }
+    }
+    choices.truncate(MAX_CLASSROOM_CHOICES);
+    choices
 }
 
 /// 一次檢查的結果；`probability` 為 `None` 表示檢查沒有成功（放行）。
@@ -522,11 +541,16 @@ mod tests {
     }
 
     #[test]
-    fn classrooms_only_get_models_of_their_own_provider() {
+    fn classrooms_only_get_models_of_providers_their_teacher_chose() {
+        use Method::{Decisions, Json};
         let model = |provider: &str, model: &str, method| ModelChoice {
             provider: provider.into(),
             model: model.into(),
             method,
+        };
+        let teacher = |provider: &str| ModelRef {
+            provider: provider.into(),
+            model: format!("teacher-{provider}"),
         };
         let settings = Settings {
             threshold: 0.5,
@@ -534,22 +558,36 @@ mod tests {
             gemini_decisions_model: Some("default".into()),
             openai_decisions_model: None,
         };
-        let choices = |chosen, provider: &str| {
-            classroom_choices(chosen, provider.into(), "classroom".into(), &settings)
+        let choices = |chosen: &[ModelChoice], primary: &str, fallbacks: &[&str]| {
+            let fallbacks = fallbacks.iter().map(|p| teacher(p)).collect();
+            classroom_choices(chosen.to_vec(), teacher(primary), fallbacks, &settings)
         };
-        let g1 = model("gemini", "g1", Method::Decisions);
-        let g2 = model("gemini", "g2", Method::Json);
-        let openai = model("openai", "o", Method::Json);
-        let chosen = vec![openai.clone(), g1.clone(), g2.clone()];
-        assert_eq!(choices(chosen.clone(), "gemini"), [g1, g2]);
+        let openai = model("openai", "o", Json);
+        let g1 = model("gemini", "g1", Decisions);
+        let g2 = model("gemini", "g2", Json);
+        let chosen = [openai.clone(), g1.clone(), g2.clone()];
+        // 沒選的供應商不用；教師的主模型供應商先試，備援供應商在後
+        assert_eq!(choices(&chosen, "gemini", &[]), [g1.clone(), g2.clone()]);
         assert_eq!(
-            choices(vec![openai], "gemini"),
-            [model("gemini", "default", Method::Decisions)]
+            choices(&chosen, "gemini", &["openai"]),
+            [g1.clone(), g2.clone(), openai.clone()]
         );
+        // 管理者沒有列到的供應商用預設或教師設的模型
         assert_eq!(
-            choices(chosen, "deepseek"),
-            [model("deepseek", "classroom", Method::Json)]
+            choices(
+                std::slice::from_ref(&openai),
+                "deepseek",
+                &["gemini", "openai"]
+            ),
+            [
+                model("deepseek", "teacher-deepseek", Json),
+                openai.clone(),
+                model("gemini", "default", Decisions),
+            ]
         );
+        // 最多四個
+        let many = [g1.clone(), g2.clone(), g1, g2];
+        assert_eq!(choices(&many, "gemini", &["openai"]), many);
     }
 
     #[test]

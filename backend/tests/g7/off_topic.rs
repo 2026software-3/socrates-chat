@@ -802,19 +802,16 @@ async fn the_message_goes_through_only_after_every_model_failed(pool: PgPool) {
     assert_eq!(detection(&pool).await, ("unavailable".into(), None));
 }
 
-/// 教室可以用同一家供應商的多個模型當備援，都用教師的 key；教師設為備援的供應商不用在離題檢查。
+/// 先試教室主模型供應商（不論管理者的順序），再試教師設為備援的供應商，都用教師自己的 key。
 #[sqlx::test]
-async fn classrooms_fall_back_only_within_their_primary_provider(pool: PgPool) {
+async fn classrooms_fall_back_to_the_providers_their_teacher_chose(pool: PgPool) {
     let (shown, calls) = check_with(
         &pool,
         Check {
             place: Place::Classroom("gemini"),
             classroom_fallbacks: &["openai"],
-            chosen: Some(("openai", "other-provider", "decisions")),
-            fallbacks: &[
-                ("gemini", GARBLED, "decisions"),
-                ("gemini", "second", "decisions"),
-            ],
+            chosen: Some(("openai", "second", "json")),
+            fallbacks: &[("gemini", GARBLED, "decisions")],
             ..Default::default()
         },
     )
@@ -824,8 +821,29 @@ async fn classrooms_fall_back_only_within_their_primary_provider(pool: PgPool) {
         calls,
         [
             call("decisions", GARBLED, "teacher-gemini"),
-            call("decisions", "second", "teacher-gemini"),
+            call("json", "second", "teacher-openai"),
         ]
+    );
+}
+
+/// 管理者的清單沒有列到教師的備援供應商時，用教師為它設的模型；主模型供應商沒有 key 就直接試它。
+#[sqlx::test]
+async fn an_unlisted_fallback_provider_uses_the_teachers_own_model(pool: PgPool) {
+    let (shown, calls) = check_with(
+        &pool,
+        Check {
+            place: Place::Classroom("gemini"),
+            classroom_fallbacks: &["openai"],
+            without_teacher_key: true,
+            defaults: &["gemini"],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(shown, WARNING);
+    assert_eq!(
+        calls,
+        [call("json", "classroom-fallback", "teacher-openai")]
     );
 }
 
@@ -848,7 +866,7 @@ async fn transitional_classrooms_are_never_checked_with_the_system_key(pool: PgP
     assert_eq!(detection(&pool).await, ("unavailable".into(), None));
 }
 
-/// 教師在主模型供應商沒有可用的 key：放行，不用系統 key，也不送到教師的其他供應商。
+/// 教師在選定的供應商都沒有可用的 key：放行，不用系統 key，也不送到教師沒為教室選的供應商。
 #[sqlx::test]
 async fn classrooms_without_a_teacher_key_are_let_through(pool: PgPool) {
     let (shown, calls) = check_with(
