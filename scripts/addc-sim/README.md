@@ -1,6 +1,6 @@
 # 動態維度提示的離線對話模擬（#801）
 
-比較不同版本的動態維度（ADDC）提示在同樣情境下的表現。模擬器 `backend/examples/addc_sim.rs` 用與後端同一套程式組提示、附加段與結構化傳輸，並照 `exploration_store::save` 驗證帳本、計分、判斷這回合會不會結束；`simulate.py` 呼叫 OpenAI 扮演 AI 與學生，再請同一個模型逐回合判讀提問品質。不連資料庫，只用合成情境。
+比較不同版本的動態維度（ADDC）提示在同樣情境下的表現。模擬器 `backend/examples/addc_sim.rs` 用與後端同一套程式組提示、附加段與結構化傳輸，並照 `exploration_store::save` 驗證帳本、計分、判斷這回合會不會結束；`simulate.py` 呼叫 OpenAI（或 `--model gemini-…`）扮演 AI 與學生，再請同一個模型逐回合判讀提問品質。不連資料庫，只用合成情境。
 
 ## 用法
 
@@ -10,15 +10,15 @@ cargo build --release --example addc_sim        # 在 sandbox 的 backend/ 執�
 
 uv run --no-project python -I scripts/addc-sim/simulate.py \
   --sim <addc_sim 執行檔> \
-  --key-file <OpenAI 金鑰檔，不要放進 repo> \
+  --key-file <OpenAI 或 Gemini 金鑰檔，不要放進 repo> \
   --parameters backend/eval/dialogue_scoring/local-research-parameters.json \
-  --versions addc-socratic-v1 addc-socratic-v2 \
+  --versions addc-socratic-v2 addc-socratic-v3 \
   --runs 2 --max-turns 12 --out <輸出目錄>
 ```
 
-試改提示文字時可加 `--patch <JSON>`（`{"版本": [["原文", "新文"], ...]}`），套用在模擬器組好的系統提示上，免得每改一次就重新編譯；只在特定回合出現的段落找不到時會跳過，整批跑完都沒套用到的會警告。定稿後要改回原始碼、重新編譯並確認提示和試改時一致。
+試改提示文字時可加 `--patch <JSON>`（`{"版本": [["原文", "新文"], ...]}`），套用在模擬器組好的系統提示上（v3 起「這回合」的指示與帳本在最後一則訊息，不在套用範圍），免得每改一次就重新編譯；只在特定回合出現的段落找不到時會跳過，整批跑完都沒套用到的會警告。定稿後要改回原始碼、重新編譯並確認提示和試改時一致。
 
-情境是 3 個題目 × 2 種學生人設（`SCENARIOS`、`PERSONAS`），每個版本跑 `--runs` 輪。輸出 `dialogues.json`（逐回合回覆、帳本是否接受、伺服器狀態、判讀）與 `summary.json`。
+情境是 3 個題目 × 2 種學生人設（`SCENARIOS`、`PERSONAS`），每個版本跑 `--runs` 輪；`--dialogues N` 只取前 N 場，各版本用同一組情境。輸出 `dialogues.json`（逐回合回覆、帳本是否接受、伺服器狀態、判讀）與 `summary.json`。
 
 ## 指標
 
@@ -37,5 +37,6 @@ uv run --no-project python -I scripts/addc-sim/simulate.py \
 | `repeated_frame` | 問句沿用上一則 AI 問題的同一個句型框架 |
 | `abrupt_new_aspect` | 開新面向卻和學生剛說的話沒有銜接 |
 | `closing_misses_main_line` | 收尾回覆只摘要最後一則，沒回顧整場主線（`closing_misses_main_line_of_closings` 是佔收尾回覆的比例） |
+| `cached_token_share` | 第二回合起，AI 回覆的輸入 token 中供應商回報命中快取的比例（`turns_with_cache_hit` 是有命中的回合比例） |
 
 判讀由受測的同一個模型做，只當作趨勢參考；要定論時另外請不含專案記憶的外部評審盲評對話紀錄。

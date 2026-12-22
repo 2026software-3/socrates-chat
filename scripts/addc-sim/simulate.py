@@ -1,6 +1,6 @@
 """動態維度提示的離線對話模擬與評分（#801）。
 
-用 `backend/examples/addc_sim.rs` 編出的模擬器組提示、驗證帳本；本腳本呼叫 OpenAI 扮演 AI 與學生，
+用 `backend/examples/addc_sim.rs` 編出的模擬器組提示、驗證帳本；本腳本呼叫 OpenAI 或 Gemini 扮演 AI 與學生，
 再請同一個模型逐回合判讀提問品質。只用合成情境，不碰資料庫與真實學生資料。用法見同目錄 README.md。
 """
 
@@ -10,11 +10,13 @@ import random
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 API = "https://api.openai.com/v1/chat/completions"
+GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
 PATCH_HITS = {}
 # 不靠判讀模型的字面指標（只適用繁中回覆）：複述開場、在問題尾巴再黏一個「為什麼」
 ECHO_OPENER = re.compile(
@@ -61,27 +63,72 @@ PERSONAS = [
 ]
 
 
-def call_openai(key, model, messages, schema=None, name="reply"):
+def openai_request(key, model, messages, schema, name):
     body = {"model": model, "messages": messages}
     if schema is not None:
         body["response_format"] = {
             "type": "json_schema",
             "json_schema": {"name": name, "strict": True, "schema": schema},
         }
+    return API, {"Authorization": f"Bearer {key}"}, body
+
+
+def gemini_request(key, model, messages, schema):
+    """Gemini 原生端點：OpenAI 相容端點不回報快取 token。"""
+    body = {
+        "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
+        "contents": [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}],
+            }
+            for m in messages[1:]
+        ],
+    }
+    if schema is not None:
+        body["generationConfig"] = {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        }
+    return GEMINI_API.format(model), {"x-goog-api-key": key}, body
+
+
+def call_model(key, model, messages, schema=None, name="reply"):
+    """回傳（文字, 用量）。用量：輸入 token、其中命中快取的 token、耗時秒數。"""
+    gemini = model.startswith("gemini-")
+    if gemini:
+        url, headers, body = gemini_request(key, model, messages, schema)
+    else:
+        url, headers, body = openai_request(key, model, messages, schema, name)
     req = urllib.request.Request(
-        API,
+        url,
         data=json.dumps(body).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        headers={**headers, "Content-Type": "application/json"},
     )
-    for attempt in range(4):
+    for attempt in range(5):
+        started = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=300) as r:
-                return json.loads(r.read())["choices"][0]["message"]["content"]
-        except Exception as e:  # 網路或額度錯誤時重試
-            if attempt == 3:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                data = json.loads(r.read())
+            if gemini:
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                used = data["usageMetadata"]
+                prompt = used["promptTokenCount"]
+                cached = used.get("cachedContentTokenCount", 0)
+            else:
+                text = data["choices"][0]["message"]["content"]
+                used = data["usage"]
+                prompt = used["prompt_tokens"]
+                cached = (used.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+            seconds = round(time.monotonic() - started, 1)
+            return text, {"prompt_tokens": prompt, "cached_tokens": cached, "seconds": seconds}
+        except Exception as e:  # 網路、限流或額度錯誤時重試
+            if attempt == 4:
                 raise
-            print(f"retry after {type(e).__name__}", file=sys.stderr)
-    return None
+            print(f"retry after {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr)
+            time.sleep(2**attempt)
+    raise AssertionError("unreachable")
 
 
 class Simulator:
@@ -120,11 +167,12 @@ def student_turn(key, model, scenario, persona, history):
         if transcript
         else "請寫你回答引導問題的第一則訊息。"
     )
-    return call_openai(
+    text, _ = call_model(
         key,
         model,
         [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    ).strip()
+    )
+    return text.strip()
 
 
 def run_dialogue(args, key, params, version, scenario, persona, run):
@@ -154,7 +202,7 @@ def run_dialogue(args, key, params, version, scenario, persona, run):
             if old in system:
                 PATCH_HITS[old] = PATCH_HITS.get(old, 0) + 1
                 system = system.replace(old, new)
-        raw = call_openai(
+        raw, usage = call_model(
             key,
             args.model,
             [{"role": "system", "content": system}, *req["messages"]],
@@ -169,7 +217,7 @@ def run_dialogue(args, key, params, version, scenario, persona, run):
             reply, exploration, question_type = raw, None, None
         res = sim.send(cmd="apply", id=sid, reply=reply, exploration=exploration)
         history.append({"role": "ai", "content": reply})
-        turns.append({"reply": reply, "question_type": question_type, **res})
+        turns.append({"reply": reply, "question_type": question_type, "usage": usage, **res})
         if res["ended"]:
             ended = True
             break
@@ -247,13 +295,12 @@ JUDGE = (
 
 
 def judge(args, key, dialogue):
-    marks = []
-    for i, _turn in enumerate(dialogue["turns"]):
+    def mark(i):
         upto = dialogue["history"][: 2 * i + 2]
         text = "\n".join(
             f"{'學生' if m['role'] == 'student' else 'AI'}：{m['content']}" for m in upto
         )
-        raw = call_openai(
+        raw, _ = call_model(
             key,
             args.model,
             [
@@ -266,8 +313,10 @@ def judge(args, key, dialogue):
             JUDGE_SCHEMA,
             "turn_marks",
         )
-        marks.append(json.loads(raw))
-    dialogue["marks"] = marks
+        return json.loads(raw)
+
+    with ThreadPoolExecutor(4) as pool:
+        dialogue["marks"] = list(pool.map(mark, range(len(dialogue["turns"]))))
     return dialogue
 
 
@@ -307,6 +356,15 @@ def summarize(dialogues):
         row["closing_misses_main_line_of_closings"] = sum(
             m["closing_misses_main_line"] for m in closings
         ) / max(len(closings), 1)
+        # 第一回合沒有可重用的前文，命中率只看第二回合起
+        later = [t["usage"] for d in ds for t in d["turns"][1:]]
+        prompt = sum(u["prompt_tokens"] for u in later)
+        row["mean_turns"] = len(turns) / len(ds)
+        row["mean_prompt_tokens"] = prompt / max(len(later), 1)
+        row["cached_token_share"] = sum(u["cached_tokens"] for u in later) / max(prompt, 1)
+        row["turns_with_cache_hit"] = sum(u["cached_tokens"] > 0 for u in later) / max(
+            len(later), 1
+        )
         rows[version] = row
     return rows
 
@@ -314,11 +372,12 @@ def summarize(dialogues):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", required=True, help="addc_sim 執行檔")
-    ap.add_argument("--key-file", required=True, help="OpenAI 金鑰檔（不要放進 repo）")
+    ap.add_argument("--key-file", required=True, help="OpenAI 或 Gemini 金鑰檔（不要放進 repo）")
     ap.add_argument("--parameters", required=True, help="研究參數 JSON")
     ap.add_argument("--versions", nargs="+", required=True)
     ap.add_argument("--model", default="gpt-6-luna")
     ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--dialogues", type=int, help="每個版本最多幾場（各版本取同一組情境）")
     ap.add_argument("--max-turns", type=int, default=12)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", required=True)
@@ -330,13 +389,8 @@ def main():
     args.patches = json.loads(Path(args.patch).read_text()) if args.patch else {}
     key = Path(args.key_file).read_text().strip()
     params = json.loads(Path(args.parameters).read_text())
-    jobs = [
-        (v, s, p, r)
-        for v in args.versions
-        for s in SCENARIOS
-        for p in PERSONAS
-        for r in range(args.runs)
-    ]
+    cases = [(s, p, r) for r in range(args.runs) for s in SCENARIOS for p in PERSONAS]
+    jobs = [(v, *case) for v in args.versions for case in cases[: args.dialogues]]
     random.shuffle(jobs)
 
     def one(job):
