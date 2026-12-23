@@ -1,6 +1,8 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    body::Bytes,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
     routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
@@ -67,14 +69,31 @@ pub(crate) async fn list(
     Ok(Json(rows))
 }
 
-#[utoipa::path(post, path = "/api/parts/{id}/purchase", tag = "parts", summary = "購買部件", description = "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文，此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。", params(("id" = String, Path)), request_body = Option<PurchaseRequest>, responses((status = 200, body = PartView), (status = 400, description = "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON", body = crate::error::ErrorBody), (status = 409, description = "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：有本文但缺少 expected_price，或不是整數", body = crate::error::ErrorBody)))]
+/// 只有本文是空的才算沒有確認價格。不用 `Option<Json<_>>`：
+/// 它在缺少 Content-Type 時會略過本文，照新價格扣點。
+fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
+    if body.is_empty() {
+        return Ok(None);
+    }
+    match Json::<PurchaseRequest>::from_bytes(body) {
+        Ok(Json(request)) => Ok(Some(request.expected_price)),
+        Err(JsonRejection::JsonDataError(_)) => Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_body",
+            "請求內容不符合格式",
+        )),
+        Err(_) => Err(ApiError::bad_request("bad_request", "請求格式不正確")),
+    }
+}
+
+#[utoipa::path(post, path = "/api/parts/{id}/purchase", tag = "parts", summary = "購買部件", description = "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。", params(("id" = String, Path)), request_body = Option<PurchaseRequest>, responses((status = 200, body = PartView), (status = 400, description = "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON", body = crate::error::ErrorBody), (status = 409, description = "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：有本文但缺少 expected_price，或不是整數", body = crate::error::ErrorBody)))]
 pub(crate) async fn buy(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    body: Option<Json<PurchaseRequest>>,
+    body: Bytes,
 ) -> Result<Json<PartView>, ApiError> {
-    let expected_price = body.map(|Json(b)| b.expected_price);
+    let expected_price = confirmed_price(&body)?;
     if expected_price.is_some_and(|price| price < 0) {
         return Err(ApiError::bad_request("invalid_request", "價格不可為負"));
     }

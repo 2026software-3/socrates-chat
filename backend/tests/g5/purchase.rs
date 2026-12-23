@@ -143,6 +143,35 @@ async fn purchase_rejects_an_invalid_confirmed_price(pool: PgPool) {
     assert_nothing_bought(&pool, user_id).await;
 }
 
+/// 只要送了本文，就不能因為標頭或格式不對而當成「沒有確認價格」照扣。
+#[sqlx::test]
+async fn a_sent_body_is_never_ignored(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let user_id = student_with_points(&pool, 50).await;
+    seed(&pool, 45, true).await;
+    let raw = |cookie: Option<&str>, body: &'static str| {
+        let mut req = buy("synthetic_part", cookie, None);
+        *req.body_mut() = Body::from(body);
+        send(&app, req)
+    };
+    let student = Some(a.student.as_str());
+
+    // 沒有 Content-Type
+    let res = raw(student, r#"{"expected_price": 30}"#).await;
+    assert_json_error(res, StatusCode::CONFLICT, "price_changed").await;
+    let res = raw(student, "null").await;
+    assert_json_error(res, StatusCode::UNPROCESSABLE_ENTITY, "invalid_body").await;
+    let res = raw(student, "{").await;
+    assert_json_error(res, StatusCode::BAD_REQUEST, "bad_request").await;
+    // 先驗證身分，再看本文
+    let res = raw(None, "{").await;
+    assert_json_error(res, StatusCode::UNAUTHORIZED, "unauthorized").await;
+    let res = raw(Some(&a.teacher), "{").await;
+    assert_json_error(res, StatusCode::FORBIDDEN, "forbidden").await;
+    assert_nothing_bought(&pool, user_id).await;
+}
+
 #[sqlx::test]
 async fn confirmed_price_does_not_change_authorization_or_existing_errors(pool: PgPool) {
     let app = test_app(pool.clone());
