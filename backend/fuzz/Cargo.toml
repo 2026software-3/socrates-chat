@@ -1,0 +1,77 @@
+[package]
+name = "socrates-chat-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# 獨立的 workspace：一般的 cargo build／test／clippy 不會編到這裡
+[workspace]
+
+[dependencies]
+socrates-chat-backend = { path = ".." }
+libfuzzer-sys = "=0.4.13"
+serde_json = "1.0.151"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+axum = "0.8.9"
+# 以下供共用的 tests/common 使用
+async-trait = "0.1.92"
+dotenvy = "0.15.7"
+futures-util = "0.3.34"
+http-body-util = "0.1.5"
+sha2 = "0.11.0"
+tower = { version = "0.5.3", features = ["util"] }
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+
+[lib]
+test = false
+doctest = false
+
+[profile.release]
+debug = "line-tables-only"
+
+[[bin]]
+name = "csv_import"
+path = "fuzz_targets/csv_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_data"
+path = "fuzz_targets/book_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query_params"
+path = "fuzz_targets/query_params.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_json_body"
+path = "fuzz_targets/http_json_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_path_query"
+path = "fuzz_targets/http_path_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_auth"
+path = "fuzz_targets/http_auth.rs"
+test = false
+doc = false
+bench = false
