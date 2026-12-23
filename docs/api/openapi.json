@@ -13643,6 +13643,7 @@
           "parts"
         ],
         "summary": "購買部件",
+        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文，此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
         "operationId": "buy",
         "parameters": [
           {
@@ -13654,12 +13655,38 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PurchaseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PartView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -13695,6 +13722,17 @@
             }
           },
           "409": {
+            "description": "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -21187,6 +21225,21 @@
             "description": "維護模式是否開啟（登入頁據此顯示維護提示）"
           }
         }
+      },
+      "PurchaseRequest": {
+        "type": "object",
+        "required": [
+          "expected_price"
+        ],
+        "properties": {
+          "expected_price": {
+            "type": "integer",
+            "format": "int32",
+            "description": "學生在確認視窗同意的價格（點數）",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "PutSettings": {
         "type": "object",
