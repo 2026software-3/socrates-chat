@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""比對 ZAP 報告與 baseline.tsv，把新發現寫成 Markdown 並印出 FAIL-NEW；有新發現時結束碼為 1。
+
+不用 ZAP 自己的 FAIL-NEW：沒有逐條設定規則等級時它一律是 0，而且等級以規則編號設定，
+4xx 與 5xx 回應共用一個編號，忽略 4xx 會連 5xx 一起忽略。
+
+用法：python3 scripts/security-scan/findings.py student teacher admin [--reports zap-work] [--out zap-work/findings.md]
+"""
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import urlsplit
+
+BASELINE = Path(__file__).with_name("baseline.tsv")
+SHOWN = 10
+
+
+def load_baseline(path: Path) -> set[tuple[str, str]]:
+    rules = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#"):
+            plugin, name, _reason = line.split("\t")
+            rules.add((plugin, name))
+    return rules
+
+
+def new_findings(reports: dict[str, dict], baseline: set[tuple[str, str]]) -> dict:
+    """回傳 {(編號, 名稱, 風險): {(身分, 方法, 路徑), ...}}，不含 baseline 裡的發現。"""
+    found = defaultdict(set)
+    for role, report in reports.items():
+        for site in report["site"]:
+            for alert in site["alerts"]:
+                if (alert["pluginid"], alert["name"]) in baseline:
+                    continue
+                key = (alert["pluginid"], alert["name"], alert["riskdesc"])
+                found[key] |= {
+                    (role, i["method"], urlsplit(i["uri"]).path or "/") for i in alert["instances"]
+                }
+    return dict(found)
+
+
+def to_markdown(found: dict, roles: list[str]) -> str:
+    lines = [f"**FAIL-NEW: {len(found)}**（掃描身分：{'、'.join(roles)}）"]
+    for (plugin, name, risk), places in sorted(found.items()):
+        lines += ["", f"### {name}（規則 {plugin}，風險 {risk}）", ""]
+        lines += [f"- {role}：`{method} {path}`" for role, method, path in sorted(places)[:SHOWN]]
+        if len(places) > SHOWN:
+            lines.append(f"- 另有 {len(places) - SHOWN} 處，見報告")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("roles", nargs="+")
+    parser.add_argument("--reports", type=Path, default=Path("zap-work"))
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+
+    reports = {
+        role: json.loads((args.reports / f"zap-{role}.json").read_text(encoding="utf-8"))
+        for role in args.roles
+    }
+    found = new_findings(reports, load_baseline(BASELINE))
+    text = to_markdown(found, args.roles)
+    print(text, end="")
+    if args.out:
+        args.out.write_text(text, encoding="utf-8")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

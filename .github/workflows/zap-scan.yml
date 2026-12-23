@@ -1,0 +1,119 @@
+name: ZAP active scan
+
+# 每晚對 main 做 ZAP 主動掃描；也可手動執行，或替 PR 加上 zap-scan 標籤執行一次（重掃就移除再加回）。
+# 不擋合併：不在 CI Gate，也不要設為 required status check。說明見 docs/ops/security-scan.md 5.3 節。
+on:
+  schedule:
+    - cron: "23 18 * * *" # 台北時間 02:23
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+env:
+  SCAN_APP_IMAGE: socrates-chat:zap-scan
+  SCAN_DEMO_MODE: "true"
+  COMPOSE_FILE: docker-compose.scan.yml
+
+jobs:
+  scan:
+    name: ZAP active scan (report only)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'zap-scan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: zap-scan-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      new_findings: ${{ steps.scan.outputs.new_findings }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build app image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.SCAN_APP_IMAGE }}
+          cache-from: type=gha
+
+      - name: Start scan stack
+        run: |
+          # 先起 app 再起 proxy：proxy 先查不到 app 的 DNS 記錄時，可能一直連不上（#1030）
+          docker compose up -d app
+          docker compose up -d proxy
+          for _ in $(seq 1 60); do
+            curl -sf -o /dev/null http://127.0.0.1:3080/ready && exit 0
+            sleep 2
+          done
+          echo "::error::scan stack did not become ready within 120s"
+          docker compose logs
+          exit 1
+
+      - name: Scan as student, teacher and admin
+        id: scan
+        run: |
+          status=0
+          scripts/security-scan/run.sh || status=$?
+          if [ -f zap-work/findings.md ]; then
+            cat zap-work/findings.md >> "$GITHUB_STEP_SUMMARY"
+            if [ "$status" -ne 0 ]; then echo "new_findings=true" >> "$GITHUB_OUTPUT"; fi
+          fi
+          exit "$status"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          # 不含 zap-*.conf 與 openapi-*.json：那是掃描的輸入，內含登入 cookie
+          path: |
+            zap-work/findings.md
+            zap-work/zap-*.html
+            zap-work/zap-*.json
+            zap-work/coverage-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: App log on failure
+        if: failure()
+        run: docker compose logs --tail 200 app
+
+  issue:
+    name: Open or update the findings issue
+    needs: scan
+    if: always() && github.event_name == 'schedule' && needs.scan.outputs.new_findings == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zap-reports
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "[弱掃] 夜間 ZAP 主動掃描有新發現"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            cat findings.md
+            echo
+            echo "最近一次：$RUN_URL（commit $GITHUB_SHA）。完整報告在該次執行的 artifact \`zap-reports\`。"
+            echo
+            echo "確認是誤判時，把規則加進 \`scripts/security-scan/baseline.tsv\` 並寫明理由；處理完請關閉這個 issue。"
+          } > body.md
+          number=$(gh issue list --state open --label security --limit 200 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --label security --body-file body.md
+          fi
