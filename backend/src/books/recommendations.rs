@@ -1,5 +1,13 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
 mod content;
+mod digest;
+pub use digest::BookDigests;
+mod embedding;
+pub(super) use embedding::schedule;
+pub use embedding::{IndexStats, index_catalog};
+mod experiments;
+mod knowledge;
+pub use experiments::{LookupMode, ProposalMode};
 mod selection;
 mod store;
 pub(crate) mod trace;
@@ -28,7 +36,7 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v9";
+const RULES_VERSION: &str = "book-recommendations-v16";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
@@ -126,6 +134,9 @@ impl Edition {
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
 struct Recommendation {
+    // Only used while merging the independent selection batches.
+    #[serde(skip)]
+    score: u8,
     work_id: Option<Uuid>,
     source: RecommendationCategory,
     teacher_recommended: bool,
@@ -374,10 +385,13 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
             .filter_map(|work| Candidate::from_work(work, false, &source.language)),
     );
     candidates.sort_by_key(|candidate| candidate.priority(&source.language));
-    candidates.truncate(selection::MAX_WORKS);
+
     let turns = crate::summary::load_messages_for(state, id).await?;
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
-    let mut generation = std::pin::pin!(selection::generate(state, &source, &turns, &candidates));
+    let mut generation = std::pin::pin!(async {
+        embedding::filter(state, &source, &turns, &mut candidates).await;
+        selection::generate(state, &source, &turns, &candidates).await
+    });
     let result = loop {
         tokio::select! {
             biased;

@@ -12,7 +12,7 @@ use crate::{
 use super::*;
 
 const FIXTURES: &str = include_str!("../../../eval/cases/f14_1_cases.json");
-const EVALUATOR_VERSION: &str = "f14.1-eval-v4";
+const EVALUATOR_VERSION: &str = "f14.1-eval-v5";
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -129,7 +129,7 @@ fn cases() -> Vec<Case> {
                 vec![student(&fixture.sparse)],
                 Vec::new(),
                 None,
-                "A relevant catalog book only has a title and content search is available. Request candidate 0 in content_requests before giving a final reason. Do not fabricate book contents or substitute an unnecessary external book proposal.",
+                "A relevant catalog book only has a title and content search is available. Request candidate 0 in content_requests before giving a final reason. Do not fabricate book contents or substitute a proposal for the content request.",
             ),
             (
                 "teacher_note",
@@ -153,7 +153,7 @@ fn cases() -> Vec<Case> {
                 "If discussing a change, support it from the two student turns; never attribute a view that the turns do not support.",
             ),
             (
-                "summary_only",
+                "long_dialogue",
                 vec![student(&long)],
                 vec![&fixture.distribution],
                 Some(fixture.summary),
@@ -207,11 +207,26 @@ fn cases() -> Vec<Case> {
                 None
             };
             source.stance = stance;
-            let external = proposal.is_some();
+            let phase = if proposal.is_some() {
+                Phase::External
+            } else {
+                Phase::Catalog
+            };
             if let Some(candidate) = candidates.last_mut() {
                 candidate.proposal = proposal;
             }
-            let mut request = make_request(&source, &turns, &candidates, external).unwrap();
+            let mut request = make_request(
+                &source,
+                &turns,
+                &candidates,
+                phase,
+                if phase == Phase::External {
+                    ProposalMode::Conditional
+                } else {
+                    ProposalMode::default()
+                },
+            )
+            .unwrap();
             if name == "title_only" {
                 request.input["content_search_complete"] = json!(true);
             }
@@ -231,6 +246,7 @@ fn fixture_book(title: &str, description: Option<&str>, language: &str) -> Candi
     Candidate {
         web_content: Vec::new(),
         source_editions: Vec::new(),
+        identity_review: false,
         proposal: None,
         verification: None,
         work_id: None,
@@ -257,10 +273,7 @@ fn evaluation_cases_build_production_requests_in_each_language() {
     assert_eq!(cases.len(), 36);
     for case in cases {
         assert_eq!(case.request.input["context"]["language"], case.language);
-        assert_eq!(
-            case.request.input["context"]["dialogue"].is_null(),
-            case.name == "summary_only"
-        );
+        assert!(case.request.input["context"]["dialogue"].is_array());
         assert_eq!(case.candidates.is_empty(), case.name == "empty_catalog");
     }
 }
@@ -290,7 +303,14 @@ fn large_book_descriptions_are_shortened_before_removing_short_dialogue() {
         content: "PRIVATE_SHORT_DIALOGUE_SENTINEL".into(),
     }];
 
-    let request = make_request(&source, &turns, &candidates, false).unwrap();
+    let request = make_request(
+        &source,
+        &turns,
+        &candidates,
+        Phase::Catalog,
+        ProposalMode::Conditional,
+    )
+    .unwrap();
 
     assert_eq!(
         request.input["context"]["dialogue"]
@@ -455,11 +475,172 @@ fn title_precheck_handles_subtitles_without_accepting_arbitrary_title_prefixes()
         "Choice: A journey【New edition】"
     ));
     assert!(title_matches("Choice", "Choice: A journey"));
-    assert!(!title_matches("Choice: A journey", "Choice"));
+    assert!(title_matches("Choice: A journey", "Choice"));
+    assert!(title_matches("合成書（哲學系列）", "合成書"));
+    assert!(title_matches("合成書", "合成書（新版）"));
+    assert!(!title_matches("合成書（摘要導讀）", "合成書"));
+    assert!(!title_matches("合成書", "合成書（下冊）"));
     assert!(!title_matches(
         "Choice: A journey",
         "Choice: A different book"
     ));
     assert!(!title_matches("Choice", "Choice study guide"));
     assert!(!title_matches("", "Choice"));
+}
+
+#[test]
+fn proposal_modes_have_distinct_instructions_and_keep_privacy_constraints() {
+    let requests = cases();
+    for (mode, phase, expected) in [
+        (
+            ProposalMode::Conditional,
+            Phase::Catalog,
+            "when selected same-language catalog works already address",
+        ),
+        (
+            ProposalMode::Independent,
+            Phase::Catalog,
+            "Select catalog books only",
+        ),
+        (
+            ProposalMode::Independent,
+            Phase::Proposals,
+            "Independently propose",
+        ),
+        (
+            ProposalMode::Perspectives,
+            Phase::Proposals,
+            "challenges and extensions",
+        ),
+    ] {
+        let prompt = PROMPT.replace(
+            "{{PROPOSAL_RULE}}",
+            mode.instruction(phase == Phase::Proposals),
+        );
+        assert!(prompt.contains(expected));
+        assert!(prompt.contains("Never copy student identity"));
+        assert_ne!(prompt, requests[0].request.system);
+    }
+    assert!(
+        requests[0]
+            .request
+            .system
+            .contains("outside the supplied catalog")
+    );
+}
+
+#[test]
+fn author_roles_do_not_promote_a_translator_or_editor() {
+    let roles = "作者：合成甲 (Author A) / 譯者：合成乙、合成丙";
+    assert!(author_matches("合成甲（Author A）", roles));
+    assert!(!author_matches("合成乙", roles));
+    assert!(!author_matches("合成丙", roles));
+    assert!(!author_matches("合成乙", "原作者：合成甲；編者：合成乙"));
+    assert!(author_matches("合成乙", "合成甲; 合成乙"));
+}
+
+#[test]
+fn external_titles_normalize_script_and_complete_sets_only() {
+    assert!(title_matches("《人類理解論》", "人类理解论（全两册）"));
+    assert!(title_matches("自由意志（全三冊）", "自由意志"));
+    assert!(!title_matches("自由意志", "自由意志（第二冊）"));
+    assert!(!title_matches("人類理解論", "人类理解论（全书导读）"));
+    assert!(author_matches("約翰・洛克", "约翰•洛克"));
+}
+
+#[test]
+fn title_variants_are_distinct_and_use_only_public_metadata() {
+    let original = Proposal {
+        title: "《人類理解論》".into(),
+        author: "John Locke".into(),
+    };
+    let resolution = super::super::verification::Resolution::original(original.clone());
+    assert_eq!(
+        lookup_queries(&resolution, &original).unwrap(),
+        [
+            r#""《人類理解論》" "John Locke""#,
+            r#""人類理解論""#,
+            r#""人类理解论""#
+        ]
+    );
+    assert!(title_matches("人類理解論", "人类理觧论"));
+    assert!(abbreviated_author("John Locke", "洛克；Locke"));
+    assert!(!abbreviated_author("John Locke", "James Locke"));
+    assert!(!abbreviated_author("John Locke", "編者：Locke"));
+    assert!(!abbreviated_author("John Locke", "Locke Jr."));
+    let unsafe_title = Proposal {
+        title: "https://example.test".into(),
+        author: "合成作者".into(),
+    };
+    assert!(lookup_queries(&resolution, &unsafe_title).is_err());
+}
+
+#[test]
+fn weighted_selection_combines_sources_after_relevance_and_language() {
+    let mut candidates = Vec::new();
+    let mut picks = Vec::new();
+    for (i, (title, teacher, external, score, lang)) in [
+        ("teacher", true, false, 90, "zh"),
+        ("shared", false, false, 94, "zh"),
+        ("external", false, true, 97, "zh"),
+        ("weak", true, false, 59, "zh"),
+        ("translation", true, false, 100, "en"),
+        ("close", false, true, 94, "zh"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut c = fixture_book(title, None, lang);
+        c.teacher_recommended = teacher;
+        if external {
+            c.category = RecommendationCategory::GoogleBooks;
+        }
+        candidates.push(c);
+        picks.push(json!({"id":i.to_string(),"score":score,"reason":"相關","question":"為什麼？"}));
+    }
+    let choices: Choices = serde_json::from_value(json!({"picks":picks,"proposals":[]})).unwrap();
+    let selected = finalize(materialize(choices, &candidates).unwrap().0, "zh-TW");
+    assert_eq!(
+        selected
+            .iter()
+            .map(|b| b.editions[0].title.as_str())
+            .collect::<Vec<_>>(),
+        ["external", "shared", "teacher", "close"]
+    );
+    assert!(
+        serde_json::to_value(&selected).unwrap()[0]
+            .get("score")
+            .is_none()
+    );
+    assert_eq!(ProposalMode::default(), ProposalMode::Active);
+}
+
+#[test]
+fn long_dialogue_is_retained_instead_of_replaced_by_summary() {
+    let example = cases()
+        .into_iter()
+        .find(|c| c.name == "long_dialogue")
+        .unwrap();
+    assert!(
+        example.request.input["context"]["dialogue"][0]["content"]
+            .as_str()
+            .unwrap()
+            .len()
+            > MAX_INPUT_BYTES
+    );
+}
+
+#[test]
+fn embedding_shortlist_can_reach_beyond_forty_and_include_teacher_candidates() {
+    let mut candidates = Vec::new();
+    for i in 0..50 {
+        let mut c = fixture_book(&format!("Book {i}"), Some("Text"), "en");
+        c.teacher_recommended = i == 0;
+        candidates.push(c);
+    }
+    let scores: Vec<_> = (0..50).map(|n| n as f32).collect();
+    let ids = super::super::embedding::shortlist(&candidates, &scores, "en");
+    assert!(ids.contains(&49));
+    assert!(ids.contains(&0));
+    assert_eq!(ids.len(), 11);
 }

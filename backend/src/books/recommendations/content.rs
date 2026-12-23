@@ -72,7 +72,7 @@ fn valid_pages(candidate: &Candidate, pages: Vec<WebBookPage>) -> Vec<WebBookPag
         .collect()
 }
 
-pub(super) async fn load(state: &AppState, language: &str, candidates: &mut [Candidate]) {
+pub(super) async fn load(pool: &sqlx::PgPool, language: &str, candidates: &mut [Candidate]) {
     let keys: Vec<_> = candidates.iter().filter_map(key).collect();
     if keys.is_empty() {
         return;
@@ -83,7 +83,7 @@ pub(super) async fn load(state: &AppState, language: &str, candidates: &mut [Can
     )
     .bind(&keys)
     .bind(language)
-    .fetch_all(&state.pool)
+    .fetch_all(pool)
     .await;
     match found {
         Ok(rows) => {
@@ -146,7 +146,19 @@ async fn search(state: &AppState, language: &str, candidate: &Candidate) -> Vec<
     )
     .trim()
     .to_owned();
-    match tokio::time::timeout(Duration::from_secs(10), search.search(&query, language)).await {
+    let pages = match tokio::time::timeout(Duration::from_secs(10), search.search(&query, language))
+        .await
+    {
+        Ok(Ok(pages)) => valid_pages(candidate, pages),
+        _ => Vec::new(),
+    };
+    if !pages.is_empty() {
+        return pages;
+    }
+    let Some(fallback) = &state.book_web_fallback else {
+        return pages;
+    };
+    match tokio::time::timeout(Duration::from_secs(26), fallback.search(&query, language)).await {
         Ok(Ok(pages)) => valid_pages(candidate, pages),
         _ => Vec::new(),
     }

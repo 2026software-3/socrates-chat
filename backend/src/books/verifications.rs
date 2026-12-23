@@ -11,7 +11,6 @@ pub struct VerifiedName {
     pub author: String,
     pub isbn: Option<String>,
     pub source_url: Option<String>,
-    pub quote: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,14 +94,7 @@ pub(crate) fn spawn_cleanup(pool: PgPool) {
     });
 }
 
-pub async fn record(
-    pool: &PgPool,
-    key: &Key<'_>,
-    status: Status,
-    name: Option<&VerifiedName>,
-    editions: &[RecommendationEdition],
-    ttl: Duration,
-) -> Result<(), sqlx::Error> {
+pub(crate) fn edition_keys(editions: &[RecommendationEdition]) -> Vec<String> {
     let mut identities = std::collections::BTreeSet::new();
     for edition in editions {
         if let Some(isbn) = edition.book.isbn.as_deref().and_then(isbn13) {
@@ -114,6 +106,17 @@ pub async fn record(
             ));
         }
     }
+    identities.into_iter().collect()
+}
+
+pub async fn record(
+    pool: &PgPool,
+    key: &Key<'_>,
+    status: Status,
+    name: Option<&VerifiedName>,
+    editions: &[RecommendationEdition],
+    ttl: Duration,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO book_verifications
            (proposal_title,proposal_author,title_key,author_key,language,rules_version,web_verified,status,name,editions,expires_at,identities)
@@ -143,7 +146,7 @@ pub async fn record(
     .bind(name.map(Json))
     .bind(Json(editions))
     .bind(ttl.as_secs_f64())
-    .bind(identities.into_iter().collect::<Vec<_>>())
+    .bind(edition_keys(editions))
     .execute(pool)
     .await?;
     Ok(())

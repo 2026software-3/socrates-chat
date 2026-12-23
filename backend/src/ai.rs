@@ -1,3 +1,4 @@
+pub mod embeddings;
 pub mod genai_provider;
 pub mod job_store;
 pub mod jobs;
@@ -1696,6 +1697,9 @@ impl AiProvider for OpenAiProvider {
                     .with_model(&target.model)
                     .add_attempts(attempts)
             })?;
+            if req.name == "book_digest" {
+                tracing::info!(target:"book_digest",model=%target.model,input_tokens=answer["usage"]["input_tokens"].as_u64(),output_tokens=answer["usage"]["output_tokens"].as_u64(),cached_input_tokens=answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"book digest usage");
+            }
             crate::books::recommendations::trace::record(
                 "ai_usage",
                 serde_json::json!({"model":target.model,"input_tokens":answer["usage"]["input_tokens"].as_u64(),"output_tokens":answer["usage"]["output_tokens"].as_u64(),"cached_input_tokens":answer["usage"]["input_tokens_details"]["cached_tokens"].as_u64(),"reasoning_tokens":answer["usage"]["output_tokens_details"]["reasoning_tokens"].as_u64()}),

@@ -120,6 +120,7 @@ pub struct AppStateInner {
     pub ai: Arc<dyn AiProvider>,
     /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
     pub book_source: Arc<dyn books::sources::BookSource>,
+    pub book_web_fallback: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub book_web_search: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub(crate) google_translation: Option<summary::google_translation::GoogleTranslation>,
     pub(crate) dimension_jobs: Arc<catalog::topic_dimensions::Jobs>,
@@ -163,9 +164,15 @@ impl AppState {
         let book_source = Arc::new(books::sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
+        let book_web_fallback = config
+            .brave_book_search_key
+            .as_ref()
+            .and_then(|_| config.book_search_fallback.openai());
         let book_web_search = config.brave_book_search_key.clone().map(|key| {
-            Arc::new(books::web_search::BraveBookSearch::new(key))
-                as Arc<dyn books::web_search::BookWebSearch>
+            Arc::new(
+                books::web_search::BraveBookSearch::new(key)
+                    .with_backup(config.book_search_fallback.backup.clone()),
+            ) as Arc<dyn books::web_search::BookWebSearch>
         });
         let metrics = Arc::new(observability::metrics::Metrics::new());
         let google_translation = config
@@ -220,6 +227,7 @@ impl AppState {
             voice,
             book_source,
             book_web_search,
+            book_web_fallback,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
@@ -468,7 +476,12 @@ mod timeout_observability_tests {
             google_translation_api_key: None,
             google_books_api_key: None,
             brave_book_search_key: None,
+            book_embeddings: None,
+            book_digests: None,
+            book_search_fallback: Default::default(),
             book_recommendation_diagnostics_dir: None,
+            book_proposal_mode: Default::default(),
+            book_lookup_mode: Default::default(),
             book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
