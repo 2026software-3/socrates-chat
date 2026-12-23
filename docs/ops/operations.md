@@ -17,7 +17,17 @@
 - 代理的存取日誌只有來源位址、方法、路徑（不含查詢字串）、狀態、大小與耗時；不記 Cookie、Referer、User-Agent。例外：代理自己產生錯誤（連不上後端等）時，Pingap 的錯誤日誌會記該請求的 User-Agent（見 S-16）。
 - `app` 的位址固定在 `edge` 網路的 `172.29.250.10`，其他容器只從 `172.29.250.128/25` 配置。Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 若換 IP，代理要數分鐘才跟上；固定位址後重建 `app` 不受影響。若 app 位址仍被迫變更，重啟代理即可立即跟上（`--profile proxy restart proxy`）。
 - `default` 網路刻意不宣告網段：宣告後 compose 會判定設定有變而重建它，重建要先停掉接在上面的所有容器（db、cascade…）。從舊版（`app` 固定在 `default` 網路）升級時，第一次套用會重建 `default` 網路，服務會短暫中斷，請挑沒人使用的時段。
-- 後端的 `TRUSTED_PROXIES` 要包含 compose 網段（例如 `172.16.0.0/12`，`172.29.250.0/24` 在其中），否則所有人在登入限流眼裡都是同一個來源。
+- 後端的 `TRUSTED_PROXIES` 要包含 compose 網段（例如 `172.16.0.0/12`，`172.29.250.0/24` 在其中），否則所有人在登入限流與 API 限流眼裡都是同一個來源。
+
+## API 頻率與並發上限
+
+規則與預設值見 [S-08.2 第 3 節](../specs/S-08.2-auth-verification.md)，環境變數見 `.env.example` 的 `API_RATE_*` 與 `API_MAX_CONCURRENT`。修改後要重建 `app` 容器才生效。
+
+- **正常使用者看到「請求過於頻繁」（429 `rate_limited`）**：先確認 `TRUSTED_PROXIES` 包含代理網段。設定正確仍發生在整班同時開頁面時，調高 `API_RATE_IP_BURST`；只有個別帳號發生時，調高 `API_RATE_USER_BURST` 與 `API_RATE_USER_PER_SECOND`。
+- **出現「系統忙碌中」（503 `server_busy`）**：同時處理的請求已滿。先看後台「連線池」與請求延遲，通常是資料庫或 CPU 變慢，不是上限太低。
+- 被擋下的次數可在 `/api/admin/metrics` 的 HTTP 請求指標依錯誤碼查看。
+- 這些上限只防單一來源或單一帳號，大量 IP 的分散式攻擊要靠 Cloudflare。
+- **不要在 Cloudflare 擋掉 `/ready`**：備援監控會從公開網址檢查它，擋掉可能誤觸發接管。
 
 ### 上線前驗證
 
