@@ -51,6 +51,75 @@ async fn ordinary_responses_carry_strict_security_headers() {
 }
 
 #[tokio::test]
+async fn responses_are_isolated_from_other_origins_and_unused_browser_features() {
+    let res = get(app_with_base_url("https://app.test"), "/health").await;
+
+    assert_eq!(
+        header_str(&res, "cross-origin-resource-policy"),
+        "same-origin"
+    );
+    assert_eq!(
+        header_str(&res, "cross-origin-opener-policy"),
+        "same-origin"
+    );
+    let features = header_str(&res, "permissions-policy");
+    let features: Vec<_> = features.split(',').map(str::trim).collect();
+    assert!(
+        features.contains(&"microphone=(self)"),
+        "語音對話需要麥克風：{features:?}"
+    );
+    for feature in ["camera", "geolocation", "payment", "usb"] {
+        assert!(
+            features.contains(&format!("{feature}=()").as_str()),
+            "{feature} 應關閉：{features:?}"
+        );
+    }
+    assert!(
+        !res.headers().contains_key("cross-origin-embedder-policy"),
+        "COEP 會擋掉外部書封（S-06.3 §7.1）"
+    );
+}
+
+/// 未登入的 401 也在內：標頭由路徑決定，不依賴各個 handler 自己加。
+#[tokio::test]
+async fn admin_api_responses_are_never_stored() {
+    for path in [
+        "/api/admin/teachers",
+        "/api/admin/complaints",
+        "/api/admin/does-not-exist",
+    ] {
+        let res = get(app_with_base_url("https://app.test"), path).await;
+        assert_eq!(header_str(&res, "cache-control"), "no-store", "{path}");
+    }
+}
+
+/// 推薦書封由瀏覽器直接載入（S-06.3 §7.1）。CSP 也檢查轉址後的網域，
+/// Open Library 的部分書封會轉到 archive.org，再轉到 `*.us.archive.org`。
+#[tokio::test]
+async fn images_may_load_only_from_this_origin_and_the_book_cover_hosts() {
+    let res = get(app_with_base_url("https://app.test"), "/health").await;
+
+    let csp = header_str(&res, "content-security-policy");
+    let img_src = csp
+        .split(';')
+        .map(str::trim)
+        .find_map(|directive| directive.strip_prefix("img-src "))
+        .unwrap_or_else(|| panic!("缺少 img-src：{csp}"));
+    assert_eq!(
+        img_src.split_whitespace().collect::<Vec<_>>(),
+        [
+            "'self'",
+            "data:",
+            "blob:",
+            "https://books.google.com",
+            "https://covers.openlibrary.org",
+            "https://archive.org",
+            "https://*.us.archive.org",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn error_responses_also_carry_security_headers() {
     let res = get(app_with_base_url("https://app.test"), "/api/does-not-exist").await;
 

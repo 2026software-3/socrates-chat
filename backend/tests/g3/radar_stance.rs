@@ -287,8 +287,8 @@ async fn a_wrap_up_that_still_asks_a_question_does_not_end_the_conversation(pool
 #[test]
 fn signed_partial_scores_distinguish_unknown_from_indifference_and_preserve_legacy() {
     use socrates_chat_backend::{
-        radar_scoring::{Rejected, parse_scores},
-        radar_store::Rubric,
+        radar::scoring::{Rejected, parse_scores},
+        radar::store::Rubric,
     };
     let rubric = Rubric::stance((1..=6).map(|n| format!("d{n}")).collect());
     let scores = parse_scores(
@@ -360,7 +360,7 @@ async fn manual_end_preserves_summary_and_returns_signed_partial_radar(pool: PgP
     assert_eq!(result["status"], "ready", "{result}");
     assert_eq!(result["scale"], "stance");
     assert_eq!(result["scores"], json!({"d1":-2,"d2":0,"d3":1,"d5":2}));
-    assert_eq!(result["rules_version"], "radar-stance-v2");
+    assert_eq!(result["rules_version"], "radar-stance-v3");
     for (cookie, status) in [
         (None, StatusCode::UNAUTHORIZED),
         (Some(&actors.teacher), StatusCode::FORBIDDEN),
@@ -560,10 +560,17 @@ async fn an_answer_to_a_question_whose_reply_lacked_meta_cannot_cover_a_dimensio
     let requests = ai.requests.lock().unwrap();
     assert!(
         requests[1]
-            .system
+            .messages
+            .last()
+            .unwrap()
+            .content
             .contains(r#""previous_question_dimensions":[]"#),
-        "{}",
-        requests[1].system
+        "{:?}",
+        requests[1].messages.last()
+    );
+    assert_eq!(
+        requests[0].system, requests[1].system,
+        "每回合的狀態都在提醒裡，系統提示不變才快取得到"
     );
     let last = requests[1].messages.last().unwrap();
     assert!(
@@ -608,7 +615,7 @@ async fn a_structured_reply_streams_only_the_reply_text_and_records_every_meta_f
     assert_eq!(content, "你把標準說得很務實，那只是潤飾呢？");
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v22");
+    assert_eq!(version, "dialogue-dimensions-v26");
 
     let schemas = ai.schemas.lock().unwrap();
     assert_eq!(schemas.len(), 1);
@@ -655,10 +662,17 @@ async fn an_answer_to_a_structured_question_covers_its_dimension_on_the_next_tur
     let requests = ai.requests.lock().unwrap();
     assert!(
         requests[1]
-            .system
+            .messages
+            .last()
+            .unwrap()
+            .content
             .contains(r#""previous_question_dimensions":["d1"]"#),
-        "{}",
-        requests[1].system
+        "{:?}",
+        requests[1].messages.last()
+    );
+    assert_eq!(
+        requests[0].system, requests[1].system,
+        "每回合的狀態都在提醒裡，系統提示不變才快取得到"
     );
 }
 
@@ -689,7 +703,7 @@ async fn a_provider_that_rejects_the_schema_falls_back_to_the_delimited_format_w
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v21");
+    assert_eq!(version, "dialogue-dimensions-v25");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();
@@ -734,7 +748,7 @@ async fn a_provider_that_ignores_the_schema_falls_back_to_the_delimited_format(p
         .unwrap();
     assert_eq!(question_type.as_deref(), Some("clarify"));
     assert_eq!(dimensions, vec!["d1".to_string()]);
-    assert_eq!(version, "dialogue-dimensions-v21");
+    assert_eq!(version, "dialogue-dimensions-v25");
 
     assert_eq!(ai.schemas.lock().unwrap().len(), 1, "只有第一次帶 schema");
     let requests = ai.requests.lock().unwrap();

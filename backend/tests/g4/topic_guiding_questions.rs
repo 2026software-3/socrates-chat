@@ -795,7 +795,7 @@ async fn conversation_detail_localizes_title_without_switching_conversation_lang
 
 #[sqlx::test]
 async fn backfills_existing_learning_content_and_preserves_manual_translation(pool: PgPool) {
-    use socrates_chat_backend::{AppState, app, topic_translations::fill_missing};
+    use socrates_chat_backend::{AppState, app, catalog::topic_translations::fill_missing};
     use std::sync::Arc;
 
     let ai = FakeAi::with(
@@ -912,7 +912,9 @@ fn failing_translation_state(
 
 #[sqlx::test]
 async fn rows_whose_translation_keeps_failing_are_not_retried_on_the_next_pass(pool: PgPool) {
-    use socrates_chat_backend::topic_translations::{TranslationRetries, fill_missing_with};
+    use socrates_chat_backend::catalog::topic_translations::{
+        TranslationRetries, fill_missing_with,
+    };
 
     let (state, ai) = failing_translation_state(&pool);
     sqlx::query(
@@ -940,7 +942,7 @@ async fn rows_whose_translation_keeps_failing_are_not_retried_on_the_next_pass(p
 
 #[sqlx::test]
 async fn failed_language_does_not_rewrite_the_row_with_an_empty_entry(pool: PgPool) {
-    use socrates_chat_backend::topic_translations::fill_missing;
+    use socrates_chat_backend::catalog::topic_translations::fill_missing;
 
     let (state, _ai) = failing_translation_state(&pool);
     let stored = r#"{"en":{"title":"T","q:舊問題？":"Q"}}"#;

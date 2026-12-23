@@ -7,7 +7,7 @@ use common::*;
 use serde_json::json;
 use socrates_chat_backend::{
     AppState,
-    identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
+    auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
 };
 use sqlx::PgPool;
 

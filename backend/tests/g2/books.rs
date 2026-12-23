@@ -488,23 +488,25 @@ struct FakeBookSource {
     calls: std::sync::Mutex<Vec<String>>,
 }
 #[async_trait::async_trait]
-impl socrates_chat_backend::book_sources::BookSource for FakeBookSource {
+impl socrates_chat_backend::books::sources::BookSource for FakeBookSource {
     async fn related(
         &self,
-        book: &socrates_chat_backend::book_store::Book,
+        book: &socrates_chat_backend::books::store::Book,
     ) -> Result<
-        Vec<socrates_chat_backend::book_sources::RelatedEdition>,
-        socrates_chat_backend::book_sources::BookSourceError,
+        Vec<socrates_chat_backend::books::sources::RelatedEdition>,
+        socrates_chat_backend::books::sources::BookSourceError,
     > {
         Ok(self
             .search(&book.title)
             .await?
             .into_iter()
-            .map(|book| socrates_chat_backend::book_sources::RelatedEdition {
-                work_id: "/works/OL1W".into(),
-                work_title: "合成作品".into(),
-                book,
-            })
+            .map(
+                |book| socrates_chat_backend::books::sources::RelatedEdition {
+                    work_id: "/works/OL1W".into(),
+                    work_title: "合成作品".into(),
+                    book,
+                },
+            )
             .collect())
     }
 
@@ -512,17 +514,17 @@ impl socrates_chat_backend::book_sources::BookSource for FakeBookSource {
         &self,
         query: &str,
     ) -> Result<
-        Vec<socrates_chat_backend::book_sources::BookCandidate>,
-        socrates_chat_backend::book_sources::BookSourceError,
+        Vec<socrates_chat_backend::books::sources::BookCandidate>,
+        socrates_chat_backend::books::sources::BookSourceError,
     > {
         self.calls.lock().unwrap().push(query.to_owned());
         if self.fail {
-            return Err(socrates_chat_backend::book_sources::BookSourceError::new(
-                socrates_chat_backend::book_sources::BookProvider::GoogleBooks,
-                socrates_chat_backend::diagnostics::Failure::ServiceError,
+            return Err(socrates_chat_backend::books::sources::BookSourceError::new(
+                socrates_chat_backend::books::sources::BookProvider::GoogleBooks,
+                socrates_chat_backend::observability::diagnostics::Failure::ServiceError,
             ));
         }
-        Ok(vec![socrates_chat_backend::book_sources::BookCandidate {
+        Ok(vec![socrates_chat_backend::books::sources::BookCandidate {
             source: "Google Books".into(),
             source_id: "synthetic-volume".into(),
             title: "外部合成書目".into(),

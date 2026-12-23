@@ -11,9 +11,10 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
-    ai_providers::{ModelCheckError, ModelVerifier, Provider},
+    ai::providers::{ModelCheckError, ModelVerifier, Provider},
     app,
-    teacher_key_crypto::KeyCipher,
+    off_topic::Method,
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 
@@ -51,6 +52,15 @@ impl ModelVerifier for FakeModels {
             Some(e) => Err(*e),
             None => Ok(()),
         }
+    }
+
+    async fn verify_off_topic_model(
+        &self,
+        _: &Provider,
+        _: &str,
+        _: &str,
+    ) -> Result<Method, ModelCheckError> {
+        unreachable!("classroom settings never verify an off-topic model")
     }
 }
 

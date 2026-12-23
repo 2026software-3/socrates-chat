@@ -3,17 +3,17 @@ use std::{env, error::Error, sync::Arc, time::Duration};
 use serde::Deserialize;
 use serde_json::{Map, json};
 use socrates_chat_backend::{
-    ai::{OpenAiProvider, collect_background},
-    config::load_openai_keys,
-    key_pool::KeyPool,
-    pii::MaskingAi,
-    topic_dimensions::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
+    ai::{OpenAiProvider, collect_json},
+    catalog::topic_dimensions::{
         PROMPT_VERSION, build_request, build_translation_request, parse_generation,
         parse_translation, translation_text,
     },
+    config::load_openai_keys,
 };
 
-const CASES: &str = include_str!("../eval/f03_4_cases.json");
+const CASES: &str = include_str!("../eval/cases/f03_4_cases.json");
 const REVIEW_VERSION: &str = "f03.4-review-v1";
 
 #[derive(Deserialize)]
@@ -36,7 +36,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let limit = Duration::from_secs(90);
     let cases: Vec<Case> = serde_json::from_str(CASES)?;
     for case in cases {
-        let raw = collect_background(
+        let raw = collect_json(
             &provider,
             build_request(
                 &case.title,
@@ -57,7 +57,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         language,
                         translation_text(dimensions),
                     );
-                    let response = collect_background(&provider, request, limit).await.ok();
+                    let response = collect_json(&provider, request, limit).await.ok();
                     translations.insert(
                         language.to_owned(),
                         json!(response.as_deref().and_then(parse_translation)),
@@ -102,9 +102,7 @@ mod tests {
             assert!(request.system.contains(PROMPT_VERSION));
             assert!(request.system.contains("Avoid synonyms"));
             assert!(request.system.contains("Score 0"));
-            let input: serde_json::Value =
-                serde_json::from_str(&request.messages[0].content).unwrap();
-            assert_eq!(input["title"], case.title);
+            assert_eq!(request.input["title"], case.title);
         }
         assert!(parse_generation("[]").is_none());
         assert!(parse_translation(r#"["too short"]"#).is_none());

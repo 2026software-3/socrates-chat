@@ -1,3 +1,8 @@
+pub mod identity;
+pub mod login_rate_limit;
+pub mod password;
+pub mod store;
+
 use std::net::SocketAddr;
 
 use axum::{
@@ -17,15 +22,13 @@ use uuid::Uuid;
 use crate::{
     AppState,
     accounts::audit,
-    auth_store,
-    auth_store::{SESSION_ABSOLUTE_TTL, SessionUser, display_name_sql},
+    auth::store::{SESSION_ABSOLUTE_TTL, SessionUser, display_name_sql},
     catalog::nullable,
     client_ip,
     error::ApiError,
-    login_rate_limit, password,
 };
 
-use crate::diagnostics::{self, Failure};
+use crate::observability::diagnostics::{self, Failure};
 
 const COOKIE_NAME: &str = "sid";
 
@@ -75,16 +78,49 @@ fn session_cookie(state: &AppState, token: &str, max_age_secs: i64) -> String {
     format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}")
 }
 
-fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+/// 把 Google 登入的 state 綁在發起登入的瀏覽器上（RFC 6749 §10.12）。
+/// 存活時間與資料庫裡的 state 相同。
+const STATE_COOKIE_NAME: &str = "oauth_state";
+/// 開始登入的網址帶這個參數，表示已經導到 `GOOGLE_REDIRECT_URL` 的主機，不再導一次。
+const CANONICAL_HOST_PARAM: &str = "canonical";
+
+/// `GOOGLE_REDIRECT_URL` 的路徑。啟動時已驗證可解析（`config::validate_google_redirect_url`）；
+/// 解析失敗只會發生在測試直接組的設定，退回預設路徑。
+fn google_callback_path(state: &AppState) -> String {
+    reqwest::Url::parse(&state.config.google_redirect_url).map_or_else(
+        |_| "/api/auth/google/callback".to_owned(),
+        |u| u.path().to_owned(),
+    )
+}
+
+/// cookie 只送往 Google 會導回的 callback 路徑（取自 `GOOGLE_REDIRECT_URL`，含代理加的前綴）。
+fn state_cookie(state: &AppState, value: &str, max_age_secs: i64) -> String {
+    let secure = if state.config.cookie_secure {
+        "; Secure"
+    } else {
+        ""
+    };
+    let path = google_callback_path(state);
+    format!(
+        "{STATE_COOKIE_NAME}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
+    )
+}
+
+/// HTTP/2 可能把 cookie 拆成好幾個 `Cookie` header（RFC 9113 §8.2.3），每個都要看。
+fn cookie_from_headers<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == COOKIE_NAME)
+        .find(|(k, _)| *k == name)
         .map(|(_, v)| v)
         .filter(|v| !v.is_empty())
+}
+
+fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
+    cookie_from_headers(headers, COOKIE_NAME)
 }
 
 /// `Accept-Language` 中權重（q）最高的支援語言，同分取先出現的；`q=0` 代表瀏覽器不接受，
@@ -150,7 +186,7 @@ impl Roles {
 /// 用臨時密碼登入、尚未更改密碼時回 403 `password_change_required`。
 #[derive(Clone)]
 pub struct CurrentUser {
-    pub user: auth_store::User,
+    pub user: store::User,
     pub roles: Roles,
     pub must_change_password: bool,
 }
@@ -204,7 +240,7 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
             session,
             teacher,
             student,
-        } = auth_store::find_active_session(&state.pool, &hash_token(token), Utc::now())
+        } = store::find_active_session(&state.pool, &hash_token(token), Utc::now())
             .await?
             .ok_or_else(ApiError::unauthorized)?;
         // 停用的帳號即使還有 session 也不能使用（停用時雖已清除 session，這裡再擋一次）
@@ -285,16 +321,67 @@ impl FromRequestParts<AppState> for RequireStudent {
     get,
     path = "/api/auth/google/login",
     tag = "auth",
-    summary = "導向 Google 授權頁",
+    summary = "導向 Google 授權頁（設定 oauth_state cookie，把 state 綁在這個瀏覽器）",
+    params(LoginParams),
     security(()),
-    responses((status = 303, description = "重新導向到 Google"))
+    responses((
+        status = 303,
+        description = "重新導向到 Google；從 GOOGLE_REDIRECT_URL 以外的主機開始時，先導到該主機的這個端點"
+    ))
 )]
-pub(crate) async fn login(State(state): State<AppState>) -> Result<Response, ApiError> {
+pub(crate) async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<LoginParams>,
+) -> Result<Response, ApiError> {
+    // 綁定 cookie 只能設在瀏覽器目前的主機。從別名網域（或 localhost／127.0.0.1 混用）開始時，
+    // 先導到 Google 會導回的那個主機再開始，否則 callback 收不到 cookie。只導一次，
+    // 代理改寫 Host 時也不會無限導向。
+    if p.canonical.is_none()
+        && let Some(url) = canonical_login_url(&state, &headers)
+    {
+        return Ok(Redirect::to(&url).into_response());
+    }
     let Ok(req) = state.identity.start().await else {
         return Ok(login_error(&state, "login_failed"));
     };
-    auth_store::save_login_state(&state.pool, &req.state, &req.nonce, &req.pkce_verifier).await?;
-    Ok(Redirect::to(&req.url).into_response())
+    store::save_login_state(&state.pool, &req.state, &req.nonce, &req.pkce_verifier).await?;
+    let bind = state_cookie(&state, &req.state, store::LOGIN_STATE_TTL.num_seconds());
+    Ok(([(header::SET_COOKIE, bind)], Redirect::to(&req.url)).into_response())
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LoginParams {
+    /// 已導到 `GOOGLE_REDIRECT_URL` 的主機（由本端點自己加上，前端不用帶）
+    canonical: Option<String>,
+}
+
+/// 請求的主機（`Host`）與 `GOOGLE_REDIRECT_URL` 的主機不同時，回傳該主機上開始登入的網址。
+/// 沒有 `Host`（例如測試直接呼叫 router）或比對不出來時不導。
+fn canonical_login_url(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = headers
+        .get(header::HOST)?
+        .to_str()
+        .ok()?
+        .parse::<axum::http::uri::Authority>()
+        .ok()?;
+    let mut url = reqwest::Url::parse(&state.config.google_redirect_url).ok()?;
+    let target = url.host_str()?;
+    // cookie 不分連接埠，只比主機名稱；IPv6 的 Host 帶中括號
+    let requested = host.host().trim_start_matches('[').trim_end_matches(']');
+    let target_bare = target.trim_start_matches('[').trim_end_matches(']');
+    if requested.eq_ignore_ascii_case(target_bare) {
+        return None;
+    }
+    let path = url.path().strip_suffix("/callback").map_or_else(
+        || "/api/auth/google/login".to_owned(),
+        |p| format!("{p}/login"),
+    );
+    url.set_path(&path);
+    url.set_query(Some(&format!("{CANONICAL_HOST_PARAM}=1")));
+    url.set_fragment(None);
+    Some(url.into())
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -323,23 +410,40 @@ pub(crate) async fn callback(
     headers: HeaderMap,
     Query(p): Query<CallbackParams>,
 ) -> Response {
+    // 一般登入：state 必須是這個瀏覽器自己開始的那一次（登入 CSRF，S-08.2）
+    let bound =
+        p.state.is_some() && cookie_from_headers(&headers, STATE_COOKIE_NAME) == p.state.as_deref();
+    let mut res = callback_response(&state, &headers, p, bound).await;
+    // 綁定用的 cookie 只用一次，但只在它屬於這次 callback 時才清：否則別的網站把人導到
+    // `callback?state=亂填` 就能讓進行中的登入失敗
+    if bound && let Ok(clear) = header::HeaderValue::from_str(&state_cookie(&state, "", 0)) {
+        res.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    res
+}
+
+async fn callback_response(
+    state: &AppState,
+    headers: &HeaderMap,
+    p: CallbackParams,
+    bound: bool,
+) -> Response {
     // 連結流程的 state 帶著發起者；先取出判斷，避免走一般登入建立新 session
     let link = match p.state.as_deref() {
-        Some(s) => auth_store::peek_link_user(&state.pool, s)
-            .await
-            .unwrap_or(None),
+        Some(s) => store::peek_link_user(&state.pool, s).await.unwrap_or(None),
         None => None,
     };
+    // 連結流程不看綁定 cookie：它已要求目前的 session 就是發起連結的人。
     if link.is_some() {
-        return finish_link(&state, &headers, p).await;
+        return finish_link(state, headers, p).await;
     }
-    match finish_login(&state, p, preferred_language(&headers)).await {
+    match finish_login(state, p, bound, preferred_language(headers)).await {
         Ok((token, user)) => {
-            diagnostics::login_success(&state, "google_login", user);
+            diagnostics::login_success(state, "google_login", user);
             (
                 [(
                     header::SET_COOKIE,
-                    session_cookie(&state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
+                    session_cookie(state, &token, SESSION_ABSOLUTE_TTL.num_seconds()),
                 )],
                 Redirect::to(&state.config.app_base_url),
             )
@@ -350,7 +454,7 @@ pub(crate) async fn callback(
             // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
-                    &state,
+                    state,
                     "google_login",
                     error.user,
                     Failure::AccountDisabled,
@@ -358,7 +462,7 @@ pub(crate) async fn callback(
                     error.code,
                 );
             }
-            login_error(&state, error.code)
+            login_error(state, error.code)
         }
     }
 }
@@ -392,7 +496,7 @@ pub(crate) async fn link_start(
     let Ok(req) = state.identity.start().await else {
         return Ok(link_redirect(&state, "link_error=link_failed"));
     };
-    auth_store::save_link_state(
+    store::save_link_state(
         &state.pool,
         &req.state,
         &req.nonce,
@@ -408,14 +512,14 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     let fail = |code: &str| link_redirect(state, &format!("link_error={code}"));
     // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
     let stored = match p.state.as_deref() {
-        Some(s) => auth_store::take_login_state(&state.pool, s, Utc::now())
+        Some(s) => store::take_login_state(&state.pool, s, Utc::now())
             .await
             .ok()
             .flatten(),
         None => None,
     };
     let current = match token_from_headers(headers) {
-        Some(t) => auth_store::find_active_session(&state.pool, &hash_token(t), Utc::now())
+        Some(t) => store::find_active_session(&state.pool, &hash_token(t), Utc::now())
             .await
             .ok()
             .flatten(),
@@ -447,7 +551,7 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     if !identity.email_verified {
         return fail("email_not_verified");
     }
-    match auth_store::link_google(
+    match store::link_google(
         &state.pool,
         current.user.id,
         &identity.sub,
@@ -456,7 +560,7 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     )
     .await
     {
-        Ok(auth_store::LinkOutcome::Linked) => {
+        Ok(store::LinkOutcome::Linked) => {
             // 稽核只記帳號 ID，不記信箱
             let _ = audit(
                 &state.pool,
@@ -468,8 +572,8 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
             .await;
             link_redirect(state, "link=ok")
         }
-        Ok(auth_store::LinkOutcome::InUse) => fail("email_in_use"),
-        Ok(auth_store::LinkOutcome::NotStudent) => fail("link_failed"),
+        Ok(store::LinkOutcome::InUse) => fail("email_in_use"),
+        Ok(store::LinkOutcome::NotStudent) => fail("link_failed"),
         Err(_) => fail("link_failed"),
     }
 }
@@ -488,7 +592,7 @@ pub(crate) async fn unlink_google(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
 ) -> Result<StatusCode, ApiError> {
-    if !auth_store::unlink_google(&state.pool, user.id).await? {
+    if !store::unlink_google(&state.pool, user.id).await? {
         return Err(ApiError::no_permission());
     }
     let _ = audit(
@@ -513,14 +617,16 @@ impl From<&'static str> for LoginRejection {
     }
 }
 
+/// `bound`：callback 帶回的綁定 cookie 與 state 相符，即由同一個瀏覽器發起。
 async fn finish_login(
     state: &AppState,
     p: CallbackParams,
+    bound: bool,
     preferred_language: &str,
 ) -> Result<(String, Uuid), LoginRejection> {
     // state 一律取出並刪除（單次使用），即使 Google 回報了錯誤
     let stored = match p.state.as_deref() {
-        Some(s) => auth_store::take_login_state(&state.pool, s, Utc::now())
+        Some(s) => store::take_login_state(&state.pool, s, Utc::now())
             .await
             .map_err(|_| "login_failed")?,
         None => None,
@@ -536,6 +642,10 @@ async fn finish_login(
     let (Some(stored), Some(code)) = (stored, p.code) else {
         return Err("invalid_state".into());
     };
+    // 別的瀏覽器開始的登入（例如被傳來的 callback 網址）：state 已在上面用掉，不兌換 code
+    if !bound {
+        return Err("invalid_state".into());
+    }
     let identity = state
         .identity
         .finish(&code, &stored.nonce, &stored.pkce_verifier)
@@ -548,7 +658,7 @@ async fn finish_login(
         .config
         .admin_emails
         .contains(&identity.email.to_lowercase());
-    let mut user = auth_store::upsert_user(
+    let mut user = store::upsert_user(
         &state.pool,
         &identity.sub,
         &identity.email,
@@ -570,12 +680,12 @@ async fn finish_login(
     {
         return Err("maintenance".into());
     }
-    user.language = auth_store::initialize_language(&state.pool, user.id, preferred_language)
+    user.language = store::initialize_language(&state.pool, user.id, preferred_language)
         .await
         .map_err(|_| "login_failed")?;
     // 登入一律建立新 session（防止 session fixation）
     let token = new_token();
-    auth_store::create_session(&state.pool, user.id, &hash_token(&token))
+    store::create_session(&state.pool, user.id, &hash_token(&token))
         .await
         .map_err(|_| "login_failed")?;
     audit(
@@ -603,7 +713,7 @@ pub(crate) async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     if let Some(token) = token_from_headers(&headers) {
-        auth_store::delete_session(&state.pool, &hash_token(token)).await?;
+        store::delete_session(&state.pool, &hash_token(token)).await?;
     }
     Ok((
         StatusCode::NO_CONTENT,
@@ -627,11 +737,11 @@ pub(crate) struct MeResponse {
     /// 只用 Google 登入、沒有密碼的帳號為 `false`，前端不顯示更改密碼。
     can_change_password: bool,
     roles: Roles,
-    classrooms: Vec<auth_store::EnrolledClassroom>,
+    classrooms: Vec<store::EnrolledClassroom>,
 }
 
 /// 示範模式下的示範帳號不能改密碼：密碼是公開的固定值，被改掉其他人就登不進去（S-18）。
-fn is_locked_demo_account(state: &AppState, user: &auth_store::User) -> bool {
+fn is_locked_demo_account(state: &AppState, user: &store::User) -> bool {
     state.config.demo_mode
         && crate::demo::is_demo_account(user.email.as_deref(), user.student_number.as_deref())
 }
@@ -639,15 +749,15 @@ fn is_locked_demo_account(state: &AppState, user: &auth_store::User) -> bool {
 impl MeResponse {
     async fn build(state: &AppState, cu: CurrentUser) -> Result<Self, ApiError> {
         let can_change_password = !is_locked_demo_account(state, &cu.user)
-            && auth_store::has_password(&state.pool, cu.user.id).await?;
-        let classrooms = auth_store::enrolled_classrooms(&state.pool, cu.user.id).await?;
+            && store::has_password(&state.pool, cu.user.id).await?;
+        let classrooms = store::enrolled_classrooms(&state.pool, cu.user.id).await?;
         Ok(Self::new(cu, can_change_password, classrooms))
     }
 
     fn new(
         cu: CurrentUser,
         can_change_password: bool,
-        classrooms: Vec<auth_store::EnrolledClassroom>,
+        classrooms: Vec<store::EnrolledClassroom>,
     ) -> Self {
         let u = cu.user;
         Self {
@@ -824,17 +934,16 @@ pub(crate) async fn password_login(
         &state.config.trusted_proxies,
     );
     // 已鎖定時的嘗試不寫診斷事件：鎖定只限制猜密碼的次數，不該讓資料列數量跟著無限成長
-    if auth_store::is_locked(&state.pool, &login_account, &ip_key, now).await? {
+    if store::is_locked(&state.pool, &login_account, &ip_key, now).await? {
         return Err(login_rate_limit::TOO_MANY_ATTEMPTS);
     }
-    let account = auth_store::find_password_account(&state.pool, &login_account).await?;
+    let account = store::find_password_account(&state.pool, &login_account).await?;
     let real_hash = account.as_ref().and_then(|a| a.password_hash.clone());
     let has_password = real_hash.is_some();
     let ok = verify_blocking(body.password, real_hash).await && has_password;
     let user = account.as_ref().map(|account| account.id);
     let (Some(account), true) = (account, ok) else {
-        let locks =
-            auth_store::record_login_failure(&state.pool, &login_account, &ip_key, now).await?;
+        let locks = store::record_login_failure(&state.pool, &login_account, &ip_key, now).await?;
         diagnostics::login_failure(
             &state,
             "password_login",
@@ -854,7 +963,7 @@ pub(crate) async fn password_login(
         }
         return Err(INVALID_CREDENTIALS);
     };
-    auth_store::clear_login_failures_for(&state.pool, &login_account, &ip_key).await?;
+    store::clear_login_failures_for(&state.pool, &login_account, &ip_key).await?;
     // 密碼正確才揭露帳號已停用，不讓人用來探測帳號狀態
     if account.disabled {
         diagnostics::login_failure(
@@ -871,11 +980,11 @@ pub(crate) async fn password_login(
     if crate::announcements::blocks_login(&state, account.id).await? {
         return Err(crate::announcements::MAINTENANCE_ERROR);
     }
-    auth_store::initialize_language(&state.pool, account.id, preferred_language(&headers)).await?;
+    store::initialize_language(&state.pool, account.id, preferred_language(&headers)).await?;
     // 登入一律建立新 session（防止 session fixation）
     let token = new_token();
     let session =
-        auth_store::create_password_session(&state.pool, account.id, &hash_token(&token)).await?;
+        store::create_password_session(&state.pool, account.id, &hash_token(&token)).await?;
     // 稽核對象沒有電子郵件時（只用學號的學生）以帳號 UUID 識別，不記學號
     let target = account
         .email
@@ -940,11 +1049,11 @@ pub(crate) async fn change_password(
     }
     // 連續輸錯目前密碼的鎖定（S-18）：驗證前先原子地預扣一次嘗試，鎖定期間即使目前密碼正確也拒絕；
     // 成功更改時計數會被清掉，所以只有輸錯才會累積
-    if !auth_store::try_charge_change_password_attempt(&state.pool, cu.user.id, Utc::now()).await? {
+    if !store::try_charge_change_password_attempt(&state.pool, cu.user.id, Utc::now()).await? {
         return Err(login_rate_limit::TOO_MANY_ATTEMPTS);
     }
     let wrong_current = ApiError::bad_request("invalid_current_password", "目前密碼不正確");
-    let Some(current_hash) = auth_store::password_hash_of(&state.pool, cu.user.id).await? else {
+    let Some(current_hash) = store::password_hash_of(&state.pool, cu.user.id).await? else {
         return Err(wrong_current);
     };
     if !verify_blocking(body.current_password, Some(current_hash)).await {
@@ -952,10 +1061,9 @@ pub(crate) async fn change_password(
     }
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
-    auth_store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
+    store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
     let keep = token_from_headers(&headers).map(hash_token);
-    auth_store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..]))
-        .await?;
+    store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..])).await?;
     // 稽核只記帳號 ID，不記任何密碼內容（S-18）
     let _ = audit(
         &state.pool,
@@ -985,18 +1093,16 @@ enum ResetTarget {
 impl ResetBody {
     fn into_target(self) -> Result<ResetTarget, ApiError> {
         match (self.email, self.student_number) {
-            (Some(email), None) => crate::roster::normalize_email(&email)
+            (Some(email), None) => crate::classrooms::roster::normalize_email(&email)
                 .map(ResetTarget::Email)
                 .ok_or(ApiError::invalid_email()),
-            (None, Some(student_number)) => {
-                Some(auth_store::normalize_login_input(&student_number))
-                    .filter(|id| crate::roster::is_valid_student_number(id))
-                    .map(ResetTarget::StudentNumber)
-                    .ok_or(ApiError::bad_request(
-                        "invalid_student_number",
-                        "學號格式不正確",
-                    ))
-            }
+            (None, Some(student_number)) => Some(store::normalize_login_input(&student_number))
+                .filter(|id| crate::classrooms::roster::is_valid_student_number(id))
+                .map(ResetTarget::StudentNumber)
+                .ok_or(ApiError::bad_request(
+                    "invalid_student_number",
+                    "學號格式不正確",
+                )),
             _ => Err(ApiError::bad_request(
                 "invalid_target",
                 "請只提供電子郵件或學號其中一個",
@@ -1060,12 +1166,12 @@ pub(crate) async fn reset_password(
     // 稽核對象：有電子郵件用信箱，沒有則用內部識別碼（不記學號，S-01.4）
     let (email, audit_target) = match target {
         ResetTarget::Email(email) => {
-            auth_store::reset_password(&mut tx, &email, &hash).await?;
+            store::reset_password(&mut tx, &email, &hash).await?;
             (Some(email.clone()), email)
         }
         ResetTarget::StudentNumber(student_number) => {
             let (user_id, email) =
-                auth_store::reset_password_by_student_number(&mut tx, &student_number, &hash)
+                store::reset_password_by_student_number(&mut tx, &student_number, &hash)
                     .await?
                     .ok_or(ApiError::not_found())?;
             if let Some(ref resolved_email) = email {
@@ -1114,7 +1220,7 @@ mod tests {
     #[test]
     fn maintenance_user_is_reused_from_request_extensions() {
         let expected = AnyCurrentUser(CurrentUser {
-            user: auth_store::User {
+            user: store::User {
                 id: Uuid::nil(),
                 google_sub: None,
                 email: Some("admin@example.com".to_string()),

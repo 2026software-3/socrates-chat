@@ -10,11 +10,11 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState, app,
-    cascade::{
+    config::Config,
+    voice::cascade::{
         HeardTracker, VoiceSession, allow_client_event, allow_server_event, heard_chars,
         record_heard, voice_session_prompt,
     },
-    config::Config,
 };
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -335,6 +335,48 @@ async fn spoken_messages_keep_the_state_they_were_sent_in(pool: PgPool) {
     );
 }
 
+/// 離題提示沒被聽到又接著說：上一句已經判斷完並退回回合，接著說的是新的一輪，不是同一回合的下一則。
+#[sqlx::test]
+async fn speaking_over_an_off_topic_notice_starts_a_new_turn(pool: PgPool) {
+    let config = Config {
+        off_topic: Some(socrates_chat_backend::off_topic::Settings {
+            threshold: 0.5,
+            timeout: std::time::Duration::from_secs(10),
+            gemini_decisions_model: None,
+            openai_decisions_model: None,
+        }),
+        ..enabled()
+    };
+    let v = voice_with(
+        pool.clone(),
+        vec![
+            Reply(vec!["{\"off_topic_probability\":0.9}"]),
+            Reply(vec!["{\"off_topic_probability\":0.1}"]),
+            Reply(REPLY.to_vec()),
+        ],
+        config,
+    )
+    .await;
+    let spoken = deltas(&text_of(v.say(&[("user", "合成的第一句")]).await).await);
+    assert!(spoken.contains("偏離了目前的討論主題"), "{spoken}");
+    let turns = || async {
+        sqlx::query_scalar::<_, i32>("SELECT turn_count FROM conversations WHERE id = $1")
+            .bind(v.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(turns().await, 0);
+    let res = v.say(&[("user", "合成的第一句 合成的第二句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+    assert_eq!(turns().await, 1);
+    let requests = v.r.ai.requests.lock().unwrap();
+    let teaching = &requests[2].messages;
+    assert_eq!(teaching.len(), 1, "{teaching:?}");
+    assert!(teaching[0].content.contains("合成的第二句"));
+}
+
 struct Voice {
     r: Rig,
     a: Actors,
@@ -569,8 +611,10 @@ async fn a_partly_heard_reply_keeps_the_turns_apart(pool: PgPool) {
     assert!(v.detail().await.iter().any(|m| m.1 == "聽到一部"));
 }
 
+/// 畫面與 API 只顯示聽到的部分；AI 的上下文保留完整回覆，才不會忘記自己問過什麼、反覆重問
+/// （2026-12-10 需求方決定，取代原本「AI 只看聽到的部分」）。
 #[sqlx::test]
-async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
+async fn the_api_shows_what_was_heard_while_the_ai_keeps_the_whole_reply(pool: PgPool) {
     let v = voice(
         pool.clone(),
         vec![
@@ -595,12 +639,11 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
     )
     .await;
     let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
-    assert!(request.messages.iter().any(|m| m.content == "你聽到這句"));
     assert!(
-        !request
+        request
             .messages
             .iter()
-            .any(|m| m.content.contains("沒聽到"))
+            .any(|m| m.content == "你聽到這句。沒聽到這句。")
     );
 
     let full: i64 =
@@ -612,7 +655,7 @@ async fn the_ai_and_the_api_see_only_what_was_heard(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
+async fn a_reply_nobody_heard_leaves_the_screen_but_not_the_ai_history(pool: PgPool) {
     let v = voice(
         pool,
         vec![Reply(vec!["完全沒聽到的回覆"]), Reply(REPLY.to_vec())],
@@ -636,11 +679,14 @@ async fn a_reply_nobody_heard_leaves_the_history(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(turns, 1);
-    assert!(
-        !request
-            .messages
-            .iter()
-            .any(|m| m.content.contains("沒聽到"))
+    let contents: Vec<&str> = request
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        contents[contents.len() - 3..],
+        ["第一句", "完全沒聽到的回覆", "第二句"]
     );
     assert!(!v.detail().await.iter().any(|m| m.1.contains("沒聽到")));
 }
@@ -783,6 +829,15 @@ async fn an_unheard_reply_can_be_generated_again(pool: PgPool) {
     text_of(res).await;
     let ai = v.detail().await.into_iter().rfind(|m| m.0 == "ai").unwrap();
     assert_eq!(ai.1, "重新產生的回覆");
+    // 結尾沒人聽到的回覆被重新產生取代，不算 AI 說過的話
+    let request = v.r.ai.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(request.messages.last().unwrap().content, "第一句");
+    assert!(
+        !request
+            .messages
+            .iter()
+            .any(|m| m.content.contains("沒聽到"))
+    );
 }
 
 #[test]
@@ -1062,9 +1117,9 @@ async fn a_transitional_classroom_keeps_voice_on_the_system_key(pool: PgPool) {
 async fn voice_in_a_configured_classroom_uses_the_creators_key_and_model(pool: PgPool) {
     use axum::{extract::State, http::HeaderMap, response::Response};
     use socrates_chat_backend::{
-        classroom_ai_store::{self, ModelRef},
-        teacher_key_crypto::KeyCipher,
-        teacher_key_store as keys,
+        classrooms::ai_store::{self, ModelRef},
+        teacher_keys::crypto::KeyCipher,
+        teacher_keys::store as keys,
     };
     use std::sync::Mutex;
 
@@ -1134,7 +1189,7 @@ async fn voice_in_a_configured_classroom_uses_the_creators_key_and_model(pool: P
     )
     .await
     .unwrap();
-    classroom_ai_store::set(
+    ai_store::set(
         &pool,
         classroom,
         ModelRef {

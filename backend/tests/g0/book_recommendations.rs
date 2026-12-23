@@ -100,10 +100,10 @@ use socrates_chat_backend::{
     AppState,
     ai::{AiError, AiProvider, AiRequest, AiStream, StructuredCompletion, StructuredRequest},
     app,
-    book_sources::{
+    books::sources::{
         BookCandidate, BookSource, BookSourceError, RecommendationEdition, RecommendationSource,
     },
-    book_store::{self, Book, BookData},
+    books::store::{self, Book, BookData},
 };
 const COVERED: &str = r#"{"picks":[{"id":"0","reason":"可延伸對公平的疑問。","question":"哪種分配理由可以說服你？"}],"proposals":[]}"#;
 const NEEDS_SOURCE: &str =
@@ -181,7 +181,7 @@ impl BookSource for Sources {
         let books = books.as_ref().ok_or_else(|| {
             BookSourceError::new(
                 provider,
-                socrates_chat_backend::diagnostics::Failure::ServiceError,
+                socrates_chat_backend::observability::diagnostics::Failure::ServiceError,
             )
         })?;
         Ok(books
@@ -284,11 +284,11 @@ async fn seed_book(pool: &PgPool, work: Option<Uuid>, title: &str, language: Opt
                 .fetch_one(pool)
                 .await
                 .unwrap();
-        book_store::create_in_work(pool, teacher, &data, work)
+        store::create_in_work(pool, teacher, &data, work)
             .await
             .unwrap()
     } else {
-        book_store::create(pool, None, &data).await.unwrap()
+        store::create(pool, None, &data).await.unwrap()
     }
 }
 
@@ -308,19 +308,19 @@ async fn put_on_activity_list(pool: &PgPool, conversation: &str, work: Uuid) {
 struct ContentSearch {
     calls: Mutex<Vec<(String, String)>>,
     fail: bool,
-    pages: Vec<socrates_chat_backend::book_web_search::WebBookPage>,
+    pages: Vec<socrates_chat_backend::books::web_search::WebBookPage>,
     wait: Option<Arc<tokio::sync::Notify>>,
 }
 
 #[async_trait]
-impl socrates_chat_backend::book_web_search::BookWebSearch for ContentSearch {
+impl socrates_chat_backend::books::web_search::BookWebSearch for ContentSearch {
     async fn search(
         &self,
         query: &str,
         language: &str,
     ) -> Result<
-        Vec<socrates_chat_backend::book_web_search::WebBookPage>,
-        socrates_chat_backend::book_web_search::BookSearchError,
+        Vec<socrates_chat_backend::books::web_search::WebBookPage>,
+        socrates_chat_backend::books::web_search::BookSearchError,
     > {
         self.calls
             .lock()
@@ -330,7 +330,7 @@ impl socrates_chat_backend::book_web_search::BookWebSearch for ContentSearch {
             wait.notified().await;
         }
         if self.fail {
-            Err(socrates_chat_backend::book_web_search::BookSearchError)
+            Err(socrates_chat_backend::books::web_search::BookSearchError)
         } else {
             Ok(self.pages.clone())
         }
@@ -341,7 +341,7 @@ const REQUEST_CONTENT: &str = r#"{"picks":[],"proposals":[],"content_requests":[
 
 #[sqlx::test]
 async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool) {
-    use socrates_chat_backend::book_web_search::WebBookPage;
+    use socrates_chat_backend::books::web_search::WebBookPage;
     register_fixture_pool(&pool);
     let ai = Arc::new(ScriptedAi {
         choices: Mutex::new([REQUEST_CONTENT, COVERED, COVERED].into()),
@@ -366,7 +366,7 @@ async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool
     .with_book_source(Arc::new(Sources::default()))
     .with_book_web_search(search.clone()));
     let actors = seed_actors(&app).await;
-    book_store::create(
+    store::create(
         &pool,
         None,
         &BookData {
@@ -402,7 +402,7 @@ async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool
     .execute(&pool)
     .await
     .unwrap();
-    socrates_chat_backend::book_verifications::purge_expired(&pool)
+    socrates_chat_backend::books::verifications::purge_expired(&pool)
         .await
         .unwrap();
     let second = start_conversation(&app, &actors).await;
@@ -437,7 +437,7 @@ async fn content_fixture(
     .with_book_source(Arc::new(Sources::default()))
     .with_book_web_search(search));
     let actors = seed_actors(&app).await;
-    book_store::create(
+    store::create(
         pool,
         None,
         &BookData {
@@ -489,7 +489,7 @@ async fn content_search_failure_falls_back_without_caching_and_later_retries(poo
 
 #[sqlx::test]
 async fn unrelated_authors_and_unsafe_content_urls_are_not_saved_or_used(pool: PgPool) {
-    use socrates_chat_backend::book_web_search::WebBookPage;
+    use socrates_chat_backend::books::web_search::WebBookPage;
     let page = |url: &str, text: &str| WebBookPage {
         title: "公平的原則".into(),
         url: url.into(),
@@ -579,7 +579,7 @@ async fn complete_descriptions_and_teacher_notes_reach_selection_without_search(
 
 #[sqlx::test]
 async fn content_storage_failure_still_uses_current_search_results(pool: PgPool) {
-    use socrates_chat_backend::book_web_search::WebBookPage;
+    use socrates_chat_backend::books::web_search::WebBookPage;
     let search = Arc::new(ContentSearch {
         pages: vec![WebBookPage {
             title: "公平的原則 合成作者".into(),
@@ -609,7 +609,7 @@ async fn content_storage_failure_still_uses_current_search_results(pool: PgPool)
 
 #[sqlx::test]
 async fn author_edits_cannot_reuse_or_overwrite_another_authors_content(pool: PgPool) {
-    use socrates_chat_backend::book_web_search::WebBookPage;
+    use socrates_chat_backend::books::web_search::WebBookPage;
     let search = Arc::new(ContentSearch {
         pages: vec![WebBookPage {
             title: "公平的原則 合成作者".into(),
@@ -650,7 +650,7 @@ async fn author_edits_cannot_reuse_or_overwrite_another_authors_content(pool: Pg
 
 #[sqlx::test]
 async fn concurrent_conversations_share_one_successful_content_search(pool: PgPool) {
-    use socrates_chat_backend::book_web_search::WebBookPage;
+    use socrates_chat_backend::books::web_search::WebBookPage;
     let gate = Arc::new(tokio::sync::Notify::new());
     let search = Arc::new(ContentSearch {
         wait: Some(gate.clone()),
@@ -750,7 +750,7 @@ async fn summary_stays_available_while_books_run_and_snapshot_survives_catalog_c
         .await
         .unwrap();
     assert_eq!(
-        socrates_chat_backend::book_recommendations::recover_orphaned(&pool)
+        socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
             .await
             .unwrap(),
         0
@@ -984,7 +984,7 @@ async fn restart_marks_pending_as_interrupted_without_automatically_running_agai
     let (app, actors, conv) = fixture(&pool, ai, Arc::new(Sources::default())).await;
     finish_dialogue(&app, &actors, &conv).await;
     assert_eq!(
-        socrates_chat_backend::book_recommendations::recover_orphaned(&pool)
+        socrates_chat_backend::books::recommendations::recover_orphaned(&pool)
             .await
             .unwrap(),
         1
@@ -1454,7 +1454,7 @@ async fn assert_google_detail_language_recommendation(pool: PgPool, language: &'
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, source_app).await.unwrap() });
     let sources = Arc::new(
-        socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+        socrates_chat_backend::books::sources::HttpBookSource::with_urls(
             Some("synthetic-key".into()),
             format!("{url}/volumes"),
             format!("{url}/search.json"),
@@ -1791,7 +1791,7 @@ async fn local_diagnostics_classify_http_errors_without_provider_body(pool: PgPo
         ..ScriptedAi::default()
     });
     let sources = Arc::new(
-        socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+        socrates_chat_backend::books::sources::HttpBookSource::with_urls(
             Some("PRIVATE_KEY_SENTINEL".into()),
             format!("{base}/volumes"),
             format!("{base}/search.json"),
@@ -1966,7 +1966,7 @@ async fn verification_fixture(
     pool: &PgPool,
     scenario: VerificationScenario,
 ) -> VerificationFixture {
-    use socrates_chat_backend::book_web_search::BraveBookSearch;
+    use socrates_chat_backend::books::web_search::BraveBookSearch;
     register_fixture_pool(pool);
     let source_calls = Arc::new(Mutex::new(Vec::new()));
     let web_calls = Arc::new(Mutex::new(Vec::new()));
@@ -2019,7 +2019,7 @@ async fn verification_fixture(
         .then_some(Duration::from_secs(86400));
     let state = AppState::new(pool.clone(), config, Arc::new(FakeIdentity), ai.clone())
         .with_book_source(Arc::new(
-            socrates_chat_backend::book_sources::HttpBookSource::with_urls(
+            socrates_chat_backend::books::sources::HttpBookSource::with_urls(
                 Some("synthetic-key".into()),
                 format!("{url}/volumes"),
                 format!("{url}/ol"),

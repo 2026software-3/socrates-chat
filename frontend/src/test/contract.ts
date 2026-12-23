@@ -27,7 +27,7 @@ export function findOperation(method: string, path: string) {
   const specPath =
     specPathsByTemplate.get(normalize(path)) ??
     specPathPatterns.find(({ pattern }) => pattern.test(path.replace(/:[A-Za-z_]+/g, 'x')))?.specPath
-  const operation = specPath ? paths[specPath][method.toLowerCase()] : undefined
+  const operation = specPath ? paths[specPath]?.[method.toLowerCase()] : undefined
   return specPath && operation ? { specPath, operation } : undefined
 }
 
@@ -58,7 +58,8 @@ function jsonViolations(label: string, content: Content | undefined, base: strin
 function responseFor(operation: Operation, status: number) {
   const responses = operation.responses ?? {}
   const key = [String(status), `${Math.floor(status / 100)}XX`, 'default'].find((k) => k in responses)
-  return key ? { key, response: responses[key] } : undefined
+  const response = key ? responses[key] : undefined
+  return key && response ? { key, response } : undefined
 }
 
 export function contractViolations(method: string, path: string, status: number, body: unknown): string[] {

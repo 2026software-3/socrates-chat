@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-stage-scale) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -47,7 +47,7 @@
 .vedute-switch:focus-visible,
 .vedute-tab:focus-visible,
 .vedute-tab-content:focus-visible {
-  @apply ring-0 outline-2 outline-offset-2 outline-chalk;
+  @apply ring-0 outline-2 outline-offset-2 outline-solid outline-chalk;
 }
 
 .vedute-button[data-vedute-variant="primary"] {
@@ -60,6 +60,14 @@
 
 .vedute-button[data-vedute-variant="quiet"] {
   @apply border-ink;
+}
+
+.vedute-button[data-vedute-variant="destructive"] {
+  @apply border-error bg-error text-paper;
+}
+
+.vedute-button[data-vedute-variant="destructive"]:not(:disabled):is(:hover, :active) {
+  @apply border-chalk-deep bg-chalk-deep text-paper;
 }
 
 .vedute-button[data-vedute-variant="link"] {
@@ -114,6 +122,12 @@
 
 .vedute-button:disabled {
   @apply pointer-events-auto cursor-not-allowed border-ink-soft bg-transparent text-ink-soft no-underline;
+}
+
+/* 純圖示按鈕停用時仍不加框（DESIGN.md「純圖示按鈕不加框」），只把圖示改成淡墨。
+   麥克風鍵（圓形有框）與分頁鈕有自己的外框樣式，不在此列。 */
+.vedute-button[data-vedute-variant="icon"]:disabled:not(.vedute-dialogue-mic, .vedute-page) {
+  @apply border-transparent;
 }
 
 .vedute-button:disabled::after {
@@ -210,11 +224,6 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   background-size: 100% var(--vedute-field-focus), 100% var(--vedute-field-rule);
 }
 
-/* Figma E03 搜尋列：紙底＋淡墨框，左側留給 search 圖示；聚焦時仍由底部紅粉筆線展開 */
-.vedute-input.vedute-search {
-  @apply border border-ink-faint bg-paper pr-3 pl-10;
-}
-
 .vedute-input[aria-invalid]:not([aria-invalid="false"]) {
   --vedute-field-line: var(--color-error);
   --vedute-field-base: var(--color-error);
@@ -228,12 +237,72 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   @apply min-w-0;
 }
 
+.vedute-input[data-slot="select-trigger"][data-inset] {
+  @apply px-2;
+}
+
 .vedute-input[data-slot="select-trigger"] [data-slot="select-value"] {
   @apply truncate;
 }
 
 textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
+}
+
+/* Dialogue widths and side rules follow the Dialogue specification. */
+.vedute-dialogue-bubble {
+  max-width: min(84%, --spacing(140));
+}
+
+.vedute-dialogue-bubble[data-speaker="student"] {
+  border-inline-end: var(--stroke-emphasis) solid var(--color-ink-faint);
+}
+
+.vedute-dialogue-bubble[data-speaker="socrates"] {
+  border-inline-start: --spacing(0.75) solid var(--color-caeruleum);
+  background: color-mix(in srgb, var(--color-caeruleum-wash) 50%, var(--color-surface));
+}
+
+.vedute-dialogue-bubble[data-current] {
+  border-inline-start-color: var(--color-chalk);
+  background: var(--color-caeruleum-wash);
+}
+
+textarea.vedute-dialogue-input {
+  @apply type-body max-h-40 min-w-0 flex-1 resize-none;
+  --vedute-field-base: var(--color-paper-deep);
+  --vedute-field-line: var(--color-caeruleum);
+}
+
+.vedute-button.vedute-dialogue-mic,
+.vedute-button.vedute-dialogue-send {
+  @apply size-11 shrink-0 rounded-full;
+}
+
+.vedute-button.vedute-dialogue-mic:not(:disabled) {
+  @apply border border-ink bg-surface text-ink;
+}
+
+.vedute-button.vedute-dialogue-send {
+  @apply border-transparent bg-chalk text-surface;
+}
+
+.vedute-button.vedute-dialogue-send[data-locked] {
+  @apply bg-paper-deep text-ink-soft;
+}
+
+/* 聽寫錄音中：麥克風鈕本身變龐貝藍並換成停止圖示（#1025） */
+.vedute-button.vedute-dialogue-mic[aria-pressed="true"]:not(:disabled) {
+  @apply border-caeruleum bg-caeruleum-wash text-caeruleum;
+}
+
+.vedute-button.vedute-dialogue-send svg,
+.vedute-button.vedute-dialogue-mic svg {
+  @apply size-5;
+}
+
+.vedute-button.vedute-dialogue-send:hover:not(:disabled) {
+  @apply bg-chalk-deep text-surface;
 }
 
 .vedute-select-trigger {
@@ -346,6 +415,27 @@ textarea.vedute-input {
   scale: 1 1;
 }
 
+.vedute-menu-item:is(button):hover {
+  @apply bg-paper-deep;
+}
+
+.vedute-menu-item:is(button):focus-visible {
+  @apply outline-2 -outline-offset-2 outline-chalk;
+}
+
+.vedute-menu-item[data-static] {
+  @apply cursor-default;
+}
+
+/* 開關本身已是 44×44 點擊區，列不再加上下內距，才會與其他列同高 */
+.vedute-menu-item[data-switch-row] {
+  @apply py-0;
+}
+
+.vedute-menu-separator {
+  @apply mx-1 my-1 h-px bg-ink-faint;
+}
+
 .vedute-menu-item[data-disabled] {
   @apply cursor-not-allowed text-ink-soft;
 }
@@ -391,6 +481,38 @@ textarea.vedute-input {
 
 .vedute-tab-content {
   @apply type-body;
+}
+
+.vedute-stage-scale {
+  @apply m-0 flex list-none items-start p-0;
+}
+
+/* 段落之間的空隙算在各段的內距裡，滑過時不會落在縫隙、來回收放。 */
+.vedute-stage-step {
+  @apply flex w-6.5 flex-col gap-1 overflow-hidden pr-1.5;
+  transition: width var(--vedute-motion);
+}
+
+.vedute-stage-step:last-child {
+  @apply w-5 pr-0;
+}
+
+.vedute-stage-step-label {
+  @apply whitespace-nowrap opacity-0;
+  transition: opacity var(--vedute-fade);
+}
+
+.vedute-stage-scale:not(:has(> :hover)) > [data-state="current"],
+.vedute-stage-step:hover {
+  @apply w-19.5;
+
+  &:last-child {
+    @apply w-18;
+  }
+
+  & > .vedute-stage-step-label {
+    @apply opacity-100;
+  }
 }
 
 .vedute-status-chip {
@@ -494,6 +616,8 @@ textarea.vedute-input {
   .vedute-input,
   .vedute-tab,
   .vedute-tab::after,
+  .vedute-stage-step,
+  .vedute-stage-step-label,
   .vedute-select-chevron,
   .vedute-select-item::before {
     transition: none;
@@ -516,6 +640,10 @@ textarea.vedute-input {
   @apply -mx-1.5 -my-3.5 inline-flex size-11 shrink-0 cursor-help items-center justify-center align-middle;
 }
 
+.vedute-info-hint[data-standalone] {
+  @apply m-0;
+}
+
 .vedute-info-hint:hover {
   @apply text-ink;
 }
@@ -526,4 +654,10 @@ textarea.vedute-input {
 
 .vedute-info-hint-content {
   @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
+}
+
+.vedute-title-link {
+  /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
+     行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */
+  @apply py-2.5 decoration-chalk decoration-1 underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk;
 }

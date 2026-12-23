@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, FlaskConical, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
 import { ErrorBlock, LoadingBlock, Page } from '@/components/page'
@@ -17,7 +17,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ModelFields, whereLabel } from '@/features/keys/ai-settings-page'
+import { FallbackFields, ModelFields, whereLabel } from '@/features/keys/ai-settings-page'
+import { OffTopicModelForm } from '@/features/keys/off-topic-model-form'
 import { StatusBadge } from '@/features/keys/keys-page'
 import { UsagePanel } from '@/features/keys/usage-panel'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -27,8 +28,6 @@ import type { ModelRef, SystemAiKey, SystemAiOverview } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 const BASE = '/api/admin/system-ai'
-const MAX_FALLBACKS = 3
-const EMPTY: ModelRef = { provider: '', model: '' }
 
 export function SystemAiPage() {
   const t = useT()
@@ -51,7 +50,6 @@ export function SystemAiPage() {
   const settingModel = model ?? overview?.setting?.model ?? ''
   const settingProvider = provider || overview?.setting?.provider || ''
   const fallbacks: ModelRef[] = editedFallbacks ?? overview?.setting?.fallbacks.map((f) => ({ provider: f.provider, model: f.model })) ?? []
-  const updateFallbacks = (change: (list: ModelRef[]) => ModelRef[]) => setEditedFallbacks(change(fallbacks))
   const fallbacksFilled = fallbacks.every((f) => f.provider && f.model.trim())
   const errorWhere = isApiError(error) ? whereLabel(t, error.target) : undefined
 
@@ -145,6 +143,7 @@ export function SystemAiPage() {
           <Tabs defaultValue="model" className="gap-4">
             <TabsList variant="line" aria-label={t('systemAi.tabs')}>
               <TabsTrigger value="model">{t('systemAi.tab.model')}</TabsTrigger>
+              <TabsTrigger value="off-topic">{t('systemAi.tab.offTopic')}</TabsTrigger>
               <TabsTrigger value="keys">{t('systemAi.tab.keys')}</TabsTrigger>
               <TabsTrigger value="usage">{t('systemAi.tab.usage')}</TabsTrigger>
             </TabsList>
@@ -163,77 +162,16 @@ export function SystemAiPage() {
                     if (patch.model !== undefined) setModel(patch.model)
                   }}
                 />
-                <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
-                  <div>
-                    <h3 className="text-base font-medium">{t('aiSettings.fallbacks')}</h3>
-                    <p className="text-muted-foreground text-xs">{t('systemAi.fallbackHelp')}</p>
-                  </div>
-                  {fallbacks.map((f, i) => (
-                    <div key={i} className="space-y-2 rounded-md border p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-sm font-medium">{t('aiSettings.fallbackN', { n: i + 1 })}</h4>
-                        <div className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.moveUp', { n: i + 1 })}
-                            disabled={busy !== undefined || i === 0}
-                            onClick={() =>
-                              updateFallbacks((list) => {
-                                const next = [...list]
-                                ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
-                                return next
-                              })
-                            }
-                          >
-                            <ArrowUp aria-hidden />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.moveDown', { n: i + 1 })}
-                            disabled={busy !== undefined || i === fallbacks.length - 1}
-                            onClick={() =>
-                              updateFallbacks((list) => {
-                                const next = [...list]
-                                ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
-                                return next
-                              })
-                            }
-                          >
-                            <ArrowDown aria-hidden />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t('aiSettings.removeFallback', { n: i + 1 })}
-                            disabled={busy !== undefined}
-                            onClick={() => updateFallbacks((list) => list.filter((_, j) => j !== i))}
-                          >
-                            <X aria-hidden />
-                          </Button>
-                        </div>
-                      </div>
-                      <ModelFields
-                        listPath={`${BASE}/models`}
-                        idPrefix={`sys-fallback-${i + 1}`}
-                        value={f}
-                        providers={overview.providers}
-                        disabled={busy !== undefined}
-                        onChange={(patch) => updateFallbacks((list) => list.map((m, j) => (j === i ? { ...m, ...patch } : m)))}
-                      />
-                    </div>
-                  ))}
-                  {fallbacks.length < MAX_FALLBACKS ? (
-                    <Button type="button" variant="outline" size="sm" disabled={busy !== undefined} onClick={() => updateFallbacks((list) => [...list, EMPTY])}>
-                      <Plus aria-hidden />
-                      {t('aiSettings.addFallback')}
-                    </Button>
-                  ) : null}
-                </section>
+                <FallbackFields
+                  listPath={`${BASE}/models`}
+                  help={t('systemAi.fallbackHelp')}
+                  idPrefix="sys-fallback"
+                  level={3}
+                  value={fallbacks}
+                  providers={overview.providers}
+                  disabled={busy !== undefined}
+                  onChange={setEditedFallbacks}
+                />
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" disabled={busy !== undefined || !settingProvider || !settingModel.trim() || !fallbacksFilled}>
                     {busy === 'model' ? t('systemAi.model.saving') : t('systemAi.model.save')}
@@ -246,6 +184,16 @@ export function SystemAiPage() {
                 </div>
                 <p className="text-muted-foreground text-xs">{t('systemAi.model.note')}</p>
               </form>
+            </TabsContent>
+            <TabsContent value="off-topic" className="space-y-4">
+              <OffTopicModelForm
+                overview={overview}
+                listPath={`${BASE}/models`}
+                busy={busy !== undefined}
+                saving={busy === 'off-topic'}
+                onSave={(value, saved) => void run('off-topic', () => api.put(`${BASE}/off-topic-model`, value), t('systemAi.offTopic.saved'), saved)}
+                onClear={(cleared) => void run('off-topic-clear', () => api.delete(`${BASE}/off-topic-model`), t('systemAi.offTopic.cleared'), cleared)}
+              />
             </TabsContent>
             <TabsContent value="keys" className="space-y-6">
               <section className="space-y-2">

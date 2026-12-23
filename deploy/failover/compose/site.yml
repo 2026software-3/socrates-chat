@@ -1,0 +1,63 @@
+# 精簡站台：app、PostgreSQL、cloudflared。備援 VM 與 msi_cubi 上的演練主站共用。
+# 變數由 lib/common.sh 的 dc() 帶入；要手動操作請用 standbyctl.sh 或 drill-site.sh 的 compose 子命令。
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    env_file: ["${DB_ENV_FILE:?}"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: &logging
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  app:
+    image: ${APP_IMAGE:?}
+    # 映像用 docker save／load 送來，不從任何 registry 拉。
+    pull_policy: never
+    restart: unless-stopped
+    # DATABASE_URL 與資料庫密碼在同一個 db.env，兩邊不會對不上。
+    env_file: ["${APP_ENV_FILE:?}", "${DB_ENV_FILE:?}"]
+    environment:
+      RUN_MIGRATIONS: "true"
+    ports:
+      - "127.0.0.1:${APP_PORT:?}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  # tunnel 的 ingress 在 Cloudflare 後台設定：<網址> → http://app:3000
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:?}
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    # 以 token 檔的擁有者執行，檔案才能維持 600。
+    user: "${TUNNEL_UID:?}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets: [tunnel_token]
+    logging: *logging
+
+secrets:
+  tunnel_token:
+    file: ${TUNNEL_TOKEN_FILE:?}
+
+# 固定在 172.16.0.0/12 內，app 的 TRUSTED_PROXIES 才涵蓋得到 cloudflared。
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?}
+
+volumes:
+  pgdata:

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { companionFigureMessages } from '@/components/vedute/companion/messages'
 import { bookMessages } from '@/features/books/messages'
 import { accountMessages } from '@/features/account/messages'
 import { adminMessages } from '@/features/admin/messages'
@@ -13,6 +14,7 @@ import { complaintMessages } from '@/features/complaints/messages'
 import { voiceMessages } from '@/features/chat/voice/messages'
 import { dashboardMessages } from '@/features/dashboard/messages'
 import { studentMessages } from '@/features/student/messages'
+import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { teacherMessages } from '@/features/teacher/messages'
@@ -25,6 +27,8 @@ const bundles = [
   bookMessages,
   authMessages,
   studentMessages,
+  companionMessages,
+  companionFigureMessages,
   taskMessages,
   purchaseMessages,
   chatMessages,

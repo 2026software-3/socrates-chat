@@ -1,14 +1,14 @@
-//! #635 live behaviour evaluation, synthetic input only. See eval/f635_README.md.
+//! #635 live behaviour evaluation, synthetic input only. See eval/experiments/f635_README.md.
 use std::{error::Error, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::key_pool::KeyPool,
+    ai::pii::MaskingAi,
     ai::{AiRequest, ChatRole, ChatTurn, OpenAiProvider, collect, parse_meta},
     chat::Conversation,
+    chat::dimension_dialogue::{self, IDS},
     config::load_openai_keys,
-    dimension_dialogue::{self, IDS},
-    key_pool::KeyPool,
-    pii::MaskingAi,
 };
 use uuid::Uuid;
 
@@ -80,6 +80,7 @@ fn context(language: &str) -> Conversation {
     let now = chrono::Utc::now();
     Conversation {
         id: Uuid::nil(),
+        conversation_number: 1,
         activity_id: None,
         topic_id: None,
         classroom_id: None,
@@ -190,8 +191,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 .to_owned(),
             ];
-            let prompt =
-                dimension_dialogue::prompt(&context(language), &dimensions(), &covered, &asked);
+            let context = context(language);
+            let tag = dimension_dialogue::note_tag(context.id, &[]);
+            let prompt = dimension_dialogue::prompt_for(&context, &dimensions(), &tag, false);
+            let state = dimension_dialogue::turn_state(&context, &covered, &asked);
             let previous = if case == "missing_dimension" {
                 "Why should long-term planning take priority?"
             } else {
@@ -206,7 +209,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     },
                     ChatTurn {
                         role: ChatRole::User,
-                        content: student[lang_index].into(),
+                        content: format!(
+                            "{}\n\n{}",
+                            student[lang_index],
+                            dimension_dialogue::wrap_note(&tag, &state)
+                        ),
                     },
                 ],
             };

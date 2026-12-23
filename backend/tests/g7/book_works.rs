@@ -15,9 +15,9 @@ async fn creating_an_edition_atomically_creates_its_work(pool: PgPool) {
     assert!(active);
 }
 
-use socrates_chat_backend::book_store::{self, BookData};
-async fn edition(pool: &PgPool, title: &str) -> book_store::Book {
-    book_store::create(
+use socrates_chat_backend::books::store::{self, BookData};
+async fn edition(pool: &PgPool, title: &str) -> store::Book {
+    store::create(
         pool,
         None,
         &BookData {
@@ -37,7 +37,7 @@ async fn topic(pool: &PgPool) -> Uuid {
 async fn select(pool: &PgPool, topic: Uuid, works: &[Uuid]) {
     let mut tx = pool.begin().await.unwrap();
     assert!(
-        book_store::replace_topic_books(&mut tx, topic, works)
+        store::replace_topic_books(&mut tx, topic, works)
             .await
             .unwrap()
     );
@@ -56,11 +56,11 @@ async fn merge_redirects_and_deduplicates_lists_and_preserves_editions(pool: PgP
     .await
     .unwrap();
     let room =
-        socrates_chat_backend::classroom_store::create(&pool, teacher, "合成教室", None, None)
+        socrates_chat_backend::classrooms::store::create(&pool, teacher, "合成教室", None, None)
             .await
             .unwrap()
             .id;
-    let activity = socrates_chat_backend::activity_store::create_with_schedule(
+    let activity = socrates_chat_backend::catalog::activity_store::create_with_schedule(
         &pool,
         room,
         teacher,
@@ -72,7 +72,7 @@ async fn merge_redirects_and_deduplicates_lists_and_preserves_editions(pool: PgP
     .await
     .unwrap();
     assert_eq!(
-        book_store::activity_books(&pool, activity.id, t)
+        store::activity_books(&pool, activity.id, t)
             .await
             .unwrap()
             .len(),
@@ -82,32 +82,25 @@ async fn merge_redirects_and_deduplicates_lists_and_preserves_editions(pool: PgP
     select(&pool, other_topic, &[b.work_id]).await;
     let mut tx = pool.begin().await.unwrap();
     assert!(
-        book_store::merge_works(&mut tx, a.work_id, b.work_id)
+        store::merge_works(&mut tx, a.work_id, b.work_id)
             .await
             .unwrap()
     );
     tx.commit().await.unwrap();
-    assert!(
-        book_store::get_work(&pool, a.work_id)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let list = book_store::topic_books(&pool, t).await.unwrap();
+    assert!(store::get_work(&pool, a.work_id).await.unwrap().is_none());
+    let list = store::topic_books(&pool, t).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].id, b.work_id);
     assert_eq!(list[0].editions.len(), 2);
-    let activity_list = book_store::activity_books(&pool, activity.id, t)
-        .await
-        .unwrap();
+    let activity_list = store::activity_books(&pool, activity.id, t).await.unwrap();
     assert_eq!(activity_list.len(), 1);
     assert_eq!(activity_list[0].id, b.work_id);
     assert_eq!(
-        book_store::topic_books(&pool, other_topic).await.unwrap()[0].id,
+        store::topic_books(&pool, other_topic).await.unwrap()[0].id,
         b.work_id
     );
     assert_eq!(
-        book_store::get(&pool, a.id).await.unwrap().unwrap().title,
+        store::get(&pool, a.id).await.unwrap().unwrap().title,
         "原作品版本"
     );
 }
@@ -119,7 +112,7 @@ async fn move_final_edition_preserves_source_work_and_does_not_add_target_to_lis
     select(&pool, t, &[a.work_id]).await;
     let mut tx = pool.begin().await.unwrap();
     assert_eq!(
-        book_store::move_edition(&mut tx, a.id, b.work_id)
+        store::move_edition(&mut tx, a.id, b.work_id)
             .await
             .unwrap()
             .unwrap()
@@ -127,12 +120,12 @@ async fn move_final_edition_preserves_source_work_and_does_not_add_target_to_lis
         b.work_id
     );
     tx.commit().await.unwrap();
-    let list = book_store::topic_books(&pool, t).await.unwrap();
+    let list = store::topic_books(&pool, t).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].id, a.work_id);
     assert!(list[0].editions.is_empty());
     assert_eq!(
-        book_store::get_work(&pool, b.work_id)
+        store::get_work(&pool, b.work_id)
             .await
             .unwrap()
             .unwrap()
@@ -148,51 +141,37 @@ async fn deletion_removes_work_only_for_final_edition_and_flags_are_independent(
     let t = topic(&pool).await;
     select(&pool, t, &[a.work_id]).await;
     let mut tx = pool.begin().await.unwrap();
-    book_store::merge_works(&mut tx, b.work_id, a.work_id)
+    store::merge_works(&mut tx, b.work_id, a.work_id)
         .await
         .unwrap();
-    book_store::set_work_active(&mut tx, a.work_id, false)
+    store::set_work_active(&mut tx, a.work_id, false)
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    assert!(
-        book_store::get(&pool, a.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_active
-    );
+    assert!(store::get(&pool, a.id).await.unwrap().unwrap().is_active);
     let mut tx = pool.begin().await.unwrap();
-    book_store::set_work_active(&mut tx, a.work_id, true)
+    store::set_work_active(&mut tx, a.work_id, true)
         .await
         .unwrap();
-    book_store::set_active(&mut *tx, a.id, false).await.unwrap();
+    store::set_active(&mut *tx, a.id, false).await.unwrap();
     tx.commit().await.unwrap();
-    let w = book_store::get_work(&pool, a.work_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let w = store::get_work(&pool, a.work_id).await.unwrap().unwrap();
     assert!(w.is_active);
     assert_eq!(w.editions.iter().filter(|e| e.is_active).count(), 1);
-    assert!(!book_store::impact(&pool, a.id).await.unwrap().deletes_work);
-    book_store::delete(&pool, a.id).await.unwrap();
+    assert!(!store::impact(&pool, a.id).await.unwrap().deletes_work);
+    store::delete(&pool, a.id).await.unwrap();
     assert_eq!(
-        book_store::topic_books(&pool, t).await.unwrap()[0]
+        store::topic_books(&pool, t).await.unwrap()[0]
             .editions
             .len(),
         1
     );
-    let impact = book_store::impact(&pool, b.id).await.unwrap();
+    let impact = store::impact(&pool, b.id).await.unwrap();
     assert!(impact.deletes_work);
     assert_eq!(impact.topic_count, 1);
-    book_store::delete(&pool, b.id).await.unwrap();
-    assert!(
-        book_store::get_work(&pool, a.work_id)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(book_store::topic_books(&pool, t).await.unwrap().is_empty());
+    store::delete(&pool, b.id).await.unwrap();
+    assert!(store::get_work(&pool, a.work_id).await.unwrap().is_none());
+    assert!(store::topic_books(&pool, t).await.unwrap().is_empty());
 }
 #[sqlx::test]
 async fn deleting_whole_work_deletes_all_editions_and_list_links(pool: PgPool) {
@@ -201,14 +180,14 @@ async fn deleting_whole_work_deletes_all_editions_and_list_links(pool: PgPool) {
     let t = topic(&pool).await;
     select(&pool, t, &[a.work_id]).await;
     let mut tx = pool.begin().await.unwrap();
-    book_store::merge_works(&mut tx, b.work_id, a.work_id)
+    store::merge_works(&mut tx, b.work_id, a.work_id)
         .await
         .unwrap();
-    assert!(book_store::delete_work(&mut tx, a.work_id).await.unwrap());
+    assert!(store::delete_work(&mut tx, a.work_id).await.unwrap());
     tx.commit().await.unwrap();
-    assert!(book_store::get(&pool, a.id).await.unwrap().is_none());
-    assert!(book_store::get(&pool, b.id).await.unwrap().is_none());
-    assert!(book_store::topic_books(&pool, t).await.unwrap().is_empty());
+    assert!(store::get(&pool, a.id).await.unwrap().is_none());
+    assert!(store::get(&pool, b.id).await.unwrap().is_none());
+    assert!(store::topic_books(&pool, t).await.unwrap().is_empty());
 }
 
 #[sqlx::test]
@@ -219,35 +198,33 @@ async fn inactive_or_empty_work_can_be_retained_but_not_added_to_new_lists(pool:
     let second = topic(&pool).await;
     select(&pool, first, &[a.work_id]).await;
     let mut tx = pool.begin().await.unwrap();
-    book_store::set_active(&mut *tx, a.id, false).await.unwrap();
+    store::set_active(&mut *tx, a.id, false).await.unwrap();
     assert!(
-        !book_store::replace_topic_books(&mut tx, second, &[a.work_id])
+        !store::replace_topic_books(&mut tx, second, &[a.work_id])
             .await
             .unwrap()
     );
     assert!(
-        book_store::replace_topic_books(&mut tx, first, &[a.work_id])
+        store::replace_topic_books(&mut tx, first, &[a.work_id])
             .await
             .unwrap()
     );
-    book_store::move_edition(&mut tx, a.id, b.work_id)
+    store::move_edition(&mut tx, a.id, b.work_id).await.unwrap();
+    assert!(
+        !store::replace_topic_books(&mut tx, second, &[a.work_id])
+            .await
+            .unwrap()
+    );
+    assert!(
+        store::replace_topic_books(&mut tx, first, &[a.work_id])
+            .await
+            .unwrap()
+    );
+    store::set_work_active(&mut tx, b.work_id, false)
         .await
         .unwrap();
     assert!(
-        !book_store::replace_topic_books(&mut tx, second, &[a.work_id])
-            .await
-            .unwrap()
-    );
-    assert!(
-        book_store::replace_topic_books(&mut tx, first, &[a.work_id])
-            .await
-            .unwrap()
-    );
-    book_store::set_work_active(&mut tx, b.work_id, false)
-        .await
-        .unwrap();
-    assert!(
-        !book_store::replace_topic_books(&mut tx, second, &[b.work_id])
+        !store::replace_topic_books(&mut tx, second, &[b.work_id])
             .await
             .unwrap()
     );

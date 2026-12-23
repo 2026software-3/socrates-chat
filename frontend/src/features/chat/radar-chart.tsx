@@ -1,3 +1,5 @@
+import type { Ref } from 'react'
+import { ExplorationChart } from './exploration-chart'
 import { StanceRadar } from './stance-radar'
 import { useI18n, useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -74,11 +76,12 @@ function RadarChart({ axes, label }: { axes: Axis[]; label: string }) {
   )
 }
 
-export function RadarResult({ radar }: { radar: RadarView }) {
+export function RadarResult({ radar, detailsRef }: { radar: RadarView; detailsRef?: Ref<HTMLElement> }) {
   const t = useT()
   const { lang } = useI18n()
   const axes = toAxes(radar, lang)
-  if (radar.scale === 'stance') return <StanceRadar radar={radar} />
+  if (radar.exploration) return <ExplorationChart view={radar.exploration} />
+  if (radar.scale === 'stance') return <StanceRadar radar={radar} detailsRef={detailsRef} />
 
   if (!axes) {
     return (
@@ -95,16 +98,16 @@ export function RadarResult({ radar }: { radar: RadarView }) {
         <RadarChart axes={axes} label={t('chat.radar.chartLabel', { max: MAX })} />
         <figcaption>
           <ul className="space-y-2">
-            {axes.map((axis) => (
+            {axes.map((axis, index) => (
               <li key={axis.id}>
-                <details className="rounded-lg border p-3">
-                  <summary className="cursor-pointer text-sm font-medium break-words">
+                <details className="rounded-lg border px-3 open:pb-3">
+                  <summary ref={index === 0 ? detailsRef : undefined} className="min-h-11 cursor-pointer py-3 text-sm font-medium break-words">
                     <span>{axis.name}</span>
                     <span className="text-muted-foreground ml-2 font-normal">
                       {t('chat.radar.score', { value: axis.score, max: MAX })}
                     </span>
                   </summary>
-                  <p className="mt-2 text-sm break-words whitespace-pre-wrap">{axis.description}</p>
+                  <p className="text-sm break-words whitespace-pre-wrap">{axis.description}</p>
                 </details>
               </li>
             ))}

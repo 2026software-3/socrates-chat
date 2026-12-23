@@ -15,7 +15,7 @@ import { chatFeature } from '@/features/chat'
 import { complaintsFeature } from '@/features/complaints'
 import { dashboardFeature } from '@/features/dashboard'
 import { studentFeature } from '@/features/student'
-import { AvailablePage } from '@/features/student/available-page'
+import { MyClassroomsPage } from '@/features/student/my-classrooms-page'
 import { teacherFeature } from '@/features/teacher'
 import { useT } from '@/i18n'
 import type { Roles } from '@/lib/types'
@@ -84,9 +84,11 @@ function RequireAccess({ access, children }: { access: Access; children: ReactNo
 
 function Home() {
   const auth = useAuth()
+  const { hash, search } = useLocation()
   if (auth.status === 'authed' && isOpsAdmin(auth.me.roles)) return <Navigate to="/admin" replace />
   if (auth.status === 'authed' && !participates(auth.me.roles)) return <Navigate to="/teacher/classrooms" replace />
-  return <AvailablePage />
+  if (hash === '#practice') return <Navigate to={`/practice${search}`} replace />
+  return <MyClassroomsPage />
 }
 
 function NotFoundPage() {

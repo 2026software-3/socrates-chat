@@ -1,0 +1,53 @@
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
+
+// CI has no GPU; recent Chromium only falls back to software WebGL when asked.
+test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
+
+test('turns the figure and changes its parts', async ({ page }) => {
+  await page.goto('/__design/companion')
+  const figure = page.getByRole('slider', { name: /蘇格拉底/ })
+  // The first visit compiles Three.js, which can take longer than an assertion waits.
+  await figure.waitFor()
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'companion-default.png')
+
+  await page.getByRole('button', { name: '向右轉' }).click()
+  await expect(figure).toHaveAttribute('aria-valuenow', '45')
+  await figure.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(figure).toHaveAttribute('aria-valuenow', '30')
+
+  const box = (await figure.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 100)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 4, box.y + 100)
+  await page.mouse.up()
+  await expect(figure).toHaveAttribute('aria-valuenow', '300')
+  await figure.press('Home')
+
+  for (const [slot, part] of [['衣服', 'top_06'], ['鞋子', 'sneakers'], ['配件', 'round'], ['帽子', 'olive_wreath']] as const) {
+    await page.getByRole('combobox', { name: slot }).click()
+    await page.getByRole('option', { name: part }).click()
+  }
+  await page.getByRole('combobox', { name: '帽子' }).blur()
+  await expectScreenshot(page, 'companion-dressed.png')
+
+  // Pages choose the height; the figure must stay inside it.
+  await page.locator('[data-slot="companion"]').evaluate((element: HTMLElement) => { element.style.height = '240px' })
+  await expect.poll(async () => (await figure.boundingBox())!.height).toBeLessThanOrEqual(240)
+})
+
+test('shows a still picture without WebGL 2', async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null
+  })
+  await page.goto('/__design/companion')
+  await page.getByRole('img', { name: '蘇格拉底預設造型' }).waitFor()
+  await expect(page.getByText(/無法顯示 3D/)).toBeVisible()
+  await expect(page.getByRole('slider')).toHaveCount(0)
+  const box = (await page.locator('[data-slot="companion"]').boundingBox())!
+  const note = (await page.getByText(/無法顯示 3D/).boundingBox())!
+  expect(note.y + note.height).toBeLessThanOrEqual(box.y + box.height)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'companion-still.png')
+})

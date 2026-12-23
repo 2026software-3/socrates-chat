@@ -70,8 +70,8 @@ export function ClassroomAiSettingsPage() {
 
 export function whereLabel(t: ReturnType<typeof useT>, target: string | undefined): string | undefined {
   if (target === 'primary') return t('aiSettings.primary')
-  const m = /^fallback_(\d)$/.exec(target ?? '')
-  return m ? t('aiSettings.fallbackN', { n: m[1] }) : undefined
+  const number = /^fallback_(\d)$/.exec(target ?? '')?.[1]
+  return number === undefined ? undefined : t('aiSettings.fallbackN', { n: number })
 }
 
 function SettingsForm({
@@ -117,14 +117,6 @@ function SettingsForm({
   const missingKey = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !haveKey.has(p)))]
   const needConfirm = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !settings.confirmed_providers.includes(p)))]
   const canSave = !archived && !saving && filled && missingKey.length === 0 && (needConfirm.length === 0 || confirmed)
-
-  const update = (i: number, patch: Partial<ModelRef>) => setFallbacks((f) => f.map((m, j) => (j === i ? { ...m, ...patch } : m)))
-  const move = (i: number, d: -1 | 1) =>
-    setFallbacks((f) => {
-      const next = [...f]
-      ;[next[i], next[i + d]] = [next[i + d], next[i]]
-      return next
-    })
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -184,57 +176,7 @@ function SettingsForm({
         onChange={(patch) => setPrimary((p) => ({ ...p, ...patch }))}
       />
 
-      <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
-        <div>
-          <h2 className="text-base font-medium">{t('aiSettings.fallbacks')}</h2>
-          <p className="text-muted-foreground text-xs">{t('aiSettings.fallbackHelp')}</p>
-        </div>
-        {fallbacks.map((m, i) => (
-          <div key={i} className="space-y-2 rounded-md border p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-medium">{t('aiSettings.fallbackN', { n: i + 1 })}</h3>
-              <div className="flex gap-1">
-                <Button type="button" variant="ghost" size="icon-sm" aria-label={t('aiSettings.moveUp', { n: i + 1 })} disabled={archived || i === 0} onClick={() => move(i, -1)}>
-                  <ArrowUp aria-hidden />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('aiSettings.moveDown', { n: i + 1 })}
-                  disabled={archived || i === fallbacks.length - 1}
-                  onClick={() => move(i, 1)}
-                >
-                  <ArrowDown aria-hidden />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t('aiSettings.removeFallback', { n: i + 1 })}
-                  disabled={archived}
-                  onClick={() => setFallbacks((f) => f.filter((_, j) => j !== i))}
-                >
-                  <X aria-hidden />
-                </Button>
-              </div>
-            </div>
-            <ModelFields
-              idPrefix={`fallback-${i + 1}`}
-              value={m}
-              providers={providers}
-              disabled={archived}
-              onChange={(patch) => update(i, patch)}
-            />
-          </div>
-        ))}
-        {fallbacks.length < MAX_FALLBACKS ? (
-          <Button type="button" variant="outline" size="sm" disabled={archived} onClick={() => setFallbacks((f) => [...f, EMPTY])}>
-            <Plus aria-hidden />
-            {t('aiSettings.addFallback')}
-          </Button>
-        ) : null}
-      </section>
+      <FallbackFields help={t('aiSettings.fallbackHelp')} value={fallbacks} providers={providers} disabled={archived} onChange={setFallbacks} />
 
       <p className="text-muted-foreground text-xs">{t('aiSettings.disclaimer')}</p>
 
@@ -280,6 +222,94 @@ function SettingsForm({
         {saving ? t('aiSettings.saving') : t('aiSettings.save')}
       </Button>
     </form>
+  )
+}
+
+/** 有順序的備援模型清單：新增、移除、調整順序。教室設定、系統 AI 與離題檢查共用。 */
+export function FallbackFields({
+  listPath,
+  help,
+  idPrefix = 'fallback',
+  level = 2,
+  value,
+  providers,
+  disabled,
+  onChange,
+}: {
+  listPath?: string
+  help: string
+  idPrefix?: string
+  /** 區段標題的層級；每個備援的標題再低一層 */
+  level?: 2 | 3
+  value: ModelRef[]
+  providers: AiProvider[]
+  disabled: boolean
+  onChange: (value: ModelRef[]) => void
+}) {
+  const t = useT()
+  const Title = level === 2 ? 'h2' : 'h3'
+  const ItemTitle = level === 2 ? 'h3' : 'h4'
+  const swap = (i: number, j: number) => {
+    const next = [...value]
+    const [a, b] = [next[i], next[j]]
+    if (!a || !b) return
+    next[i] = b
+    next[j] = a
+    onChange(next)
+  }
+  return (
+    <section className="space-y-3" aria-label={t('aiSettings.fallbacks')}>
+      <div>
+        <Title className="text-base font-medium">{t('aiSettings.fallbacks')}</Title>
+        <p className="text-muted-foreground text-xs">{help}</p>
+      </div>
+      {value.map((m, i) => (
+        <div key={i} className="space-y-2 rounded-md border p-3">
+          <div className="flex items-center justify-between gap-2">
+            <ItemTitle className="text-sm font-medium">{t('aiSettings.fallbackN', { n: i + 1 })}</ItemTitle>
+            <div className="flex gap-1">
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={t('aiSettings.moveUp', { n: i + 1 })} disabled={disabled || i === 0} onClick={() => swap(i, i - 1)}>
+                <ArrowUp aria-hidden />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('aiSettings.moveDown', { n: i + 1 })}
+                disabled={disabled || i === value.length - 1}
+                onClick={() => swap(i, i + 1)}
+              >
+                <ArrowDown aria-hidden />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t('aiSettings.removeFallback', { n: i + 1 })}
+                disabled={disabled}
+                onClick={() => onChange(value.filter((_, j) => j !== i))}
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          </div>
+          <ModelFields
+            listPath={listPath}
+            idPrefix={`${idPrefix}-${i + 1}`}
+            value={m}
+            providers={providers}
+            disabled={disabled}
+            onChange={(patch) => onChange(value.map((old, j) => (j === i ? { ...old, ...patch } : old)))}
+          />
+        </div>
+      ))}
+      {value.length < MAX_FALLBACKS ? (
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange([...value, EMPTY])}>
+          <Plus aria-hidden />
+          {t('aiSettings.addFallback')}
+        </Button>
+      ) : null}
+    </section>
   )
 }
 

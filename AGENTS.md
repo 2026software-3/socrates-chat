@@ -89,7 +89,7 @@ uvx ruff format --check            # 格式檢查（要自動整理改用 uvx ru
   - [ ] 375、768、1440 三種寬度的基準截圖與 Figma 節點對照過
   - [ ] axe 沒有 serious、critical 違規（S-11.6）
   - [ ] 只用 token 與 Vedute 元件，CI 全綠（本機只跑 lint、typecheck、改到的測試與受影響的 e2e spec，見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)「本機跑什麼、交給 CI 跑什麼」）
-- **不能做的事**：新增或更換主要依賴（需先經規格討論）；把 `.claude/` 或個人 agent 設定加進版控（共用規則只寫在本檔與 `docs/`）；照抄原型或 Figma 的示意文字取代真實資料與 i18n。
+- **不能做的事**：新增或更換主要依賴（需先經規格討論；學生的任務、成就、點數、商店與換裝例外，條件見 `docs/specs/decisions.md` S-11）；把 `.claude/` 或個人 agent 設定加進版控（共用規則只寫在本檔與 `docs/`）；照抄原型或 Figma 的示意文字取代真實資料與 i18n。
 
 ## 架構邊界
 

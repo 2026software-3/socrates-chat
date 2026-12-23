@@ -56,15 +56,31 @@ export type TopicProgress = {
   summary_ready: boolean
 }
 
-export type StudentActivity = Activity & { title_pending?: boolean; description_pending?: boolean; classroom_name: string; topics: TopicProgress[]; completed: boolean }
+export type StudentActivity = Activity & {
+  title_pending?: boolean
+  description_pending?: boolean
+  classroom_name: string
+  publisher_name?: string | null
+  topics: TopicProgress[]
+  completed: boolean
+}
 
-export type Available = { activities: StudentActivity[]; topics: Topic[] }
+export type StudentCatalogTopic = Topic & {
+  /** 題目書單中可用的書目數。 */
+  book_count: number
+  /** 本人對這題的個人練習場數，含已封存。 */
+  practice_count: number
+}
+
+export type Available = { activities: StudentActivity[]; topics: StudentCatalogTopic[] }
 
 export type ConversationStatus = 'active' | 'ended'
 
 export type Conversation = {
   title_pending?: boolean
   id: string
+  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  conversation_number: number
   activity_id: string | null
   activity_title: string | null
   topic_id: string | null
@@ -162,7 +178,21 @@ export type LocalizedText = { zh_tw: string; en: string; es: string }
 
 export type RadarDimension = { id: string; name: LocalizedText; description: LocalizedText }
 
+export type ExplorationView = {
+  /** null: uncapped axis evidence; absent: legacy cap 100. */
+  axis_cap?: number | null
+  schema_version: string
+  parameter_version: string | null
+  status: 'complete' | 'partial' | 'unavailable'
+  experimental: boolean
+  axes: { branch_id: string; label: string; score: number; debt: number; stance_summary: string; evidence_refs: string[]; status: 'active' | 'superseded' }[]
+  remaining_questions: { id: string; branch_id: string; question: string; critical: boolean }[]
+  termination_reason: string | null
+}
+
 export type RadarView = {
+  exploration?: ExplorationView
+  /** Absent only for older servers; stance allows unknown (omitted) dimension scores. */
   scale?: 'legacy' | 'stance'
   status: RadarStatus
   retryable: boolean
@@ -368,6 +398,16 @@ export type ClassroomAiSettings = {
   pending_job?: string | null
 }
 
+export type StudentBook = {
+  id: string
+  title: string
+  authors: string | null
+  isbn: string | null
+  source_url: string | null
+  description: string | null
+  recommendation_note: string | null
+}
+
 export type SystemAiKey = {
   id: string
   provider: string
@@ -382,6 +422,13 @@ export type SystemAiKey = {
   unreported_requests_30d: number
 }
 
+export interface OffTopicModelItem {
+  provider: string
+  provider_name: string
+  model: string
+  method: 'decisions' | 'json'
+}
+
 export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
@@ -393,6 +440,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: (OffTopicModelItem & { fallbacks: OffTopicModelItem[] }) | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

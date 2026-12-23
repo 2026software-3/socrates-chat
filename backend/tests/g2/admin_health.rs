@@ -5,7 +5,9 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
-use socrates_chat_backend::{AppState, app, diagnostics, service_monitor::MonitoredService};
+use socrates_chat_backend::{
+    AppState, app, observability::diagnostics, observability::service_monitor::MonitoredService,
+};
 use sqlx::PgPool;
 
 const HEALTH: &str = "/api/admin/health";

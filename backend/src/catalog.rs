@@ -1,4 +1,8 @@
-use crate::topic_translations::{Translations, prepare};
+pub mod activity_store;
+pub mod topic_dimensions;
+pub mod topic_translations;
+
+use crate::catalog::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -15,14 +19,13 @@ use crate::{
     accounts::{
         DeleteSpec, audit, clean_reason, confirmation, delete_with_audit, ensure_confirmed,
     },
-    activity_store,
     auth::{RequireStudent, RequireTeacher},
     classrooms::{ClassroomFilter, filtered_classroom, visible_classroom},
     error::ApiError,
     pagination::{self, Page, Pagination},
 };
 
-pub use crate::activity_store::Activity;
+pub use crate::catalog::activity_store::Activity;
 
 /// PATCH 的三態欄位：沒帶＝`None`（保留）、`null`＝`Some(None)`（清除）、有值＝`Some(Some(v))`。
 pub(crate) fn nullable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -167,7 +170,7 @@ pub(crate) async fn create_topic_for_teacher(
     Json(b): Json<NewTopic>,
 ) -> Result<(StatusCode, Json<Topic>), ApiError> {
     let created = insert_topic(&state, b).await?;
-    crate::topic_dimensions::spawn(&state, created.1.0.id, &user.user.language);
+    crate::catalog::topic_dimensions::spawn(&state, created.1.0.id, &user.user.language);
     Ok(created)
 }
 
@@ -219,7 +222,7 @@ pub(crate) async fn update_topic_for_teacher(
     let updated = patch_topic(&state, id, p).await?;
     if text_changed {
         // 題目文字改了而維度還沒鎖定時，舊維度已被清掉，重新產生。
-        crate::topic_dimensions::spawn(&state, id, &user.user.language);
+        crate::catalog::topic_dimensions::spawn(&state, id, &user.user.language);
     }
     Ok(updated)
 }
@@ -560,7 +563,7 @@ pub(crate) async fn create_activity(
     validate_not_past((b.opens_at, b.closes_at), (None, None))?;
     validate_schedule(b.opens_at, b.closes_at)?;
     let mut tx = state.pool.begin().await?;
-    crate::book_store::lock_catalog(&mut tx).await?;
+    crate::books::store::lock_catalog(&mut tx).await?;
     crate::classrooms::ensure_writable(&mut *tx, classroom.id).await?;
     let a = activity_store::create_with_schedule(
         &mut *tx,
@@ -610,7 +613,7 @@ pub(crate) async fn update_activity(
     // 鎖住活動列再檢查對話：開始對話時會以 FOR SHARE 鎖同一列，
     // 所以「檢查沒有對話」與「更換題目」之間不會有新對話插進來。
     let mut tx = state.pool.begin().await?;
-    crate::book_store::lock_catalog(&mut tx).await?;
+    crate::books::store::lock_catalog(&mut tx).await?;
     type CurrentSchedule = (Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
     let current: Option<CurrentSchedule> = sqlx::query_as(
         "SELECT a.classroom_id, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
@@ -674,7 +677,7 @@ pub(crate) async fn update_activity(
             }
 
             // 保留未移除的題目列及其獨立書單；新增題目由資料庫 trigger 複製預設書單。
-            crate::book_store::sync_activity_topics(&mut tx, id, &new_ids).await?;
+            crate::books::store::sync_activity_topics(&mut tx, id, &new_ids).await?;
         }
     }
 
@@ -891,7 +894,19 @@ pub(crate) struct Available {
     /// 教師指定的活動：已發布，且在學生所屬教室的名單內
     activities: Vec<activity_store::StudentActivity>,
     /// 題目庫中已啟用的題目
-    topics: Vec<Topic>,
+    topics: Vec<CatalogTopic>,
+}
+
+/// 學生看到的題目：題目本身加上個人練習題目列的兩個數字（#858）；教師題目庫不回傳。
+#[derive(Serialize, FromRow, utoipa::ToSchema)]
+pub(crate) struct CatalogTopic {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    topic: Topic,
+    /// 預設書單中可用的作品數：作品啟用，且至少有一個啟用的版本
+    book_count: i64,
+    /// 本人對這題的個人練習場數，含已封存；活動對話與已刪除的對話不算
+    practice_count: i64,
 }
 
 #[derive(Deserialize)]
@@ -925,13 +940,28 @@ pub(crate) async fn available(
     let language = display_language(query.language.as_deref(), &cu.user.language)?;
     let (mut activities, mut topics) = tokio::try_join!(
         activity_store::list_published_with_progress(&state.pool, cu.user.id),
-        sqlx::query_as::<_, Topic>(
-            "SELECT id, title, description, is_active, guiding_questions, translations FROM topics
-             WHERE is_active ORDER BY created_at, id",
+        sqlx::query_as::<_, CatalogTopic>(
+            "SELECT t.id, t.title, t.description, t.is_active, t.guiding_questions, t.translations,
+                    COALESCE(b.n, 0) AS book_count, COALESCE(p.n, 0) AS practice_count
+             FROM topics t
+             LEFT JOIN (
+                 SELECT tb.topic_id, count(*) AS n
+                 FROM topic_books tb JOIN book_works w ON w.id = tb.book_id
+                 WHERE w.is_active
+                   AND EXISTS (SELECT 1 FROM books e WHERE e.work_id = w.id AND e.is_active)
+                 GROUP BY tb.topic_id
+             ) b ON b.topic_id = t.id
+             LEFT JOIN (
+                 SELECT topic_id, count(*) AS n FROM conversations
+                 WHERE user_id = $1 AND activity_id IS NULL
+                 GROUP BY topic_id
+             ) p ON p.topic_id = t.id
+             WHERE t.is_active ORDER BY t.created_at, t.id",
         )
+        .bind(cu.user.id)
         .fetch_all(&state.pool),
     )?;
-    for topic in &mut topics {
+    for CatalogTopic { topic, .. } in &mut topics {
         let all = std::mem::take(&mut topic.translations);
         if language == "zh-TW" {
             continue;
@@ -950,7 +980,8 @@ pub(crate) async fn available(
             }
         }
     }
-    let by_id: std::collections::HashMap<_, _> = topics.iter().map(|t| (t.id, t)).collect();
+    let by_id: std::collections::HashMap<_, _> =
+        topics.iter().map(|t| (t.topic.id, &t.topic)).collect();
     for activity in &mut activities {
         let all = std::mem::take(&mut activity.activity.translations);
         if language != "zh-TW" {

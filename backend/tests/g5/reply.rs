@@ -156,7 +156,7 @@ async fn english_conversation_uses_an_english_prompt_and_version(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(version, "v1.24/en");
+    assert_eq!(version, "v1.25/en");
 }
 
 #[sqlx::test]
@@ -233,6 +233,29 @@ async fn mid_stream_failure_is_not_retried_and_discards_partial(pool: PgPool) {
     assert_eq!(events.last().unwrap().0, "error");
     assert_eq!(s.ai.request_count(), 1);
     assert_eq!(detail(&s).await["messages"].as_array().unwrap().len(), 1);
+}
+
+/// 分隔標記已出現（回覆已完整）後才中斷：學生已讀到整段回覆，照常保存、不重試，只缺 META。
+#[sqlx::test]
+async fn failure_after_the_meta_marker_keeps_the_complete_reply(pool: PgPool) {
+    let s = setup(
+        pool,
+        vec![
+            FailAfter(vec![
+                "你說的「正義」",
+                "是什麼意思？\n<<<META>>>\n",
+                "{\"question_",
+            ]),
+            Reply(REPLY.to_vec()),
+        ],
+    )
+    .await;
+    let events = say(&s, "嗨").await;
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    assert_eq!(s.ai.request_count(), 1);
+    let messages = detail(&s).await["messages"].clone();
+    assert_eq!(messages.as_array().unwrap().len(), 2);
+    assert_eq!(messages[1]["content"], "你說的「正義」是什麼意思？");
 }
 
 #[sqlx::test]
@@ -626,4 +649,57 @@ async fn posting_a_message_holds_the_claim_until_the_reply_finishes(pool: PgPool
             .await
             .unwrap();
     assert!(g.is_none());
+}
+
+/// 詳情要先讀對話列、再讀訊息：回覆若在兩次讀取之間寫入，訊息一定已含那則回覆，
+/// 不會出現對話列已收斂、訊息卻還停在學生那一則的組合。用 `topics` 的鎖讓對話列查詢停住，
+/// 在這段期間寫入 AI 回覆並把對話標成可收斂，再看詳情回傳的兩者是否一致。
+#[sqlx::test]
+async fn detail_never_returns_conversation_state_newer_than_its_messages(pool: PgPool) {
+    // 連線數要夠讓詳情的各查詢同時取得連線，否則平行讀取也會因排隊而碰巧依序執行
+    let wide = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(8)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = test_app(wide);
+    let a = seed_actors(&app).await;
+    let conv = start_conversation(&app, &a).await;
+    seed_student_message(&pool, &conv, "我覺得要看結果").await;
+    let id: uuid::Uuid = conv.parse().unwrap();
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE topics IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let reading = tokio::spawn({
+        let app = app.clone();
+        let student = a.student.clone();
+        let path = format!("/api/conversations/{conv}");
+        async move { json_body(send(&app, get(&path, Some(&student))).await).await }
+    });
+    wait_until_blocked_on_lock(&pool).await;
+    sqlx::query("INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'ai', $2)")
+        .bind(id)
+        .bind("那你會怎麼權衡不同人的結果？")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE conversations SET converge_ready = true WHERE id = $1")
+        .bind(id)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    writer.commit().await.unwrap();
+
+    let detail = reading.await.unwrap();
+    assert_eq!(detail["converge_ready"], true);
+    let roles: Vec<&str> = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["student", "ai"]);
 }

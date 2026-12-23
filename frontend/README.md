@@ -49,6 +49,10 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`。
 4. 用 `renderApp`＋`mockMe`＋`server.use(http.get(...))` 寫測試；沒被處理的請求會直接讓測試失敗。
 
+### 3D 蘇格拉底
+
+元件用法、新增部件與產生縮圖見 [`src/components/vedute/companion/README.md`](src/components/vedute/companion/README.md)；開發時在 `/__design/companion` 試穿。
+
 ### 測試
 
 - 先寫會失敗的測試（AGENTS.md：SDD + TDD）。
@@ -77,8 +81,9 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 
 #### 基準截圖
 
-- 只有 `*-linux.png` 進版控；CI（`.github/workflows/ci.yml` 的 frontend job）在同一個 Docker image（`linux/amd64`）裡比對，
-  不會因為作業系統或字型不同而誤判。CI 不會寫入新的基準：缺基準或有差異都會失敗，報告、trace 與差異圖會上傳成 `playwright-report` artifact。
+- 只有 `*-linux.png` 進版控；CI（`.github/workflows/ci.yml` 的 `frontend-e2e` job）在同一個 Docker image（`linux/amd64`）裡比對，
+  不會因為作業系統或字型不同而誤判。CI 不會寫入新的基準：缺基準或有差異都會失敗，報告、trace 與差異圖會上傳成 artifact。
+  CI 把整套分成 3 台並行（`--shard`），artifact 是 `playwright-report-<第幾台>`；多台同時失敗時每一份都要看。
 - 畫面**有意**改變時更新基準，並在 PR 裡說明：
 
   ```bash

@@ -8,12 +8,13 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
-    ai_providers::{
+    ai::providers::{
         KeyCheck, KeyVerifier, ListUnavailable, ModelCheckError, ModelLister, ModelVerifier,
         Provider,
     },
     app,
-    teacher_key_crypto::KeyCipher,
+    off_topic::Method,
+    teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
 
@@ -67,6 +68,20 @@ impl ModelVerifier for Fake {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    async fn verify_off_topic_model(
+        &self,
+        p: &Provider,
+        model: &str,
+        key: &str,
+    ) -> Result<Method, ModelCheckError> {
+        self.verify_model(p, model, key).await?;
+        Ok(if model.contains("decision") {
+            Method::Decisions
+        } else {
+            Method::Json
+        })
     }
 }
 
@@ -548,9 +563,11 @@ async fn system_usage_is_listed_by_model_for_admins_only(pool: PgPool) {
         ("gpt-a", Some((1, 1))),
         ("gpt-b", None),
     ] {
-        socrates_chat_backend::system_key_store::record_usage(&pool, id, "openai", model, tokens)
-            .await
-            .unwrap();
+        socrates_chat_backend::system_ai::key_store::record_usage(
+            &pool, id, "openai", model, tokens,
+        )
+        .await
+        .unwrap();
     }
     let (_, v) = call(
         &app,
@@ -732,4 +749,139 @@ async fn fallback_errors_name_which_entry_failed_and_nothing_is_saved(pool: PgPo
         .await
         .unwrap();
     assert_eq!(n, 0);
+}
+
+const OFF_TOPIC: &str = "/api/admin/system-ai/off-topic-model";
+
+#[sqlx::test]
+async fn admin_chooses_any_provider_and_model_for_the_off_topic_check(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    let put = async |provider: &str, model: &str| {
+        let body = json!({"provider": provider, "model": model});
+        call(&app, "PUT", OFF_TOPIC, Some(&a.admin), Some(body)).await
+    };
+    let (s, r) = put("gemini", "gemini-decision-2").await;
+    assert_eq!(
+        (s, code(&r)),
+        (StatusCode::BAD_REQUEST, "no_key_for_provider")
+    );
+    let (s, r) = put("nope", "x").await;
+    assert_eq!((s, code(&r)), (StatusCode::BAD_REQUEST, "invalid_provider"));
+
+    add(&app, &a.admin, "gemini", KEY_A).await;
+    add(&app, &a.admin, "openai", KEY_B).await;
+    let (s, r) = put("gemini", " gemini-decision-2 ").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(r["off_topic_enabled"], false);
+    assert_eq!(
+        r["off_topic_model"],
+        json!({"provider": "gemini", "provider_name": "Google Gemini", "model": "gemini-decision-2", "method": "decisions", "fallbacks": []})
+    );
+    let (_, r) = put("openai", "gpt-small").await;
+    assert_eq!(r["off_topic_model"]["method"], "json");
+    assert_eq!(
+        *fake.model_calls.lock().unwrap(),
+        [
+            ("gemini".into(), "gemini-decision-2".into(), KEY_A.into()),
+            ("openai".into(), "gpt-small".into(), KEY_B.into())
+        ]
+    );
+
+    // 驗證沒過就保留原設定
+    *fake.model_failure.lock().unwrap() = Some(ModelCheckError::ModelNotFound);
+    let (s, r) = put("gemini", "missing").await;
+    assert_eq!((s, code(&r)), (StatusCode::BAD_REQUEST, "model_not_found"));
+    let (_, r) = call(&app, "GET", BASE, Some(&a.admin), None).await;
+    assert_eq!(r["off_topic_model"]["model"], "gpt-small");
+    assert_eq!(r["setting"], Value::Null);
+
+    for _ in 0..2 {
+        let (s, r) = call(&app, "DELETE", OFF_TOPIC, Some(&a.admin), None).await;
+        assert_eq!((s, &r["off_topic_model"]), (StatusCode::OK, &Value::Null));
+    }
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action || ':' || target_email FROM audit_logs WHERE action LIKE 'off_topic_%' ORDER BY created_at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions,
+        [
+            "off_topic_model_set:gemini",
+            "off_topic_model_set:openai",
+            "off_topic_model_cleared:openai"
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn only_admins_can_choose_the_off_topic_model(pool: PgPool) {
+    let app = build(pool, true, Arc::new(Fake::default()));
+    let a = seed_actors(&app).await;
+    for method in ["PUT", "DELETE"] {
+        let body = (method == "PUT").then(|| json!({"provider": "gemini", "model": "m"}));
+        let (s, _) = call(&app, method, OFF_TOPIC, None, body.clone()).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        for cookie in [&a.student, &a.teacher] {
+            let (s, _) = call(&app, method, OFF_TOPIC, Some(cookie), body.clone()).await;
+            assert_eq!(s, StatusCode::FORBIDDEN);
+        }
+    }
+}
+
+#[sqlx::test]
+async fn off_topic_fallbacks_are_verified_ordered_and_replaced_as_a_whole(pool: PgPool) {
+    let fake = Arc::new(Fake::default());
+    let app = build(pool.clone(), true, fake.clone());
+    let a = seed_actors(&app).await;
+    add(&app, &a.admin, "gemini", KEY_A).await;
+    add(&app, &a.admin, "openai", KEY_B).await;
+    let put = async |fallbacks: Value| {
+        let body =
+            json!({"provider": "gemini", "model": "gemini-decision-2", "fallbacks": fallbacks});
+        call(&app, "PUT", OFF_TOPIC, Some(&a.admin), Some(body)).await
+    };
+    let saved = json!([
+        {"provider": "openai", "provider_name": "OpenAI", "model": "gpt-small", "method": "json"},
+        {"provider": "gemini", "provider_name": "Google Gemini", "model": "gemini-decision-1", "method": "decisions"}
+    ]);
+    let (s, r) = put(json!([
+        {"provider": "openai", "model": " gpt-small "},
+        {"provider": "gemini", "model": "gemini-decision-1"}
+    ]))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["off_topic_model"]["model"], "gemini-decision-2");
+    assert_eq!(r["off_topic_model"]["fallbacks"], saved);
+    assert_eq!(fake.model_calls.lock().unwrap().len(), 3);
+
+    // 任何一個有問題都不儲存，並指出是哪一個
+    let x = json!({"provider": "openai", "model": "x"});
+    let (s, r) = put(json!([x, x, x, x])).await;
+    assert_eq!(
+        (s, code(&r)),
+        (StatusCode::BAD_REQUEST, "too_many_fallbacks")
+    );
+    let (s, r) = put(json!([x, {"provider": "deepseek", "model": "ds"}])).await;
+    assert_eq!(
+        (s, code(&r)),
+        (StatusCode::BAD_REQUEST, "no_key_for_provider")
+    );
+    assert_eq!(r["error"]["target"], "fallback_2");
+    let (_, r) = call(&app, "GET", BASE, Some(&a.admin), None).await;
+    assert_eq!(r["off_topic_model"]["fallbacks"], saved);
+
+    let (_, r) = put(json!([])).await;
+    assert_eq!(r["off_topic_model"]["fallbacks"], json!([]));
+    put(json!([x])).await;
+    let (_, r) = call(&app, "DELETE", OFF_TOPIC, Some(&a.admin), None).await;
+    assert_eq!(r["off_topic_model"], Value::Null);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM off_topic_fallbacks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

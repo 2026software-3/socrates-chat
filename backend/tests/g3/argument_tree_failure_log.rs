@@ -11,7 +11,7 @@ use std::{
 use axum::http::StatusCode;
 use common::{Script::*, *};
 use serde_json::Value;
-use socrates_chat_backend::logging;
+use socrates_chat_backend::observability::logging;
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
 
