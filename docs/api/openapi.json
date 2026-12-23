@@ -9274,7 +9274,7 @@
         "operationId": "list_classrooms",
         "responses": {
           "200": {
-            "description": "教室列表",
+            "description": "含學生數、進行中活動數與下個截止時間的教室列表，封存教室仍提供統計",
             "content": {
               "application/json": {
                 "schema": {
@@ -19712,17 +19712,38 @@
           {
             "type": "object",
             "required": [
-              "ai_model_missing"
+              "ai_model_missing",
+              "student_count",
+              "active_activity_count",
+              "next_closes_at"
             ],
             "properties": {
+              "active_activity_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "未封存、已發布且目前在開放期間內的活動數（含開始、不含截止，未設定的界限不限）。"
+              },
               "ai_model_missing": {
                 "type": "boolean",
                 "description": "教室不是過渡中、沒封存、也還沒設定對話模型：學生目前無法使用 AI（見 F-40）"
+              },
+              "next_closes_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "未封存、已發布活動中最近的未來截止時間，含尚未開放的活動，無則為 null。"
+              },
+              "student_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "修課名單人數，排除停用帳號。"
               }
             }
           }
         ],
-        "description": "教室列表的一列：教室加上「還沒設定模型」的旗標。"
+        "description": "教室列表的一列，包含模型設定提示與教室統計。"
       },
       "Localized": {
         "type": "object",
