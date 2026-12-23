@@ -5,18 +5,8 @@ use uuid::Uuid;
 #[tokio::test]
 async fn historical_conversation_rewards_create_events_and_award_met_achievements() {
     common::with_empty_test_db(|pool| async move {
-    sqlx::raw_sql(include_str!(
-        "../../migrations/20260930000000_create_auth_tables.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::raw_sql(include_str!(
-        "../../migrations/20261013000000_create_point_ledger.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
+    let migrator = sqlx::migrate!();
+    migrator.run_to(20261013000000, &pool).await.unwrap();
     let user_id: Uuid =
         sqlx::query_scalar("INSERT INTO users (email) VALUES ('history@example.com') RETURNING id")
             .fetch_one(&pool)
@@ -32,12 +22,7 @@ async fn historical_conversation_rewards_create_events_and_award_met_achievement
                 .bind(user_id).bind(Uuid::new_v4().to_string()).bind(day).execute(&pool).await.unwrap();
         }
     }
-    sqlx::raw_sql(include_str!(
-        "../../migrations/20261107000200_create_achievements.sql"
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
+    migrator.run(&pool).await.unwrap();
     let events: i64 =
         sqlx::query_scalar("SELECT count(*) FROM achievement_completion_events WHERE user_id=$1")
             .bind(user_id)
