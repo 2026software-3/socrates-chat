@@ -15,9 +15,11 @@ def report(*alerts):
                         "pluginid": plugin,
                         "name": name,
                         "riskdesc": "Low (High)",
-                        "instances": [{"method": "POST", "uri": uri} for uri in uris],
+                        "instances": [
+                            {"method": "POST", "uri": uri, "evidence": evidence} for uri in uris
+                        ],
                     }
-                    for plugin, name, uris in alerts
+                    for plugin, name, uris, evidence in alerts
                 ]
             }
         ]
@@ -29,23 +31,23 @@ class NewFindingsTest(unittest.TestCase):
         self.baseline = load_baseline(BASELINE)
 
     def test_baseline_findings_are_not_reported(self):
-        reports = {"student": report(("100000", CLIENT_ERROR, ["http://x/api/topics"]))}
+        reports = {"student": report(("100000", CLIENT_ERROR, ["http://x/api/topics"], "404"))}
         self.assertEqual(new_findings(reports, self.baseline), {})
 
     def test_server_errors_are_new_although_they_share_the_rule_id_with_client_errors(self):
         reports = {
             "teacher": report(
-                ("100000", CLIENT_ERROR, ["http://x/api/topics"]),
-                ("100000", SERVER_ERROR, ["http://x/api/books?q=1"]),
+                ("100000", CLIENT_ERROR, ["http://x/api/topics"], "404"),
+                ("100000", SERVER_ERROR, ["http://x/api/books?q=1"], "500"),
             )
         }
         self.assertEqual(
             new_findings(reports, self.baseline),
-            {("100000", SERVER_ERROR, "Low (High)"): {("teacher", "POST", "/api/books")}},
+            {("100000", SERVER_ERROR, "Low (High)"): {("teacher", "POST", "/api/books → 500")}},
         )
 
     def test_the_same_finding_from_two_roles_counts_once(self):
-        alert = report(("40018", "SQL Injection", ["http://x/api/books"]))
+        alert = report(("40018", "SQL Injection", ["http://x/api/books"], "'"))
         found = new_findings({"teacher": alert, "admin": alert}, self.baseline)
         text = to_markdown(found, ["admin", "teacher"])
         self.assertIn("FAIL-NEW: 1", text)
@@ -54,7 +56,7 @@ class NewFindingsTest(unittest.TestCase):
 
     def test_long_lists_are_cut(self):
         uris = [f"http://x/api/books/{n}" for n in range(13)]
-        found = new_findings({"admin": report(("1", "X", uris))}, set())
+        found = new_findings({"admin": report(("1", "X", uris, ""))}, set())
         self.assertIn("- 另有 3 處，見報告", to_markdown(found, ["admin"]))
 
 

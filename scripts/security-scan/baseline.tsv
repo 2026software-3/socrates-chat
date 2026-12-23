@@ -4,5 +4,7 @@
 100001	Unexpected Content-Type was returned	不存在的公開路徑由前端的 index.html 處理，回 text/html
 10024	Information Disclosure - Sensitive Information in URL	診斷查詢以 user_id（UUID）篩選，只限管理者
 10027	Information Disclosure - Suspicious Comments	比對到 ZAP 自己存進書目的攻擊字串
+10049	Non-Storable Content	只說明回應能否被快取，屬資訊性質
+10049	Storable and Cacheable Content	同上；沒有 Last-Modified 與 Expires，瀏覽器不會自行快取
 10096	Timestamp Disclosure - Unix	/api/admin/metrics 的指標本來就含時間戳記，只限管理者
 10112	Session Management Response Identified	新增或輪換語音節點時只回傳一次的密鑰

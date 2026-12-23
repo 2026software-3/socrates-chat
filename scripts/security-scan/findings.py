@@ -9,6 +9,7 @@
 
 import argparse
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -27,8 +28,15 @@ def load_baseline(path: Path) -> set[tuple[str, str]]:
     return rules
 
 
+def _place(instance: dict) -> str:
+    path = urlsplit(instance["uri"]).path or "/"
+    # 5xx 的 evidence 是狀態碼：500 來自後端，502／503 來自 proxy，查的方向不同
+    evidence = instance.get("evidence", "")
+    return f"{path} → {evidence}" if re.fullmatch(r"5\d\d", evidence) else path
+
+
 def new_findings(reports: dict[str, dict], baseline: set[tuple[str, str]]) -> dict:
-    """回傳 {(編號, 名稱, 風險): {(身分, 方法, 路徑), ...}}，不含 baseline 裡的發現。"""
+    """回傳 {(編號, 名稱, 風險): {(身分, 方法, 位置), ...}}，不含 baseline 裡的發現。"""
     found = defaultdict(set)
     for role, report in reports.items():
         for site in report["site"]:
@@ -36,9 +44,7 @@ def new_findings(reports: dict[str, dict], baseline: set[tuple[str, str]]) -> di
                 if (alert["pluginid"], alert["name"]) in baseline:
                     continue
                 key = (alert["pluginid"], alert["name"], alert["riskdesc"])
-                found[key] |= {
-                    (role, i["method"], urlsplit(i["uri"]).path or "/") for i in alert["instances"]
-                }
+                found[key] |= {(role, i["method"], _place(i)) for i in alert["instances"]}
     return dict(found)
 
 
