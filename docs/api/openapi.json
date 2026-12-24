@@ -12919,7 +12919,7 @@
         ],
         "responses": {
           "200": {
-            "description": "班級統計",
+            "description": "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果",
             "content": {
               "application/json": {
                 "schema": {
@@ -22953,6 +22953,8 @@
           "topic_id",
           "title",
           "completed",
+          "students_participating",
+          "students_without_position",
           "claims",
           "ungrouped"
         ],
@@ -22969,6 +22971,16 @@
             "format": "int64",
             "description": "本題已產生總結的對話數。"
           },
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本活動本題有 ready 總結的學生人數，每人只計一次。"
+          },
+          "students_without_position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。"
+          },
           "title": {
             "type": "string"
           },
@@ -22979,7 +22991,7 @@
           "ungrouped": {
             "type": "integer",
             "format": "int64",
-            "description": "有主張但尚未分組的場數。"
+            "description": "有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。"
           }
         }
       },
