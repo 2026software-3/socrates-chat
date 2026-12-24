@@ -1,0 +1,247 @@
+// 廣場版畫的繪製。第一趟：3D 模型算出明暗、法線、材質；第二趟：把明暗換成刻線。
+// 刻線貼在石頭上（世界座標），線距以螢幕像素計，遠近都一樣細；越暗，線越粗、層數越多。
+import * as THREE from 'three'
+import { buildForum, buildDoors, KIND, ID, DOOR, BUST } from './forum.js'
+
+export { ID, DOOR, BUST }
+const SUN = new THREE.Vector3(7.2, 5.6, 6.4)
+const G_VS = /* glsl */`
+in vec4 meta; uniform float uRise[10]; uniform mat4 uSunM; uniform float uFixed;
+out vec3 vP; out vec3 vN; out vec4 vM; out vec4 vS;
+void main(){
+  vec3 p = position; int id = int(meta.z + .5);
+  vec4 w = modelMatrix * vec4(p, 1.); float rs = mix(uRise[id], 1., uFixed); w.y = id == 0 ? w.y : id == 8 && rs < .01 ? -4. : w.y * max(rs, .003) + .004;
+  vP = w.xyz; vN = mat3(modelMatrix) * normal; vM = meta; vS = uSunM * vec4(w.xyz + normalize(vN) * .02, 1.);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`
+const G_FS = /* glsl */`
+precision highp float; precision highp sampler2D;
+in vec3 vP; in vec3 vN; in vec4 vM; in vec4 vS; layout(location=0) out vec4 o;
+uniform vec3 uSun; uniform sampler2D uShadow; uniform sampler2D uPlanTex; uniform float uPlan; uniform float uPoche; uniform float uShOn;
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float shadow(){
+  vec3 s = vS.xyz / vS.w * .5 + .5; if (s.x<0.||s.y<0.||s.x>1.||s.y>1.) return 1.;
+  float a = 0.; for (int i=-1;i<=1;i++) for (int j=-1;j<=1;j++) a += step(s.z - .0012, texture(uShadow, s.xy + vec2(i,j)*.00055).r);
+  return a / 9.;
+}
+// 石塊：每塊明暗略不同，接縫是一道暗線
+float masonry(vec2 q, float h, float w, float amount){
+  float r = floor(q.y / h); q.x += mod(r, 2.) * w * .5 + hash(vec2(r, 3.)) * w * .3; vec2 c = vec2(floor(q.x / w), r), f = vec2(fract(q.x / w) * w, fract(q.y / h) * h);
+  vec2 fw = fwidth(q) * .7; float fade = smoothstep(.45, .12, max(fw.x / w, fw.y / h));
+  float j = min(min(f.x, w - f.x) - fw.x, min(f.y, h - f.y) - fw.y);
+  return mix(1., (.86 + .18 * hash(c)) * mix(.42, 1., step(0., j)), amount * fade);
+}
+void main(){
+  vec3 n = normalize(vN); int k = int(vM.x + .5); float shade = vM.y;
+  float sh = mix(1., shadow(), uShOn), ndl = max(dot(n, uSun), 0.);
+  float amb = .24 + .15 * n.y + .10 * max(dot(n, normalize(vec3(-.6, .1, .7))), 0.);
+  float lum = (amb + ndl * sh * 1.02) * shade;
+  lum *= mix(.72, 1., smoothstep(0., .5, vP.y)) ; // 牆腳較暗
+  vec2 q = abs(n.x) > abs(n.z) ? vP.zy : vP.xy;
+  if (k == 1 && abs(n.y) < .5) lum *= masonry(q, .17, .42, 1.);
+  if (k == 2 && abs(n.y) < .5) lum *= .80 * masonry(q, .055, .16, .7);
+  if (k == 3) lum = lum * .62;
+  if (k == 7) { float a = vM.w * 20.; float fw = fwidth(a); lum *= mix(1., .66 + .42 * abs(sin(a * 3.14159)), smoothstep(.6, .2, fw)); }
+  if (k == 4) lum = .02;
+  if (k == 5) lum *= .42;
+  if (k == 6) {
+    lum = (.42 + .62 * sh);
+    vec2 g = vP.xz; float path = smoothstep(.62, .5, abs(g.y + .72 + .25 * sin(g.x * .32)));
+    float fade = smoothstep(26., 12., length(g));
+    lum *= mix(1., masonry(g.yx * vec2(1., 1.) + .05 * sin(g.yx * 3.1), .42, .66, .9), path * fade);
+    float pz = vn(g * .55) * .6 + vn(g * 2.3) * .4; lum -= (.34 * smoothstep(.5, .78, pz)) * (1. - path * .55) * fade; lum -= .12 * smoothstep(5., 12., g.x);
+    vec2 u = g / vec2(22., 15.) + .5; float ink = 0.;
+    if (u.x > 0. && u.y > 0. && u.x < 1. && u.y < 1.) ink = texture(uPlanTex, vec2(u.x, 1. - u.y)).r;
+    lum = mix(lum, 1. - ink, uPlan);
+  }
+  if (uPoche > 0. && k != 6) lum = mix(lum, .0, uPoche * step(.5, vM.z) * step(vM.z, 7.5));
+  o = vec4(clamp(1. - lum * 1.02, 0., 1.), float(k) + vM.z * 16., n.xy * .5 + .5);
+  if (n.z < 0.) o.b += 2.;
+}`
+
+const POST_FS = /* glsl */`
+precision highp float; precision highp sampler2D;
+uniform sampler2D uG, uD, uGround; uniform float uRoute, uRouteOn; uniform vec2 uRes; uniform mat4 uInv; uniform vec3 uCam; uniform float uTan, uDpr, uTime;
+uniform float uPitch, uInkW, uEdge, uL1, uL2, uL3, uSky, uChalk, uChalkId, uHot, uWash, uPlate, uRoll, uFlip, uGrain, uFade, uSolid, uQuiet, uTone, uShift;
+uniform vec4 uClear; uniform vec3 uPaper, uInk, uRed; uniform vec2 uOff;
+layout(location=0) out vec4 o;
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float a = 0., w = .5; for (int i=0;i<4;i++){ a += w*ns(p); p = p*2.03+7.1; w *= .5; } return a; }
+vec3 world(vec2 uv, float d){ vec4 h = uInv * vec4(uv*2.-1., d*2.-1., 1.); return h.xyz / h.w; }
+vec3 nrm(vec4 g){ float s = g.b > 1.5 ? -1. : 1.; vec2 xy = vec2(g.b > 1.5 ? g.b - 2. : g.b, g.a)*2.-1.; return vec3(xy, s*sqrt(max(0., 1.-dot(xy,xy)))); }
+
+// 一層刻線。c：沿法向的座標；grad：每像素走多少；w：線寬（像素）；cut：刻到哪裡
+float cutLines(float c, float along, float grad, float w, float cut, float seed){
+  if (w <= .02 || cut <= 0.) return 0.;
+  float want = uPitch * uDpr * grad, lv = log2(max(want, 1e-6)), f = fract(lv), s = exp2(floor(lv));
+  float u = c / s + (ns(vec2(along * 1.7, c * 2.) + seed) - .5) * .32, i = floor(u + .5), odd = mod(i, 2.);
+  float hw = .5 * w * uDpr * mix(1., 1. - f, odd) * (.72 + .56 * ns(vec2(along * 5.3 + i * 3.7, i * 1.31 + seed)));
+  float dist = abs(u - i) * s / grad;
+  float x = gl_FragCoord.x / uRes.x, h = hash(vec2(i, seed)); // 每條線下刀的先後不同
+  float on = smoothstep(0., .02, cut * 1.42 - h * .4 - x);
+  return smoothstep(hw + .55, hw - .55, dist) * smoothstep(.0, .35, hw) * on;
+}
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float sx = uv.x;
+  bool printed = sx < uRoll; float plate = printed ? 0. : uPlate;
+  if (uFlip > .5 && !printed) uv.x = 1. - uv.x;
+  vec2 px = 1. / uRes; vec4 g = texture(uG, uv); float d = texture(uD, uv).r;
+  bool sky = d >= .99999; int code = int(g.g + .5), k = code & 15, id = code >> 4;
+  vec3 P = world(uv, d), V = normalize(world(uv, .9) - uCam); float t = length(P - uCam), pa = 2. * uTan / uRes.y;
+  float tone = g.r, ink = 0., chalk = 0.;
+  float quiet = uClear.z <= 0. ? 0. : 1. - smoothstep(.55, 1.1, length((gl_FragCoord.xy / uRes - vec2(uClear.x, 1. - uClear.y)) / uClear.zw)); // 標題後面留白
+
+  // 外輪廓：深度與法線不連續的地方
+  float e = 0., ec = 0.; { vec3 N = sky ? vec3(0) : nrm(g); float r = .62 * uDpr * uInkW, near = d; bool idd = false;
+    for (int i=0;i<8;i++){ float a = float(i)*.7854; vec2 q = uv + vec2(cos(a), sin(a)) * px * r; vec4 g2 = texture(uG, q); float d2 = texture(uD, q).r;
+      bool s2 = d2 >= .99999; if (s2 != sky) { e += .5; ec += .5; continue; } if (sky) continue;
+      vec3 P2 = world(q, d2); float pl = abs(dot(P2 - P, N)); float lim = t * pa * r * 3.2 + .012;
+      if (pl > lim) { e += .42; ec += .42; } else { float nd = 1. - dot(N, nrm(g2)); e += .30 * smoothstep(.12, .5, nd); ec += .3 * smoothstep(.2, .6, nd); }
+    } e = clamp(e, 0., 1.); ec = clamp(ec, 0., 1.); }
+  float far = sky ? 1. : smoothstep(9., 34., t);
+  float ex = smoothstep(0., .05, uEdge * 1.4 - hash(floor(vec2(P.x*3., P.y*3.+P.z*3.)))*.3 - gl_FragCoord.x/uRes.x);
+  ink = e * ex * mix(1., .42, far) * (.78 + .22 * ns(gl_FragCoord.xy / uDpr * .35));
+
+  if (!sky) {
+    vec3 N = nrm(g); float wob = 0.; vec3 a1, a2, a3; bool flat_ = abs(N.y) > .62;
+    vec3 T = abs(N.x) > abs(N.z) ? vec3(0,0,1) : vec3(1,0,0);
+    if (flat_ && k != 3) { a1 = normalize(vec3(.12, 0., 1.)); a2 = normalize(vec3(1.,0.,.9)); a3 = normalize(vec3(-1.,0.,.8)); }
+    else if (k == 3) { a1 = T.x > .5 ? vec3(1,0,0) : vec3(0,0,1); a2 = vec3(0,1,0); a3 = normalize(a1 + vec3(0,1,0)); }
+    else { a1 = vec3(0,1,0); a2 = normalize(vec3(0,1,0) + T * .9); a3 = normalize(vec3(0,1,0) - T * .9); }
+    float nv = dot(N, V); nv = abs(nv) < .05 ? (nv < 0. ? -.05 : .05) : nv;
+    float g1 = t * pa * length(a1 - N * dot(a1, V) / nv), g2 = t * pa * length(a2 - N * dot(a2, V) / nv), g3 = t * pa * length(a3 - N * dot(a3, V) / nv);
+    float dk = clamp(tone * uTone, 0., 1.) * mix(1., .52, far) * mix(1., .25, quiet * uQuiet); if (k == 6 && uPitch > 90.) dk = 0.;
+    float W = uPitch * .5; vec3 al = flat_ ? vec3(1,0,0) : T;
+    ink = max(ink, cutLines(dot(P, a1), dot(P, al), g1, uInkW * (.15 + 2.1 * smoothstep(.10, .85, dk)) * step(.1, dk) * smoothstep(.1,.2,dk), uL1, 1.));
+    ink = max(ink, cutLines(dot(P, a2), dot(P, a3), g2, uInkW * 1.9 * smoothstep(.44, 1., dk), uL2, 5.));
+    ink = max(ink, cutLines(dot(P, a3), dot(P, a2), g3, uInkW * 2.1 * smoothstep(.62, 1.05, dk), uL3, 9.));
+    if (k == 4) ink = max(ink, .9 * smoothstep(.0, .4, uL2 * 1.4 - gl_FragCoord.x/uRes.x));
+    if (uSolid > 0.) ink = max(ink, smoothstep(.3, .62, tone) * uSolid);
+  } else { // 天空：橫線順著雲的邊彎
+    vec2 q = vec2(uv.x * uRes.x / uRes.y, uv.y) + uOff; float c1 = fbm(q * vec2(2.1, 4.2) + vec2(uTime * .006, 0.)), c2 = fbm(q * vec2(4.4, 9.) + 3.);
+    float cloud = smoothstep(.40, .62, c1 * .72 + c2 * .34), up = smoothstep(.42, 1., uv.y);
+    float dk = (.16 + .62 * up) * (1. - cloud * .92) + cloud * .16 * smoothstep(.5, .3, c2); dk *= mix(1., .0, quiet * uQuiet);
+    float yy = gl_FragCoord.y / uDpr + (c1 - .5) * 46. * (1. - up * .5), pp = uPitch * 1.25, i = floor(yy / pp + .5), w = uInkW * 1.5 * smoothstep(.12, .9, dk) * (.6 + .8 * ns(vec2(uv.x * 26. + i * 5., i)));
+    float on = smoothstep(0., .02, uSky * 1.4 - hash(vec2(i, 2.)) * .36 - gl_FragCoord.x/uRes.x);
+    ink = max(ink, smoothstep(.5 * w + .55 / uDpr, .5 * w - .55 / uDpr, abs(yy - i * pp)) * smoothstep(.08, .4, w) * on);
+  }
+  // 紅粉筆：粗、帶顆粒；可以只標一棟
+  { float gr = ns(gl_FragCoord.xy / uDpr * .9) * .6 + ns(gl_FragCoord.xy / uDpr * .33) * .6;
+    float only = uChalkId < 0. ? 1. : step(abs(float(id) - uChalkId), .5) * (sky ? 0. : 1.);
+    chalk = ec * only * smoothstep(0., .08, uChalk * 1.3 - (uChalkId < 0. ? uv.x : fract(uv.x * 1.)) * .2 - hash(floor(P.xy*2.+P.z))*.9) * smoothstep(.28, .72, gr);
+    float hot = (!sky && uHot > .5 && abs(float(id) - uHot) < .5) ? 1. : 0.; ink *= 1. - 0. * hot; chalk = max(chalk, hot * e * .95);
+    // 地上的紅粉筆路線：綠＝走到第幾成，藍＝筆跡
+    if (uRouteOn > 0. && k == 6 && !sky) { vec2 u = vec2(P.x / 22. + .5, .5 - P.z / 15.); if (u.x > 0. && u.y > 0. && u.x < 1. && u.y < 1.) {
+      vec4 r = textureLod(uGround, u, max(0., log2(t * pa * 100.) - .6)); float on = r.b * smoothstep(uRoute + .004, uRoute - .004, r.g); chalk = max(chalk, on * uRouteOn * smoothstep(.12, .5, gr + .1)); ink *= 1. - on * uRouteOn * .8; } } }
+
+  // 紙：簾紋、纖維、斑
+  vec2 pp = gl_FragCoord.xy / uDpr; float grain = (ns(pp * .8) - .5) * .03 + (ns(pp * vec2(.02, .5)) - .5) * .014 + (fbm(pp * .0022) - .5) * .045;
+  vec3 paper = uPaper + grain * uGrain - .018 * uGrain * smoothstep(.96, 1., cos(pp.x * 6.2832 / 46.)) ;
+  // 淡彩：登入後才上色
+  if (uWash > 0.) { vec3 c = vec3(1.); float dk = tone;
+    if (sky) c = mix(vec3(1.), vec3(.72, .80, .86), smoothstep(.35, 1., uv.y) * .9);
+    else if (k == 3) c = vec3(.90, .68, .57); else if (k == 5) c = vec3(.60, .75, .67); else if (k == 2) c = vec3(.93, .80, .68); else if (k == 6) c = vec3(.97, .93, .82); else if (id == 8) c = vec3(.95, .91, .82); else c = vec3(.98, .93, .80);
+    if (!sky && k != 5) c = mix(c, c * vec3(.74, .80, .92), smoothstep(.45, .75, dk));
+    float blot = fbm(uv * vec2(uRes.x / uRes.y, 1.) * 3.2), edge = length((uv - .5) * vec2(1.1, 1.)); float a = smoothstep(0., .12, uWash * 1.5 - blot * .7 - edge * .55);
+    c *= 1. - .10 * smoothstep(.12, .0, abs(uWash * 1.5 - blot * .7 - edge * .55 - .05)); c *= .96 + .08 * blot;
+    paper *= mix(vec3(1.), c, a); }
+  float keep = 1. - uFade; ink *= keep; chalk *= keep;
+  vec3 onPaper = mix(paper, uInk, clamp(ink, 0., 1.) * (.93 - .1 * ns(pp * .7))); onPaper = mix(onPaper, uRed, chalk * .9);
+  // 銅版：塗了防蝕底的黑版，刻開的線露出亮面
+  float tex = fbm(pp * .012) * .035 + ns(vec2(pp.x * .02, pp.y * 1.4)) * .012; vec3 base = uInk + tex; vec3 lit = uPaper * (.90 + .12 * ns(pp * .2));
+  vec3 onPlate = mix(base, lit, clamp(ink, 0., 1.) * .94); onPlate = mix(onPlate, vec3(.86, .40, .27), chalk);
+  o = vec4(mix(onPaper, onPlate, plate), 1.);
+}`
+
+/** 平面圖（和側欄同一張）畫成地面貼圖：紅色通道是墨 */
+export function drawPlan(ctx, s, { poche = true, ink = '#000', soft = '#555', faint = '#bbb', font = '"Entry Fell SC"', hatch = '#d8d8d8' } = {}) {
+  ctx.save(); ctx.scale(s, s); ctx.lineJoin = 'round'
+  ctx.strokeStyle = ink; ctx.lineWidth = 0.35
+  for (const d of ['M0 0h70v6H38v4H0z', 'M112 0h108v40h-6V12h-60l-8-6h-34z', 'M0 100h4v50H0z', 'M60 140h96v10H60z', 'M200 96h20v54h-30v-10h10z', 'M118 44h30v20h-30z']) {
+    const p = new Path2D(d); ctx.fillStyle = hatch; ctx.fill(p); ctx.save(); ctx.clip(p); ctx.lineWidth = 0.16; ctx.beginPath(); for (let i = -160; i < 380; i += 1.5) { ctx.moveTo(i, 0); ctx.lineTo(i + 150, 150) } ctx.stroke(); ctx.restore(); ctx.lineWidth = 0.35; ctx.stroke(p) }
+  ctx.strokeStyle = soft; ctx.lineWidth = 0.6; ctx.setLineDash([2.5, 2]); ctx.stroke(new Path2D('M32 66 C 70 70, 120 70, 150 68 S 200 62, 220 60')); ctx.setLineDash([])
+  ctx.fillStyle = soft; ctx.font = `5.4px ${font}`; ctx.letterSpacing = '1.2px'; ctx.fillText('VIA SACRA', 122, 78); ctx.font = `8px ${font}`; ctx.letterSpacing = '2.4px'; ctx.fillText('FORVM', 80, 85)
+  if (poche) { ctx.fillStyle = ink; ctx.fill(new Path2D('M8 16h24v78H8zM42 78h18v26H42zM60 84h6v14h-6zM40 52h26v9H40zM40 61q13 7 26 0zM80 10h24v28H80zM70 104h86v32H70zM164 100h22v36h-22zM167 94h16v6h-16zM207 74a11 11 0 1 1-22 0a11 11 0 1 1 22 0z')) }
+  ctx.restore()
+}
+
+// 路線寫進貼圖的綠、藍通道，不影響紅色通道的平面圖
+function paintRoute(c, pts) {
+  const W = 2200, H = 1500, o = document.createElement('canvas'); o.width = W; o.height = H; const x = o.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, W, H); x.lineCap = 'round'
+  const curve = new THREE.CatmullRomCurve3(pts.map(([a, b]) => new THREE.Vector3(a, b, 0)), false, 'centripetal'), N = 700, p = curve.getSpacedPoints(N)
+  for (const [w, b] of [[46, 0], [11, 1]]) for (let i = 0; i < N; i++) { x.lineWidth = b ? w * (0.8 + 0.35 * Math.sin(i * 0.7) * Math.sin(i * 0.23)) : w; x.strokeStyle = `rgb(0 ${Math.round((i / N) * 250) + 2} ${b * 255})`; x.beginPath(); x.moveTo(p[i].x * 10, p[i].y * 10); x.lineTo(p[i + 1].x * 10, p[i + 1].y * 10); x.stroke() }
+  const A = c.getImageData(0, 0, W, H), B = x.getImageData(0, 0, W, H); for (let i = 0; i < A.data.length; i += 4) { A.data[i + 1] = B.data[i + 1] || 255; A.data[i + 2] = B.data[i + 2] } c.putImageData(A, 0, 0)
+}
+
+export async function createVeduta(canvas, { doors = false, route = null, bust = true, dprMax = 2, assets = '../assets/' } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+  renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, 0.12, 120)
+  const sunDir = SUN.clone().normalize(), sunCam = new THREE.OrthographicCamera(-14, 14, 11, -11, 1, 60)
+  sunCam.position.copy(sunDir).multiplyScalar(28); sunCam.lookAt(0, 0, 0); sunCam.updateMatrixWorld(); sunCam.updateProjectionMatrix()
+  const sunM = new THREE.Matrix4().multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse)
+  const SM = innerWidth < 760 ? 1536 : 2560
+  const shadowRT = new THREE.WebGLRenderTarget(SM, SM, { depthTexture: new THREE.DepthTexture(SM, SM, THREE.UnsignedIntType), colorSpace: THREE.NoColorSpace })
+  const planC = document.createElement('canvas'); planC.width = 2200; planC.height = 1500
+  const planTex = new THREE.CanvasTexture(planC); planTex.generateMipmaps = true; planTex.minFilter = THREE.LinearMipmapLinearFilter; planTex.anisotropy = 8; planTex.flipY = true
+  const paintPlan = () => { const c = planC.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, 2200, 1500); drawPlan(c, 10, { poche: false, ink: '#fff', soft: '#ddd', hatch: '#1a1a1a' }); if (route) paintRoute(c, route); planTex.needsUpdate = true }
+  paintPlan()
+
+  const rise = new Array(10).fill(1)
+  const gu = { uRise: { value: rise }, uSunM: { value: sunM }, uSun: { value: sunDir }, uShadow: { value: shadowRT.depthTexture }, uShOn: { value: 1 }, uPlanTex: { value: planTex }, uPlan: { value: 0 }, uPoche: { value: 0 } }
+  const mk = (fixed) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: G_VS, fragmentShader: G_FS, uniforms: { ...gu, uFixed: { value: fixed } }, side: THREE.DoubleSide })
+  const mat = mk(0), parts = buildForum(), meshes = {}
+  for (const [k, g] of Object.entries(parts)) { const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); meshes[k] = m }
+  const leaves = doors ? buildDoors().map((g, i) => { const m = new THREE.Mesh(g, mat); m.position.set(DOOR.x + (i ? 1 : -1) * DOOR.half, DOOR.y, DOOR.z); scene.add(m); return m }) : []
+  if (doors) { // 門後的亮處：登入表單放在這裡
+    const g = new THREE.PlaneGeometry(DOOR.half * 2, DOOR.h), n = g.attributes.position.count, m = new Float32Array(n * 4); for (let i = 0; i < n; i++) m.set([KIND.marble, 9, ID.curia, 0], i * 4)
+    g.setAttribute('meta', new THREE.BufferAttribute(m, 4)); const s = new THREE.Mesh(g, mat); s.position.set(DOOR.x, DOOR.y + DOOR.h / 2, DOOR.z - 0.012); scene.add(s) }
+  let bustMesh = null
+  if (bust) { try { bustMesh = await loadBust(assets + 'socrates.bin', mat); bustMesh.position.set(BUST.x, BUST.y, BUST.z); scene.add(bustMesh) } catch (e) { console.info('胸像沒有載入', e) } }
+
+  const G = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType), colorSpace: THREE.NoColorSpace })
+  const col = (h) => { const c = new THREE.Color(); c.setStyle(h, THREE.LinearSRGBColorSpace); return new THREE.Vector3(c.r, c.g, c.b) }
+  const u = { uG: G.texture, uD: G.depthTexture, uRes: new THREE.Vector2(), uInv: new THREE.Matrix4(), uCam: new THREE.Vector3(), uTan: 1, uDpr: 1, uTime: 0, uPitch: 5, uInkW: 1, uEdge: 1, uL1: 1, uL2: 1, uL3: 1, uSky: 1, uGround: planTex, uRoute: 0, uRouteOn: 0, uChalk: 0, uChalkId: -1, uHot: 0, uWash: 0, uPlate: 0, uRoll: -1, uFlip: 0, uGrain: 1, uFade: 0, uSolid: 0, uQuiet: 1, uTone: 1, uShift: 0,
+    uClear: new THREE.Vector4(0, 0, 0, 0), uPaper: col('#E8E1CF'), uInk: col('#1F1A16'), uRed: col('#A9442B'), uOff: new THREE.Vector2() }
+  const post = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: POST_FS, uniforms: Object.fromEntries(Object.entries(u).map(([k, value]) => [k, { value }])), depthTest: false, depthWrite: false })
+  const U = post.uniforms, tri = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)), post)
+  tri.frustumCulled = false; const quad = new THREE.Scene().add(tri), qcam = new THREE.Camera()
+
+  let W = 1, H = 1, dpr = 1, shadowKey = ''
+  const resize = (w, h) => {
+    W = w; H = h; dpr = Math.min(dprMax, Math.max(1.5, devicePixelRatio || 1)); if (w < 760) dpr = Math.min(dpr, 2)
+    if (w * h * dpr * dpr > 7.2e6) dpr = Math.sqrt(7.2e6 / (w * h)) // 大螢幕也不超過約 720 萬像素
+    renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); const x = Math.floor(w * dpr), y = Math.floor(h * dpr)
+    G.setSize(x, y); U.uRes.value.set(x, y); U.uDpr.value = dpr
+  }
+  /** cam: { px,py,pz, tx,ty,tz, fov, ox, oy }；ox、oy 是主體往右、往上移多少（畫面比例） */
+  const setCamera = (c) => {
+    const far = Math.hypot(c.px - c.tx, c.py - c.ty, c.pz - c.tz); meshes.ground.scale.set(far > 45 ? 14 : 1, 1, far > 45 ? 14 : 1); camera.near = far > 60 ? far * 0.2 : 0.12; camera.far = Math.max(120, far * 1.6); camera.fov = c.fov; camera.aspect = W / H; camera.position.set(c.px, c.py, c.pz)
+    if (c.ox || c.oy) camera.setViewOffset(W, H, -W * (c.ox || 0), H * (c.oy || 0), W, H); else camera.clearViewOffset()
+    camera.up.set(c.ux || 0, c.uy ?? 1, c.uz || 0); camera.lookAt(c.tx, c.ty, c.tz); camera.updateProjectionMatrix(); camera.updateMatrixWorld()
+    U.uInv.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert(); U.uCam.value.copy(camera.position); U.uTan.value = Math.tan(c.fov * Math.PI / 360)
+  }
+  const render = (time = 0) => {
+    U.uTime.value = time
+    const key = rise.map((r) => r.toFixed(3)).join() + leaves.map((l) => l.rotation.y.toFixed(2)).join()
+    if (key !== shadowKey) { shadowKey = key; gu.uShadow.value = null; renderer.setRenderTarget(shadowRT); renderer.clear(); renderer.render(scene, sunCam); gu.uShadow.value = shadowRT.depthTexture }
+    renderer.setRenderTarget(G); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera)
+    renderer.setRenderTarget(null); renderer.render(quad, qcam)
+  }
+  const v3 = new THREE.Vector3()
+  const project = (x, y, z) => { v3.set(x, y, z).project(camera); return { x: (v3.x + 1) / 2 * W, y: (1 - v3.y) / 2 * H, front: v3.z < 1 } }
+  return { U, g: gu, rise, leaves, meshes, camera, resize, setCamera, render, project, paintPlan, renderer, get size() { return { W, H, dpr } } }
+}
+
+async function loadBust(url, mat) {
+  const buf = await (await fetch(url)).arrayBuffer(), [nv, ni] = new Uint32Array(buf, 0, 4), q = new Uint16Array(buf, 16, nv * 3), pos = new Float32Array(nv * 3)
+  for (let i = 0; i < nv; i++) { pos[i * 3] = q[i * 3] / 65535; pos[i * 3 + 1] = q[i * 3 + 2] / 65535; pos[i * 3 + 2] = -q[i * 3 + 1] / 65535 }
+  const ao = new Uint8Array(buf, 16 + nv * 6 + ni * 2, nv), g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(buf, 16 + nv * 6, ni), 1)); g.computeVertexNormals(); g.computeBoundingBox()
+  const b = g.boundingBox, s = 0.62 / (b.max.y - b.min.y); g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); g.scale(s, s, s)
+  const meta = new Float32Array(nv * 4); for (let i = 0; i < nv; i++) meta.set([KIND.figure, 0.45 + 0.68 * (ao[i] / 255) ** 1.4, ID.rostra, 0], i * 4)
+  g.setAttribute('meta', new THREE.BufferAttribute(meta, 4))
+  return new THREE.Mesh(g, mat)
+}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant" data-gl>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案四・一版　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css">
+<link rel="stylesheet" href="../shared/plate.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室<span class="latin">Schola Socratica</span></a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <div class="print"><canvas id="view" aria-hidden="true"></canvas></div>
+    <canvas id="roller" aria-hidden="true"></canvas>
+    <section class="beat sky hero">
+      <h1>在廣場上，<br class="m">把理由說清楚</h1>
+      <p>AI 不給答案，只追問你的理由，直到想法站得住腳。</p>
+    </section>
+    <p class="beat cue"><span>往下捲，看這張畫怎麼刻成</span></p>
+    <section class="beat sky turn"><h2>這張畫，<br class="m">是一問一答刻出來的。</h2></section>
+    <section class="talk" aria-label="示意對話">
+      <p class="tag beat">示意對話</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>民主一定比較公平。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>「公平」指的是誰的標準？</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>多數人同意就是標準。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>少數人被忽略時呢？</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>那要加上保障少數。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>你剛才改變了什麼主張？</p>
+    </section>
+    <div class="status" aria-hidden="true"><div class="beat"><b class="latin">Statvs I</b>只有輪廓</div><div class="beat"><b class="latin">Statvs II</b>有了明暗</div><div class="beat"><b class="latin">Statvs III</b>想到了反面</div></div>
+    <section class="beat sky proof"><h2>問題是紅粉筆，擦得掉。<br>刻進去的，都是你的理由。</h2></section>
+    <p class="caption beat" aria-hidden="true"><span class="latin">Forvm Romanvm</span><span class="latin">Tav. I</span></p>
+  </div>
+  <div class="plate" aria-hidden="true"></div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+</body>
+</html>

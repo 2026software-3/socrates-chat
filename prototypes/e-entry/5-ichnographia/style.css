@@ -1,0 +1,60 @@
+/* 提案五「入城」：平面圖立起來成為廣場 → 沿紅粉筆路線走四站 → 元老院開門登入 → 壓回側欄平面圖 */
+.moving .track { height: 1200vh; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.plate { inset: 14px; }
+.moving .hero { left: max(34px, var(--gutter)); top: 50%; translate: 0 -52%; width: min(480px, 34vw); }
+.hero h1 { font-weight: 900; font-size: clamp(38px, 4.3vw, 68px); line-height: 1.32; letter-spacing: .04em; white-space: nowrap; }
+.hero p { margin-top: 16px; font-size: clamp(16px, 1.25vw, 19px); }
+.hero .cue { margin-top: 34px; font-size: 15px; color: var(--ink-soft); }
+.pins i { position: absolute; left: 0; top: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--chalk); background: var(--paper-lit); color: var(--chalk-deep); font: 400 17px/1 var(--latin); }
+.still .pins { display: none; }
+
+/* 走進街景後，頁首換成內頁那條紙色頁首 */
+.top { height: 72px; padding-top: 0 !important; margin-top: 12px; } .top::before { content: ''; position: absolute; z-index: -1; inset: -12px 0 0; background: var(--paper); border-bottom: 2px solid var(--ink); transform: translateY(-104%); transition: transform .55s var(--ease); }
+.walk .top { margin-top: 0; height: 56px; transition: height .3s; } .walk .top::before { transform: none; }
+.walk .plate { opacity: 0; } .plate { transition: opacity .4s; }
+
+/* 圖說牌：地名、編號、說明 */
+.card { width: min(400px, 88vw); padding: 24px 28px 26px; background: var(--paper-lit); border: 1px solid var(--ink); box-shadow: inset 0 0 0 4px var(--paper-lit), inset 0 0 0 5px rgb(31 26 22 / .4); font-size: 17px; }
+.moving .card { left: max(34px, var(--gutter)); bottom: 104px; }
+.card h2 { display: flex; align-items: baseline; gap: 12px; font-weight: 900; font-size: 28px; line-height: 1.4; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--ink); }
+.card h2 b { color: var(--chalk); } .card h2 .latin { font-size: 22px; } .card h2 span.latin { font-size: 17px; margin-left: auto; color: var(--ink-soft); }
+.card dl { margin: 0; } .card dt { font-weight: 900; } .card dd { margin: 0 0 10px; color: var(--ink-soft); } .card dd:last-child { margin: 0; }
+.lines { display: grid; gap: 8px; } .lines p { width: fit-content; padding: 1px 12px; }
+.lines .you { justify-self: end; border-right: 1.5px solid var(--ink); } .lines .ai { border-left: 1.5px solid var(--chalk); color: var(--chalk-deep); font-weight: 700; }
+.tag { margin-top: 12px; font-size: 14px; color: var(--ink-soft); }
+
+/* 圖例：現在在哪一站，也能直接跳 */
+.key { display: none; }
+.moving .key { display: flex; position: absolute; left: max(34px, var(--gutter)); bottom: 34px; opacity: 0; background: var(--paper-lit); border: 1px solid var(--ink); transition: opacity .4s; }
+.moving .key.on { opacity: 1; } .key:not(.on) { visibility: hidden; }
+.key button { display: flex; align-items: baseline; gap: 8px; min-height: 44px; padding: 8px 16px; border: 0; border-right: 1px solid var(--ink-faint); background: none; cursor: pointer; font-size: 15px; position: relative; }
+.key button:last-child { border: 0; } .key b { font-size: 17px; color: var(--ink-soft); }
+.key button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--chalk); transform: scaleX(var(--p, 0)); transform-origin: left; }
+.key button:hover, .key [aria-current] { color: var(--chalk-deep); } .key [aria-current] b, .key button:hover b { color: var(--chalk); } .key [aria-current] span { font-weight: 900; }
+.key button:focus-visible { outline-offset: -4px; }
+
+/* 登入在打開的門裡 */
+.moving .login-wrap { inset: 0; display: grid; place-items: center; overflow: auto; padding: 64px 24px 20px; pointer-events: none; }
+.login-wrap .login { pointer-events: auto; }
+.moving .login { width: min(340px, 100%); }
+.moving .login .sub { display: none; } .moving .field { margin-top: 14px; }
+
+@media (max-width: 759px) {
+  .moving .hero { top: 92px; translate: none; width: auto; right: 24px; left: 24px; }
+  .hero h1 { font-size: clamp(36px, 11.4vw, 54px); } .hero p { margin-top: 10px; font-size: 16px; }
+  .moving .hero .cue { position: fixed; bottom: 32px; left: 0; right: 0; text-align: center; margin: 0; }
+  .moving .card { left: 24px; right: 24px; width: auto; bottom: 92px; padding: 18px 20px 20px; font-size: 16px; } .card h2 { font-size: 23px; margin-bottom: 10px; padding-bottom: 6px; }
+  .lines { gap: 5px; }
+  .moving .key { left: 24px; right: 24px; bottom: 26px; } .key button { flex: 1 1 auto; justify-content: center; padding: 8px 6px; } .key span { display: none; } .key [aria-current] span { display: inline; } .key button:last-child span { display: inline; }
+  .pins i { width: 28px; height: 28px; margin: -14px 0 0 -14px; font-size: 14px; }
+  .moving .login-wrap { padding: 70px 34px 20px; } .moving .login { --f: 14px; }
+}
+.still .stage { padding-bottom: 72px; }
+.still #view, .no-gl .stage::before { position: relative; height: 100svh; }
+.still .hero { position: absolute; top: 0; left: 0; right: 0; padding: 13.5vh var(--gutter) 0; text-align: center; } .still .hero .cue { display: none; }
+.still .hero h1 br { display: none; } .still .hero h1 { white-space: normal; }
+.still .card { margin: 40px auto 0; width: min(560px, calc(100% - 48px)); }
+.still .login-wrap { padding: 80px var(--gutter); display: grid; place-items: center; border-top: 1px solid var(--ink); }
+.no-gl .stage::before { content: ''; display: block; background: url('../4-impressio/hero.jpg') center / cover; } .no-gl #view { display: none; }
+@media (max-width: 759px) { .no-gl .stage::before { background-image: url('../4-impressio/hero-small.jpg'); } .still .hero { padding: 92px 24px 0; } .still .hero h1 br { display: inline; } }

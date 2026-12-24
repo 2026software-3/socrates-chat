@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案六・一筆　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css">
+<link rel="stylesheet" href="../shared/plate.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室<span class="latin">Schola Socratica</span></a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <section class="beat sky hero">
+      <h1>在廣場上，<br class="m">把理由說清楚</h1>
+      <p>AI 不給答案，只追問你的理由，直到想法站得住腳。</p>
+    </section>
+    <p class="beat cue"><span>往下捲，讓線走下去</span></p>
+    <section class="talk" aria-label="示意對話">
+      <p class="tag beat">示意對話</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>民主一定比較公平。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>「公平」指的是誰的標準？</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>多數人同意就是標準。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>少數人被忽略時呢？</p>
+      <p class="beat sky you"><span class="who">Disc.　你</span>那要加上保障少數。</p>
+      <p class="beat sky ai"><span class="who">Inter.　蘇格拉底</span>你剛才改變了什麼主張？</p>
+    </section>
+    <section class="beat sky last"><h2>他一直問，<br class="m">線才一直往前。</h2></section>
+  </div>
+  <div class="plate" aria-hidden="true"></div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+</body>
+</html>

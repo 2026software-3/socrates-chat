@@ -25,7 +25,8 @@ const FORM = `
 </form>`
 
 /** 建立登入區。jump(instant) 由各提案實作「直接到登入」；leave(done) 是登入成功後的離場動畫。 */
-export function setupLogin({ jump, leave }) {
+/** home：登入成功後直接接到內頁原型（第二輪的提案用）。 */
+export function setupLogin({ jump, leave, home }) {
   const wrap = document.querySelector('.login-wrap')
   wrap.innerHTML = FORM
   const form = wrap.querySelector('form')
@@ -47,7 +48,7 @@ export function setupLogin({ jump, leave }) {
     fields[0]?.focus()
   }
   const done = () => {
-    const finish = () => { after.hidden = false; after.querySelector('button').focus() }
+    const finish = () => { if (home) { location.href = home; return } after.hidden = false; after.querySelector('button').focus() }
     still || !leave ? finish() : leave(finish)
   }
   const busy = (btn, then) => {
@@ -62,7 +63,7 @@ export function setupLogin({ jump, leave }) {
     busy(form.querySelector('.btn-main'), () => (pwd.value === 'wrong' ? fail('學號、電子郵件或密碼錯誤。', [pwd, acc]) : done()))
   })
   form.querySelector('[data-google]').addEventListener('click', (e) => { fail(''); busy(e.currentTarget, done) })
-  after.querySelector('button').addEventListener('click', () => location.reload())
+  after?.querySelector('button').addEventListener('click', () => location.reload())
 
   document.querySelector('.top-login').addEventListener('click', () => {
     if (still) { wrap.scrollIntoView(); acc.focus(); return }

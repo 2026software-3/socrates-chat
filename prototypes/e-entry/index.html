@@ -25,6 +25,7 @@
   .go a:hover { color: var(--chalk-deep); }
   .go .btn { color: var(--paper-lit); margin: 0; width: auto; min-width: 168px; padding: 0 28px; text-decoration: none; }
   .go .btn:hover { color: var(--paper-lit); }
+  .round { margin-top: 128px; padding-top: 32px; border-top: 1.5px solid var(--ink); font-size: clamp(28px, 3vw, 44px); line-height: 1.4; }
   aside { margin-top: 112px; padding-top: 28px; border-top: 1.5px solid var(--ink); max-width: 46em; }
   aside h2 { font-size: 22px; } aside ul { margin-top: 10px; padding-left: 1.2em; }
   @media (max-width: 899px) { article { grid-template-columns: minmax(0, 1fr); } }
@@ -32,8 +33,46 @@
 </head>
 <body>
 <main>
-  <h1>入口提案，三選一</h1>
-  <p class="lead">三案說的是同一件事：AI 只追問，答案由學生自己想出來。說法、畫面和動法都不同。每一案都從開場捲到登入。</p>
+  <h1>入口提案，第二輪</h1>
+  <p class="lead">這一輪三案都從系統現有的主軸出發：羅馬廣場的銅版畫、側欄平面圖、拉丁地名、紅粉筆。登入後會接到內頁原型。第一輪的三案沒有改動，放在下面。</p>
+  <article>
+    <div class="shots">
+      <a href="5-ichnographia/" aria-label="開啟提案五：入城"><img src="previews/5-1.jpg" width="1440" height="900" alt="提案五入城的開場：廣場平面圖"></a>
+      <img src="previews/5-2.jpg" width="1440" height="900" alt="講壇上的蘇格拉底與示意對話" loading="lazy"><img src="previews/5-3.jpg" width="1440" height="900" alt="檔案館：老師看得到什麼" loading="lazy"><img src="previews/5-4.jpg" width="1440" height="900" alt="登入表單在元老院打開的門裡" loading="lazy">
+    </div>
+    <div>
+      <h2>提案五　入城</h2>
+      <p class="core">側欄那張平面圖，立起來就是一座廣場。</p>
+      <dl><div><dt>從哪裡延伸</dt><dd>內頁側欄的廣場平面圖。同一張圖、同樣的地名和編號，在入口變成可以走進去的城。</dd></div><div><dt>滾動故事</dt><dd>平面圖上的建築一棟棟立起來；跟著紅粉筆路線走四站：廣場、講壇上的蘇格拉底、檔案館（老師看得到什麼）、元老院；門打開，裡面就是登入。</dd></div><div><dt>登入之後</dt><dd>鏡頭升空，整座城上色，再壓平縮回側欄那張圖的位置，直接接上內頁。</dd></div><div><dt>技術</dt><dd>Three.js 的模型與陰影，加上自製的刻線著色器；GSAP 控制鏡頭。</dd></div><div><dt>真的要做</dt><dd>工作量大。鏡頭會移動，容易暈的人要能關掉；要用真手機測效能。</dd></div></dl>
+      <p class="go"><a class="btn btn-main" href="5-ichnographia/">從頭看</a><a href="5-ichnographia/?login">直接登入</a><a href="5-ichnographia/?still">減少動態版</a></p>
+    </div>
+  </article>
+  <article>
+    <div class="shots">
+      <a href="4-impressio/" aria-label="開啟提案四：一版"><img src="previews/4-1.jpg" width="1440" height="900" alt="提案四一版的開場：刻好的廣場版畫"></a>
+      <img src="previews/4-2.jpg" width="1440" height="900" alt="黑色銅版上，紅粉筆標出 AI 的追問" loading="lazy"><img src="previews/4-3.jpg" width="1440" height="900" alt="滾筒經過，左邊印成紙，右邊還是銅版" loading="lazy"><img src="previews/4-4.jpg" width="1440" height="900" alt="印好的畫與登入表單" loading="lazy">
+    </div>
+    <div>
+      <h2>提案四　一版</h2>
+      <p class="core">這張畫，是一問一答刻出來的。</p>
+      <dl><div><dt>從哪裡延伸</dt><dd>設計規範裡「一張版的一生」：紅粉筆打稿、刻線、上墨、壓印、上色。原本只寫在文件裡，這裡變成主角。</dd></div><div><dt>滾動故事</dt><dd>印好的廣場版畫被滾筒推回成黑色銅版，刻線退光；AI 的問題是紅粉筆，學生每回答一次，版就多刻一層；滾筒再推過去，印成一張畫，旁邊是登入。</dd></div><div><dt>登入之後</dt><dd>畫慢慢上色，縮成內頁頁首的版畫。</dd></div><div><dt>技術</dt><dd>和提案五共用同一座廣場與刻線著色器，鏡頭幾乎不動。</dd></div><div><dt>真的要做</dt><dd>工作量中等偏大。鏡頭不動，比較不會暈，手機也比較輕鬆。</dd></div></dl>
+      <p class="go"><a class="btn btn-main" href="4-impressio/">從頭看</a><a href="4-impressio/?login">直接登入</a><a href="4-impressio/?still">減少動態版</a></p>
+    </div>
+  </article>
+  <article>
+    <div class="shots">
+      <a href="6-ductus/" aria-label="開啟提案六：一筆"><img src="previews/6-1.jpg" width="1440" height="900" alt="提案六一筆的開場：一條線畫出拱廊"></a>
+      <img src="previews/6-2.jpg" width="1440" height="900" alt="紅粉筆的線打了一個結" loading="lazy"><img src="previews/6-3.jpg" width="1440" height="900" alt="用線刻出的蘇格拉底側面" loading="lazy"><img src="previews/6-4.jpg" width="1440" height="900" alt="登入表單在線畫出的門裡" loading="lazy">
+    </div>
+    <div>
+      <h2>提案六　一筆</h2>
+      <p class="core">他一直問，線才一直往前。</p>
+      <dl><div><dt>從哪裡延伸</dt><dd>廣場的建築立面，加上第一輪那條不斷的線。</dd></div><div><dt>滾動故事</dt><dd>一條線往右走，畫出拱廊、柱子、神廟；AI 追問時線變成紅粉筆，打一個結；最後畫出蘇格拉底，再畫出一道門，線走進門裡，成為兩個登入欄位的底線。</dd></div><div><dt>登入之後</dt><dd>門上色，鏡頭穿過去。</dd></div><div><dt>技術</dt><dd>只用畫布和 GSAP，不用 3D。</dd></div><div><dt>真的要做</dt><dd>工作量最小，也最不挑裝置。但畫面最素，少了廣場的光影和深度。</dd></div></dl>
+      <p class="go"><a class="btn btn-main" href="6-ductus/">從頭看</a><a href="6-ductus/?login">直接登入</a><a href="6-ductus/?still">減少動態版</a></p>
+    </div>
+  </article>
+  <h2 class="round">第一輪</h2>
+  <p class="lead">方向正確，但和內頁的版畫主軸距離較遠。留著對照。</p>
   <article>
     <div class="shots">
       <a href="1-linea/" aria-label="開啟提案一：一線"><img src="previews/1-1.jpg" width="1440" height="900" alt="提案一一線的開場畫面"></a>
