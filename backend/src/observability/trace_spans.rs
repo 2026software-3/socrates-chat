@@ -36,7 +36,7 @@ use crate::{
     mutex::lock,
     observability::diagnostics::TraceIdFilter,
     observability::telemetry::TraceContext,
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
 };
 
 /// 每條 trace 最多保存的 span 數（含請求根 span）；超過的丟棄並標記「已截斷」。
@@ -602,8 +602,8 @@ enum AdminTraceSort {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Filters {
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
+    from: Option<DbTime>,
+    to: Option<DbTime>,
     status: Option<AdminTraceStatus>,
     route: Option<String>,
     min_duration_ms: Option<String>,
@@ -622,7 +622,7 @@ pub(crate) struct ListQuery {
 #[derive(Deserialize, Serialize)]
 struct Cursor {
     duration_ms: i64,
-    started_at: DateTime<Utc>,
+    started_at: DbTime,
     id: i64,
     filter: String,
 }
@@ -750,7 +750,7 @@ pub(crate) async fn list(
     };
     pagination::page(rows, limit, PAGE_RESOURCE, |last| Cursor {
         duration_ms: last.duration_ms,
-        started_at: last.started_at,
+        started_at: DbTime::trusted(last.started_at),
         id: last.id,
         filter: fingerprint,
     })
