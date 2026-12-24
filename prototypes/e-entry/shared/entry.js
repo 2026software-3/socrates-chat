@@ -1,0 +1,72 @@
+// 三個提案共用：登入表單行為、頁首、減少動態判斷。內容皆為示意，不會送出任何資料。
+export const still = matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('still')
+export const isSmall = () => innerWidth < 760
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+document.documentElement.classList.toggle('moving', !still)
+document.documentElement.classList.toggle('still', still)
+
+const FORM = `
+<form class="login" novalidate>
+  <h2 id="login-title" tabindex="-1">登入</h2>
+  <p class="sub">登入後會帶你到自己的首頁。</p>
+  <p class="form-error" role="alert"></p>
+  <div class="field"><label for="acc">學號或電子郵件</label><input id="acc" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required><span class="rule"></span></div>
+  <div class="field"><label for="pwd">密碼</label><input id="pwd" name="password" type="password" autocomplete="current-password" required><span class="rule"></span></div>
+  <p class="hint">忘記密碼？請聯絡教師或管理者重設。</p>
+  <button class="btn btn-main" type="submit">登入</button>
+  <div class="or" aria-hidden="true">或</div>
+  <button class="btn btn-quiet" type="button" data-google>使用 Google 登入</button>
+  <p class="hint">本系統不開放自行註冊，帳號由教師或管理者匯入名單後開通。</p>
+</form>`
+
+/** 建立登入區。jump(instant) 由各提案實作「直接到登入」；leave(done) 是登入成功後的離場動畫。 */
+export function setupLogin({ jump, leave }) {
+  const wrap = document.querySelector('.login-wrap')
+  wrap.innerHTML = FORM
+  const form = wrap.querySelector('form')
+  const err = wrap.querySelector('.form-error')
+  const acc = form.querySelector('#acc'), pwd = form.querySelector('#pwd')
+  const params = new URLSearchParams(location.search)
+  const after = document.querySelector('.after')
+  const setOpen = (open) => {
+    if (still) return
+    if (wrap.inert === !open) return
+    wrap.inert = !open
+    document.documentElement.classList.toggle('is-login', open)
+  }
+  if (!still) wrap.inert = true
+
+  const fail = (text, fields = []) => {
+    err.textContent = text
+    for (const f of [acc, pwd]) fields.includes(f) ? f.setAttribute('aria-invalid', 'true') : f.removeAttribute('aria-invalid')
+    fields[0]?.focus()
+  }
+  const done = () => {
+    const finish = () => { after.hidden = false; after.querySelector('button').focus() }
+    still || !leave ? finish() : leave(finish)
+  }
+  const busy = (btn, then) => {
+    btn.setAttribute('aria-busy', 'true')
+    setTimeout(() => { btn.removeAttribute('aria-busy'); then() }, still ? 200 : 1000)
+  }
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (!acc.value.trim()) return fail('請輸入學號或電子郵件。', [acc])
+    if (!pwd.value) return fail('請輸入密碼。', [pwd])
+    fail('')
+    busy(form.querySelector('.btn-main'), () => (pwd.value === 'wrong' ? fail('學號、電子郵件或密碼錯誤。', [pwd, acc]) : done()))
+  })
+  form.querySelector('[data-google]').addEventListener('click', (e) => { fail(''); busy(e.currentTarget, done) })
+  after.querySelector('button').addEventListener('click', () => location.reload())
+
+  document.querySelector('.top-login').addEventListener('click', () => {
+    if (still) { wrap.scrollIntoView(); acc.focus(); return }
+    jump(false); setOpen(true); acc.focus({ preventScroll: true })
+  })
+  // 回訪者與帶錯誤碼回來的人：第一眼就是登入
+  if (params.has('login') || params.has('error')) {
+    if (!still) { jump(true); setOpen(true) }
+    if (params.has('error')) fail('你取消了授權，尚未登入。')
+  }
+  return { setOpen, wrap, form }
+}

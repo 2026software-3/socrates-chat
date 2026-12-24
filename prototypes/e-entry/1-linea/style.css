@@ -1,0 +1,44 @@
+/* 提案一「一線」：全頁只有一條螺旋線。粗細變成臉，圈數變成對話，縫隙變成指紋，拉直後就是登入欄位。 */
+.moving .track { height: 1150vh; }
+.stage { background: var(--paper); }
+#line, #ink { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.no-gl #line, .no-gl #ink { display: none; }
+
+.moving .hero { left: var(--gutter); bottom: clamp(48px, 9vh, 96px); opacity: 1; }
+.hero h1 { font-size: clamp(60px, 8.3vw, 136px); line-height: 1.16; font-weight: 600; letter-spacing: .01em; }
+.hero h1 .l { display: block; overflow: clip; overflow-clip-margin: .1em; }
+.hero h1 .l > span { display: block; }
+.hero p { margin-top: 26px; font-size: clamp(17px, 1.35vw, 21px); }
+.beat h2 { font-size: clamp(30px, 3.5vw, 56px); line-height: 1.45; font-weight: 600; letter-spacing: .02em; }
+.beat p { font-size: clamp(16px, 1.2vw, 19px); }
+.moving .ask, .moving .print { left: var(--gutter); top: 50%; translate: 0 -50%; }
+.ask p, .print p { margin-top: 22px; color: var(--ink-soft); max-width: 24em; }
+.moving .seed { left: 0; right: 0; top: calc(50% + 56px); text-align: center; color: var(--paper-lit); }
+.seed h2 { font-size: clamp(22px, 2vw, 32px); font-weight: 400; }
+.moving .tag { left: var(--gutter); bottom: max(28px, env(safe-area-inset-bottom)); color: var(--paper); font-size: 15px; }
+.moving .lines { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.moving .login-wrap { inset: 0; display: grid; place-items: center; overflow: auto; padding: 72px var(--gutter) 32px; }
+.moving:not(.no-gl) .login .field .rule { background: transparent; }
+
+@media (max-width: 759px) {
+  .moving .hero { bottom: max(40px, calc(env(safe-area-inset-bottom) + 28px)); right: var(--gutter); }
+  .hero h1 { font-size: clamp(50px, 15.4vw, 72px); line-height: 1.14; }
+  .hero p { margin-top: 16px; font-size: 16px; }
+  .moving .ask, .moving .print { top: auto; bottom: max(56px, 9svh); translate: none; right: var(--gutter); }
+  .beat h2 { font-size: clamp(27px, 7.6vw, 34px); }
+  .moving .login-wrap { padding-top: 60px; }
+}
+
+/* 減少動態：完成的肖像、標題與登入同時出現，其餘文字往下排 */
+.still .stage { display: grid; gap: 72px; padding: 0 var(--gutter) 96px; }
+.still #ink { display: none; }
+.still #line { inset: 0 0 auto 0; height: 100svh; }
+.still .hero { position: relative; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 72px; }
+.still .ask, .still .print, .still .seed, .still .talk { position: relative; max-width: 720px; }
+.still .lines { list-style: none; display: grid; gap: 12px; font-size: 20px; margin-top: 12px; }
+.still .lines .q { color: var(--chalk-deep); font-weight: 700; }
+.still .login-wrap { padding: 96px var(--gutter); display: grid; place-items: center; background: var(--paper-lit); }
+@media (min-width: 1100px) {
+  .still .login-wrap { position: absolute; right: var(--gutter); top: 0; height: 100svh; padding: 32px 0; background: none; }
+  .still .login { background: var(--paper); padding: 32px; }
+}
