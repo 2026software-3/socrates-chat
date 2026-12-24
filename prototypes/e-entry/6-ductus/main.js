@@ -1,6 +1,7 @@
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { still, isSmall, setupLogin } from '../shared/entry.js'
+import { quickLogin } from '../shared/quick.js'
 import { buildDrawing, paintBust } from './drawing.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -65,14 +66,23 @@ if (still) {
 } else start()
 
 function start() {
-  let tl, st, w0 = innerWidth
+  let opening = null, tl, st, w0 = innerWidth
+  const quick = quickLogin({
+    story: () => ({ st, tl }),
+    onOpen: () => opening?.pause(), onBack: () => opening?.play(),
+    scene(t) { // 眼前的線往左抽走，換成門：一筆畫完門，再畫出兩條欄位底線
+      const side = Math.min(W * 0.5, 620)
+      t.to(v, { cam: `+=${side}`, duration: 0.34, ease: 'power2.in' }, 0).to(v, { fade: 1, duration: 0.3, ease: 'power1.in' }, 0.02)
+        .set(v, { cam: D.M.doorX - side, pen: D.M.portal, gy: H - D.base, ask: 0, formA: 1 }, 0.35)
+        .to(v, { fade: 0, duration: 0.14 }, 0.36).to(v, { cam: D.M.doorX, duration: 0.5, ease: 'power3.out' }, 0.36).to(v, { pen: D.M.end, duration: 0.8, ease: 'power1.inOut' }, 0.36)
+        .to('.login-wrap', { opacity: 1, duration: 0.4, ease: 'power1.out' }, 0.72).call(() => { form = measure() }, null, 0.36).to(v, { form: 1, duration: 0.55, ease: 'power1.inOut' }, 0.78)
+    },
+  })
   const login = setupLogin({
-    home: HOME,
-    jump(instant) { opening?.progress(1); scrollTo(0, st.end); ScrollTrigger.update(); if (instant) { st.getTween()?.progress(1); tl.progress(1) } },
+    home: HOME, quick,
     leave(done) { gsap.timeline({ onComplete: done }).to(v, { wash: 1, duration: 0.9, ease: 'power1.inOut' }, 0).to('.login-wrap', { opacity: 0, duration: 0.4 }, 0.5).to(v, { formA: 0, duration: 0.3 }, 0.5).to(v, { zoom: isSmall() ? 1.9 : 3.4, duration: 1.3, ease: 'power3.in' }, 0.7).to(v, { fade: 1, duration: 0.5 }, 1.5) },
   })
   $('#login-title').dataset.latin = 'Cvria'
-  let opening = null
   size(); build()
 
   function build() {
@@ -97,7 +107,7 @@ function start() {
     tl.fromTo(v, { form: 0 }, { form: 1, duration: 6, ease: 'power1.inOut' }, 88.5).set({}, {}, 96)
     const wrap = $('.login-wrap'); wrap.classList.add('one-line')
     tl.eventCallback('onUpdate', () => { if (!form && tl.time() > 80) form = measure() })
-    st = ScrollTrigger.create({ trigger: '.track', start: 'top top', end: 'bottom bottom', animation: tl, scrub: 0.8, onUpdate: (x) => login.setOpen(x.progress > 0.965) })
+    st = ScrollTrigger.create({ trigger: '.track', start: 'top top', end: 'bottom bottom', animation: tl, scrub: 0.8, onUpdate: (x) => quick.active || login.setOpen(x.progress > 0.965) })
   }
   // 出現錯誤訊息時欄位會往下移，改由表單自己的底線接手
   new MutationObserver(() => { if ($('.form-error').textContent) { $('.login-wrap').classList.remove('one-line'); gsap.to(v, { formA: 0, duration: 0.25 }) } }).observe($('.form-error'), { childList: true })
@@ -113,8 +123,8 @@ function start() {
   }
   addEventListener('resize', () => {
     if (innerWidth === w0 && isSmall()) return
-    w0 = innerWidth; const p = st.progress; st.kill(); tl.kill(); gsap.set('.beat, .login-wrap', { clearProps: 'all' })
-    Object.assign(v, { ask: 0, form: 0, formA: 1 }); size(); build(); ScrollTrigger.refresh(); scrollTo(0, p * st.end); tl.progress(p)
+    quick.rebuild(() => { w0 = innerWidth; const p = st.progress; st.kill(); tl.kill(); gsap.set('.beat, .login-wrap', { clearProps: 'all' })
+    Object.assign(v, { ask: 0, form: 0, formA: 1 }); size(); build(); ScrollTrigger.refresh(); scrollTo(0, p * st.end); tl.progress(p) })
   })
   addEventListener('pageshow', (e) => e.persisted && location.reload())
 }

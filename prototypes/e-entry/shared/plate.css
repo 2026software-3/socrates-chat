@@ -13,4 +13,7 @@
 /* 對話：學生在右是墨線，蘇格拉底在左是紅粉筆 */
 .who { display: block; font: 400 15px/1.5 var(--latin), var(--han); letter-spacing: .08em; }
 .still .plate { display: none; }
+/* 隨時登入：鎖住捲動，頁首的「登入」換成「返回」 */
+.over { overflow: hidden; } .over.is-login:not(.gone) .top-login { opacity: 1; visibility: visible; pointer-events: auto; }
+.gone .top-login { opacity: 0; visibility: hidden; }
 @media (max-width: 759px) { .top { padding: max(20px, env(safe-area-inset-top)) 24px 0; } .mark .latin { display: none; } }

@@ -96,7 +96,7 @@ export function buildDrawing(U, portal) {
   M.bust = seal()
 
   // VI 元老院的門：尺寸照登入表單來，單位是像素
-  { const { hw, cw, hc, ent, ped, step } = portal, cx = 15.6 * U + hw + cw * 2, y = -step; M.doorX = cx; pen.to(cx - hw - cw * 1.75, 0); stairs(2, cw * 0.18, step / 2)
+  { const { hw, cw, hc, ent, ped, step } = portal, cx = 15.6 * U + hw + cw * 2, y = -step; M.doorX = cx; pen.to(cx - hw - cw * 1.75, 0); M.portal = pen.L; stairs(2, cw * 0.18, step / 2)
     const lx = cx - hw - cw * 0.72, rx = cx + hw + cw * 0.72, l = lx - cw * 0.9, r = rx + cw * 0.9, t = y - hc
     // 左柱畫完，沿著楣樑、山牆過去，再從右柱下來，最後沿門檻回到門裡
     column(lx, y, cw, hc); const d1 = pen.L; pen.to(lx + cw * 0.72, y); pen.to(cx - hw * 0.98, y); const f = pen.L

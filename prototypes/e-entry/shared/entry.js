@@ -10,6 +10,11 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
 document.documentElement.classList.toggle('moving', !still)
 document.documentElement.classList.toggle('still', still)
 
+// 3D 還在載入時就按了登入：先記住，載好馬上進場
+let early = false
+const note = () => { early = true }
+document.querySelector('.top-login')?.addEventListener('click', note)
+
 const FORM = `
 <form class="login" novalidate>
   <h2 id="login-title" tabindex="-1">登入</h2>
@@ -26,7 +31,8 @@ const FORM = `
 
 /** 建立登入區。jump(instant) 由各提案實作「直接到登入」；leave(done) 是登入成功後的離場動畫。 */
 /** home：登入成功後直接接到內頁原型（第二輪的提案用）。 */
-export function setupLogin({ jump, leave, home }) {
+/** quick：隨時從當下的畫面短動畫進登入（第二輪的提案用，見 quick.js）；沒給就用 jump 捲到底。 */
+export function setupLogin({ jump, leave, home, quick }) {
   const wrap = document.querySelector('.login-wrap')
   wrap.innerHTML = FORM
   const form = wrap.querySelector('form')
@@ -49,6 +55,7 @@ export function setupLogin({ jump, leave, home }) {
   }
   const done = () => {
     const finish = () => { if (home) { location.href = home; return } after.hidden = false; after.querySelector('button').focus() }
+    document.documentElement.classList.add('gone')
     still || !leave ? finish() : leave(finish)
   }
   const busy = (btn, then) => {
@@ -65,16 +72,21 @@ export function setupLogin({ jump, leave, home }) {
   form.querySelector('[data-google]').addEventListener('click', (e) => { fail(''); busy(e.currentTarget, done) })
   after?.querySelector('button').addEventListener('click', () => location.reload())
 
+  document.querySelector('.top-login').removeEventListener('click', note)
+  if (early) queueMicrotask(() => document.querySelector('.top-login').click())
   document.querySelector('.top-login').addEventListener('click', () => {
     if (still) { wrap.scrollIntoView(); acc.focus(); return }
+    if (quick) { quick.toggle(); return }
     jump(false); setOpen(true); acc.focus({ preventScroll: true })
   })
   // 回訪者與帶錯誤碼回來的人：第一眼就是登入
   if (params.has('login') || params.has('error')) {
     queueMicrotask(() => { // 等呼叫端把時間軸建好
-      if (still) wrap.scrollIntoView(); else { jump(true); setOpen(true) }
+      if (still) wrap.scrollIntoView(); else if (quick) quick.enter(true); else { jump(true); setOpen(true) }
       if (params.has('error')) fail('你取消了授權，尚未登入。')
     })
   }
-  return { setOpen, wrap, form }
+  const api = { setOpen, wrap, form }
+  quick?.bind(api)
+  return api
 }

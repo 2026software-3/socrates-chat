@@ -1,9 +1,13 @@
 // 廣場版畫的繪製。第一趟：3D 模型算出明暗、法線、材質；第二趟：把明暗換成刻線。
 // 刻線貼在石頭上（世界座標），線距以螢幕像素計，遠近都一樣細；越暗，線越粗、層數越多。
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildForum, buildDoors, KIND, ID, DOOR, BUST } from './forum.js'
 
 export { ID, DOOR, BUST }
+const TOKENS = { 'color-ink': '#1F1A16', 'color-ink-soft': '#4A4038', 'color-surface': '#FFFFFF', 'color-paper': '#E8E1CF', 'color-aerugo': '#3B6455', 'color-ochra-graphic': '#B0862F', 'color-ochra-wash': '#F0E4C4', 'color-caeruleum': '#34557A', 'companion-skin': '#F0DCC0', 'companion-inner-ear': '#DBA58B', 'companion-blush': '#C97456', 'companion-hair': '#FFF9EA', 'companion-eye': '#FFFCF2', 'companion-iris': '#75552A', 'companion-crease': '#85694C', 'companion-linen': '#FAF3DE', 'companion-sage': '#81A08A', 'companion-leather': '#866448', 'companion-strap': '#AD8553' }
+// 還沒上色時，角色只剩白底和墨線；這幾個是本來就深的部分
+const BARE = { iris: 0.3, ink: 0.1, softInk: 0.2, crease: 0.35, sage: 0.86, leather: 0.74, strap: 0.82, gold: 0.88 }
 const SUN = new THREE.Vector3(7.2, 5.6, 6.4)
 const G_VS = /* glsl */`
 in vec4 meta; uniform float uRise[10]; uniform mat4 uSunM; uniform float uFixed;
@@ -62,7 +66,7 @@ void main(){
 
 const POST_FS = /* glsl */`
 precision highp float; precision highp sampler2D;
-uniform sampler2D uG, uD, uGround; uniform float uRoute, uRouteOn; uniform vec2 uRes; uniform mat4 uInv; uniform vec3 uCam; uniform float uTan, uDpr, uTime;
+uniform sampler2D uG, uD, uGround, uMan; uniform float uManOn; uniform vec4 uManBox; uniform float uRoute, uRouteOn; uniform vec2 uRes; uniform mat4 uInv; uniform vec3 uCam; uniform float uTan, uDpr, uTime;
 uniform float uPitch, uInkW, uEdge, uL1, uL2, uL3, uSky, uChalk, uChalkId, uHot, uWash, uPlate, uRoll, uFlip, uGrain, uFade, uSolid, uQuiet, uTone, uShift;
 uniform vec4 uClear; uniform vec3 uPaper, uInk, uRed; uniform vec2 uOff;
 layout(location=0) out vec4 o;
@@ -127,10 +131,15 @@ void main(){
     float on = smoothstep(0., .02, uSky * 1.4 - hash(vec2(i, 2.)) * .36 - gl_FragCoord.x/uRes.x);
     ink = max(ink, smoothstep(.5 * w + .55 / uDpr, .5 * w - .55 / uDpr, abs(yy - i * pp)) * smoothstep(.08, .4, w) * on);
   }
+  // 角色：先當成墨線，和場景一起印；上色後才是系統內的淡彩
+  vec2 mq = (uv - uManBox.xy) / uManBox.zw; vec4 mn = uManOn > 0. && min(mq.x, mq.y) > 0. && max(mq.x, mq.y) < 1. ? texture(uMan, mq) : vec4(0.); vec3 mc = mn.a > 0. ? mn.rgb / mn.a : vec3(1.); float mk = smoothstep(.07, .62, 1. - dot(mc, vec3(.3333))), mr = smoothstep(.62, .85, 1. - dot(mc, vec3(.3333))), mx = gl_FragCoord.x / uRes.x;
+  if (mn.a > 0.) { float lay = .5 * smoothstep(0., .1, uL1 * 1.3 - mx) + .25 * smoothstep(0., .1, uL2 * 1.3 - mx) + .25 * smoothstep(0., .1, uL3 * 1.3 - mx);
+    ink = mix(ink, max(mr * smoothstep(0., .08, uEdge * 1.3 - mx), mk * (1. - mr) * lay), mn.a); }
   // 紅粉筆：粗、帶顆粒；可以只標一棟
   { float gr = ns(gl_FragCoord.xy / uDpr * .9) * .6 + ns(gl_FragCoord.xy / uDpr * .33) * .6;
     float only = uChalkId < 0. ? 1. : step(abs(float(id) - uChalkId), .5) * (sky ? 0. : 1.);
     chalk = ec * only * smoothstep(0., .08, uChalk * 1.3 - (uChalkId < 0. ? uv.x : fract(uv.x * 1.)) * .2 - hash(floor(P.xy*2.+P.z))*.9) * smoothstep(.28, .72, gr);
+    chalk = mix(chalk, mr * uChalk * smoothstep(.22, .6, gr), mn.a);
     float hot = (!sky && uHot > .5 && abs(float(id) - uHot) < .5) ? 1. : 0.; ink *= 1. - 0. * hot; chalk = max(chalk, hot * e * .95);
     // 地上的紅粉筆路線：綠＝走到第幾成，藍＝筆跡
     if (uRouteOn > 0. && k == 6 && !sky) { vec2 u = vec2(P.x / 22. + .5, .5 - P.z / 15.); if (u.x > 0. && u.y > 0. && u.x < 1. && u.y < 1.) {
@@ -148,11 +157,12 @@ void main(){
     c *= 1. - .10 * smoothstep(.12, .0, abs(uWash * 1.5 - blot * .7 - edge * .55 - .05)); c *= .96 + .08 * blot;
     paper *= mix(vec3(1.), c, a); }
   float keep = 1. - uFade; ink *= keep; chalk *= keep;
-  vec3 onPaper = mix(paper, uInk, clamp(ink, 0., 1.) * (.93 - .1 * ns(pp * .7))); onPaper = mix(onPaper, uRed, chalk * .9);
+  vec3 onPaper = mix(paper, uInk, clamp(ink, 0., 1.) * (.93 - .1 * ns(pp * .7))); onPaper = mix(onPaper, uRed, chalk * .9); if (uWash > 0.) onPaper = mix(onPaper, mc * mix(paper, vec3(1.), min(1., uWash * 1.4)), mn.a * smoothstep(0., .06, uWash));
   // 銅版：塗了防蝕底的黑版，刻開的線露出亮面
   float tex = fbm(pp * .012) * .035 + ns(vec2(pp.x * .02, pp.y * 1.4)) * .012; vec3 base = uInk + tex; vec3 lit = uPaper * (.90 + .12 * ns(pp * .2));
   vec3 onPlate = mix(base, lit, clamp(ink, 0., 1.) * .94); onPlate = mix(onPlate, vec3(.86, .40, .27), chalk);
-  o = vec4(mix(onPaper, onPlate, plate), 1.);
+  if (mn.a > 0.) onPlate = mix(onPlate, mix(mix(uPaper * .98, uInk, ink), uRed, chalk * .95), mn.a * smoothstep(0., .12, uEdge * 1.3 - mx)); // 他是問的人，不是版上的景：在黑版上也是亮的
+  o = vec4(mix(onPaper, onPlate, plate), 1.); gl_FragDepth = d;
 }`
 
 /** 平面圖（和側欄同一張）畫成地面貼圖：紅色通道是墨 */
@@ -175,7 +185,7 @@ function paintRoute(c, pts) {
   const A = c.getImageData(0, 0, W, H), B = x.getImageData(0, 0, W, H); for (let i = 0; i < A.data.length; i += 4) { A.data[i + 1] = B.data[i + 1] || 255; A.data[i + 2] = B.data[i + 2] } c.putImageData(A, 0, 0)
 }
 
-export async function createVeduta(canvas, { doors = false, route = null, bust = true, dprMax = 2, assets = '../assets/' } = {}) {
+export async function createVeduta(canvas, { doors = false, route = null, bust = true, guide = '', dprMax = 2, assets = '../assets/' } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, 0.12, 120)
@@ -201,11 +211,34 @@ export async function createVeduta(canvas, { doors = false, route = null, bust =
   let bustMesh = null
   if (bust) { try { bustMesh = await loadBust(assets + 'socrates.bin', mat); bustMesh.position.set(BUST.x, BUST.y, BUST.z); scene.add(bustMesh) } catch (e) { console.info('胸像沒有載入', e) } }
 
+  // guide：'color' 直接是系統內的淡彩；'print' 先跟著版畫一起刻（可反相），上色後才是淡彩
+  let man = null
+  if (guide) {
+    const { createCompanion } = await import('./companion.js'), light = new THREE.Vector3(), model = createCompanion({ light, color: (t) => TOKENS[t] ?? '#888888' }), own = new THREE.Scene().add(model.root), eye = new THREE.PerspectiveCamera()
+    model.root.rotation.y = 0; model.root.updateMatrixWorld(true)
+    const list = [], paints = []; model.root.traverse((o) => { if (!o.isMesh) return; const mu = o.material.uniforms; if (mu.wash) { const b = BARE[o.name] ?? 1; paints.push([mu.wash.value, mu.wash.value.clone(), b]); if (mu.hem) paints.push([mu.hem.value, mu.hem.value.clone(), 0.3]) } if (o.name === 'outline' || o.name === 'blush') return; const g = new THREE.BufferGeometry(), n = o.geometry.attributes.position.count, m = new Float32Array(n * 4); for (let i = 0; i < n; i++) m.set([KIND.figure, 1, 9, 0], i * 4)
+      for (const k of ['position', 'normal']) g.setAttribute(k, o.geometry.attributes[k].clone()); g.setAttribute('meta', new THREE.BufferAttribute(m, 4)); g.setIndex(o.geometry.index); g.applyMatrix4(o.matrixWorld); list.push(g) })
+    const body = new THREE.Mesh(mergeGeometries(list), mat); body.frustumCulled = false; scene.add(body)
+    man = { light, own, eye, model, body, paints, x: 0, y: 0, z: 0, h: 1, ry: 0, rz: 0, on: 1, tint: -1 }
+    if (guide === 'print') man.rt = new THREE.WebGLRenderTarget(1200, 1200, { samples: 4, colorSpace: THREE.NoColorSpace })
+  }
+  const FULL = 4.72 - 0.2 // 模型的身高（腳底在 0.2）
+  const placeMan = () => { const s = man.h / FULL; man.body.position.set(man.x, man.y - 0.2 * s, man.z); man.body.scale.setScalar(Math.max(s, 1e-4)); man.body.rotation.set(0, man.ry, man.rz); return s }
+  // 只畫他站的那一塊方形，不必整個畫面都做反鋸齒
+  const boxMan = () => { const a = project(man.x, man.y, man.z), b = project(man.x, man.y + man.h, man.z), n = Math.max(40, Math.abs(a.y - b.y) * 1.22); return { x: (a.x + b.x) / 2 - n / 2, y: (a.y + b.y) / 2 - n / 2, n } }
+  const drawMan = (s, box) => { // 把鏡頭換算到角色的尺寸，遠近裁切等比例放大，深度就和場景一致
+    const { eye, own, light, model } = man, p = new THREE.Vector3(man.x, man.y - 0.2 * s, man.z)
+    eye.copy(camera); eye.near = camera.near / s; eye.far = camera.far / s; eye.position.copy(camera.position).sub(p).divideScalar(s); eye.quaternion.copy(camera.quaternion); if (box) eye.setViewOffset(W, H, box.x, box.y, box.n, box.n); eye.updateProjectionMatrix(); eye.updateMatrixWorld()
+    model.root.rotation.set(0, man.ry, man.rz); const yaw = Math.atan2(eye.position.x, eye.position.z); light.set(-0.72, 1, 0.68).normalize().applyAxisAngle(eye.up, yaw); renderer.render(own, eye)
+  }
+
+  const bare = new THREE.Color(), tintMan = (w) => { if (man.tint === w) return; man.tint = w; for (const [now, full, b] of man.paints) now.copy(bare.setRGB(b, b, b, THREE.LinearSRGBColorSpace)).lerp(full, w) }
+
   const G = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType), colorSpace: THREE.NoColorSpace })
   const col = (h) => { const c = new THREE.Color(); c.setStyle(h, THREE.LinearSRGBColorSpace); return new THREE.Vector3(c.r, c.g, c.b) }
-  const u = { uG: G.texture, uD: G.depthTexture, uRes: new THREE.Vector2(), uInv: new THREE.Matrix4(), uCam: new THREE.Vector3(), uTan: 1, uDpr: 1, uTime: 0, uPitch: 5, uInkW: 1, uEdge: 1, uL1: 1, uL2: 1, uL3: 1, uSky: 1, uGround: planTex, uRoute: 0, uRouteOn: 0, uChalk: 0, uChalkId: -1, uHot: 0, uWash: 0, uPlate: 0, uRoll: -1, uFlip: 0, uGrain: 1, uFade: 0, uSolid: 0, uQuiet: 1, uTone: 1, uShift: 0,
+  const u = { uG: G.texture, uD: G.depthTexture, uRes: new THREE.Vector2(), uInv: new THREE.Matrix4(), uCam: new THREE.Vector3(), uTan: 1, uDpr: 1, uTime: 0, uPitch: 5, uInkW: 1, uEdge: 1, uL1: 1, uL2: 1, uL3: 1, uSky: 1, uGround: planTex, uMan: man?.rt?.texture ?? null, uManOn: 0, uManBox: new THREE.Vector4(0, 0, 1, 1), uRoute: 0, uRouteOn: 0, uChalk: 0, uChalkId: -1, uHot: 0, uWash: 0, uPlate: 0, uRoll: -1, uFlip: 0, uGrain: 1, uFade: 0, uSolid: 0, uQuiet: 1, uTone: 1, uShift: 0,
     uClear: new THREE.Vector4(0, 0, 0, 0), uPaper: col('#E8E1CF'), uInk: col('#1F1A16'), uRed: col('#A9442B'), uOff: new THREE.Vector2() }
-  const post = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: POST_FS, uniforms: Object.fromEntries(Object.entries(u).map(([k, value]) => [k, { value }])), depthTest: false, depthWrite: false })
+  const post = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: POST_FS, uniforms: Object.fromEntries(Object.entries(u).map(([k, value]) => [k, { value }])), depthTest: true, depthFunc: THREE.AlwaysDepth, depthWrite: true })
   const U = post.uniforms, tri = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)), post)
   tri.frustumCulled = false; const quad = new THREE.Scene().add(tri), qcam = new THREE.Camera()
 
@@ -225,14 +258,18 @@ export async function createVeduta(canvas, { doors = false, route = null, bust =
   }
   const render = (time = 0) => {
     U.uTime.value = time
-    const key = rise.map((r) => r.toFixed(3)).join() + leaves.map((l) => l.rotation.y.toFixed(2)).join()
+    const ms = man && man.on > 0 && man.h > 0.002 ? placeMan() : 0; if (man) man.body.visible = !!ms
+    const key = (ms ? [man.x / man.h / 2, man.z / man.h / 2, man.h, man.ry * 0.5].map((q) => q.toFixed(1)).join() : '') + rise.map((r) => r.toFixed(3)).join() + leaves.map((l) => l.rotation.y.toFixed(2)).join()
     if (key !== shadowKey) { shadowKey = key; gu.uShadow.value = null; renderer.setRenderTarget(shadowRT); renderer.clear(); renderer.render(scene, sunCam); gu.uShadow.value = shadowRT.depthTexture }
+    if (man) man.body.visible = false; U.uManOn.value = ms && man.rt ? 1 : 0
+    if (ms && man.rt) { tintMan(Math.min(1, U.uWash.value * 1.4)); renderer.setRenderTarget(man.rt); renderer.setClearColor(0x000000, 0); renderer.clear(); const b = boxMan(); U.uManBox.value.set(b.x / W, 1 - (b.y + b.n) / H, b.n / W, b.n / H); drawMan(ms, b) }
     renderer.setRenderTarget(G); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera)
-    renderer.setRenderTarget(null); renderer.render(quad, qcam)
+    renderer.setRenderTarget(null); renderer.clear(); renderer.render(quad, qcam)
+    if (ms && !man.rt) drawMan(ms)
   }
   const v3 = new THREE.Vector3()
   const project = (x, y, z) => { v3.set(x, y, z).project(camera); return { x: (v3.x + 1) / 2 * W, y: (1 - v3.y) / 2 * H, front: v3.z < 1 } }
-  return { U, g: gu, rise, leaves, meshes, camera, resize, setCamera, render, project, paintPlan, renderer, get size() { return { W, H, dpr } } }
+  return { man, U, g: gu, rise, leaves, meshes, camera, resize, setCamera, render, project, paintPlan, renderer, get size() { return { W, H, dpr } } }
 }
 
 async function loadBust(url, mat) {
