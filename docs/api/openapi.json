@@ -69,7 +69,7 @@
         "tags": [
           "activities"
         ],
-        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；草稿、已發布、已停止開放都列出）",
+        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；預設列出所有狀態）",
         "operationId": "list_activities",
         "parameters": [
           {
@@ -110,6 +110,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "依活動狀態篩選，與開放時間無關",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ActivityStatus"
+            }
           }
         ],
         "responses": {
@@ -124,7 +133,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
             "content": {
               "application/json": {
                 "schema": {
@@ -16839,7 +16848,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Activity"
+              "$ref": "#/components/schemas/ListedActivity"
             }
           },
           "next_cursor": {
@@ -16897,6 +16906,14 @@
             }
           }
         }
+      },
+      "ActivityStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "published",
+          "closed"
+        ]
       },
       "AddAdminResponse": {
         "type": "object",
@@ -19741,6 +19758,32 @@
             "format": "int32"
           }
         }
+      },
+      "ListedActivity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Activity"
+          },
+          {
+            "type": "object",
+            "required": [
+              "students_participating",
+              "students_total"
+            ],
+            "properties": {
+              "students_participating": {
+                "type": "integer",
+                "format": "int64",
+                "description": "目前修課名單中未停用且在此活動開始過對話的學生數，跨題去重，不要求完成。"
+              },
+              "students_total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "此活動所屬教室目前修課名單中的未停用學生數。"
+              }
+            }
+          }
+        ]
       },
       "ListedClassroom": {
         "allOf": [

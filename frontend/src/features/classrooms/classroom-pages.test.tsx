@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
-import type { Roles, Activity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
+import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -40,7 +40,9 @@ const dashboard: ClassDashboard = {
   activities: [distribution()],
 }
 
-const activity: Activity = {
+const activity: ListedActivity = {
+  students_participating: 12,
+  students_total: 30,
   id: ACT,
   title: '第一週討論',
   description: '電車難題',
