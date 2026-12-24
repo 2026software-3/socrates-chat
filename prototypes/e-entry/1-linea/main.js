@@ -47,9 +47,9 @@ layout()
 
 let line = null
 try {
-  line = await createLine($('#line'), $('#ink'), { TALK, S0, RIDGES })
+  if (!document.documentElement.classList.contains('no-gl')) line = await createLine($('#line'), $('#ink'), { TALK, S0, RIDGES })
 } catch (e) {
-  console.info('WebGL 無法使用，改用靜態版面', e)
+  console.info('主視覺載入失敗，改用靜態圖', e)
   document.documentElement.classList.add('no-gl')
 }
 
@@ -180,4 +180,3 @@ function start() {
   })
 }
 
-window.__v = v

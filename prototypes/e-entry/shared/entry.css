@@ -5,12 +5,6 @@
   font-weight: 200 900;
   font-display: block;
 }
-@font-face {
-  font-family: 'Entry Fell';
-  src: url('../fonts/im-fell-english-entry.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
 :root {
   --paper: #E8E1CF;
   --paper-lit: #F3EEE1;
@@ -21,7 +15,6 @@
   --chalk-deep: #8A3520;
   --error: #8A1C12;
   --han: 'Entry Han', 'Noto Serif TC', 'Songti TC', serif;
-  --fell: 'Entry Fell', 'IM Fell English', 'Times New Roman', serif;
   --gutter: clamp(20px, 3.4vw, 56px);
   --ease: cubic-bezier(.2, .7, .1, 1);
   --fg: var(--ink);
@@ -41,6 +34,7 @@ body {
 button, input { font: inherit; color: inherit; }
 h1, h2, p, ol, ul { margin: 0; padding: 0; }
 h2, p { text-wrap: balance; }
+h2, p, li, blockquote { word-break: keep-all; overflow-wrap: anywhere; } /* 中文只在標點處換行 */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* 頁首 */

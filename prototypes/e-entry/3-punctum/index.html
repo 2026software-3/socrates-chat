@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案三・句號　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室</a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <section class="beat hero">
+      <svg class="still-mark" aria-hidden="true" viewBox="-66 -114 142 234"><path fill="none" stroke="#A9442B" stroke-width="25"/><circle cx="2" cy="98" r="15" fill="#A9442B"/></svg>
+      <h1><span class="l">問號是它的，</span><span class="l">句號是你的。</span></h1>
+      <p>這裡的 AI 只負責追問，結論由你自己寫下。</p>
+    </section>
+    <section class="story" aria-label="示意對話：一句話被追問三次">
+      <p class="label">示意對話</p>
+      <ol class="script">
+        <li class="d1">第一稿：說謊是錯的。</li>
+        <li class="q">AI 問：為了保護朋友，也不行嗎？</li>
+        <li class="d2">第二稿：說謊多半是錯的。</li>
+        <li class="q">AI 問：為什麼是錯的？</li>
+        <li class="d3">第三稿：說謊多半是錯的，因為它傷害信任。</li>
+        <li class="q">AI 問：那什麼時候可以例外？</li>
+        <li class="d4">第四稿：說謊是錯的，因為它傷害信任；要例外，先問自己敢不敢說出來。</li>
+      </ol>
+      <div class="sentence" aria-hidden="true"></div>
+      <div class="notes" aria-hidden="true">
+        <span class="beat note">你的第一稿</span><span class="beat note">第二稿</span><span class="beat note">第三稿</span><span class="beat note">第四稿</span>
+        <span class="beat tag">示意對話</span>
+      </div>
+    </section>
+    <section class="beat weight"><p>同一句話，想過以後，有了重量。</p></section>
+    <div class="red" aria-hidden="true">
+      <div class="q"><b>為了<br class="m">保護朋友，</b><b>也不行嗎<i></i></b></div>
+      <div class="q"><b>為什麼</b><b>是錯的<i></i></b></div>
+      <div class="q"><b>那什麼時候</b><b>可以例外<i></i></b></div>
+      <span class="by">AI 追問</span>
+    </div>
+    <svg class="punct" aria-hidden="true" overflow="visible"><path fill="none" /><circle /></svg>
+  </div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+<div class="after" hidden>
+  <p>這裡會接到你的首頁</p>
+  <small>原型到此為止。登入後的轉場由 #838 接著做。</small>
+  <button type="button">從頭再看一次</button>
+</div>
+</body>
+</html>

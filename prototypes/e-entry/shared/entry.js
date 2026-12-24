@@ -1,5 +1,10 @@
 // 三個提案共用：登入表單行為、頁首、減少動態判斷。內容皆為示意，不會送出任何資料。
-export const still = matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('still')
+// 需要 WebGL 的提案在 <html data-gl> 標明；開不了就走靜態版，主視覺換成預先算好的圖
+const root = document.documentElement
+const probe = () => { try { const gl = document.createElement('canvas').getContext('webgl2'); gl?.getExtension('WEBGL_lose_context')?.loseContext(); return !!gl } catch { return false } }
+const noGL = 'gl' in root.dataset && (new URLSearchParams(location.search).has('nogl') || !probe())
+root.classList.toggle('no-gl', noGL)
+export const still = noGL || matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('still')
 export const isSmall = () => innerWidth < 760
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
 document.documentElement.classList.toggle('moving', !still)
@@ -65,8 +70,10 @@ export function setupLogin({ jump, leave }) {
   })
   // 回訪者與帶錯誤碼回來的人：第一眼就是登入
   if (params.has('login') || params.has('error')) {
-    if (!still) { jump(true); setOpen(true) }
-    if (params.has('error')) fail('你取消了授權，尚未登入。')
+    queueMicrotask(() => { // 等呼叫端把時間軸建好
+      if (still) wrap.scrollIntoView(); else { jump(true); setOpen(true) }
+      if (params.has('error')) fail('你取消了授權，尚未登入。')
+    })
   }
   return { setOpen, wrap, form }
 }

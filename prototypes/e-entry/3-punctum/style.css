@@ -1,0 +1,51 @@
+/* 提案三「句號」：只有文字、標點與三個色面。紅點是問題，圓圈是你的句號，字重是想過的程度。 */
+.moving .track { height: 1050vh; }
+.stage { background: var(--paper-lit); }
+.ch { display: inline-block; font-variation-settings: 'wght' var(--w, 300); }
+
+.moving .hero { left: var(--gutter); bottom: clamp(44px, 8vh, 88px); opacity: 1; z-index: 3; }
+.hero h1 { font-size: clamp(54px, 8.6vw, 148px); line-height: 1.22; font-weight: 300; letter-spacing: 0; }
+.hero h1 .l { display: block; white-space: nowrap; }
+.hero p { margin-top: 24px; font-size: clamp(17px, 1.3vw, 20px); }
+
+.moving .script, .moving .story .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sentence, .notes, .red, .punct { display: none; }
+.moving .sentence, .moving .notes, .moving .red, .moving .punct { display: block; }
+.sentence { position: absolute; inset: 0; }
+.sentence .ch { position: absolute; left: 0; top: 0; line-height: 1; transform-origin: 0 0; white-space: pre; }
+.notes .note, .notes .tag { bottom: max(30px, env(safe-area-inset-bottom)); font-size: 16px; }
+.notes .note { left: var(--gutter); }
+.notes .tag { right: var(--gutter); color: var(--ink-soft); }
+.moving .weight { left: var(--gutter); bottom: max(30px, env(safe-area-inset-bottom)); }
+.weight p { font-size: 16px; color: var(--chalk-deep); font-weight: 700; }
+
+.red { position: absolute; inset: 0; z-index: 4; background: var(--chalk); color: var(--paper-lit); clip-path: circle(0); }
+.red .q { position: absolute; left: var(--gutter); top: 50%; translate: 0 -50%; font-size: min(12.4vw, 27vh); line-height: 1.2; }
+.red .q b { display: block; white-space: nowrap; font-weight: 900; }
+.red .q i { display: inline-block; position: relative; width: .62em; height: 1em; margin-left: .14em; vertical-align: -.12em; }
+.red .q i svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.red .by { position: absolute; left: var(--gutter); bottom: max(30px, env(safe-area-inset-bottom)); font-size: 16px; }
+.red br.m { display: none; }
+.punct { position: absolute; left: 0; top: 0; width: 1px; height: 1px; z-index: 2; pointer-events: none; }
+.moving .login-wrap { inset: 0; display: grid; place-items: center; overflow: auto; padding: 60px var(--gutter) 28px; }
+.moving .login { background: var(--paper-lit); }
+.login .hint:last-child { text-wrap: balance; }
+
+@media (max-width: 759px) {
+  .hero h1 { font-size: clamp(46px, 14.2vw, 68px); }
+  .hero p { margin-top: 14px; font-size: 16px; }
+  .red .q { font-size: min(18.4vw, 14svh); }
+  .red br.m { display: inline; }
+}
+
+.still .stage { padding: 0 var(--gutter) 80px; display: grid; gap: 64px; }
+.still .hero { min-height: 72svh; display: flex; flex-direction: column; justify-content: flex-end; }
+.still .hero h1 { font-weight: 700; }
+.still-mark { display: none; }
+.still .still-mark { display: block; height: 34svh; width: auto; align-self: flex-start; margin: 96px 0 auto; }
+.still .story .label { margin-bottom: 14px; color: var(--ink-soft); }
+.still .script { list-style: none; display: grid; gap: 14px; font-size: clamp(20px, 2.4vw, 32px); }
+.still .script .q { color: var(--chalk-deep); }
+.still .script .d1 { font-weight: 200; } .still .script .d2 { font-weight: 400; } .still .script .d3 { font-weight: 650; } .still .script .d4 { font-weight: 900; }
+.still .login-wrap { padding: 72px var(--gutter); display: grid; place-items: center; background: var(--paper); }
+@media (min-width: 1100px) { .still main { display: grid; grid-template-columns: minmax(0, 1fr) 480px; } .still .login-wrap { height: 100svh; position: sticky; top: 0; } .still .hero h1 { font-size: 7vw; } }
