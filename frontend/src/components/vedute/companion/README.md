@@ -13,12 +13,33 @@ import { Companion } from '@/components/vedute/companion/companion'
 - 同一頁只放一個。Three.js 在元件出現時才下載。
 - 瀏覽器不支援 WebGL 2 時顯示固定的預設造型，**不會反映穿戴**，所以頁面要另外用文字標示目前穿戴的部件。
 
+## 首批部件清單
+
+給 [#90](https://github.com/2026software-3/socrates-chat/issues/90) 匯入 `store_parts`。識別碼與 `parts-index.ts` 相同，同類排序是固定值，1 是免費的第一件。前端不使用這裡的名稱，畫面上的名稱以後端資料為準。英文與西班牙文是草稿，匯入前要再確認。
+
+| 類別 | 排序 | 識別碼 | zh-TW | en | es |
+| --- | --- | --- | --- | --- | --- |
+| 衣服 `clothes` | 1 | `robe_classic` | 古典長袍 | Classical robe | Túnica clásica |
+| 衣服 `clothes` | 2 | `robe_trim` | 金邊禮袍 | Gold-trimmed robe | Túnica con ribete dorado |
+| 衣服 `clothes` | 3 | `top_06` | 休閒西裝 | Casual suit | Traje informal |
+| 鞋子 `shoes` | 1 | `sandals` | 涼鞋 | Sandals | Sandalias |
+| 鞋子 `shoes` | 2 | `sneakers` | 運動鞋 | Sneakers | Zapatillas deportivas |
+| 鞋子 `shoes` | 3 | `boots` | 長靴 | Tall boots | Botas altas |
+| 配件 `accessory` | 1 | `round` | 復古圓框眼鏡 | Vintage round glasses | Gafas redondas retro |
+| 配件 `accessory` | 2 | `sunglasses` | 經典墨鏡 | Classic sunglasses | Gafas de sol clásicas |
+| 配件 `accessory` | 3 | `hoop` | 圓圈耳環 | Hoop earrings | Pendientes de aro |
+| 帽子 `hat` | 1 | `olive_wreath` | 橄欖枝頭冠 | Olive wreath | Corona de olivo |
+| 帽子 `hat` | 2 | `mortarboard` | 學士帽 | Graduation cap | Birrete |
+| 帽子 `hat` | 3 | `straw_hat` | 草帽 | Straw hat | Sombrero de paja |
+
+縮圖是 `src/assets/companion-parts/<識別碼>.webp`。
+
 ## 新增一個部件
 
 以橄欖枝頭冠（`hats.ts` 的 `oliveWreath`）為例：
 
 1. 在 `parts-index.ts` 的 `partIds` 加上識別碼，與後端 `companion_parts.id` 相同，之後不可改名。
-2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線），其他形狀用 `mesh` 包住 Three.js 的 geometry。
+2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線）、`turned`（繞 Y 軸旋轉成形，例如靴筒與帽冠），其他形狀用 `mesh` 包住 Three.js 的 geometry。
 3. 每個形狀都要指定 `pigments.ts` 裡的顏料。銅版線條、外框與淡彩由顏料決定，不用另外設定材質；沒有合用的才新增，色碼寫在 `src/styles/tokens.css` 的 `--companion-*`。
 4. 在 `parts.ts` 登記這個函式。漏掉時 `npm run typecheck` 會失敗。
 5. 執行 `npm run dev`，打開 `/__design/companion`，換上部件並轉一圈，搭配其他部件檢查有沒有穿模。

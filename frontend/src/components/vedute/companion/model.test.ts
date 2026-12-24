@@ -19,13 +19,21 @@ it('starts in the robe and sandals with the other slots empty', () => {
   expect(companion.slots.hat.children).toHaveLength(0)
 })
 
-it('offers the nine finished parts under stable identifiers', () => {
+it('offers the first twelve parts, three per slot, under stable identifiers', () => {
   expect(partIds).toEqual({
     clothes: ['robe_classic', 'robe_trim', 'top_06'],
-    shoes: ['sandals', 'sneakers'],
+    shoes: ['sandals', 'sneakers', 'boots'],
     accessory: ['round', 'sunglasses', 'hoop'],
-    hat: ['olive_wreath'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat'],
   })
+})
+
+it.each(slots.flatMap((slot) => [...partIds[slot]]))('has a 512×512 transparent thumbnail for %s', (id) => {
+  const file = readFileSync(new URL(`../../../assets/companion-parts/${id}.webp`, import.meta.url))
+  // An extended WebP header: the alpha flag, then the canvas size minus one.
+  expect(file.toString('latin1', 8, 16)).toBe('WEBPVP8X')
+  expect(file[20]! & 0x10).toBe(0x10)
+  expect([file.readUIntLE(24, 3) + 1, file.readUIntLE(27, 3) + 1]).toEqual([512, 512])
 })
 
 it('replaces one slot, releases its geometry and leaves the others alone', () => {
@@ -73,7 +81,35 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
       companion.equip('shoes', shoes)
       const feet = bounds(companion.slots.shoes)
       expect(feet.min.y).toBeCloseTo(0.2, 2)
-      if (clothes !== 'top_06') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+      // Boots reach under the hem; the next test keeps their shafts inside the cloth.
+      if (clothes !== 'top_06' && shoes !== 'boots') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+    }
+  }
+})
+
+it('hides the boot shafts inside long clothes and tucks the trousers of the suit into them', () => {
+  companion.equip('shoes', 'boots')
+  const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
+  for (const clothes of ['robe_classic', 'robe_trim', null]) {
+    companion.equip('clothes', clothes)
+    const hem = bounds(companion.slots.clothes).min.y
+    const top = bounds(companion.slots.shoes).max.y
+    expect(top).toBeGreaterThan(hem)
+    for (let y = hem + 0.08; y < top; y += 0.04) expect(intersects('shoes', y)).toBeLessThan(intersects('clothes', y))
+  }
+  companion.equip('clothes', 'top_06')
+  const cuff = bounds(companion.slots.clothes).min.y
+  const top = bounds(companion.slots.shoes).max.y
+  for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
+})
+
+it('keeps every hat above the glasses', () => {
+  for (const glasses of ['round', 'sunglasses']) {
+    companion.equip('accessory', glasses)
+    const top = bounds(companion.slots.accessory).max.y
+    for (const hat of partIds.hat) {
+      companion.equip('hat', hat)
+      expect(bounds(companion.slots.hat).min.y).toBeGreaterThan(top)
     }
   }
 })
@@ -118,6 +154,26 @@ it('stays within the drawing budget in the heaviest outfit', () => {
   expect(total.reduce((sum, part) => sum + part.meshes, 0)).toBeLessThanOrEqual(45)
   expect(total.reduce((sum, part) => sum + part.triangles, 0)).toBeLessThanOrEqual(100_000)
 })
+
+/** How far a part extends sideways at one height, measured on the edges that cross it. */
+function reach(root: Object3D, y: number) {
+  root.updateWorldMatrix(true, true)
+  let widest = 0
+  for (const node of meshes(root)) {
+    if (node.name === 'outline') continue
+    const positions = node.geometry.getAttribute('position')
+    const index = node.geometry.index!
+    const corner = (i: number) => node.localToWorld(new Vector3().fromBufferAttribute(positions, index.getX(i)))
+    for (let i = 0; i < index.count; i += 3) {
+      const triangle = [corner(i), corner(i + 1), corner(i + 2)]
+      triangle.forEach((a, k) => {
+        const b = triangle[(k + 1) % 3]!
+        if ((a.y - y) * (b.y - y) < 0) widest = Math.max(widest, Math.abs(a.lerp(b, (y - a.y) / (b.y - a.y)).x))
+      })
+    }
+  }
+  return widest
+}
 
 function size(root: Object3D) {
   const all = meshes(root)
