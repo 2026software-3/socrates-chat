@@ -77,7 +77,7 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
           <TaskCard key={task.id}
             row={asRows}
             title={t(taskNameKey(task))}
-            progress={t(`tasks.progress.${task.condition}`, { current: numbers.format(task.progress), goal: numbers.format(task.goal) })}
+            progress={t(`tasks.progress.${task.condition}`, { current: numbers.format(Math.min(task.progress, task.goal)), goal: numbers.format(task.goal) })}
             reward={t('tasks.reward', { points: numbers.format(task.reward) })}
             state={task.claimed ? 'claimed' : task.progress < task.goal ? 'incomplete' : 'ready'}
             statusLabel={t(task.claimed ? 'tasks.claimed' : 'tasks.incomplete')}

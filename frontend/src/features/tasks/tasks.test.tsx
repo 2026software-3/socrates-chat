@@ -64,6 +64,14 @@ describe('tasks', () => {
     ])
   })
 
+  it('caps the displayed progress at the goal and keeps the reward claimable', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json([{ ...tasks[0], progress: 3 }])))
+    renderApp(null, { route: '/tasks' })
+
+    expect(await screen.findByText('完成對話 1/1 場')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '領取獎勵' })).toBeEnabled()
+  })
+
   it('hides the screens that have no data yet', async () => {
     server.use(http.get('/api/tasks', () => HttpResponse.json(tasks)))
     renderApp(null, { route: '/tasks' })
