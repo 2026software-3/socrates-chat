@@ -47,6 +47,11 @@ export type Activity = {
   created_at: string
 }
 
+export type ListedActivity = Activity & {
+  students_participating: number
+  students_total: number
+}
+
 export type TopicProgress = {
   title_pending?: boolean
   topic_id: string
