@@ -25,7 +25,8 @@ function drawable(outfit: Outfit): Outfit {
 
 /**
  * The 3D Socrates in front of the engraved forum. Set the height with `className` (`h-100` unless given); the page owns the outfit.
- * `turnOnChange` shows new parts from every side by turning once around; any input stops it, and reduced motion skips it.
+ * `turnOnChange` shows new parts from every side by turning once around and ending at the front;
+ * any input stops it, and reduced motion faces the front at once.
  * Without WebGL 2 it shows a still picture and a note, so pages must also state in text what is worn.
  */
 export function Companion({ outfit, turnOnChange = false, className }: { outfit: Outfit; turnOnChange?: boolean; className?: string }) {
@@ -97,18 +98,29 @@ export function Companion({ outfit, turnOnChange = false, className }: { outfit:
     cancelAnimationFrame(turn.current.frame)
     turn.current = { frame: 0, extra: 0 }
   }
+  /** The angle on screen, between -180 and 180. */
+  const shownAngle = useEffectEvent(() => {
+    const degrees = (((angle + turn.current.extra) % 360) + 360) % 360
+    return degrees > 180 ? degrees - 360 : degrees
+  })
   useEffect(() => {
-    if (!turnOnChange || state !== 'ready' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    if (!turnOnChange || state !== 'ready') return
+    // Whatever way the figure faced, it ends at the front, after one full turn plus the way back.
+    const from = shownAngle()
+    const to = from > 0 ? -360 : 360
+    setAngle(0)
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     let start: number | undefined
     const step = (now: number) => {
       start ??= now
       const progress = Math.min((now - start) / TURN_MS, 1)
       const eased = progress * progress * (3 - 2 * progress)
-      turn.current = progress < 1 ? { frame: requestAnimationFrame(step), extra: 360 * eased } : { frame: 0, extra: 0 }
+      turn.current = progress < 1 ? { frame: requestAnimationFrame(step), extra: from + (to - from) * eased } : { frame: 0, extra: 0 }
       draw()
     }
-    turn.current.frame = requestAnimationFrame(step)
-    return stopTurn
+    turn.current = { frame: requestAnimationFrame(step), extra: from }
+    // Keep `extra`: another change continues from the angle on screen.
+    return () => cancelAnimationFrame(turn.current.frame)
   }, [turnOnChange, worn, state])
 
   function turnTo(degrees: number) {
