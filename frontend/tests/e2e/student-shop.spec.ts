@@ -46,7 +46,7 @@ test('shows the responsive shop and updates ownership and balance after purchase
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-shop-confirm.png')
   await dialog.getByRole('button', { name: '解鎖' }).click()
-  await purchase
+  expect((await purchase).postDataJSON()).toEqual({ expected_price: 30 })
   await expect(part.getByText('已擁有')).toBeVisible()
   await expect(part.getByRole('button')).toHaveCount(0)
   await expect(part).toBeFocused()
@@ -74,6 +74,26 @@ test('explains missing points in a dialog after pressing the price button', asyn
   await expect(part.getByText('已擁有')).toHaveCount(0)
   await expect(page.getByText('目前餘額：10 點')).toBeVisible()
   await expectNoA11yViolations(page)
+})
+
+test('asks the student to confirm again when the price changed during confirmation', async ({ page, loginAs }, testInfo) => {
+  await prepareScenario(page, 'price-changed')
+  await loginAs('student')
+  await openShop(page, testInfo.project.name)
+  const part = page.getByRole('region', { name: '青銅胸針' })
+  await part.getByRole('button', { name: '解鎖，30 點' }).click()
+  const dialog = page.getByRole('alertdialog', { name: '解鎖「青銅胸針」？' })
+  await dialog.getByRole('button', { name: '解鎖' }).click()
+  await expect(page.locator('.vedute-toast')).toHaveText('價格已變更為 45 點。')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('目前餘額：128 點')).toBeVisible()
+  await expectNoA11yViolations(page)
+
+  await part.getByRole('button', { name: '解鎖，45 點' }).click()
+  await expect(dialog.getByText('餘額 128 → 83 點')).toBeVisible()
+  await dialog.getByRole('button', { name: '解鎖' }).click()
+  await expect(part.getByText('已擁有')).toBeVisible()
+  await expect(page.getByText('目前餘額：83 點')).toBeVisible()
 })
 
 test('shows a catalog error and retries to the empty state', async ({ page, loginAs }, testInfo) => {
