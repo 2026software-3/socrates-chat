@@ -206,7 +206,12 @@ async fn claims_without_a_position_get_their_own_group_without_asking_the_ai(poo
         names
     };
     let expected = vec![("拉桿".to_owned(), 1), ("未明確表態".to_owned(), 1)];
-    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    let dashboard = class(&app, &a.teacher).await;
+    assert_eq!(names(&dashboard), expected);
+    let topic = &dashboard["activities"][0]["topics"][0];
+    assert_eq!(topic["students_participating"], 2);
+    assert_eq!(topic["students_without_position"], 1);
+    assert_eq!(topic["ungrouped"], 0);
     {
         let reqs = ai.requests.lock().unwrap();
         assert_eq!(reqs.len(), 3, "沒表態的主張不呼叫 AI 分組");

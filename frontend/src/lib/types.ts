@@ -267,6 +267,8 @@ export type TopicDistribution = {
   topic_id: string
   title: string
   completed: number
+  students_participating: number
+  students_without_position: number
   claims: ClaimGroup[]
   ungrouped: number
 }
