@@ -309,6 +309,9 @@ export type AdminList = {
 
 export type Classroom = {
   ai_model_missing?: boolean
+  student_count?: number
+  active_activity_count?: number
+  next_closes_at?: string | null
   is_archived: boolean
   id: string
   name: string
