@@ -13767,6 +13767,244 @@
         }
       }
     },
+    "/api/points/daily": {
+      "get": {
+        "tags": [
+          "points"
+        ],
+        "summary": "我近七天每日獲得與花費的點數",
+        "operationId": "daily",
+        "responses": {
+          "200": {
+            "description": "固定 7 筆，由舊到新，最後一筆是今天（Asia/Taipei）；沒有紀錄的日子為 0",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DailyPoints"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/points/history": {
+      "get": {
+        "tags": [
+          "points"
+        ],
+        "summary": "我的點數紀錄（由新到舊）",
+        "operationId": "history",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–200，預設 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "前頁 next_cursor；只對產生它時的 direction 有效，換篩選要從第一頁開始",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "earned 只列獲得、spent 只列花費；沒帶代表全部",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "點數紀錄分頁",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PointsEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_limit / invalid_cursor / invalid_filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/students/{email}": {
       "delete": {
         "tags": [
@@ -18550,6 +18788,30 @@
           }
         }
       },
+      "DailyPoints": {
+        "type": "object",
+        "description": "一天的點數合計，日期以 Asia/Taipei 計。",
+        "required": [
+          "date",
+          "earned",
+          "spent"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "earned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "花費的點數，以正數表示"
+          }
+        }
+      },
       "DatabaseHealth": {
         "type": "object",
         "required": [
@@ -20908,6 +21170,60 @@
           }
         }
       },
+      "Page_PointsEntry": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "一筆點數紀錄。不含帳本 ID、來源 ID 與 `reason`（S-07.2 2.5）。",
+              "required": [
+                "created_at",
+                "source",
+                "delta",
+                "balance_after"
+              ],
+              "properties": {
+                "balance_after": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "這一筆之後的餘額"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "delta": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "正為獲得、負為花費"
+                },
+                "source": {
+                  "type": "string",
+                  "description": "`conversation`、`achievement`、`task`、`purchase` 或 `admin_adjustment`"
+                },
+                "task_period": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "任務的週期 `daily` 或 `weekly`；其他來源與已移除的任務為 null"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Part": {
         "type": "object",
         "required": [
@@ -21058,7 +21374,7 @@
       },
       "Points": {
         "type": "object",
-        "description": "學生看到的點數：只有餘額，不提供帳本明細。",
+        "description": "學生的點數餘額；明細見 [`history`]。",
         "required": [
           "balance"
         ],
@@ -21067,6 +21383,43 @@
             "type": "integer",
             "format": "int64",
             "description": "帳本 delta 的加總"
+          }
+        }
+      },
+      "PointsEntry": {
+        "type": "object",
+        "description": "一筆點數紀錄。不含帳本 ID、來源 ID 與 `reason`（S-07.2 2.5）。",
+        "required": [
+          "created_at",
+          "source",
+          "delta",
+          "balance_after"
+        ],
+        "properties": {
+          "balance_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "這一筆之後的餘額"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delta": {
+            "type": "integer",
+            "format": "int32",
+            "description": "正為獲得、負為花費"
+          },
+          "source": {
+            "type": "string",
+            "description": "`conversation`、`achievement`、`task`、`purchase` 或 `admin_adjustment`"
+          },
+          "task_period": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "任務的週期 `daily` 或 `weekly`；其他來源與已移除的任務為 null"
           }
         }
       },
