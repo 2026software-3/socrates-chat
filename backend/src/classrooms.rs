@@ -171,7 +171,7 @@ pub(crate) async fn visible_classroom(
     path = "/api/classrooms",
     tag = "classrooms",
     summary = "列出可管理的教室",
-    responses((status = 200, description = "教室列表", body = Vec<ListedClassroom>), crate::error::CommonErrors)
+    responses((status = 200, description = "含學生數、進行中活動數與下個截止時間的教室列表，封存教室仍提供統計", body = Vec<ListedClassroom>), crate::error::CommonErrors)
 )]
 pub(crate) async fn list_classrooms(
     RequireTeacher(cu): RequireTeacher,
