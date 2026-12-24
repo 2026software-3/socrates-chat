@@ -26,6 +26,7 @@ async fn task_endpoints_publish_requests_responses_and_auth_errors() {
     for field in [
         "id",
         "period",
+        "condition",
         "goal",
         "reward",
         "period_start",

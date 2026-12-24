@@ -362,6 +362,74 @@ describe('part purchase', () => {
     expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
   })
 
+  it('sends the price shown in the dialog, including one that changed after it opened', async () => {
+    let price = 30
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ ...part, price, owned: true })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    const button = await screen.findByRole('button', { name: '解鎖，30 點' })
+    price = 45
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(await within(dialog).findByText(/價格已變更為 45 點。使用 45 點/)).toBeInTheDocument()
+    const confirm = within(dialog).getByRole('button', { name: '解鎖' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await userEvent.click(confirm)
+    await waitFor(() => expect(bodies).toEqual([{ expected_price: 45 }]))
+  })
+
+  it('shows the new price without buying again when the price changed during confirmation', async () => {
+    let price = 30
+    let balance = 50
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance })),
+      http.post('/api/parts/synthetic/purchase', async ({ request }) => {
+        bodies.push(await request.json())
+        if (bodies.length > 1) return HttpResponse.json({ ...part, price, owned: true })
+        price = 45
+        balance = 60
+        return HttpResponse.json({ error: { code: 'price_changed', request_id: 'changed' } }, { status: 409 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await waitFor(() => expect(toastText()).toContain('價格已變更為 45 點。'))
+    expect(toastText()).not.toContain('changed')
+    expect(await screen.findByRole('button', { name: '解鎖，45 點' })).toBeInTheDocument()
+    expect(await screen.findByText('目前餘額：60 點')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(bodies).toEqual([{ expected_price: 30 }])
+
+    await unlock()
+    await waitFor(() => expect(bodies).toEqual([{ expected_price: 30 }, { expected_price: 45 }]))
+  })
+
+  it('falls back to a general message when the new price cannot be loaded', async () => {
+    let fail = false
+    server.use(
+      http.get('/api/parts', () => fail
+        ? HttpResponse.json({ error: { code: 'internal', request_id: 'parts' } }, { status: 500 })
+        : HttpResponse.json([part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => {
+        fail = true
+        return HttpResponse.json({ error: { code: 'price_changed', request_id: 'changed' } }, { status: 409 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await waitFor(() => expect(toastText()).toContain('部件價格已變更，請用新價格重新確認。'))
+  })
+
   it('explains the new price when a price increase causes insufficient points', async () => {
     let price = part.price
     server.use(

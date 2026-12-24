@@ -27,6 +27,32 @@ pub struct Activity {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
+pub struct ListedActivity {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub activity: Activity,
+    /// 目前修課名單中未停用且在此活動開始過對話的學生數，跨題去重，不要求完成。
+    pub students_participating: i64,
+    /// 此活動所屬教室目前修課名單中的未停用學生數。
+    pub students_total: i64,
+}
+
+#[derive(serde::Deserialize, sqlx::Type, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ActivityStatus {
+    Draft,
+    Published,
+    Closed,
+}
+
+pub struct ActivityFilter {
+    pub classroom: Option<Uuid>,
+    pub archived: bool,
+    pub status: Option<ActivityStatus>,
+}
+
 macro_rules! topic_columns {
     () => {
         "COALESCE(tp.ids, ARRAY[]::uuid[]) AS topic_ids, tp.ids[1] AS topic_id"
@@ -63,24 +89,47 @@ pub async fn list(
     pool: &PgPool,
     actor_id: Uuid,
     is_admin: bool,
-    classroom: Option<Uuid>,
-    archived: bool,
+    filter: ActivityFilter,
     after: Option<(DbTime, Uuid)>,
     limit: i64,
-) -> Result<Vec<Activity>, sqlx::Error> {
+) -> Result<Vec<ListedActivity>, sqlx::Error> {
     let (after_time, after_id) = after.unzip();
-    sqlx::query_as(activity_select!(
-        "JOIN classrooms cl ON cl.id = a.classroom_id
-         WHERE ($1 OR cl.created_by = $2) AND ($3::uuid IS NULL OR a.classroom_id = $3)
-           AND a.is_archived = $4
-           AND ($5::timestamptz IS NULL
-                OR a.created_at < $5 OR (a.created_at = $5 AND a.id > $6))
-         ORDER BY a.created_at DESC, a.id ASC LIMIT $7"
+    // 先取可見活動的一頁，再以同一份有效名單計算分母和分子。
+    sqlx::query_as(concat!(
+        "WITH page AS (",
+        activity_select!(
+            "JOIN classrooms cl ON cl.id = a.classroom_id
+             WHERE ($1 OR cl.created_by = $2) AND ($3::uuid IS NULL OR a.classroom_id = $3)
+               AND a.is_archived = $4 AND ($5::text IS NULL OR a.status = $5)
+               AND ($6::timestamptz IS NULL
+                    OR a.created_at < $6 OR (a.created_at = $6 AND a.id > $7))
+             ORDER BY a.created_at DESC, a.id ASC LIMIT $8"
+        ),
+        "), roster AS (
+             SELECT e.classroom_id, e.user_id
+             FROM enrollments e JOIN users u ON u.id = e.user_id
+             WHERE u.disabled_at IS NULL AND e.classroom_id IN (SELECT classroom_id FROM page)
+         ), totals AS (
+             SELECT classroom_id, count(*) AS students_total FROM roster GROUP BY classroom_id
+         ), participation AS (
+             SELECT p.id, count(DISTINCT c.user_id) AS students_participating
+             FROM page p
+             JOIN conversations c ON c.activity_id = p.id AND c.classroom_id = p.classroom_id
+             JOIN roster r ON r.classroom_id = p.classroom_id AND r.user_id = c.user_id
+             GROUP BY p.id
+         )
+         SELECT p.*, coalesce(t.students_total, 0) AS students_total,
+                coalesce(n.students_participating, 0) AS students_participating
+         FROM page p
+         LEFT JOIN totals t ON t.classroom_id = p.classroom_id
+         LEFT JOIN participation n ON n.id = p.id
+         ORDER BY p.created_at DESC, p.id ASC"
     ))
     .bind(is_admin)
     .bind(actor_id)
-    .bind(classroom)
-    .bind(archived)
+    .bind(filter.classroom)
+    .bind(filter.archived)
+    .bind(filter.status)
     .bind(after_time)
     .bind(after_id)
     .bind(limit)

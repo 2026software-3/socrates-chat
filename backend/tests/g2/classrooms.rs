@@ -832,3 +832,119 @@ async fn the_list_flags_classrooms_that_have_no_ai_model_yet(pool: PgPool) {
         .unwrap();
     assert!(!flag(&list().await));
 }
+
+#[sqlx::test]
+async fn classroom_list_reports_roster_and_schedule_even_when_archived(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let empty = create_classroom(&app, &a.teacher, "Empty").await;
+    let other = add_teacher(&app, &a.admin, "other", "other@example.com").await;
+    create_classroom(&app, &other, "Private").await;
+    let res = import_roster_linking_emails(
+        &app,
+        &a.admin,
+        &a.classroom,
+        "second@example.com\ndisabled@example.com",
+    )
+    .await;
+    assert!(res.status().is_success());
+    sqlx::query("UPDATE users SET disabled_at = now() WHERE email = 'disabled@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let next: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "WITH added AS (
+            INSERT INTO activities (classroom_id, title, status, is_archived, opens_at, closes_at)
+            VALUES
+              ($1, '不限時', 'published', false, NULL, NULL),
+              ($1, '開放', 'published', false, now() - interval '1 day', now() + interval '5 days'),
+              ($1, '預告', 'published', false, now() + interval '1 day', now() + interval '3 days'),
+              ($1, '逾期', 'published', false, NULL, now() - interval '1 day'),
+              ($1, '封存', 'published', true, NULL, now() + interval '1 day'),
+              ($1, '草稿', 'draft', false, NULL, now() + interval '1 day'),
+              ($1, '關閉', 'closed', false, NULL, now() + interval '1 day')
+            RETURNING title, closes_at
+         ) SELECT closes_at FROM added WHERE title = '預告'",
+    )
+    .bind(a.classroom.parse::<uuid::Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    for archived in [false, true] {
+        if archived {
+            sqlx::query("UPDATE classrooms SET is_archived = true WHERE id = $1")
+                .bind(a.classroom.parse::<uuid::Uuid>().unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let list = json_body(send(&app, get("/api/classrooms", Some(&a.teacher))).await).await;
+        let rows = list.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        let room = rows.iter().find(|r| r["id"] == a.classroom).unwrap();
+        assert_eq!(room["is_archived"], archived);
+        assert_eq!(room["student_count"], 2);
+        assert_eq!(room["active_activity_count"], 2);
+        assert_eq!(room["next_closes_at"], json!(next));
+        let blank = rows.iter().find(|r| r["id"] == empty["id"]).unwrap();
+        assert_eq!(blank["student_count"], 0);
+        assert_eq!(blank["active_activity_count"], 0);
+        assert_eq!(blank.get("next_closes_at"), Some(&Value::Null));
+    }
+}
+
+#[sqlx::test]
+async fn classroom_list_limits_access_and_only_exposes_metadata_to_admin(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let conversation = start_conversation(&app, &a).await;
+    assert_eq!(
+        student_says(&app, &a, &conversation, "私密對話內容")
+            .await
+            .0,
+        StatusCode::OK
+    );
+    for (cookie, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(a.student.as_str()), StatusCode::FORBIDDEN),
+        (Some(a.outsider.as_str()), StatusCode::FORBIDDEN),
+    ] {
+        assert_eq!(
+            send(&app, get("/api/classrooms", cookie)).await.status(),
+            expected
+        );
+    }
+    let other = add_teacher(&app, &a.admin, "other", "other@example.com").await;
+    assert_eq!(
+        json_body(send(&app, get("/api/classrooms", Some(&other))).await).await,
+        json!([])
+    );
+    let list = json_body(send(&app, get("/api/classrooms", Some(&a.admin))).await).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let row = &list[0];
+    assert_eq!(row["id"], a.classroom);
+    assert_eq!(row["student_count"], 1);
+    assert_eq!(row["active_activity_count"], 1);
+    assert!(!list.to_string().contains("私密對話內容"));
+    let fields = [
+        "id",
+        "name",
+        "year_label",
+        "description",
+        "created_at",
+        "updated_at",
+        "is_archived",
+        "ai_model_missing",
+        "student_count",
+        "active_activity_count",
+        "next_closes_at",
+    ];
+    assert!(
+        row.as_object()
+            .unwrap()
+            .keys()
+            .all(|k| fields.contains(&k.as_str()))
+    );
+}

@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
+import { taskNameKey } from './task-name'
 import type { Task } from './tasks-page'
 
 function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
@@ -24,9 +25,10 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
       setSaved(true); reload()
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
-  return <form onSubmit={(event) => void save(event)} className="space-y-3 rounded-md border p-4">
-    <h2 className="font-medium">{t(task.period === 'daily' ? 'tasks.daily' : 'tasks.weekly')}</h2>
-    <Label htmlFor={`${task.id}-goal`}>{t('tasks.goal')}</Label>
+  return <form aria-labelledby={`${task.id}-name`} onSubmit={(event) => void save(event)} className="space-y-3 rounded-md border p-4">
+    <h2 id={`${task.id}-name`} className="font-medium">{t(taskNameKey(task))}</h2>
+    <p>{t(task.period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')}</p>
+    <Label htmlFor={`${task.id}-goal`}>{t(`tasks.goal.${task.condition}`)}</Label>
     <Input id={`${task.id}-goal`} type="number" min="1" step="1" required value={goal} onChange={(e) => setGoal(e.target.value)} />
     <Label htmlFor={`${task.id}-reward`}>{t('tasks.points')}</Label>
     <Input id={`${task.id}-reward`} type="number" min="1" step="1" required value={reward} onChange={(e) => setReward(e.target.value)} />
