@@ -1,5 +1,5 @@
 import {
-  CatmullRomCurve3, Group, Mesh, SphereGeometry, TorusGeometry, TubeGeometry, Vector3,
+  CatmullRomCurve3, Group, LatheGeometry, Mesh, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3,
   type BufferGeometry, type Object3D,
 } from 'three'
 import type { PigmentName } from './pigments'
@@ -42,6 +42,13 @@ export function ring(
   parent: Object3D, pigment: PigmentName, radius: number, thickness: number, placement: Placement = {},
 ) {
   return mesh(parent, new TorusGeometry(radius, thickness, 6, radius > 0.4 ? 48 : 28), pigment, placement)
+}
+
+/** A hollow form turned around the Y axis from [radius, height] points, listed from the inside of its lower edge upwards. */
+export function turned(
+  parent: Object3D, pigment: PigmentName, profile: [number, number][], placement: Placement = {}, segments = 40,
+) {
+  return mesh(parent, new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments), pigment, placement)
 }
 
 const curve = (points: Triple[], closed = false) => new CatmullRomCurve3(points.map((p) => new Vector3(...p)), closed)
