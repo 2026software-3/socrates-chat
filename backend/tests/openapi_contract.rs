@@ -421,6 +421,14 @@ fn dashboard_contract_scopes_distributions_and_regroup_to_activity_topics() {
             "missing TopicDistribution.{field}"
         );
     }
+    let group = &schemas["ClaimGroupView"];
+    assert_eq!(group["properties"]["no_position"]["type"], "boolean");
+    assert!(
+        group["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("no_position"))
+    );
     let required = schemas["RegroupBody"]["required"].as_array().unwrap();
     assert!(required.contains(&serde_json::json!("activity_id")));
     assert!(required.contains(&serde_json::json!("topic_id")));

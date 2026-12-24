@@ -4,6 +4,7 @@ import { Button } from '@/components/vedute/button'
 import { toRoman } from '@/components/vedute/scales'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
+import { noPositionSegments, statedClaims } from '@/lib/claim-segments'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -27,8 +28,11 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<unknown>()
-  const total = topic.claims.reduce((n, group) => n + group.count, 0)
-  const groups = topic.claims.map((group) => ({
+  const claims = statedClaims(topic)
+  const noPosition = noPositionSegments(t, topic)
+  // 比例的分母和長條相同：實質主張加未表態
+  const total = claims.reduce((n, group) => n + group.count, topic.students_without_position)
+  const groups = claims.map((group) => ({
     ...group,
     label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
     percentage: pct.format(total > 0 ? group.count / total : 0),
@@ -61,31 +65,33 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
 
   return (
     <div className="space-y-3">
-      {groups.length === 0 ? (
+      {groups.length + noPosition.length === 0 ? (
         <p className="type-note border border-dashed border-ink-faint p-4 text-center text-ink-soft">{t('dashboard.claims.empty')}</p>
       ) : (
         <>
           <StackBar
             className="min-w-0"
             ariaLabel={t('dashboard.claims')}
-            segments={groups.map(({ label, count }) => ({ label, value: count }))}
+            segments={[...groups.map(({ label, count }) => ({ label, value: count })), ...noPosition]}
           />
           {/* DESIGN.md E12：各主張一欄（桌機三欄、平板兩欄），欄頭是主張名＋人數＋2px 主張色底線，下面是理由卡；
               手機改成可收合段落，預設展開第一段。 */}
           {/* 平板以上每欄用 subgrid 共用「欄頭／理由」兩列：主張名換行較長時，同一排其他欄的底線與第一張理由卡仍對齊 */}
-          <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 md:items-stretch md:gap-y-3 xl:grid-cols-3">
-            {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
-              <ClaimColumn
-                key={other ? '__other__' : name}
-                label={label}
-                count={count}
-                percentage={percentage}
-                reasons={reasons}
-                rule={CLAIM_RULE[index] ?? 'border-ink-faint'}
-                defaultOpen={index === 0}
-              />
-            ))}
-          </ul>
+          {groups.length > 0 ? (
+            <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 md:items-stretch md:gap-y-3 xl:grid-cols-3">
+              {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
+                <ClaimColumn
+                  key={other ? '__other__' : name}
+                  label={label}
+                  count={count}
+                  percentage={percentage}
+                  reasons={reasons}
+                  rule={CLAIM_RULE[index] ?? 'border-ink-faint'}
+                  defaultOpen={index === 0}
+                />
+              ))}
+            </ul>
+          ) : null}
         </>
       )}
       {topic.ungrouped > 0 ? (

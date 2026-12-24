@@ -257,6 +257,8 @@ export type StudentRow = {
 export type ClaimGroup = {
   name: string | null
   other: boolean
+  /** 「未明確表態」群：這些人已算在 `students_without_position`，不可重複加總 */
+  no_position: boolean
   count: number
   reasons: string[]
 }
