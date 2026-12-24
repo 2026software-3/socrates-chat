@@ -29,8 +29,7 @@ describe('tasks', () => {
     renderApp(null, { route: '/tasks' })
 
     expect(await screen.findByRole('region', { name: '每日任務' })).toBeInTheDocument()
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['任務', '紀錄'])
   })
 
   it('does not serve the companion screens by URL', async () => {

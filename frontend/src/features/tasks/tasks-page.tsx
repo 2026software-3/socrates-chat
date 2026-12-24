@@ -11,7 +11,8 @@ import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
-import { AchievementsPreview, PointsHistoryPreview } from './task-previews'
+import { PointsHistory } from './points-history'
+import { AchievementsPreview } from './task-previews'
 
 export type Task = { id: string; period: 'daily' | 'weekly'; goal: number; reward: number }
 type TaskView = Task & { period_start: string; progress: number; claimed: boolean }
@@ -179,7 +180,7 @@ export function TasksPage() {
           })}
         </TasksPanel>
         {openScreens.achievements && <TabsContent value="achievements"><AchievementsPreview /></TabsContent>}
-        {openScreens.pointsHistory && <TabsContent value="history"><PointsHistoryPreview balance={balance} /></TabsContent>}
+        {openScreens.pointsHistory && <TabsContent value="history"><PointsHistory balance={balance} /></TabsContent>}
       </Tabs>
       <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)
