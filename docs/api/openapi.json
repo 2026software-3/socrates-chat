@@ -16680,7 +16680,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized"
@@ -20210,7 +20210,8 @@
             }
           },
           "condition_type": {
-            "type": "string"
+            "type": "string",
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/NewText"
@@ -22255,7 +22256,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized",
@@ -22281,7 +22282,7 @@
           "progress": {
             "type": "integer",
             "format": "int64",
-            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
+            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數、首次類的 0／1、\n不同題目數、單場最低維度分數的最高值、累積領取次數，或用點數解鎖的部件數。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
           }
         }
       },

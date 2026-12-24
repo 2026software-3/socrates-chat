@@ -213,7 +213,7 @@ pub(crate) async fn claim(
     if !points::record(&mut tx, &entry).await? {
         return Err(ApiError::conflict("conflict", "任務獎勵已領取"));
     }
-    achievements::record_first_task_reward_in_tx(&mut tx, cu.user.id).await?;
+    achievements::record_task_reward_in_tx(&mut tx, cu.user.id).await?;
     tx.commit().await?;
     Ok(Json(TaskView::new(task, start, progress, true)))
 }
