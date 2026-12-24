@@ -250,7 +250,7 @@
 
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
-| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
+| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
 | F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |

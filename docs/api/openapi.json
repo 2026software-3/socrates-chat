@@ -22730,10 +22730,14 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward"
         ],
         "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
+          },
           "goal": {
             "type": "integer",
             "format": "int32"
@@ -22749,6 +22753,17 @@
             "format": "int32"
           }
         }
+      },
+      "TaskCondition": {
+        "type": "string",
+        "description": "What a task counts within its period (S-07.4 3.2).",
+        "enum": [
+          "conversations",
+          "practices",
+          "active_days",
+          "topics",
+          "daily_task_claims"
+        ]
       },
       "TaskUpdate": {
         "type": "object",
@@ -22773,6 +22788,7 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward",
           "period_start",
@@ -22782,6 +22798,9 @@
         "properties": {
           "claimed": {
             "type": "boolean"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
           },
           "goal": {
             "type": "integer",

@@ -54,8 +54,12 @@ pub async fn record_completed_conversation_in_tx(
     lock_catalog_for_event(tx).await?;
     lock_user(tx, user_id).await?;
     let inserted = sqlx::query(
-        "INSERT INTO achievement_completion_events (user_id, conversation_id, completed_at)
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        "INSERT INTO achievement_completion_events
+            (user_id, conversation_id, completed_at, is_practice, topic_id)
+         VALUES ($1, $2, $3,
+            (SELECT activity_id IS NULL FROM conversations WHERE id = $2),
+            (SELECT topic_id FROM conversations WHERE id = $2))
+         ON CONFLICT DO NOTHING",
     )
     .bind(user_id)
     .bind(conversation_id)
