@@ -19,12 +19,16 @@ use crate::{
     observability::diagnostics::AiActivity,
 };
 
-const CONDITION_TYPES: [&str; 5] = [
+const CONDITION_TYPES: [&str; 9] = [
     "completed_conversations",
     "consecutive_days",
     "dimension_score",
     "first_task_claim",
     "first_purchase",
+    "distinct_topics",
+    "all_dimensions_score",
+    "task_claims",
+    "part_purchases",
 ];
 const MAX_NAME_CHARS: usize = 100;
 const MAX_DESCRIPTION_CHARS: usize = 500;
@@ -83,7 +87,8 @@ pub(crate) struct LevelView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub(crate) struct AchievementView {
     id: String,
-    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`
+    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、
+    /// `distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`
     condition_type: String,
     enabled: bool,
     sort_order: i32,
@@ -124,6 +129,8 @@ pub(crate) struct Translation {
 pub(crate) struct NewAchievement {
     /// 語言中立的識別碼：小寫英文字母開頭，其後為小寫英文字母、數字或底線，最長 64 字元
     id: String,
+    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、
+    /// `distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`
     condition_type: String,
     /// 門檻；首次領取任務獎勵與首次解鎖部件沒有參數，省略或填 1
     threshold: Option<i64>,
@@ -274,14 +281,14 @@ fn takes_no_parameter(kind: &str) -> bool {
 
 fn checked_threshold(kind: &str, value: i64) -> Result<i32, ApiError> {
     let ok = match kind {
-        "dimension_score" => (0..=5).contains(&value),
+        "dimension_score" | "all_dimensions_score" => (0..=5).contains(&value),
         k if takes_no_parameter(k) => value == 1,
         _ => (1..=MAX_THRESHOLD).contains(&value),
     };
     if !ok {
         return Err(ApiError::bad_request(
             "invalid_threshold",
-            "門檻不符合條件型別：維度分數為 0 到 5，其餘為正整數，任務與部件類固定為 1",
+            "門檻不符合條件型別：維度分數為 0 到 5，首次領取任務與首次解鎖部件固定為 1，其餘為正整數",
         ));
     }
     Ok(value as i32)

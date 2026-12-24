@@ -161,7 +161,7 @@ pub(crate) async fn buy(
     if !points::record(&mut tx, &entry).await? {
         return Err(ApiError::conflict("part_owned", "已擁有此部件"));
     }
-    achievements::record_first_character_part_in_tx(&mut tx, cu.user.id).await?;
+    achievements::record_part_purchase_in_tx(&mut tx, cu.user.id).await?;
     tx.commit().await?;
     Ok(Json(PartView {
         id: part.id,

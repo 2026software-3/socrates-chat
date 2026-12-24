@@ -2,10 +2,14 @@ pub mod activity_store;
 pub mod topic_dimensions;
 pub mod topic_translations;
 
+use crate::catalog::activity_store::{ActivityFilter, ActivityStatus, ListedActivity};
 use crate::catalog::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
-    extract::{Path, Query, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     routing::{get, patch, post},
 };
@@ -465,7 +469,7 @@ async fn ensure_topics_selectable<'e>(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct ActivityPage {
-    items: Vec<Activity>,
+    items: Vec<ListedActivity>,
     next_cursor: Option<String>,
 }
 
@@ -476,26 +480,30 @@ pub(crate) struct ActivityQuery {
     #[serde(flatten)]
     classroom: ClassroomFilter,
     archived: Option<String>,
+    status: Option<ActivityStatus>,
 }
 
 #[utoipa::path(
     get,
     path = "/api/activities",
     tag = "activities",
-    summary = "列出活動（自己管理的教室內的活動；管理者為全部；草稿、已發布、已停止開放都列出）",
+    summary = "列出活動（自己管理的教室內的活動；管理者為全部；預設列出所有狀態）",
     params(
         ("limit" = Option<u16>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前頁 next_cursor"),
         ("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404"),
         ("archived" = Option<bool>, Query, description = "true 只列已封存的活動；預設只列未封存的"),
+        ("status" = Option<ActivityStatus>, Query, description = "依活動狀態篩選，與開放時間無關"),
     ),
-    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn list_activities(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
-    Query(query): Query<ActivityQuery>,
-) -> Result<Json<Page<Activity>>, ApiError> {
+    query: Result<Query<ActivityQuery>, QueryRejection>,
+) -> Result<Json<Page<ListedActivity>>, ApiError> {
+    let Query(query) =
+        query.map_err(|_| ApiError::bad_request("validation", "活動篩選條件不正確"))?;
     let limit = query.page.limit()?;
     let after: Option<(DateTime<Utc>, Uuid)> = query.page.cursor("activities")?;
     let classroom = filtered_classroom(&state, &cu, &query.classroom).await?;
@@ -503,14 +511,17 @@ pub(crate) async fn list_activities(
         &state.pool,
         cu.user.id,
         cu.roles.admin,
-        classroom,
-        pagination::parse_archived(query.archived.as_deref())?,
+        ActivityFilter {
+            classroom,
+            archived: pagination::parse_archived(query.archived.as_deref())?,
+            status: query.status,
+        },
         after,
         (limit + 1) as i64,
     )
     .await?;
     Ok(Json(pagination::page(rows, limit, "activities", |row| {
-        (row.created_at, row.id)
+        (row.activity.created_at, row.activity.id)
     })?))
 }
 
