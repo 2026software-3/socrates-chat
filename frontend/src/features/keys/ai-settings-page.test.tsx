@@ -22,6 +22,9 @@ const classroom = (over: Partial<Classroom> = {}): Classroom => ({
   created_at: '2026-11-18T01:00:00Z',
   updated_at: '2026-11-18T01:00:00Z',
   ai_model_missing: false,
+  student_count: 0,
+  active_activity_count: 0,
+  next_closes_at: null,
   ...over,
 })
 const aiJob = (id: string, status: 'pending' | 'ready' | 'failed', over: Record<string, unknown> = {}) => ({

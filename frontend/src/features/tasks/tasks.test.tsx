@@ -6,9 +6,25 @@ import { mockMe, makeMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const tasks = [
-  { id: 'daily_dialogue', period: 'daily', goal: 1, reward: 5, period_start: '2026-11-07', progress: 1, claimed: false },
-  { id: 'weekly_dialogue', period: 'weekly', goal: 5, reward: 20, period_start: '2026-11-02', progress: 1, claimed: false },
+  { id: 'daily_dialogue', period: 'daily', condition: 'conversations', goal: 1, reward: 5, period_start: '2026-11-07', progress: 1, claimed: false },
+  { id: 'weekly_dialogue', period: 'weekly', condition: 'conversations', goal: 5, reward: 20, period_start: '2026-11-02', progress: 1, claimed: false },
 ]
+
+const allTasks = [
+  { id: 'daily_dialogue', period: 'daily', condition: 'conversations', goal: 1, reward: 5 },
+  { id: 'daily_second_dialogue', period: 'daily', condition: 'conversations', goal: 2, reward: 5 },
+  { id: 'daily_practice', period: 'daily', condition: 'practices', goal: 1, reward: 5 },
+  { id: 'weekly_dialogue', period: 'weekly', condition: 'conversations', goal: 5, reward: 20 },
+  { id: 'weekly_active_days', period: 'weekly', condition: 'active_days', goal: 3, reward: 10 },
+  { id: 'weekly_topics', period: 'weekly', condition: 'topics', goal: 3, reward: 15 },
+  { id: 'weekly_practice', period: 'weekly', condition: 'practices', goal: 3, reward: 10 },
+  { id: 'weekly_daily_tasks', period: 'weekly', condition: 'daily_task_claims', goal: 3, reward: 10 },
+]
+const names = {
+  'zh-TW': ['每日對話', '再想一題', '自主練習', '每週對話', '持續思考', '換個題目', '練習時光', '每日小成'],
+  en: ['Daily Dialogue', 'One More Question', 'Solo Practice', 'Weekly Dialogue', 'Steady Thinking', 'Fresh Topics', 'Practice Time', 'Daily Habit'],
+  es: ['Diálogo diario', 'Una pregunta más', 'Práctica personal', 'Diálogo semanal', 'Pensamiento constante', 'Nuevos temas', 'Tiempo de práctica', 'Hábito diario'],
+} as const
 
 describe('tasks', () => {
   beforeEach(() => { mockMe(makeMe({ student: true })) })
@@ -22,6 +38,38 @@ describe('tasks', () => {
     expect(within(daily).getByRole('progressbar', { name: '每日任務完成進度' })).toHaveAttribute('value', '1')
     expect(within(weekly).getByRole('progressbar', { name: '每週任務完成進度' })).toHaveAttribute('value', '0')
     expect(within(weekly).getByRole('button', { name: '領取獎勵' })).toBeDisabled()
+  })
+
+  it.each(Object.entries(names))('names all eight tasks in order in %s', async (language, expected) => {
+    mockMe(makeMe({ student: true }, { language: language as keyof typeof names }))
+    server.use(http.get('/api/tasks', () => HttpResponse.json(allTasks.map((task) => (
+      { ...task, period_start: '2026-12-21', progress: 0, claimed: false }
+    )))))
+    renderApp(null, { route: '/tasks' })
+
+    await screen.findByRole('heading', { level: 3, name: expected[0] })
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(expected)
+  })
+
+  it('describes what each task counts next to its progress', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json(allTasks.map((task) => (
+      { ...task, period_start: '2026-12-21', progress: 1, claimed: false }
+    )))))
+    renderApp(null, { route: '/tasks' })
+
+    await screen.findByText('每日對話')
+    expect(screen.getAllByRole('article').map((card) => within(card).getByText(/\/\d/).textContent)).toEqual([
+      '完成對話 1/1 場', '完成對話 1/2 場', '完成個人練習 1/1 場', '完成對話 1/5 場',
+      '對話天數 1/3 天', '完成不同題目 1/3 題', '完成個人練習 1/3 場', '領取每日任務 1/3 次',
+    ])
+  })
+
+  it('caps the displayed progress at the goal and keeps the reward claimable', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json([{ ...tasks[0], progress: 3 }])))
+    renderApp(null, { route: '/tasks' })
+
+    expect(await screen.findByText('完成對話 1/1 場')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '領取獎勵' })).toBeEnabled()
   })
 
   it('hides the screens that have no data yet', async () => {
@@ -168,6 +216,22 @@ describe('tasks', () => {
 })
 
 describe('task settings', () => {
+  it('names every task and labels its target by what it counts', async () => {
+    mockMe(makeMe({ admin: true }))
+    server.use(http.get('/api/admin/tasks', () => HttpResponse.json(allTasks)))
+    renderApp(null, { route: '/admin/tasks' })
+
+    await screen.findByRole('form', { name: '每日對話' })
+    const forms = screen.getAllByRole('form')
+    expect(forms.map((form) => within(form).getByRole('heading').textContent)).toEqual(names['zh-TW'])
+    expect(forms.map((form) => within(form).getAllByRole('spinbutton')[0])).toEqual([
+      '完成場數目標', '完成場數目標', '個人練習場數目標', '完成場數目標',
+      '思考天數目標', '不同題目數目標', '個人練習場數目標', '領取每日任務次數目標',
+    ].map((label, index) => within(forms[index]!).getByLabelText(label)))
+    expect(within(forms[2]!).getByText('每日任務')).toBeInTheDocument()
+    expect(within(forms[7]!).getByText('每週任務')).toBeInTheDocument()
+  })
+
   it('allows an administrator to update the target and reward', async () => {
     mockMe(makeMe({ admin: true }))
     server.use(
