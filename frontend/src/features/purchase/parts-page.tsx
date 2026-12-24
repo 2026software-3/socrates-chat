@@ -1,45 +1,66 @@
 import { useContext, useId, useRef, useState } from 'react'
-import { CircleCheck, Coins } from 'lucide-react'
-import preview from '@/assets/socrates-preview.png'
+import { CircleCheck, Coins, Shirt, X } from 'lucide-react'
+import still from '@/assets/companion-default.webp'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Companion } from '@/components/vedute/companion/companion'
+import { partImage } from '@/components/vedute/companion/part-images'
+import { defaultOutfit, isPart, slots, type Slot } from '@/components/vedute/companion/parts-index'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
 
 import { partName, type PartView } from './part'
+import './parts.css'
 
-const grid = 'grid grid-cols-2 gap-3 md:grid-cols-1 lg:grid-cols-3'
-const card = 'flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center'
+const grid = 'grid grid-cols-2 gap-3 lg:grid-cols-3'
+const card = 'vedute-part flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center'
+const figure = 'h-80 w-full md:h-100 lg:h-136'
+const categoryLabels = { clothes: 'companion.clothes', shoes: 'companion.shoes', accessory: 'companion.accessories', hat: 'companion.hats' } as const
 const slot = 'type-body-strong mt-auto flex min-h-11 w-full items-center justify-center gap-2 px-3'
 
 /**
- * 每張卡片的版面相同：名稱＋底部 44 高的一格。能兌換的一律是寫著所需點數的解鎖鈕，
+ * 每張卡片的版面相同：縮圖、名稱、試穿＋底部 44 高的一格。能兌換的一律是寫著所需點數的解鎖鈕，
  * 點數夠不夠等按下去在視窗裡說明；已擁有、已停止兌換是同尺寸的框。
  * 能兌換的卡片用赭金框與赭金薄染最醒目，已擁有退成紙底銅綠框。
  */
-function PartCard({ part, name, price, disabled, buying, onBuy }: {
+function PartCard({ part, name, price, disabled, buying, unlocked, trying, onTry, onBuy }: {
   part: PartView
   name: string
   price: string
   disabled: boolean
   buying: boolean
+  /** 剛解鎖成功，播放一次揭幕特效。 */
+  unlocked: boolean
+  trying: boolean
+  onTry: () => void
   onBuy: () => void
 }) {
   const { t } = useI18n()
   const titleId = useId()
+  const image = partImage(part.id)
   const tone = part.owned
     ? 'border-aerugo bg-paper'
     : part.enabled ? 'border-ochra-graphic bg-ochra-wash' : 'border-ink-faint bg-paper'
 
   return (
-    <section id={`part-${part.id}`} tabIndex={-1} aria-labelledby={titleId} className={`${card} ${tone} outline-none`}>
+    <section id={`part-${part.id}`} tabIndex={-1} aria-labelledby={titleId}
+      data-unlocked={unlocked ? '' : undefined} className={`${card} ${tone} outline-none`}>
+      <div className="vedute-part-frame relative grid aspect-square w-full max-w-40 place-items-center">
+        {image && <img src={image} alt="" width={512} height={512} className="vedute-part-picture relative size-full object-contain" />}
+      </div>
       <h3 id={titleId} className={`type-body-strong wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
+      {isPart(part.category, part.id) && (
+        <Button variant="quiet" className="mt-auto w-full" aria-describedby={titleId} onClick={onTry}>
+          {trying ? <>{t('companion.remove')}<X aria-hidden="true" /></> : <>{t('parts.tryOn')}<Shirt aria-hidden="true" /></>}
+        </Button>
+      )}
       {part.owned ? (
         <p className={`${slot} border border-aerugo text-aerugo`}><CircleCheck className="size-5" aria-hidden="true" />{t('parts.owned')}</p>
       ) : !part.enabled ? (
@@ -62,6 +83,9 @@ export function PartsPage() {
   const [purchaseError, setPurchaseError] = useState<{ id: number; error: unknown; part: PartView }>()
   const [purchased, setPurchased] = useState<{ id: number; part: PartView }>()
   const [confirming, setConfirming] = useState<{ id: string; name: string; price: number; points?: number; blockedAtOpen: boolean }>()
+  const [category, setCategory] = useState<Slot>('clothes')
+  const [tried, setTried] = useState<Partial<Record<Slot, string>>>({})
+  const fitting = useRef<HTMLDivElement>(null)
   const results = useRef(0)
   const inFlight = useRef(false)
   const boughtId = useRef<string | undefined>(undefined)
@@ -101,6 +125,18 @@ export function PartsPage() {
     reload()
     balance?.reload()
   }
+
+  function tryOn(part: PartView) {
+    setTried((current) => ({ ...current, [part.category]: current[part.category] === part.id ? undefined : part.id }))
+    // 手機的角色在商品上方，捲回來才看得到換上的樣子。
+    fitting.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const categories = slots.filter((name) => data?.some((part) => part.category === name))
+  const shownCategory = categories.includes(category) ? category : categories[0]
+  const triedParts = data?.filter((part) => tried[part.category] === part.id) ?? []
+  const outfit = { ...defaultOutfit }
+  for (const part of triedParts) outfit[part.category] = part.id
 
   const points = balance?.data?.balance
   const short = (part: PartView) => points !== undefined && points < part.price
@@ -161,9 +197,16 @@ export function PartsPage() {
     <>
       <PageHeader title={t('shell.area.student.companion')} />
       <div className="border border-ink-faint bg-paper md:grid md:grid-cols-2 lg:grid-cols-5">
-        <div className="grid place-items-center p-4 md:order-last lg:col-span-2">
-          <img src={preview} alt={t('companion.base')} width={351} height={659}
-            className="h-60 w-auto md:h-100 lg:h-136" />
+        <div ref={fitting} className="flex scroll-mt-20 flex-col items-center justify-center gap-3 p-4 md:order-last lg:col-span-2">
+          {triedParts.length ? (
+            <Companion outfit={outfit} turnOnChange className={figure} />
+          ) : (
+            <img src={still} alt={t('companion.base')} width={512} height={768} className={`${figure} object-contain`} />
+          )}
+          <p className="type-note text-center text-ink-soft" aria-live="polite">
+            {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}
+          </p>
+          {triedParts.length > 0 && <Button variant="quiet" onClick={() => setTried({})}>{t('parts.stopTrying')}</Button>}
         </div>
         <div className="min-w-0 space-y-4 border-t border-ink-faint bg-paper-deep p-3 md:border-t-0 md:border-r md:p-4 lg:col-span-3 lg:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -171,9 +214,16 @@ export function PartsPage() {
             {balance?.loading && !balance.data && (
               <SkeletonRegion loadingLabel={t('common.loading')}><Skeleton className="h-5 w-24" /></SkeletonRegion>
             )}
-            <p className="type-body-strong text-ochra tabular-nums" aria-live="polite">
-              {balance?.data && !balance.error && t('parts.balance', { points: numbers.format(balance.data.balance) })}
-            </p>
+            <div className="relative">
+              <p className="type-body-strong text-ochra tabular-nums" aria-live="polite">
+                {balance?.data && !balance.error && t('parts.balance', { points: numbers.format(balance.data.balance) })}
+              </p>
+              {purchased && purchased.part.price > 0 && (
+                <span key={purchased.id} className="vedute-points-spent type-body-strong tabular-nums" aria-hidden="true">
+                  −{numbers.format(purchased.part.price)}
+                </span>
+              )}
+            </div>
           </div>
           {balance?.error && (
             <Alert kind="error">
@@ -193,7 +243,9 @@ export function PartsPage() {
             <SkeletonRegion loadingLabel={t('common.loading')} className={grid}>
               {[1, 2, 3].map((index) => (
                 <div key={index} className={card}>
+                  <Skeleton className="aspect-square w-full max-w-40" />
                   <Skeleton className="h-6 w-3/4" />
+                  <Skeleton className="h-11 w-full" />
                   <Skeleton className="h-11 w-full" />
                 </div>
               ))}
@@ -202,14 +254,23 @@ export function PartsPage() {
           {!error && data?.length === 0 && (
             <p className="type-body border-y border-ink-faint py-6 text-center text-ink-soft">{t('parts.empty')}</p>
           )}
-          {!!data?.length && (
-            <div className={grid}>
-              {data.map((part) => (
-                <PartCard key={part.id} part={part} name={partName(part, lang)}
-                  price={t('parts.price', { points: numbers.format(part.price) })}
-                          disabled={purchaseDisabled} buying={busy === part.id} onBuy={() => ask(part)} />
+          {shownCategory && (
+            <Tabs value={shownCategory} onValueChange={(value) => setCategory(value as Slot)} className="gap-4">
+              <TabsList aria-label={t('companion.categories')}>
+                {categories.map((name) => <TabsTrigger key={name} value={name}>{t(categoryLabels[name])}</TabsTrigger>)}
+              </TabsList>
+              {categories.map((name) => (
+                <TabsContent key={name} value={name} className={grid}>
+                  {data?.filter((part) => part.category === name).map((part) => (
+                    <PartCard key={part.id} part={part} name={partName(part, lang)}
+                      price={t('parts.price', { points: numbers.format(part.price) })}
+                      disabled={purchaseDisabled} buying={busy === part.id}
+                      unlocked={part.owned && purchased?.part.id === part.id}
+                      trying={tried[part.category] === part.id} onTry={() => tryOn(part)} onBuy={() => ask(part)} />
+                  ))}
+                </TabsContent>
               ))}
-            </div>
+            </Tabs>
           )}
         </div>
       </div>

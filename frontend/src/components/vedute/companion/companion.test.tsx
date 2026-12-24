@@ -97,3 +97,51 @@ it('lets the page replace the default height', async () => {
   expect(root).toHaveClass('h-60')
   expect(root).not.toHaveClass('h-100')
 })
+
+it('turns once around after a change when asked, and stops as soon as the student turns it', async () => {
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => { frame = next; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
+  const angles = () => view.draw.mock.calls.map((call) => call[2] as number)
+  const showing = (hat: string) => (
+    <I18nProvider initial="zh-TW"><Companion outfit={{ ...defaultOutfit, hat }} turnOnChange /></I18nProvider>
+  )
+  try {
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    const { rerender } = render(showing('straw_hat'))
+    const figure = await screen.findByRole('slider')
+    await waitFor(() => expect(frame).toBeDefined())
+    frame!(0)
+    frame!(600)
+    expect(angles().at(-1)).toBeGreaterThan(90)
+    expect(figure).toHaveAttribute('aria-valuenow', '0')
+    frame!(5000)
+    expect(angles().at(-1)).toBe(0)
+
+    rerender(showing('mortarboard'))
+    frame!(0)
+    frame!(600)
+    figure.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(frame).toBeUndefined()
+    expect(angles().at(-1)).toBe(15)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})
+
+it('does not turn by itself when the system prefers reduced motion', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', request)
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  try {
+    render(<I18nProvider initial="zh-TW"><Companion outfit={defaultOutfit} turnOnChange /></I18nProvider>)
+    await screen.findByRole('slider')
+    await waitFor(() => expect(view.equip).toHaveBeenCalled())
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

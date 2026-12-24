@@ -11,6 +11,8 @@ import { loadView } from './load-view'
 import { isPart, slots, type Outfit } from './parts-index'
 import type { View } from './view'
 
+const TURN_MS = 1200
+
 /** A newer backend may offer parts this version cannot draw yet; leave those slots empty. */
 function drawable(outfit: Outfit): Outfit {
   const known = { ...outfit }
@@ -23,15 +25,20 @@ function drawable(outfit: Outfit): Outfit {
 
 /**
  * The 3D Socrates in front of the engraved forum. Set the height with `className` (`h-100` unless given); the page owns the outfit.
+ * `turnOnChange` shows new parts from every side by turning once around; any input stops it, and reduced motion skips it.
  * Without WebGL 2 it shows a still picture and a note, so pages must also state in text what is worn.
  */
-export function Companion({ outfit, className }: { outfit: Outfit; className?: string }) {
+export function Companion({ outfit, turnOnChange = false, className }: { outfit: Outfit; turnOnChange?: boolean; className?: string }) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<View | null>(null)
   const drag = useRef<{ pointerId: number; x: number; angle: number } | null>(null)
+  /** The extra angle of the turn; kept out of `angle` so assistive technology is not told about every frame. */
+  const turn = useRef({ frame: 0, extra: 0 })
   const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [angle, setAngle] = useState(0)
+  /** Redraws even when an input ends the turn at the angle it already had. */
+  const [inputs, setInputs] = useState(0)
 
   const draw = useEffectEvent(() => {
     const canvas = canvasRef.current
@@ -40,7 +47,7 @@ export function Companion({ outfit, className }: { outfit: Outfit; className?: s
     const width = Math.round(canvas.clientWidth * scale)
     const height = Math.round(canvas.clientHeight * scale)
     // A page can hide the figure, for example in an inactive tab.
-    if (width && height) viewRef.current.draw(width, height, angle)
+    if (width && height) viewRef.current.draw(width, height, angle + turn.current.extra)
   })
   const dress = useEffectEvent(() => viewRef.current?.equip(drawable(outfit)))
 
@@ -84,9 +91,31 @@ export function Companion({ outfit, className }: { outfit: Outfit; className?: s
 
   const worn = slots.map((slot) => outfit[slot]).join()
   useEffect(() => { dress() }, [worn])
-  useEffect(() => { draw() }, [worn, angle, state])
+  useEffect(() => { draw() }, [worn, angle, inputs, state])
 
-  const turnTo = (degrees: number) => setAngle(((Math.round(degrees) % 360) + 360) % 360)
+  function stopTurn() {
+    cancelAnimationFrame(turn.current.frame)
+    turn.current = { frame: 0, extra: 0 }
+  }
+  useEffect(() => {
+    if (!turnOnChange || state !== 'ready' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    let start: number | undefined
+    const step = (now: number) => {
+      start ??= now
+      const progress = Math.min((now - start) / TURN_MS, 1)
+      const eased = progress * progress * (3 - 2 * progress)
+      turn.current = progress < 1 ? { frame: requestAnimationFrame(step), extra: 360 * eased } : { frame: 0, extra: 0 }
+      draw()
+    }
+    turn.current.frame = requestAnimationFrame(step)
+    return stopTurn
+  }, [turnOnChange, worn, state])
+
+  function turnTo(degrees: number) {
+    stopTurn()
+    setInputs((count) => count + 1)
+    setAngle(((Math.round(degrees) % 360) + 360) % 360)
+  }
 
   function onKeyDown(event: KeyboardEvent) {
     const next = { ArrowLeft: angle - 15, ArrowDown: angle - 15, ArrowRight: angle + 15, ArrowUp: angle + 15, Home: 0 }[event.key]
@@ -97,7 +126,10 @@ export function Companion({ outfit, className }: { outfit: Outfit; className?: s
   function onPointerDown(event: PointerEvent<HTMLCanvasElement>) {
     if (!event.isPrimary || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { pointerId: event.pointerId, x: event.clientX, angle }
+    // Take over from the angle on screen, so the figure does not jump.
+    const shown = angle + turn.current.extra
+    turnTo(shown)
+    drag.current = { pointerId: event.pointerId, x: event.clientX, angle: shown }
   }
   function onPointerMove(event: PointerEvent<HTMLCanvasElement>) {
     if (drag.current?.pointerId !== event.pointerId) return
