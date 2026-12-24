@@ -105,13 +105,15 @@ use socrates_chat_backend::{
     },
     books::store::{self, Book, BookData},
 };
-const COVERED: &str = r#"{"picks":[{"id":"0","score":80,"reason":"可延伸對公平的疑問。","question":"哪種分配理由可以說服你？"}],"proposals":[]}"#;
+const COVERED: &str = r#"{"picks":[{"id":"0","score":80}],"proposals":[]}"#;
 const NEEDS_SOURCE: &str =
     r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#;
 const REJECT_ALL: &str = r#"{"picks":[],"proposals":[]}"#;
 
 #[derive(Default)]
 struct ScriptedAi {
+    writing_requests: Mutex<Vec<Value>>,
+    writing_text: Mutex<Option<&'static str>>,
     choices: Mutex<VecDeque<&'static str>>,
     requests: Mutex<Vec<Value>>,
     wait_for: Option<Arc<tokio::sync::Notify>>,
@@ -128,6 +130,33 @@ impl AiProvider for ScriptedAi {
     }
 
     async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendation_reasons" {
+            let reason = self
+                .writing_text
+                .lock()
+                .unwrap()
+                .unwrap_or("可延伸對公平的疑問。");
+            let items = req.input["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(
+                    |c| json!({"id":c["id"],"reason":reason,"question":"哪種分配理由可以說服你？"}),
+                )
+                .collect::<Vec<_>>();
+            self.writing_requests.lock().unwrap().push(req.input);
+            return Ok(StructuredCompletion {
+                content: json!({"items":items}).to_string(),
+                model: "synthetic".into(),
+            });
+        }
+        if req.name == "book_recommendations" {
+            assert!(
+                req.schema["properties"]["picks"]["items"]["properties"]
+                    .get("reason")
+                    .is_none()
+            );
+        }
         if req.name != "book_recommendations" && req.name != "book_verification" {
             return Err(AiError::unclassified());
         }
@@ -337,14 +366,15 @@ impl socrates_chat_backend::books::web_search::BookWebSearch for ContentSearch {
     }
 }
 
-const REQUEST_CONTENT: &str = r#"{"picks":[],"proposals":[],"content_requests":["0"]}"#;
+const REQUEST_CONTENT: &str =
+    r#"{"picks":[{"id":"0","score":80}],"proposals":[],"content_requests":["0"]}"#;
 
 #[sqlx::test]
 async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool) {
     use socrates_chat_backend::books::web_search::WebBookPage;
     register_fixture_pool(&pool);
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([REQUEST_CONTENT, COVERED, COVERED].into()),
+        choices: Mutex::new([REQUEST_CONTENT, COVERED].into()),
         ..ScriptedAi::default()
     });
     let search = Arc::new(ContentSearch {
@@ -392,8 +422,9 @@ async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool
         assert!(!calls[0].0.contains("什麼是公平"));
         assert_eq!(calls[0].1, "zh-TW");
     }
+    assert_eq!(ai.requests.lock().unwrap().len(), 1);
     assert_eq!(
-        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"][0]["snippet"],
+        ai.writing_requests.lock().unwrap()[0]["candidates"][0]["web_content"][0]["snippet"],
         search.pages[0].snippet
     );
     sqlx::query(
@@ -411,10 +442,10 @@ async fn missing_content_is_searched_once_and_reused_without_expiry(pool: PgPool
     assert_eq!(settled(&app, &actors, &second).await["status"], "ready");
     assert_eq!(search.calls.lock().unwrap().len(), 1);
     let requests = ai.requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert_eq!(
-        requests[2]["candidates"][0]["web_content"],
-        requests[1]["candidates"][0]["web_content"]
+        requests[1]["candidates"][0]["web_content"][0]["snippet"],
+        search.pages[0].snippet
     );
 }
 
@@ -460,7 +491,7 @@ async fn content_search_failure_falls_back_without_caching_and_later_retries(poo
     });
     let (app, actors, ai) = content_fixture(
         &pool,
-        [REQUEST_CONTENT, COVERED, REQUEST_CONTENT, COVERED].into(),
+        [REQUEST_CONTENT, REQUEST_CONTENT].into(),
         search.clone(),
     )
     .await;
@@ -475,8 +506,9 @@ async fn content_search_failure_falls_back_without_caching_and_later_retries(poo
     assert_eq!(search.calls.lock().unwrap().len(), 2);
     {
         let requests = ai.requests.lock().unwrap();
-        for request in [&requests[1], &requests[3]] {
-            assert_eq!(request["content_search_complete"], true);
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request["content_search_complete"], false);
             assert_eq!(request["candidates"][0]["web_content"], json!([]));
         }
     }
@@ -510,7 +542,7 @@ async fn unrelated_authors_and_unsafe_content_urls_are_not_saved_or_used(pool: P
         ],
         ..ContentSearch::default()
     });
-    let (app, actors, ai) = content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search).await;
+    let (app, actors, ai) = content_fixture(&pool, [REQUEST_CONTENT].into(), search).await;
     let conversation = start_conversation(&app, &actors).await;
     seed_student_message(&pool, &conversation, "什麼是公平？").await;
     finish_dialogue(&app, &actors, &conversation).await;
@@ -519,7 +551,7 @@ async fn unrelated_authors_and_unsafe_content_urls_are_not_saved_or_used(pool: P
         "ready"
     );
     assert_eq!(
-        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"],
+        ai.requests.lock().unwrap()[0]["candidates"][0]["web_content"],
         json!([])
     );
     let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM book_content_sources")
@@ -532,8 +564,7 @@ async fn unrelated_authors_and_unsafe_content_urls_are_not_saved_or_used(pool: P
 #[sqlx::test]
 async fn normal_empty_content_search_uses_title_fallback(pool: PgPool) {
     let search = Arc::new(ContentSearch::default());
-    let (app, actors, ai) =
-        content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search.clone()).await;
+    let (app, actors, ai) = content_fixture(&pool, [REQUEST_CONTENT].into(), search.clone()).await;
     let conversation = start_conversation(&app, &actors).await;
     seed_student_message(&pool, &conversation, "什麼是公平？").await;
     finish_dialogue(&app, &actors, &conversation).await;
@@ -542,10 +573,7 @@ async fn normal_empty_content_search_uses_title_fallback(pool: PgPool) {
         "ready"
     );
     assert_eq!(search.calls.lock().unwrap().len(), 1);
-    assert_eq!(
-        ai.requests.lock().unwrap()[1]["content_search_complete"],
-        true
-    );
+    assert_eq!(ai.requests.lock().unwrap().len(), 1);
 }
 
 #[sqlx::test]
@@ -588,8 +616,7 @@ async fn content_storage_failure_still_uses_current_search_results(pool: PgPool)
         }],
         ..ContentSearch::default()
     });
-    let (app, actors, ai) =
-        content_fixture(&pool, [REQUEST_CONTENT, COVERED].into(), search.clone()).await;
+    let (app, actors, ai) = content_fixture(&pool, [REQUEST_CONTENT].into(), search.clone()).await;
     sqlx::query("ALTER TABLE book_content_sources RENAME TO unavailable_book_content_sources")
         .execute(&pool)
         .await
@@ -602,7 +629,7 @@ async fn content_storage_failure_still_uses_current_search_results(pool: PgPool)
         "ready"
     );
     assert_eq!(
-        ai.requests.lock().unwrap()[1]["candidates"][0]["web_content"][0]["snippet"],
+        ai.writing_requests.lock().unwrap()[0]["candidates"][0]["web_content"][0]["snippet"],
         search.pages[0].snippet
     );
 }
@@ -620,7 +647,7 @@ async fn author_edits_cannot_reuse_or_overwrite_another_authors_content(pool: Pg
     });
     let (app, actors, ai) = content_fixture(
         &pool,
-        [REQUEST_CONTENT, COVERED, REQUEST_CONTENT, COVERED, COVERED].into(),
+        [REQUEST_CONTENT, REQUEST_CONTENT, REQUEST_CONTENT].into(),
         search.clone(),
     )
     .await;
@@ -640,11 +667,11 @@ async fn author_edits_cannot_reuse_or_overwrite_another_authors_content(pool: Pg
     }
     assert_eq!(search.calls.lock().unwrap().len(), 2);
     let requests = ai.requests.lock().unwrap();
-    assert_eq!(requests[2]["candidates"][0]["web_content"], json!([]));
-    assert_eq!(requests[3]["candidates"][0]["web_content"], json!([]));
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1]["candidates"][0]["web_content"], json!([]));
     assert_eq!(
-        requests[4]["candidates"][0]["web_content"],
-        requests[1]["candidates"][0]["web_content"]
+        requests[2]["candidates"][0]["web_content"][0]["snippet"],
+        search.pages[0].snippet
     );
 }
 
@@ -663,7 +690,7 @@ async fn concurrent_conversations_share_one_successful_content_search(pool: PgPo
     });
     let (app, actors, ai) = content_fixture(
         &pool,
-        [REQUEST_CONTENT, REQUEST_CONTENT, COVERED, COVERED].into(),
+        [REQUEST_CONTENT, REQUEST_CONTENT].into(),
         search.clone(),
     )
     .await;
@@ -691,7 +718,8 @@ async fn concurrent_conversations_share_one_successful_content_search(pool: PgPo
         );
     }
     assert_eq!(search.calls.lock().unwrap().len(), 1);
-    assert_eq!(ai.requests.lock().unwrap().len(), 4);
+    assert_eq!(ai.requests.lock().unwrap().len(), 2);
+    assert_eq!(ai.writing_requests.lock().unwrap().len(), 2);
 }
 
 #[sqlx::test]
@@ -859,7 +887,7 @@ async fn open_library_generic_chinese_codes_are_eligible_without_relabeling(pool
         ),
         ..Sources::default()
     });
-    let picks = r#"{"picks":[{"id":"0","score":80,"reason":"探討公平","question":"如何理解公平？"},{"id":"1","score":80,"reason":"探討公平的應用","question":"公平原則如何適用？"}],"proposals":[]}"#;
+    let picks = r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80}],"proposals":[]}"#;
     let ai = Arc::new(ScriptedAi {
         choices: Mutex::new([NEEDS_SOURCE, picks].into()),
         ..ScriptedAi::default()
@@ -953,7 +981,6 @@ async fn no_results_is_saved_and_not_retryable(pool: PgPool) {
         [
             ("Google Books", r#""正義與社會" "合成作者""#.into()),
             ("Google Books", r#""正義與社會""#.into()),
-            ("Google Books", r#""正义与社会""#.into()),
             ("Open Library", r#""正義與社會" "合成作者""#.into()),
         ]
     );
@@ -1006,7 +1033,7 @@ async fn restart_marks_pending_as_interrupted_without_automatically_running_agai
 #[sqlx::test]
 async fn all_model_ids_invalid_is_a_failure_not_fallback(pool: PgPool) {
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[{"id":"unknown","score":80,"reason":"合成理由","question":"合成問題？"}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#].into()),
+        choices: Mutex::new([r#"{"picks":[{"id":"unknown","score":80}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#].into()),
         ..ScriptedAi::default()
     });
     let sources = Arc::new(Sources::default());
@@ -1021,7 +1048,10 @@ async fn all_model_ids_invalid_is_a_failure_not_fallback(pool: PgPool) {
 #[sqlx::test]
 async fn activity_selection_uses_only_the_completed_topics_teacher_list(pool: PgPool) {
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[{"id":"invalid","score":80,"reason":"忽略","question":"忽略？"},{"id":"0","score":80,"reason":"延伸原問題。","question":"什麼能改變你的判斷？"}],"proposals":[]}"#].into()),
+        choices: Mutex::new(
+            [r#"{"picks":[{"id":"invalid","score":80},{"id":"0","score":80}],"proposals":[]}"#]
+                .into(),
+        ),
         ..ScriptedAi::default()
     });
     let sources = Arc::new(Sources::default());
@@ -1206,7 +1236,13 @@ async fn empty_catalog_proposes_a_specific_book_then_verifies_it(pool: PgPool) {
         ..Sources::default()
     });
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#, r#"{"picks":[{"id":"0","score":80,"reason":"延伸公平的問題","question":"如何分配才公平？"}],"proposals":[]}"#].into()),
+        choices: Mutex::new(
+            [
+                r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#,
+                r#"{"picks":[{"id":"0","score":80}],"proposals":[]}"#,
+            ]
+            .into(),
+        ),
         ..ScriptedAi::default()
     });
     let (app, actors, conv) = fixture(&pool, ai.clone(), sources.clone()).await;
@@ -1263,7 +1299,6 @@ async fn unverified_title_author_or_derivative_is_never_recommended(pool: PgPool
         [
             ("Google Books", r#""正義與社會" "合成作者""#.into()),
             ("Google Books", r#""正義與社會""#.into()),
-            ("Google Books", r#""正义与社会""#.into()),
             ("Open Library", r#""正義與社會" "合成作者""#.into()),
         ]
     );
@@ -1295,7 +1330,6 @@ async fn failed_verification_of_one_proposal_does_not_drop_another(pool: PgPool)
         [
             ("Google Books", "\"查無此書\" \"合成作者\"".into()),
             ("Google Books", r#""查無此書""#.into()),
-            ("Google Books", r#""查无此书""#.into()),
             ("Google Books", "\"正義與社會\" \"合成作者\"".into()),
             ("Open Library", "\"查無此書\" \"合成作者\"".into()),
         ]
@@ -1348,7 +1382,7 @@ async fn multiple_verified_proposals_preserve_model_order(pool: PgPool) {
         ..Sources::default()
     });
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[],"proposals":[{"title":"先選的書","author":"合成作者"},{"title":"後選的書","author":"合成作者"}]}"#, r#"{"picks":[{"id":"0","score":80,"reason":"先選","question":"為什麼？"},{"id":"1","score":80,"reason":"後選","question":"如何判斷？"}],"proposals":[]}"#].into()),
+        choices: Mutex::new([r#"{"picks":[],"proposals":[{"title":"先選的書","author":"合成作者"},{"title":"後選的書","author":"合成作者"}]}"#, r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80}],"proposals":[]}"#].into()),
         ..ScriptedAi::default()
     });
     let (app, actors, conv) = fixture(&pool, ai.clone(), sources).await;
@@ -1528,7 +1562,7 @@ async fn native_language_excludes_english_across_sources_and_editions(pool: PgPo
         ..Sources::default()
     });
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[{"id":"0","score":80,"reason":"教師候選","question":"為什麼？"},{"id":"1","score":80,"reason":"同語言候選","question":"如何判斷？"}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#, COVERED].into()),
+        choices: Mutex::new([r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#, COVERED].into()),
         ..ScriptedAi::default()
     });
     let (app, actors, conv) = fixture(&pool, ai.clone(), sources).await;
@@ -1571,7 +1605,7 @@ async fn batch_fallback_only_checks_unaccepted_proposals_and_keeps_identity(pool
         ..Sources::default()
     });
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[],"proposals":[{"title":"甲書","author":"合成作者"},{"title":"乙書","author":"合成作者"},{"title":"丙書","author":"合成作者"}]}"#, COVERED, r#"{"picks":[{"id":"0","score":80,"reason":"乙","question":"為什麼？"},{"id":"1","score":80,"reason":"丙","question":"如何判斷？"}],"proposals":[]}"#].into()),
+        choices: Mutex::new([r#"{"picks":[],"proposals":[{"title":"甲書","author":"合成作者"},{"title":"乙書","author":"合成作者"},{"title":"丙書","author":"合成作者"}]}"#, COVERED, r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80}],"proposals":[]}"#].into()),
         ..ScriptedAi::default()
     });
     let (app, actors, conv) = fixture(&pool, ai.clone(), sources.clone()).await;
@@ -1606,7 +1640,7 @@ async fn batch_fallback_only_checks_unaccepted_proposals_and_keeps_identity(pool
 #[sqlx::test]
 async fn spanish_uses_english_when_native_candidate_is_not_relevant(pool: PgPool) {
     let ai = Arc::new(ScriptedAi {
-        choices: Mutex::new([r#"{"picks":[{"id":"1","score":80,"reason":"Relevant extension","question":"Why?"}],"proposals":[]}"#].into()),
+        choices: Mutex::new([r#"{"picks":[{"id":"1","score":80}],"proposals":[]}"#].into()),
         ..ScriptedAi::default()
     });
     let (app, actors, conv) = fixture(&pool, ai.clone(), Arc::new(Sources::default())).await;
@@ -1663,7 +1697,7 @@ async fn native_shared_candidate_is_not_crowded_out_by_english_teacher_books(poo
 
 #[sqlx::test]
 async fn five_english_teacher_picks_do_not_preempt_native_external_book(pool: PgPool) {
-    const FIVE: &str = r#"{"picks":[{"id":"0","score":80,"reason":"合成理由","question":"為什麼？"},{"id":"1","score":80,"reason":"合成理由","question":"為什麼？"},{"id":"2","score":80,"reason":"合成理由","question":"為什麼？"},{"id":"3","score":80,"reason":"合成理由","question":"為什麼？"},{"id":"4","score":80,"reason":"合成理由","question":"為什麼？"}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#;
+    const FIVE: &str = r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80},{"id":"2","score":80},{"id":"3","score":80},{"id":"4","score":80}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#;
     let ai = Arc::new(ScriptedAi {
         choices: Mutex::new([FIVE, COVERED].into()),
         ..ScriptedAi::default()
@@ -2169,7 +2203,7 @@ async fn local_diagnostics_explain_web_verification_rejections_without_quotes(po
         assert!(event["data"].get("quote_chars").is_none());
         assert_eq!(
             f.source_calls.lock().unwrap().len(),
-            match expected { "isbn_fallback" => 9, "accepted" => 2, _ => 0 }
+            match expected { "isbn_fallback" => 4, "accepted" => 1, _ => 0 }
         );
         if expected == "unsafe_query_fields" {
             let diagnostic=events.iter().find(|x|x["event"]=="unsafe_query").unwrap();
@@ -2335,7 +2369,11 @@ async fn shared_verification_reuses_three_stages_but_reassesses_each_conversatio
     .await;
     finish_dialogue(&f.app, &f.actors, &f.conv).await;
     assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
-    f.ai.choices.lock().unwrap().extend([NEEDS_SOURCE, r#"{"picks":[{"id":"0","score":80,"reason":"這一場的新理由。","question":"這一場的新問題？"}],"proposals":[]}"#]);
+    *f.ai.writing_text.lock().unwrap() = Some("這一場的新理由。");
+    f.ai.choices.lock().unwrap().extend([
+        NEEDS_SOURCE,
+        r#"{"picks":[{"id":"0","score":80}],"proposals":[]}"#,
+    ]);
     let second = start_conversation(&f.app, &f.actors).await;
     seed_student_message(&pool, &second, "新的合成討論。second-private@example.test").await;
     finish_dialogue(&f.app, &f.actors, &second).await;
@@ -2626,9 +2664,6 @@ async fn web_verification_search_failure_preserves_identity_checks_and_summary(p
             r#""正義與社會" "合成作者""#,
             "detail",
             r#""正義與社會""#,
-            "detail",
-            r#""正义与社会""#,
-            "detail",
             "Open Library"
         ]
     );
@@ -2685,12 +2720,7 @@ async fn web_verification_verification_cannot_invent_an_isbn_absent_from_the_cit
         [
             r#""正义与社会" "合成作者""#,
             "detail",
-            r#""正義與社會" "合成作者""#,
-            "detail",
             r#""正義與社會""#,
-            "detail",
-            r#""正义与社会""#,
-            "detail",
             "Open Library"
         ]
     );
@@ -2971,7 +3001,7 @@ async fn external_proposals_independent_call_does_not_see_catalog(pool: PgPool) 
 
 #[sqlx::test]
 async fn external_variants_batch_abbreviated_authors_without_accepting_conflicts(pool: PgPool) {
-    struct Variants(Mutex<Vec<String>>);
+    struct Variants(Mutex<Vec<String>>, tokio::sync::Barrier);
     #[async_trait]
     impl BookSource for Variants {
         fn google_available(&self) -> bool {
@@ -2986,7 +3016,14 @@ async fn external_variants_batch_abbreviated_authors_without_accepting_conflicts
             query: &str,
         ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
             assert_eq!(provider, RecommendationSource::GoogleBooks);
-            self.0.lock().unwrap().push(query.to_owned());
+            let first_pair = {
+                let mut calls = self.0.lock().unwrap();
+                calls.push(query.to_owned());
+                calls.len() <= 2
+            };
+            if first_pair {
+                self.1.wait().await;
+            }
             let titles = match query {
                 "\"人類理解論\"" => vec![
                     ("人类理解论", "洛克; Locke", "zh"),
@@ -3010,8 +3047,8 @@ async fn external_variants_batch_abbreviated_authors_without_accepting_conflicts
                 .collect())
         }
     }
-    let sources = Arc::new(Variants(Mutex::default()));
-    let ai=Arc::new(ScriptedAi{choices:Mutex::new([r#"{"picks":[],"proposals":[{"title":"《人類理解論》（全兩冊）","author":"約翰・洛克"},{"title":"自由意志","author":"山姆·哈里斯"}]}"#,r#"{"picks":[{"id":"0","score":80,"reason":"甲","question":"如何？"},{"id":"1","score":80,"reason":"乙","question":"為何？"}],"proposals":[]}"#].into()),..Default::default()});
+    let sources = Arc::new(Variants(Mutex::default(), tokio::sync::Barrier::new(2)));
+    let ai=Arc::new(ScriptedAi{choices:Mutex::new([r#"{"picks":[],"proposals":[{"title":"《人類理解論》（全兩冊）","author":"約翰・洛克"},{"title":"自由意志","author":"山姆·哈里斯"}]}"#,r#"{"picks":[{"id":"0","score":80},{"id":"1","score":80}],"proposals":[]}"#].into()),..Default::default()});
     let (app, actors, conv) = fixture(&pool, ai.clone(), sources.clone()).await;
     finish_dialogue(&app, &actors, &conv).await;
     let result = settled(&app, &actors, &conv).await;
@@ -3032,14 +3069,21 @@ async fn external_variants_batch_abbreviated_authors_without_accepting_conflicts
 
 #[sqlx::test]
 async fn preserves_catalog_picks_when_external_source_fails(pool: PgPool) {
-    let ai=Arc::new(ScriptedAi{choices:Mutex::new([r#"{"picks":[{"id":"0","score":80,"reason":"探討公平","question":"如何理解公平？"}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#].into()),..Default::default()});
+    let ai=Arc::new(ScriptedAi{choices:Mutex::new([r#"{"picks":[{"id":"0","score":80}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#].into()),..Default::default()});
     let (app, actors, conv) = fixture(&pool, ai, Arc::new(Sources::default())).await;
     let book = seed_book(&pool, None, "正義與選擇", Some("zh")).await;
     put_on_activity_list(&pool, &conv, book.work_id).await;
     finish_dialogue(&app, &actors, &conv).await;
     let result = settled(&app, &actors, &conv).await;
     assert_eq!(result["status"], "ready");
-    assert!(result.to_string().contains("探討公平"));
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["title"],
+        "正義與選擇"
+    );
+    assert_eq!(
+        result["recommendations"][0]["reason"],
+        "可延伸對公平的疑問。"
+    );
 }
 
 #[sqlx::test]
@@ -3106,10 +3150,10 @@ async fn strong_external_book_can_displace_a_fifth_teacher_pick(pool: PgPool) {
         ..Default::default()
     });
     let ai=Arc::new(ScriptedAi{choices:Mutex::new([
-        r#"{"picks":[{"id":"0","score":90,"reason":"甲","question":"甲？"},{"id":"1","score":88,"reason":"乙","question":"乙？"},{"id":"2","score":84,"reason":"丙","question":"丙？"},{"id":"3","score":83,"reason":"丁","question":"丁？"},{"id":"4","score":65,"reason":"戊","question":"戊？"}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#,
-        r#"{"picks":[{"id":"0","score":96,"reason":"外部","question":"正義？"}],"proposals":[]}"#
+        r#"{"picks":[{"id":"0","score":90},{"id":"1","score":88},{"id":"2","score":84},{"id":"3","score":83},{"id":"4","score":65}],"proposals":[{"title":"正義與社會","author":"合成作者"}]}"#,
+        r#"{"picks":[{"id":"0","score":96}],"proposals":[]}"#
     ].into()),..Default::default()});
-    let (app, actors, conv) = fixture(&pool, ai, sources).await;
+    let (app, actors, conv) = fixture(&pool, ai.clone(), sources).await;
     for i in 0..5 {
         let book = seed_book(&pool, None, &format!("合成書{i}"), Some("zh")).await;
         put_on_activity_list(&pool, &conv, book.work_id).await;
@@ -3118,12 +3162,19 @@ async fn strong_external_book_can_displace_a_fifth_teacher_pick(pool: PgPool) {
     let result = settled(&app, &actors, &conv).await;
     let books = result["recommendations"].as_array().unwrap();
     assert_eq!(books.len(), 5);
-    assert_eq!(books[0]["reason"], "外部");
+    let writing = ai.writing_requests.lock().unwrap();
+    assert_eq!(writing.len(), 1);
+    let candidates = writing[0]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 5);
+    assert_eq!(candidates[0]["title"], "正義與社會");
+    let ranked = ai.requests.lock().unwrap();
+    assert_eq!(writing[0]["context"], ranked[0]["context"]);
     assert!(
-        books
+        candidates
             .iter()
-            .all(|b| b["reason"] != "戊" && b.get("score").is_none())
+            .all(|c| ranked[0]["candidates"][4]["title"] != c["title"])
     );
+    assert!(books.iter().all(|b| b.get("score").is_none()));
 }
 
 #[sqlx::test]
@@ -3163,4 +3214,480 @@ async fn permanent_external_knowledge_reuses_identity_without_ttl_and_reassesses
     );
     assert_eq!(f.source_calls.lock().unwrap().len(), 2);
     assert!(f.web_calls.lock().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn confirmed_without_selection_is_reused_without_writing(pool: PgPool) {
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            final_choice: r#"{"picks":[],"verified_ids":["0"],"proposals":[]}"#,
+            ..Default::default()
+        },
+    )
+    .await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(
+        settled(&f.app, &f.actors, &f.conv).await["status"],
+        "no_results"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM external_book_knowledge")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(f.ai.writing_requests.lock().unwrap().is_empty());
+    let before = (
+        f.web_calls.lock().unwrap().len(),
+        f.source_calls.lock().unwrap().len(),
+    );
+    f.ai.choices.lock().unwrap().extend([NEEDS_SOURCE, COVERED]);
+    let next = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &next, "合成的另一場討論").await;
+    finish_dialogue(&f.app, &f.actors, &next).await;
+    assert_eq!(settled(&f.app, &f.actors, &next).await["status"], "ready");
+    assert_eq!(
+        before,
+        (
+            f.web_calls.lock().unwrap().len(),
+            f.source_calls.lock().unwrap().len()
+        )
+    );
+}
+
+async fn staged_volumes(pool: &PgPool, first: bool, reject: bool) {
+    use socrates_chat_backend::books::sources::HttpBookSource;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = calls.clone();
+    let search = || async {
+        let items = (1..=5)
+            .map(|n| json!({"id": n.to_string()}))
+            .collect::<Vec<_>>();
+        axum::Json(json!({"items":items}))
+    };
+    let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
+        log.lock().unwrap().push(id.clone());
+        async move {
+            let title = if id == "5" || (first && id == "1") {
+                "正義與社會"
+            } else {
+                "不同書名"
+            };
+            axum::Json(json!({
+                "id":id, "volumeInfo":{"title":title,"authors":["合成作者"],"language":"zh"}
+            }))
+        }
+    };
+    let server = Router::new()
+        .route("/volumes", axum::routing::get(search))
+        .route("/volumes/{id}", axum::routing::get(detail));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let mut choices = VecDeque::from([NEEDS_SOURCE]);
+    if reject {
+        choices.push_back(REJECT_ALL);
+    }
+    choices.push_back(COVERED);
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new(choices),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(
+        pool,
+        ai.clone(),
+        Arc::new(HttpBookSource::with_urls(
+            Some("synthetic-key".into()),
+            format!("{url}/volumes"),
+            format!("{url}/ol"),
+        )),
+    )
+    .await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    handle.abort();
+    assert_eq!(result["status"], "ready", "{result}");
+    let early = first && !reject;
+    let expected = if early {
+        vec!["1", "2"]
+    } else {
+        vec!["1", "2", "3", "4", "5"]
+    };
+    let mut fetched = calls.lock().unwrap().clone();
+    fetched.sort();
+    assert_eq!(fetched, expected);
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["external_sources"][0]["source_id"],
+        if early { "1" } else { "5" }
+    );
+    assert_eq!(
+        ai.requests.lock().unwrap().len(),
+        if reject { 3 } else { 2 }
+    );
+}
+
+#[sqlx::test]
+async fn staged_google_accepts_first_pair(pool: PgPool) {
+    staged_volumes(&pool, true, false).await;
+}
+#[sqlx::test]
+async fn staged_google_keeps_fifth_match(pool: PgPool) {
+    staged_volumes(&pool, false, false).await;
+}
+#[sqlx::test]
+async fn staged_google_resumes_after_model_rejection(pool: PgPool) {
+    staged_volumes(&pool, true, true).await;
+}
+
+#[sqlx::test]
+async fn staged_verified_edition_reuses_author_and_title_aliases(pool: PgPool) {
+    let mut b = external("Google Books", "正義與社會：分配原則", "zh");
+    b.authors = Some("合成作者; Synthetic Author; 譯者：Example Translator".into());
+    let sources = Arc::new(Sources {
+        google: Some(vec![b]),
+        ..Default::default()
+    });
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([NEEDS_SOURCE, COVERED].into()),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai.clone(), sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    assert_eq!(settled(&app, &actors, &conv).await["status"], "ready");
+    let before = sources.calls.lock().unwrap().len();
+    for title in ["正義與社會", "正義與社會: 分配原則"] {
+        let proposal = if title == "正義與社會" {
+            r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"Synthetic Author"}]}"#
+        } else {
+            r#"{"picks":[],"proposals":[{"title":"正義與社會: 分配原則","author":"Synthetic Author"}]}"#
+        };
+        ai.choices.lock().unwrap().extend([proposal, COVERED]);
+        let next = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &next, "另一個合成問題").await;
+        finish_dialogue(&app, &actors, &next).await;
+        assert_eq!(settled(&app, &actors, &next).await["status"], "ready");
+        assert_eq!(sources.calls.lock().unwrap().len(), before);
+    }
+}
+
+#[sqlx::test]
+async fn content_request_for_low_score_never_searches_or_writes(pool: PgPool) {
+    let search = Arc::new(ContentSearch::default());
+    let low = r#"{"picks":[{"id":"0","score":59}],"proposals":[],"content_requests":["0"]}"#;
+    let (app, actors, ai) = content_fixture(&pool, [low].into(), search.clone()).await;
+    let conv = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conv, "如何衡量公平？").await;
+    finish_dialogue(&app, &actors, &conv).await;
+    assert_eq!(settled(&app, &actors, &conv).await["status"], "no_results");
+    assert!(search.calls.lock().unwrap().is_empty());
+    assert!(ai.writing_requests.lock().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn only_search_and_write_for_the_final_five_after_ranking(pool: PgPool) {
+    let search = Arc::new(ContentSearch::default());
+    let six = r#"{"picks":[{"id":"0","score":60},{"id":"1","score":70},{"id":"2","score":75},{"id":"3","score":80},{"id":"4","score":85},{"id":"5","score":90}],"proposals":[],"content_requests":["0","5"]}"#;
+    let (app, actors, ai) = content_fixture(&pool, [six].into(), search.clone()).await;
+    for i in 1..=5 {
+        seed_book(&pool, None, &format!("分配原則第{i}冊"), Some("zh")).await;
+    }
+    let conv = start_conversation(&app, &actors).await;
+    seed_student_message(&pool, &conv, "如何衡量公平？").await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let saved = settled(&app, &actors, &conv).await;
+    assert_eq!(saved["status"], "ready");
+    assert_eq!(saved["recommendations"].as_array().unwrap().len(), 5);
+    let requests = ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let top = &requests[0]["candidates"][5]["title"];
+    let calls = search.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].0.contains(top.as_str().unwrap()));
+    let writing = ai.writing_requests.lock().unwrap();
+    assert_eq!(writing.len(), 1);
+    assert_eq!(writing[0]["candidates"].as_array().unwrap().len(), 5);
+    assert_eq!(&writing[0]["candidates"][0]["title"], top);
+}
+
+#[sqlx::test]
+async fn optimized_verified_name_hit_skips_second_catalog_lookup(pool: PgPool) {
+    let f = verification_fixture(&pool, VerificationScenario::default()).await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
+    let before = f.source_calls.lock().unwrap().len();
+    let alias = r#"{"picks":[],"proposals":[{"title":"社會的正義","author":"合成作者"}]}"#;
+    *f.ai.choices.lock().unwrap() = [alias, VERIFIED_SYNTHETIC_BOOK, COVERED].into();
+    let next = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &next, "公平與資源").await;
+    finish_dialogue(&f.app, &f.actors, &next).await;
+    let result = settled(&f.app, &f.actors, &next).await;
+    assert_eq!(result["status"], "ready");
+    assert_eq!(f.web_calls.lock().unwrap().len(), 2);
+    assert_eq!(f.source_calls.lock().unwrap().len(), before);
+    assert_eq!(f.ai.writing_requests.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn optimized_equivalent_proposals_are_searched_once(pool: PgPool) {
+    let proposals = r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"Synthetic Author"},{"title":"正義與社會","author":"synthetic  author"}]}"#;
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([proposals, COVERED].into()),
+        ..Default::default()
+    });
+    let mut book = external("Google Books", "正義與社會", "zh");
+    book.authors = Some("Synthetic Author".into());
+    let sources = Arc::new(Sources {
+        google: Some(vec![book]),
+        ..Default::default()
+    });
+    let (app, actors, conv) = fixture(&pool, ai, sources.clone()).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    assert_eq!(settled(&app, &actors, &conv).await["status"], "ready");
+    assert_eq!(sources.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn optimized_parallel_details_keep_search_order() {
+    use socrates_chat_backend::books::sources::HttpBookSource;
+    let second = Arc::new(tokio::sync::Notify::new());
+    let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
+        let second = second.clone();
+        async move {
+            if id == "one" {
+                second.notified().await;
+            } else {
+                second.notify_one();
+            }
+            axum::Json(json!({"id":id,"volumeInfo":{"title":"書籍","language":"zh"}}))
+        }
+    };
+    let server = Router::new()
+        .route(
+            "/volumes",
+            axum::routing::get(|| async {
+                axum::Json(json!({"items":[{"id":"one"},{"id":"two"}]}))
+            }),
+        )
+        .route("/volumes/{id}", axum::routing::get(detail));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let source = HttpBookSource::with_urls(
+        Some("synthetic".into()),
+        format!("{url}/volumes"),
+        format!("{url}/ol"),
+    );
+    let books = source
+        .search_recommendations(RecommendationSource::GoogleBooks, "書籍")
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(
+        books
+            .iter()
+            .map(|b| b.book.source_id.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+}
+
+#[sqlx::test]
+async fn optimized_verified_name_does_not_reuse_conflicting_isbn(pool: PgPool) {
+    let f = verification_fixture(&pool, VerificationScenario::default()).await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
+    sqlx::query(
+        "UPDATE external_book_knowledge SET
+        name=jsonb_set(name,'{isbn}',to_jsonb('9780140449334'::text)),
+        editions=jsonb_set(editions,'{0,book,isbn}',to_jsonb('9780140449334'::text)),
+        identities=ARRAY['isbn:9780140449334']",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Isolate the identity lookup from the independent volume cache.
+    sqlx::query("DELETE FROM google_book_cache")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let alias = r#"{"picks":[],"proposals":[{"title":"社會的正義","author":"合成作者"}]}"#;
+    *f.ai.choices.lock().unwrap() = [alias, VERIFIED_SYNTHETIC_BOOK, COVERED].into();
+    let next = start_conversation(&f.app, &f.actors).await;
+    seed_student_message(&pool, &next, "公平與資源").await;
+    finish_dialogue(&f.app, &f.actors, &next).await;
+    let result = settled(&f.app, &f.actors, &next).await;
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["isbn"],
+        "9780306406157"
+    );
+    assert_eq!(f.source_calls.lock().unwrap().len(), 4);
+}
+
+#[sqlx::test]
+async fn optimized_corrected_author_reuses_initial_details(pool: PgPool) {
+    let alias = r#"{"picks":[],"proposals":[{"title":"社會的正義","author":"另一譯名"}]}"#;
+    let verified = r#"{"books":[{"id":0,"status":"confirmed","title":"正义与社会","author":"合成作者","isbn":null,"source_index":0}]}"#;
+    let f = verification_fixture(
+        &pool,
+        VerificationScenario {
+            lookup: LookupMode::GoogleFirst,
+            catalog_choice: alias,
+            verification: verified,
+            detail_author: Some("合成作者"),
+            ..Default::default()
+        },
+    )
+    .await;
+    finish_dialogue(&f.app, &f.actors, &f.conv).await;
+    assert_eq!(settled(&f.app, &f.actors, &f.conv).await["status"], "ready");
+    assert_eq!(f.web_calls.lock().unwrap().len(), 1);
+    assert_eq!(f.source_calls.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn economical_google_filters_titles_and_reuses_misses_and_details(pool: PgPool) {
+    use socrates_chat_backend::books::sources::HttpBookSource;
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let details = Arc::new(Mutex::new(Vec::new()));
+    let q = queries.clone();
+    let d = details.clone();
+    let search = move |axum::extract::Query(params): axum::extract::Query<
+        std::collections::HashMap<String, String>,
+    >| {
+        let query = params["q"].clone();
+        q.lock().unwrap().push(query.clone());
+        async move {
+            if !query.contains("合成作者") {
+                return axum::Json(json!({"totalItems":0}));
+            }
+            axum::Json(json!({"items":[
+                {"id":"irrelevant","volumeInfo":{"title":"汽車修理入門"}},
+                {"id":"same","volumeInfo":{"title":"正义与社会","language":"zh-CN"}},
+                {"id":"missing"}
+            ]}))
+        }
+    };
+    let detail = move |axum::extract::Path(id): axum::extract::Path<String>| {
+        d.lock().unwrap().push(id.clone());
+        async move {
+            axum::Json(
+                json!({"id":id,"volumeInfo":{"title":"正義與社會","authors":["其他作者"],"language":"zh"}}),
+            )
+        }
+    };
+    let server = Router::new()
+        .route("/volumes", axum::routing::get(search))
+        .route("/volumes/{id}", axum::routing::get(detail))
+        .route(
+            "/ol",
+            axum::routing::get(|| async { axum::Json(json!({"docs":[]})) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([NEEDS_SOURCE; 4].into()),
+        ..Default::default()
+    });
+    let (app, actors, mut conv) = fixture(
+        &pool,
+        ai,
+        Arc::new(HttpBookSource::with_urls(
+            Some("synthetic".into()),
+            format!("{url}/volumes"),
+            format!("{url}/ol"),
+        )),
+    )
+    .await;
+    for (round, (searches, reads)) in [(2, 2), (2, 2), (4, 2), (6, 4)].into_iter().enumerate() {
+        if round != 0 {
+            conv = start_conversation(&app, &actors).await;
+            seed_student_message(&pool, &conv, "新的合成問題").await;
+        }
+        if round >= 2 {
+            sqlx::query("UPDATE google_book_cache SET expires_at=now()-interval '1 hour' WHERE kind='search' OR $1").bind(round==3).execute(&pool).await.unwrap();
+        }
+        finish_dialogue(&app, &actors, &conv).await;
+        assert_eq!(settled(&app, &actors, &conv).await["status"], "no_results");
+        assert!(!details.lock().unwrap().iter().any(|id| id == "irrelevant"));
+        assert_eq!(queries.lock().unwrap().len(), searches);
+        assert_eq!(details.lock().unwrap().len(), reads);
+    }
+    server.abort();
+}
+
+#[sqlx::test]
+async fn economical_google_retries_errors_and_ignores_cache_outage(pool: PgPool) {
+    use socrates_chat_backend::books::sources::HttpBookSource;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let n = calls.clone();
+    let search = move || {
+        let attempt = n.fetch_add(1, Ordering::SeqCst);
+        async move {
+            if attempt == 0 {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({"error":{"code":429}})),
+                )
+            } else {
+                (
+                    StatusCode::OK,
+                    axum::Json(
+                        json!({"items":[{"id":"good","volumeInfo":{"title":"正义与社会","language":"zh-CN"}}]}),
+                    ),
+                )
+            }
+        }
+    };
+    let detail = || async {
+        axum::Json(
+            json!({"id":"good","volumeInfo":{"title":"正義與社會","authors":["合成作者"],"language":"zh"}}),
+        )
+    };
+    let server = Router::new()
+        .route("/volumes", axum::routing::get(search))
+        .route("/volumes/good", axum::routing::get(detail));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([NEEDS_SOURCE, NEEDS_SOURCE, COVERED, NEEDS_SOURCE, COVERED].into()),
+        ..Default::default()
+    });
+    let (app, actors, first) = fixture(
+        &pool,
+        ai,
+        Arc::new(HttpBookSource::with_urls(
+            Some("synthetic".into()),
+            format!("{url}/volumes"),
+            format!("{url}/ol"),
+        )),
+    )
+    .await;
+    finish_dialogue(&app, &actors, &first).await;
+    assert_eq!(settled(&app, &actors, &first).await["status"], "failed");
+    let cached: i64 = sqlx::query_scalar("SELECT count(*) FROM google_book_cache")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cached, 0);
+    for attempt in 2..=3 {
+        if attempt == 3 {
+            sqlx::query("DELETE FROM external_book_knowledge")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("ALTER TABLE google_book_cache RENAME TO unavailable_cache")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let next = start_conversation(&app, &actors).await;
+        seed_student_message(&pool, &next, "測試公平分配").await;
+        finish_dialogue(&app, &actors, &next).await;
+        assert_eq!(settled(&app, &actors, &next).await["status"], "ready");
+        assert_eq!(calls.load(Ordering::SeqCst), attempt);
+    }
+    server.abort();
 }

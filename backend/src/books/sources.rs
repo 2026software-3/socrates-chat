@@ -1,6 +1,8 @@
 //! Bibliographic lookup. Credentials stay server-side; provider failures never trigger fallback.
+mod cache;
 use crate::observability::diagnostics::Failure;
 use async_trait::async_trait;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -76,6 +78,26 @@ pub struct RecommendationEdition {
 
 pub type RecommendationSource = BookProvider;
 
+/// Opaque continuation from the same search, never based on a model-supplied URL.
+#[derive(Clone)]
+pub struct GoogleTail {
+    remaining: Duration,
+    ids: Vec<String>,
+    isbn: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct GoogleBatch {
+    pub(crate) books: Vec<RecommendationEdition>,
+    pub(crate) tail: Option<GoogleTail>,
+}
+
+impl GoogleBatch {
+    pub(crate) fn complete(books: Vec<RecommendationEdition>) -> Self {
+        Self { books, tail: None }
+    }
+}
+
 #[async_trait]
 pub trait BookSource: Send + Sync {
     fn google_available(&self) -> bool {
@@ -90,6 +112,20 @@ pub trait BookSource: Send + Sync {
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
         Err(BookSourceError::new(source, Failure::ServiceError))
     }
+    async fn first_google_batch(&self, query: &str) -> Result<GoogleBatch, BookSourceError> {
+        self.search_recommendations(BookProvider::GoogleBooks, query)
+            .await
+            .map(GoogleBatch::complete)
+    }
+    async fn remaining_google_details(
+        &self,
+        _tail: GoogleTail,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        Err(BookSourceError::new(
+            BookProvider::GoogleBooks,
+            Failure::ServiceError,
+        ))
+    }
     async fn related(
         &self,
         _book: &crate::books::store::Book,
@@ -100,10 +136,77 @@ pub trait BookSource: Send + Sync {
         ))
     }
 }
+// Share only successful public responses within one generation. Eligibility,
+// language and identity are checked separately for each proposal.
+type Cell<T> = Arc<tokio::sync::OnceCell<T>>;
+type Cells<T> = std::collections::HashMap<String, Cell<T>>;
+#[derive(Default)]
+struct GoogleCache {
+    pool: Option<sqlx::PgPool>,
+    volumes: Cells<Value>,
+    searches: Cells<Vec<String>>,
+}
+tokio::task_local! {
+    static GOOGLE: std::cell::RefCell<GoogleCache>;
+}
+
+pub(super) async fn with_volume_cache<T>(
+    pool: Option<&sqlx::PgPool>,
+    work: impl Future<Output = T>,
+) -> T {
+    GOOGLE
+        .scope(
+            GoogleCache {
+                pool: pool.cloned(),
+                ..Default::default()
+            }
+            .into(),
+            work,
+        )
+        .await
+}
+
+fn volume_cell(id: &str) -> Cell<Value> {
+    GOOGLE
+        .try_with(|cache| {
+            cache
+                .borrow_mut()
+                .volumes
+                .entry(id.to_owned())
+                .or_default()
+                .clone()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn search_key(query: &str) -> String {
+    query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn search_cell(query: &str) -> Cell<Vec<String>> {
+    GOOGLE
+        .try_with(|cache| {
+            cache
+                .borrow_mut()
+                .searches
+                .entry(search_key(query))
+                .or_default()
+                .clone()
+        })
+        .unwrap_or_default()
+}
+
+const DETAIL_CONCURRENCY: usize = 2;
+
 pub struct HttpBookSource {
     client: reqwest::Client,
     key: Option<String>,
     provider_timeout: Duration,
+    detail_slots: tokio::sync::Semaphore,
     google: String,
     openlibrary: String,
     ol_last_request: Arc<Mutex<Option<tokio::time::Instant>>>,
@@ -129,6 +232,7 @@ impl HttpBookSource {
                 .expect("static HTTP client configuration"),
             key,
             provider_timeout: Duration::from_secs(10),
+            detail_slots: tokio::sync::Semaphore::new(3),
             google,
             openlibrary,
             ol_last_request: Arc::default(),
@@ -216,8 +320,9 @@ impl HttpBookSource {
         }
 
         let found: Vec<_> = self
-            .google_editions(query)
+            .google_batch(query, 5, 1)
             .await?
+            .books
             .into_iter()
             .map(|edition| edition.book)
             .filter(|b| matches_query(b, query))
@@ -274,35 +379,137 @@ impl HttpBookSource {
         Ok(items.clone())
     }
 
-    async fn google_editions(
+    async fn google_ids(
         &self,
         query: &str,
-    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
-        // One budget covers search plus all volume details, not ten seconds per volume.
-        let isbn = isbn13(query);
-        let isbn_query = isbn.as_ref().map(|isbn| format!("isbn:{isbn}"));
-        tokio::time::timeout(self.provider_timeout, async {
-            let items = self
-                .google_search(isbn_query.as_deref().unwrap_or(query))
-                .await?;
-            let mut seen = std::collections::HashSet::new();
-            let mut books = Vec::new();
-            for id in items
-                .iter()
-                .filter_map(|item| {
-                    if isbn
-                        .as_ref()
-                        .is_some_and(|expected| !google_isbns(item).any(|i| &i == expected))
-                    {
-                        return None;
-                    }
-                    google_id(item)
-                })
-                .take(5)
+        isbn: Option<&String>,
+    ) -> Result<Vec<String>, BookSourceError> {
+        let lookup = cache::Lookup::new("search", &search_key(query));
+        if let Some(cache) = &lookup
+            && let Some(ids) = cache.read::<Vec<String>>().await
+            && ids.len() <= 5
+            && ids.iter().all(|id| valid_google_id(id))
+        {
+            return Ok(ids);
+        }
+        let items = self.google_search(query).await?;
+        // Only recommendation queries use the quoted title format. ISBN
+        // evidence, missing search titles and teacher lookups always get details.
+        let title = if lookup.is_some() && isbn.is_none() {
+            query
+                .strip_prefix('"')
+                .and_then(|q| q.split_once('"'))
+                .map(|(title, _)| title)
+        } else {
+            None
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut ids = Vec::new();
+        let mut valid = true;
+        for item in items {
+            let Some(id) = google_id(&item) else {
+                valid = false;
+                continue;
+            };
+            if isbn.is_some_and(|expected| !google_isbns(&item).any(|n| &n == expected)) {
+                continue;
+            }
+            if let Some(title) = title
+                && let Some(actual) = item.get("volumeInfo").and_then(|v| text(v, "title"))
+                && !super::recommendations::possible_search_title(title, &actual)
             {
-                if !seen.insert(id.clone()) {
-                    continue;
+                crate::books::recommendations::trace::record(
+                    "google_title_skipped",
+                    serde_json::json!({}),
+                );
+                continue;
+            }
+            if seen.insert(id.clone()) {
+                ids.push(id);
+            }
+            if ids.len() == 5 {
+                break;
+            }
+        }
+        // An empty list is a normal short-lived miss. Do not remember errors.
+        if valid && let Some(cache) = lookup {
+            cache.save(&ids).await;
+        }
+        Ok(ids)
+    }
+
+    async fn google_batch(
+        &self,
+        query: &str,
+        limit: usize,
+        concurrency: usize,
+    ) -> Result<GoogleBatch, BookSourceError> {
+        let isbn = isbn13(query);
+        let isbn_query = isbn.as_ref().map(|s| format!("isbn:{s}"));
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(self.provider_timeout, async {
+            let query = isbn_query.as_deref().unwrap_or(query);
+            let cell = search_cell(query);
+            let mut ids = cell
+                .get_or_try_init(|| self.google_ids(query, isbn.as_ref()))
+                .await?
+                .clone();
+            let rest = (ids.len() > limit).then(|| ids.split_off(limit));
+            let books = self.google_details(ids, isbn.as_ref(), concurrency).await?;
+            // Model selection between batches does not consume upstream I/O time.
+            let tail = rest.map(|ids| GoogleTail {
+                ids,
+                isbn,
+                remaining: self.provider_timeout.saturating_sub(started.elapsed()),
+            });
+            Ok(GoogleBatch { books, tail })
+        })
+        .await
+        .map_err(|_| {
+            crate::books::recommendations::trace::record(
+                "source_budget_error",
+                serde_json::json!({"provider":"Google Books","class":"timeout"}),
+            );
+            BookSourceError::new(BookProvider::GoogleBooks, Failure::Timeout)
+        })?
+    }
+
+    async fn google_details(
+        &self,
+        ids: Vec<String>,
+        isbn: Option<&String>,
+        concurrency: usize,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        let details: Vec<_> = stream::iter(ids)
+            .map(|id| self.google_detail(id, isbn))
+            .buffered(concurrency)
+            .try_collect()
+            .await?;
+        Ok(details.into_iter().flatten().collect())
+    }
+
+    async fn google_detail(
+        &self,
+        id: String,
+        isbn: Option<&String>,
+    ) -> Result<Option<RecommendationEdition>, BookSourceError> {
+        let cell = volume_cell(&id);
+        let detail = cell
+            .get_or_try_init(|| async {
+                let lookup = cache::Lookup::new("detail", &id);
+                if let Some(cache) = &lookup
+                    && let Some(saved) = cache.read::<Value>().await
+                    && saved["id"].as_str() == Some(id.as_str())
+                    && google_candidate(&saved).is_some()
+                {
+                    return Ok(saved);
                 }
+                // Acquire inside the cell so followers never hold a slot.
+                let slot = self
+                    .detail_slots
+                    .acquire()
+                    .await
+                    .expect("detail semaphore stays open");
                 let mut url = reqwest::Url::parse(&self.google).map_err(|_| {
                     BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
                 })?;
@@ -334,39 +541,56 @@ impl HttpBookSource {
                         Failure::InvalidOutput,
                     ));
                 }
-                if detail.get("id").and_then(Value::as_str) != Some(id.as_str()) {
-                    continue;
-                }
-                let Some(mut book) = google_candidate(&detail) else {
-                    continue;
-                };
-                if let Some(expected) = &isbn {
-                    if !google_isbns(&detail).any(|i| &i == expected) {
-                        continue;
-                    }
-                    book.isbn = Some(expected.clone());
-                }
-                if let Some(subtitle) = detail
-                    .get("volumeInfo")
-                    .and_then(|info| text(info, "subtitle"))
+                drop(slot);
+                if let Some(cache) = lookup
+                    && detail["id"].as_str() == Some(id.as_str())
+                    && google_candidate(&detail).is_some()
                 {
-                    book.title = format!("{}: {}", book.title, subtitle);
+                    // Keep only public fields used by the parser, including all
+                    // ISBNs for independent checks on later queries.
+                    let mut fields = serde_json::Map::new();
+                    for key in [
+                        "title",
+                        "subtitle",
+                        "authors",
+                        "language",
+                        "publishedDate",
+                        "description",
+                        "industryIdentifiers",
+                    ] {
+                        if let Some(value) = detail["volumeInfo"].get(key) {
+                            fields.insert(key.to_owned(), value.clone());
+                        }
+                    }
+                    cache
+                        .save(&serde_json::json!({"id":id,"volumeInfo":fields}))
+                        .await;
                 }
-                books.push(RecommendationEdition {
-                    work_id: None,
-                    book,
-                });
+                Ok::<_, BookSourceError>(detail)
+            })
+            .await?;
+        if detail.get("id").and_then(Value::as_str) != Some(id.as_str()) {
+            return Ok(None);
+        }
+        let Some(mut book) = google_candidate(detail) else {
+            return Ok(None);
+        };
+        if let Some(expected) = isbn {
+            if !google_isbns(detail).any(|i| &i == expected) {
+                return Ok(None);
             }
-            Ok(books)
-        })
-        .await
-        .map_err(|_| {
-            crate::books::recommendations::trace::record(
-                "source_budget_error",
-                serde_json::json!({"provider":"Google Books","class":"timeout"}),
-            );
-            BookSourceError::new(BookProvider::GoogleBooks, Failure::Timeout)
-        })?
+            book.isbn = Some(expected.clone());
+        }
+        if let Some(subtitle) = detail
+            .get("volumeInfo")
+            .and_then(|info| text(info, "subtitle"))
+        {
+            book.title = format!("{}: {}", book.title, subtitle);
+        }
+        Ok(Some(RecommendationEdition {
+            work_id: None,
+            book,
+        }))
     }
 
     // Resolve an edition's author reference on the fixed provider host, never a URL from data.
@@ -635,13 +859,30 @@ impl BookSource for HttpBookSource {
         }
         result
     }
+    async fn first_google_batch(&self, query: &str) -> Result<GoogleBatch, BookSourceError> {
+        self.google_batch(query, 2, DETAIL_CONCURRENCY).await
+    }
+    async fn remaining_google_details(
+        &self,
+        tail: GoogleTail,
+    ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
+        tokio::time::timeout(
+            tail.remaining,
+            self.google_details(tail.ids, tail.isbn.as_ref(), DETAIL_CONCURRENCY),
+        )
+        .await
+        .map_err(|_| BookSourceError::new(BookProvider::GoogleBooks, Failure::Timeout))?
+    }
     async fn search_recommendations(
         &self,
         source: RecommendationSource,
         query: &str,
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
         match source {
-            RecommendationSource::GoogleBooks => self.google_editions(query).await,
+            RecommendationSource::GoogleBooks => self
+                .google_batch(query, 5, DETAIL_CONCURRENCY)
+                .await
+                .map(|batch| batch.books),
             RecommendationSource::OpenLibrary => self.openlibrary_with_budget(query, true).await,
         }
     }
@@ -667,13 +908,13 @@ fn description(v: &Value) -> Option<String> {
 }
 fn google_id(item: &Value) -> Option<String> {
     let id = text(item, "id")?;
-    if !id
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    {
-        return None;
-    }
-    Some(id)
+    valid_google_id(&id).then_some(id)
+}
+fn valid_google_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 fn google_isbns(item: &Value) -> impl Iterator<Item = String> + '_ {
     item.pointer("/volumeInfo/industryIdentifiers")
@@ -1155,5 +1396,50 @@ mod tests {
         assert!(!logs.contains("AIza-synthetic-secret-key"), "{logs}");
         assert!(!logs.contains("secret-query-text"), "{logs}");
         assert!(!logs.contains("secret-body-marker"), "{logs}");
+    }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn share_equivalent_searches_only_within_a_generation() {
+        let first = with_volume_cache(None, async {
+            let a = search_cell("Book  Title");
+            let b = search_cell("book title");
+            assert!(Arc::ptr_eq(&a, &b));
+            assert!(!Arc::ptr_eq(&search_cell("正義"), &search_cell("正义")));
+            assert!(!Arc::ptr_eq(&search_cell("Book: Guide"), &a));
+            assert!(a.get_or_try_init(|| async { Err(()) }).await.is_err());
+            assert!(b.get().is_none());
+            a
+        })
+        .await;
+        with_volume_cache(None, async {
+            assert!(!Arc::ptr_eq(&first, &search_cell("book title")));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_queries_share_only_successful_details_within_one_run() {
+        let first = with_volume_cache(None, async {
+            let a = volume_cell("a");
+            let b = volume_cell("a");
+            assert!(!Arc::ptr_eq(&a, &volume_cell("b")));
+            assert!(a.get_or_try_init(|| async { Err(()) }).await.is_err());
+            let (x, y) = tokio::join!(
+                a.get_or_init(|| async { Value::from(1) }),
+                b.get_or_init(|| async { Value::from(2) })
+            );
+            assert_eq!(x, y);
+            a
+        })
+        .await;
+        with_volume_cache(None, async {
+            assert!(!Arc::ptr_eq(&first, &volume_cell("a")));
+        })
+        .await;
     }
 }

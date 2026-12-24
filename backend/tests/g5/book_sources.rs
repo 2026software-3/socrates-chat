@@ -756,10 +756,10 @@ async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_i
         .search_recommendations(RecommendationSource::GoogleBooks, "0-306-40615-2")
         .await
         .unwrap();
-    assert_eq!(
-        *calls.lock().unwrap(),
-        ["isbn:9780306406157", "matching", "stale"]
-    );
+    let mut calls = calls.lock().unwrap().clone();
+    assert_eq!(calls[0], "isbn:9780306406157");
+    calls[1..].sort();
+    assert_eq!(calls[1..], ["matching", "stale"]);
     assert_eq!(books.len(), 1);
     assert_eq!(books[0].book.source_id, "matching");
     assert_eq!(books[0].book.isbn.as_deref(), Some("9780306406157"));

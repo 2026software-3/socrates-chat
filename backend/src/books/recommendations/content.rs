@@ -1,6 +1,7 @@
 //! Durable public-book excerpts. Never store discussion or personalized recommendations here.
 use std::{collections::HashMap, time::Duration};
 
+use futures_util::{StreamExt, stream};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, types::Json};
 
@@ -220,10 +221,19 @@ pub(super) async fn supplement(
     language: &str,
     candidates: &mut [Candidate],
     indices: &[usize],
-) {
+) -> bool {
+    let mut jobs = Vec::new();
     for (index, candidate) in candidates.iter_mut().enumerate() {
         if indices.contains(&index) && candidate.web_content.is_empty() {
-            candidate.web_content = supplement_one(state, language, candidate).await;
+            jobs.push(async move {
+                candidate.web_content = supplement_one(state, language, candidate).await;
+                !candidate.web_content.is_empty()
+            });
         }
     }
+    stream::iter(jobs)
+        .buffer_unordered(super::selection::SEARCH_CONCURRENCY)
+        // Drain every lookup even when the first book already has new evidence.
+        .fold(false, |any, added| async move { any || added })
+        .await
 }

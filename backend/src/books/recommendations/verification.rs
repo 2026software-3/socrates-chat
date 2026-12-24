@@ -11,6 +11,7 @@ use crate::{
     books::web_search::WebBookPage,
     observability::diagnostics::AiActivity,
 };
+use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -86,6 +87,8 @@ impl Resolution {
         };
         super::selection::title_matches(&self.proposal.title, &book.title)
             && (super::selection::abbreviated_author(&self.proposal.author, names)
+                || (self.evidence.is_some()
+                    && super::knowledge::attested_latin_author(&self.proposal.author, names))
                 || (self.evidence.is_some()
                     && super::selection::title_matches(&original.title, &book.title)
                     && (original.matches(book)
@@ -256,27 +259,33 @@ async fn resolve_with(
     search: &dyn crate::books::web_search::BookWebSearch,
     provider: &str,
 ) -> Result<Vec<Outcome>, &'static str> {
-    let mut pages = Vec::new();
+    let mut jobs = Vec::new();
     for proposal in proposals {
-        let query = proposal.query()?;
-        trace::record("web_query", json!({"provider":provider,"query":query}));
-        // Unquoted public metadata allows the search engine to correct spelling.
-        let results = tokio::time::timeout(
-            std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
-            search.search(
-                &format!("{} {}", proposal.title, proposal.author),
-                &source.language,
-            ),
-        )
-        .await
-        .map_err(|_| SOURCE_FAILED)?
-        .map_err(|_| SOURCE_FAILED)?;
-        trace::record(
-            "web_results",
-            json!({"provider":provider,"count":results.len()}),
-        );
-        pages.push(results);
+        jobs.push(async move {
+            let query = proposal.query()?;
+            trace::record("web_query", json!({"provider":provider,"query":query}));
+            // Unquoted public metadata allows the search engine to correct spelling.
+            let results = tokio::time::timeout(
+                std::time::Duration::from_secs(if provider == "Brave" { 10 } else { 26 }),
+                search.search(
+                    &format!("{} {}", proposal.title, proposal.author),
+                    &source.language,
+                ),
+            )
+            .await
+            .map_err(|_| SOURCE_FAILED)?
+            .map_err(|_| SOURCE_FAILED)?;
+            trace::record(
+                "web_results",
+                json!({"provider":provider,"count":results.len()}),
+            );
+            Ok::<_, &'static str>(results)
+        });
     }
+    let pages = stream::iter(jobs)
+        .buffered(super::selection::SEARCH_CONCURRENCY)
+        .try_collect::<Vec<_>>()
+        .await?;
     if pages.iter().all(Vec::is_empty) {
         for &index in indices {
             trace::record(
@@ -418,4 +427,52 @@ async fn resolve_with(
         );
     }
     Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attested_bilingual_name_only_admits_a_full_author_for_review() {
+        let original = Proposal {
+            title: "分配與責任".into(),
+            author: "合成作者".into(),
+        };
+        let mut resolution = Resolution::original(Proposal {
+            title: "分配與責任：機會與努力".into(),
+            author: "合成作者（Synthetic Author）".into(),
+        });
+        let mut book = BookCandidate {
+            title: "分配與責任: 機會與努力".into(),
+            authors: Some("Synthetic Author".into()),
+            language: Some("zh".into()),
+            source: "Google Books".into(),
+            source_id: "fixture".into(),
+            isbn: None,
+            description: None,
+            publication_year: None,
+            source_url: None,
+        };
+        assert!(!resolution.plausible(&book, &original));
+        resolution.evidence = Some(json!({"source_url":"https://publisher.example.test/book"}));
+        assert!(!resolution.matches(&book));
+        assert!(resolution.plausible(&book, &original));
+        for name in [
+            "Author",
+            "Different Author",
+            "譯者：Synthetic Author",
+            "編者：Synthetic Author",
+        ] {
+            book.authors = Some(name.into());
+            assert!(!resolution.plausible(&book, &original));
+        }
+        book.authors = Some("Synthetic Author".into());
+        book.title = "分配與責任：讀書指南".into();
+        assert!(!resolution.plausible(&book, &original));
+        book.title = resolution.proposal.title.clone();
+        book.isbn = Some("9780140449334".into());
+        resolution.isbn = Some("9780306406157".into());
+        assert!(!resolution.plausible(&book, &original));
+    }
 }

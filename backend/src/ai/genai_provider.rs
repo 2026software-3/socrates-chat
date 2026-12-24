@@ -238,11 +238,18 @@ impl AiProvider for GenaiProvider {
             t.note(1, &self.target.model);
             t.request_sent();
         }
+        let low = matches!(self.target.adapter, AdapterKind::OpenAI)
+            && crate::books::recommendations::low_selection_effort(&req, &self.target.model);
         let chat_req = ChatRequest::new(vec![ChatMessage::user(req.input.to_string())])
             .with_system(req.system);
         let options = ChatOptions::default()
             .with_capture_usage(true)
             .with_response_format(JsonSpec::new(req.name, req.schema));
+        let options = if low {
+            options.with_reasoning_effort(genai::chat::ReasoningEffort::Low)
+        } else {
+            options
+        };
         let model = self.target.model.clone();
 
         let response = self

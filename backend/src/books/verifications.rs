@@ -87,6 +87,13 @@ pub(crate) fn spawn_cleanup(pool: PgPool) {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
+            if let Err(error) =
+                sqlx::query("DELETE FROM google_book_cache WHERE expires_at <= clock_timestamp()")
+                    .execute(&pool)
+                    .await
+            {
+                tracing::warn!(class=%crate::error::db_error_class(&error),"Google book cache cleanup failed");
+            }
             if let Err(error) = purge_expired(&pool).await {
                 tracing::warn!(class = %crate::error::db_error_class(&error), "shared book verification cleanup failed");
             }
