@@ -71,6 +71,7 @@
   --companion-bronze: #705025;
   --companion-leaf: #6F8A5F;
   --companion-olive: #4D5A3C;
+  --companion-straw: #E6CF98;
 }
 
 /* 文字樣式：對應 Figma 的 Display、Title、Text、Latin。用 type- 前綴，避免和 text- 顏色 class 混在一起。 */

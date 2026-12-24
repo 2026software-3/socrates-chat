@@ -1,7 +1,18 @@
+import type { Page } from '@playwright/test'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 // CI has no GPU; recent Chromium only falls back to software WebGL when asked.
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
+
+async function wear(page: Page, parts: Record<string, string>) {
+  for (const [slot, part] of Object.entries(parts)) {
+    const select = page.getByRole('combobox', { name: slot })
+    await select.click()
+    await page.getByRole('option', { name: part }).click()
+    await expect(select).toContainText(part)
+    await select.blur()
+  }
+}
 
 test('turns the figure and changes its parts', async ({ page }) => {
   await page.goto('/__design/companion')
@@ -25,16 +36,21 @@ test('turns the figure and changes its parts', async ({ page }) => {
   await expect(figure).toHaveAttribute('aria-valuenow', '300')
   await figure.press('Home')
 
-  for (const [slot, part] of [['衣服', 'top_06'], ['鞋子', 'sneakers'], ['配件', 'round'], ['帽子', 'olive_wreath']] as const) {
-    await page.getByRole('combobox', { name: slot }).click()
-    await page.getByRole('option', { name: part }).click()
-  }
-  await page.getByRole('combobox', { name: '帽子' }).blur()
+  await wear(page, { 衣服: 'top_06', 鞋子: 'sneakers', 配件: 'round', 帽子: 'olive_wreath' })
   await expectScreenshot(page, 'companion-dressed.png')
 
   // Pages choose the height; the figure must stay inside it.
   await page.locator('[data-slot="companion"]').evaluate((element: HTMLElement) => { element.style.height = '240px' })
   await expect.poll(async () => (await figure.boundingBox())!.height).toBeLessThanOrEqual(240)
+})
+
+test('wears boots with the graduation cap and the straw hat', async ({ page }) => {
+  await page.goto('/__design/companion')
+  await page.getByRole('slider', { name: /蘇格拉底/ }).waitFor()
+  await wear(page, { 衣服: 'top_06', 鞋子: 'boots', 配件: 'round', 帽子: 'mortarboard' })
+  await expectScreenshot(page, 'companion-mortarboard.png')
+  await wear(page, { 衣服: 'robe_classic', 配件: 'sunglasses', 帽子: 'straw_hat' })
+  await expectScreenshot(page, 'companion-straw-hat.png')
 })
 
 test('shows a still picture without WebGL 2', async ({ page }) => {

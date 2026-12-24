@@ -179,7 +179,7 @@ impl Modify for SessionCookie {
         argument_tree::create,
         crate::books::student_activity_list,
     ),
-    components(schemas(ErrorBody, store::Classroom, roster_store::StudentRow, crate::auth::store::EnrolledClassroom)),
+    components(schemas(ErrorBody, catalog::activity_store::ActivityStatus, store::Classroom, roster_store::StudentRow, crate::auth::store::EnrolledClassroom)),
     modifiers(&SessionCookie, &CommonErrorResponses),
     security(("session" = []))
 )]
