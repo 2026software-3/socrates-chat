@@ -114,6 +114,14 @@ it('keeps every hat above the glasses', () => {
   }
 })
 
+it('tips the board of the graduation cap up over the face', () => {
+  companion.equip('hat', 'mortarboard')
+  const { geometry } = companion.slots.hat.getObjectByName('navy') as Mesh<BufferGeometry>
+  const { array } = geometry.getAttribute('position')
+  const corners = Array.from({ length: array.length / 3 }, (_, i) => new Vector3().fromArray(array, i * 3)).sort((a, b) => a.z - b.z)
+  expect(corners.at(-1)!.y).toBeGreaterThan(corners[0]!.y)
+})
+
 it.each(slots.flatMap((slot) => everyId(slot).map((id) => [slot, id] as const)))('builds complete geometry for %s %s', (slot, id) => {
   companion.equip(slot, id)
   for (const { geometry } of meshes(companion.slots[slot])) {

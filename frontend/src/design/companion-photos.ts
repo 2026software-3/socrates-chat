@@ -24,7 +24,9 @@ function photographPart(slot: Slot, id: string, studio: Studio) {
   const center = box.getCenter(new Vector3())
   const radius = box.getSize(new Vector3()).length() / 2
   const camera = new PerspectiveCamera(24, 1, 0.1, 50)
-  const direction = new Vector3(0.32, slot === 'shoes' ? 0.55 : 0.16, 1).normalize()
+  // Shoes and the flat board of the graduation cap only read from above.
+  const height = slot === 'shoes' || id === 'mortarboard' ? 0.55 : 0.16
+  const direction = new Vector3(0.32, height, 1).normalize()
   camera.position.copy(center).addScaledVector(direction, (radius * 1.04) / Math.sin((12 * Math.PI) / 180))
   camera.lookAt(center)
   studio.light.set(-0.4, 1, 0.9).normalize()

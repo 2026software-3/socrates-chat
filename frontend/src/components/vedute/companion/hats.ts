@@ -32,7 +32,7 @@ export function oliveWreath(part: Group) {
 /** A navy graduation cap with a gold tassel over the wearer's left side. */
 export function mortarboard(part: Group) {
   turned(part, 'navy', [[0.8, 0.6], [0.97, 0.57], [0.985, 0.62], [0.95, 0.84], [0.84, 1.06], [0.5, 1.12]], { scale: [1, 1, 0.9] })
-  const board = group(part, { position: [0, 1.13, 0], rotation: [0.1, 0, 0] })
+  const board = group(part, { position: [0, 1.13, 0], rotation: [-0.1, 0, 0] })
   mesh(board, new BoxGeometry(1.8, 0.065, 1.8), 'navy', { rotation: [0, Math.PI / 4, 0] })
   oval(board, 'gold', [0, 0.05, 0], [0.07, 0.04, 0.07])
   cord(board, 'gold', 0.018, [[0, 0.06, 0], [0.5, 0.05, 0.12], [0.98, 0.05, 0.24], [1.06, -0.02, 0.26], [1.06, -0.2, 0.26]])

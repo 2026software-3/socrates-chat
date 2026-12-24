@@ -38,7 +38,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 
 以橄欖枝頭冠（`hats.ts` 的 `oliveWreath`）為例：
 
-1. 在 `parts-index.ts` 的 `partIds` 加上識別碼，與後端 `companion_parts.id` 相同，之後不可改名。
+1. 在 `parts-index.ts` 的 `partIds` 加上識別碼，與後端 `store_parts.id` 相同，之後不可改名。
 2. 在對應的檔案（`clothes.ts`、`shoes.ts`、`accessories.ts`、`hats.ts`）寫一個函式，用 `shapes.ts` 的形狀組出部件：`oval`（橢球）、`ring`（圓環）、`cord`（等粗的線）、`stroke`（兩端漸細的線）、`turned`（繞 Y 軸旋轉成形，例如靴筒與帽冠），其他形狀用 `mesh` 包住 Three.js 的 geometry。
 3. 每個形狀都要指定 `pigments.ts` 裡的顏料。銅版線條、外框與淡彩由顏料決定，不用另外設定材質；沒有合用的才新增，色碼寫在 `src/styles/tokens.css` 的 `--companion-*`。
 4. 在 `parts.ts` 登記這個函式。漏掉時 `npm run typecheck` 會失敗。
