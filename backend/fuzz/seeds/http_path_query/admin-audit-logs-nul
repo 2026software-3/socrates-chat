@@ -1,0 +1,1 @@
+admin /api/admin/audit-logs?target=%00&action=%00

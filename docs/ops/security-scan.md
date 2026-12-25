@@ -86,6 +86,15 @@ trivy image --severity HIGH,CRITICAL ghcr.io/2026software-3/socrates-chat:main
 trivy fs --scanners vuln,misconfig,secret .
 ```
 
+CI 的映像工作流程（`.github/workflows/image.yml`）每次建置也會掃 HIGH、CRITICAL，分成兩步，結果都寫在該次執行的 Summary：
+
+| 步驟 | 範圍 | 有發現時 |
+| --- | --- | --- |
+| 尚無修正版 | `--ignore-status fixed` | 只列出，不擋 CI |
+| 已有修正版 | `--ignore-unfixed` | CI 失敗，`main` 也不會推送新映像到 GHCR；升級套件或基底映像後重跑 |
+
+上面的本機指令不分有無修正版，列出的是兩步的合計。漏洞資料庫每天更新，沒有改動相依的 PR 也可能因新公布的修正而失敗。
+
 ### 5.2 OWASP ZAP 被動基準掃描（網站與 HTTP 標頭）
 
 ```bash

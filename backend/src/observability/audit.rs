@@ -15,7 +15,7 @@ use crate::{
     auth::RequireAdmin,
     auth::store::display_name_sql,
     error::{ApiError, ErrorBody},
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
 };
 
 const PAGE_RESOURCE: &str = "admin_audit_logs";
@@ -37,8 +37,8 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Default, Deserialize, Serialize)]
 struct Filters {
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
+    from: Option<DbTime>,
+    to: Option<DbTime>,
     action: Option<String>,
     actor_id: Option<Uuid>,
     target: Option<String>,
@@ -54,7 +54,7 @@ pub(crate) struct ListQuery {
 
 #[derive(Deserialize, Serialize)]
 struct Cursor {
-    created_at: DateTime<Utc>,
+    created_at: DbTime,
     id: Uuid,
     filter: String,
 }
@@ -179,7 +179,7 @@ pub(crate) async fn list(
         }
     };
     pagination::page(rows, limit, PAGE_RESOURCE, |last| Cursor {
-        created_at: last.created_at,
+        created_at: DbTime::trusted(last.created_at),
         id: last.id,
         filter: fingerprint,
     })
