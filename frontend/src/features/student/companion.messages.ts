@@ -9,7 +9,7 @@ export const companionMessages = defineMessages({
     'companion.exit': '退出', 'companion.clear': '清除', 'companion.save': '儲存',
     'companion.equip': '配戴', 'companion.remove': '卸下',
     'companion.categories': '部件類別', 'companion.clothes': '衣服', 'companion.hats': '帽子',
-    'companion.shoes': '鞋子', 'companion.accessories': '配飾',
+    'companion.shoes': '鞋子', 'companion.accessories': '配件',
     'companion.previewNotice': '目前各造型皆顯示預設角色，分享尚未開放。',
     'companion.dressNotice': '目前僅提供預覽，配戴和儲存尚未開放。',
     'companion.partsUnavailable': '此類別目前沒有可供預覽的部件。',
