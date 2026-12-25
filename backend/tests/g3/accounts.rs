@@ -148,6 +148,43 @@ async fn status_put_is_idempotent_revokes_sessions_and_audits(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn status_put_works_for_students_without_an_email(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let id = user_id(&pool, "student@example.com").await;
+    sqlx::query("UPDATE users SET email = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for disabled in [true, false] {
+        let res = send(
+            &app,
+            json_req(
+                "PUT",
+                &format!("/api/admin/users/{id}/status"),
+                Some(&a.admin),
+                Some(json!({"disabled": disabled})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            students(&app, &a.admin, &a.classroom).await[0]["disabled"],
+            disabled
+        );
+    }
+    // 沒有電子郵件時，稽核以帳號 UUID 指出對象
+    assert_eq!(
+        audit_actions(&pool).await,
+        [
+            ("account_disabled".into(), id.to_string(), None),
+            ("account_enabled".into(), id.to_string(), None)
+        ]
+    );
+}
+
+#[sqlx::test]
 async fn status_put_requires_admin_and_existing_uuid(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
