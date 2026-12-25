@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>提案十一・落點，雅典　蘇格拉底・教室</title>
 <link rel="icon" href="data:,">
-<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=6" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../shared/entry.css?v=8">
-<link rel="stylesheet" href="../shared/plate.css?v=8">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=7" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=9">
+<link rel="stylesheet" href="../shared/plate.css?v=9">
+<link rel="stylesheet" href="style.css?v=9">
 <script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
 { const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
 /* 版面：low 橫放手機、desk 左右並排、tab 直放平板、phone 直放手機 */
 window.layout = () => { const w = innerWidth, h = innerHeight, r = w / h; return document.documentElement.dataset.mode = h < 520 && r > 1.2 ? 'low' : r > 1.15 && w >= 760 || r > .95 && w >= 1040 ? 'desk' : w >= 700 ? 'tab' : 'phone' }; layout()
-window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl'); history.replaceState(null, '', '?nogl'); import('../shared/entry.js?v=8').then((m) => m.setupLogin({ home: 'home.html#home' })) } }</script>
-<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=8","../shared/entry.js":"../shared/entry.js?v=8","../shared/forum.js":"../shared/forum.js?v=8","../shared/quick.js":"../shared/quick.js?v=8","../shared/tour.js":"../shared/tour.js?v=8","../shared/plan.js":"../shared/plan.js?v=8","../shared/agora.js":"../shared/agora.js?v=8","../shared/agora-plan.js":"../shared/agora-plan.js?v=8","../shared/veduta.js":"../shared/veduta.js?v=8","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
-<script type="module" src="main.js?v=8" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl'); history.replaceState(null, '', '?nogl'); import('../shared/entry.js?v=9').then((m) => m.setupLogin({ home: 'home.html#home' })) } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=9","../shared/entry.js":"../shared/entry.js?v=9","../shared/forum.js":"../shared/forum.js?v=9","../shared/quick.js":"../shared/quick.js?v=9","../shared/tour.js":"../shared/tour.js?v=9","../shared/plan.js":"../shared/plan.js?v=9","../shared/agora.js":"../shared/agora.js?v=9","../shared/agora-plan.js":"../shared/agora-plan.js?v=9","../shared/veduta.js":"../shared/veduta.js?v=9","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=9" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
 </head>
 <body>
 <header class="top">
@@ -33,13 +33,13 @@ window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionSto
     <p class="beat cue"><span>往下捲，跟著句點走</span></p>
     <section class="talk" aria-label="示意對話">
       <p class="tag beat">示意對話</p>
-      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>民主一定比較公平。</p>
-      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>「公平」指的是<br>誰的標準？</p>
-      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>多數人同意<br>就是標準。</p>
-      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>那被忽略的<br>少數人呢？</p>
-      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>那要加上保障少數。</p>
-      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>你剛才改變了<br>什麼主張？</p>
-      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>我原本只看人數，<br>現在也看少數。</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>勇敢就是不怕。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>不知道危險的人，<br>也算勇敢嗎？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>不算，要知道危險。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>知道危險，<br>還會不怕嗎？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>會怕，但還是去做。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>那你一開始說的<br>「不怕」呢？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>要改。勇敢是怕，<br>還是去做。</p>
     </section>
     <section class="beat full"><h2>走過的每一步，<br class="m">連成一張地圖。</h2></section>
     </div>

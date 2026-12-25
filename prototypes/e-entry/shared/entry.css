@@ -1,7 +1,7 @@
 /* 三個提案共用：字型、品牌色、頁首、登入表單、減少動態時的靜態版面。各提案只覆寫變數與構圖。 */
 @font-face {
   font-family: 'Entry Han';
-  src: url('../fonts/noto-serif-tc-entry.woff2?v=6') format('woff2');
+  src: url('../fonts/noto-serif-tc-entry.woff2?v=7') format('woff2');
   font-weight: 200 900;
   font-display: block;
 }
