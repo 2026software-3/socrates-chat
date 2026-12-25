@@ -1,5 +1,5 @@
 /* 第二輪提案共用：沿用內頁已定案的版畫樣式（DESIGN.md）：版痕框、拉丁地名、編號、刻印按鈕、紅粉筆 */
-@font-face { font-family: 'Entry Fell SC'; src: url('../fonts/im-fell-sc-entry.woff2') format('woff2'); font-display: block; }
+@font-face { font-family: 'Entry Fell SC'; src: url('../fonts/im-fell-sc-entry.woff2?v=3') format('woff2'); font-display: block; }
 :root { --latin: 'Entry Fell SC', 'IM Fell English SC', 'Times New Roman', serif; --chalk-lit: #DD7355; }
 .latin { font-family: var(--latin); letter-spacing: .08em; font-weight: 400; }
 .mark { flex-wrap: wrap; font-weight: 900; font-size: 17px; }

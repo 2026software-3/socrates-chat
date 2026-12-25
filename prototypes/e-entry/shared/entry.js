@@ -4,11 +4,18 @@ const root = document.documentElement
 const probe = () => { try { const gl = document.createElement('canvas').getContext('webgl2'); gl?.getExtension('WEBGL_lose_context')?.loseContext(); return !!gl } catch { return false } }
 const noGL = 'gl' in root.dataset && (new URLSearchParams(location.search).has('nogl') || !probe())
 root.classList.toggle('no-gl', noGL)
-export const still = noGL || matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('still')
+export let still = noGL || matchMedia('(prefers-reduced-motion: reduce)').matches || new URLSearchParams(location.search).has('still')
 export const isSmall = () => innerWidth < 760
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
 document.documentElement.classList.toggle('moving', !still)
 document.documentElement.classList.toggle('still', still)
+
+// 3D 載到一半失敗時，整頁換成排好版的靜態版，不留下沒有畫面的動態版
+export function useStatic(e) {
+  console.warn('3D 載入失敗，改用靜態版', e)
+  still = true
+  root.classList.add('no-gl', 'still'); root.classList.remove('moving')
+}
 
 // 3D 還在載入時就按了登入：先記住，載好馬上進場
 let early = false

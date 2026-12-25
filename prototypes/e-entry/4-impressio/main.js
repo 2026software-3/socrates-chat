@@ -1,6 +1,6 @@
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { still, isSmall, setupLogin } from '../shared/entry.js'
+import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -9,7 +9,7 @@ const HOME = '../../c-interior/index.html#home'
 const root = document.documentElement
 
 let view = null
-try { if (!root.classList.contains('no-gl')) { const { createVeduta } = await import('../shared/veduta.js'); await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await createVeduta($('#view'), { guide: new URLSearchParams(location.search).has('classic') ? '' : 'print', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { console.info('版畫載入失敗，改用靜態圖', e); root.classList.add('no-gl') }
+try { if (!root.classList.contains('no-gl')) { const { createVeduta } = await import('../shared/veduta.js'); await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await createVeduta($('#view'), { guide: new URLSearchParams(location.search).has('classic') ? '' : 'print', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { view = null; useStatic(e) }
 
 const v = { edge: 1, l1: 1, l2: 1, l3: 1, sky: 1, chalk: 0, wash: 0, plate: 0, roll: -1, quiet: 1, push: 0, frame: 0, leave: 0, shown: 0 }
 const intro = { edge: 1, l1: 1, l2: 1, l3: 1, sky: 1, back: 0 }

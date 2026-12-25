@@ -106,6 +106,7 @@ void main(){
   vec3 P = world(uv, d), V = normalize(world(uv, .9) - uCam); float t = length(P - uCam), pa = 2. * uTan / uRes.y;
   float tone = g.r, ink = 0., chalk = 0.;
   float quiet = uClear.z <= 0. ? 0. : 1. - smoothstep(.55, 1.1, length((gl_FragCoord.xy / uRes - vec2(uClear.x, 1. - uClear.y)) / uClear.zw)); // 標題後面留白
+  if (uDisc.w > 0.) quiet *= 1. - win * clamp(uHush * 1.1, 0., 1.); // 只在銅版上留白，圓窗裡的建築保持完整
 
   // 外輪廓：深度與法線不連續的地方
   float rv = 1e3, rc = 1e3; vec3 PR = P;

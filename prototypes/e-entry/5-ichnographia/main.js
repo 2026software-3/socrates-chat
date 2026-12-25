@@ -1,6 +1,6 @@
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { still, isSmall, setupLogin } from '../shared/entry.js'
+import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -14,7 +14,7 @@ const PIN = [[112, 67], [62, 73], [35.5, 57], [92, 41]]
 
 const q = new URLSearchParams(location.search)
 let view = null, ID, DOOR, BUST, path = null, S = {}, toRoute = 1
-try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, DOOR, BUST } = m); path = m.routeCurve(WALK); path.arcLengthDivisions = 600; toRoute = path.getLength() / m.routeCurve(ROUTE).getLength(); await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { doors: true, route: ROUTE, guide: q.has('classic') ? '' : 'color', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { console.info('廣場載入失敗，改用靜態圖', e); root.classList.add('no-gl') }
+try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, DOOR, BUST } = m); path = m.routeCurve(WALK); path.arcLengthDivisions = 600; toRoute = path.getLength() / m.routeCurve(ROUTE).getLength(); await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { doors: true, route: ROUTE, guide: q.has('classic') ? '' : 'color', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { view = null; useStatic(e) }
 
 let W = innerWidth, H = innerHeight, time = 0
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 }

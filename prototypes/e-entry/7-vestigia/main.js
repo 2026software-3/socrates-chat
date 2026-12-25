@@ -1,6 +1,6 @@
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { still, isSmall, setupLogin } from '../shared/entry.js'
+import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -12,7 +12,7 @@ const ROAD = [[181, 65.5], [165, 67.5], [150, 69], [112, 71], [90, 70], [70, 68]
 
 const q = new URLSearchParams(location.search)
 let view = null, ID, BUST, path = null, S = {}, L = 1
-try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, BUST } = m); path = m.routeCurve(ROAD); path.arcLengthDivisions = 600; await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { route: ROAD, reach: ROAD, guide: 'color', dprMax: isSmall() ? 1.75 : 2 }); L = view.reachLength } } catch (e) { console.info('廣場載入失敗，改用靜態圖', e); root.classList.add('no-gl') }
+try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, BUST } = m); path = m.routeCurve(ROAD); path.arcLengthDivisions = 600; await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { route: ROAD, reach: ROAD, guide: 'color', dprMax: isSmall() ? 1.75 : 2 }); L = view.reachLength } } catch (e) { view = null; useStatic(e) }
 if (path) { const near = (x, y) => { let k = 0, b = 1e9; for (let i = 0; i <= 600; i++) { const p = path.getPointAt(i / 600), d = Math.hypot(p.x - x, p.y - y); if (d < b) { b = d; k = i / 600 } } return k }
   S = { start: near(174, 66), mid: near(150, 69), forum: near(isSmall() ? 107 : 120, 71), rostra: near(69.5, 68), corner: near(69, 48.2), end: 1 } }
 
@@ -58,7 +58,7 @@ const draw = (dt = 16) => {
   U.uFront.value = v.front * intro.in + (1 - intro.in) * -2; U.uFrontC.value = v.chalk; U.uL3.value = v.deep; U.uChalk.value = v.trace; U.uSky.value = v.sky; U.uSolid.value = v.solid; U.uRoute.value = v.route; U.uRouteOn.value = v.routeOn; U.uWash.value = v.wash; U.uHush.value = v.hush * 0.9
   U.uPitch.value = isSmall() ? 4.4 : Math.max(4.4, Math.min(5.6, W / 300)); U.uInkW.value = isSmall() ? 0.9 : 1
   isSmall() ? U.uClear.value.set(0.4, 0.19, 0.62, 0.15) : U.uClear.value.set(0.2 + 0.55 * v.side, 0.24, 0.3, 0.19)
-  U.uQuiet.value = v.hush
+  U.uQuiet.value = v.hush; root.classList.toggle('walk', !still && v.hush < 0.5 && v.plan < 0.5)
   g.uPlan.value = v.plan; g.uPoche.value = v.poche; g.uShOn.value = 1 - v.plan
   for (let i = 1; i < 9; i++) view.rise[i] = rise[i]
   walk(dt); view.render(time); if (!still) drawLine()
@@ -133,7 +133,7 @@ function start() {
     tl.to('.hero', { opacity: 0, x: -30, duration: 2.6, ease: 'power1.in' }, 0.5).to('.cue', { opacity: 0, duration: 1.2 }, 0.5)
     // 1 走進空白的紙
     fly('mid', 1, 10); step('mid', 1.5, 9, 2.4)
-    beat('.blank', 6, 15)
+    beat('.blank', 6, 15); tl.to(v, { hush: 0, duration: 3 }, 15.5) // 只有開場的空白處留白，之後建築都完整畫出來
     fly('forum', 11, 11); step('forum', 11, 10.5, 2.2, 1)
     // 2 三次追問，三次畫開
     const [y1, a1, y2, a2, y3, a3, y4] = $$('.talk .say')
@@ -147,7 +147,7 @@ function start() {
     fly('lift', 79, 9, 'power2.inOut'); step('end', 78, 8, 14, 0.9); tl.to(v, { chalk: 0, duration: 3 }, 76)
     beat('.back', 85, 91)
     fly('map', 91, 7, 'power2.inOut'); tl.to(rise, { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, duration: 5, ease: 'power2.inOut' }, 90.5)
-    tl.to(v, { poche: 1, solid: 1, plan: 1, hush: 0, sway: 0, duration: 4 }, 92.5).to(m, { h: 0, duration: 1.6, ease: 'power2.in' }, 88.5).set(m, { r: 0, x: piece().x, z: piece().z }, 90.2).to(m, { h: piece().h, duration: 2.4, ease: 'back.out(1.4)' }, 95.6)
+    tl.to(v, { poche: 1, solid: 1, plan: 1, sway: 0, duration: 4 }, 92.5).to(m, { h: 0, duration: 1.6, ease: 'power2.in' }, 88.5).set(m, { r: 0, x: piece().x, z: piece().z }, 90.2).to(m, { h: piece().h, duration: 2.4, ease: 'back.out(1.4)' }, 95.6)
     // 4 線離開地圖，走到登入欄位
     tl.fromTo('.login-wrap', { opacity: 0, x: isSmall() ? 0 : 24, y: isSmall() ? 20 : 0 }, { opacity: 1, x: 0, y: 0, duration: 3, ease: 'power2.out' }, 96.5).to(v, { line: 1, duration: 4.5, ease: 'power1.inOut' }, 97)
     tl.set({}, {}, 103)

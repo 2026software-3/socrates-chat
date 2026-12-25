@@ -2,6 +2,7 @@
 :root { --fg: #F3EEE1; }
 .moving .track { height: 1000vh; }
 .moving body, .moving .stage { background: var(--paper); }
+.moving:not(.lit) .stage { background: var(--ink); } /* 3D 載好之前也是黑版，字才看得到 */
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .plate { inset: 14px; transition: opacity .4s; border-color: rgb(243 238 225 / .28); box-shadow: none; } .lit .plate { border-color: rgb(31 26 22 / .3); }
 .moving .say { left: max(34px, var(--gutter)); top: 50%; translate: 0 -50%; width: min(600px, 44vw); color: var(--paper-lit); }
@@ -12,6 +13,10 @@
 .moving .talk .ai { color: var(--chalk-lit); }
 .talk .who { margin-bottom: 4px; }
 .moving .talk .tag { left: max(34px, var(--gutter)); bottom: 40px; font-size: 14px; color: var(--paper); }
+/* 整張畫打開時，頁首放在紙條上，不和刻線疊在一起 */
+.top { height: 72px; padding-top: 0 !important; margin-top: 12px; } .top::before { content: ''; position: absolute; z-index: -1; inset: -12px 0 0; background: var(--paper); border-bottom: 2px solid var(--ink); transform: translateY(-104%); transition: transform .35s ease-out; }
+.walk .top { margin-top: 0; height: 56px; transition: height .3s; } .walk .top::before { transform: none; }
+.still .top { margin-top: 0; height: 56px; } .still .top::before { transform: none; }
 br.m { display: none; }
 .full h2 { font-weight: 900; font-size: clamp(28px, 3.1vw, 50px); line-height: 1.45; letter-spacing: .03em; }
 .moving .full { left: 0; right: 0; top: 12vh; text-align: center; padding: 0 var(--gutter); }

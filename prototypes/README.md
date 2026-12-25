@@ -18,10 +18,10 @@ Vedute（廣場版畫）視覺方向的 HTML 原型，給前端實作時參考�
 內頁會載入同資料夾的 css、js 與圖片，要用本機伺服器開：
 
 ```bash
-python3 -m http.server 4173 --directory prototypes
+python3 prototypes/serve.py
 ```
 
-然後打開 http://localhost:4173/b-roman-forum/vedute.html ，登入後會進到內頁；也可以直接開 http://localhost:4173/c-interior/index.html 。需要連網，才能載入 CDN 上的函式庫與字型。
+然後打開 http://localhost:4173/b-roman-forum/vedute.html ，登入後會進到內頁；也可以直接開 http://localhost:4173/c-interior/index.html 。需要連網，才能載入 CDN 上的函式庫與字型。這個伺服器會讓瀏覽器每次確認有沒有新檔；換成別的伺服器時，改版後可能要強制重新整理。
 
 示意帳號：student@demo.tw、teacher@demo.tw、admin@demo.tw、outsider@demo.tw（名單外），密碼隨意輸入、不能空白。
 

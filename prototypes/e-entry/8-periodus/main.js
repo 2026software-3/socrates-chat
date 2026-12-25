@@ -1,6 +1,6 @@
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { still, isSmall, setupLogin } from '../shared/entry.js'
+import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -8,7 +8,7 @@ const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelect
 const HOME = '../../c-interior/index.html#home', root = document.documentElement, q = new URLSearchParams(location.search)
 
 let view = null
-try { if (!root.classList.contains('no-gl')) { const { createVeduta } = await import('../shared/veduta.js'); view = await createVeduta($('#view'), { guide: 'print', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { console.info('版畫載入失敗，改用靜態圖', e); root.classList.add('no-gl') }
+try { if (!root.classList.contains('no-gl')) { const { createVeduta } = await import('../shared/veduta.js'); view = await createVeduta($('#view'), { guide: 'print', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { view = null; useStatic(e) }
 
 let W = innerWidth, H = innerHeight, time = 0
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 }, lerp = (a, b, t) => a + (b - a) * t
@@ -37,7 +37,7 @@ const draw = (dt = 16) => {
   if (M) Object.assign(M, at, { ry: 1.35 + pointer.x * 0.3 + Math.sin(time * 0.5) * 0.03, rz: Math.sin(time * 0.9) * 0.012 })
   view.setCamera(cam); const f = view.project(at.x, at.h * 0.7, at.z), gx = v.x, gy = v.y + Math.min(v.r, H * 0.42) * lerp(0, 0.34, Math.min(1, v.face)), full = Math.min(1, Math.max(0, v.face - 1))
   cam.ox = (lerp(gx, W * (s ? 0.5 : 0.62), full) - f.x) / W; cam.oy = (f.y - lerp(gy, H * 0.72, full)) / H; view.setCamera(cam); view.render(time)
-  root.classList.toggle('lit', v.plate < 0.5 || R > W); root.style.setProperty('--fg', v.plate < 0.5 || R > W * 0.92 ? '#1F1A16' : '#F3EEE1')
+  root.classList.toggle('lit', v.plate < 0.5 || R > W); root.classList.toggle('walk', !still && R > W * 0.92); root.style.setProperty('--fg', v.plate < 0.5 || R > W * 0.92 ? '#1F1A16' : '#F3EEE1')
 }
 
 if (still) {
@@ -88,7 +88,7 @@ function start() {
     beat(a2, 35, 41); ask(35.5, p.c); tl.to(v, { x: p.c.x, y: p.c.y, duration: 5, ease: 'power2.inOut' }, 36); beat(y3, 42.5, 48.5); grow(43.5, p.c, { out: 0.66 })
     beat(a3, 50, 55.5); tl.set(v, { ringR: p.c.r * 1.09 }, 50.5).fromTo(v, { ring: 0 }, { ring: 1, duration: 4.5, ease: 'power1.inOut', immediateRender: false }, 50.5); beat(y4, 57, 61.5)
     // 3 最後一次回答，整張都看清楚了
-    tl.to(v, { ring: 0, duration: 1 }, 61).to(v, { ...p.full, duration: 10, ease: 'power2.in' }, 60.5).to(v, { push: 1, duration: 16, ease: 'sine.inOut' }, 57).to(v, { face: 2, out: 1, duration: 10, ease: 'sine.inOut' }, 61).to(v, { quiet: 1, duration: 4 }, 68)
+    tl.to(v, { ring: 0, duration: 1 }, 61).to(v, { ...p.full, duration: 10, ease: 'power2.in' }, 60.5).to(v, { push: 1, duration: 16, ease: 'sine.inOut' }, 57).to(v, { face: 2, out: 1, duration: 10, ease: 'sine.inOut' }, 61).to(v, { quiet: 1, duration: 2 }, 69.5)
     tl.set(v, { plate: 0, blank: 1 }, 71)
     beat('.full', 71, 79)
     // 4 畫下句號，旁邊是登入
