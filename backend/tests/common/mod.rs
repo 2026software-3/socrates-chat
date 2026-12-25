@@ -22,6 +22,7 @@ use socrates_chat_backend::{
         AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
         StructuredRequest,
     },
+    api_limit::ApiLimits,
     app,
     auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
     config::Config,
@@ -80,6 +81,17 @@ impl IdentityProvider for FakeIdentity {
     }
 }
 
+/// 不會擋下任何請求的頻率與並發上限，給大量送請求的負載測試與 fuzzing 用。
+pub fn unlimited_api() -> ApiLimits {
+    ApiLimits {
+        ip_burst: u32::MAX,
+        ip_per_second: u32::MAX,
+        user_burst: u32::MAX,
+        user_per_second: u32::MAX,
+        max_concurrent: usize::MAX,
+    }
+}
+
 pub fn test_config() -> Config {
     Config {
         exploration_shadow: false,
@@ -108,7 +120,7 @@ pub fn test_config() -> Config {
         login_rate_burst: socrates_chat_backend::auth::login_rate_limit::DEFAULT_BURST,
         login_rate_replenish: socrates_chat_backend::auth::login_rate_limit::DEFAULT_REPLENISH,
         ai_usage_max: 1000,
-        api_limits: socrates_chat_backend::api_limit::ApiLimits::default(),
+        api_limits: ApiLimits::default(),
         ai_usage_window: Duration::from_secs(3600),
         frontend_dir: None,
         openai_keys: Arc::new(KeyPool::new(vec!["test-key".to_string()]).unwrap()),
