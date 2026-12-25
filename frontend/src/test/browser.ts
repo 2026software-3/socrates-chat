@@ -14,7 +14,7 @@ import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { recommendationReady } from '@/test/recommendations-data'
-import { makeConversation, makeDetail } from '@/features/chat/test-data'
+import { makeConversation, makeDetail, makeRadar } from '@/features/chat/test-data'
 import type { Available, ClassroomListItem, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
@@ -639,6 +639,7 @@ export function startWorker() {
       let readFailed = false
       let retried = false
       worker.use(
+        http.get('/api/conversations/e2e-summary-conv/radar', () => HttpResponse.json(makeRadar())),
         http.get(path, () => {
           if (books === 'error' && !readFailed) {
             readFailed = true

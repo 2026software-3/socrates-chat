@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test'
-import { expect, expectNoA11yViolations, test } from './fixtures'
+import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 async function expectTarget(target: Locator) {
   const box = await target.boundingBox()
@@ -13,6 +13,10 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
       sessionStorage.setItem('e2e-summary-scenario', 'ready')
       sessionStorage.setItem('e2e-recommendations', state)
     }, scenario)
+    let reads = 0
+    page.on('request', request => {
+      if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/conversations/e2e-summary-conv/recommendations') reads++
+    })
     await page.goto('/conversations/e2e-summary-conv')
     const panel = page.getByRole('region', { name: '推薦書單', exact: true })
     const list = panel.getByRole('list', { name: '推薦書單' })
@@ -28,6 +32,19 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
       } else {
         await expect(panel.getByText('作者未提供')).toBeVisible()
         await expect(panel.getByText('教師推薦')).toBeVisible()
+        const radar = page.getByTestId('radar-chart')
+        await expect(radar).toBeVisible()
+        const viewport = page.viewportSize()!.width
+        const width = viewport === 1440 ? 376 : viewport === 768 ? 720 : 343
+        const summary = page.getByRole('region', { name: 'AI 學習總結' })
+        const left = (await summary.boundingBox())!
+        const books = (await panel.boundingBox())!
+        expect(books.width).toBe(width)
+        expect(books.x).toBe(viewport === 1440 ? left.x + 600 + 24 : left.x)
+        expect(books.y).toBeGreaterThan((await radar.boundingBox())!.y)
+        expect((await cards.first().boundingBox())!.width).toBe(width === 720 ? 352 : width)
+        await expectScreenshot(page, 'recommendations-ready.png')
+        expect(reads).toBe(1)
         const link = panel.getByRole('link')
         await link.focus()
         await expect(link).toBeFocused()
