@@ -59,13 +59,13 @@ services:
     # 只有遠端節點會連（docs/ops/ntnu-ops.md §8.5）
     ports:
       - "${PROXY_TAILNET_IP:-100.71.164.60}:3002:3001"
-    # 固定位址：Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），staging-app 換 IP 時代理要很久才跟上（S-16）。
+    # 固定位址：staging-proxy 以 extra_hosts 引用它，不查 Docker DNS（S-16）。
     # 位址固定在獨立的 edge 網路（只有 staging-app 與 staging-proxy），其他容器只從下方 ip_range 配置，不會佔用這個位址。
     # 這樣 default 網路（staging-db 在上面）不必為了固定位址而重建，db 不會被停（見 docs/ops/ntnu-ops.md §2）。
     networks:
       default: {}
       edge:
-        ipv4_address: 172.29.252.10
+        ipv4_address: &app_ip 172.29.252.10
     depends_on:
       staging-db:
         condition: service_healthy
@@ -105,11 +105,14 @@ services:
       - ./docker/proxy/down.html:/opt/pingap/down.html:ro
     ports:
       - "127.0.0.1:${STAGING_PROXY_PORT:-3081}:80"
-    # 只接 edge（解析 staging-app 得到固定位址）與正式環境的網路（讓 cloudflared 連得到）；不接 default，不需要連 staging-db。
+    # 只接 edge（staging-app 的固定位址在這裡）與正式環境的網路（讓 cloudflared 連得到）；不接 default，不需要連 staging-db。
     networks:
       edge: {}
       ntnu:
         aliases: [staging-proxy]
+    # 固定位址直接寫進 /etc/hosts，不查 Docker DNS：代理比 staging-app 早啟動時，查不到的結果會被快取，staging-app 就緒後仍有一段時間連不上（S-16）。
+    extra_hosts:
+      staging-app: *app_ip
     # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
@@ -130,7 +133,7 @@ networks:
       config:
         - subnet: 172.29.251.0/24
           ip_range: 172.29.251.128/25
-  # edge：staging-app 固定在 172.29.252.10（S-16），staging-proxy 在這裡解析它；其他容器只從 ip_range 配置。
+  # edge：staging-app 固定在 172.29.252.10（S-16），staging-proxy 以 extra_hosts 指向它；其他容器只從 ip_range 配置。
   # 正式環境的 edge 用 172.29.250.0/24；各網段不能重疊（staging default 251、staging edge 252）。
   edge:
     ipam:

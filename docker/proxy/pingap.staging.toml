@@ -9,9 +9,8 @@ name = "socrates-proxy"
 # 後端的 TRUSTED_PROXIES 也要包含 compose 網段，登入限流才看得到真實來源 IP（S-01.4、S-09.2.1）。
 trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
-# 上游：compose 內的 app。Pingap 用 DNS 發現位址，並沿用 DNS 記錄的 TTL（Docker 內建 DNS 的 TTL 是 600 秒），
-# 所以 update_frequency 只決定多久檢查一次，並不會讓位址變更更快生效。
-# staging-app 的位址因此在 docker-compose.staging.yml 固定（ipv4_address），重建容器不會換 IP；請不要拿掉。
+# 上游：compose 內的 staging-app。位址來自代理容器的 /etc/hosts（compose 的 extra_hosts，等於 staging-app 的 ipv4_address），兩者都不要拿掉：
+# 改查 Docker DNS 的話，Pingap 會快取結果（查到時沿用 TTL 600 秒，查不到也會快取），update_frequency 不會讓它更快更新。
 [upstreams.app]
 addrs = ["staging-app:3000"]
 discovery = "dns"
