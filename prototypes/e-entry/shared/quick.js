@@ -8,8 +8,8 @@ export function quickLogin({ story, scene, onOpen, onBack }) {
   const focus = () => (matchMedia('(pointer: coarse)').matches ? $('#login-title') : $('#acc')).focus({ preventScroll: true }) // 手機先不叫出鍵盤，動畫才看得完整
   const enter = (instant = false) => {
     const { st } = story()
-    if (!isIn && st.progress > 0.965) { focus(); return } // 已經捲到登入
-    isIn = true; btn.textContent = '返回'; btn.setAttribute('aria-label', '返回剛才的畫面'); root.classList.add('over'); login.setOpen(true); focus()
+    if (!isIn && st.progress > 0.945) { focus(); return } // 已經捲到登入
+    isIn = true; btn.textContent = '返回'; btn.setAttribute('aria-label', '返回剛才的畫面'); root.classList.add('over'); login.setOpen(true); if (!$('.login').contains(document.activeElement)) focus() // 正在填表單時重排，不搶焦點
     if (t) { t.timeScale(1).play(); return } // 退到一半又按登入
     st.getTween()?.pause(); onOpen?.()
     t = gsap.timeline({ data: 'quick', onReverseComplete: () => { t = null; root.classList.remove('over'); onBack?.(); st.getTween()?.play() } }).to('.story', { autoAlpha: 0, duration: 0.28, ease: 'power1.out' }, 0)
@@ -17,7 +17,7 @@ export function quickLogin({ story, scene, onOpen, onBack }) {
     if (instant) t.progress(1)
   }
   const back = () => {
-    if (!isIn || !t || root.classList.contains('gone')) return
+    if (!isIn || !t || login.pending || root.classList.contains('gone')) return
     isIn = false; btn.textContent = '登入'; btn.removeAttribute('aria-label'); login.setOpen(false); btn.focus({ preventScroll: true })
     t.timeScale(1.35).reverse()
   }

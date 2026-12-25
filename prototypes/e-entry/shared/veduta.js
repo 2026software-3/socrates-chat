@@ -223,7 +223,7 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
   const sunDir = SUN.clone().normalize(), sunCam = new THREE.OrthographicCamera(-14, 14, 11, -11, 1, 60)
   sunCam.position.copy(sunDir).multiplyScalar(28); sunCam.lookAt(0, 0, 0); sunCam.updateMatrixWorld(); sunCam.updateProjectionMatrix()
   const sunM = new THREE.Matrix4().multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse)
-  const SM = innerWidth < 760 ? 1536 : 2560
+  const small = Math.min(innerWidth, innerHeight) < 760, SM = small ? 1536 : 2560
   const shadowRT = new THREE.WebGLRenderTarget(SM, SM, { depthTexture: new THREE.DepthTexture(SM, SM, THREE.UnsignedIntType), colorSpace: THREE.NoColorSpace })
   const planC = document.createElement('canvas'); planC.width = 2200; planC.height = 1500
   const planTex = new THREE.CanvasTexture(planC); planTex.generateMipmaps = true; planTex.minFilter = THREE.LinearMipmapLinearFilter; planTex.anisotropy = 8; planTex.flipY = true
@@ -251,12 +251,13 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
       for (const k of ['position', 'normal']) g.setAttribute(k, o.geometry.attributes[k].clone()); g.setAttribute('meta', new THREE.BufferAttribute(m, 4)); g.setIndex(o.geometry.index); g.applyMatrix4(o.matrixWorld); list.push(g) })
     const body = new THREE.Mesh(mergeGeometries(list), mat); body.frustumCulled = false; scene.add(body)
     man = { light, own, eye, model, body, paints, x: 0, y: 0, z: 0, h: 1, ry: 0, rz: 0, on: 1, tint: -1 }
-    if (guide === 'print') man.rt = new THREE.WebGLRenderTarget(1200, 1200, { samples: 4, colorSpace: THREE.NoColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+    if (guide === 'print') man.rt = new THREE.WebGLRenderTarget(small ? 768 : 1200, small ? 768 : 1200, { samples: small ? 2 : 4, colorSpace: THREE.NoColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
   }
   const FULL = 4.72 - 0.2 // 模型的身高（腳底在 0.2）
   const placeMan = () => { const s = man.h / FULL; man.body.position.set(man.x, man.y - 0.2 * s, man.z); man.body.scale.setScalar(Math.max(s, 1e-4)); man.body.rotation.set(0, man.ry, man.rz); return s }
   // 只畫他站的那一塊方形，不必整個畫面都做反鋸齒
-  const boxMan = () => { const a = project(man.x, man.y, man.z), b = project(man.x, man.y + man.h, man.z), n = Math.max(40, Math.abs(a.y - b.y) * 1.22); return { x: (a.x + b.x) / 2 - n / 2, y: (a.y + b.y) / 2 - n / 2, n } }
+  // 俯視時投影高度變短，改用實際大小，頭和腳才不會被切掉
+  const boxMan = () => { const a = project(man.x, man.y, man.z), b = project(man.x, man.y + man.h, man.z), d = camera.position.distanceTo(v3.set(man.x, man.y + man.h / 2, man.z)), n = Math.max(40, Math.abs(a.y - b.y) * 1.22, man.h * H / (2 * Math.tan(camera.fov * Math.PI / 360) * d) * 1.22); return { x: (a.x + b.x) / 2 - n / 2, y: (a.y + b.y) / 2 - n / 2, n } }
   const drawMan = (s, box) => { // 把鏡頭換算到角色的尺寸，遠近裁切等比例放大，深度就和場景一致
     const { eye, own, light, model } = man, p = new THREE.Vector3(man.x, man.y - 0.2 * s, man.z)
     eye.copy(camera); eye.near = camera.near / s; eye.far = camera.far / s; eye.position.copy(camera.position).sub(p).divideScalar(s); eye.quaternion.copy(camera.quaternion); if (box) { const o = camera.view?.enabled ? camera.view : { offsetX: 0, offsetY: 0 }; eye.setViewOffset(W, H, o.offsetX + box.x, o.offsetY + box.y, box.n, box.n) } eye.updateProjectionMatrix(); eye.updateMatrixWorld()
@@ -275,6 +276,7 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
   tri.frustumCulled = false; const quad = new THREE.Scene().add(tri), qcam = new THREE.Camera()
 
   let W = 1, H = 1, dpr = 1, shadowKey = ''
+  canvas.addEventListener('webglcontextrestored', () => { shadowKey = '' }) // 顯示卡重置後，陰影要重畫
   const resize = (w, h) => {
     W = w; H = h; dpr = Math.min(dprMax, Math.max(1.5, devicePixelRatio || 1)); if (w < 760) dpr = Math.min(dpr, 2)
     if (w * h * dpr * dpr > 7.2e6) dpr = Math.sqrt(7.2e6 / (w * h)) // 大螢幕也不超過約 720 萬像素

@@ -1,10 +1,92 @@
-/* 提案十一「落點，雅典」：版面與動態和提案九相同（../9-punctum/style.css），這裡只換希臘字與靜態主視覺 */
+/* 提案十一「落點，雅典」：黑版上是內頁那張地圖，句點是一扇圓窗 → 沿路把阿哥拉立起來 → 落到街上問答 → 升空，句點圈住整張地圖，登入 → 句點落在「我的教室」
+   版面分四種（index.html 的 layout()）：desk 桌機與橫放平板、low 橫放手機、tab 直放平板、phone 直放手機 */
 @font-face { font-family: 'Entry Greek'; src: url('../fonts/gfs-didot-entry.woff2?v=5') format('woff2'); font-display: block; }
-:root { --latin: 'Entry Greek', 'Entry Fell SC', 'Times New Roman', serif; }
+:root { --fg: #F3EEE1; --latin: 'Entry Greek', 'Entry Fell SC', 'Times New Roman', serif; }
 .mark .latin { font-size: 13px; letter-spacing: .1em; }
 .who i { font-style: normal; font-size: 13px; letter-spacing: .1em; }
 .login h2::after { font-size: 14px; letter-spacing: .1em; }
-.no-gl .stage::before { background-image: url('hero.jpg'); }
-@media (max-width: 759px) { .no-gl .stage::before { background-image: url('hero-small.jpg'); } }
-.moving .talk .tag { padding: 2px 8px; margin-left: -8px; background: var(--ink); } /* 碑座的線會經過這裡 */
+
+.moving .track { height: 1050vh; }
+.moving body, .moving .stage { background: var(--paper); }
+.moving:not(.lit) .stage { background: var(--ink); } /* 3D 載好之前也是黑版，字才看得到 */
+.moving #view { position: absolute; inset: 0 0 auto; width: 100%; height: 100vh; height: 100lvh; display: block; opacity: 0; transition: opacity .5s; } .drawn #view { opacity: 1; } /* 手機網址列收合時，畫面不伸縮 */
+.spot { position: fixed; z-index: 9; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; display: grid; place-items: center; color: var(--chalk); font-size: 8.5px; line-height: 1; letter-spacing: 0; opacity: 0; }
+.plate { inset: 14px; transition: opacity .4s; border-color: rgb(243 238 225 / .28); box-shadow: none; } .lit .plate { border-color: rgb(31 26 22 / .3); }
+
+.moving .say { left: max(34px, var(--gutter)); top: 50%; translate: 0 -50%; width: min(600px, 44vw); color: var(--paper-lit); }
+.hero h1 { font-weight: 900; font-size: clamp(38px, 4.9vw, 80px); line-height: 1.3; letter-spacing: .04em; }
+.hero p { margin-top: 16px; max-width: 25em; font-size: clamp(16px, 1.25vw, 19px); }
+.moving .cue { left: max(34px, var(--gutter)); bottom: 40px; font-size: 15px; color: var(--paper); }
+.talk .you, .talk .ai { font-size: clamp(28px, 3.5vw, 56px); line-height: 1.45; font-weight: 700; }
+.moving .talk .ai { color: var(--chalk-lit); }
+.talk .who { margin-bottom: 4px; }
+.moving .talk .tag { left: max(34px, var(--gutter)); bottom: 40px; padding: 2px 8px; margin-left: -8px; font-size: 14px; color: var(--paper); background: var(--ink); }
+.full h2 { font-weight: 900; font-size: clamp(28px, 3.1vw, 50px); line-height: 1.45; letter-spacing: .03em; }
+.moving .full { left: 0; right: 0; top: 12vh; display: grid; justify-items: center; padding: 0 var(--gutter); } .moving .full h2 { padding: 14px 34px 18px; background: var(--paper-lit); border: 1px solid var(--ink); text-align: center; }
+br.m { display: none; }
+
+/* 整張畫打開時，頁首放在紙條上，不和刻線疊在一起 */
+.top { height: 72px; padding-top: 0 !important; margin-top: 12px; } .top::before { content: ''; position: absolute; z-index: -1; inset: -12px 0 0; background: var(--paper); border-bottom: 2px solid var(--ink); opacity: 0; transition: opacity .25s; }
+.walk .top { margin-top: 0; height: 56px; transition: height .3s; } .walk .top::before { opacity: 1; }
+.still .top { margin-top: 0; height: 56px; } .still .top::before { opacity: 1; }
 .moving:not(.lit) .top-login { background: var(--ink); } /* 圓點張開經過時，按鈕仍看得清楚 */
+
+.moving .login-wrap { inset: 0 0 0 auto; width: min(520px, 42vw); display: grid; place-items: center start; overflow: auto; padding: 72px var(--gutter) 28px 0; }
+
+/* 寬螢幕：表單和圓環保持固定間距，不隨螢幕拉開 */
+@media (min-width: 1280px) { .moving[data-mode='desk'] .login-wrap { left: calc(50vw + min(36vh, 24.5vw) - 121px); width: auto; } }
+
+/* 橫放手機與直放平板：帳號和密碼並排，兩顆按鈕並排 */
+.moving:is([data-mode='low'], [data-mode='tab']) .login { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; width: 100%; }
+.moving:is([data-mode='low'], [data-mode='tab']) .login > * { grid-column: 1 / -1; } .moving:is([data-mode='low'], [data-mode='tab']) .login > :is(.field, .btn) { grid-column: auto; } .moving:is([data-mode='low'], [data-mode='tab']) .login .or { display: none; }
+.moving[data-mode='tab'] .login { width: min(640px, 78vw); column-gap: 32px; } .moving[data-mode='tab'] .login .btn { margin-top: 24px; height: 52px; }
+.stage { touch-action: pan-y; } /* 左右拖是帶著句點走，上下滑還是捲動 */
+
+/* 橫放手機：和桌機一樣左圓右表單，表單壓成兩欄 */
+.moving[data-mode='low'] .top { height: 56px; margin-top: 8px; } .moving[data-mode='low'].walk .top { margin-top: 0; height: 48px; }
+.moving[data-mode='low'] .top { padding-inline: max(28px, env(safe-area-inset-left)) max(28px, env(safe-area-inset-right)); } [data-mode='low'] .mark .latin { display: none; }
+.moving[data-mode='low'] .plate { inset: 8px; }
+.moving[data-mode='low'] .say { left: max(28px, env(safe-area-inset-left)); width: 40vw; } .moving[data-mode='low'] .hero h1 { font-size: clamp(27px, 4.4vw, 38px); } .moving[data-mode='low'] .hero p { margin-top: 8px; font-size: 15px; max-width: 17em; }
+.moving[data-mode='low'] .talk .you, .moving[data-mode='low'] .talk .ai { font-size: clamp(22px, 3.3vw, 28px); }
+.moving[data-mode='low'] .cue, .moving[data-mode='low'] .talk .tag { left: max(28px, env(safe-area-inset-left)); bottom: 18px; }
+.moving[data-mode='low'] .full { top: 60px; } .moving[data-mode='low'] .full h2 { font-size: 22px; padding: 6px 22px 8px; }
+.moving[data-mode='low'] .login-wrap { width: 53vw; padding: 52px max(28px, env(safe-area-inset-right)) 16px 0; }
+
+.moving[data-mode='low'] .login h2 { font-size: 24px; } .moving[data-mode='low'] .login h2::after { display: inline; margin-left: 14px; font-size: 13px; }
+.moving[data-mode='low'] .field { margin-top: 8px; } .moving[data-mode='low'] .hint { margin-top: 6px; } .moving[data-mode='low'] .btn { margin-top: 12px; height: 46px; font-size: 15px; letter-spacing: .03em; white-space: nowrap; } .moving[data-mode='low'] .form-error { margin-top: 4px; }
+
+/* 直放：字在上、畫在下；登入時句點在上、表單在下。表單的位置由 main.js 依實際高度算（--form） */
+.moving:is([data-mode='tab'], [data-mode='phone']) .say { top: 128px; translate: none; width: min(600px, 80vw); }
+.moving:is([data-mode='tab'], [data-mode='phone']) .login-wrap { inset: var(--form, auto) 0 0; width: auto; place-items: start center; padding: 0 24px max(20px, env(safe-area-inset-bottom)); }
+.moving[data-mode='tab'] .login-wrap { padding-bottom: max(6vh, env(safe-area-inset-bottom)); }
+.moving[data-mode='tab'] .hero h1 { font-size: clamp(48px, 7.6vw, 78px); } .moving[data-mode='tab'] .hero p { font-size: 19px; }
+.moving[data-mode='tab'] .talk :is(.you, .ai) { font-size: clamp(36px, 5.4vw, 54px); }
+.moving:is([data-mode='tab'], [data-mode='phone']) .talk .say { top: auto; bottom: calc(100% - var(--talk, 40%)); }
+
+[data-mode='phone'] br.m { display: inline; }
+.moving[data-mode='phone'] .say { top: 92px; left: 24px; right: 24px; width: auto; }
+.moving[data-mode='phone'] .hero h1 { font-size: clamp(33px, 11.2vw, 54px); line-height: 1.28; } .moving[data-mode='phone'] .hero p { margin-top: 10px; font-size: 16px; }
+.moving[data-mode='phone'] :is(.talk .you, .talk .ai, .full h2) { font-size: clamp(27px, 7.8vw, 38px); }
+.moving[data-mode='phone'] .full { top: 84px; }
+.moving[data-mode='phone'] .cue { left: 24px; bottom: 30px; } .moving[data-mode='phone'] .cue span { display: inline-block; padding: 2px 8px; margin-left: -8px; background: var(--ink); }
+.moving[data-mode='phone'] .talk .tag { left: 24px; bottom: 28px; }
+.moving[data-mode='phone'] .login { width: min(440px, 100%); }
+.moving[data-mode='phone'] .login h2::after { display: inline; margin-left: 12px; font-size: 13px; }
+.moving[data-mode='phone'] .field { margin-top: 10px; } .moving[data-mode='phone'] .or { margin: 10px 0; } .moving[data-mode='phone'] .login .btn-main { margin-top: 14px; }
+.moving:is([data-mode='phone'], [data-mode='tab']) .login:has(.form-error:not(:empty)) .hint:last-child { display: none; } /* 有錯誤訊息時讓出一行，按鈕不被擠出去 */
+@media (max-height: 719px) { .moving[data-mode='phone'] .field { margin-top: 2px; } .moving[data-mode='phone'] .field input { height: 42px; } .moving[data-mode='phone'] .login .btn { height: 44px; } .moving[data-mode='phone'] .login .btn-main { margin-top: 8px; } .moving[data-mode='phone'] .or { margin: 4px 0; } .moving[data-mode='phone'] .hint { margin-top: 6px; line-height: 20px; } .moving[data-mode='phone'] .login h2 { font-size: 24px; } .moving[data-mode='phone'] .say { top: 80px; } }
+
+/* 減少動態與沒有 WebGL：排好版的一般文件 */
+.still { --fg: #1F1A16; }
+.still .stage { padding-bottom: 72px; }
+.still #view { display: block; width: 100%; } .still #view, .no-gl .stage::before { position: relative; height: 100svh; }
+.still .cue, .still .plate, .still .spot { display: none; }
+.still .hero { position: absolute; top: 0; left: 0; right: 0; padding: 13.5vh var(--gutter) 0; text-align: center; } .still .hero p { margin-inline: auto; }
+.still .hero h1 br, .still .talk br { display: none; }
+.still .talk, .still .full { max-width: 760px; margin: 72px auto 0; padding: 0 var(--gutter); }
+.still .talk { display: grid; gap: 20px; } .still .talk .you, .still .talk .ai { font-size: 22px; max-width: 80%; }
+.still .talk .ai { border-left: 1.5px solid var(--chalk); padding-left: 12px; color: var(--chalk-deep); }
+.still .talk .you { justify-self: end; text-align: right; border-right: 1.5px solid var(--ink); padding-right: 12px; }
+.still .login-wrap { padding: 80px var(--gutter); display: grid; place-items: center; border-top: 1px solid var(--ink); }
+.no-gl .stage::before { content: ''; display: block; background: url('hero.jpg') center / cover; } .no-gl #view { display: none; }
+@media (max-width: 759px) { .no-gl .stage::before { background-image: url('hero-small.jpg'); } .still .hero { padding: 92px 24px 0; } .still .hero h1 { font-size: clamp(33px, 11.2vw, 54px); } .still .hero h1 br { display: inline; } }

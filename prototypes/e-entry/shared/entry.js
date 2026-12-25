@@ -26,7 +26,7 @@ const FORM = `
 <form class="login" novalidate>
   <h2 id="login-title" tabindex="-1">登入</h2>
   <p class="sub">登入後會帶你到自己的首頁。</p>
-  <p class="form-error" role="alert"></p>
+  <p class="form-error" id="login-error" role="alert"></p>
   <div class="field"><label for="acc">學號或電子郵件</label><input id="acc" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required><span class="rule"></span></div>
   <div class="field"><label for="pwd">密碼</label><input id="pwd" name="password" type="password" autocomplete="current-password" required><span class="rule"></span></div>
   <p class="hint">忘記密碼？請聯絡教師或管理者重設。</p>
@@ -57,7 +57,7 @@ export function setupLogin({ jump, leave, home, quick }) {
 
   const fail = (text, fields = []) => {
     err.textContent = text
-    for (const f of [acc, pwd]) fields.includes(f) ? f.setAttribute('aria-invalid', 'true') : f.removeAttribute('aria-invalid')
+    for (const f of [acc, pwd]) { const bad = fields.includes(f); bad ? f.setAttribute('aria-invalid', 'true') : f.removeAttribute('aria-invalid'); bad ? f.setAttribute('aria-describedby', 'login-error') : f.removeAttribute('aria-describedby') }
     fields[0]?.focus()
   }
   const done = () => {
@@ -65,18 +65,20 @@ export function setupLogin({ jump, leave, home, quick }) {
     document.documentElement.classList.add('gone')
     still || !leave ? finish() : leave(finish)
   }
+  let pending = false
   const busy = (btn, then) => {
-    btn.setAttribute('aria-busy', 'true')
-    setTimeout(() => { btn.removeAttribute('aria-busy'); then() }, still ? 200 : 1000)
+    if (pending) return // 送出中：不重複送，也不能退回故事（quick.js 會看 pending）
+    pending = true; btn.setAttribute('aria-busy', 'true')
+    setTimeout(() => { pending = false; btn.removeAttribute('aria-busy'); then() }, still ? 200 : 1000)
   }
   form.addEventListener('submit', (e) => {
-    e.preventDefault()
+    e.preventDefault(); if (pending) return
     if (!acc.value.trim()) return fail('請輸入學號或電子郵件。', [acc])
     if (!pwd.value) return fail('請輸入密碼。', [pwd])
     fail('')
     busy(form.querySelector('.btn-main'), () => (pwd.value === 'wrong' ? fail('學號、電子郵件或密碼錯誤。', [pwd, acc]) : done()))
   })
-  form.querySelector('[data-google]').addEventListener('click', (e) => { fail(''); busy(e.currentTarget, done) })
+  form.querySelector('[data-google]').addEventListener('click', (e) => { if (pending) return; fail(''); busy(e.currentTarget, done) })
   after?.querySelector('button').addEventListener('click', () => location.reload())
 
   document.querySelector('.top-login').removeEventListener('click', note)
@@ -93,7 +95,7 @@ export function setupLogin({ jump, leave, home, quick }) {
       if (params.has('error')) fail('你取消了授權，尚未登入。')
     })
   }
-  const api = { setOpen, wrap, form }
+  const api = { setOpen, wrap, form, get pending() { return pending } }
   quick?.bind(api)
   return api
 }
