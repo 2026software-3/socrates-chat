@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
-import type { Activity, Classroom, Topic } from '@/lib/types'
+import type { Activity, Classroom, ListedActivity, Topic } from '@/lib/types'
 
 import {
   ACTIVITY_CURSOR, ACTIVITY_ROOM, ACTIVITY_TITLES, ARCHIVED_ACTIVITY_ROOM,
@@ -16,16 +16,18 @@ const rooms: Classroom[] = [ACTIVITY_ROOM, ARCHIVED_ACTIVITY_ROOM].map((id, inde
   is_archived: Boolean(index), created_at: created, updated_at: created,
 }))
 const states = ['draft', 'published', 'closed', 'archived', 'long'] as const
+const PARTICIPATING = { draft: 0, published: 22, closed: 26, archived: 0, long: 0 } as const
 const WRITABLE_FIELDS = ['title', 'description', 'topic_ids', 'opens_at', 'closes_at'] as const
 type ActivityFields = Pick<Activity, typeof WRITABLE_FIELDS[number]>
 
 export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
-  const activities: Activity[] = states.map((state, index) => ({
+  const activities: ListedActivity[] = states.map((state, index) => ({
     id: `00000000-0000-4000-8000-00000000033${index}`, classroom_id: ACTIVITY_ROOM,
     title: ACTIVITY_TITLES[state], description: state === 'long' ? '合成說明'.repeat(35) : '',
     topic_ids: topics.slice(0, state === 'long' ? 5 : index + 1).map(({ id }) => id),
     status: state === 'archived' || state === 'long' ? 'draft' : state,
     is_archived: state === 'archived', opens_at: null, closes_at: null, created_at: created,
+    students_participating: PARTICIPATING[state], students_total: 28,
   }))
   activities.push({ ...activities[0]!, id: '00000000-0000-4000-8000-000000000339', classroom_id: ARCHIVED_ACTIVITY_ROOM })
   let failedPublish = false
@@ -47,7 +49,8 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
       const cursor = query.get('cursor')
       if (cursor && cursor !== ACTIVITY_CURSOR) return error(400, 'invalid_cursor')
       const matches = activities.filter((activity) => activity.classroom_id === query.get('classroom_id') &&
-        activity.is_archived === (query.get('archived') === 'true'))
+        activity.is_archived === (query.get('archived') === 'true') &&
+        (!query.has('status') || activity.status === query.get('status')))
       const page = matches.filter((activity) => cursor ? activity.title === ACTIVITY_TITLES.long : activity.title !== ACTIVITY_TITLES.long)
       return HttpResponse.json({
         items: query.has('limit') ? matches : page,
@@ -57,9 +60,10 @@ export function mockClassroomActivities(worker: SetupWorker, scenario: string) {
     http.post('/api/activities', async ({ request }) => {
       const { classroom_id, ...fields } = await request.json() as Partial<ActivityFields> & Pick<Activity, 'classroom_id'>
       if (classroom_id !== ACTIVITY_ROOM) return error(400, 'invalid_classroom')
-      const activity: Activity = {
+      const activity: ListedActivity = {
         id: '00000000-0000-4000-8000-000000000340', classroom_id, status: 'draft', is_archived: false, created_at: created,
-        title: '', description: '', topic_ids: [], opens_at: null, closes_at: null, ...fields,
+        title: '', description: '', topic_ids: [], opens_at: null, closes_at: null,
+        students_participating: 0, students_total: 28, ...fields,
       }
       activities.unshift(activity)
       return HttpResponse.json(activity, { status: 201 })

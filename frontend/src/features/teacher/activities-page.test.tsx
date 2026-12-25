@@ -33,7 +33,7 @@ const topics3: Topic[] = [
   { id: 't3', title: '正義是什麼', description: '', is_active: true, ...pendingless },
 ]
 
-function act(over: Partial<Activity> = {}): ListedActivity {
+function act(over: Partial<ListedActivity> = {}): ListedActivity {
   return {
     students_participating: 0,
     students_total: 0,
@@ -211,31 +211,219 @@ describe('Vedute classroom activity management', () => {
 })
 
 describe('ActivitiesPanel', () => {
-  it('filters the loaded activities by the E31 status tabs', async () => {
-    mockList([
-      act({ id: 'd', title: '合成草稿活動' }),
-      act({ id: 'p', title: '合成進行中活動', status: 'published' }),
-      act({ id: 'c', title: '合成已結束活動', status: 'closed' }),
-    ])
-    setup()
-    await screen.findByText('合成草稿活動')
-    const tabs = within(screen.getAllByRole('tablist')[0]!)
-    expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['全部', '進行中', '草稿', '已結束', '已封存'])
-    for (const [tab, expected] of [['進行中', '合成進行中活動'], ['草稿', '合成草稿活動'], ['已結束', '合成已結束活動']] as const) {
-      await userEvent.click(tabs.getByRole('tab', { name: tab }))
-      const list = await screen.findByRole('list', { name: '所有活動' })
-      await waitFor(() => expect(list.children).toHaveLength(1))
-      expect(list).toHaveTextContent(expected)
+  /** 照後端的 `status`／`archived`／`cursor` 語意回應，並記下每次的查詢字串。 */
+  function serveActivities(all: ListedActivity[], pageSize = 50) {
+    const queries: string[] = []
+    const setStatus = (id: string, status: Activity['status']) => {
+      const target = all.find((a) => a.id === id)!
+      target.status = status
+      return HttpResponse.json(target)
     }
-    await userEvent.click(tabs.getByRole('tab', { name: '全部' }))
-    await waitFor(() => expect(screen.getByRole('list', { name: '所有活動' }).children).toHaveLength(3))
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', ({ request }) => {
+        const url = new URL(request.url)
+        queries.push(url.search)
+        const status = url.searchParams.get('status')
+        const matches = all.filter((a) => a.is_archived === (url.searchParams.get('archived') === 'true') && (!status || a.status === status))
+        const start = Number(url.searchParams.get('cursor') ?? 0)
+        const end = start + pageSize
+        return pageOf(matches.slice(start, end), end < matches.length ? String(end) : null)
+      }),
+      http.post('/api/activities/:id/publish', ({ params }) => setStatus(String(params.id), 'published')),
+      http.post('/api/activities/:id/close', ({ params }) => setStatus(String(params.id), 'closed')),
+    )
+    return queries
+  }
+
+  const statusTab = (name: string) => screen.getByRole('tab', { name })
+  const titles = () => within(screen.getByRole('list', { name: '所有活動' })).getAllByText(/^合成/).map((el) => el.textContent)
+
+  it('asks the server for each E31 status tab, so a draft beyond the first page needs no load more', async () => {
+    const queries = serveActivities([
+      act({ id: 'p1', title: '合成進行中一', status: 'published' }),
+      act({ id: 'p2', title: '合成進行中二', status: 'published' }),
+      act({ id: 'c', title: '合成已結束', status: 'closed' }),
+      act({ id: 'd', title: '合成草稿' }),
+    ], 2)
+    setup()
+    await waitFor(() => expect(titles()).toEqual(['合成進行中一', '合成進行中二']))
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['全部', '進行中', '草稿', '已結束', '已封存'])
+    for (const [name, expected] of [['草稿', '合成草稿'], ['已結束', '合成已結束']] as const) {
+      await userEvent.click(statusTab(name))
+      await waitFor(() => expect(titles()).toEqual([expected]))
+      expect(screen.queryByRole('button', { name: '載入更多' })).not.toBeInTheDocument()
+    }
+    await userEvent.click(statusTab('進行中'))
+    await waitFor(() => expect(titles()).toEqual(['合成進行中一', '合成進行中二']))
+    await userEvent.click(statusTab('全部'))
+    await waitFor(() => expect(titles()).toHaveLength(2))
+    expect(queries).toEqual(['', '?status=draft', '?status=closed', '?status=published', ''])
+  })
+
+  it('loads more within the same status without repeating or mixing activities', async () => {
+    const queries = serveActivities([
+      act({ id: 'd1', title: '合成草稿一' }),
+      act({ id: 'p1', title: '合成進行中一', status: 'published' }),
+      act({ id: 'd2', title: '合成草稿二' }),
+      act({ id: 'c1', title: '合成已結束一', status: 'closed' }),
+      act({ id: 'd3', title: '合成草稿三' }),
+    ], 2)
+    setup()
+    await screen.findByText('合成草稿一')
+    await userEvent.click(statusTab('草稿'))
+    await waitFor(() => expect(titles()).toEqual(['合成草稿一', '合成草稿二']))
+    await userEvent.click(screen.getByRole('button', { name: '載入更多' }))
+    await waitFor(() => expect(titles()).toEqual(['合成草稿一', '合成草稿二', '合成草稿三']))
+    expect(queries.at(-1)).toBe('?status=draft&cursor=2')
+    expect(screen.queryByRole('button', { name: '載入更多' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the current tab when the previous tab answers late', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let lateAnswered = false
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', async ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status')
+        if (status === 'published') {
+          await gate
+          lateAnswered = true
+          return pageOf([act({ id: 'p', title: '合成進行中', status: 'published' })])
+        }
+        return pageOf([act({ id: status ?? 'all', title: status === 'draft' ? '合成草稿' : '合成全部' })])
+      }),
+    )
+    setup()
+    await screen.findByText('合成全部')
+    await userEvent.click(statusTab('進行中'))
+    await userEvent.click(statusTab('草稿'))
+    await screen.findByText('合成草稿')
+    release()
+    await waitFor(() => expect(lateAnswered).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(titles()).toEqual(['合成草稿'])
+  })
+
+  it('updates the current tab after publishing, closing and reopening', async () => {
+    serveActivities([act({ id: 'a', title: '合成活動' })])
+    setup()
+    await screen.findByText('合成活動')
+    await userEvent.click(statusTab('草稿'))
+    await userEvent.click(await screen.findByRole('button', { name: '發布' }))
+    await confirmAs('確認發布')
+    expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
+
+    await userEvent.click(statusTab('進行中'))
+    await chooseMenuItem(await screen.findByRole('button', { name: /的更多操作$/ }), '停止開放')
+    await confirmAs('確認停止開放')
+    expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
+
+    await userEvent.click(statusTab('已結束'))
+    await userEvent.click(await screen.findByRole('button', { name: '重新開放' }))
+    await confirmAs('確認重新開放')
+    expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
+    await userEvent.click(statusTab('進行中'))
+    await waitFor(() => expect(titles()).toEqual(['合成活動']))
+  })
+
+  it('shows a skeleton without the previous tab error while another status loads', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    server.use(
+      http.get('/api/topics', () => HttpResponse.json(topics)),
+      http.get('/api/activities', async ({ request }) => {
+        if (!new URL(request.url).searchParams.has('status')) return apiError(500, 'internal')
+        await gate
+        return pageOf([act({ title: '合成草稿' })])
+      }),
+    )
+    const { container } = setup()
+    expect(await screen.findByRole('alert')).toHaveTextContent('系統發生錯誤')
+    await userEvent.click(statusTab('草稿'))
+    expect(container.querySelector('.vedute-skeleton')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByText('合成草稿')).toBeVisible()
+  })
+
+  describe('participation', () => {
+    const show = async (over: Partial<ListedActivity>) => {
+      mockList([act({ status: 'published', ...over })])
+      setup()
+      const row = (await screen.findByText('第一週討論')).closest<HTMLElement>('[data-vedute-directory-row]')!
+      const segments = [...row.querySelectorAll<HTMLElement>('[data-vedute-segment]')]
+        .map((el) => [el.dataset.tone, Number(el.style.flexGrow)])
+      return { row: within(row), segments }
+    }
+
+    it('shows 22 of 28 students and a proportional bar', async () => {
+      const { row, segments } = await show({ students_participating: 22, students_total: 28 })
+      expect(row.getByText('22／28')).toBeVisible()
+      expect(row.getByRole('img', { name: '28 位學生中有 22 位已參與' })).toBeInTheDocument()
+      expect(segments.map(([tone]) => tone)).toEqual(['caeruleum', 'track'])
+      expect(Number(segments[0]![1]) / Number(segments[1]![1])).toBeCloseTo(22 / 6)
+    })
+
+    it('shows 0 of 0 with an empty bar when the classroom has no students', async () => {
+      const { row, segments } = await show({ students_participating: 0, students_total: 0 })
+      expect(row.getByText('0／0')).toBeVisible()
+      expect(segments).toEqual([])
+      expect(row.queryByText(/NaN|Infinity/)).not.toBeInTheDocument()
+    })
+
+    it('has nothing filled when nobody has started', async () => {
+      const { row, segments } = await show({ students_participating: 0, students_total: 28 })
+      expect(row.getByText('0／28')).toBeVisible()
+      expect(segments.map(([tone]) => tone)).toEqual(['track'])
+    })
+
+    it('leaves participation out of a draft, which students cannot join yet', async () => {
+      const { row, segments } = await show({ status: 'draft', students_total: 28 })
+      expect(row.getByText('尚未發布')).toBeVisible()
+      expect(row.queryByRole('img')).not.toBeInTheDocument()
+      expect(row.queryByText(/／28/)).not.toBeInTheDocument()
+      expect(segments).toEqual([])
+    })
+  })
+
+  it.each([
+    ['en', '22 of 28 students have participated'],
+    ['es', 'Han participado 22 de 28 estudiantes'],
+  ] as const)('labels participation in %s', async (lang, name) => {
+    mockClassrooms()
+    mockMe(makeMe({ teacher: true }, { language: lang }))
+    mockList([act({ status: 'published', students_participating: 22, students_total: 28 })])
+    renderApp(<ActivitiesPanel />, { lang })
+    expect(await screen.findByRole('img', { name })).toBeInTheDocument()
+    expect(screen.getByText('22/28')).toBeVisible()
+  })
+
+  it('keeps an administrator able to manage a filtered activity and an archived classroom read-only', async () => {
+    serveActivities([act({ id: 'd', title: '合成草稿' })])
+    mockClassrooms()
+    const { unmount } = renderTeacherPage(<ActivitiesPanel classroomId={ROOM_A} />, undefined, { admin: true })
+    await screen.findByText('合成草稿')
+    await userEvent.click(statusTab('草稿'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '發布' })).toBeEnabled())
+    unmount()
+
+    mockClassrooms([{ ...classroom(ROOM_A, '合成封存班'), is_archived: true }])
+    renderTeacherPage(<ActivitiesPanel classroomId={ROOM_A} />)
+    await screen.findByText('合成草稿')
+    await userEvent.click(statusTab('草稿'))
+    expect(await screen.findByRole('button', { name: '發布' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /的更多操作$/ }))
+    expect(await screen.findByRole('menuitem', { name: '編輯' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('menuitem', { name: '封存' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('says a status tab is empty without claiming the classroom has no activities', async () => {
-    mockList([act({ id: 'd', title: '合成草稿活動' })])
+    serveActivities([act({ id: 'd', title: '合成草稿活動' })])
     setup()
     await screen.findByText('合成草稿活動')
-    await userEvent.click(within(screen.getAllByRole('tablist')[0]!).getByRole('tab', { name: '已結束' }))
+    await userEvent.click(statusTab('已結束'))
     expect(await screen.findByText('這個分類目前沒有活動。')).toBeVisible()
     expect(screen.queryByText('還沒有任何討論活動，請先建立一個。')).not.toBeInTheDocument()
   })

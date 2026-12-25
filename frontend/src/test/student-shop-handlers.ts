@@ -3,15 +3,27 @@ import { http, HttpResponse } from 'msw'
 export const STUDENT_SHOP_SCENARIO = 'socrates:e2e-student-shop'
 const PURCHASED = 'socrates:e2e-shop-purchased'
 const REPRICED = 'socrates:e2e-shop-repriced'
-const part = {
-  id: 'synthetic-brooch',
-  name_zh_tw: '青銅胸針',
-  name_en: 'Bronze brooch',
-  name_es: 'Broche de bronce',
-  price: 30,
-  enabled: true,
-  owned: false,
-}
+type Row = [category: string, id: string, zh: string, en: string, es: string]
+const ROWS: Row[] = [
+  ['clothes', 'robe_classic', '古典長袍', 'Classical robe', 'Túnica clásica'],
+  ['clothes', 'robe_trim', '金邊禮袍', 'Gold-trimmed robe', 'Túnica con ribete dorado'],
+  ['clothes', 'top_06', '休閒西裝', 'Casual suit', 'Traje informal'],
+  ['shoes', 'sandals', '涼鞋', 'Sandals', 'Sandalias'],
+  ['shoes', 'sneakers', '運動鞋', 'Sneakers', 'Zapatillas deportivas'],
+  ['shoes', 'boots', '長靴', 'Tall boots', 'Botas altas'],
+  ['accessory', 'round', '復古圓框眼鏡', 'Vintage round glasses', 'Gafas redondas retro'],
+  ['accessory', 'sunglasses', '經典墨鏡', 'Classic sunglasses', 'Gafas de sol clásicas'],
+  ['accessory', 'hoop', '圓圈耳環', 'Hoop earrings', 'Pendientes de aro'],
+  ['hat', 'olive_wreath', '橄欖枝頭冠', 'Olive wreath', 'Corona de olivo'],
+  ['hat', 'mortarboard', '學士帽', 'Graduation cap', 'Birrete'],
+  ['hat', 'straw_hat', '草帽', 'Straw hat', 'Sombrero de paja'],
+]
+const PARTS = ROWS.map(([category, id, name_zh_tw, name_en, name_es], index) => {
+  const sort_order = (index % 3) + 1
+  const free = sort_order === 1
+  return { id, category, sort_order, name_zh_tw, name_en, name_es, price: free ? 0 : 30, enabled: true, owned: free }
+})
+const part = PARTS[1]!
 
 const scenario = () => sessionStorage.getItem(STUDENT_SHOP_SCENARIO)
 const purchased = () => sessionStorage.getItem(PURCHASED) === 'yes'
@@ -25,18 +37,19 @@ export const studentShopHandlers = [
       return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-shop' } }, { status: 500 })
     }
     if (current === 'empty') return HttpResponse.json([])
-    return HttpResponse.json([
-      { ...part, price: price(), owned: purchased() },
-      { ...part, id: 'synthetic-sash', name_zh_tw: '布織腰帶', name_en: 'Woven sash', name_es: 'Fajín tejido', price: 15, owned: true },
-      { ...part, id: 'synthetic-circlet', name_zh_tw: '銀色頭環', name_en: 'Silver circlet', name_es: 'Diadema de plata', price: 45, enabled: false, owned: true },
-    ])
+    return HttpResponse.json(PARTS.map((row) => {
+      if (row.id === part.id) return { ...row, price: price(), owned: purchased() }
+      // 已停用但學生先前買過
+      if (row.id === 'top_06') return { ...row, enabled: false, owned: true }
+      return row
+    }))
   }),
   http.get('/api/points', () => {
     const current = scenario()
     if (!current) return
     return HttpResponse.json({ balance: current === 'insufficient' ? 10 : purchased() ? 128 - price() : 128 })
   }),
-  http.post('/api/parts/synthetic-brooch/purchase', async ({ request }) => {
+  http.post('/api/parts/robe_trim/purchase', async ({ request }) => {
     const current = scenario()
     if (!current) return
     if (current === 'insufficient' || purchased()) {
