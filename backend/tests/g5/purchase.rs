@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn seed(pool: &PgPool, price: i32, enabled: bool) {
-    sqlx::query("INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled) VALUES ('synthetic_part', '測試部件', 'Test part', 'Pieza de prueba', $1, $2)")
+    sqlx::query("INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price, enabled) VALUES ('synthetic_part', 'hat', 101, '測試部件', 'Test part', 'Pieza de prueba', $1, $2)")
         .bind(price).bind(enabled).execute(pool).await.unwrap();
 }
 
@@ -23,6 +23,17 @@ fn buy(part: &str, cookie: Option<&str>, body: Option<Value>) -> Request<Body> {
         req.headers_mut().remove(header::CONTENT_TYPE);
     }
     req
+}
+
+async fn catalog(app: &axum::Router, student: &str) -> Vec<Value> {
+    let res = send(app, get("/api/parts", Some(student))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    serde_json::from_value(json_body(res).await).unwrap()
+}
+
+async fn listed(app: &axum::Router, student: &str, id: &str) -> Value {
+    let parts = catalog(app, student).await;
+    parts.into_iter().find(|part| part["id"] == id).unwrap()
 }
 
 async fn student_with_points(pool: &PgPool, points: i32) -> Uuid {
@@ -88,8 +99,8 @@ async fn purchase_is_refused_when_the_price_differs_from_the_confirmed_one(pool:
         assert_json_error(res, StatusCode::CONFLICT, "price_changed").await;
     }
     assert_nothing_bought(&pool, user_id).await;
-    let parts = json_body(send(&app, get("/api/parts", Some(&a.student))).await).await;
-    assert_eq!(parts[0]["owned"], false);
+    let part = listed(&app, &a.student, "synthetic_part").await;
+    assert_eq!(part["owned"], false);
 }
 
 /// 管理者的改價還沒提交時送出兌換：兌換等改價完成，再用新價格比對。
@@ -229,9 +240,8 @@ async fn purchasing_with_sufficient_balance_unlocks_part_and_achievement_once(po
             .unwrap();
     seed(&pool, 30, true).await;
     sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id) VALUES ($1, 50, 'test', 'admin_adjustment', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
-    let parts = send(&app, get("/api/parts", Some(&a.student))).await;
-    assert_eq!(parts.status(), StatusCode::OK);
-    assert_eq!(json_body(parts).await[0]["owned"], false);
+    let part = listed(&app, &a.student, "synthetic_part").await;
+    assert_eq!(part["owned"], false);
     let first = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
     assert_eq!(first.status(), StatusCode::OK);
     let again = send(&app, buy("synthetic_part", Some(&a.student), None)).await;
@@ -252,8 +262,8 @@ async fn purchasing_with_sufficient_balance_unlocks_part_and_achievement_once(po
             ("purchase".into(), -30)
         ]
     );
-    let parts = json_body(send(&app, get("/api/parts", Some(&a.student))).await).await;
-    assert_eq!(parts[0]["owned"], true);
+    let part = listed(&app, &a.student, "synthetic_part").await;
+    assert_eq!(part["owned"], true);
 }
 
 #[sqlx::test]
@@ -304,7 +314,7 @@ async fn simultaneous_purchases_cannot_spend_the_same_balance_twice(pool: PgPool
             .await
             .unwrap();
     seed(&pool, 30, true).await;
-    sqlx::query("INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled) VALUES ('second', '二號', 'Second', 'Segunda', 30, true)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price, enabled) VALUES ('second', 'hat', 102, '二號', 'Second', 'Segunda', 30, true)").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id) VALUES ($1, 30, 'test', 'admin_adjustment', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
     let left = send(&app, buy("synthetic_part", Some(&a.student), None));
     let right = send(&app, buy("second", Some(&a.student), None));
@@ -446,9 +456,9 @@ async fn free_purchase_is_recorded_and_owned_part_remains_visible_after_disable(
         .execute(&pool)
         .await
         .unwrap();
-    let parts = json_body(send(&app, get("/api/parts", Some(&a.student))).await).await;
-    assert_eq!(parts[0]["owned"], true);
-    assert_eq!(parts[0]["enabled"], false);
+    let part = listed(&app, &a.student, "synthetic_part").await;
+    assert_eq!(part["owned"], true);
+    assert_eq!(part["enabled"], false);
 }
 
 #[sqlx::test]
@@ -505,4 +515,166 @@ async fn migration_preserves_existing_audit_actions_and_records() {
     assert_eq!(count, 1);
     sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email) VALUES ($1, 'achievement_updated', 'synthetic'), ($1, 'part_updated', 'synthetic'), ($1, 'task_updated', 'synthetic')").bind(user_id).execute(&pool).await.unwrap();
 }).await;
+}
+
+/// 首批清單（S-07.1 第 3 節）：類別、同類排序、識別碼、價格。
+const FIRST_PARTS: [(&str, i64, &str, i64); 12] = [
+    ("clothes", 1, "robe_classic", 0),
+    ("clothes", 2, "robe_trim", 30),
+    ("clothes", 3, "top_06", 30),
+    ("shoes", 1, "sandals", 0),
+    ("shoes", 2, "sneakers", 30),
+    ("shoes", 3, "boots", 30),
+    ("accessory", 1, "round", 0),
+    ("accessory", 2, "sunglasses", 30),
+    ("accessory", 3, "hoop", 30),
+    ("hat", 1, "olive_wreath", 0),
+    ("hat", 2, "mortarboard", 30),
+    ("hat", 3, "straw_hat", 30),
+];
+const FREE_PARTS: [&str; 4] = ["robe_classic", "sandals", "round", "olive_wreath"];
+
+fn owned_ids(parts: &[Value]) -> Vec<&str> {
+    let owned = parts.iter().filter(|part| part["owned"] == true);
+    owned.map(|part| part["id"].as_str().unwrap()).collect()
+}
+
+#[sqlx::test]
+async fn students_browse_the_first_parts_by_category_and_own_the_free_ones(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let parts = catalog(&app, &a.student).await;
+
+    let shown: Vec<_> = parts
+        .iter()
+        .map(|part| {
+            (
+                part["category"].as_str().unwrap(),
+                part["sort_order"].as_i64().unwrap(),
+                part["id"].as_str().unwrap(),
+                part["price"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(shown, FIRST_PARTS);
+    for part in &parts {
+        assert_eq!(part["enabled"], true);
+        for name in ["name_zh_tw", "name_en", "name_es"] {
+            assert_ne!(part[name], "", "{} has no {name}", part["id"]);
+        }
+    }
+    assert_eq!(owned_ids(&parts), FREE_PARTS);
+
+    // 預設擁有不算解鎖：沒有帳本紀錄，也不解鎖「時尚入門」
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM point_ledger) + (SELECT count(*) FROM achievement_unlocks)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(entries, 0);
+}
+
+#[sqlx::test]
+async fn only_enrolled_students_can_browse_parts(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    for (cookie, status, code) in [
+        (None, StatusCode::UNAUTHORIZED, "unauthorized"),
+        (Some(&a.outsider), StatusCode::FORBIDDEN, "not_enrolled"),
+        (Some(&a.teacher), StatusCode::FORBIDDEN, "forbidden"),
+    ] {
+        let res = send(&app, get("/api/parts", cookie.map(String::as_str))).await;
+        assert_json_error(res, status, code).await;
+    }
+}
+
+/// 調價或停用後仍擁有，也不能再花點數買一次。
+#[sqlx::test]
+async fn free_parts_stay_owned_and_cannot_be_purchased(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let user_id = student_with_points(&pool, 50).await;
+    let set = |enabled: bool| {
+        let body = json!({"price": 20, "enabled": enabled});
+        let path = "/api/admin/parts/sandals";
+        send(&app, json_req("PATCH", path, Some(&a.admin), Some(body)))
+    };
+
+    let updated = json_body(set(true).await).await;
+    assert_eq!(updated["category"], "shoes");
+    assert_eq!(updated["sort_order"], 1);
+    let body = json!({"expected_price": 20});
+    let res = send(&app, buy("sandals", Some(&a.student), Some(body))).await;
+    assert_json_error(res, StatusCode::CONFLICT, "part_owned").await;
+    assert_nothing_bought(&pool, user_id).await;
+
+    assert_eq!(set(false).await.status(), StatusCode::OK);
+    let part = listed(&app, &a.student, "sandals").await;
+    assert_eq!(part["owned"], true);
+    assert_eq!(part["enabled"], false);
+}
+
+#[sqlx::test]
+async fn administrators_see_parts_in_the_same_order(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let parts = json_body(send(&app, get("/api/admin/parts", Some(&a.admin))).await).await;
+    let ids: Vec<_> = parts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, FIRST_PARTS.map(|(_, _, id, _)| id));
+}
+
+#[sqlx::test]
+async fn the_database_rejects_unknown_categories_and_shared_positions(pool: PgPool) {
+    for (category, position, code) in [
+        ("hair", 9, "23514"),
+        ("hat", 0, "23514"),
+        ("hat", 1, "23505"),
+    ] {
+        let result = sqlx::query("INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price) VALUES ('synthetic', $1, $2, '測試', 'Test', 'Prueba', 30)")
+            .bind(category)
+            .bind(position)
+            .execute(&pool)
+            .await;
+        let error = result.unwrap_err().into_database_error().unwrap();
+        assert_eq!(error.code().as_deref(), Some(code), "{category} {position}");
+    }
+}
+
+/// 升級前就有的部件與購買紀錄要保留；升級前就註冊的學生也擁有免費部件。
+#[tokio::test]
+async fn migration_keeps_existing_parts_and_gives_existing_students_the_free_ones() {
+    common::with_empty_test_db(|pool| async move {
+        let migrator = sqlx::migrate!();
+        migrator.run_to(20261224000100, &pool).await.unwrap();
+        sqlx::query("INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled) VALUES ('sneakers', '球鞋', 'Trainers', 'Deportivas', 45, false), ('old_part', '舊部件', 'Old part', 'Pieza antigua', 20, true)")
+            .execute(&pool).await.unwrap();
+        let app = test_app(pool.clone());
+        let a = seed_actors(&app).await;
+        let user_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM users WHERE email='student@example.com'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        sqlx::query("INSERT INTO point_ledger (user_id, delta, unit_price, reason, source_type, source_id) VALUES ($1, -20, 20, 'part_purchase', 'purchase', 'old_part')")
+            .bind(user_id).execute(&pool).await.unwrap();
+
+        migrator.run(&pool).await.unwrap();
+        migrator.run(&pool).await.unwrap();
+
+        // 管理者改過的名稱、價格與狀態不被首批資料蓋掉
+        let kept: (String, i32, bool, String, i32) = sqlx::query_as("SELECT name_zh_tw, price, enabled, category, sort_order FROM store_parts WHERE id='sneakers'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(kept, ("球鞋".into(), 45, false, "shoes".into(), 2));
+        // 不在清單內的舊部件沒有 3D 與縮圖，停止兌換，但買過的學生仍擁有
+        let parts = catalog(&app, &a.student).await;
+        assert_eq!(owned_ids(&parts), ["robe_classic", "sandals", "round", "old_part", "olive_wreath"]);
+        assert_eq!(listed(&app, &a.student, "old_part").await["enabled"], false);
+    })
+    .await;
 }

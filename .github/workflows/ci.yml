@@ -303,6 +303,7 @@ jobs:
       - run: .github/scripts/create-release.test.sh
       - run: .github/scripts/commitlint-config.test.sh
       - run: .github/scripts/maintainers.test.sh
+      - run: .github/scripts/report-nightly.test.sh
       - run: bash scripts/db-access/test-db-access.sh
       - run: python3 -m unittest discover -s scripts/security-scan
 
