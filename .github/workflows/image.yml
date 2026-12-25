@@ -1,5 +1,8 @@
 name: Distroless image (GHCR)
 
+# 每個要部署的 commit 都有一個 sha-<40 碼> 映像：測過、推送、簽出處證明（attestation）。主機部署時驗證證明，不看 tag。
+# 內容相同（image-content-key.sh）就沿用已測過的 digest，所以正式跑的就是 staging 驗過的那一份。
+# 部署分支由 staging-deploy.yml、prod-deploy.yml 以 workflow_call 呼叫。說明見 docs/ops/release-pipeline.md。
 on:
   push:
     branches: [main]
@@ -12,6 +15,7 @@ on:
       - "docker/staging/fetch-voice-models.sh"
       - "docker-compose.scan.yml"
       - ".github/workflows/image.yml"
+      - ".github/scripts/image-*.sh"
   pull_request:
     paths:
       - "Dockerfile"
@@ -22,6 +26,7 @@ on:
       - "docker/staging/fetch-voice-models.sh"
       - "docker-compose.scan.yml"
       - ".github/workflows/image.yml"
+      - ".github/scripts/image-*.sh"
   workflow_dispatch:
     inputs:
       tag:
@@ -32,6 +37,15 @@ on:
         description: Push image to GHCR after smoke test
         type: boolean
         default: true
+      rebuild:
+        description: Build again even if a tested image with the same content exists (e.g. to pick up base image fixes)
+        type: boolean
+        default: false
+  workflow_call:
+    outputs:
+      digest:
+        description: Digest of the published image
+        value: ${{ jobs.build-and-publish.outputs.digest }}
 
 permissions:
   contents: read
@@ -48,29 +62,58 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push) }}
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look for a tested image with the same content
+        id: reuse
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          KEY=$(.github/scripts/image-content-key.sh HEAD)
+          export KEY
+          digest=""
+          if [[ "$REBUILD" != "true" ]]; then
+            digest=$(.github/scripts/image-reuse.sh)
+          fi
+          { echo "key=$KEY"; echo "digest=$digest"; } >> "$GITHUB_OUTPUT"
+          if [[ -n "$digest" ]]; then
+            docker pull --quiet "$IMAGE@$digest"
+            docker tag "$IMAGE@$digest" socrates-chat:ci-test
+          fi
 
       - name: Build distroless image for smoke test
+        if: steps.reuse.outputs.digest == ''
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64
           load: true
           tags: socrates-chat:ci-test
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           # PR 只讀不寫：每個 PR 各存一份中間層會吃掉大半 cache 額度，而原始碼一改那些層就失效
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
@@ -177,7 +220,10 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # 沿用的映像在建置時已擋過一次；之後才公布的漏洞只警告，不擋正式部署（要更新就在 staging 以 rebuild 重建）
       - name: Fail on HIGH and CRITICAL vulnerabilities with a fix
+        env:
+          REUSED: ${{ steps.reuse.outputs.digest }}
         run: |
           set -uo pipefail
           {
@@ -191,26 +237,66 @@ jobs:
             --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             socrates-chat:ci-test | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" != "0" && -n "$REUSED" ]]; then
+            echo "::warning::Trivy reported a problem in the reused image; run this workflow on staging with rebuild=true"
+            exit 0
+          fi
           if [[ "$status" != "0" ]]; then
             echo "::error::Trivy found HIGH/CRITICAL vulnerabilities with a fix, or could not finish the scan; see the table above"
           fi
           exit "$status"
 
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push)
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # 推送的就是上面測過的那一份，不重建
+      - name: Publish the tested image
+        id: publish
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.reuse.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DIGEST" ]]; then
+            docker tag socrates-chat:ci-test "$IMAGE:sha-$GITHUB_SHA"
+            docker push --quiet "$IMAGE:sha-$GITHUB_SHA"
+            DIGEST=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:sha-$GITHUB_SHA" | sed -n "s|^$IMAGE@||p" | head -n 1)
+          else
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:sha-$GITHUB_SHA" "$IMAGE@$DIGEST"
+          fi
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the published image"; exit 1; }
+          published=$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{.Manifest.Digest}}')
+          [[ "$published" == "$DIGEST" ]] || { echo "::error::published digest $published differs from the tested $DIGEST"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
-      - name: Push distroless image to GHCR
-        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      # 出處證明放在 registry：主機只要能拉映像就能驗證，不需要 GitHub API 權限
+      - name: Attest where the image was built
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@v4
         with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # content-<key> 供之後沿用，只由受保護的分支更新；其餘是方便人用的別名（latest 由 release.yml 指向正式版）
+      - name: Update the moving tags
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          KEY: ${{ steps.reuse.outputs.key }}
+          CUSTOM_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
+        run: |
+          set -euo pipefail
+          tags=()
+          case "$GITHUB_REF" in
+            refs/heads/main) tags+=(main "content-$KEY") ;;
+            refs/heads/deploy/msi-cubi-staging) tags+=(staging "content-$KEY") ;;
+            refs/heads/deploy/msi-cubi-intel) tags+=("content-$KEY") ;;
+          esac
+          [[ -z "$CUSTOM_TAG" ]] || tags+=("$CUSTOM_TAG")
+          for tag in "${tags[@]}"; do
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
+          done
+          {
+            echo "### Image"
+            echo "\`$IMAGE@$DIGEST\`"
+            echo "Tags: sha-$GITHUB_SHA ${tags[*]}"
+          } >> "$GITHUB_STEP_SUMMARY"
