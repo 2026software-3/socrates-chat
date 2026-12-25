@@ -66,6 +66,8 @@ jobs:
       attestations: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      # v0.77.0；固定 digest，這個 job 有推送與簽署的權限，不執行會自己變動的映像
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
       PUBLISH: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push) }}
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
@@ -117,6 +119,11 @@ jobs:
           cache-from: type=gha
           # PR 只讀不寫：每個 PR 各存一份中間層會吃掉大半 cache 額度，而原始碼一改那些層就失效
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
+
+      # 之後只推送這個 ID，測試途中 tag 被移動也不會換掉要發布的映像
+      - name: Record the image under test
+        id: tested
+        run: echo "id=$(docker image inspect -f '{{.Id}}' socrates-chat:ci-test)" >> "$GITHUB_OUTPUT"
 
       - name: Smoke test distroless runtime and scan compose stack
         run: |
@@ -203,6 +210,16 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.scan.yml down -v
 
+      # 掃描器只拿到映像的 tar 檔，不給 Docker socket：它碰不到要發布的映像與登入資訊
+      - name: Export the image for scanning
+        env:
+          IMAGE_ID: ${{ steps.tested.outputs.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan"
+          docker save "$IMAGE_ID" -o "$RUNNER_TEMP/scan/image.tar"
+          chmod 0644 "$RUNNER_TEMP/scan/image.tar"
+
       # 兩步共用同一份漏洞資料庫（trivy-cache），結果才對得起來
       - name: List HIGH and CRITICAL vulnerabilities without a fix (does not block)
         run: |
@@ -212,11 +229,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+          docker run --rm -v "$RUNNER_TEMP/scan:/scan:ro" \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            ghcr.io/aquasecurity/trivy:latest image \
-            --severity HIGH,CRITICAL --ignore-status fixed --exit-code 0 \
-            socrates-chat:ci-test | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            "$TRIVY_IMAGE" image --input /scan/image.tar \
+            --severity HIGH,CRITICAL --ignore-status fixed --exit-code 0 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
@@ -231,11 +247,10 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+          docker run --rm -v "$RUNNER_TEMP/scan:/scan:ro" \
             -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
-            ghcr.io/aquasecurity/trivy:latest image \
-            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            socrates-chat:ci-test | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            "$TRIVY_IMAGE" image --input /scan/image.tar \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           if [[ "$status" != "0" && -n "$REUSED" ]]; then
             echo "::warning::Trivy reported a problem in the reused image; run this workflow on staging with rebuild=true"
@@ -252,10 +267,11 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           DIGEST: ${{ steps.reuse.outputs.digest }}
+          IMAGE_ID: ${{ steps.tested.outputs.id }}
         run: |
           set -euo pipefail
           if [[ -z "$DIGEST" ]]; then
-            docker tag socrates-chat:ci-test "$IMAGE:sha-$GITHUB_SHA"
+            docker tag "$IMAGE_ID" "$IMAGE:sha-$GITHUB_SHA"
             docker push --quiet "$IMAGE:sha-$GITHUB_SHA"
             DIGEST=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:sha-$GITHUB_SHA" | sed -n "s|^$IMAGE@||p" | head -n 1)
           else
