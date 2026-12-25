@@ -172,8 +172,8 @@ test.describe('Vedute work shell across roles and viewports', () => {
     const project = testInfo.project.name
     if (project === 'desktop') return
 
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await loginAs('student')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
 
     if (project === 'tablet') {

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant" data-gl>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案一・一線　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=7" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=4">
+<link rel="stylesheet" href="style.css?v=4">
+<script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
+{ const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl') } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=4","../shared/entry.js":"../shared/entry.js?v=4","../shared/forum.js":"../shared/forum.js?v=4","../shared/quick.js":"../shared/quick.js?v=4","../shared/veduta.js":"../shared/veduta.js?v=4","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=4" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室</a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="line" aria-hidden="true"></canvas>
+    <canvas id="ink" aria-hidden="true"></canvas>
+    <section class="beat hero">
+      <h1><span class="l"><span>讓想法，</span></span><span class="l"><span>經得起</span></span><span class="l"><span>追問。</span></span></h1>
+      <p>這裡的 AI 不給答案，只追問你的理由。</p>
+    </section>
+    <section class="beat ask">
+      <h2>它不告訴你對不對。<br>它問你：為什麼？</h2>
+      <p>老師出一道哲學題目，你和 AI 一來一往，直到理由站得住。</p>
+    </section>
+    <section class="beat seed"><h2>一開始，只有一個念頭。</h2></section>
+    <section class="talk" aria-label="示意對話">
+      <p class="tag beat">示意對話</p>
+      <ol class="lines"></ol>
+    </section>
+    <section class="beat print">
+      <h2>問題是它問的，<br>紋路是你的。</h2>
+      <p>每一句理由，都由你自己說出來。</p>
+    </section>
+  </div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+<div class="after" hidden>
+  <p>這裡會接到你的首頁</p>
+  <small>原型到此為止。登入後的轉場由 #838 接著做。</small>
+  <button type="button">從頭再看一次</button>
+</div>
+</body>
+</html>

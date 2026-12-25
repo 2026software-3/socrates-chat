@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-Hant" data-gl>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案二・迷宮　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=7" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=4">
+<link rel="stylesheet" href="style.css?v=4">
+<script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
+{ const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl') } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=4","../shared/entry.js":"../shared/entry.js?v=4","../shared/forum.js":"../shared/forum.js?v=4","../shared/quick.js":"../shared/quick.js?v=4","../shared/veduta.js":"../shared/veduta.js?v=4","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=4" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室</a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="maze" aria-hidden="true"></canvas>
+    <canvas id="thread" aria-hidden="true"></canvas>
+    <section class="beat hero">
+      <h1><span class="l"><span>想清楚，</span></span><span class="l"><span>要多繞</span></span><span class="l"><span>幾個彎。</span></span></h1>
+      <p>這裡的 AI 不替你指路，<br>只在每個轉角問你為什麼。</p>
+    </section>
+    <section class="beat quote">
+      <blockquote>我們像走進一座迷宮，以為到了盡頭，一轉彎，又回到問題的起點。</blockquote>
+      <p>柏拉圖《歐緒德謨》291b，蘇格拉底語，意譯</p>
+    </section>
+    <section class="talk" aria-label="示意對話">
+      <p class="tag beat">示意對話</p>
+      <p class="beat say">朋友，<br>就是對我好的人。</p>
+      <p class="sr">AI 問：他對你好，是因為你，還是因為有好處？</p>
+      <p class="beat say">有好處才來的不算，<br>要真心的。</p>
+      <p class="sr">AI 問：真心，你怎麼看得出來？</p>
+      <p class="beat say">我什麼都沒有的時候，<br>他還在。</p>
+      <p class="sr">AI 問：那你對他，也是這樣嗎？</p>
+      <p class="beat say">……</p>
+    </section>
+    <section class="beat above">
+      <h2>回頭看，<br>每個彎都是<br>你想過的理由。</h2>
+    </section>
+    <div class="door" aria-hidden="true"></div>
+  </div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+<div class="after" hidden>
+  <p>這裡會接到你的首頁</p>
+  <small>原型到此為止。登入後的轉場由 #838 接著做。</small>
+  <button type="button">從頭再看一次</button>
+</div>
+</body>
+</html>
