@@ -12,12 +12,16 @@ test.describe('入口的動態版', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.clock.install({ time: FIXED_NOW }) // 共用的 fixture 停住了時間，GSAP 要時間前進才會動
-    // CI 沒有顯示卡，產品會改用靜態版；這裡拿掉那個條件，才測得到動態版
+    // CI 沒有顯示卡，產品會改用靜態版；這裡假裝有顯示卡，才測得到動態版
     await page.addInitScript(() => {
       const original = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, options?: object) => RenderingContext | null
       HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, options?: object) {
         return original.call(this, type, { ...options, failIfMajorPerformanceCaveat: false })
       } as typeof HTMLCanvasElement.prototype.getContext
+      const read = WebGL2RenderingContext.prototype.getParameter
+      WebGL2RenderingContext.prototype.getParameter = function (name: number) {
+        return name === 0x9246 ? 'Test GPU' : read.call(this, name) // UNMASKED_RENDERER_WEBGL
+      }
     })
     await page.goto('/login')
     await expect(entry(page)).toHaveAttribute('data-drawn', '', { timeout: 60_000 })
@@ -51,4 +55,10 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toHaveValue('student@example.com')
     await expect(account(page)).toBeInViewport()
   })
+})
+
+test('只能用 CPU 算圖時改用靜態版，表單直接可用', async ({ page }) => {
+  await page.goto('/login') // 測試用的 Chromium 沒有顯示卡，由 SwiftShader 算圖
+  await expect(page.locator('.entry')).toHaveAttribute('data-motion', 'still')
+  await account(page).fill('student@example.com')
 })
