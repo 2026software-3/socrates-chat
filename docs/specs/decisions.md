@@ -433,7 +433,7 @@
 ### S-08.2 登入憑證驗證與身分映射（已決定）
 
 - 內建登入：電子郵件＋密碼，Argon2id 驗證，登入失敗有限流，錯誤訊息不區分「帳號不存在」與「密碼錯誤」。
-- 登入失敗鎖定以（電子郵件, 來源 IP）為單位（2026-10-25，#295）：別的 IP 亂試不會鎖住本人，校園 NAT 下同一 IP 的不同信箱互不影響；同一信箱跨 IP 累計失敗達上限（暫定 30 次）則在所有 IP 鎖定，限制分散式猜密碼（代價：攻擊者可借此暫時鎖住某信箱的密碼登入，Google 登入不受影響，管理者重設可立即解鎖）；另以 `tower_governor` 對 `POST /api/auth/login` 做每 IP 的請求頻率限制（只擋洪水，不防猜密碼）。來源 IP 只在 TCP 對端屬於 `TRUSTED_PROXIES` 時才讀 `X-Forwarded-For`。整體 API 另有每帳號／每來源 IP 的頻率上限與同時處理數上限（2026-12-23，#1084，暫定，待需求方確認）。頻率額度的數值、IP 保存期限（S-02.5）與正式代理架構（S-09.1）仍待確認，見 `S-08.2` 規格。
+- 登入失敗鎖定以（電子郵件, 來源 IP）為單位（2026-10-25，#295）：別的 IP 亂試不會鎖住本人，校園 NAT 下同一 IP 的不同信箱互不影響；同一信箱跨 IP 累計失敗達上限（暫定 30 次）則在所有 IP 鎖定，限制分散式猜密碼（代價：攻擊者可借此暫時鎖住某信箱的密碼登入，Google 登入不受影響，管理者重設可立即解鎖）；另以 `tower_governor` 對 `POST /api/auth/login` 做每 IP 的請求頻率限制（只擋洪水，不防猜密碼）。來源 IP 只在 TCP 對端屬於 `TRUSTED_PROXIES` 時才讀 `X-Forwarded-For`。整體 API 另有每帳號／每來源 IP 的頻率上限與同時處理數上限（2026-12-23，#1084；頻率的預設額度由需求方 2026-12-25 確認，做法與同時處理數暫定，待需求方確認）。登入頻率額度的數值、IP 保存期限（S-02.5）與正式代理架構（S-09.1）仍待確認，見 `S-08.2` 規格。
 - Google 登入：OIDC Authorization Code + PKCE（`openidconnect` crate），驗證 state、nonce、ID token 簽章與 `email_verified`。
 - 以電子郵件識別使用者，Google 登入另綁定 `sub`；角色每次請求從資料庫載入；教師與管理者不需在修課名單內。
 - Session：256 位元隨機 token，資料庫只存雜湊；cookie 為 HttpOnly、Secure、SameSite=Lax；閒置 7 天失效、絕對上限 30 天；CSRF 以 `Origin` 檢查。
@@ -684,7 +684,7 @@
   - **與 nginx 的行為差異**（2026-11-19 以 `scripts/verify-proxy.sh` 與換 IP、停機的實測確認，其餘行為驗證項目都通過）：
     - **停機過渡期為 `504`**：見上方〈停機說明頁〉。`error_page` 外掛沿用錯誤原本的狀態碼，不能像 nginx 的 `error_page 502 504 =503` 一律改成 `503`。需求方已接受。
     - **app 位址必須固定**：Pingap 的 DNS 發現沿用記錄的 TTL，Docker 內建 DNS 的 TTL 是 600 秒，`update_frequency` 只決定多久檢查一次、不會讓位址變更更快生效；`dns_server` 指到 `127.0.0.11` 沒有幫助（實測 224 秒仍未恢復）。app 若換 IP，代理要等數分鐘才跟上（實測約 236 秒），nginx 則每次請求都重新解析、不受影響。因此 `docker-compose.yml` 在獨立的 `edge` 網路（`172.29.250.0/24`）把 `app` 固定在 `172.29.250.10`（app 同時在 `default` 連 db 與 cascade，proxy 只在 edge，cloudflared 兩個都接），其他容器只從 `ip_range` `172.29.250.128/25` 配置，不會佔走它；`default` 網路刻意不宣告網段：宣告會讓 compose 重建它、停掉 db 與 cascade 全部容器（2026-11-20 需求方採用 edge 網路的做法，staging 實測 db 容器與 default 網路都沒被動）；實測重建容器與別的容器搶位時，app 的位址都不變，後端回來後 1 秒內恢復。網段必須在後端 `TRUSTED_PROXIES`（例如 `172.16.0.0/12`）之內。
-    - **代理不查 Docker DNS**（#1030）：代理以 `extra_hosts` 把 `app` 對應到上述固定位址。原本代理比 app 早啟動時會查不到 `app`，若主機的外部 DNS 對 `app.<搜尋網域>` 回 NXDOMAIN，這個結果會被快取，app 就緒後仍連不上（模擬約 60 秒，CI 曾因此逾時）。改 app 的位址時，兩個容器都要重建。
+    - **代理不查 Docker DNS**（#1030）：代理以 `extra_hosts` 把 `app` 對應到上述固定位址。原本代理比 app 早啟動時會查不到 `app`，若主機的外部 DNS 對 `app.<搜尋網域>` 回 NXDOMAIN，這個結果會被快取，app 就緒後仍連不上（模擬約 60 秒，CI 曾因此逾時）。改 app 的位址時，兩個容器都要重建。staging 的 `staging-proxy` 對 `staging-app` 做法相同。
     - 停機頁的 `Cache-Control` 是 `private, no-store`（含 `no-store`）；沒有 nginx 設定的 `Retry-After: 30`。
     - 回應的 `Server` 標頭是 `Pingora`（不含版本）。
     - **錯誤日誌會記 User-Agent（2026-11-19 需求方確認可以記錄）**：Pingap 在代理自己產生錯誤時，錯誤日誌會記該請求的 User-Agent；nginx 的設定原本刻意不記。存取日誌仍只有來源位址、方法、路徑（不含查詢字串）、狀態、大小與耗時，不含 Cookie、Referer、User-Agent、查詢字串（實測確認）。
