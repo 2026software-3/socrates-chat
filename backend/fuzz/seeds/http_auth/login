@@ -1,0 +1,4 @@
+POST /api/auth/login
+
+zh-TW,en;q=0.8
+{"account":"10000000A","password":"example-password"}

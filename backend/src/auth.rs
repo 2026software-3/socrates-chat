@@ -123,6 +123,10 @@ fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
     cookie_from_headers(headers, COOKIE_NAME)
 }
 
+pub(crate) fn session_token_hash(headers: &HeaderMap) -> Option<[u8; 32]> {
+    token_from_headers(headers).map(hash_token)
+}
+
 /// `Accept-Language` 中權重（q）最高的支援語言，同分取先出現的；`q=0` 代表瀏覽器不接受，
 /// 一律略過。沒有可接受的支援語言時使用繁體中文。
 fn preferred_language(headers: &HeaderMap) -> &'static str {
@@ -234,19 +238,20 @@ impl FromRequestParts<AppState> for AnyCurrentUser {
             return Ok(user);
         }
 
-        let token = token_from_headers(&parts.headers).ok_or_else(ApiError::unauthorized)?;
+        let token_hash = session_token_hash(&parts.headers).ok_or_else(ApiError::unauthorized)?;
         let SessionUser {
             user,
             session,
             teacher,
             student,
-        } = store::find_active_session(&state.pool, &hash_token(token), Utc::now())
+        } = store::find_active_session(&state.pool, &token_hash, Utc::now())
             .await?
             .ok_or_else(ApiError::unauthorized)?;
         // 停用的帳號即使還有 session 也不能使用（停用時雖已清除 session，這裡再擋一次）
         if user.disabled {
             return Err(ACCOUNT_DISABLED);
         }
+        state.api_limiter.remember(token_hash, user.id);
         let roles = Roles {
             admin: user.is_admin,
             teacher,

@@ -25,7 +25,7 @@ use crate::{
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
     mutex::lock,
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
 };
 
 const MAX_PENDING_WRITES: usize = 64;
@@ -727,8 +727,8 @@ struct Filters {
     // 沒指定時不寫進 fingerprint，升級前發出的分頁游標仍然有效。
     #[serde(skip_serializing_if = "Option::is_none")]
     trace_id: Option<TraceIdFilter>,
-    from: Option<DateTime<Utc>>,
-    to: Option<DateTime<Utc>>,
+    from: Option<DbTime>,
+    to: Option<DbTime>,
     kind: Option<Kind>,
     failure_class: Option<Failure>,
     request_id: Option<Uuid>,
@@ -746,7 +746,7 @@ pub(crate) struct ListQuery {
 
 #[derive(Deserialize, Serialize)]
 struct Cursor {
-    time: DateTime<Utc>,
+    time: DbTime,
     id: i64,
     filter: String,
 }
@@ -793,7 +793,7 @@ pub(crate) async fn status(
                 AND occurred_at >= now() - interval '720 hours'",
         ).bind(from).fetch_one(&state.pool);
         let filters = Filters {
-            from: Some(from),
+            from: Some(DbTime::trusted(from)),
             ..Filters::default()
         };
         tokio::try_join!(counts, find(&state.pool, &filters, None, 10))
@@ -875,7 +875,7 @@ pub(crate) async fn list(
         }
     };
     pagination::page(rows, limit, PAGE_RESOURCE, |last| Cursor {
-        time: last.occurred_at,
+        time: DbTime::trusted(last.occurred_at),
         id: last.id,
         filter: fingerprint,
     })

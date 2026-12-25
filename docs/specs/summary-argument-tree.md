@@ -11,12 +11,12 @@
 - 樹與原總結分別產生、分別保存，原總結失敗不阻止按需產樹。
 - 第一次生成採背景工作；前端每秒查詢，關閉視窗或離頁時中止輪詢，背景工作繼續。
 - 成功結果直接重用，不提供重新生成或手動編輯；失敗可明確點擊重試。重新整理後再打開按鈕，讀取保存結果，不另付一次模型呼叫。
-- 顯示可展開的論點層級、種類、關係、分析輪次與遮蔽後引文，也可查看 tree JSON。AI 分析標示尚未人工複核。介面支援繁中、英文、西文；節點文字依對話語言產生。
+- 顯示可展開的論點層級、種類、關係、分析輪次與遮蔽後引文，也可查看 tree JSON。AI 分析標示尚未人工複核。介面支援繁中、英文、西文；title 與 label 依生成時學生帳號的介面語言產生，原文引文不翻譯。對話中切換語言不改變這項選擇。
 
 ## API 與資料
 
 - GET /api/conversations/{id}/argument-tree：200，回傳 status、tree、prompt_version、completed_at。
-- status 為 missing／pending／ready／failed；tree 只有 ready 時有值，為既有 DisplayTree JSON（topic_id、title、node_count、review_status、root；節點含 children）。
+- status 為 missing／pending／ready／failed；tree 只有 ready 時有值。新 DisplayTree 保留 `root` 作目前根，並包含 `views` 和 `transitions`。雙根時加上 `original_root`，前端於同一可水平捲動區域連結原先根與目前根。舊版已保存的單根 JSON 仍可顯示，不重算。
 - POST 同一路徑：無需 request body；202 表示產生中，200 表示重用成功結果。資料庫主鍵與條件式更新保證只啟動一個工作，不重複扣額度。
 - 使用既有 sid cookie 與 CSRF 規則。未登入 401、名單外或角色不符 403；他人的或不存在的對話一律 404。管理者不得讀取分析結果；教師不提供此功能。
 - 進行中對話回 409 conversation_not_ended；沒有學生發言回 409 empty_conversation；無法轉接的逐字稿回 409 argument_tree_input_invalid。
@@ -29,7 +29,7 @@
 
 - 透過 AiProvider 的結構化呼叫使用 Responses API、strict JSON Schema、store=false，沿用 OPENAI_MODEL、OPENAI_BASE_URL、金鑰池、備援模型與 OPENAI_REASONING_EFFORT。服務與模型必須支援 Responses 及結構化輸出，不自行降級。
 - CLI 的 ANNOTATION_* 仍僅作用於 CLI，不覆寫服務端設定。
-- 沿用 v7 解析、連續學生訊息合併、逐欄遮蔽、輸入白名單、結構與逐字引文驗證。來源訊息位置不傳模型；分析輪次不是資料庫回合數。
+- 沿用 v7 解析、連續學生訊息合併、逐欄遮蔽、輸入白名單、結構與逐字引文驗證。來源訊息位置不傳模型；分析輪次不是資料庫回合數。新輸出為 `topic_id,title,nodes,views,transitions`；單根只有 `{topic_id}-C0` 及 current view、無箭頭。雙根必須恰好 `{topic_id}-H0` 與 `{topic_id}-C0`，有 original/current views 與一條 H0→C0 的轉向箭頭；箭頭引文須逐字來自標示的學生輪次。只撤回理由或調整例外不另開根。
 - API 節點 ID 使用結果內的 TREE 前綴；對話識別由授權 URL 與資料庫外鍵維持，不把使用者或對話識別資料送給模型。
 - 拒答、部分回應、逾時、非法 JSON、結構或引文錯誤均為 failed，不保存無效結果，可重試。錯誤、日誌不帶逐字稿或供應商診斷。
 - 單次產生的時間上限是 `ARGUMENT_TREE_TIMEOUT_SECS`（預設 300 秒），與一般 AI 回覆的 `AI_TOTAL_TIMEOUT_SECS` 分開：推理強度維持 `OPENAI_REASONING_EFFORT`（high），曾在正式環境因 120 秒上限而失敗。在 4 份合成逐字稿（8／10／12／15 輪）上，high 與 medium 各跑 32 次（B、C 各 12 次，D、E 各 4 次），結果如下：
