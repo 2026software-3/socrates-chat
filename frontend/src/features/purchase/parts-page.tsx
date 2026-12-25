@@ -85,6 +85,8 @@ export function PartsPage() {
   const [confirming, setConfirming] = useState<{ id: string; name: string; price: number; points?: number; blockedAtOpen: boolean }>()
   const [category, setCategory] = useState<Slot>('clothes')
   const [tried, setTried] = useState<Partial<Record<Slot, string>>>({})
+  /** 已看過特效的兌換結果：切換頁籤會重新掛上卡片，不能再播一次。 */
+  const [celebrated, setCelebrated] = useState<number>()
   const fitting = useRef<HTMLDivElement>(null)
   const results = useRef(0)
   const inFlight = useRef(false)
@@ -130,6 +132,12 @@ export function PartsPage() {
     setTried((current) => ({ ...current, [part.category]: current[part.category] === part.id ? undefined : part.id }))
     // 手機的角色在商品上方，捲回來才看得到換上的樣子。
     fitting.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function stopTrying() {
+    setTried({})
+    // 按鈕按下後就消失，焦點留在角色這一區，不掉回頁首。
+    fitting.current?.focus({ preventScroll: true })
   }
 
   const categories = slots.filter((name) => data?.some((part) => part.category === name))
@@ -197,7 +205,7 @@ export function PartsPage() {
     <>
       <PageHeader title={t('shell.area.student.companion')} />
       <div className="border border-ink-faint bg-paper md:grid md:grid-cols-2 lg:grid-cols-5">
-        <div ref={fitting} className="flex scroll-mt-20 flex-col items-center justify-center gap-3 p-4 md:order-last lg:col-span-2">
+        <div ref={fitting} tabIndex={-1} className="flex scroll-mt-20 flex-col items-center justify-center gap-3 p-4 outline-none md:order-last lg:col-span-2">
           {triedParts.length ? (
             <Companion outfit={outfit} turnOnChange className={figure} />
           ) : (
@@ -206,7 +214,7 @@ export function PartsPage() {
           <p className="type-note text-center text-ink-soft" aria-live="polite">
             {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}
           </p>
-          {triedParts.length > 0 && <Button variant="quiet" onClick={() => setTried({})}>{t('parts.stopTrying')}</Button>}
+          {triedParts.length > 0 && <Button variant="quiet" onClick={stopTrying}>{t('parts.stopTrying')}</Button>}
         </div>
         <div className="min-w-0 space-y-4 border-t border-ink-faint bg-paper-deep p-3 md:border-t-0 md:border-r md:p-4 lg:col-span-3 lg:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -255,7 +263,7 @@ export function PartsPage() {
             <p className="type-body border-y border-ink-faint py-6 text-center text-ink-soft">{t('parts.empty')}</p>
           )}
           {shownCategory && (
-            <Tabs value={shownCategory} onValueChange={(value) => setCategory(value as Slot)} className="gap-4">
+            <Tabs value={shownCategory} onValueChange={(value) => { setCategory(value as Slot); setCelebrated(purchased?.id) }} className="gap-4">
               <TabsList aria-label={t('companion.categories')}>
                 {categories.map((name) => <TabsTrigger key={name} value={name}>{t(categoryLabels[name])}</TabsTrigger>)}
               </TabsList>
@@ -265,7 +273,7 @@ export function PartsPage() {
                     <PartCard key={part.id} part={part} name={partName(part, lang)}
                       price={t('parts.price', { points: numbers.format(part.price) })}
                       disabled={purchaseDisabled} buying={busy === part.id}
-                      unlocked={part.owned && purchased?.part.id === part.id}
+                      unlocked={part.owned && purchased?.part.id === part.id && purchased.id !== celebrated}
                       trying={tried[part.category] === part.id} onTry={() => tryOn(part)} onBuy={() => ask(part)} />
                   ))}
                 </TabsContent>

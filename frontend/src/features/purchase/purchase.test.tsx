@@ -508,13 +508,16 @@ describe('part catalog', () => {
     await userEvent.click(screen.getByRole('button', { name: '結束試穿' }))
     expect(screen.queryByRole('slider')).not.toBeInTheDocument()
     expect(screen.getByRole('img', { name: '蘇格拉底預設造型' })).toBeInTheDocument()
+    // The pressed button is gone; focus stays at the figure instead of falling back to the page.
+    expect(document.activeElement).toContainElement(screen.getByRole('img', { name: '蘇格拉底預設造型' }))
+    expect(document.body).not.toHaveFocus()
   })
 
   it('celebrates only an unlock the server confirmed', async () => {
     let refuse = true
     let owned = false
     server.use(
-      http.get('/api/parts', () => HttpResponse.json([robe, { ...suit, owned }])),
+      http.get('/api/parts', () => HttpResponse.json([robe, { ...suit, owned }, boots])),
       http.post('/api/parts/top_06/purchase', () => {
         if (refuse) return HttpResponse.json({ error: { code: 'internal', request_id: 'r' } }, { status: 500 })
         owned = true
@@ -530,6 +533,11 @@ describe('part catalog', () => {
     await waitFor(() => expect(screen.getByRole('region', { name: '休閒西裝' })).toHaveAttribute('data-unlocked'))
     expect(document.querySelector('.vedute-points-spent')).toHaveTextContent('−30')
     expect(document.querySelectorAll('[data-unlocked]')).toHaveLength(1)
+
+    // Coming back to the tab must not play the effect again.
+    await userEvent.click(screen.getByRole('tab', { name: '鞋子' }))
+    await userEvent.click(screen.getByRole('tab', { name: '衣服' }))
+    expect(screen.getByRole('region', { name: '休閒西裝' })).not.toHaveAttribute('data-unlocked')
   })
 })
 
