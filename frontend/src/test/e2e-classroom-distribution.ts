@@ -18,6 +18,16 @@ const firstTopic: TopicDistribution = {
     { name: '未明確表態', other: false, no_position: true, count: 1, reasons: ['合成理由：都可以。'] },
   ],
 }
+/** 後端最多列 6 群實質主張，其餘併成「其他」；每段都要分得出來。 */
+const manyClaimsTopic: TopicDistribution = {
+  ...firstTopic, completed: 34, students_participating: 34, students_without_position: 3, ungrouped: 2,
+  claims: [
+    ...['救更多人比較重要', '不能主動傷害人', '看有沒有其他辦法', '由當事人自己決定', '應該照規定處理', '沒有人該負責'].map((name, index) => ({
+      name, other: false, no_position: false, count: 7 - index, reasons: [`合成理由：支持「${name}」。`],
+    })),
+    { name: null, other: true, no_position: false, count: 2, reasons: ['合成理由：其他想法。'] },
+  ],
+}
 const secondTopic: TopicDistribution = {
   topic_id: '00000000-0000-4000-8000-000000000321', title: '自由意志與責任', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0,
 }
@@ -52,6 +62,9 @@ export function mockClassroomDistribution(worker: SetupWorker, scenario: string,
       }
       if (room !== ACTIVITY_ROOM) return error(404, 'not_found')
       const [first, second] = activities
+      if (scenario === 'many-claims') {
+        return HttpResponse.json({ ...dashboard, students_total: 40, completed: 34, students_participating: 34, activities: [{ ...first, topics: [manyClaimsTopic, secondTopic] }] })
+      }
       const updated = registered && ready()
       return HttpResponse.json({ ...dashboard, completed: 18, students_participating: 14, activities: [
         { ...first, topics: [{ ...firstTopic, ungrouped: updated ? 0 : 2 }, secondTopic] }, second,

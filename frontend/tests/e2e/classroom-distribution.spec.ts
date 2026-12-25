@@ -65,10 +65,11 @@ test('E11 opens scoped activities from the classroom distribution tab', async ({
   await expect(link).toBeFocused()
   await expect(link).toHaveCSS('outline-style', 'solid')
   // Figma E11：每個活動一組題目卡，桌機兩欄
-  // DESIGN.md E11：「N 人完成」；未表態是最後一段，和尚未分組分開
+  // DESIGN.md E11：「N 人完成」；未表態是最後一段，尚未分組用文字寫、不放進長條
   const card = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: title, exact: true }) }).first()
   await expect(card.getByText('14 人完成', { exact: true })).toBeVisible()
-  await expect(card.getByRole('listitem')).toHaveText([`${LONG_CLAIM}6`, '優先保護個人權利3', '其他1', '尚未分組2', '未表態2'])
+  await expect(card.getByRole('listitem')).toHaveText([`${LONG_CLAIM}6`, '優先保護個人權利3', '其他1', '未表態2'])
+  await expect(card.getByText('2 場的主張還沒有歸群。')).toBeVisible()
   const columns = await panel.getByRole('list').first().evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   expect(columns).toBe(info.project.name === 'desktop' ? 2 : 1)
   await expectNoOverflow(page.locator('html'))
@@ -162,6 +163,23 @@ test('E12 fits long legends and expands the reason list by keyboard', async ({ p
       await control.click({ trial: true })
     }
   }
+})
+
+test('E12 tells six claims, other and no position apart', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page, activity, 'many-claims')
+  const first = topic(page)
+  await expect(first.getByText('34 人完成', { exact: true })).toBeVisible()
+  const looks = await first.locator('[data-vedute-segment]').evaluateAll((segments) => segments.map((segment) => {
+    const { backgroundColor, backgroundImage, color } = getComputedStyle(segment)
+    return backgroundImage === 'none' ? backgroundColor : `hatch ${color}`
+  }))
+  expect(looks).toHaveLength(8)
+  expect(new Set(looks).size).toBe(8)
+  await expect(first.getByTestId('claim-group')).toHaveCount(7)
+  await expectNoOverflow(page.locator('html'))
+  await expectNoA11yViolations(page)
+  await capture(page, 'distribution-many-claims')
 })
 
 test('E13 cancels and submits regrouping for one topic before refreshing the dashboard', async ({ page, loginAs }) => {

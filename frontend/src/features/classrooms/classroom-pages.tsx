@@ -11,13 +11,13 @@ import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
-import { StackBar, type StackBarSegment } from '@/components/vedute/stack-bar'
+import { StackBar } from '@/components/vedute/stack-bar'
 import { Stamp } from '@/components/vedute/stamp'
 import { Meta } from '@/components/vedute/meta'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ClaimGroups } from '@/features/dashboard/claim-groups'
-import { noPositionSegments, statedClaims } from '@/lib/claim-segments'
+import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
 import { SummaryCard } from '@/features/teacher/summaries-page'
@@ -202,12 +202,7 @@ function DistributionPanel({ stats, detail }: { stats: ReturnType<typeof useFetc
 
 function TopicDistributionCard({ topic, numeral, title, href }: { topic: TopicDistribution; numeral: number; title: string; href: string }) {
   const t = useT()
-  const segments: StackBarSegment[] = statedClaims(topic).map((group) => ({
-    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
-    value: group.count,
-  }))
-  if (topic.ungrouped > 0) segments.push({ label: t('classrooms.ungroupedSegment'), value: topic.ungrouped, tone: 'neutral' })
-  segments.push(...noPositionSegments(t, topic))
+  const segments = claimSegments(t, topic)
   return (
     <article className="flex h-full flex-col gap-3 border border-ink bg-surface px-4 pt-3.5 pb-4">
       <div className="flex items-center gap-3">
@@ -219,9 +214,12 @@ function TopicDistributionCard({ topic, numeral, title, href }: { topic: TopicDi
       </div>
       {segments.length > 0 ? (
         <StackBar ariaLabel={t('dashboard.claims')} segments={segments} className="min-w-0" />
-      ) : (
+      ) : null}
+      {topic.ungrouped > 0 ? (
+        <p className="type-note text-ink-soft">{t('dashboard.claims.ungrouped', { count: topic.ungrouped })}</p>
+      ) : segments.length === 0 ? (
         <p className="type-note text-ink-soft">{t('dashboard.claims.empty')}</p>
-      )}
+      ) : null}
       <VeduteButton asChild variant="quiet" className="mt-auto w-full sm:w-auto sm:self-start focus-visible:outline-solid">
         <Link to={href} aria-label={t('classrooms.viewClaimsOf', { title })}>
           <ArrowRight aria-hidden="true" />

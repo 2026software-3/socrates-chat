@@ -4,7 +4,7 @@ import { Button } from '@/components/vedute/button'
 import { toRoman } from '@/components/vedute/scales'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
-import { noPositionSegments, statedClaims } from '@/lib/claim-segments'
+import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
 import { useI18n, useT } from '@/i18n'
 import type { ActiveJob } from '@/features/jobs/active-jobs'
 import { useMediaQuery } from '@/hooks/use-media-query'
@@ -13,8 +13,16 @@ import { wakeAiJobs } from '@/lib/ai-jobs-events'
 import { usePollState } from '@/lib/ai-jobs'
 import type { TopicDistribution } from '@/lib/types'
 
-/** 主張欄頭的 2px 底線與理由卡的 3px 左線，與 StackBar 預設配色同序（DESIGN.md：龐貝藍 → 赭金 → 銅綠 → 淡墨），讓圖例與欄位對得起來。 */
-const CLAIM_RULE = ['border-caeruleum', 'border-ochra-graphic', 'border-aerugo'] as const
+/** 主張欄頭的 2px 底線與理由卡的 3px 左線：顏色與長條相同，長條是斜線紋的用虛線，讓圖例與欄位對得起來。 */
+const CLAIM_RULE: Record<ClaimTone, string> = {
+  caeruleum: 'border-caeruleum',
+  ochra: 'border-ochra-graphic',
+  aerugo: 'border-aerugo',
+  'caeruleum-hatch': 'border-dashed border-caeruleum',
+  'ochra-hatch': 'border-dashed border-ochra-graphic',
+  'aerugo-hatch': 'border-dashed border-aerugo',
+  'ink-hatch': 'border-dashed border-ink-soft',
+}
 
 /**
  * 活動內一個題目的「主張分布」：每列是一種主張（AI 把意思相近的歸成一群並命名），
@@ -28,13 +36,12 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<unknown>()
-  const claims = statedClaims(topic)
-  const noPosition = noPositionSegments(t, topic)
+  const claims = statedClaims(t, topic)
+  const segments = claimSegments(t, topic)
   // 比例的分母和長條相同：實質主張加未表態
-  const total = claims.reduce((n, group) => n + group.count, topic.students_without_position)
+  const total = segments.reduce((n, segment) => n + segment.value, 0)
   const groups = claims.map((group) => ({
     ...group,
-    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
     percentage: pct.format(total > 0 ? group.count / total : 0),
   }))
 
@@ -65,28 +72,28 @@ export function ClaimGroups({ topic, onChanged, canRegroup, activityId, activity
 
   return (
     <div className="space-y-3">
-      {groups.length + noPosition.length === 0 ? (
+      {segments.length === 0 ? (
         <p className="type-note border border-dashed border-ink-faint p-4 text-center text-ink-soft">{t('dashboard.claims.empty')}</p>
       ) : (
         <>
           <StackBar
             className="min-w-0"
             ariaLabel={t('dashboard.claims')}
-            segments={[...groups.map(({ label, count }) => ({ label, value: count })), ...noPosition]}
+            segments={segments}
           />
           {/* DESIGN.md E12：各主張一欄（桌機三欄、平板兩欄），欄頭是主張名＋人數＋2px 主張色底線，下面是理由卡；
               手機改成可收合段落，預設展開第一段。 */}
           {/* 平板以上每欄用 subgrid 共用「欄頭／理由」兩列：主張名換行較長時，同一排其他欄的底線與第一張理由卡仍對齊 */}
           {groups.length > 0 ? (
             <ul aria-label={t('dashboard.claims')} className="grid items-start gap-x-4 gap-y-5 md:grid-cols-2 md:items-stretch md:gap-y-3 xl:grid-cols-3">
-              {groups.map(({ label, other, name, count, percentage, reasons }, index) => (
+              {groups.map(({ label, other, name, count, percentage, reasons, tone }, index) => (
                 <ClaimColumn
                   key={other ? '__other__' : name}
                   label={label}
                   count={count}
                   percentage={percentage}
                   reasons={reasons}
-                  rule={CLAIM_RULE[index] ?? 'border-ink-faint'}
+                  rule={CLAIM_RULE[tone]}
                   defaultOpen={index === 0}
                 />
               ))}

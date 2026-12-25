@@ -3,7 +3,10 @@ import { cn } from 'cn'
 import { stackBarProportions } from './scales'
 import { Skeleton } from './skeleton'
 
-export type StackBarTone = 'caeruleum' | 'ochra' | 'aerugo' | 'error' | 'neutral' | 'track'
+export type StackBarTone =
+  | 'caeruleum' | 'ochra' | 'aerugo' | 'error' | 'neutral' | 'track'
+  /** 斜線紋：類別比顏色多時，重複用同一色也分得出來 */
+  | 'caeruleum-hatch' | 'ochra-hatch' | 'aerugo-hatch' | 'ink-hatch'
 
 export type StackBarSegment = {
   label: string
@@ -28,6 +31,14 @@ function toneClass(tone: StackBarTone, onPaper: boolean): string {
       return 'bg-ink-faint'
     case 'track':
       return 'bg-caeruleum-wash'
+    case 'caeruleum-hatch':
+      return 'hatch text-caeruleum'
+    case 'ochra-hatch':
+      return onPaper ? 'hatch text-ochra-graphic-deep' : 'hatch text-ochra-graphic'
+    case 'aerugo-hatch':
+      return 'hatch text-aerugo'
+    case 'ink-hatch':
+      return 'hatch text-ink-soft'
   }
 }
 
