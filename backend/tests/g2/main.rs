@@ -13,6 +13,7 @@ mod classrooms;
 mod google_link;
 mod nul_in_query;
 mod openapi_coverage;
+mod out_of_range_dates;
 mod patch_null;
 mod points;
 mod radar_store;
