@@ -113,6 +113,12 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     expect(createPosition!.y).toBeGreaterThanOrEqual(archivePosition!.y + archivePosition!.height)
   }
   await expect(draft.getByText('尚未發布', { exact: true })).toBeVisible()
+  // Figma E31：參與比例長條 96×8，草稿顯示「—」
+  await expect(published.getByText('22／28', { exact: true })).toBeVisible()
+  await expect(closed.getByText('26／28', { exact: true })).toBeVisible()
+  await expect(draft.getByText('—', { exact: true })).toBeVisible()
+  const bar = await published.getByRole('img', { name: '28 位學生中有 22 位已參與' }).boundingBox()
+  expect([bar!.width, bar!.height]).toEqual([96, 8])
   const more = button(panel(page), '載入更多')
   for (const target of [button(panel(page), '+ 建立活動'), more, ...await draft.getByRole('button').all()]) await expect44(target)
   await expectNoOverflow(page.locator('html'))
@@ -143,6 +149,24 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
       await control.click({ trial: true })
     }
   }
+})
+
+test('E31 status tabs load their own list and follow a status change', async ({ page, loginAs }) => {
+  await loginAs('teacher')
+  await open(page)
+  await viewTab(page, '草稿').click()
+  await expect(row(page, ACTIVITY_TITLES.published)).toHaveCount(0)
+  await button(panel(page), '載入更多').click()
+  await expect(row(page, ACTIVITY_TITLES.long)).toBeVisible()
+  await expect(panel(page).locator('[data-vedute-directory-row]')).toHaveCount(2)
+  await button(row(page, ACTIVITY_TITLES.draft), '發布').click()
+  await button(page.getByRole('alertdialog'), '確認發布').click()
+  await expect(row(page, ACTIVITY_TITLES.draft)).toHaveCount(0)
+  await viewTab(page, '進行中').click()
+  await expect(row(page, ACTIVITY_TITLES.draft).getByText('進行中', { exact: true })).toBeVisible()
+  await expect(row(page, ACTIVITY_TITLES.published)).toBeVisible()
+  await expectNoOverflow(page.locator('html'))
+  await expectNoA11yViolations(page)
 })
 
 test('E32 creates an ordered draft and validates changes to its schedule', async ({ page, loginAs }) => {
