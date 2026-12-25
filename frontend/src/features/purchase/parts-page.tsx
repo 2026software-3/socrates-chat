@@ -204,14 +204,14 @@ export function PartsPage() {
     <>
       <PageHeader title={t('shell.area.student.companion')} />
       <div className="border border-ink-faint bg-paper md:grid md:grid-cols-2 lg:grid-cols-5">
-        <div ref={fitting} tabIndex={-1} className="flex scroll-mt-20 flex-col items-center justify-center gap-3 p-4 outline-none md:order-last lg:col-span-2">
+        <div ref={fitting} tabIndex={-1} className="flex scroll-mt-20 flex-col items-center justify-center p-4 outline-none md:order-last lg:col-span-2">
           {triedParts.length ? (
             <Companion outfit={outfit} turnOnChange className={figure} />
           ) : (
             <CompanionStill alt={t('companion.base')} className={figure} />
           )}
-          {/* 先留好一行說明與按鈕的高度，開始、結束試穿時角色與商品都不會移動。 */}
-          <div className="flex min-h-20 flex-col items-center gap-3">
+          {/* 平板與桌機先留好一行說明與按鈕的高度，開始、結束試穿時版面不變；手機不留，免得角色下方空一塊。 */}
+          <div className={`flex flex-col items-center gap-3 md:mt-3 md:min-h-20 ${triedParts.length ? 'mt-3' : ''}`}>
             <p className="type-note text-center text-ink-soft" aria-live="polite">
               {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}
             </p>
