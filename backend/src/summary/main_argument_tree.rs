@@ -9,9 +9,25 @@ use serde_json::Value;
 
 use crate::{ai::pii::mask, config::load_openai_keys};
 
-pub const PROMPT_VERSION: &str = "main-argument-tree-precision-v2.1.2";
-pub const SYSTEM_PROMPT: &str = include_str!("../../eval/main_argument_tree/prompt.md");
+pub const SYSTEM_PROMPT: &str = include_str!("../../eval/main_argument_tree/prompt.zh-TW.md");
 pub const OUTPUT_SCHEMA: &str = include_str!("../../eval/main_argument_tree/output_schema.json");
+
+pub fn prompt_for(language: &str) -> &'static str {
+    match language {
+        "en" => include_str!("../../eval/main_argument_tree/prompt.en.md"),
+        "es" => include_str!("../../eval/main_argument_tree/prompt.es.md"),
+        _ => SYSTEM_PROMPT,
+    }
+}
+
+pub fn prompt_version_for(language: &str) -> &'static str {
+    match language {
+        "en" => "main-argument-tree-policy-shift-v3/en",
+        "es" => "main-argument-tree-policy-shift-v3/es",
+        _ => "main-argument-tree-policy-shift-v3/zh-TW",
+    }
+}
+
 const MAX_NODES: usize = 150;
 const MAX_RAW_BYTES: usize = 1_000_000;
 
@@ -206,6 +222,9 @@ pub enum Rule {
     QuoteNotInRound,
     RootCount,
     RootShape,
+    ViewsMismatch,
+    TransitionMismatch,
+    TransitionQuoteNotInRound,
     ParentMissing,
     ParentSelfOrNoRelation,
     RelationKindMismatch,
@@ -226,6 +245,9 @@ impl Rule {
             Self::QuoteNotInRound => "quote_not_in_round",
             Self::RootCount => "root_count",
             Self::RootShape => "root_shape",
+            Self::ViewsMismatch => "views_mismatch",
+            Self::TransitionMismatch => "transition_mismatch",
+            Self::TransitionQuoteNotInRound => "transition_quote_not_in_round",
             Self::ParentMissing => "parent_missing",
             Self::ParentSelfOrNoRelation => "parent_self_or_no_relation",
             Self::RelationKindMismatch => "relation_kind_mismatch",
@@ -308,6 +330,32 @@ pub struct Outline {
     pub topic_id: String,
     pub title: String,
     pub nodes: Vec<OutlineNode>,
+    pub views: Vec<PositionView>,
+    pub transitions: Vec<PositionTransition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionStatus {
+    Original,
+    Current,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PositionView {
+    pub status: PositionStatus,
+    pub root_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PositionTransition {
+    pub from_root: String,
+    pub to_root: String,
+    pub source_round: usize,
+    pub evidence: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -324,6 +372,12 @@ pub struct DisplayTree {
     pub node_count: usize,
     pub review_status: String,
     pub root: DisplayNode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_root: Option<DisplayNode>,
+    #[serde(default)]
+    pub views: Vec<PositionView>,
+    #[serde(default)]
+    pub transitions: Vec<PositionTransition>,
 }
 
 pub fn parse_and_build(input: &Transcript, raw: &str) -> Result<(Outline, DisplayTree), TreeError> {
@@ -401,30 +455,98 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         }
     }
 
-    let root_id = format!("{}-C0", input.topic_id);
+    let current_id = format!("{}-C0", input.topic_id);
+    let original_id = format!("{}-H0", input.topic_id);
     let roots: Vec<usize> = outline
         .nodes
         .iter()
         .enumerate()
         .filter_map(|(i, n)| n.parent.is_none().then_some(i))
         .collect();
-    if roots.len() != 1 {
+    if !matches!(roots.len(), 1 | 2) {
         return Err(TreeError::Rejected(
             Rule::RootCount,
-            "主論點必須恰好只有一個根節點".into(),
+            "主論點需有一個目前根，或原先／目前兩個根".into(),
         ));
     }
-    let root_idx = roots[0];
-    let root = &outline.nodes[root_idx];
-    if root.id != root_id
-        || root.kind != NodeKind::Claim
-        || root.origin != Origin::User
-        || root.relation.is_some()
+    let expected_roots: HashSet<&str> = if roots.len() == 1 {
+        HashSet::from([current_id.as_str()])
+    } else {
+        HashSet::from([original_id.as_str(), current_id.as_str()])
+    };
+    for &root_idx in &roots {
+        let root = &outline.nodes[root_idx];
+        if !expected_roots.contains(root.id.as_str())
+            || root.kind != NodeKind::Claim
+            || root.origin != Origin::User
+            || root.relation.is_some()
+        {
+            return Err(TreeError::Rejected(
+                Rule::RootShape,
+                "根節點須為使用者 Claim、ID 為 topic_id-H0/C0、relation=null".into(),
+            ));
+        }
+    }
+    if roots
+        .iter()
+        .map(|&i| outline.nodes[i].id.as_str())
+        .collect::<HashSet<_>>()
+        != expected_roots
     {
         return Err(TreeError::Rejected(
             Rule::RootShape,
-            "根節點須為使用者 Claim，ID 為 topic_id-C0，且 relation=null".into(),
+            "根節點 ID 與模式不符".into(),
         ));
+    }
+    let views_match = match outline.views.as_slice() {
+        [current] if roots.len() == 1 => {
+            current.status == PositionStatus::Current && current.root_id == current_id
+        }
+        [original, current] if roots.len() == 2 => {
+            original.status == PositionStatus::Original
+                && original.root_id == original_id
+                && current.status == PositionStatus::Current
+                && current.root_id == current_id
+        }
+        _ => false,
+    };
+    if !views_match {
+        return Err(TreeError::Rejected(
+            Rule::ViewsMismatch,
+            "views 與根節點不一致".into(),
+        ));
+    }
+    match outline.transitions.as_slice() {
+        [] if roots.len() == 1 => {}
+        [transition] if roots.len() == 2 => {
+            if transition.from_root != original_id
+                || transition.to_root != current_id
+                || transition.label.trim().is_empty()
+            {
+                return Err(TreeError::Rejected(
+                    Rule::TransitionMismatch,
+                    "轉向箭頭端點或標籤錯誤".into(),
+                ));
+            }
+            if transition.source_round == 0
+                || transition.source_round > input.rounds.len()
+                || transition.evidence.is_empty()
+                || !input.rounds[transition.source_round - 1]
+                    .user_answer
+                    .contains(&transition.evidence)
+            {
+                return Err(TreeError::Rejected(
+                    Rule::TransitionQuoteNotInRound,
+                    "轉向引文不在學生該輪原文".into(),
+                ));
+            }
+        }
+        _ => {
+            return Err(TreeError::Rejected(
+                Rule::TransitionMismatch,
+                "單根不可有箭頭；雙根需有一條箭頭".into(),
+            ));
+        }
     }
 
     let mut children: Vec<Vec<usize>> = vec![vec![]; outline.nodes.len()];
@@ -478,7 +600,7 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
     }
 
     for node in &outline.nodes {
-        check_ancestors_reach_root(node, &outline.nodes, &by_id, &root_id)?;
+        check_ancestors_reach_root(node, &outline.nodes, &by_id, &expected_roots)?;
     }
 
     fn expand(idx: usize, nodes: &[OutlineNode], children: &[Vec<usize>]) -> DisplayNode {
@@ -496,7 +618,11 @@ pub fn validate_and_build(input: &Transcript, outline: &Outline) -> Result<Displ
         title: outline.title.clone(),
         node_count: outline.nodes.len(),
         review_status: "unreviewed".into(),
-        root: expand(root_idx, &outline.nodes, &children),
+        root: expand(by_id[current_id.as_str()], &outline.nodes, &children),
+        original_root: (roots.len() == 2)
+            .then(|| expand(by_id[original_id.as_str()], &outline.nodes, &children)),
+        views: outline.views.clone(),
+        transitions: outline.transitions.clone(),
     })
 }
 
@@ -504,7 +630,7 @@ fn check_ancestors_reach_root(
     node: &OutlineNode,
     nodes: &[OutlineNode],
     by_id: &HashMap<&str, usize>,
-    root_id: &str,
+    root_ids: &HashSet<&str>,
 ) -> Result<(), TreeError> {
     let mut seen = HashSet::new();
     let mut cursor = node.id.as_str();
@@ -517,7 +643,7 @@ fn check_ancestors_reach_root(
         }
         match nodes[by_id[cursor]].parent.as_deref() {
             Some(parent) => cursor = parent,
-            None if cursor == root_id => return Ok(()),
+            None if root_ids.contains(cursor) => return Ok(()),
             None => {
                 return Err(TreeError::Rejected(
                     Rule::NotConnectedToRoot,
@@ -579,13 +705,29 @@ fn render_node(node: &DisplayNode, depth: usize, out: &mut String) {
 pub fn render_html(tree: &DisplayTree) -> String {
     let mut html = String::from(
         r#"<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>主論點樹</title><style>
-:root{color-scheme:light}body{font:15px/1.65 system-ui,"Noto Sans TC",sans-serif;background:#f5f7fc;color:#1d2a3d;max-width:960px;margin:24px auto;padding:0 16px}h1{font-size:20px}p.intro{color:#65758e}ul{list-style:none;padding-left:18px;border-left:2px solid #dbe3f0}li{margin:9px 0}details{border:1px solid #dbe3f0;border-left:4px solid #4168c0;border-radius:9px;background:white;overflow:hidden}summary{cursor:pointer;padding:9px 11px;list-style:none}summary::-webkit-details-marker{display:none}summary:hover{background:#edf3ff}strong{font-weight:680}.tag{display:inline-block;background:#e8eef9;color:#375584;font-size:12px;border-radius:5px;padding:2px 6px;margin-right:8px}.round{float:right;color:#65758e;font-size:12px}.quote{font-size:13px;color:#52627b;margin:0;padding:0 12px 10px}details>ul{margin:0 12px 12px 16px}body>ul{padding-left:0;border:0}li li details{border-left-color:#29916b}li li li details{border-left-color:#b57d36}@media(max-width:600px){body{margin:12px auto;padding:0 10px}ul{padding-left:10px}.round{float:none;display:inline-block;margin-left:6px}}
+:root{color-scheme:light}body{font:15px/1.65 system-ui,"Noto Sans TC",sans-serif;background:#f5f7fc;color:#1d2a3d;max-width:960px;margin:24px auto;padding:0 16px}h1{font-size:20px}p.intro{color:#65758e}ul{list-style:none;padding-left:18px;border-left:2px solid #dbe3f0}li{margin:9px 0}details{border:1px solid #dbe3f0;border-left:4px solid #4168c0;border-radius:9px;background:white;overflow:hidden}summary{cursor:pointer;padding:9px 11px;list-style:none}summary::-webkit-details-marker{display:none}summary:hover{background:#edf3ff}strong{font-weight:680}.tag{display:inline-block;background:#e8eef9;color:#375584;font-size:12px;border-radius:5px;padding:2px 6px;margin-right:8px}.round{float:right;color:#65758e;font-size:12px}.quote{font-size:13px;color:#52627b;margin:0;padding:0 12px 10px}details>ul{margin:0 12px 12px 16px}body>ul{padding-left:0;border:0}.canvas{overflow-x:auto}.views{display:flex;align-items:center;gap:20px;width:max-content;min-width:100%}.view{width:360px;flex:none}.change{width:240px;flex:none}li li details{border-left-color:#29916b}li li li details{border-left-color:#b57d36}@media(max-width:600px){body{margin:12px auto;padding:0 10px}ul{padding-left:10px}.round{float:none;display:inline-block;margin-left:6px}}
 </style></head><body><h1>"#,
     );
     html.push_str(&escape_html(&tree.title));
-    html.push_str("</h1><p class=intro>主論點 → 子論點；點擊可逐層展開／收合。所有引用均來自原文，結果尚未人工複核。</p><ul>");
-    render_node(&tree.root, 0, &mut html);
-    html.push_str("</ul></body></html>");
+    html.push_str("</h1><p class=intro>點擊展開論點與來源引文；結果尚未人工複核。</p>");
+    if let (Some(original), Some(transition)) = (&tree.original_root, tree.transitions.first()) {
+        html.push_str(
+            "<div class=canvas><div class=views><section class=view><h2>原先立場</h2><ul>",
+        );
+        render_node(original, 0, &mut html);
+        html.push_str("</ul></section><div class=change><details open><summary>→ ");
+        html.push_str(&escape_html(&transition.label));
+        html.push_str("</summary><p class=quote>引用：「");
+        html.push_str(&escape_html(&transition.evidence));
+        html.push_str("」</p></details></div><section class=view><h2>目前立場</h2><ul>");
+        render_node(&tree.root, 0, &mut html);
+        html.push_str("</ul></section></div></div>");
+    } else {
+        html.push_str("<ul>");
+        render_node(&tree.root, 0, &mut html);
+        html.push_str("</ul>");
+    }
+    html.push_str("</body></html>");
     html
 }
 
@@ -814,6 +956,12 @@ mod tests {
         );
         assert!(render_html(&tree).contains("尚無完整檢查遺漏方法"));
         assert!(render_html(&tree).contains("個人判斷／未定"));
+        let mut saved = serde_json::to_value(&tree).unwrap();
+        saved.as_object_mut().unwrap().remove("views");
+        saved.as_object_mut().unwrap().remove("transitions");
+        let old_tree: DisplayTree = serde_json::from_value(saved).unwrap();
+        assert_eq!(old_tree.root.node.id, "TEST-C0");
+        assert!(old_tree.transitions.is_empty());
     }
     #[test]
     fn main_argument_tree_reject_missing_parent() {
@@ -835,11 +983,51 @@ mod tests {
         assert!(validate_and_build(&transcript(), &data).is_err());
     }
     #[test]
-    fn main_argument_tree_reject_two_roots() {
-        let mut data = outline();
-        data.nodes[1].parent = None;
-        data.nodes[1].relation = None;
-        assert!(validate_and_build(&transcript(), &data).is_err());
+    fn main_argument_tree_accepts_explicit_position_change() {
+        let input: Transcript = serde_json::from_value(serde_json::json!({
+            "topic_id":"SHIFT", "motion":"Should exams be removed?", "rounds":[
+                {"round":1,"ai_question":"", "user_answer":"All exams should be removed."},
+                {"round":2,"ai_question":"Why?", "user_answer":"Projects show what I can do."},
+                {"round":3,"ai_question":"What about foundational classes?", "user_answer":"I changed my mind: foundational classes should keep exams; applied classes can use projects."}
+            ]
+        })).unwrap();
+        let raw = serde_json::json!({
+            "topic_id":"SHIFT", "title":"Assessment", "nodes":[
+                {"id":"SHIFT-H0","kind":"claim","label":"Original: remove all exams","source_round":1,"evidence":"All exams should be removed.","parent":null,"relation":null,"origin":"user"},
+                {"id":"SHIFT-H1","kind":"premise","label":"Projects show competence","source_round":2,"evidence":"Projects show what I can do.","parent":"SHIFT-H0","relation":"support","origin":"user"},
+                {"id":"SHIFT-C0","kind":"claim","label":"Current: keep exams for foundations","source_round":3,"evidence":"foundational classes should keep exams; applied classes can use projects.","parent":null,"relation":null,"origin":"user"}
+            ],
+            "views":[{"status":"original","root_id":"SHIFT-H0"},{"status":"current","root_id":"SHIFT-C0"}],
+            "transitions":[{"from_root":"SHIFT-H0","to_root":"SHIFT-C0","source_round":3,"evidence":"I changed my mind: foundational classes should keep exams; applied classes can use projects.","label":"From universal removal to course-specific assessment"}]
+        });
+        let (_, tree) = parse_and_build(&input, &raw.to_string()).unwrap();
+        assert_eq!(tree.root.node.id, "SHIFT-C0");
+        assert_eq!(tree.original_root.as_ref().unwrap().node.id, "SHIFT-H0");
+        assert_eq!(tree.transitions.len(), 1);
+        assert_eq!(tree.views.len(), 2);
+        let mut invalid: Outline = serde_json::from_value(raw).unwrap();
+        invalid.views[0].root_id = "SHIFT-C0".into();
+        assert_eq!(
+            validate_and_build(&input, &invalid)
+                .unwrap_err()
+                .rule_code(),
+            "views_mismatch"
+        );
+        invalid.views[0].root_id = "SHIFT-H0".into();
+        invalid.transitions[0].evidence = "not in the dialogue".into();
+        assert_eq!(
+            validate_and_build(&input, &invalid)
+                .unwrap_err()
+                .rule_code(),
+            "transition_quote_not_in_round"
+        );
+        invalid.transitions.clear();
+        assert_eq!(
+            validate_and_build(&input, &invalid)
+                .unwrap_err()
+                .rule_code(),
+            "transition_mismatch"
+        );
     }
     #[test]
     fn main_argument_tree_reject_wrong_ai_origin() {
@@ -887,6 +1075,8 @@ mod tests {
                 Box::new(|o| {
                     o.nodes[1].parent = None;
                     o.nodes[1].relation = None;
+                    o.nodes[2].parent = None;
+                    o.nodes[2].relation = None;
                 }),
             ),
             (
@@ -1073,6 +1263,30 @@ mod tests {
                 .iter()
                 .any(|v| v.as_str() == Some("independent_judgment"))
         );
+        assert_eq!(
+            schema["properties"]["views"]["items"]["additionalProperties"],
+            false
+        );
+        assert_eq!(
+            schema["properties"]["transitions"]["items"]["additionalProperties"],
+            false
+        );
+        for field in ["views", "transitions"] {
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_str() == Some(field))
+            );
+        }
+        for language in ["zh-TW", "en", "es"] {
+            let prompt = prompt_for(language);
+            for field in ["nodes", "views", "transitions", "source_round", "evidence"] {
+                assert!(prompt.contains(field), "{language}: {field}");
+            }
+            assert!(prompt_version_for(language).ends_with(language));
+        }
     }
 }
 
