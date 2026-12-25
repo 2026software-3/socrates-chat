@@ -1,0 +1,111 @@
+name: Supply chain
+
+# 相依套件與 GitHub Actions 本身的安全檢查。程式碼的靜態分析由 GitHub 的 CodeQL default setup 負責，不在這裡重複。
+# 不在 CI Gate；說明見 docs/ops/verification.md。
+on:
+  schedule:
+    - cron: "11 20 * * *" # 台北時間 04:11
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/**"
+      - "**/Cargo.lock"
+      - "**/package-lock.json"
+      - "backend/.cargo/audit.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # PR 新加入或升級的套件有 high 以上的已知弱點時擋下，不受既有套件影響
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+
+  workflows:
+    name: Workflow audit (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ZIZMOR_VERSION: "1.33.1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 只擋高風險；已評估的例外寫在 .github/zizmor.yml
+      - run: pipx run "zizmor==$ZIZMOR_VERSION" --offline --min-severity high --format github .github
+
+  # 弱點公告隨時會出現，與有沒有改動相依無關：每晚對 main 查一次，不必等到有人碰到 CI 失敗
+  advisories:
+    name: Known vulnerabilities (cargo, npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2
+        with:
+          tool: cargo-audit
+      - name: Audit every lockfile
+        shell: bash
+        run: |
+          status=0
+          report() { # <標題> <指令...>
+            local title=$1 output
+            shift
+            if output=$("$@" 2>&1); then return; fi
+            status=1
+            printf '%s\n' "$output"
+            { echo "### $title"; echo; echo '```'; printf '%s\n' "$output" | tail -n 60; echo '```'; } >> findings.md
+          }
+          report "cargo audit（backend）" env -C backend cargo audit
+          report "npm audit（frontend）" npm audit --prefix frontend --package-lock-only --audit-level=high
+          report "npm audit（scripts/demo）" npm audit --prefix scripts/demo --package-lock-only --audit-level=high
+          if [ -f findings.md ]; then cat findings.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: advisories
+          path: findings.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+  issue:
+    name: Open or update the findings issue
+    needs: [workflows, advisories]
+    if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: advisories
+          path: reports
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/report-nightly.sh "[相依套件] 夜間檢查有已知弱點" reports/findings.md

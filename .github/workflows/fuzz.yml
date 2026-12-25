@@ -43,6 +43,8 @@ jobs:
             -p 127.0.0.1:5432:5432 postgres:16 \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # rustup installs the toolchain pinned in backend/rust-toolchain.toml
       - run: rustup show active-toolchain || rustup toolchain install
       # run.sh 也會複製；先放好，clippy 與快取才用同一份依賴版本
@@ -63,8 +65,21 @@ jobs:
         run: |
           for _ in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
+      # 接續前一晚找到的輸入，而不是每晚從種子重來
+      - name: Restore the corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
       - name: Fuzz every target
         run: ./run.sh "$SECONDS_PER_TARGET"
+      - name: Save the corpus
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: backend/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
       - name: Summary
         if: always()
         run: |
@@ -80,3 +95,29 @@ jobs:
           path: backend/fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 14
+
+  issue:
+    name: Open or update the findings issue
+    needs: fuzz
+    if: always() && github.event_name == 'schedule' && needs.fuzz.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 編譯失敗時沒有 artifact，仍要開 issue
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: fuzz-crashes
+          path: crashes
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/report-nightly.sh "[Fuzz] 夜間 fuzzing 有新發現" crashes/findings.md

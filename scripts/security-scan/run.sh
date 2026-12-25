@@ -22,7 +22,7 @@ for role in "${roles[@]}"; do
   echo "== $role"
   ./scripts/seed-demo.sh > /dev/null
   python3 scripts/security-scan/prepare.py "$role" --base "$BASE" --out zap-work
-  rm -f "zap-work/zap-$role.json" # 掃描中斷時，不讓舊報告被當成這次的結果
+  rm -f "zap-work/zap-$role.json" "zap-work/coverage-$role.json" # 掃描中斷時，不讓舊報告被當成這次的結果
   status=0
   docker run --rm --network host \
     -v "$PWD/zap-work:/zap/wrk:rw" \
