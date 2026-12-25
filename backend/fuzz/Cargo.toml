@@ -75,3 +75,10 @@ path = "fuzz_targets/http_auth.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ai_output"
+path = "fuzz_targets/ai_output.rs"
+test = false
+doc = false
+bench = false
