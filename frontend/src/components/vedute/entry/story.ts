@@ -179,7 +179,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   const tick = (_time: number, elapsed: number) => {
     if (document.hidden) return
     if (v.live) {
-      const now = [...Object.values(v), ...Object.values(shot), man.tall, screen.width, screen.height, pointer.scene && pointer.x, pointer.scene && pointer.y, !!veduta].join()
+      const now = [...Object.values(v), ...Object.values(shot), man.tall, screen.width, screen.height, pointer.on, pointer.scene && pointer.x, pointer.scene && pointer.y, !!veduta].join()
       calm = now === last ? calm + 1 : 0
       last = now
       if (calm > 60) return
