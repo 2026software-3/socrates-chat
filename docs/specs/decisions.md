@@ -566,7 +566,7 @@
 | 測試 | Vitest + Testing Library + MSW（單元與元件測試；MSW 為假後端，未處理的請求讓測試失敗） | S-11.4 |
 | Lint | oxlint | S-11.4 |
 | i18n | 自行實作的 `defineMessages`（三語鍵值不一致時 `tsc` 失敗，`i18n.test.ts` 另行檢查），暫不引入 i18n 函式庫 | S-12.1 |
-| 3D 與動畫 | [Three.js](https://threejs.org)（入口的 3D 廣場版畫）、[GSAP](https://gsap.com)（入口與內頁的動畫）；以 npm 套件引入，不從 CDN 載入 | 2026-11-20 |
+| 3D 與動畫 | [Three.js](https://threejs.org)（入口的 3D 阿哥拉版畫）、[GSAP](https://gsap.com)（入口與內頁的動畫）；以 npm 套件引入，不從 CDN 載入 | 2026-11-20 |
 | 點擊測試、視覺回歸、無障礙 | [Playwright](https://playwright.dev)（`@playwright/test`，後端以 MSW 假資料代替）、`@axe-core/playwright`；純邏輯可用 [fast-check](https://fast-check.dev) 寫屬性測試；皆為 devDependencies | S-11.6 |
 
 - **前端 CI**：`.github/workflows/ci.yml` 的 frontend job 依序執行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run build`，任一失敗即擋下 PR。
@@ -575,8 +575,9 @@
 - **不再擴充或更換主要框架**：新增主要依賴（例如圖表、狀態管理、i18n 函式庫）需先經規格討論；一般功能實作所需的小型工具不在此限。
 - **學生遊戲化功能開放技術選擇（2026-12-23 需求方決定，上一點的例外）**：任務、成就、點數、商店與換裝的畫面、圖示、部件製作與特效，由負責的組員自行選用技術與套件，不需另經規格討論。條件：授權允許使用並在 PR 寫明套件、授權與打包後增加的大小；只在用到的頁面才載入，不影響其他頁面；隨前端打包，不從外部網站載入；系統偏好減少動態時不播放特效；特效不得延後或擋住操作結果。前端框架（React、Vite）、後端與基礎設施不在開放範圍。
 - 各套件版本仍未指定（依 `package-lock.json`）。
-- **Three.js 與 GSAP（2026-11-20 決定）**：Vedute 視覺方向與 Figma 設計稿已定案，入口的 3D 版畫與動畫照設計實作，直接採用這兩個套件，不另開規格討論。設計依據見根目錄 `DESIGN.md` 與 `prototypes/`（`b-roman-forum/vedute.html`、`c-interior/index.html`）。開啟「減少動態」時不播動畫、直接顯示結果。
-  - **仍待決定**：瀏覽器不支援 WebGL 時的替代畫面、入口 3D 場景的效能上限（對照 S-10 的效能門檻）。
+- **Three.js 與 GSAP（2026-11-20 決定）**：Vedute 視覺方向與 Figma 設計稿已定案，入口的 3D 版畫與動畫照設計實作，直接採用這兩個套件，不另開規格討論。設計依據見根目錄 `DESIGN.md` 與 `prototypes/`（入口 `e-entry/11-agora/`、內頁 `c-interior/index.html`）。開啟「減少動態」時不播動畫、直接顯示結果。
+  - **入口改版（2026-12-25 前端 lead 決定，#837）**：入口由羅馬廣場改為雅典的阿哥拉，採用提案十一；規則見 `DESIGN.md`「入口：雅典的阿哥拉」。內頁的地名與平面圖尚未決定是否跟著改。
+  - **仍待決定**：瀏覽器不支援 WebGL 時的替代畫面、入口 3D 場景的效能上限（對照 S-10 的效能門檻）。目前暫定：減少動態、沒有 WebGL 2 或只能用 CPU 算圖時，改用排好版的靜態版。
 - **前端點擊測試、視覺回歸與無障礙（S-11.6，2026-11-23 前端 lead 確認）**：Playwright 跑在 Vite dev server＋MSW 假資料上，不需要後端與資料庫；視覺回歸用 `toHaveScreenshot`，固定 375、768、1440 三種寬度、只跑 Chromium，基準截圖進版控；axe 的 serious、critical 視為失敗；CI 失敗時上傳 trace 與截圖差異。這些檢查加進 frontend job，失敗會擋下 PR。實作見 F-41.7。
   - **不包含**：真後端＋PostgreSQL 的端對端 smoke 流程、Firefox／WebKit 矩陣（F-21.4）、前端覆蓋率門檻，仍依下方「仍待決定」。
 - **i18n 函式庫再評估時機**：西班牙文區域變體定案後用詞有分歧、需要複數或複雜插值、翻譯改由外部人員維護、語言包大到影響載入速度。

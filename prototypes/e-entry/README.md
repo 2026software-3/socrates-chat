@@ -1,6 +1,6 @@
 # 入口重新設計提案（#837）
 
-可以操作的提案，選定一案後才寫正式程式。啟動方式見 [prototypes/README.md](../README.md)，然後打開 http://localhost:4173/e-entry/ 。
+可以操作的提案。**提案十一已定案**（2026-12-25），正式程式在 `frontend/src/components/vedute/entry/`，之後以程式為準。啟動方式見 [prototypes/README.md](../README.md)，然後打開 http://localhost:4173/e-entry/ 。
 
 所有提案說同一件事：**AI 只追問，答案由學生自己想出來**。登入表單的行為相同，概念與動態語言不同。
 

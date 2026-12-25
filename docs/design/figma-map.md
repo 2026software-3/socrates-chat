@@ -23,15 +23,15 @@ Figma 頁面：[8:2](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrate
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | `auth/password-login.test.tsx` | #690 | 已重畫 |
-| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | `auth/password-login.test.tsx` | #690 | 已重畫 |
+| 入口廣場與站點（廣場、講壇、檔案館） | `/login` | `auth` | `auth/entry.test.tsx`<br>`auth/password-login.test.tsx` | #837 | 已重畫 |
+| 登入（元老院之門）與登入錯誤 | `/login` | `auth` | `auth/password-login.test.tsx` | #837 | 已重畫 |
 | 尚未開通 | 任何已登入路由（`Shell` 對名單外帳號顯示 `PendingPage`） | `auth/pending-page.tsx` | — | #690 | 已重畫 |
 
 ### 各畫面的 frame
 
 #### 入口廣場與站點（廣場、講壇、檔案館）
 
-3D 場景與轉場數值以 `prototypes/b-roman-forum/vedute.html` 為準，Figma 只作構圖參考。
+入口已改成雅典的阿哥拉（#837），圖稿是改版前的羅馬廣場；以 `DESIGN.md`「入口：雅典的阿哥拉」與程式為準。
 
 | 狀態 | 1440 | 768 | 375 | 狀態 |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,8 @@ Figma 頁面：[8:2](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrate
 | 3 檔案館 | [2015:271](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2015-271) | [2249:631](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2249-631) | [2251:736](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2251-736) | 已重畫 |
 
 #### 登入（元老院之門）與登入錯誤
+
+圖稿是改版前的版面，同上。
 
 | 狀態 | 1440 | 768 | 375 | 狀態 |
 | --- | --- | --- | --- | --- |

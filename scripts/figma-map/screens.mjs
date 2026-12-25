@@ -33,9 +33,9 @@ export const pages = [
         match: /^[123] /,
         route: '/login',
         feature: 'features/auth',
-        tests: ['features/auth/password-login.test.tsx'],
-        issue: 690,
-        note: '3D 場景與轉場數值以 `prototypes/b-roman-forum/vedute.html` 為準，Figma 只作構圖參考。',
+        tests: ['features/auth/entry.test.tsx', 'features/auth/password-login.test.tsx'],
+        issue: 837,
+        note: '入口已改成雅典的阿哥拉（#837），圖稿是改版前的羅馬廣場；以 `DESIGN.md`「入口：雅典的阿哥拉」與程式為準。',
       },
       {
         name: '登入（元老院之門）與登入錯誤',
@@ -43,7 +43,8 @@ export const pages = [
         route: '/login',
         feature: 'features/auth',
         tests: ['features/auth/password-login.test.tsx'],
-        issue: 690,
+        issue: 837,
+        note: '圖稿是改版前的版面，同上。',
       },
       {
         name: '尚未開通',
