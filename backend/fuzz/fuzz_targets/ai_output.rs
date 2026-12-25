@@ -202,7 +202,7 @@ fn pii(body: &str, at: u64) {
     let (before, after) = body.split_at(at);
     let recorder = Arc::new(Recorder::default());
     let masking = MaskingAi::new(recorder.clone());
-    for secret in SECRETS {
+    for (i, secret) in SECRETS.iter().enumerate() {
         if body.contains(secret) {
             continue;
         }
@@ -217,7 +217,7 @@ fn pii(body: &str, at: u64) {
         assert!(RUNTIME.block_on(masking.stream_chat(req)).is_ok());
         let sent = recorder.0.lock().unwrap().take().unwrap();
         for text in [&sent.system, &sent.messages[0].content] {
-            assert!(!text.contains(secret), "{secret} was sent");
+            assert!(!text.contains(secret), "SECRETS[{i}] was sent");
         }
     }
 }
