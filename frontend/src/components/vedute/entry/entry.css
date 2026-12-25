@@ -274,7 +274,7 @@
 
 /* ==== 靜態版：減少動態，或沒有 WebGL ==== */
 .entry[data-motion='still'] {
-  .entry-picture { display: block; width: 100%; height: 100svh; object-fit: cover; object-position: 72% 50%; }
+  .entry-picture { display: block; width: 100%; height: 100svh; object-fit: cover; object-position: 72% 100%; }
   .entry-hero { position: absolute; inset: 0 0 auto; padding: 13.5vh var(--entry-gutter) 0; text-align: center; }
   .entry-hero h2 { font-size: clamp(38px, 4.4vw, 68px); line-height: 1.3; }
   .entry-hero p { max-width: 34em; margin: 16px auto 0; font-size: clamp(16px, 1.25vw, 19px); }

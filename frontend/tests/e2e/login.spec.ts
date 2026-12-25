@@ -12,6 +12,7 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
 
   test('整頁：主視覺、示意對話、地圖上的地方與登入表單', async ({ page }) => {
     await expect(main(page)).toHaveAttribute('data-start', 'story')
+    await expect(page.getByRole('button', { name: '使用 Google 登入' })).toBeEnabled()
     await expectNoA11yViolations(page)
     await expectScreenshot(page, 'login-still.png')
   })
@@ -31,6 +32,7 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
     await page.getByRole('button', { name: '登入', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
     await expect(page.getByLabel('密碼')).toHaveAttribute('aria-invalid', 'true')
+    await expect(page).toHaveURL(/\/login$/)
     await expectNoA11yViolations(page)
   })
 })
