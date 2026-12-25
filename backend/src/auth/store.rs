@@ -823,6 +823,29 @@ pub async fn create_password_session(
     .await
 }
 
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct EnrolledClassroom {
+    pub id: Uuid,
+    pub name: String,
+    pub is_archived: bool,
+}
+
+pub async fn enrolled_classrooms(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<EnrolledClassroom>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.id, c.name, c.is_archived
+         FROM enrollments e
+         JOIN classrooms c ON c.id = e.classroom_id
+         WHERE e.user_id = $1
+         ORDER BY lower(c.name), c.id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{
@@ -922,27 +945,4 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, sqlx::Error::RowNotFound));
     }
-}
-
-#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
-pub struct EnrolledClassroom {
-    pub id: Uuid,
-    pub name: String,
-    pub is_archived: bool,
-}
-
-pub async fn enrolled_classrooms(
-    pool: &PgPool,
-    user_id: Uuid,
-) -> Result<Vec<EnrolledClassroom>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT c.id, c.name, c.is_archived
-         FROM enrollments e
-         JOIN classrooms c ON c.id = e.classroom_id
-         WHERE e.user_id = $1
-         ORDER BY lower(c.name), c.id",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await
 }

@@ -1,0 +1,25 @@
+# zizmor（.github/workflows/supply-chain.yml）的設定。例外要寫明為什麼安全。
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # GitHub 官方 action 用主版號；第三方一律釘 commit hash
+        "actions/*": ref-pin
+        "*": hash-pin
+  dangerous-triggers:
+    ignore:
+      # 只讀 base 分支的腳本，不 checkout 也不執行 PR 的程式碼
+      - project-status.yml
+      # 只 checkout main，且先驗證留言者有寫入權限，才進入有密鑰的 job
+      - staging-bot-mention.yml
+      # 只接受本 repo staging 分支上成功的部署，腳本取自 main
+      - staging-promote.yml
+      # 同上，只接受正式部署分支
+      - release.yml
+  github-app:
+    ignore:
+      # 同一個 App 的 token 沿用安裝時的全部權限；待維護者逐一列出需要的 permission-* 後移除
+      - release.yml
+      - staging-bot-mention.yml
+      - staging-promote.yml
+      - staging-sync.yml
