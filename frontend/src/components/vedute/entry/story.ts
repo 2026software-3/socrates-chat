@@ -323,8 +323,10 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       trigger: find('track'), start: 'top top', end: 'bottom bottom', animation: tl, scrub: 0.8,
       onUpdate: ({ progress }) => {
         if (quick) return
-        if (progress > 0.8 && progress < READY && login.contains(document.activeElement)) return // 正在填表單，不收走
-        setPhase(progress > READY ? 'end' : 'story')
+        const next = progress > READY ? 'end' : 'story'
+        const leaving = next === 'story' && login.contains(document.activeElement)
+        setPhase(next)
+        if (leaving) focusToggle() // 表單看不見了，焦點不能留在裡面
       },
     })
   }
@@ -338,12 +340,16 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   function setPhase(next: Phase) {
     if (next === phase) return
     phase = next
-    login.inert = next === 'story' // 馬上生效，才能接著把焦點移進去
+    // 不等 React 更新，馬上生效，才能接著移動焦點
+    root.dataset.phase = next
+    login.inert = next === 'story'
     onPhase(next)
   }
 
   /** 手機先不叫出鍵盤，動畫才看得完整 */
   const focusForm = () => login.querySelector<HTMLElement>(coarse.matches ? 'h2' : 'input')?.focus({ preventScroll: true })
+
+  const focusToggle = () => root.querySelector<HTMLElement>('.entry-toggle')?.focus({ preventScroll: true })
 
   function enter({ instant = false, focus = true } = {}) {
     if (phase === 'end') return focusForm() // 已經捲到登入
@@ -376,7 +382,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   function back() {
     if (phase !== 'login' || !quick || isBusy()) return
     setPhase('story')
-    root.querySelector<HTMLElement>('.entry-toggle')?.focus({ preventScroll: true })
+    focusToggle()
     quick.timeScale(1.35).reverse()
   }
 
