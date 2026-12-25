@@ -63,7 +63,7 @@ const draw = (dt = 16) => {
   view.setCamera(c); const p = path.getPointAt(clamp(0, 1, m.s)); at3.x = (p.x - 110) / 10; at3.z = (p.y - 75) / 10
   // 圓點在哪裡：跟著他，或停在定點；靜止時游標可以把它帶走，放開就回到原位
   const f = view.project(at3.x, m.h * 0.36, at3.z); home.x = lerp(v.x, f.x, v.follow); home.y = lerp(v.y, f.y, v.follow)
-  let wx = 0, wy = 0; const live = pointer.on && performance.now() - pointer.last < 4000
+  let wx = 0, wy = 0; const live = pointer.on && (v.pop > 0.5 ? pointer.scene : performance.now() - pointer.last < 4000) // 登入畫面：游標停在建築上就一直立著
   if (v.roam > 0) { if (live) { wx = pointer.x - home.x; wy = pointer.y - home.y } else if (!pointer.on && !still && v.in >= 1) { const k = ease(clamp(0, 1, Math.sin(time * 0.42 - 3.2) * 2 - 1)); wx = -W * (s ? 0.36 : 0.27) * k; wy = Math.sin(time * 0.9) * H * 0.02 * k } } // 觸控：句點自己走去看一眼再回來
   off.x += (wx * v.roam - off.x) * 0.085; off.y += (wy * v.roam - off.y) * 0.085
   disc.x = home.x + off.x; disc.y = home.y + off.y
@@ -172,14 +172,14 @@ function start() {
     // 5 廣場壓平成地圖，句點圈住它，表單在旁邊淡入
     go([[77.5, { ...sky, px: sky.px * 0.94 }], [87, inRing()]]); tl.to(v, { up: 0, near: 0, duration: 7, ease: 'power2.inOut' }, 78.5).to(v, { plan: 1, duration: 5 }, 80)
       .to(v, { ...p.end, duration: 9.5, ease: 'power3.inOut' }, 77.5).to(v, { rim: p.rim, duration: 5, ease: 'power2.out' }, 83)
-    tl.fromTo('.login-wrap', { opacity: 0, x: side() ? 28 : 0, y: side() ? 0 : 24 }, { opacity: 1, x: 0, y: 0, duration: 3.4, ease: 'power2.out' }, 85.5).to(v, { pop: 1, duration: 0.5 }, 91); tl.set({}, {}, 94)
+    tl.fromTo('.login-wrap', { opacity: 0, x: side() ? 28 : 0, y: side() ? 0 : 24 }, { opacity: 1, x: 0, y: 0, duration: 3.4, ease: 'power2.out' }, 85.5).set(v, { pop: 1 }, 88) /* 表單能用時（0.945），地圖也能指 */; tl.set({}, {}, 94)
     st = ScrollTrigger.create({ trigger: '.track', start: 'top top', end: 'bottom bottom', animation: tl, scrub: 0.8, onUpdate: (x) => quick.active || (x.progress < 0.945 && $('.login').contains(document.activeElement) && x.progress > 0.8) || login.setOpen(x.progress > 0.945) })
   }
   // 停在登入、畫面沒有變化時就不重畫，手機不會一直發熱
   let was = '', calm = 0
   gsap.ticker.add((_, dt) => {
     if (document.hidden) return
-    if (v.pop > 0.5) { const now = `${Object.values(v)}|${Object.values(c)}|${m.h}|${W},${H}|${pointer.on && performance.now() - pointer.last < 4200 ? performance.now() : 0}|${!!view}`; calm = now === was ? calm + 1 : 0; was = now; if (calm > 60) return } else calm = 0
+    if (v.pop > 0.5) { const now = `${Object.values(v)}|${Object.values(c)}|${m.h}|${W},${H}|${pointer.on && pointer.scene ? `${pointer.x},${pointer.y}` : ''}|${!!view}`; calm = now === was ? calm + 1 : 0; was = now; if (calm > 60) return } else calm = 0
     draw(dt)
   })
   // 顯示卡中斷：1.5 秒內沒恢復，正在登入就只留表單，看故事就換成靜態版
@@ -196,7 +196,7 @@ function start() {
   addEventListener('pointermove', (e) => { if (!drag || e.pointerType === 'mouse') return; if (drag.go || Math.abs(e.clientX - drag.x) > 10) { drag.go = true; touch(e, 3000) } }, { passive: true })
   addEventListener('pointercancel', () => { drag = null })
   addEventListener('click', (e) => { if (!idle(e)) touch(e, 3600) })
-  document.addEventListener('pointerleave', () => { pointer.last = -1e9 })
+  document.addEventListener('pointerleave', () => { pointer.last = -1e9; pointer.scene = false })
   addEventListener('scroll', () => { if (scrollY > 4 && st.progress < 0.95) pointer.last = -1e9 }, { passive: true })
 
   const remake = (scroll) => quick.rebuild(() => { w0 = innerWidth; h0 = innerHeight; const p = st.progress; st.kill(); tl.kill(); gsap.set('.beat, .full h2, .login-wrap', { clearProps: 'all' })
