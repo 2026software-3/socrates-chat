@@ -15,7 +15,7 @@
 - `proxy` 只綁 `127.0.0.1:3080`（`PROXY_PORT` 可改），`app` 仍然綁 `127.0.0.1:3000`，所以切換與回退都只是改對外入口指向哪個埠，兩條路可以同時存在。
 - 代理刻意不 `depends_on` `app`，也設了 `restart: unless-stopped`：`app` 停著時代理仍在。`curl http://127.0.0.1:3080/proxy-health` 回 200 `ok` 只表示代理活著，與後端無關。
 - 代理的存取日誌只有來源位址、方法、路徑（不含查詢字串）、狀態、大小與耗時；不記 Cookie、Referer、User-Agent。例外：代理自己產生錯誤（連不上後端等）時，Pingap 的錯誤日誌會記該請求的 User-Agent（見 S-16）。
-- `app` 的位址固定在 `edge` 網路的 `172.29.250.10`，其他容器只從 `172.29.250.128/25` 配置。Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 若換 IP，代理要數分鐘才跟上；固定位址後重建 `app` 不受影響。若 app 位址仍被迫變更，重啟代理即可立即跟上（`--profile proxy restart proxy`）。
+- `app` 的位址固定在 `edge` 網路的 `172.29.250.10`，其他容器只從 `172.29.250.128/25` 配置。代理以 `extra_hosts` 把 `app` 對應到這個位址，不查 Docker DNS，所以先啟動代理、或重建 `app` 都不受影響。要改 `app` 的位址時，改 `docker-compose.yml` 的 `ipv4_address`（`extra_hosts` 引用同一個值），再重建兩個容器（`--profile app --profile proxy up -d app proxy`）。
 - `default` 網路刻意不宣告網段：宣告後 compose 會判定設定有變而重建它，重建要先停掉接在上面的所有容器（db、cascade…）。從舊版（`app` 固定在 `default` 網路）升級時，第一次套用會重建 `default` 網路，服務會短暫中斷，請挑沒人使用的時段。
 - 後端的 `TRUSTED_PROXIES` 要包含 compose 網段（例如 `172.16.0.0/12`，`172.29.250.0/24` 在其中），否則所有人在登入限流與 API 限流眼裡都是同一個來源。
 

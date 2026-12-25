@@ -32,8 +32,14 @@ PY
 }
 
 echo "==> 啟動代理與假後端（專案 $project，埠 $port）"
-"${compose[@]}" up -d proxy fake-app
+# 先只啟動代理：後端還不存在時就要查得到它的位址，否則查不到的結果會被快取（#1030）
+"${compose[@]}" up -d proxy
 wait_for /proxy-health 200
+"${compose[@]}" exec -T proxy getent hosts app || {
+  echo "  FAIL 後端啟動前，代理查不到 app 的位址" >&2
+  exit 1
+}
+"${compose[@]}" up -d fake-app
 wait_for /health 200
 
 # 設定檔要通過 Pingap 自己的檢查（pingap -t），並確認逾時與本文大小的設定確實在檔案裡。

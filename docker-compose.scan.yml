@@ -76,7 +76,7 @@ services:
     networks:
       default: {}
       edge:
-        ipv4_address: 172.29.251.10
+        ipv4_address: &app_ip 172.29.251.10
 
   # 一次性：下載語音引擎要讀的兩個 ONNX 模型（固定版本、SHA256 驗證；腳本與 staging 共用）。
   voice-models:
@@ -107,6 +107,9 @@ services:
       - "127.0.0.1:${SCAN_PROXY_PORT:-3080}:80"
     networks:
       - edge
+    # 固定位址直接寫進 /etc/hosts，不查 Docker DNS：代理比 app 早啟動時，查不到的結果會被快取，app 就緒後仍有一段時間連不上（S-16）。
+    extra_hosts:
+      app: *app_ip
     # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
