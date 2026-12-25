@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Socrates fencing check every minute (%i)
+
+[Timer]
+OnBootSec=15
+OnCalendar=minutely
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

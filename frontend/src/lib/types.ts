@@ -47,6 +47,11 @@ export type Activity = {
   created_at: string
 }
 
+export type ListedActivity = Activity & {
+  students_participating: number
+  students_total: number
+}
+
 export type TopicProgress = {
   title_pending?: boolean
   topic_id: string
@@ -267,6 +272,8 @@ export type TopicDistribution = {
   topic_id: string
   title: string
   completed: number
+  students_participating: number
+  students_without_position: number
   claims: ClaimGroup[]
   ungrouped: number
 }
@@ -309,6 +316,9 @@ export type AdminList = {
 
 export type Classroom = {
   ai_model_missing?: boolean
+  student_count?: number
+  active_activity_count?: number
+  next_closes_at?: string | null
   is_archived: boolean
   id: string
   name: string
@@ -422,6 +432,13 @@ export type SystemAiKey = {
   unreported_requests_30d: number
 }
 
+export interface OffTopicModelItem {
+  provider: string
+  provider_name: string
+  model: string
+  method: 'decisions' | 'json'
+}
+
 export type SystemAiOverview = {
   source: 'database' | 'host_file'
   routing_enabled: boolean
@@ -433,6 +450,8 @@ export type SystemAiOverview = {
     fallbacks: { provider: string; provider_name: string; model: string }[]
   } | null
   host_model: string
+  off_topic_enabled: boolean
+  off_topic_model?: (OffTopicModelItem & { fallbacks: OffTopicModelItem[] }) | null
   keys: SystemAiKey[]
   providers: AiProvider[]
 }

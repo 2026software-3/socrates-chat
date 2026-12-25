@@ -270,8 +270,61 @@ async fn class_distribution_is_per_activity_and_ignores_practice(pool: PgPool) {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(activities[1]["topics"][0]["ungrouped"], 0);
+    let missing = &activities[1]["topics"][0];
+    assert_eq!(missing["students_participating"], 1);
+    assert_eq!(
+        missing["students_without_position"], 0,
+        "模型漏填主張不代表未表態"
+    );
+    assert_eq!(missing["ungrouped"], 0);
     assert_eq!(ai.request_count(), 6);
+}
+
+#[sqlx::test]
+async fn topic_counts_use_ready_claims_independently_of_group_assignment(pool: PgPool) {
+    let Seeded { app, a, act1, .. } = seeded(pool.clone()).await;
+    let student3 = add_student(&app, &a, "third", "third@example.com").await;
+    let student4 = add_student(&app, &a, "fourth", "fourth@example.com").await;
+    let student5 = add_student(&app, &a, "fifth", "fifth@example.com").await;
+    // 模擬分組尚未完成，以及總結未就緒的狀態。
+    for (cookie, status, claim) in [
+        (&student3, "ready", "「NO CLEAR POSITION.」"),
+        (&student4, "ready", "Sin postura clara"),
+        (&student5, "pending", "未明確表態"),
+    ] {
+        let id = start_from_activity(&app, cookie, &act1)
+            .await
+            .parse::<uuid::Uuid>()
+            .unwrap();
+        sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO summaries (conversation_id, status, stance, reasons, claim, completed_at)
+             VALUES ($1, $2, '測試立場', '測試理由', $3, CASE WHEN $2 = 'ready' THEN now() END)",
+        )
+        .bind(id)
+        .bind(status)
+        .bind(claim)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE summaries SET claim_group_id = NULL WHERE claim = '不拉桿'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let d = json_body(send(&app, get("/api/dashboard/class", Some(&a.teacher))).await).await;
+    let topic = &d["activities"][0]["topics"][0];
+    assert_eq!(topic["completed"], 4);
+    assert_eq!(topic["students_participating"], 4);
+    assert_eq!(topic["students_without_position"], 2);
+    assert_eq!(topic["ungrouped"], 1);
+    assert_eq!(topic["claims"].as_array().unwrap().len(), 1);
+    assert!(!d.to_string().contains("@example.com"));
 }
 
 #[sqlx::test]

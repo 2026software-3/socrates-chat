@@ -180,12 +180,13 @@
 ### AI 用量（F-40.8，S-03.1）
 
 - **系統 AI（管理者，`/api/admin/system-ai`）**：系統用途（沒有教室的呼叫、過渡中的教室、翻譯、主張分組、維度、公告翻譯）使用的供應商、模型與多把系統 key；沒設定或沒有可用 key 時這些用途的 AI 無法使用（主機的 `.apikeylist` 已淘汰，後端不再讀取）。只有管理者（未登入 `401`、其他角色 `403`），寫入需同源（CSRF）。
-  - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
+  - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, off_topic_enabled, off_topic_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
   - `PUT /api/admin/system-ai/model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代主模型與備援（最多 3 個、有順序、可跨供應商，不給就是沒有備援）。對主模型與每個備援，各用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用），全部通過才儲存；任何一個供應商沒有系統 key 回 `400 no_key_for_provider`，超過三個 `400 too_many_fallbacks`，驗證失敗的代碼同教室 AI 設定；錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）。驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`GET` 的 `setting` 含 `fallbacks[]`（`provider`、`provider_name`、`model`）。換用備援的條件同教室備援（限流、額度用盡、key 失效），不分對話記位置。`DELETE` 清除主模型與備援（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
+  - `PUT /api/admin/system-ai/off-topic-model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代離題檢查用的主模型與備援，格式、上限、頻率限制、`target` 與錯誤代碼同 `PUT …/model`（沒有串流相關的代碼）。每個模型各用該供應商的一把系統 key 驗證，全部通過才儲存，並記下呼叫方式 `method`（`decisions` 或 `json`）。`GET` 的 `off_topic_model` 含 `fallbacks[]`（`provider`、`provider_name`、`model`、`method`）。換用備援的條件是逾時或任何錯誤，不記住位置。`DELETE` 清除主模型與備援、改用預設。套用範圍與 key 見 [`off-topic-integration.md`](../off-topic-integration.md)。
   - `GET /api/admin/system-ai/models?provider=`：用該供應商的系統 key 取模型清單，只當模型欄位的輸入建議（不是白名單，儲存時仍會驗證）。回應與 `GET /api/teacher/keys/models` 相同（`ok`／`no_key`／`unavailable`，取不到仍回 `200`）；供應商不在名單 `400 invalid_provider`，太頻繁 `429 model_list_rate_limited`（與教師共用額度設定）。不使用教師的 key，也不改動 key 狀態。
   - `GET /api/admin/system-ai/usage?range=`：系統用途的 AI 用量，依（供應商、模型）細分並加總各系統 key，格式同 `GET /api/classrooms/{id}/ai-usage`（`range` 為 `today`、`7d`（預設）、`30d`、`all`，其他值 `400 invalid_range`）。只計次數與 token，不計金額；供應商沒回報 token 的請求標示未回報。刪除 key 時該 key 的用量一併刪除。
   - `POST /api/admin/system-ai/keys` `{ provider, key }` → `201`；`PUT …/keys/{id}` `{ key }` 更換（供應商與歷史用量不變、狀態重設）；`DELETE …/keys/{id}` → `204`（用量一併刪除）；`POST …/keys/{id}/test` → `{ result: "usable" | "connection_failed" }`（只呼叫模型清單端點）。錯誤代碼同教師 key（`invalid_provider`、`invalid_key`、`key_already_exists`——與教師 key 全域不得重複、`503 teacher_keys_unavailable`）。
-  - 稽核動作：`system_key_added`、`system_key_replaced`、`system_key_deleted`、`system_ai_model_set`、`system_ai_model_cleared`（對象只記供應商識別碼）。
+  - 稽核動作：`system_key_added`、`system_key_replaced`、`system_key_deleted`、`system_ai_model_set`、`system_ai_model_cleared`、`off_topic_model_set`、`off_topic_model_cleared`（對象只記供應商識別碼）。
 - `GET /api/teacher/keys/models?provider=`：用自己該供應商的 key 向供應商取模型清單，只當教室 AI 設定的輸入建議（不是白名單，儲存時仍以模型驗證為準）。回 `{ provider, status: "ok" | "no_key" | "unavailable", models: [string] }`：`ok` 時 `models` 已排序、去重、排除名稱明顯不是文字對話的模型（嵌入、語音、即時／音訊、圖片、影片、審核、重排與舊補全模型）；key 只用在文字對話，最多 500 個；`no_key` 是沒有該供應商的 key；`unavailable` 是有 key 但取不到清單（key 無效、供應商不提供、逾時；同一供應商最多依序試 3 把 key）。後兩者都回 `200`，前端退回純文字輸入。供應商不在名單或缺少 `provider` 回 `400`（`invalid_provider`）；每位教師每分鐘最多 30 次（暫定值，待需求方確認），超過回 `429 model_list_rate_limited`；沒有設定加密金鑰回 `503 teacher_keys_unavailable`。不改動 key 的狀態，回應與日誌不含 key。只有教師本人（管理者身分也是 `403`）。
 - `GET /api/teacher/keys/{id}/usage?range=`：自己某把 key 的用量。
 - `GET /api/classrooms/{id}/ai-usage?range=`：自己建立的教室的用量（各 key 加總；封存的教室仍可看）。
@@ -239,7 +240,7 @@
 
 - `GET /api/achievements` 只回本人的進度與解鎖時間，沒有查詢他人的路徑；教師（含助教）與管理者 `403`（S-07.3 第 6 節）。沒有任何成就時回 `[]`。
 - 啟用中的成就全部回傳；已停用的只在本人解鎖過時回傳，且 `levels` 只含已解鎖的等級。
-- `progress` 與解鎖判定用同一套計算：累積場數、最長連續天數（不是目前連續天數）、仍存在的對話中最高的維度分數（立場刻度不計），首次類為 0 或 1。是否解鎖一律看 `levels[].unlocked_at`，不要用 `progress` 推算。
+- `progress` 與解鎖判定用同一套計算：累積場數、最長連續天數（不是目前連續天數）、仍存在的對話中最高的維度分數（立場刻度不計），首次類為 0 或 1；不同題目數、單場 6 個維度中最低分的最高值、累積領取任務獎勵次數，以及用點數解鎖的部件數（免費部件不計）。是否解鎖一律看 `levels[].unlocked_at`，不要用 `progress` 推算。
 - `description` 的 `{n}` 由前端以該級的 `threshold` 代入；`points` 是目前設定的點數，不是實際入帳紀錄。
 - 沒有寫入 API，解鎖由後端事件觸發。
 
@@ -249,7 +250,7 @@
 
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
-| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
+| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
 | F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |

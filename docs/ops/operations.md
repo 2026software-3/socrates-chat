@@ -85,6 +85,19 @@
   - `socrates_http_request_errors_total{route="/api/conversations/{id}/voice",error_code=…}` 與 `socrates_http_requests_total{…status_class="4xx"}` 有各錯誤碼的次數，`admin/metrics` 的「HTTP 錯誤」也看得到。
   - 瀏覽器會先換新的 socket 重試兩次（約 1 秒、2 秒後），所以偶發的 `session_active` 通常學生不會察覺；用完重試才改用瀏覽器語音。
 
+## 語音服務的快取目錄
+
+`docker/cascade/` 的映像以非 root 的 `app`（UID 1000）執行，模型與編譯快取都放在 `/cache`（`cascade_cache`），Hugging Face 模型在 `/cache/huggingface`（`cascade_hf`，或 `CASCADE_HF_CACHE` 指定的主機目錄）。新建的 volume 會自動屬於 `app`。
+
+- **從 root 版映像升級**：既有 volume 的檔案屬於 root，`app` 讀得到但寫不進去，下載新模型會失敗。換映像後先改一次擁有者，再啟動：
+
+  ```bash
+  docker compose -p <project> --profile cascade run --rm --no-deps --user root --entrypoint chown cascade-tts -R app:app /cache
+  ```
+
+- **`CASCADE_HF_CACHE` 指向主機目錄**：該目錄要能由 UID 1000 寫入。上面的指令也會改到這個主機目錄的擁有者；不想改時，自行調整權限即可。
+- **裝置權限**：NVIDIA 由 Container Toolkit 處理，不需額外設定。Intel XPU（`tts-xpu.Dockerfile`）除了 `--device /dev/dri`，還要 `--group-add "$(getent group render | cut -d: -f3)"`，否則開不了 `renderD*`。
+
 ## 獨立語音節點（S-21）
 
 在管理頁登錄 `session` 種類的節點，或設環境變數 `VOICE_NODE_URL`（密鑰 `VOICE_NODE_TOKEN`）。

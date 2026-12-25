@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json, Router,
@@ -153,9 +153,13 @@ pub(crate) struct TopicDistribution {
     title: String,
     /// 本題已產生總結的對話數。
     completed: i64,
+    /// 本活動本題有 ready 總結的學生人數，每人只計一次。
+    students_participating: i64,
+    /// 總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。
+    students_without_position: i64,
     /// 主張群依人數排序，超過六群後併入其他。
     claims: Vec<ClaimGroupView>,
-    /// 有主張但尚未分組的場數。
+    /// 有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。
     ungrouped: i64,
 }
 
@@ -191,7 +195,7 @@ struct ClassRow {
     tag = "dashboard",
     summary = "各活動的論點分布（只有教師）",
     params(("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404。沒帶時涵蓋自己管理的所有教室")),
-    responses((status = 200, description = "班級統計", body = Class), crate::error::CommonErrors)
+    responses((status = 200, description = "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果", body = Class), crate::error::CommonErrors)
 )]
 pub(crate) async fn class(
     RequireTeacher(cu): RequireTeacher,
@@ -251,13 +255,11 @@ pub(crate) async fn class(
             (*activity, *topic),
             TopicAcc {
                 title: title.clone(),
-                completed: 0,
-                groups: BTreeMap::new(),
-                ungrouped: 0,
+                ..TopicAcc::default()
             },
         );
     }
-    let mut participants = std::collections::HashSet::new();
+    let mut participants = HashSet::new();
     let mut completed_by_activity: BTreeMap<Uuid, i64> = BTreeMap::new();
     for r in &rows {
         participants.insert(r.user_id);
@@ -269,15 +271,23 @@ pub(crate) async fn class(
             continue;
         };
         topic.completed += 1;
-        if r.claim.is_some() {
-            match &r.group_name {
-                Some(name) => topic
-                    .groups
-                    .entry(name.clone())
-                    .or_default()
-                    .add(r.reasons.as_deref()),
-                None => topic.ungrouped += 1,
-            }
+        topic.participants.insert(r.user_id);
+        let Some(claim) = r.claim.as_deref().filter(|c| !c.trim().is_empty()) else {
+            continue;
+        };
+        // 依總結原始主張判斷，避免受分組進度、重新分組或併入「其他」影響。
+        let no_position = crate::ai::is_no_clear_claim(claim);
+        if no_position {
+            topic.without_position.insert(r.user_id);
+        }
+        if let Some(name) = &r.group_name {
+            topic
+                .groups
+                .entry(name.clone())
+                .or_default()
+                .add(r.reasons.as_deref());
+        } else if !no_position {
+            topic.ungrouped += 1;
         }
     }
     let mut by_activity: BTreeMap<Uuid, ActivityDistribution> = BTreeMap::new();
@@ -312,8 +322,11 @@ pub(crate) async fn class(
     }))
 }
 
+#[derive(Default)]
 struct TopicAcc {
     title: String,
+    participants: HashSet<Uuid>,
+    without_position: HashSet<Uuid>,
     completed: i64,
     groups: BTreeMap<String, GroupAcc>,
     ungrouped: i64,
@@ -374,6 +387,8 @@ impl TopicAcc {
             topic_id,
             title: self.title,
             completed: self.completed,
+            students_participating: self.participants.len() as i64,
+            students_without_position: self.without_position.len() as i64,
             claims,
             ungrouped: self.ungrouped,
         }

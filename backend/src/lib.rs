@@ -57,6 +57,7 @@ pub mod error;
 pub mod healthcheck;
 pub mod mail;
 pub(crate) mod mutex;
+pub mod off_topic;
 pub mod openapi;
 pub mod pagination;
 pub mod points;
@@ -497,6 +498,7 @@ mod timeout_observability_tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            off_topic: None,
             language_guard: crate::ai::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_secs(1),
             ai_total_timeout: Duration::from_secs(3),
@@ -1288,12 +1290,30 @@ fn apply_security_headers(res: &mut Response, csp: &'static str, enable_hsts: bo
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "permissions-policy",
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
     if enable_hsts {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static(HSTS),
         );
     }
+}
+
+/// PostgreSQL 的 text 不能含空字元，放行就會在查詢時變成 500。URI 不能直接放空字元，只會以 `%00` 出現。
+#[inline]
+fn has_nul_in_query(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.contains("%00"))
 }
 
 #[inline]
@@ -1328,6 +1348,10 @@ async fn run_guarded(
     is_api: bool,
 ) -> Response {
     use axum::extract::FromRequestParts;
+
+    if is_api && has_nul_in_query(req.uri().query()) {
+        return ApiError::invalid_filter().into_response();
+    }
 
     // 1. CSRF 來源檢查（安全方法與內部端點免檢）
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
@@ -1402,6 +1426,7 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
     let route_str = route_label.as_str();
     let path = req.uri().path();
     let is_api = is_api_path(path);
+    let is_admin_api = path.starts_with("/api/admin/");
     let csp = if path == "/api/docs" || path.starts_with("/api/docs/") {
         CSP_API_DOCS
     } else {
@@ -1520,6 +1545,10 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
             .insert(observability::telemetry::TRACEPARENT_HEADER, v);
     }
     apply_security_headers(&mut res, csp, state.enable_hsts);
+    if is_admin_api {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
 
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
@@ -1589,7 +1618,8 @@ fn maintenance_exempt(path: &str) -> bool {
     ) || path.starts_with("/api/docs")
 }
 
-/// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（React 的 `style` 屬性）；
+/// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（sonner、Radix 在執行期插入 `<style>`，
+/// 評估與接受風險見 docs/ops/security-scan.md）；
 /// `blob:` 給語音播放與圖片預覽。圖片另外放行推薦書封的來源（S-06.3 §7.1）：Google Books、Open Library，
 /// 以及 Open Library 轉址後的 archive.org（CSP 也檢查轉址後的網域）。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
@@ -1602,6 +1632,10 @@ const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
 connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
 form-action 'self'";
+
+/// 只開語音對話要用的麥克風，其餘用不到的強大功能一律關閉（未列出的沿用瀏覽器預設，例如剪貼簿與自動播放）。
+const PERMISSIONS_POLICY: &str = "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), \
+serial=(), hid=(), midi=(), display-capture=(), accelerometer=(), gyroscope=(), magnetometer=()";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";

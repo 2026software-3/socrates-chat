@@ -32,11 +32,11 @@ describe('saved argument tree button', () => {
       http.post('/api/conversations/c1/argument-tree', async () => { posts++; await delay(30); return HttpResponse.json(state('pending'), { status: 202 }) }),
     )
     renderPage()
-    const button = await screen.findByRole('button', { name: '總結論證樹' })
+    const button = await screen.findByRole('button', { name: '查看邏輯樹' })
     expect(reads).toBe(0)
     expect(posts).toBe(0)
     await userEvent.click(button)
-    expect(await screen.findByText('正在產生論證樹…')).toBeInTheDocument()
+    expect(await screen.findByText('正在產生邏輯樹…')).toBeInTheDocument()
     expect(await screen.findByText('支持使用工具', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(posts).toBe(1)
     const dialog = screen.getByRole('dialog')
@@ -49,7 +49,7 @@ describe('saved argument tree button', () => {
   it('uses the current conversation title for a saved tree', async () => {
     server.use(http.get('/api/conversations/c1/argument-tree', () => HttpResponse.json(ready)))
     renderPage(true, 'Localized topic')
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/Localized topic/)).toBeInTheDocument()
     expect(within(dialog).getByText('支持使用工具')).toBeInTheDocument()
@@ -62,11 +62,11 @@ describe('saved argument tree button', () => {
       http.post('/api/conversations/c1/argument-tree', () => { posts++; return HttpResponse.json(state('pending')) }),
     )
     const first = renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
     await screen.findByText('支持使用工具')
     first.unmount()
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
     await screen.findByText('支持使用工具')
     expect(posts).toBe(0)
   })
@@ -78,10 +78,10 @@ describe('saved argument tree button', () => {
       http.post('/api/conversations/c1/argument-tree', () => { posts++; return HttpResponse.json(ready) }),
     )
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
-    expect(await screen.findByText('論證樹產生失敗，請重試。')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
+    expect(await screen.findByText('邏輯樹產生失敗，請重試。')).toBeInTheDocument()
     expect(posts).toBe(0)
-    await userEvent.click(screen.getByRole('button', { name: '重試產生論證樹' }))
+    await userEvent.click(screen.getByRole('button', { name: '重試產生邏輯樹' }))
     await screen.findByText('支持使用工具')
     expect(posts).toBe(1)
   })
@@ -93,7 +93,7 @@ describe('saved argument tree button', () => {
       http.post('/api/conversations/c1/argument-tree', () => { posts++; return apiError(429, 'ai_usage_exceeded') }),
     )
     renderPage()
-    await userEvent.dblClick(await screen.findByRole('button', { name: '總結論證樹' }))
+    await userEvent.dblClick(await screen.findByRole('button', { name: '查看邏輯樹' }))
     await waitFor(() => expect(posts).toBe(1))
     expect(await screen.findByRole('alert')).toHaveTextContent('AI')
   })
@@ -101,7 +101,7 @@ describe('saved argument tree button', () => {
   it('does not offer generation during an active conversation', async () => {
     renderPage(false)
     await screen.findByRole('textbox', { name: '訊息輸入' })
-    expect(screen.queryByRole('button', { name: '總結論證樹' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看邏輯樹' })).not.toBeInTheDocument()
   })
 
   it('keeps polling after the dialog is closed and shows the finished tree on reopen (S-20)', async () => {
@@ -111,11 +111,11 @@ describe('saved argument tree button', () => {
       http.post('/api/conversations/c1/argument-tree', () => HttpResponse.json(state('pending'), { status: 202 })),
     )
     renderPage()
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
-    await screen.findByText('正在產生論證樹…')
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
+    await screen.findByText('正在產生邏輯樹…')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3), { timeout: 5000 })
-    await userEvent.click(await screen.findByRole('button', { name: '總結論證樹' }))
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
     expect(await screen.findByText('支持使用工具')).toBeInTheDocument()
   })
 })

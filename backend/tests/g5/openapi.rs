@@ -100,7 +100,7 @@ async fn paginated_lists_document_limit_cursor_and_page_schema(pool: PgPool) {
         (
             "/api/activities",
             "ActivityPage",
-            vec!["limit", "cursor", "classroom_id", "archived"],
+            vec!["limit", "cursor", "classroom_id", "archived", "status"],
         ),
     ] {
         let op = &doc["paths"][path]["get"];
@@ -111,6 +111,12 @@ async fn paginated_lists_document_limit_cursor_and_page_schema(pool: PgPool) {
             .map(|p| p["name"].as_str().unwrap())
             .collect();
         assert_eq!(params, expected, "{path}");
+        if path == "/api/activities" {
+            assert_eq!(
+                doc["components"]["schemas"]["ActivityStatus"]["enum"],
+                json!(["draft", "published", "closed"])
+            );
+        }
         assert_eq!(
             op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
             format!("#/components/schemas/{schema}"),

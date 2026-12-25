@@ -232,12 +232,12 @@ async fn progress_follows_the_same_rules_as_the_awards(pool: PgPool) {
     let reward = NonZeroU32::new(50).unwrap();
     let entry = Entry::award(me, reward, "task_reward", Source::Task, "synthetic:1");
     assert!(points::record(&mut tx, &entry).await.unwrap());
-    achievements::record_first_task_reward_in_tx(&mut tx, me)
+    achievements::record_task_reward_in_tx(&mut tx, me)
         .await
         .unwrap();
     let entry = Entry::purchase(me, "part_purchase", "synthetic_part", 0);
     assert!(points::record(&mut tx, &entry).await.unwrap());
-    achievements::record_first_character_part_in_tx(&mut tx, me)
+    achievements::record_part_purchase_in_tx(&mut tx, me)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -251,12 +251,65 @@ async fn progress_follows_the_same_rules_as_the_awards(pool: PgPool) {
     };
     assert_eq!(
         by_type("completed_conversations"),
-        [(4, vec![1]), (4, vec![])]
+        [(4, vec![1]), (4, vec![]), (4, vec![])]
     );
-    assert_eq!(by_type("consecutive_days"), [(3, vec![1])]);
+    assert_eq!(by_type("consecutive_days"), [(3, vec![1]), (3, vec![])]);
     assert_eq!(by_type("first_task_claim"), [(1, vec![1])]);
     assert_eq!(by_type("first_purchase"), [(1, vec![1])]);
     assert_eq!(by_type("dimension_score"), [(0, vec![])]);
+    assert_eq!(by_type("distinct_topics"), [(0, vec![])]);
+    assert_eq!(by_type("all_dimensions_score"), [(0, vec![])]);
+    assert_eq!(by_type("task_claims"), [(1, vec![])]);
+    assert_eq!(
+        by_type("part_purchases"),
+        [(0, vec![])],
+        "a free part is not bought with points"
+    );
+}
+
+#[sqlx::test]
+async fn catalogue_has_the_twelve_specified_achievements_and_twenty_levels(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let list = catalogue(&app, &a.student).await;
+    let summary: Vec<(&str, &str, Vec<i64>)> = list
+        .iter()
+        .map(|item| {
+            let levels = item["levels"].as_array().unwrap();
+            assert!(levels.iter().all(|level| level["points"] == 10));
+            (
+                item["id"].as_str().unwrap(),
+                item["condition_type"].as_str().unwrap(),
+                levels
+                    .iter()
+                    .map(|level| level["threshold"].as_i64().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("first_dialogue", "completed_conversations", vec![1]),
+            ("dialogue_path", "completed_conversations", vec![5, 20, 50]),
+            ("sharp_reasoner", "dimension_score", vec![5]),
+            ("three_day_streak", "consecutive_days", vec![3]),
+            ("first_task_reward", "first_task_claim", vec![1]),
+            ("first_character_part", "first_purchase", vec![1]),
+            ("steady_thinker", "consecutive_days", vec![7, 14, 30]),
+            ("hundred_dialogues", "completed_conversations", vec![100]),
+            ("wide_explorer", "distinct_topics", vec![10]),
+            ("all_rounder", "all_dimensions_score", vec![4]),
+            ("task_regular", "task_claims", vec![10, 30, 60]),
+            ("style_collector", "part_purchases", vec![3, 8, 15]),
+        ]
+    );
+    let explorer = find(&list, "wide_explorer").unwrap();
+    assert_eq!(
+        explorer["name"],
+        json!({"zh_tw": "廣泛涉獵", "en": "Wide Explorer", "es": "Mente curiosa"})
+    );
+    assert_eq!(explorer["description"]["zh_tw"], "完成 {n} 個不同題目");
 }
 
 #[sqlx::test]
@@ -287,6 +340,12 @@ async fn dimension_progress_is_the_best_score_that_can_be_awarded(pool: PgPool) 
             .clone()
     };
     assert_eq!(progress(catalogue(&app, &a.student).await), 4);
+    let list = catalogue(&app, &a.student).await;
+    assert_eq!(
+        find(&list, "all_rounder").unwrap()["progress"],
+        0,
+        "the lowest dimension of the best conversation"
+    );
 
     // 分數存在對話上，刪除對話後只剩仍存在的對話（S-07.3 5.4）。
     sqlx::query("DELETE FROM conversations WHERE id = $1")
