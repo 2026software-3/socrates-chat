@@ -50,25 +50,23 @@ async fn classroom_owner_then_system_then_env_and_no_cross_teacher_usage(pool: P
         .unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = calls.clone();
-    let app = Router::new().route(
-        "/",
-        get(move |h: HeaderMap| {
-            let id = h
-                .get("x-goog-api-key")
-                .or_else(|| h.get("x-subscription-token"))
-                .unwrap()
-                .to_str()
-                .unwrap();
-            seen.lock().unwrap().push(id.to_owned());
-            let code = match id {
-                "owner" => StatusCode::UNAUTHORIZED,
-                "system" => StatusCode::TOO_MANY_REQUESTS,
-                "env" | "brave" => StatusCode::OK,
-                _ => panic!("wrong key"),
-            };
-            async move { (code, Json(json!({"totalItems":0,"web":{"results":[]}}))) }
-        }),
-    );
+    let app = Router::new().fallback(get(move |uri: axum::http::Uri, h: HeaderMap| {
+        assert_eq!(uri.path(), "/");
+        let id = h
+            .get("x-goog-api-key")
+            .or_else(|| h.get("x-subscription-token"))
+            .unwrap()
+            .to_str()
+            .unwrap();
+        seen.lock().unwrap().push(id.to_owned());
+        let code = match id {
+            "owner" => StatusCode::UNAUTHORIZED,
+            "system" => StatusCode::TOO_MANY_REQUESTS,
+            "env" | "brave" => StatusCode::OK,
+            _ => panic!("wrong key"),
+        };
+        async move { (code, Json(json!({"totalItems":0,"web":{"results":[]}}))) }
+    }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
