@@ -1,6 +1,6 @@
-import { Ajv2020 } from 'ajv/dist/2020'
+import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { ErrorObject, ValidateFunction } from 'ajv'
-import openapi from '../../../docs/api/openapi.json'
+import openapi from '../../../docs/api/openapi.json' with { type: 'json' }
 
 type Content = Record<string, unknown>
 type Operation = {

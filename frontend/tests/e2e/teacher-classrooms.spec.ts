@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
-async function openList(page: Page, scenario: 'management' | 'error-then-empty') {
+async function openList(page: Page, scenario: 'management' | 'long-text' | 'error-then-empty') {
   await page.evaluate((value) => sessionStorage.setItem('e2e-classrooms-scenario', value), scenario)
   await page.goto('/teacher/classrooms')
 }
@@ -50,6 +50,12 @@ test('matches the responsive list and supports keyboard switching', async ({ pag
   const createCard = page.getByRole('tabpanel').getByRole('button', { name: '建立教室', exact: true })
   await expect(card(page, '合成 A 班')).toBeVisible()
   await expect(card(page, '合成 A 班').getByRole('link')).toHaveCount(1)
+  for (const text of ['56 位學生', '2 個進行中活動', '下個截止 11/26']) {
+    await expect(card(page, '合成 A 班').getByText(text, { exact: true })).toBeVisible()
+  }
+  await expect(card(page, '合成 B 班').getByText('0 位學生', { exact: true })).toBeVisible()
+  await expect(card(page, '合成 B 班').getByText('0 個進行中活動', { exact: true })).toBeVisible()
+  await expect(card(page, '合成 B 班').getByText(/下個截止/)).toHaveCount(0)
   const enter = card(page, '合成 A 班').getByRole('link', { name: '進入教室' })
   await expect(enter.locator('svg.lucide-arrow-right')).toHaveAttribute('aria-hidden', 'true')
   const boxes = await page.getByRole('article').evaluateAll((cards) => cards.map((item) => {
@@ -95,8 +101,40 @@ test('matches the responsive list and supports keyboard switching', async ({ pag
   await expect(view).toHaveAttribute('href', /104$/)
   await expect(view.locator('svg.lucide-arrow-right')).toHaveAttribute('aria-hidden', 'true')
   await expect(createCard).toHaveCount(0)
+  for (const text of ['42 位學生', '2 個進行中活動', '下個截止 11/26', '已封存（唯讀）']) {
+    await expect(card(page, '合成封存班').getByText(text, { exact: true })).toBeVisible()
+  }
   await expectNoHorizontalOverflow(page)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'classrooms-archived.png')
 })
+
+for (const [lang, students] of [['zh-TW', '123456 位學生'], ['en', 'Students: 123456'], ['es', 'Estudiantes: 123456']] as const) {
+  test(`keeps long text inside equal-height cards in ${lang}`, async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await openList(page, 'long-text')
+    if (lang !== 'zh-TW') {
+      await page.getByRole('banner').getByRole('button', { name: /合成教師/ }).click()
+      await page.getByLabel('語言').selectOption(lang)
+      await page.keyboard.press('Escape')
+    }
+    await expect(page.getByText(students, { exact: true })).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+
+    const cards = await page.getByRole('article').evaluateAll((items) => items.map((item) => {
+      const { right, y, height } = item.getBoundingClientRect()
+      const content = [...item.querySelectorAll('h2, p, span, a, button')]
+      return { y, height, overflow: Math.max(...content.map((node) => node.getBoundingClientRect().right)) - right }
+    }))
+    expect(cards).toHaveLength(3)
+    for (const { y, height, overflow } of cards) {
+      expect(overflow, 'content past the right edge of the card').toBeLessThanOrEqual(0)
+      for (const other of cards.filter((item) => item.y === y)) expect(other.height).toBeCloseTo(height, 0)
+    }
+    await expectNoHorizontalOverflow(page)
+    await expectNoA11yViolations(page)
+  })
+}
 
 test('creates, edits, archives, restores and deletes a classroom', async ({ page, loginAs }) => {
   await loginAs('teacher')

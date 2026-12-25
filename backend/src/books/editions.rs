@@ -114,5 +114,6 @@ pub(crate) async fn import(
         .await?
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
+    super::recommendations::schedule(&state, id);
     Ok(Json(work))
 }

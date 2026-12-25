@@ -5,6 +5,7 @@ mod ai_jobs_active;
 mod announcements;
 mod api_rate_limit;
 mod argument_tree_provider;
+mod authz_matrix;
 mod book_works;
 mod classroom_ai_routing;
 mod conversation_activity_title;

@@ -612,80 +612,94 @@ pub fn scrub_visible(text: &str) -> String {
     BARE_ID.replace_all(text, "").into_owned()
 }
 
-fn scrub_visible_owned(text: String) -> String {
-    let bytes = text.as_bytes();
-    let maybe_ann = has_annotation_hint(bytes);
-    let maybe_id = has_bare_id_hint(bytes);
-    if !maybe_ann && !maybe_id {
-        return text;
-    }
-    scrub_visible(&text)
-}
-
 /// 括號最長暫存長度（字元）；超過就不再等它閉合，直接放行。
 const MAX_HELD_SPAN: usize = 80;
 
 /// 串流版 [`scrub_visible`]：代號或標註可能被切在兩個 chunk 之間，所以把結尾「可能還沒寫完」的部分
-/// 先留著，等下一段或 [`ReplyFilter::finish`] 再處理。每段送出的文字合起來等於整段 `scrub_visible`。
+/// 先留著，等下一段或 [`ReplyFilter::finish`] 再處理。每段送出的文字合起來等於整段 `scrub_visible`，
+/// 只有超過 [`MAX_HELD_SPAN`] 的標註例外。
 #[derive(Default)]
 pub struct ReplyFilter {
-    pending: String,
+    /// 還可能屬於標註的原文
+    raw: String,
+    /// 標註已拿掉、結尾還可能是代號的文字
+    unmarked: String,
+    /// 上一段放行的文字以 ASCII 英數字或底線結尾，緊接著的 `d3` 就不是代號
+    after_word: bool,
 }
 
 impl ReplyFilter {
     pub fn push(&mut self, chunk: &str) -> String {
-        if self.pending.is_empty() && !chunk.is_empty() {
-            let bytes = chunk.as_bytes();
-            let last = bytes[bytes.len() - 1];
-            let safe_tail = !matches!(last, b' ' | b'\t' | b'd' | b'1'..=b'6');
-            if safe_tail && !has_annotation_hint(bytes) && !has_bare_id_hint(bytes) {
-                return chunk.to_owned();
-            }
-        }
-        self.pending.push_str(chunk);
-        let cut = self.safe_cut();
-        if cut == 0 {
-            return String::new();
-        }
-        if cut == self.pending.len() {
-            let ready = std::mem::take(&mut self.pending);
-            return scrub_visible_owned(ready);
-        }
-        let rest = self.pending.split_off(cut);
-        let ready = std::mem::replace(&mut self.pending, rest);
-        scrub_visible_owned(ready)
-    }
-
-    pub fn finish(self) -> String {
-        scrub_visible_owned(self.pending)
-    }
-
-    /// 可以放行的前綴長度（位元組）。
-    fn safe_cut(&self) -> usize {
-        let buf = self.pending.as_str();
-        let mut cut = buf.len();
-        // 1. 還沒閉合的括號：整段留著，直到閉合或超過長度上限
-        if let Some(open) = buf.rfind(['（', '('])
-            && !buf[open..].contains(['）', ')'])
-            && buf[open..].chars().count() <= MAX_HELD_SPAN
+        if self.raw.is_empty()
+            && self.unmarked.is_empty()
+            && let Some(&last) = chunk.as_bytes().last()
+            && !matches!(last, b' ' | b'\t' | b'd' | b'1'..=b'6')
+            && !has_annotation_hint(chunk.as_bytes())
+            && !has_bare_id_hint(chunk.as_bytes())
         {
-            cut = open;
+            self.after_word = is_word_byte(last);
+            return chunk.to_owned();
         }
-        // 2. 結尾的空白先留著：下一段若是代號，代號前面的空白要一起拿掉
-        let head = buf[..cut].trim_end_matches([' ', '\t']);
-        cut = head.len();
-        // 3. 結尾的「d」或「d1–d6」可能是代號的一部分（連同前面一個空白）
-        let tail_len = head
-            .strip_suffix(|c| ('1'..='6').contains(&c))
-            .and_then(|h| h.strip_suffix('d'))
-            .map(|h| (h, 2))
-            .or_else(|| head.strip_suffix('d').map(|h| (h, 1)))
-            .filter(|(h, _)| !h.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
-            .map(|(h, n)| n + usize::from(h.ends_with([' ', '\t'])));
-        if let Some(n) = tail_len {
-            cut -= n;
+        self.raw.push_str(chunk);
+        self.unmark(annotation_cut(&self.raw));
+        self.release(bare_id_cut(&self.unmarked, self.after_word))
+    }
+
+    pub fn finish(mut self) -> String {
+        self.unmark(self.raw.len());
+        self.release(self.unmarked.len())
+    }
+
+    fn unmark(&mut self, cut: usize) {
+        self.unmarked
+            .push_str(&ANNOTATION.replace_all(&self.raw[..cut], ""));
+        self.raw.drain(..cut);
+    }
+
+    fn release(&mut self, cut: usize) -> String {
+        let Some(&last) = self.unmarked.as_bytes()[..cut].last() else {
+            return String::new();
+        };
+        // 補一個字元代表前文，`\b` 才判斷得出開頭的 `d3` 是不是接在英數字後面
+        let context = if self.after_word { "x" } else { "" };
+        let ready = format!("{context}{}", &self.unmarked[..cut]);
+        self.unmarked.drain(..cut);
+        self.after_word = is_word_byte(last);
+        BARE_ID.replace_all(&ready, "")[context.len()..].to_owned()
+    }
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// 不會再變成標註一部分的前綴長度（位元組）。
+fn annotation_cut(raw: &str) -> usize {
+    // 標註到第一個右括號為止，所以只看最後一個右括號之後；括號可能巢狀，要從最外層開始留
+    let tail = raw.rfind(['）', ')']).map_or(0, |i| i + 1);
+    let tail = raw.ceil_char_boundary(tail);
+    let open = raw[tail..]
+        .match_indices(['（', '('])
+        .map(|(i, _)| tail + i)
+        .find(|&i| raw[i..].chars().count() <= MAX_HELD_SPAN);
+    // 標註前的空白要一起拿掉，先留著
+    raw[..open.unwrap_or(raw.len())]
+        .trim_end_matches([' ', '\t'])
+        .len()
+}
+
+/// 不會再變成代號一部分的前綴長度（位元組）。
+fn bare_id_cut(text: &str, after_word: bool) -> usize {
+    let head = text.trim_end_matches([' ', '\t']);
+    let before = head
+        .strip_suffix(|c| ('1'..='6').contains(&c))
+        .and_then(|h| h.strip_suffix('d'))
+        .or_else(|| head.strip_suffix('d'));
+    match before {
+        Some(h) if !h.as_bytes().last().map_or(after_word, |&b| is_word_byte(b)) => {
+            h.strip_suffix([' ', '\t']).unwrap_or(h).len()
         }
-        cut
+        _ => head.len(),
     }
 }
 
@@ -1277,17 +1291,24 @@ mod tests {
 
     #[test]
     fn reply_filter_equals_whole_text_scrub_for_every_split_point() {
-        let text = "我聽到你說要標註（關鍵詞：標註、課程）。像（d3）這類條件，d2 與 d4 呢？例如（考試）可以嗎？";
-        let whole = scrub_visible(text);
-        let indices: Vec<usize> = text
-            .char_indices()
-            .map(|(i, _)| i)
-            .chain([text.len()])
-            .collect();
-        for &a in &indices {
-            for &b in indices.iter().filter(|&&b| b >= a) {
-                let pieces = [&text[..a], &text[a..b], &text[b..]];
-                assert_eq!(stream(&pieces), whole, "split at {a}/{b}");
+        for text in [
+            "我聽到你說要標註（關鍵詞：標註、課程）。像（d3）這類條件，d2 與 d4 呢？例如（考試）可以嗎？",
+            // 以下由 fuzzing 找到：標註裡還有括號、代號前後緊接英數字
+            "你說（關鍵詞：AI（人工智慧）、課程）對嗎？",
+            "看（例如 (keywords: exam) 這題",
+            "型號 Ad3 與 d3（關鍵詞：公平）3 不是代號",
+        ] {
+            let whole = scrub_visible(text);
+            let indices: Vec<usize> = text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([text.len()])
+                .collect();
+            for &a in &indices {
+                for &b in indices.iter().filter(|&&b| b >= a) {
+                    let pieces = [&text[..a], &text[a..b], &text[b..]];
+                    assert_eq!(stream(&pieces), whole, "split at {a}/{b}");
+                }
             }
         }
     }

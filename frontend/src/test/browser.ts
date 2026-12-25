@@ -14,7 +14,7 @@ import { TOPIC_BANK_SCENARIO } from '@/test/e2e-topic-bank-data'
 import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, Classroom, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
+import type { Available, ClassroomListItem, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
@@ -61,8 +61,8 @@ function consumeFailOnce(pathname: string) {
 
 const CREATED = '2026-09-01T00:00:00Z'
 
-const CLASSROOMS: Classroom[] = [
-  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
+const CLASSROOMS: ClassroomListItem[] = [
+  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED, ai_model_missing: false, student_count: 32, active_activity_count: 1, next_closes_at: null },
 ]
 
 const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProgress, TopicProgress] }] } = {
@@ -608,7 +608,7 @@ export function startWorker() {
   const activitiesScenario = sessionStorage.getItem('e2e-activities-scenario')
   if (activitiesScenario) mockClassroomActivities(worker, activitiesScenario)
   const classroomScenario = sessionStorage.getItem('e2e-classrooms-scenario')
-  if (classroomScenario === 'management' || classroomScenario === 'error-then-empty') {
+  if (classroomScenario === 'management' || classroomScenario === 'long-text' || classroomScenario === 'error-then-empty') {
     mockClassrooms(worker, classroomScenario)
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')

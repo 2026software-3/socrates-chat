@@ -7,6 +7,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, Uri},
 };
+use serde_json::{Value, json};
 use socrates_chat_backend::{
     AppState,
     ai::{AiError, AiProvider, AiRequest, AiStream},
@@ -68,15 +69,21 @@ impl Env {
             // 放寬限流，否則大部分請求會停在 429
             config.ai_usage_max = 1_000_000_000;
             config.login_rate_burst = u32::MAX;
+            config.api_limits = common::unlimited_api();
             // 沒設定時供應商金鑰相關端點一律回 503
             let cipher =
                 KeyCipher::parse("fuzz:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
             config.teacher_key_cipher = Some(Arc::new(cipher));
-            let state = AppState::new(pool, config, Arc::new(common::FakeIdentity), Arc::new(NoAi))
-                .with_book_source(Arc::new(NoBooks));
+            let state = AppState::new(
+                pool.clone(),
+                config,
+                Arc::new(common::FakeIdentity),
+                Arc::new(NoAi),
+            )
+            .with_book_source(Arc::new(NoBooks));
             let app = app(state);
             let actors = common::seed_actors(&app).await;
-            let placeholders = seed(&app, &actors).await;
+            let placeholders = seed(&app, &actors, &pool).await;
             (app, actors, placeholders)
         });
         Self {
@@ -106,12 +113,14 @@ impl Env {
     /// 送出請求。任何輸入都不該讓後端回 5xx；handler panic 則由 libFuzzer 的 hook 直接中止。
     pub fn send(&self, req: Request<Body>) -> StatusCode {
         let what = format!("{} {}", req.method(), req.uri());
-        let status = self
-            .rt
-            .block_on(self.app.clone().oneshot(req))
-            .unwrap()
-            .status();
+        let res = self.rt.block_on(self.app.clone().oneshot(req)).unwrap();
+        let status = res.status();
         assert!(!status.is_server_error(), "{what} returned {status}");
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            // 被全站限流擋下就到不了 handler，繼續跑只會得到假的「沒有問題」
+            let body = self.rt.block_on(common::text_body(res));
+            assert!(!body.contains("\"rate_limited\""), "{what} was throttled");
+        }
         status
     }
 }
@@ -142,30 +151,67 @@ async fn fresh_database(name: &str) -> PgPool {
     pool
 }
 
+async fn created(app: &Router, cookie: &str, path: &str, body: Value) -> Value {
+    let req = common::json_req("POST", path, Some(cookie), Some(body));
+    let res = common::send(app, req).await;
+    assert!(
+        res.status().is_success(),
+        "seeding {path}: {}",
+        res.status()
+    );
+    common::json_body(res).await
+}
+
+async fn listed(app: &Router, cookie: &str, path: &str) -> Value {
+    common::json_body(common::send(app, common::get(path, Some(cookie))).await).await
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().expect("seeded id").to_owned()
+}
+
 /// 被修改的物件與被引用的物件分開，封存或停用前者不會讓其他請求都被擋下。
-async fn seed(app: &Router, actors: &common::Actors) -> Vec<(&'static str, String)> {
+async fn seed(app: &Router, actors: &common::Actors, pool: &PgPool) -> Vec<(&'static str, String)> {
+    let (admin, teacher) = (actors.admin.as_str(), actors.teacher.as_str());
     let topic = common::create_topic(app, actors, "電車難題").await;
     let activity = common::publish_activity(app, actors, "第一週", &topic).await;
-    let res = common::send(
-        app,
-        common::json_req(
-            "POST",
-            "/api/books",
-            Some(&actors.teacher),
-            Some(serde_json::json!({"title": "正義"})),
-        ),
+    let conversation = common::start_from_activity(app, &actors.student, &activity).await;
+    common::seed_student_message(pool, &conversation, "合成訊息").await;
+    let message: uuid::Uuid = sqlx::query_scalar("SELECT id FROM messages LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let student: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM users WHERE email = 'student@example.com'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled)
+         VALUES ('synthetic_part', '測試部件', 'Test part', 'Pieza de prueba', 0, true)",
     )
-    .await;
-    assert_eq!(res.status(), StatusCode::CREATED);
-    let book = common::json_body(res).await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    .execute(pool)
+    .await
+    .unwrap();
+    let book = created(app, teacher, "/api/books", json!({"title": "正義"})).await;
+    let edit_book = created(app, teacher, "/api/books", json!({"title": "論自由"})).await;
+    let key = |n| json!({"provider": "openai", "key": format!("sk-synthetic-{n}-1111-2222-3333")});
+    let teacher_key = created(app, teacher, "/api/teacher/keys", key(1)).await;
+    let system_key = created(app, admin, "/api/admin/system-ai/keys", key(2)).await;
+    let complaint = json!({"category": "other", "description": "合成"});
+    let req = common::json_req("POST", "/api/complaints", Some(teacher), Some(complaint));
+    assert!(common::send(app, req).await.status().is_success());
+    let notice = json!({"kind": "general", "text_zh_tw": "公告"});
+    let announcement = created(app, admin, "/api/admin/announcements", notice).await;
+    let node = json!({"name": "種子", "realtime_url": "ws://127.0.0.1:9/v1", "max_sessions": 1});
+    let voice_node = created(app, admin, "/api/admin/voice-nodes", node).await;
+    let service = json!({"name": "種子", "kind": "asr", "url": "http://127.0.0.1:9/v1"});
+    let service_node = created(app, admin, "/api/admin/voice-service-nodes", service).await;
     vec![
         ("{classroom}", actors.classroom.clone()),
         (
             "{edit_classroom}",
-            common::create_classroom(app, &actors.teacher, "修改用").await,
+            common::create_classroom(app, teacher, "修改用").await,
         ),
         (
             "{edit_topic}",
@@ -175,12 +221,24 @@ async fn seed(app: &Router, actors: &common::Actors) -> Vec<(&'static str, Strin
             "{edit_activity}",
             common::create_activity(app, actors, "修改用", &topic).await,
         ),
-        (
-            "{conversation}",
-            common::start_from_activity(app, &actors.student, &activity).await,
-        ),
+        ("{conversation}", conversation),
+        ("{message}", message.to_string()),
+        ("{student}", student.to_string()),
         ("{topic}", topic),
         ("{activity}", activity),
-        ("{book}", book),
+        ("{book}", text(&book["id"])),
+        ("{work}", text(&book["work_id"])),
+        ("{edit_book}", text(&edit_book["id"])),
+        ("{edit_work}", text(&edit_book["work_id"])),
+        ("{key}", text(&teacher_key["id"])),
+        ("{system_key}", text(&system_key["id"])),
+        ("{announcement}", text(&announcement["id"])),
+        (
+            "{complaint}",
+            text(&listed(app, admin, "/api/admin/complaints").await[0]["id"]),
+        ),
+        ("{part}", "synthetic_part".to_owned()),
+        ("{voice_node}", text(&voice_node["node"]["id"])),
+        ("{service_node}", text(&service_node["id"])),
     ]
 }

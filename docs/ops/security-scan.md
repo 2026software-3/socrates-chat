@@ -61,11 +61,11 @@ docker compose -f docker-compose.scan.yml down -v
 
 ## 4. 針對特定分支（例如 `staging` 或 `prod`）發布弱掃映像
 
-`.github/workflows/image.yml` 會在 `main` 推送或手動觸發時建立並推送映像到 `ghcr.io/2026software-3/socrates-chat`。若要測試特定分支（例如 `deploy/msi-cubi-staging` 或 `deploy/msi-cubi-intel`）的快照：
+映像在 `ghcr.io/2026software-3/socrates-chat`，各標籤的意義見 [release-pipeline.md](release-pipeline.md#映像標籤)。掃 staging 用 `:staging`，掃正式版用 `:latest` 或 `:vYYYY.MM.DD`，不必另外建置。若要測試其他分支的快照：
 
 1. 在 GitHub Actions 找到 **Distroless image (GHCR)** workflow，點 **Run workflow**。
-2. 選擇目標分支，於 `tag` 填入自訂標籤（例如 `staging` 或 `prod`），勾選 `push: true`。
-3. 建置與 smoke test 通過後，組員端改用該標籤啟動：
+2. 選擇目標分支，於 `tag` 填入自訂標籤（不要用 `staging`、`latest` 等既有標籤，例如 `scan-my-branch`），勾選 `push: true`。
+3. 建置與 smoke test 通過後，組員端改用該標籤啟動（以 staging 為例）：
    ```bash
    SCAN_APP_IMAGE=ghcr.io/2026software-3/socrates-chat:staging \
      docker compose -f docker-compose.scan.yml pull
@@ -125,7 +125,7 @@ SCAN_DEMO_MODE=true docker compose -f docker-compose.scan.yml up -d
 2. `prepare.py` 登入該身分、建立測試用的教室／題目／書目等，產生 `zap-work/openapi-<身分>.json`。刪除、合併、封存類的端點各用一份專用資料。
 3. ZAP 以該身分的 `sid` 與 `Origin` 掃描；`zap_coverage.py` 統計回應。
 
-不掃的端點列在 `prepare.py` 的 `EXCLUDED`：登入／登出（限流或使 `sid` 失效）、SSE／WebSocket、會呼叫外部服務的端點，以及會讓整站回 503 的維護模式。身分不符固定回 403 的端點也不掃，權限由後端的授權測試涵蓋。
+不掃的端點列在 `prepare.py` 的 `EXCLUDED`：登入／登出（限流或使 `sid` 失效）、SSE／WebSocket、會呼叫外部服務的端點，以及會讓整站回 503 的維護模式。身分不符固定回 403 的端點也不掃，權限由後端的[授權矩陣](verification.md#授權矩陣)涵蓋。
 
 #### 判讀結果
 
@@ -133,10 +133,10 @@ SCAN_DEMO_MODE=true docker compose -f docker-compose.scan.yml up -d
 
 - **先看腳本最後印的 `FAIL-NEW`**：這是 `baseline.tsv` 以外的發現數，大於 0 時結束碼為 1。不要看 ZAP 自己印的 `FAIL-NEW`，沒有逐條設定規則等級時它一律是 0。
 - **確認是誤判才加進 [`baseline.tsv`](../../scripts/security-scan/baseline.tsv)**，並寫明理由。它以「規則編號＋名稱」忽略該規則的所有位置；5xx 不要加。
-- **再看 `operations_reached`／`operations`**：有多少端點至少成功一次。沒成功過的列在 `never_succeeded`，代表只測到輸入驗證。
+- **再看 `operations_reached`／`operations`**：有多少端點至少成功一次。低於 80% 時腳本會判定失敗，因為這時「沒有發現」不可信。沒成功過的列在 `never_succeeded`，代表只測到輸入驗證。
 - **`success_ratio` 不會接近 100%**：ZAP 每次把一個參數換成攻擊字串，UUID、列舉值被換掉後本來就該回 4xx。這個值適合跟上一次比，突然掉下來通常是範例值過期。
 - **5xx 要逐一查**：ZAP 列為低風險，`findings.py` 會當成新發現；次數看 `status_codes`。
-- 結果只代表 ZAP 內建規則沒有發現問題，不涵蓋 AI 對話、語音，也不檢查跨帳號存取等商業邏輯。
+- 結果只代表 ZAP 內建規則沒有發現問題，不涵蓋 AI 對話、語音，也不檢查跨帳號存取等商業邏輯（由[授權矩陣](verification.md#授權矩陣)負責）。
 
 API 新增或改了必填欄位時，要同步更新 `prepare.py` 的範例值；它啟動時會列出因為沒有可用資料而略過的端點。
 
@@ -150,7 +150,7 @@ API 新增或改了必填欄位時，要同步更新 `prepare.py` 的範例值�
 | 在 Actions 頁手動執行 | 選擇的分支 | 標紅 |
 | 替 PR 加上 `zap-scan` 標籤 | 該 PR（要重掃就移除標籤再加回） | 標紅 |
 
-報告在該次執行的 artifact `zap-reports`，保留 14 天。掃描沒有完成也會標紅，但不開 issue。本 repo 是公開的，artifact 與 issue 也是公開的。
+報告在該次執行的 artifact `zap-reports`，保留 14 天。掃描沒有完成也會標紅，夜間執行時同樣開 issue。本 repo 是公開的，artifact 與 issue 也是公開的。
 
 ### 5.4 單獨驗證 CSRF 與登入限流
 

@@ -1,3 +1,5 @@
+pub(crate) mod book_openai;
+pub mod embeddings;
 pub mod genai_provider;
 pub mod job_store;
 pub mod jobs;
@@ -1769,7 +1771,9 @@ impl AiProvider for OpenAiProvider {
                 "input":[{"role":"user","content":input}],
                 "text":{"format":{"type":"json_schema","name":req.name,"strict":true,"schema":req.schema}}
             });
-            if let Some(effort) = &self.reasoning_effort {
+            if crate::books::recommendations::low_selection_effort(&req, &target.model) {
+                body["reasoning"] = serde_json::json!({"effort":"low"});
+            } else if let Some(effort) = &self.reasoning_effort {
                 body["reasoning"] = serde_json::json!({"effort":effort});
             }
             let is_last_model = index == last;
