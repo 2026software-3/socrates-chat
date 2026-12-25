@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2 } from 'lucide-react'
+import { Archive, CalendarClock, Eye, ListChecks, Pencil, RotateCcw, Send, Square, Trash2, Users } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { NameConfirmDialog } from '@/components/name-confirm-dialog'
@@ -12,6 +12,7 @@ import { Meta } from '@/components/vedute/meta'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Select } from '@/components/vedute/select'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
+import { StackBar } from '@/components/vedute/stack-bar'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -19,7 +20,7 @@ import { Textarea } from '@/components/vedute/textarea'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
-import type { Activity, ActivityStatus, Classroom, Topic } from '@/lib/types'
+import type { Activity, ActivityStatus, Classroom, ListedActivity, Topic } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 import { TopicListField } from './topic-list-field'
 
@@ -201,6 +202,34 @@ function ActivityForm({
 const ACTIVITY_VIEWS = ['all', 'published', 'draft', 'closed', 'archived'] as const
 type ActivityView = (typeof ACTIVITY_VIEWS)[number]
 
+/** Figma E31：人數圖示＋96×8 長條＋「22／28」；草稿還不能參與，顯示「—」與空長條。 */
+function Participation({ activity }: { activity: ListedActivity }) {
+  const t = useT()
+  const { status, students_participating: count, students_total: total } = activity
+  const draft = status === 'draft'
+  return (
+    <Meta
+      variant="bibliographic"
+      icon={Users}
+      value={(
+        <span className="inline-flex items-center gap-1.5">
+          <StackBar
+            size="sm"
+            showLegend={false}
+            ariaLabel={draft ? t('teacher.activities.participationDraft') : t('teacher.activities.participation', { count, total })}
+            segments={draft ? [] : [
+              { label: 'participating', value: count, tone: 'caeruleum' },
+              { label: 'remaining', value: total - count, tone: 'track' },
+            ]}
+            className="w-24 shrink-0"
+          />
+          <span aria-hidden="true">{draft ? '—' : t('teacher.activities.participationRatio', { count, total })}</span>
+        </span>
+      )}
+    />
+  )
+}
+
 function ActivityRow({
   activity,
   numeral,
@@ -215,7 +244,7 @@ function ActivityRow({
   href,
 }: {
   href?: string
-  activity: Activity
+  activity: ListedActivity
   numeral: number
   topicById: ReadonlyMap<string, Topic>
   busy: boolean
@@ -271,6 +300,7 @@ function ActivityRow({
       meta={(
         <>
           {schedule ? <Meta variant="bibliographic" icon={CalendarClock} value={schedule} /> : null}
+          <Participation activity={activity} />
           {/* Figma 的列只有截止與參與；題目與說明是既有功能（F-29.1），收成一行 Data/Meta 與一行小字保留 */}
           {activity.topic_ids.length > 0 ? (
             <Meta
@@ -341,7 +371,7 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
     : writableRooms.some((r) => r.id === roomId)
       ? roomId
       : writableRooms[0]?.id
-  // Figma E31：全部／進行中／草稿／已結束 四個頁籤（API 沒有狀態篩選，就地篩已載入的活動），已封存另取一份清單
+  // Figma E31：全部／進行中／草稿／已結束 四個頁籤，已封存另外一頁；每頁各向後端取自己的清單
   const [view, setView] = useState<ActivityView>('all')
   const showArchived = view === 'archived'
   const [deleting, setDeleting] = useState<Activity>()
@@ -350,8 +380,8 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
   const listParams = new URLSearchParams()
   if (classroomId) listParams.set('classroom_id', classroomId)
   if (showArchived) listParams.set('archived', 'true')
-  const list = usePagedFetch<Activity>(`/api/activities${listParams.size ? `?${listParams}` : ''}`)
-  const shown = view === 'all' || view === 'archived' ? list.items : list.items?.filter((a) => a.status === view)
+  if (view !== 'all' && view !== 'archived') listParams.set('status', view)
+  const list = usePagedFetch<ListedActivity>(`/api/activities${listParams.size ? `?${listParams}` : ''}`)
   // /api/topics 列出全部題目；只提供啟用中的題目，與學生端目錄一致
   const available = useFetch<Topic[]>('/api/topics')
   const topics = useMemo(() => (available.data ?? []).filter((tp) => tp.is_active), [available.data])
@@ -472,14 +502,14 @@ export function ActivitiesPanel({ classroomId, detailBase }: { classroomId?: str
               </SkeletonRegion>
             ) : null}
             {list.error ? <ActivityError error={list.error} onRetry={list.reload} /> : null}
-            {shown?.length === 0 ? (
+            {list.items?.length === 0 ? (
               <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">
-                {t(showArchived ? 'teacher.activities.emptyArchived' : list.items?.length ? 'teacher.activities.emptyFilter' : 'teacher.activities.empty')}
+                {t(showArchived ? 'teacher.activities.emptyArchived' : view === 'all' ? 'teacher.activities.empty' : 'teacher.activities.emptyFilter')}
               </p>
             ) : null}
-            {shown && shown.length > 0 ? (
+            {list.items && list.items.length > 0 ? (
               <ul aria-label={t('teacher.activities.listHeading')} className="space-y-3">
-                {shown.map((a, index) => (
+                {list.items.map((a, index) => (
                   <li key={a.id}>
                     <ActivityRow
                       activity={a}
