@@ -41,7 +41,9 @@ B–D 目標三至五本，證據不足可少提或不提。C、D 最多增加�
 
 ## 推薦與查核
 
-設定 BOOK_EMBEDDING_MODEL 與 BOOK_EMBEDDING_API_KEY 後，超過十部作品即從全書庫依語言與相似度取十部，再補最多五部教師書單作品。教師新增或編輯後自動更新，也可執行 `cargo run --example index_book_embeddings` 預建索引。未設定或向量檢索失敗時按原排序提供候選，受輸入預算限制，同語言優先，其次為適用教師書單及近期共用書庫。同作品先挑同語言版本。AI 最多提議五部具體書名與作者；Google Books 候選按來源集中判斷，僅未通過者查 Open Library。候選保留原提議與完整書名，避免摘要、導讀或不同作品誤認。Google 搜尋後讀取同 volume ID 的詳情，語言、作者、主副標題以詳情為準。已有可靠 ISBN 時使用 `isbn:` 查詢，只讀相符版本詳情並再次確認 ISBN。
+管理員先在系統 AI 設定新增具備所需權限的 OpenAI 金鑰。後端與補建指令均需載入目標 `DATABASE_URL` 與既有的 `TEACHER_KEY_ENCRYPTION_KEYS`。書籍向量、對話查詢向量及書介整理使用系統 OpenAI 金鑰及系統用量統計。新金鑰於下次呼叫時生效，模型設定變更後重啟後端。
+
+設定 `BOOK_EMBEDDING_MODEL` 後，超過十部作品即從全書庫依語言與相似度取十部，再補最多五部教師書單作品。教師新增或編輯後自動更新，也可執行 `cargo run --example index_book_embeddings` 預建索引。未設定或向量檢索失敗時按原排序提供候選，受輸入預算限制，同語言優先，其次為適用教師書單及近期共用書庫。同作品先挑同語言版本。AI 最多提議五部具體書名與作者；Google Books 候選按來源集中判斷，僅未通過者查 Open Library。候選保留原提議與完整書名，避免摘要、導讀或不同作品誤認。Google 搜尋後讀取同 volume ID 的詳情，語言、作者、主副標題以詳情為準。已有可靠 ISBN 時使用 `isbn:` 查詢，只讀相符版本詳情並再次確認 ISBN。
 
 整份書單只要有合適的同語言作品，就排除英文備援，不補滿五本；完全沒有才接受英文。一般中文 `zh`、`chi`、`zho` 可用，Google 詳情明確標簡體則排除。同 ISBN 書店網頁標簡體而 Google 詳情標 `zh` 時，依需求方決定採用 Google 的 `zh`。
 
@@ -146,7 +148,7 @@ Brave 整合情境可加 `web_verification_` 篩選。涵蓋成功保存、ISBN 
 
 ## 預先整理書介（v16）
 
-設定 `BOOK_DIGEST_MODEL` 和 `BOOK_DIGEST_API_KEY` 後，新增或修改書籍會在背景執行 `book-digest-v1`。請選擇支援 Responses 結構化輸出的模型。原有 `cargo run --locked --example index_book_embeddings` 指令需要向量設定，會在建立向量後一併補齊書介。重跑略過相同輸入、提示版本及模型。若服務中途停止或整理失敗，可重跑指令。輸出 `digests_updated` 為新寫入筆數，`book_digest` 日誌逐次記錄模型與 tokens，不記錄簡介內容。選書診斷 `book_digests.used` 記錄實際套用整理版的數量。
+設定 `BOOK_DIGEST_MODEL` 後，新增或修改書籍會在背景執行 `book-digest-v1`。請選擇支援 Responses 結構化輸出的模型。原有 `cargo run --locked --example index_book_embeddings` 指令需要向量設定，會在建立向量後一併補齊書介。重跑略過相同輸入、提示版本及模型。若服務中途停止或整理失敗，可重跑指令。輸出 `digests_updated` 為新寫入筆數，`book_digest` 日誌逐次記錄模型與 tokens，不記錄簡介內容。選書診斷 `book_digests.used` 記錄實際套用整理版的數量。
 
 
 ## 先選書再撰寫（v17）
