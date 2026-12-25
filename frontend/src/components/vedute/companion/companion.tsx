@@ -23,6 +23,15 @@ function drawable(outfit: Outfit): Outfit {
   return known
 }
 
+/** The default look as a picture in the same frame as `Companion`, for pages that load the 3D figure only on demand. */
+export function CompanionStill({ alt, className }: { alt: string; className?: string }) {
+  return (
+    <div data-slot="companion" className={cn('flex h-100 flex-col', className)}>
+      <div className="vedute-companion"><img src={still} alt={alt} width={512} height={768} /></div>
+    </div>
+  )
+}
+
 /**
  * The 3D Socrates in front of the engraved forum. Set the height with `className` (`h-100` unless given); the page owns the outfit.
  * `turnOnChange` shows new parts from every side by turning once around and ending at the front;

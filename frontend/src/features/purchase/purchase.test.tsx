@@ -492,7 +492,8 @@ describe('part catalog', () => {
   it('loads the 3D figure only for a fitting and combines parts of different categories', async () => {
     renderApp(null, { route: '/parts' })
     await screen.findByRole('region', { name: '休閒西裝' })
-    expect(screen.getByRole('img', { name: '蘇格拉底預設造型' })).toBeInTheDocument()
+    // The picture stands in the same frame as the 3D figure, so a fitting changes only the figure.
+    expect(screen.getByRole('img', { name: '蘇格拉底預設造型' }).closest('.vedute-companion')).toBeInTheDocument()
     expect(loadView).not.toHaveBeenCalled()
 
     await userEvent.click(card('休閒西裝').getByRole('button', { name: '試穿' }))

@@ -1,10 +1,9 @@
 import { useContext, useId, useRef, useState } from 'react'
 import { CircleCheck, Coins, Shirt, X } from 'lucide-react'
-import still from '@/assets/companion-default.webp'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
-import { Companion } from '@/components/vedute/companion/companion'
+import { Companion, CompanionStill } from '@/components/vedute/companion/companion'
 import { partImage } from '@/components/vedute/companion/part-images'
 import { defaultOutfit, isPart, slots, type Slot } from '@/components/vedute/companion/parts-index'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
@@ -209,12 +208,15 @@ export function PartsPage() {
           {triedParts.length ? (
             <Companion outfit={outfit} turnOnChange className={figure} />
           ) : (
-            <img src={still} alt={t('companion.base')} width={512} height={768} className={`${figure} object-contain`} />
+            <CompanionStill alt={t('companion.base')} className={figure} />
           )}
-          <p className="type-note text-center text-ink-soft" aria-live="polite">
-            {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}
-          </p>
-          {triedParts.length > 0 && <Button variant="quiet" onClick={stopTrying}>{t('parts.stopTrying')}</Button>}
+          {/* 先留好一行說明與按鈕的高度，開始、結束試穿時角色與商品都不會移動。 */}
+          <div className="flex min-h-20 flex-col items-center gap-3">
+            <p className="type-note text-center text-ink-soft" aria-live="polite">
+              {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}
+            </p>
+            {triedParts.length > 0 && <Button variant="quiet" onClick={stopTrying}>{t('parts.stopTrying')}</Button>}
+          </div>
         </div>
         <div className="min-w-0 space-y-4 border-t border-ink-faint bg-paper-deep p-3 md:border-t-0 md:border-r md:p-4 lg:col-span-3 lg:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

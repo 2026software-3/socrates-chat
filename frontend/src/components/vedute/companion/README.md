@@ -12,6 +12,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 - 高度預設 400px，用 `className` 調整，例如 `className="h-60"`；無法顯示 3D 時的說明也算在這個高度裡。
 - 加上 `turnOnChange` 時，換上部件後會轉一圈（1.2 秒），不論原本朝哪個方向，最後都停在正面；使用者一操作就停止，減少動態時直接回到正面。
 - 同一頁只放一個。Three.js 在元件出現時才下載。
+- 要等使用者操作才載入 3D 的頁面，先放 `<CompanionStill alt={…} />`：同樣的畫框與背景，裡面是預設造型的圖片。兩者給相同的 `className`，切換時版面不變。
 - 瀏覽器不支援 WebGL 2 時顯示固定的預設造型，**不會反映穿戴**，所以頁面要另外用文字標示目前穿戴的部件。
 
 ## 首批部件清單
