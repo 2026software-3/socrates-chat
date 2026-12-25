@@ -49,6 +49,10 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`。
 4. 用 `renderApp`＋`mockMe`＋`server.use(http.get(...))` 寫測試；沒被處理的請求會直接讓測試失敗。
 
+### 3D 蘇格拉底
+
+元件用法、新增部件與產生縮圖見 [`src/components/vedute/companion/README.md`](src/components/vedute/companion/README.md)；開發時在 `/__design/companion` 試穿。
+
 ### 測試
 
 - 先寫會失敗的測試（AGENTS.md：SDD + TDD）。

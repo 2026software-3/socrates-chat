@@ -99,7 +99,7 @@ describe('AiJobsIndicator', () => {
     renderApp(<AiJobsIndicator />)
     await screen.findByRole('button', { name: /AI 工作中（1）/ })
     await wake()
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('論證樹失敗', expect.anything()))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('邏輯樹失敗', expect.anything()))
   })
 
   it('does not notify when the user is already on the source page', async () => {

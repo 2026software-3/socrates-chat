@@ -1,0 +1,23 @@
+# msi_cubi 正式站（12/30 啟用時）：/etc/socrates-failover/prod/failover.conf（600）
+# 容器由既有的正式 compose 管理，這裡只填名稱；沒有 COMPOSE_PROJECT，drill-site.sh 不能用在這個執行個體。
+
+HOSTNAME_PUBLIC=se3socrateschat.ntnu.cc
+ZONE_ID=REPLACE_WITH_ZONE_ID
+# fallback origin。明確填入，不依賴「清空 custom origin」的 API 行為。
+PRIMARY_ORIGIN=socrates.ray-dev.stream
+STANDBY_ORIGIN=standby.ray-dev.stream
+CF_TOKEN_FILE=$CONF_DIR/cloudflare-token
+
+VM_SSH=root@socrates-standby
+VM_ROOT=/opt/socrates-failover
+
+DB_CONTAINER=socrates-ntnu-db-1
+APP_CONTAINER=socrates-ntnu-app-1
+# 這條 tunnel 也服務 staging 與備用網址，停掉時一起離線
+CLOUDFLARED_CONTAINER=socrates-ntnu-cloudflared-1
+PRIMARY_READY_URL=http://100.71.164.60:3080/ready
+
+SMTP_URL=smtp://smtp.gmail.com:587
+MAIL_FROM=REPLACE_WITH_SENDER
+MAIL_TO=REPLACE_WITH_RECIPIENT
+SMTP_CREDENTIALS_FILE=$CONF_DIR/smtp-credentials

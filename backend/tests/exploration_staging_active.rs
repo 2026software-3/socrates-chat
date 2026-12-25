@@ -340,7 +340,12 @@ async fn stop_request_turn(pool: &PgPool, reply: &str, question_type: &str) -> (
     {
         let requests = ai.requests.lock().unwrap();
         assert!(
-            requests[0].system.contains("「結束討論」"),
+            requests[0]
+                .messages
+                .last()
+                .unwrap()
+                .content
+                .contains("「結束討論」"),
             "the dynamic prompt tells the AI to point at the end button"
         );
     }

@@ -446,6 +446,124 @@ async fn activities_paginate_newest_first_with_stable_ties(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn activities_filter_status_before_pagination_and_combine_with_archive(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let topic = seed_topic("測試題目").await;
+    let time = "2026-01-02T00:00:00Z";
+    seed_activities(
+        &pool,
+        &a.classroom,
+        &topic,
+        &[(1, time), (2, time), (3, time), (4, time), (5, time)],
+    )
+    .await;
+    sqlx::query(
+        "UPDATE activities SET status = CASE WHEN id = $1 THEN 'closed' ELSE 'published' END,
+            is_archived = id = $2, opens_at = now() + interval '1 day'
+         WHERE id <> $3",
+    )
+    .bind(Uuid::from_u128(3))
+    .bind(Uuid::from_u128(5))
+    .bind(Uuid::from_u128(1))
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (filter, expected) in [
+        ("published", vec![2, 4]),
+        ("draft", vec![1]),
+        ("closed", vec![3]),
+        ("published&archived=true", vec![5]),
+        ("draft&archived=true", vec![]),
+    ] {
+        let url = format!(
+            "/api/activities?classroom_id={}&limit=1&status={filter}",
+            a.classroom
+        );
+        let pages = all_pages(&app, &url, &a.teacher).await;
+        let ids: Vec<_> = expected
+            .into_iter()
+            .map(|id| Uuid::from_u128(id).to_string())
+            .collect();
+        assert_eq!(field(&pages, "id"), ids, "{filter}");
+        assert_eq!(pages.len(), ids.len().max(1));
+    }
+}
+
+#[sqlx::test]
+async fn activities_count_each_current_student_once_from_the_first_conversation(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let t1 = seed_topic("第一題").await;
+    let t2 = seed_topic("第二題").await;
+    let activity = publish_activity(&app, &a, "活動", &t1).await;
+    let other = publish_activity(&app, &a, "未參與活動", &t1).await;
+    sqlx::query("INSERT INTO activity_topics (activity_id, topic_id, position) VALUES ($1::uuid, $2::uuid, 1)")
+        .bind(&activity).bind(&t2).execute(&pool).await.unwrap();
+    for topic in [&t1, &t2] {
+        let res = send(
+            &app,
+            json_req(
+                "POST",
+                "/api/conversations",
+                Some(&a.student),
+                Some(json!({"activity_id": activity, "topic_id": topic})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+    let removed = add_student(&app, &a, "removed", "removed@example.com").await;
+    let disabled = add_student(&app, &a, "disabled", "disabled@example.com").await;
+    let second = add_student(&app, &a, "second", "second@example.com").await;
+    let conv = start_from_activity(&app, &removed, &activity).await;
+    seed_student_message(&pool, &conv, "合成機密訊息").await;
+    start_from_activity(&app, &disabled, &activity).await;
+    sqlx::query("DELETE FROM enrollments WHERE user_id = (SELECT id FROM users WHERE email = 'removed@example.com')")
+        .execute(&pool).await.unwrap();
+    sqlx::query("UPDATE users SET disabled_at = now() WHERE email = 'disabled@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let check_counts = |page: &Value, participating| {
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for (id, count) in [(&activity, participating), (&other, 0)] {
+            let row = items.iter().find(|r| r["id"] == *id).unwrap();
+            assert_eq!(row["students_participating"], count);
+            assert_eq!(row["students_total"], 2);
+        }
+        assert!(!page.to_string().contains("合成機密訊息"));
+        assert!(!page.to_string().contains("@example.com"));
+    };
+    let url = "/api/activities?status=published";
+    // 開了兩題但尚未送訊息也算一人。
+    check_counts(
+        &json_body(send(&app, get(url, Some(&a.teacher))).await).await,
+        1,
+    );
+
+    // 第二位學生結束並封存對話後仍算參與，管理者只看得到人數。
+    let id = start_from_activity(&app, &second, &activity).await;
+    seed_student_message(&pool, &id, "名單內合成機密訊息").await;
+    sqlx::query(
+        "UPDATE conversations SET status = 'ended', ended_at = now(), archived_at = now()
+         WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for cookie in [&a.teacher, &a.admin] {
+        check_counts(
+            &json_body(send(&app, get(url, Some(cookie))).await).await,
+            2,
+        );
+    }
+}
+
+#[sqlx::test]
 async fn activities_pagination_keeps_classroom_scope(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
@@ -492,10 +610,13 @@ async fn activities_pagination_keeps_classroom_scope(pool: PgPool) {
     assert_eq!(field(&theirs, "id"), ids(&[4]));
     let admin = all_pages(&app, "/api/activities?limit=2", &a.admin).await;
     assert_eq!(field(&admin, "id"), ids(&[4, 1, 2, 3]));
+    assert_eq!(admin[0]["items"][0]["students_total"], 0);
+    assert_eq!(admin[0]["items"][0]["students_participating"], 0);
+    assert_eq!(admin[0]["items"][1]["students_total"], 1);
     let res = send(
         &app,
         get(
-            &format!("/api/activities?classroom_id={room_other}"),
+            &format!("/api/activities?status=draft&classroom_id={room_other}"),
             Some(&a.teacher),
         ),
     )
@@ -509,6 +630,8 @@ async fn activities_validate_input_default_and_authorization(pool: PgPool) {
     let a = seed_actors(&app).await;
     let topic = create_topic(&app, &a, "Synthetic topic").await;
     for (query, code) in [
+        ("status=unknown", "validation"),
+        ("status=", "validation"),
         ("limit=0", "invalid_limit"),
         ("limit=201", "invalid_limit"),
         ("limit=", "invalid_limit"),
@@ -556,7 +679,7 @@ async fn activities_validate_input_default_and_authorization(pool: PgPool) {
         (Some(a.admin.as_str()), StatusCode::OK),
     ] {
         assert_eq!(
-            send(&app, get("/api/activities?limit=2", cookie))
+            send(&app, get("/api/activities?limit=2&status=draft", cookie))
                 .await
                 .status(),
             status

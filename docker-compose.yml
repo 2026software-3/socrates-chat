@@ -77,9 +77,13 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    environment:
+      # 快取一律放 /cache：非 root 的映像讀不到 /root，以 root 執行的映像也適用
+      XDG_CACHE_HOME: /cache
+      HF_HOME: /cache/huggingface
     volumes:
-      - cascade_cache:/root/.cache
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - cascade_cache:/cache
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
       interval: 10s
@@ -101,8 +105,9 @@ services:
       WHISPER_COMPUTE: int8
       WHISPER_HOST: 0.0.0.0
       WHISPER_PORT: "8101"
+      HF_HOME: /cache/huggingface
     volumes:
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8101/openapi.json', timeout=3)"]
       interval: 10s

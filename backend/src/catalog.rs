@@ -2,10 +2,14 @@ pub mod activity_store;
 pub mod topic_dimensions;
 pub mod topic_translations;
 
+use crate::catalog::activity_store::{ActivityFilter, ActivityStatus, ListedActivity};
 use crate::catalog::topic_translations::{Translations, prepare};
 use axum::{
     Json, Router,
-    extract::{Path, Query, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     routing::{get, patch, post},
 };
@@ -22,7 +26,7 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     classrooms::{ClassroomFilter, filtered_classroom, visible_classroom},
     error::ApiError,
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
 };
 
 pub use crate::catalog::activity_store::Activity;
@@ -465,7 +469,7 @@ async fn ensure_topics_selectable<'e>(
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct ActivityPage {
-    items: Vec<Activity>,
+    items: Vec<ListedActivity>,
     next_cursor: Option<String>,
 }
 
@@ -476,41 +480,48 @@ pub(crate) struct ActivityQuery {
     #[serde(flatten)]
     classroom: ClassroomFilter,
     archived: Option<String>,
+    status: Option<ActivityStatus>,
 }
 
 #[utoipa::path(
     get,
     path = "/api/activities",
     tag = "activities",
-    summary = "列出活動（自己管理的教室內的活動；管理者為全部；草稿、已發布、已停止開放都列出）",
+    summary = "列出活動（自己管理的教室內的活動；管理者為全部；預設列出所有狀態）",
     params(
         ("limit" = Option<u16>, Query, description = "1–200，預設 50"),
         ("cursor" = Option<String>, Query, description = "前頁 next_cursor"),
         ("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404"),
         ("archived" = Option<bool>, Query, description = "true 只列已封存的活動；預設只列未封存的"),
+        ("status" = Option<ActivityStatus>, Query, description = "依活動狀態篩選，與開放時間無關"),
     ),
-    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "活動分頁，依 created_at DESC, id ASC", body = ActivityPage), (status = 400, description = "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn list_activities(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
-    Query(query): Query<ActivityQuery>,
-) -> Result<Json<Page<Activity>>, ApiError> {
+    query: Result<Query<ActivityQuery>, QueryRejection>,
+) -> Result<Json<Page<ListedActivity>>, ApiError> {
+    let Query(query) =
+        query.map_err(|_| ApiError::bad_request("validation", "活動篩選條件不正確"))?;
     let limit = query.page.limit()?;
-    let after: Option<(DateTime<Utc>, Uuid)> = query.page.cursor("activities")?;
+    let after: Option<(DbTime, Uuid)> = query.page.cursor("activities")?;
     let classroom = filtered_classroom(&state, &cu, &query.classroom).await?;
     let rows = activity_store::list(
         &state.pool,
         cu.user.id,
         cu.roles.admin,
-        classroom,
-        pagination::parse_archived(query.archived.as_deref())?,
+        ActivityFilter {
+            classroom,
+            archived: pagination::parse_archived(query.archived.as_deref())?,
+            status: query.status,
+        },
         after,
         (limit + 1) as i64,
     )
     .await?;
     Ok(Json(pagination::page(rows, limit, "activities", |row| {
-        (row.created_at, row.id)
+        (row.activity.created_at, row.activity.id)
     })?))
 }
 
@@ -894,7 +905,19 @@ pub(crate) struct Available {
     /// 教師指定的活動：已發布，且在學生所屬教室的名單內
     activities: Vec<activity_store::StudentActivity>,
     /// 題目庫中已啟用的題目
-    topics: Vec<Topic>,
+    topics: Vec<CatalogTopic>,
+}
+
+/// 學生看到的題目：題目本身加上個人練習題目列的兩個數字（#858）；教師題目庫不回傳。
+#[derive(Serialize, FromRow, utoipa::ToSchema)]
+pub(crate) struct CatalogTopic {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    topic: Topic,
+    /// 預設書單中可用的作品數：作品啟用，且至少有一個啟用的版本
+    book_count: i64,
+    /// 本人對這題的個人練習場數，含已封存；活動對話與已刪除的對話不算
+    practice_count: i64,
 }
 
 #[derive(Deserialize)]
@@ -928,13 +951,28 @@ pub(crate) async fn available(
     let language = display_language(query.language.as_deref(), &cu.user.language)?;
     let (mut activities, mut topics) = tokio::try_join!(
         activity_store::list_published_with_progress(&state.pool, cu.user.id),
-        sqlx::query_as::<_, Topic>(
-            "SELECT id, title, description, is_active, guiding_questions, translations FROM topics
-             WHERE is_active ORDER BY created_at, id",
+        sqlx::query_as::<_, CatalogTopic>(
+            "SELECT t.id, t.title, t.description, t.is_active, t.guiding_questions, t.translations,
+                    COALESCE(b.n, 0) AS book_count, COALESCE(p.n, 0) AS practice_count
+             FROM topics t
+             LEFT JOIN (
+                 SELECT tb.topic_id, count(*) AS n
+                 FROM topic_books tb JOIN book_works w ON w.id = tb.book_id
+                 WHERE w.is_active
+                   AND EXISTS (SELECT 1 FROM books e WHERE e.work_id = w.id AND e.is_active)
+                 GROUP BY tb.topic_id
+             ) b ON b.topic_id = t.id
+             LEFT JOIN (
+                 SELECT topic_id, count(*) AS n FROM conversations
+                 WHERE user_id = $1 AND activity_id IS NULL
+                 GROUP BY topic_id
+             ) p ON p.topic_id = t.id
+             WHERE t.is_active ORDER BY t.created_at, t.id",
         )
+        .bind(cu.user.id)
         .fetch_all(&state.pool),
     )?;
-    for topic in &mut topics {
+    for CatalogTopic { topic, .. } in &mut topics {
         let all = std::mem::take(&mut topic.translations);
         if language == "zh-TW" {
             continue;
@@ -953,7 +991,8 @@ pub(crate) async fn available(
             }
         }
     }
-    let by_id: std::collections::HashMap<_, _> = topics.iter().map(|t| (t.id, t)).collect();
+    let by_id: std::collections::HashMap<_, _> =
+        topics.iter().map(|t| (t.topic.id, &t.topic)).collect();
     for activity in &mut activities {
         let all = std::mem::take(&mut activity.activity.translations);
         if language != "zh-TW" {

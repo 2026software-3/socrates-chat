@@ -53,5 +53,5 @@ cargo run --locked --example try_main_argument_tree -- \
 - 先解析 JSON，再遮蔽 motion、問答與 metadata 字串，最後才序列化；結構識別碼不替換，應使用不含個資的 opaque ID。沿用 email、身分證、學號、電話規則，不能辨識所有姓名或自然語言個資。
 - 模型與引文驗證使用相同遮蔽後文字，只送題目、問答與 question_type。後者是 AI 追問策略，不是節點種類。
 - 驗證根、父節點、循環、輪次、逐字引文與種類／關係配對。一般語意重複與支持／反駁是否恰當仍須人工評估。
-- 提示版本 main-argument-tree-policy-shift-v3/{zh-TW,en,es}。網頁依生成時學生帳號的介面語言選擇 `prompt.zh-TW.md`、`prompt.en.md` 或 `prompt.es.md`；CLI 預設繁中。`prompt.zh-TW.md` 為已測試的翻轉判讀版（SHA256 a73fae669cfb7b4c116727c09f4582912176ac57cc6c2101ecbc0b21926797e3）；英文及西文為對應版本，尚需以正式模型各語測試。單次模型呼叫，不自動追加模型修訂。
+- 提示版本 main-argument-tree-policy-shift-v3/{zh-TW,en,es}。網頁依生成時學生帳號的介面語言選擇 `prompt.zh-TW.md`、`prompt.en.md` 或 `prompt.es.md`；CLI 預設繁中。`prompt.zh-TW.md` 以已測試的翻轉判讀版（SHA256 a73fae669cfb7b4c116727c09f4582912176ac57cc6c2101ecbc0b21926797e3）為底，併入 v2.1.2 對輪數與標籤長度的兩處措辭修正（目前 SHA256 fa584649f28104fb54cd04d957349ef200b869a5990e1bfeda28d63edb90e882，修正後未重跑評估）；英文及西文為對應版本，尚需以正式模型各語測試。單次模型呼叫，不自動追加模型修訂。
 - 格式改為單根或原先／目前雙根，後端驗證 `views`、箭頭端點與逐字證據。保存結果的 `root` 仍是目前根；雙根另含 `original_root` 和 `transitions`。已保存的舊版單根 JSON 照常顯示，不重算。

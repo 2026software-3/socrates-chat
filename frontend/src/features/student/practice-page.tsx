@@ -1,4 +1,4 @@
-import { Lock, Play } from 'lucide-react'
+import { BookOpen, Lock, MessageSquare, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigationType, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
@@ -108,32 +108,51 @@ export function PracticePage() {
       ) : null}
       {topics.length ? (
         <ul role="list" aria-label={t('student.available.topics')} className="flex flex-col gap-3">
-          {topics.map(({ topic, numeral }) => (
-            <li key={topic.id}>
-              <DirectoryRow
-                variant="topic"
-                stamp={<Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />}
-                title={
-                  <h2 className="wrap-anywhere">
-                    <Link to={`/practice/${encodeURIComponent(topic.id)}${suffix}`} className="vedute-title-link">
-                      {topic.title}
-                    </Link>
-                    {topic.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
-                  </h2>
-                }
-                actions={
-                  <Button
-                    aria-label={startingId === topic.id ? undefined : t('student.available.startPracticeNamed', { title: topic.title })}
-                    disabled={startingId !== undefined}
-                    onClick={() => void start(topic.id)}
-                  >
-                    {t(startingId === topic.id ? 'student.available.starting' : 'student.available.startPractice')}
-                    <Play aria-hidden />
-                  </Button>
-                }
-              />
-            </li>
-          ))}
+          {topics.map(({ topic, numeral }) => {
+            const { book_count: bookCount, practice_count: practiceCount } = topic
+            return (
+              <li key={topic.id}>
+                <DirectoryRow
+                  variant="topic"
+                  stamp={<Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />}
+                  title={
+                    <h2 className="wrap-anywhere">
+                      <Link to={`/practice/${encodeURIComponent(topic.id)}${suffix}`} className="vedute-title-link">
+                        {topic.title}
+                      </Link>
+                      {topic.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}
+                    </h2>
+                  }
+                  meta={bookCount > 0 || practiceCount > 0 ? (
+                    <>
+                      {bookCount > 0 && (
+                        <Meta icon={BookOpen} variant="bibliographic" value={t(
+                          bookCount === 1 ? 'student.practice.bookCountOne' : 'student.practice.bookCount',
+                          { count: bookCount },
+                        )} />
+                      )}
+                      {practiceCount > 0 && (
+                        <Meta icon={MessageSquare} variant="bibliographic" value={t(
+                          practiceCount === 1 ? 'student.practice.practiceCountOne' : 'student.practice.practiceCount',
+                          { count: practiceCount },
+                        )} />
+                      )}
+                    </>
+                  ) : undefined}
+                  actions={
+                    <Button
+                      aria-label={startingId === topic.id ? undefined : t('student.available.startPracticeNamed', { title: topic.title })}
+                      disabled={startingId !== undefined}
+                      onClick={() => void start(topic.id)}
+                    >
+                      {t(startingId === topic.id ? 'student.available.starting' : 'student.available.startPractice')}
+                      <Play aria-hidden />
+                    </Button>
+                  }
+                />
+              </li>
+            )
+          })}
         </ul>
       ) : null}
     </div>

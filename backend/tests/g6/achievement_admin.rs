@@ -189,7 +189,7 @@ async fn admin_lists_the_seeded_catalog_with_levels_and_three_languages(pool: Pg
     assert_eq!(res.status(), StatusCode::OK);
     let list = json_body(res).await;
     let list = list.as_array().unwrap();
-    assert_eq!(list.len(), 6, "six seeded achievements, one row each");
+    assert_eq!(list.len(), 12, "twelve seeded achievements, one row each");
     let path = list.iter().find(|x| x["id"] == "dialogue_path").unwrap();
     assert_eq!(path["condition_type"], "completed_conversations");
     assert_eq!(path["enabled"], true);
@@ -587,6 +587,19 @@ async fn invalid_input_is_rejected_without_side_effects(pool: PgPool) {
             "dimension score above 5",
             new_achievement("x5", "dimension_score", 6),
         ),
+        (
+            "every-dimension score above 5",
+            new_achievement("x12", "all_dimensions_score", 6),
+        ),
+        ("zero topics", new_achievement("x13", "distinct_topics", 0)),
+        (
+            "zero task rewards",
+            new_achievement("x14", "task_claims", 0),
+        ),
+        (
+            "zero bought parts",
+            new_achievement("x15", "part_purchases", 0),
+        ),
         ("negative points", {
             let mut b = new_achievement("x6", "completed_conversations", 1);
             b["points"] = json!(-1);
@@ -692,7 +705,7 @@ async fn invalid_input_is_rejected_without_side_effects(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!((ids, audits, all_ledger_rows(&pool).await), (6, 0, before));
+    assert_eq!((ids, audits, all_ledger_rows(&pool).await), (12, 0, before));
 }
 
 #[sqlx::test]
@@ -719,7 +732,7 @@ async fn there_is_no_route_to_delete_an_achievement(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(rows, 8);
+    assert_eq!(rows, 20);
 }
 
 #[sqlx::test]
@@ -1119,4 +1132,90 @@ async fn dimension_score_achievements_backfill_from_conversations_that_still_exi
         ledger_rows(&pool, scored, "sharp_four").await,
         vec![(10, "sharp_four:1".to_string())]
     );
+}
+
+#[sqlx::test]
+async fn administrators_can_use_the_added_condition_types_and_qualified_students_unlock(
+    pool: PgPool,
+) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let (qualified, short) = (student(&pool, 1).await, student(&pool, 2).await);
+    for (user_id, count, best) in [(qualified, 2, 1), (short, 1, 0)] {
+        sqlx::query(
+            "INSERT INTO achievement_completion_events (user_id, conversation_id, topic_id)
+             SELECT $1, gen_random_uuid(), gen_random_uuid() FROM generate_series(1, $2)",
+        )
+        .bind(user_id)
+        .bind(count)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)
+             SELECT $1, 5, 'synthetic', 'task', 'synthetic:' || n, NULL FROM generate_series(1, $2) n
+             UNION ALL
+             SELECT $1, -30, 'synthetic', 'purchase', 'synthetic-' || n, 30 FROM generate_series(1, $2) n",
+        )
+        .bind(user_id)
+        .bind(count)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // The lowest of the six dimensions is `best` when it is below the fixed ones.
+        scored_conversation(&pool, user_id, best).await;
+    }
+
+    for (kind, threshold) in [
+        ("distinct_topics", 2),
+        ("all_dimensions_score", 1),
+        ("task_claims", 2),
+        ("part_purchases", 2),
+    ] {
+        let id = format!("custom_{kind}");
+        let (status, created) = call(
+            &app,
+            "POST",
+            LIST,
+            &a.admin,
+            new_achievement(&id, kind, threshold),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["achievement"]["condition_type"], kind);
+        assert_eq!(created["retroactive_unlocks"], 1, "{kind}");
+        assert!(unlocked(&pool, qualified, &id, 1).await, "{kind}");
+        assert!(!unlocked(&pool, short, &id, 1).await, "{kind}");
+        assert!(achievements::backfill(&pool, &id).await.unwrap().is_empty());
+        assert_eq!(
+            ledger_rows(&pool, qualified, &id).await,
+            [(10, format!("{id}:1"))]
+        );
+    }
+}
+
+#[sqlx::test]
+async fn a_zero_score_threshold_still_needs_a_complete_radar(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let user_id = student(&pool, 1).await;
+    let conversation = scored_conversation(&pool, user_id, 0).await;
+    sqlx::query("UPDATE conversation_radar_results SET scores = $2 WHERE conversation_id = $1")
+        .bind(conversation)
+        .bind(json!({"d1": 5}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for kind in ["dimension_score", "all_dimensions_score"] {
+        let (status, created) = call(
+            &app,
+            "POST",
+            LIST,
+            &a.admin,
+            new_achievement(&format!("zero_{kind}"), kind, 0),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["retroactive_unlocks"], 0, "{kind}");
+    }
 }

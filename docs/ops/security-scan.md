@@ -51,7 +51,7 @@ docker compose -f docker-compose.scan.yml down -v
 | 容器網路與埠暴露 | `db` 與 `app` 不對主機開埠；`app` 固定於 `edge` 網段 | **相同**（採 `172.29.251.0/24` 避免與正式／staging 撞網段） |
 | 內部端點隔離 | `INTERNAL_LISTEN_ADDR=0.0.0.0:3001` | **相同**（公開埠不掛 `/internal/cascade/*`，`POST` 回 `405`） |
 | 代理來源信任 | `TRUSTED_PROXIES=172.16.0.0/12` | **相同** |
-| 示範模式與日誌 | `DEMO_MODE=false`、`LOG_FORMAT=json` | **相同** |
+| 示範模式與日誌 | `DEMO_MODE=false`、`LOG_FORMAT=json` | 預設**相同**；API 主動掃描（5.3）以 `SCAN_DEMO_MODE=true` 啟動，才有學生、教師帳號與資料可掃 |
 | 語音引擎 | 設定 `VOICE_VAD_MODEL`、`VOICE_TURN_MODEL`，ASR／TTS 節點由管理頁登錄 | 引擎**相同**啟用（一次性服務 `voice-models` 下載模型，第一次啟動需連網）；不登錄 ASR／TTS 節點，語音對話不可用 |
 | 連線協定與 Cookie | HTTPS（Cloudflare Tunnel）＋`COOKIE_SECURE=true` | 本機 HTTP（`APP_BASE_URL=http://127.0.0.1:3080`、`COOKIE_SECURE=false`），方便 ZAP／curl 直接掃描 |
 | 憑證與外部服務 | 真實 Google OAuth、教師金鑰加密金鑰、系統 AI key、SMTP | 全數改用無效合成佔位值；不設外部 AI key 與 SMTP，避免外洩或產生費用 |
@@ -86,6 +86,15 @@ trivy image --severity HIGH,CRITICAL ghcr.io/2026software-3/socrates-chat:main
 trivy fs --scanners vuln,misconfig,secret .
 ```
 
+CI 的映像工作流程（`.github/workflows/image.yml`）每次建置也會掃 HIGH、CRITICAL，分成兩步，結果都寫在該次執行的 Summary：
+
+| 步驟 | 範圍 | 有發現時 |
+| --- | --- | --- |
+| 尚無修正版 | `--ignore-status fixed` | 只列出，不擋 CI |
+| 已有修正版 | `--ignore-unfixed` | CI 失敗，`main` 也不會推送新映像到 GHCR；升級套件或基底映像後重跑 |
+
+上面的本機指令不分有無修正版，列出的是兩步的合計。漏洞資料庫每天更新，沒有改動相依的 PR 也可能因新公布的修正而失敗。
+
 ### 5.2 OWASP ZAP 被動基準掃描（網站與 HTTP 標頭）
 
 ```bash
@@ -98,95 +107,61 @@ docker run --rm --network host -v "$PWD/zap-work:/zap/wrk:rw" \
 
 ### 5.3 OWASP ZAP 已驗證 OpenAPI 主動掃描
 
-#### 步驟 A：排除不宜主動掃描的端點
+ZAP 只會照 OpenAPI 規格送請求。資料庫是空的、路徑 ID 與 JSON 內容又是佔位值時，請求幾乎都在驗證階段就被 400／404／422 擋下，掃不到後面的邏輯。因此主動掃描要先灌示範資料，再把真實 ID 與合法內容寫進規格；這些都由 [`scripts/security-scan/run.sh`](../../scripts/security-scan/run.sh) 處理。
 
-過濾掉登入／登出（避免觸發限流或使 `sid` 失效）、SSE／WebSocket 長連線與 `LONG_RUNNING_ROUTES`：
-
-```bash
-mkdir -p zap-work
-jq 'del(
-  .paths["/api/auth/login"],
-  .paths["/api/auth/logout"],
-  .paths["/api/auth/change-password"],
-  .paths["/api/auth/google/login"],
-  .paths["/api/auth/google/callback"],
-  .paths["/api/conversations/{id}/messages"],
-  .paths["/api/conversations/{id}/voice"],
-  .paths["/api/voice/transcribe"],
-  .paths["/api/voice/speech"],
-  .paths["/api/books/search"],
-  .paths["/api/books/{id}/editions"],
-  .paths["/api/summaries/{id}/translation"],
-  .paths["/api/admin/announcements"],
-  .paths["/api/admin/announcements/{id}"],
-  .paths["/api/admin/announcements/{id}/retranslate"],
-  .paths["/api/teacher/keys/{id}/test"],
-  .paths["/api/teacher/keys/models"],
-  .paths["/api/admin/system-ai/model"],
-  .paths["/api/admin/system-ai/models"],
-  .paths["/api/admin/system-ai/keys/{id}/test"]
-)' docs/api/openapi.json > zap-work/openapi-scan.json
-```
-
-#### 步驟 B：登入並取得 `sid` Cookie
-
-初始管理者帳號（`scan-admin@example.test` / `ScanAdminPass123!`）首次登入必須先改密碼，才可存取其他 API：
+以示範模式啟動堆疊（全部是合成資料），再執行腳本：
 
 ```bash
-# 1) 以初始密碼登入取得臨時 sid
-INIT_SID=$(curl -s -D - -o /dev/null -X POST http://127.0.0.1:3080/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -H 'Origin: http://127.0.0.1:3080' \
-  -d '{"account":"scan-admin@example.test","password":"ScanAdminPass123!"}' \
-  | sed -n 's/^[Ss]et-[Cc]ookie: sid=\([^;]*\).*/\1/p' | tr -d '\r')
-
-# 2) 變更密碼（會使其他 session 失效）
-curl -fsS -X POST http://127.0.0.1:3080/api/auth/change-password \
-  -H 'Content-Type: application/json' \
-  -H 'Origin: http://127.0.0.1:3080' \
-  -H "Cookie: sid=${INIT_SID}" \
-  -d '{"current_password":"ScanAdminPass123!","new_password":"ScanAdminPassNew123!"}'
-
-# 3) 以新密碼重新登入取得掃描用 sid
-SID=$(curl -s -D - -o /dev/null -X POST http://127.0.0.1:3080/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -H 'Origin: http://127.0.0.1:3080' \
-  -d '{"account":"scan-admin@example.test","password":"ScanAdminPassNew123!"}' \
-  | sed -n 's/^[Ss]et-[Cc]ookie: sid=\([^;]*\).*/\1/p' | tr -d '\r')
+docker compose -f docker-compose.scan.yml down -v
+SCAN_DEMO_MODE=true docker compose -f docker-compose.scan.yml up -d
+./scripts/security-scan/run.sh            # 學生、教師、管理者各掃一次
+./scripts/security-scan/run.sh teacher    # 只掃一種身分
 ```
 
-（若要測試學生與教師權限邊界，建議另透過管理介面或合成匯入建立學生、教師測試帳號，再分別取得各自的 `sid` 分開掃描。）
+需要本機有 `python3`（只用標準函式庫）。每種身分依序執行：
 
-#### 步驟 C：掛上 `Origin` 與 `Cookie` Replacer 執行掃描
+1. `scripts/seed-demo.sh` 重灌示範教室、活動與對話，前一輪改掉的資料不影響下一輪。
+2. `prepare.py` 登入該身分、建立測試用的教室／題目／書目等，產生 `zap-work/openapi-<身分>.json`。刪除、合併、封存類的端點各用一份專用資料。
+3. ZAP 以該身分的 `sid` 與 `Origin` 掃描；`zap_coverage.py` 統計回應。
 
-```bash
-docker run --rm --network host -v "$PWD/zap-work:/zap/wrk:rw" \
-  ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
-  -t /zap/wrk/openapi-scan.json \
-  -f openapi \
-  -O http://127.0.0.1:3080 \
-  -r zap-api-admin.html \
-  -z "-config replacer.full_list(0).description=origin \
-      -config replacer.full_list(0).enabled=true \
-      -config replacer.full_list(0).matchtype=REQ_HEADER \
-      -config replacer.full_list(0).matchstr=Origin \
-      -config replacer.full_list(0).regex=false \
-      -config replacer.full_list(0).replacement=http://127.0.0.1:3080 \
-      -config replacer.full_list(1).description=auth_cookie \
-      -config replacer.full_list(1).enabled=true \
-      -config replacer.full_list(1).matchtype=REQ_HEADER \
-      -config replacer.full_list(1).matchstr=Cookie \
-      -config replacer.full_list(1).regex=false \
-      -config replacer.full_list(1).replacement=sid=${SID}"
-```
+不掃的端點列在 `prepare.py` 的 `EXCLUDED`：登入／登出（限流或使 `sid` 失效）、SSE／WebSocket、會呼叫外部服務的端點，以及會讓整站回 503 的維護模式。身分不符固定回 403 的端點也不掃，權限由後端的授權測試涵蓋。
+
+#### 判讀結果
+
+報告在 `zap-work/`（不進版控，內含登入 cookie）：`zap-<身分>.html` 是 ZAP 報告，`coverage-<身分>.json` 是涵蓋統計。
+
+- **先看 `operations_reached`／`operations`**：有多少端點至少成功一次。沒成功過的列在 `never_succeeded`，代表只測到輸入驗證。
+- **`success_ratio` 不會接近 100%**：ZAP 每次把一個參數換成攻擊字串，UUID、列舉值被換掉後本來就該回 4xx。這個值適合跟上一次比，突然掉下來通常是範例值過期。
+- **`status_codes` 的 5xx 要逐一查**：`FAIL-NEW: 0` 不包含 5xx，ZAP 只把它列為 WARN。
+- 結果只代表 ZAP 內建規則沒有發現問題，不涵蓋 AI 對話、語音，也不檢查跨帳號存取等商業邏輯。
+
+API 新增或改了必填欄位時，要同步更新 `prepare.py` 的範例值；它啟動時會列出因為沒有可用資料而略過的端點。
 
 ### 5.4 單獨驗證 CSRF 與登入限流
 
-1. **CSRF `Origin` 檢查**（不帶 `Origin` 或帶錯誤 `Origin` 應回 `403`）：
+1. **CSRF `Origin` 檢查**（不帶 `Origin` 或帶錯誤 `Origin` 應回 `403`；`sid` 取自 5.3 產生的設定檔）：
    ```bash
+   SID=$(sed -n 's/.*replacement=sid=//p' zap-work/zap-student.conf)
    curl -i -s -X POST http://127.0.0.1:3080/api/conversations \
      -H 'Content-Type: application/json' \
      -H "Cookie: sid=${SID}" \
      -d '{}'
    ```
 2. **登入限流與帳號鎖定**：可執行後端整合測試 `cd backend && cargo test login_rate_limit`，或在弱掃堆疊對同一合成帳號連送錯誤密碼，確認後續回 `429 too_many_attempts`。
+
+---
+
+## 6. 已評估的項目（掃描會再出現，不必重複回報）
+
+| 項目 | 結論 | 何時重新檢視 |
+| --- | --- | --- |
+| `libc6` CVE-2026-146838 | 追蹤：Debian 12 尚無修正（2026-12-19）。`Dockerfile` 的 `runtime-libs` 每次建置都取目前版本，釋出後重建映像即可 | Debian 釋出修正時 |
+| `rsa` 0.9.10 CVE-2023-49092（RUSTSEC-2023-0071） | 接受：`openidconnect` 鎖在 `rsa ^0.9`；本專案只用公鑰驗證簽章，理由見 `backend/.cargo/audit.toml` | `rsa` 或 `openidconnect` 釋出修正時 |
+| CSP `style-src 'unsafe-inline'` | 接受：見下方說明。`script-src` 沒有放寬，行內樣式無法執行程式 | sonner、Radix 都支援 nonce 時 |
+| 沒有 `Cross-Origin-Embedder-Policy` | 不加：`require-corp` 會擋掉外部書封（S-06.3 §7.1）；系統不使用需要跨來源隔離的功能（例如 `SharedArrayBuffer`） | 需要跨來源隔離時 |
+
+**`style-src` 為何不改用 nonce 或 hash**：sonner 在載入時、Radix（`react-remove-scroll`、捲動區）在互動時由 JavaScript 插入 `<style>`。
+
+- nonce：`index.html` 是預先壓縮的靜態檔，要改成每次請求改寫；sonner 也沒有傳入 nonce 的方法。
+- hash：sonner 的內容每次升級都會變；`react-remove-scroll` 的內容依捲軸寬度產生，無法事先算出。
+- 2026-12-22 以 Chromium 實測，拿掉 `'unsafe-inline'` 後 sonner 的樣式整份被擋，通知會失去版面。

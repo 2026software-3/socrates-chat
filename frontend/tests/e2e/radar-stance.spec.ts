@@ -9,6 +9,24 @@ for (const scenario of ['complete', 'partial', 'unknown'] as const) {
     await expect(recommendations.getByText('目前找不到可靠的資料', { exact: true })).toBeVisible({ timeout: 15_000 })
     await expect(recommendations.getByRole('button')).toHaveCount(0)
     await expect(page.getByTestId('radar-chart')).toBeVisible()
+    if (scenario === 'complete') {
+      const summary = page.getByRole('region', { name: 'AI 學習總結' })
+      const radar = page.getByRole('region', { name: '單場雷達圖' })
+      const back = page.getByRole('link', { name: '回到我的對話', exact: true })
+      const width = page.viewportSize()!.width
+      const desktop = width === 1440
+      const column = desktop ? 376 : width === 768 ? 720 : 343
+      await expect(summary).toHaveCSS('width', desktop ? '600px' : `${column}px`)
+      for (const item of [radar, recommendations, back]) {
+        await expect(item).toHaveCSS('width', `${column}px`)
+      }
+      const left = (await summary.boundingBox())!
+      const right = (await radar.boundingBox())!
+      expect(right.x).toBe(desktop ? left.x + left.width + 24 : left.x)
+      if (desktop) expect(right.y).toBe(left.y)
+      else expect(right.y).toBeGreaterThanOrEqual(left.y + left.height)
+      expect((await recommendations.boundingBox())!.y).toBeGreaterThan(right.y)
+    }
     const missing = scenario === 'unknown' ? 6 : scenario === 'partial' ? 2 : 0
     await expect(page.getByText('證據不足', { exact: true })).toHaveCount(missing)
     await expect(page.getByTestId('stance-point')).toHaveCount(scenario === 'unknown' ? 0 : scenario === 'partial' ? 4 : 6)

@@ -280,7 +280,7 @@ export function TopicsPage() {
                 </div>
                 <div ref={filter} className="md:w-32 md:shrink-0">
                   <Select
-                    className="pr-1 pl-2"
+                    inset
                     label={<span className="sr-only">{t('admin.topics.statusFilter')}</span>}
                     options={[
                       { value: 'all', label: t('admin.topics.statusAll') },

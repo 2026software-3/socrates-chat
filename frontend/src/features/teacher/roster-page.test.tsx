@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RosterPage } from '@/features/teacher/roster-page'
 import { classroom, mockClassrooms, renderTeacherPage, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
 import type { StudentRow } from '@/lib/types'
@@ -13,7 +13,7 @@ const IMPORTED = { added: 1, existing: 0, errors: 0, invalid: [], credentials: [
 const emails = ['alice@example.com', 'bob@example.com', 'carol@example.org']
 
 const rows = (list: string[]) =>
-  list.map((email, i) => ({ email, student_number: `1000000${i}A`, display_name: null, id: '11111111-1111-4111-8111-111111111111', has_account: true, disabled: false, completed_conversations: 0 }))
+  list.map((email, i) => ({ email, student_number: `1000000${i}A`, display_name: null, id: `11111111-1111-4111-8111-${String(i + 1).padStart(12, '0')}`, has_account: true, disabled: false, completed_conversations: 0 }))
 
 const students = (room: string) => `/api/classrooms/${room}/students`
 
@@ -26,6 +26,19 @@ function mockRoster(list: string[] = emails) {
 function setup() {
   mockClassrooms()
   return renderTeacherPage(<RosterPage />)
+}
+
+async function openImport() {
+  await userEvent.click(await screen.findByRole('button', { name: '新增學生' }))
+  return screen.findByRole('dialog', { name: '匯入學生名單' })
+}
+
+async function selectClassroom(name: string) {
+  screen.getByRole('combobox', { name: '教室' }).focus()
+  await userEvent.keyboard('{ArrowDown}')
+  const option = await screen.findByRole('option', { name })
+  option.focus()
+  await userEvent.keyboard('{Enter}')
 }
 
 describe('RosterPage', () => {
@@ -99,7 +112,7 @@ describe('RosterPage', () => {
     await userEvent.clear(screen.getByLabelText('搜尋電子郵件或姓名'))
     await userEvent.type(screen.getByLabelText('搜尋電子郵件或姓名'), 'zzz')
     await userEvent.click(screen.getByRole('button', { name: '搜尋' }))
-    expect(await screen.findByText('沒有符合的電子郵件。')).toBeInTheDocument()
+    expect(await screen.findByText('找不到符合搜尋條件的學生。')).toBeInTheDocument()
     expect(screen.getByLabelText('搜尋電子郵件或姓名')).toBeInTheDocument()
     expect(queries).toEqual([null, 'EXAMPLE.org', 'zzz'])
   })
@@ -108,7 +121,7 @@ describe('RosterPage', () => {
     mockRoster([])
     setup()
     expect(screen.getByRole('status')).toBeInTheDocument()
-    expect(await screen.findByText('名單是空的，請從下方匯入學生電子郵件。')).toBeInTheDocument()
+    expect(await screen.findByText('這間教室沒有學生。請選擇「新增學生」匯入名單。')).toBeInTheDocument()
   })
 
   it('shows an error with retry', async () => {
@@ -142,6 +155,7 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     const result = await screen.findByRole('region', { name: '匯入結果' })
@@ -155,6 +169,7 @@ describe('RosterPage', () => {
     mockRoster()
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     expect(await screen.findByText('請貼上至少一位學生。')).toBeInTheDocument()
   })
@@ -171,6 +186,7 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
     await userEvent.dblClick(screen.getByRole('button', { name: '匯入' }))
     expect(await screen.findByText('你沒有權限執行這個操作。')).toBeInTheDocument()
@@ -184,20 +200,22 @@ describe('RosterPage', () => {
     const file = new File(['email\ndan@example.com\n'], 'roster.csv', {
       type: 'text/csv',
     })
+    await openImport()
     await userEvent.upload(screen.getByLabelText('從 .csv 或 .txt 檔載入'), file)
     await waitFor(() => expect(screen.getByLabelText('名單（姓名,學號）')).toHaveValue('email\ndan@example.com\n'))
   })
 
   // #794：原生檔案欄的文字跟著瀏覽器語言，改用自訂按鈕＋檔名提示，三語都經 i18n
   it.each([
-    ['zh-TW', '瀏覽檔案', '未選擇檔案'],
-    ['en', 'Browse files', 'No file selected'],
-    ['es', 'Buscar archivo', 'Ningún archivo seleccionado'],
-  ] as const)('labels the file picker in the interface language (%s)', async (lang, button, empty) => {
+    ['zh-TW', '新增學生', '瀏覽檔案', '未選擇檔案'],
+    ['en', 'Add students', 'Browse files', 'No file selected'],
+    ['es', 'Añadir estudiantes', 'Buscar archivo', 'Ningún archivo seleccionado'],
+  ] as const)('labels the file picker in the interface language (%s)', async (lang, open, button, empty) => {
     mockRoster()
     mockClassrooms()
     renderTeacherPage(<RosterPage />, lang)
     await screen.findByText('alice@example.com')
+    await userEvent.click(screen.getByRole('button', { name: open }))
     const browse = screen.getByRole('button', { name: button })
     expect(browse).toHaveAttribute('type', 'button')
     expect(screen.getByText(empty)).toBeInTheDocument()
@@ -208,6 +226,7 @@ describe('RosterPage', () => {
     mockRoster()
     setup()
     await screen.findByText('alice@example.com')
+    await userEvent.click(screen.getByRole('button', { name: '新增學生' }))
     const input = screen.getByLabelText('從 .csv 或 .txt 檔載入')
     expect(input).toHaveAttribute('type', 'file')
     let opened = 0
@@ -280,6 +299,7 @@ describe('RosterPage', () => {
     Object.defineProperty(file, 'text', {
       value: () => Promise.reject(new Error('boom')),
     })
+    await openImport()
     await userEvent.upload(screen.getByLabelText('從 .csv 或 .txt 檔載入'), file)
     expect(await screen.findByText('無法讀取這個檔案。')).toBeInTheDocument()
   })
@@ -295,6 +315,7 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     const box = screen.getByLabelText('名單（姓名,學號）')
     await userEvent.type(box, 'x@example.com')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
@@ -316,6 +337,7 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     expect(await screen.findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
@@ -354,11 +376,88 @@ describe('RosterPage', () => {
       ),
     )
     setup()
+    await openImport()
     await userEvent.type(await screen.findByLabelText('名單（姓名,學號）'), 'new@example.com')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     expect(await screen.findByRole('heading', { name: '臨時密碼（新帳號）' })).toBeInTheDocument()
     expect(screen.getByText('12345678A')).toBeInTheDocument()
     expect(screen.getByText('ABCD2345WXYZ')).toBeInTheDocument()
+
+    // Escape 不會直接丟掉密碼：先問，取消就留在原畫面
+    await userEvent.keyboard('{Escape}')
+    const confirm = await screen.findByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })
+    await userEvent.click(within(confirm).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByText('ABCD2345WXYZ')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '關閉匯入學生名單' }))
+    await userEvent.click(await screen.findByRole('button', { name: '已複製，關閉' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText('ABCD2345WXYZ')).not.toBeInTheDocument()
+  })
+
+  it('keeps earlier temporary passwords when importing again, even if that import fails', async () => {
+    mockRoster([])
+    let call = 0
+    server.use(
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => {
+        call += 1
+        if (call === 2) return apiError(500, 'internal')
+        return HttpResponse.json({ ...IMPORTED, credentials: [{ student_number: `1234567${call}A`, temporary_password: `PASSWORD${call}` }] })
+      }),
+    )
+    setup()
+    await openImport()
+    const importAgain = async () => {
+      await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
+      await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    }
+    await importAgain()
+    expect(await screen.findByText('PASSWORD1')).toBeInTheDocument()
+    await importAgain()
+    // 一則是密碼說明，另一則是這次的錯誤
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
+    expect(screen.getByText('PASSWORD1')).toBeInTheDocument()
+    await importAgain()
+    expect(await screen.findByText('PASSWORD3')).toBeInTheDocument()
+    expect(screen.getByText('PASSWORD1')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(await navigator.clipboard.readText()).toBe('12345671A,PASSWORD1\n12345673A,PASSWORD3')
+    await userEvent.keyboard('{Escape}')
+    expect(await screen.findByRole('alertdialog', { name: '臨時密碼複製好了嗎？' })).toBeInTheDocument()
+  })
+
+  it('stops saying copied once a later import adds passwords', async () => {
+    mockRoster([])
+    let call = 0
+    server.use(
+      http.post(`/api/classrooms/${ROOM_A}/roster/import`, () => {
+        call += 1
+        return HttpResponse.json({ ...IMPORTED, credentials: [{ student_number: `1234567${call}A`, temporary_password: `PASSWORD${call}` }] })
+      }),
+    )
+    setup()
+    await openImport()
+    const field = screen.getByLabelText('名單（姓名,學號）')
+    await userEvent.type(field, '甲')
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    await userEvent.click(await screen.findByRole('button', { name: '複製全部（CSV）' }))
+    expect(await screen.findByRole('button', { name: '已複製' })).toBeInTheDocument()
+
+    await userEvent.type(field, '乙')
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    await screen.findByText('PASSWORD2')
+    expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument()
+
+    // 瀏覽器拒絕寫入時也不能顯示已複製
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(write).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument()
+    write.mockRestore()
+    await userEvent.click(screen.getByRole('button', { name: '複製全部（CSV）' }))
+    expect(await screen.findByRole('button', { name: '已複製' })).toBeInTheDocument()
   })
 
   it('does not offer password reset to a plain teacher', async () => {
@@ -456,7 +555,7 @@ describe('RosterPage', () => {
   it('loads the roster of the first classroom and names it', async () => {
     mockRoster()
     setup()
-    expect(await screen.findByRole('combobox', { name: '教室' })).toHaveValue(ROOM_A)
+    expect(await screen.findByRole('combobox', { name: '教室' })).toHaveTextContent('2026 春季班')
     expect(await screen.findByText('alice@example.com')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '2026 春季班 的學生名單' })).toBeInTheDocument()
   })
@@ -473,10 +572,14 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: '教室' }), ROOM_B)
+    await userEvent.type(screen.getByRole('searchbox'), 'a')
+    await selectClassroom('2026 秋季班')
+    expect(screen.getByRole('searchbox')).toHaveValue('')
     expect(await screen.findByText('zoe@example.com')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '教室' })).toHaveFocus())
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '2026 秋季班 的學生名單' })).toBeInTheDocument()
+    await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), 'new@example.com')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     await screen.findByRole('region', { name: '匯入結果' })
@@ -491,11 +594,15 @@ describe('RosterPage', () => {
     )
     setup()
     await screen.findByText('alice@example.com')
+    await openImport()
     await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲,12345678A')
     await userEvent.click(screen.getByRole('button', { name: '匯入' }))
     await screen.findByRole('region', { name: '匯入結果' })
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: '教室' }), ROOM_B)
-    await screen.findByText('名單是空的，請從下方匯入學生電子郵件。')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await selectClassroom('2026 秋季班')
+    await screen.findByText('這間教室沒有學生。請選擇「新增學生」匯入名單。')
+    await openImport()
     expect(screen.queryByRole('region', { name: '匯入結果' })).not.toBeInTheDocument()
   })
 
@@ -535,7 +642,8 @@ describe('RosterPage', () => {
     await screen.findByText('alice@example.com')
     await userEvent.click(screen.getByRole('button', { name: '移除 alice@example.com' }))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText(/2026 春季班/)).toBeInTheDocument()
+    expect(dialog).toHaveAccessibleDescription(/2026 春季班/)
+    expect(within(dialog).getByText('2026 春季班')).toBeInTheDocument()
     expect(within(dialog).getByText(/其他教室/)).toBeInTheDocument()
   })
 })

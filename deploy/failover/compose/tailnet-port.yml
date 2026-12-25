@@ -1,0 +1,5 @@
+# 演練主站另外把 app 開在 tailnet 位址，讓備援 VM 檢查 /ready。
+services:
+  app:
+    ports:
+      - "${TAILNET_BIND:?}:3000"

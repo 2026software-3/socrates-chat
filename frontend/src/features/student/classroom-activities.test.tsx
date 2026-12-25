@@ -5,7 +5,7 @@ import { useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '@/app/routes'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { StudentActivity, Topic } from '@/lib/types'
+import type { StudentActivity, StudentCatalogTopic } from '@/lib/types'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 import { ClassroomActivityList } from './classroom-activities'
@@ -23,7 +23,7 @@ function activity(title: string, overrides: Partial<StudentActivity> = {}): Stud
 
 const route = '/classrooms/room/activities'
 
-function setup(activities: StudentActivity[], topics: Topic[] = []) {
+function setup(activities: StudentActivity[], topics: StudentCatalogTopic[] = []) {
   mockMe(makeMe({ student: true }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({ activities, topics })))
   renderApp(null, { route })
@@ -65,7 +65,7 @@ it('shows only the selected classroom’s activities and excludes practice topic
     activity('本班第一個活動'),
     activity('別班活動', { classroom_id: 'other' }),
     activity('本班第二個活動'),
-  ], [{ id: 'practice', title: '獨立題庫題目', description: '', is_active: true, title_pending: false, pending_questions: [] }])
+  ], [{ id: 'practice', title: '獨立題庫題目', description: '', book_count: 0, practice_count: 0, is_active: true, title_pending: false, pending_questions: [] }])
 
   const directory = await screen.findByRole('tabpanel', { name: /^進行中/ })
   expect(within(directory).getByRole('link', { name: '本班第一個活動' })).toBeInTheDocument()
@@ -304,7 +304,7 @@ it.each([
   mockMe(makeMe({ student: true }))
   server.use(http.get('/api/catalog', () => HttpResponse.json({
     activities: [item], topics: [{
-      id: item.topics[0]!.topic_id, title: item.topics[0]!.title, description: '', is_active: true,
+      id: item.topics[0]!.topic_id, title: item.topics[0]!.title, description: '', book_count: 0, practice_count: 0, is_active: true,
       title_pending: false, pending_questions: [], guiding_questions: ['合成引導問題？'],
     }],
   })))

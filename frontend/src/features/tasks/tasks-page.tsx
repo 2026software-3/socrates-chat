@@ -11,9 +11,11 @@ import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
+import { taskNameKey } from './task-name'
 import { AchievementsPreview, PointsHistoryPreview } from './task-previews'
 
-export type Task = { id: string; period: 'daily' | 'weekly'; goal: number; reward: number }
+type TaskCondition = 'conversations' | 'practices' | 'active_days' | 'topics' | 'daily_task_claims'
+export type Task = { id: string; period: 'daily' | 'weekly'; condition: TaskCondition; goal: number; reward: number }
 type TaskView = Task & { period_start: string; progress: number; claimed: boolean }
 
 const periods = ['daily', 'weekly'] as const
@@ -30,7 +32,9 @@ function TasksSkeleton({ label }: { label: string }) {
             <Skeleton className="h-7 w-24" />
             <Skeleton className="h-2 w-3/4 max-w-md" />
           </div>
-          <div className={taskList}><TaskCardSkeleton /></div>
+          <div className={taskGrid}>
+            {Array.from({ length: period === 'daily' ? 3 : 5 }, (_, index) => <TaskCardSkeleton key={index} />)}
+          </div>
         </div>
       ))}
     </SkeletonRegion>
@@ -53,7 +57,6 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
   const { t, lang } = useI18n()
   const titleId = useId()
   const title = t(period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')
-  const taskName = t(period === 'daily' ? 'tasks.daily' : 'tasks.weekly')
   const numbers = new Intl.NumberFormat(lang)
   // One or two tasks would leave most of the five-column grid empty.
   const asRows = tasks.length < 3
@@ -73,8 +76,8 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
         {tasks.map((task) => (
           <TaskCard key={task.id}
             row={asRows}
-            title={taskName}
-            progress={t('tasks.progress', { current: numbers.format(task.progress), goal: numbers.format(task.goal) })}
+            title={t(taskNameKey(task))}
+            progress={t(`tasks.progress.${task.condition}`, { current: numbers.format(Math.min(task.progress, task.goal)), goal: numbers.format(task.goal) })}
             reward={t('tasks.reward', { points: numbers.format(task.reward) })}
             state={task.claimed ? 'claimed' : task.progress < task.goal ? 'incomplete' : 'ready'}
             statusLabel={t(task.claimed ? 'tasks.claimed' : 'tasks.incomplete')}
