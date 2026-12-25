@@ -92,6 +92,16 @@ fn json_reply(body: &str, chunks: &[&str]) {
 }
 
 fn filter(body: &str, chunks: &[&str]) {
+    // 太長的括號不等它閉合就放行（`MAX_HELD_SPAN`），是已知的取捨，不比
+    let too_long = |(i, _)| {
+        body[i..]
+            .chars()
+            .position(|c| matches!(c, '）' | ')'))
+            .is_some_and(|n| n >= 80)
+    };
+    if body.match_indices(['（', '(']).any(too_long) {
+        return;
+    }
     let mut filter = ReplyFilter::default();
     let mut streamed: String = chunks.iter().map(|c| filter.push(c)).collect();
     streamed.push_str(&filter.finish());

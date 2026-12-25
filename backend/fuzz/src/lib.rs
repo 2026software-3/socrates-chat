@@ -186,6 +186,13 @@ async fn seed(app: &Router, actors: &common::Actors, pool: &PgPool) -> Vec<(&'st
             .fetch_one(pool)
             .await
             .unwrap();
+    sqlx::query(
+        "INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled)
+         VALUES ('synthetic_part', '測試部件', 'Test part', 'Pieza de prueba', 0, true)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     let book = created(app, teacher, "/api/books", json!({"title": "正義"})).await;
     let edit_book = created(app, teacher, "/api/books", json!({"title": "論自由"})).await;
     let key = |n| json!({"provider": "openai", "key": format!("sk-synthetic-{n}-1111-2222-3333")});
@@ -230,10 +237,7 @@ async fn seed(app: &Router, actors: &common::Actors, pool: &PgPool) -> Vec<(&'st
             "{complaint}",
             text(&listed(app, admin, "/api/admin/complaints").await[0]["id"]),
         ),
-        (
-            "{part}",
-            text(&listed(app, admin, "/api/admin/parts").await[0]["id"]),
-        ),
+        ("{part}", "synthetic_part".to_owned()),
         ("{voice_node}", text(&voice_node["node"]["id"])),
         ("{service_node}", text(&service_node["id"])),
     ]
