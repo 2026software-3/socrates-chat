@@ -56,6 +56,12 @@ const fragmentShader = /* glsl */ `
       first = flow.y * 8. + .2*sin(7.*flow.x) + flow.x*.8;
       shade = .14 + .6*shade;
     #endif
+    #ifdef CUT_STRAW
+      // Plaited straw is sewn in a spiral: coils follow the profile, short slanted stitches cross them.
+      first = flow.y*18. + wobble*.6;
+      second = flow.x*110. + abs(fract(first*.5) - .5)*2.;
+      shade = .2 + .55*shade;
+    #endif
     float h = cut(first, shade) * smoothstep(.10,.46,shade);
     #if !defined(CUT_HAIR) && !defined(CUT_LOCK)
       h = max(h, cut(second, shade) * smoothstep(.38,.78,shade));
@@ -103,6 +109,7 @@ const cuts = {
   hair: { CUT_HAIR: '' },
   lock: { CUT_LOCK: '' },
   stone: { CUT_STONE: '' },
+  straw: { CUT_STRAW: '' },
 }
 
 // The shaders write display values directly, so keep the colours as authored.

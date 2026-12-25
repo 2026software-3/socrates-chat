@@ -44,7 +44,7 @@ export function TaskCard({ row = false, title, progress, reward, state, statusLa
 
 export function TaskCardSkeleton() {
   return (
-    <div className="vedute-task-card" data-skeleton="" data-row="">
+    <div className="vedute-task-card" data-skeleton="">
       <Skeleton className="h-6 w-24" />
       <div><Skeleton className="h-5 w-32" /></div>
       <div data-skeleton-action=""><Skeleton className="h-11 w-28" /></div>
