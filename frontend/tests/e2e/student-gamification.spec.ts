@@ -117,7 +117,9 @@ test('recovers the points history from an error to its empty state', async ({ pa
 
   await page.evaluate((key) => localStorage.setItem(key, 'empty'), SCENARIO)
   await panel.getByRole('alert').last().getByRole('button', { name: '重試' }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(1)
   await panel.getByRole('alert').getByRole('button', { name: '重試' }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
   await expect(panel.getByText('還沒有點數紀錄。完成一場對話就會獲得點數。')).toBeVisible()
   await expect(panel.getByRole('region')).toHaveCount(0)
   await page.mouse.move(0, 0)
