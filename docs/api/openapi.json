@@ -16306,6 +16306,16 @@
               }
             }
           },
+          "400": {
+            "description": "invalid_language / invalid_text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入（`unauthorized`）",
             "content": {
