@@ -191,8 +191,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 .to_owned(),
             ];
-            let prompt =
-                dimension_dialogue::prompt(&context(language), &dimensions(), &covered, &asked);
+            let context = context(language);
+            let tag = dimension_dialogue::note_tag(context.id, &[]);
+            let prompt = dimension_dialogue::prompt_for(&context, &dimensions(), &tag, false);
+            let state = dimension_dialogue::turn_state(&context, &covered, &asked);
             let previous = if case == "missing_dimension" {
                 "Why should long-term planning take priority?"
             } else {
@@ -207,7 +209,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     },
                     ChatTurn {
                         role: ChatRole::User,
-                        content: student[lang_index].into(),
+                        content: format!(
+                            "{}\n\n{}",
+                            student[lang_index],
+                            dimension_dialogue::wrap_note(&tag, &state)
+                        ),
                     },
                 ],
             };

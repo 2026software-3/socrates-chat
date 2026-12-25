@@ -742,6 +742,10 @@ async fn class_dashboard_is_scoped_to_own_classrooms_and_excludes_personal_pract
     )
     .await;
     assert_eq!(only_a["completed"], 1);
+    assert_eq!(
+        only_a["activities"][0]["topics"][0]["students_participating"],
+        1
+    );
     assert_eq!(only_a["students_total"], 1);
     assert_eq!(only_a["activities"].as_array().unwrap().len(), 1);
 
@@ -769,6 +773,7 @@ async fn class_dashboard_is_scoped_to_own_classrooms_and_excludes_personal_pract
     assert_eq!(admin["masked"], true);
     assert_eq!(admin["students_total"], 1);
     assert_eq!(admin["completed"], 0);
+    assert_eq!(admin["activities"], json!([]));
 }
 
 #[sqlx::test]

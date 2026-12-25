@@ -11,6 +11,7 @@ mod classroom_ai_settings_api;
 mod classroom_scope;
 mod classrooms;
 mod google_link;
+mod nul_in_query;
 mod openapi_coverage;
 mod patch_null;
 mod points;

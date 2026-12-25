@@ -64,7 +64,7 @@ async fn owner_generates_validated_tree_and_reads_it_after_reloading(pool: PgPoo
     assert_eq!(tree["tree"]["node_count"], 2);
     assert_eq!(tree["tree"]["root"]["id"], "TREE-C0");
     assert!(tree["completed_at"].is_string());
-    assert!(tree["prompt_version"].as_str().unwrap().contains("v2.1.1"));
+    assert!(tree["prompt_version"].as_str().unwrap().contains("v2.1.2"));
     assert_eq!(
         request(&app, "POST", Some(&a.student), &conv).await.0,
         StatusCode::OK

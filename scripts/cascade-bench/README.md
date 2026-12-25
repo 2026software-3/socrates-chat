@@ -28,7 +28,7 @@ NET=<compose 網路>; IMG=socrates-cascade:latest
 docker run -d --name bench-stub --network $NET -e CASCADE_LLM_TOKEN=bench --entrypoint python3 $IMG -c "$(cat scripts/cascade-bench/stub_llm.py)"
 docker run -d --name bench-cascade --network $NET \
   -e CASCADE_LLM_TOKEN=bench -e CASCADE_LLM_BASE_URL=http://bench-stub:3000/internal/cascade/v1 \
-  -v <cascade_cache>:/root/.cache -v <cascade_hf>:/root/.cache/huggingface $IMG cascade
+  -v <cascade_cache>:/cache -v <cascade_hf>:/cache/huggingface $IMG cascade
 ```
 
 再跑情境（腳本從標準輸入餵進去，容器內已有 httpx、numpy、websockets）：

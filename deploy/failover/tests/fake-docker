@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 測試用的假 docker：容器以 $FAKE/<名稱>.running 表示；exec 改在本機執行，
+# 每個 db 容器對應一個真的 PostgreSQL（埠寫在 $FAKE/<名稱>.port）。
+set -euo pipefail
+echo "docker $*" >>"$FAKE/docker.log"
+command=$1
+shift
+case $command in
+  exec)
+    [[ $1 != -i ]] || shift
+    name=$1 tool=$2
+    shift 2
+    [[ -e $FAKE/$name.running ]] || exit 1
+    PGHOST=127.0.0.1 PGPORT=$(cat "$FAKE/$name.port") exec "$tool" "$@"
+    ;;
+  inspect)
+    if [[ $1 == -f ]]; then
+      [[ -e $FAKE/$3.running ]] && echo true || echo false
+    fi
+    ;;
+  start)
+    [[ $1 != "$(cat "$FAKE/broken" 2>/dev/null)" ]] || exit 0
+    touch "$FAKE/$1.running"
+    ;;
+  stop) rm -f "$FAKE/$1.running" ;;
+  logs) echo 'INF Registered tunnel connection connIndex=0' ;;
+  compose)
+    project=$2
+    shift 2
+    while [[ $1 == -f ]]; do shift 2; done
+    action=$1
+    shift
+    for service in "$@"; do
+      [[ $service != -* ]] || continue
+      case $action in
+        up)
+          [[ $project-$service-1 == "$(cat "$FAKE/broken" 2>/dev/null)" ]] || touch "$FAKE/$project-$service-1.running"
+          ;;
+        stop) rm -f "$FAKE/$project-$service-1.running" ;;
+      esac
+    done
+    ;;
+  *) exit 1 ;;
+esac

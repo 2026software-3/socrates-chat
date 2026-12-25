@@ -68,6 +68,7 @@ export function PartsPage() {
   const numbers = new Intl.NumberFormat(lang)
   const purchaseDisabled = busy !== undefined || loading || !!error || !balance?.data || balance.loading || !!balance.error
 
+  // `part` 是確認視窗當下顯示的商品，後端用它的價格比對，改價就擋下。
   async function buy(part: PartView) {
     if (inFlight.current || purchaseDisabled || !part.enabled || part.owned) return
     inFlight.current = true
@@ -75,7 +76,7 @@ export function PartsPage() {
     setPurchaseError(undefined)
     setPurchased(undefined)
     try {
-      const bought = await api.post<PartView>(`/api/parts/${encodeURIComponent(part.id)}/purchase`)
+      const bought = await api.post<PartView>(`/api/parts/${encodeURIComponent(part.id)}/purchase`, { expected_price: part.price })
       setPurchased({ id: ++results.current, part: bought })
       boughtId.current = part.id
     } catch (error) {
@@ -137,6 +138,8 @@ export function PartsPage() {
   let purchaseMessage = errorText(t, failure)
   if (code === 'not_found') {
     purchaseMessage = t('parts.unavailable')
+  } else if (code === 'price_changed' && currentPart && changedPrice) {
+    purchaseMessage = t('parts.priceChanged', { points: numbers.format(currentPart.price) })
   } else if (code === 'insufficient_points' && currentPart && changedPrice) {
     purchaseMessage = t('parts.changedPrice', { points: numbers.format(currentPart.price) })
   }

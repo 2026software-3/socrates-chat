@@ -63,6 +63,11 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("LOG_SPAN_EVENTS", EnvKind::Config),
     ("MAX_TURNS", EnvKind::Config),
     ("MONITORED_SERVICES", EnvKind::Config),
+    ("OFF_TOPIC_DETECTION_ENABLED", EnvKind::Config),
+    ("OFF_TOPIC_GEMINI_DECISIONS_MODEL", EnvKind::Config),
+    ("OFF_TOPIC_OPENAI_DECISIONS_MODEL", EnvKind::Config),
+    ("OFF_TOPIC_THRESHOLD", EnvKind::Config),
+    ("OFF_TOPIC_TIMEOUT_MS", EnvKind::Config),
     ("OPENAI_BASE_URL", EnvKind::Config),
     ("OPENAI_STT_BASE_URL", EnvKind::Config),
     ("OPENAI_STT_MODEL", EnvKind::Config),
@@ -212,7 +217,7 @@ fn strip_cfg_test(src: &str) -> String {
 fn scan_env_vars_in_source(src: &str) -> BTreeSet<String> {
     let cleaned = strip_cfg_test(src);
     let call_re = Regex::new(
-        r#"(?s)\b(?:var|var_os|required|optional_env|parse_or|strategy_env|read)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
+        r#"(?s)\b(?:var|var_os|required|optional_env|parse_or|strategy_env|read|text)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
     )
     .unwrap();
     let mut found = BTreeSet::new();
@@ -307,6 +312,7 @@ pub fn load() {
         false,
     );
     let b = std::env::var("BAZ_QUX");
+    let c = text("QUUX_CORGE");
 }
 
 #[cfg(test)]
@@ -321,7 +327,11 @@ mod tests {
     let found = scan_env_vars_in_source(sample);
     assert_eq!(
         found,
-        BTreeSet::from(["BAZ_QUX".to_string(), "FOO_BAR".to_string()])
+        BTreeSet::from([
+            "BAZ_QUX".to_string(),
+            "FOO_BAR".to_string(),
+            "QUUX_CORGE".to_string(),
+        ])
     );
 }
 

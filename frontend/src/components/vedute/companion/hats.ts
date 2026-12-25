@@ -1,0 +1,55 @@
+import { BoxGeometry, Matrix4, Vector3, type Group } from 'three'
+import { cord, group, mesh, oval, sides, turned, type Triple } from './shapes'
+
+/** Two olive branches that meet over the forehead. The worked example for new parts in README.md. */
+export function oliveWreath(part: Group) {
+  // Rests on the forehead at the front and clears the hair at the sides and back.
+  const at = (side: number, t: number) => {
+    const angle = t * Math.PI
+    return new Vector3(side * Math.sin(angle) * 0.98, 0.62 + 0.05 * t, Math.cos(angle) * (t < 0.5 ? 0.83 : 0.88))
+  }
+  for (const s of sides) {
+    cord(part, 'bronze', 0.017, Array.from({ length: 9 }, (_, i): Triple => at(s, 0.05 + 0.95 * (i / 8)).toArray()))
+    for (let i = 0; i < 12; i++) {
+      const t = 0.05 + i * 0.077
+      const here = at(s, t)
+      // Leaves point toward the forehead, alternating above and below the branch.
+      const along = at(s, Math.max(0, t - 0.04)).sub(at(s, t + 0.04)).normalize()
+      const out = new Vector3(here.x, 0, here.z).normalize()
+      const tip = along.addScaledVector(new Vector3(0, 1, 0), i % 2 ? 0.75 : -0.5).addScaledVector(out, 0.22).normalize()
+      const face = out.addScaledVector(tip, -out.dot(tip)).normalize()
+      const leaf = group(part, { position: here.addScaledVector(face, 0.02).addScaledVector(tip, 0.1).toArray() })
+      leaf.setRotationFromMatrix(new Matrix4().makeBasis(new Vector3().crossVectors(tip, face), tip, face))
+      oval(leaf, 'leaf', [0, 0, 0], [0.056, 0.15, 0.018])
+    }
+    for (const t of [0.16, 0.39, 0.62]) {
+      const here = at(s, t)
+      oval(part, 'olive', [here.x * 1.06, here.y - 0.07, here.z * 1.06], [0.045, 0.058, 0.045])
+    }
+  }
+}
+
+/** A navy graduation cap with a gold tassel over the wearer's left side. */
+export function mortarboard(part: Group) {
+  turned(part, 'navy', [[0.8, 0.6], [0.97, 0.57], [0.985, 0.62], [0.95, 0.84], [0.84, 1.06], [0.5, 1.12]], { scale: [1, 1, 0.9] })
+  const board = group(part, { position: [0, 1.13, 0], rotation: [-0.1, 0, 0] })
+  mesh(board, new BoxGeometry(1.8, 0.065, 1.8), 'navy', { rotation: [0, Math.PI / 4, 0] })
+  oval(board, 'gold', [0, 0.05, 0], [0.07, 0.04, 0.07])
+  cord(board, 'gold', 0.018, [[0, 0.06, 0], [0.5, 0.05, 0.12], [0.98, 0.05, 0.24], [1.06, -0.02, 0.26], [1.06, -0.2, 0.26]])
+  oval(board, 'gold', [1.06, -0.22, 0.26], [0.045, 0.045, 0.045])
+  turned(board, 'gold', [[0, -0.5], [0.075, -0.5], [0.06, -0.36], [0.035, -0.23], [0, -0.22]], { position: [1.06, 0, 0.26] }, 12)
+}
+
+/** A wide straw hat with a ribbon, pushed back so the brim frames the face. */
+export function strawHat(part: Group) {
+  const hat = group(part, { position: [0, 0.6, -0.04], rotation: [-0.12, 0, 0], scale: [1, 1, 0.92] })
+  // The seam of the turned form faces the back of the head.
+  const seam: Triple = [0, Math.PI, 0]
+  turned(hat, 'straw', [
+    [0.8, 0], [1.05, 0], [1.3, -0.02], [1.5, 0.03], [1.52, 0.06], [1.3, 0.02], [1.05, 0.04], [0.98, 0.07],
+  ], { rotation: seam }, 48)
+  turned(hat, 'straw', [
+    [0.98, 0.04], [0.97, 0.2], [0.94, 0.36], [0.88, 0.5], [0.78, 0.61], [0.63, 0.69], [0.43, 0.74], [0.22, 0.76], [0, 0.765],
+  ], { rotation: seam })
+  turned(hat, 'sage', [[0.97, 0.07], [1.005, 0.08], [0.985, 0.3], [0.94, 0.31]])
+}

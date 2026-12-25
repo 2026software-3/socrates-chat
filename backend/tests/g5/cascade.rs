@@ -335,6 +335,48 @@ async fn spoken_messages_keep_the_state_they_were_sent_in(pool: PgPool) {
     );
 }
 
+/// 離題提示沒被聽到又接著說：上一句已經判斷完並退回回合，接著說的是新的一輪，不是同一回合的下一則。
+#[sqlx::test]
+async fn speaking_over_an_off_topic_notice_starts_a_new_turn(pool: PgPool) {
+    let config = Config {
+        off_topic: Some(socrates_chat_backend::off_topic::Settings {
+            threshold: 0.5,
+            timeout: std::time::Duration::from_secs(10),
+            gemini_decisions_model: None,
+            openai_decisions_model: None,
+        }),
+        ..enabled()
+    };
+    let v = voice_with(
+        pool.clone(),
+        vec![
+            Reply(vec!["{\"off_topic_probability\":0.9}"]),
+            Reply(vec!["{\"off_topic_probability\":0.1}"]),
+            Reply(REPLY.to_vec()),
+        ],
+        config,
+    )
+    .await;
+    let spoken = deltas(&text_of(v.say(&[("user", "合成的第一句")]).await).await);
+    assert!(spoken.contains("偏離了目前的討論主題"), "{spoken}");
+    let turns = || async {
+        sqlx::query_scalar::<_, i32>("SELECT turn_count FROM conversations WHERE id = $1")
+            .bind(v.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(turns().await, 0);
+    let res = v.say(&[("user", "合成的第一句 合成的第二句")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    text_of(res).await;
+    assert_eq!(turns().await, 1);
+    let requests = v.r.ai.requests.lock().unwrap();
+    let teaching = &requests[2].messages;
+    assert_eq!(teaching.len(), 1, "{teaching:?}");
+    assert!(teaching[0].content.contains("合成的第二句"));
+}
+
 struct Voice {
     r: Rig,
     a: Actors,

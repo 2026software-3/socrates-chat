@@ -88,6 +88,8 @@ pub struct Config {
     pub wrap_up_turn: u32,
     /// 回合上限：第幾回合時直接結束。
     pub max_turns: u32,
+    /// 離題檢查（`OFF_TOPIC_*`）；`None` 表示關閉（預設），行為與沒有這個功能時相同。
+    pub off_topic: Option<crate::off_topic::Settings>,
     pub language_guard: crate::ai::lang_check::GuardSettings,
     pub ai_first_token_timeout: Duration,
     pub ai_total_timeout: Duration,
@@ -240,6 +242,35 @@ pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigErr
             "WRAP_UP_TURN and MAX_TURNS must satisfy 1 <= WRAP_UP_TURN <= MAX_TURNS <= 1000".into(),
         ))
     }
+}
+
+fn off_topic_settings() -> Result<Option<crate::off_topic::Settings>, ConfigError> {
+    use crate::off_topic::Settings;
+    if !parse_or("OFF_TOPIC_DETECTION_ENABLED", false)? {
+        return Ok(None);
+    }
+    let text = |name| {
+        env::var(name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let settings = Settings {
+        threshold: parse_or("OFF_TOPIC_THRESHOLD", Settings::DEFAULT_THRESHOLD)?,
+        timeout: Duration::from_millis(parse_or(
+            "OFF_TOPIC_TIMEOUT_MS",
+            Settings::DEFAULT_TIMEOUT.as_millis() as u64,
+        )?),
+        // 沒設定或空字串用預設；`none` 表示不用決策模型
+        gemini_decisions_model: Some(
+            text("OFF_TOPIC_GEMINI_DECISIONS_MODEL")
+                .unwrap_or_else(|| Settings::DEFAULT_GEMINI_DECISIONS_MODEL.into()),
+        )
+        .filter(|v| v != "none"),
+        openai_decisions_model: text("OFF_TOPIC_OPENAI_DECISIONS_MODEL"),
+    };
+    settings.validate().map_err(ConfigError)?;
+    Ok(Some(settings))
 }
 
 fn language_guard_settings() -> Result<crate::ai::lang_check::GuardSettings, ConfigError> {
@@ -671,6 +702,7 @@ impl Config {
             },
             wrap_up_turn,
             max_turns,
+            off_topic: off_topic_settings()?,
             language_guard,
             ai_first_token_timeout: Duration::from_secs(parse_or(
                 "AI_FIRST_TOKEN_TIMEOUT_SECS",

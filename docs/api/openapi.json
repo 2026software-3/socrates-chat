@@ -69,7 +69,7 @@
         "tags": [
           "activities"
         ],
-        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；草稿、已發布、已停止開放都列出）",
+        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；預設列出所有狀態）",
         "operationId": "list_activities",
         "parameters": [
           {
@@ -110,6 +110,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "依活動狀態篩選，與開放時間無關",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ActivityStatus"
+            }
           }
         ],
         "responses": {
@@ -124,7 +133,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
             "content": {
               "application/json": {
                 "schema": {
@@ -4483,6 +4492,212 @@
           },
           "429": {
             "description": "太頻繁（model_list_rate_limited）"
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/system-ai/off-topic-model": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "設定離題檢查用的主模型與備援（儲存前驗證）",
+        "operationId": "set_off_topic_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_provider、invalid_model、too_many_fallbacks、no_key_for_provider、model_auth_failed、model_not_found、model_structured_output_unsupported、model_check_failed；錯誤可帶 target（primary、fallback_1…3）"
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "驗證太頻繁（key_test_rate_limited）"
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "清除離題檢查的模型設定（改用預設）",
+        "operationId": "clear_off_topic_model",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "OpenAPI 用的錯誤本文型別（只描述格式，實際輸出見 `ApiError::into_response`）。",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "description": "系統錯誤（`internal`）",
@@ -9068,7 +9283,7 @@
         "operationId": "list_classrooms",
         "responses": {
           "200": {
-            "description": "教室列表",
+            "description": "含學生數、進行中活動數與下個截止時間的教室列表，封存教室仍提供統計",
             "content": {
               "application/json": {
                 "schema": {
@@ -12713,7 +12928,7 @@
         ],
         "responses": {
           "200": {
-            "description": "班級統計",
+            "description": "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果",
             "content": {
               "application/json": {
                 "schema": {
@@ -13437,6 +13652,7 @@
           "parts"
         ],
         "summary": "購買部件",
+        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
         "operationId": "buy",
         "parameters": [
           {
@@ -13448,12 +13664,38 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PurchaseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PartView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -13489,6 +13731,17 @@
             }
           },
           "409": {
+            "description": "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -16427,7 +16680,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized"
@@ -16595,7 +16848,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Activity"
+              "$ref": "#/components/schemas/ListedActivity"
             }
           },
           "next_cursor": {
@@ -16653,6 +16906,14 @@
             }
           }
         }
+      },
+      "ActivityStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "published",
+          "closed"
+        ]
       },
       "AddAdminResponse": {
         "type": "object",
@@ -19498,6 +19759,32 @@
           }
         }
       },
+      "ListedActivity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Activity"
+          },
+          {
+            "type": "object",
+            "required": [
+              "students_participating",
+              "students_total"
+            ],
+            "properties": {
+              "students_participating": {
+                "type": "integer",
+                "format": "int64",
+                "description": "目前修課名單中未停用且在此活動開始過對話的學生數，跨題去重，不要求完成。"
+              },
+              "students_total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "此活動所屬教室目前修課名單中的未停用學生數。"
+              }
+            }
+          }
+        ]
+      },
       "ListedClassroom": {
         "allOf": [
           {
@@ -19506,17 +19793,38 @@
           {
             "type": "object",
             "required": [
-              "ai_model_missing"
+              "ai_model_missing",
+              "student_count",
+              "active_activity_count",
+              "next_closes_at"
             ],
             "properties": {
+              "active_activity_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "未封存、已發布且目前在開放期間內的活動數（含開始、不含截止，未設定的界限不限）。"
+              },
               "ai_model_missing": {
                 "type": "boolean",
                 "description": "教室不是過渡中、沒封存、也還沒設定對話模型：學生目前無法使用 AI（見 F-40）"
+              },
+              "next_closes_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "未封存、已發布活動中最近的未來截止時間，含尚未開放的活動，無則為 null。"
+              },
+              "student_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "修課名單人數，排除停用帳號。"
               }
             }
           }
         ],
-        "description": "教室列表的一列：教室加上「還沒設定模型」的旗標。"
+        "description": "教室列表的一列，包含模型設定提示與教室統計。"
       },
       "Localized": {
         "type": "object",
@@ -19902,7 +20210,8 @@
             }
           },
           "condition_type": {
-            "type": "string"
+            "type": "string",
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/NewText"
@@ -20331,6 +20640,62 @@
           "teacher_api_key_deleted"
         ]
       },
+      "OffTopicModel": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model",
+          "method",
+          "fallbacks"
+        ],
+        "properties": {
+          "fallbacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OffTopicModelItem"
+            },
+            "description": "備援模型，依嘗試順序，最多 3 個，可跨供應商"
+          },
+          "method": {
+            "type": "string",
+            "description": "儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          }
+        }
+      },
+      "OffTopicModelItem": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "model",
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "儲存時測得的呼叫方式：`decisions`（決策 API）或 `json`（一般模型的 JSON 輸出）"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          }
+        }
+      },
       "Overall": {
         "type": "string",
         "enum": [
@@ -20347,6 +20712,7 @@
           "encryption_configured",
           "host_model",
           "keys",
+          "off_topic_enabled",
           "providers"
         ],
         "properties": {
@@ -20363,6 +20729,21 @@
             "items": {
               "$ref": "#/components/schemas/SystemKeyItem"
             }
+          },
+          "off_topic_enabled": {
+            "type": "boolean",
+            "description": "離題檢查有沒有啟用（`OFF_TOPIC_DETECTION_ENABLED`）"
+          },
+          "off_topic_model": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OffTopicModel",
+                "description": "管理者選的離題檢查模型；沒有設定時用預設"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "providers": {
             "type": "array",
@@ -20909,6 +21290,21 @@
             "description": "維護模式是否開啟（登入頁據此顯示維護提示）"
           }
         }
+      },
+      "PurchaseRequest": {
+        "type": "object",
+        "required": [
+          "expected_price"
+        ],
+        "properties": {
+          "expected_price": {
+            "type": "integer",
+            "format": "int32",
+            "description": "學生在確認視窗同意的價格（點數）",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "PutSettings": {
         "type": "object",
@@ -21860,7 +22256,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized",
@@ -21886,7 +22282,7 @@
           "progress": {
             "type": "integer",
             "format": "int64",
-            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
+            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數、首次類的 0／1、\n不同題目數、單場最低維度分數的最高值、累積領取次數，或用點數解鎖的部件數。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
           }
         }
       },
@@ -22452,10 +22848,14 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward"
         ],
         "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
+          },
           "goal": {
             "type": "integer",
             "format": "int32"
@@ -22471,6 +22871,17 @@
             "format": "int32"
           }
         }
+      },
+      "TaskCondition": {
+        "type": "string",
+        "description": "What a task counts within its period (S-07.4 3.2).",
+        "enum": [
+          "conversations",
+          "practices",
+          "active_days",
+          "topics",
+          "daily_task_claims"
+        ]
       },
       "TaskUpdate": {
         "type": "object",
@@ -22495,6 +22906,7 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward",
           "period_start",
@@ -22504,6 +22916,9 @@
         "properties": {
           "claimed": {
             "type": "boolean"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
           },
           "goal": {
             "type": "integer",
@@ -22582,6 +22997,8 @@
           "topic_id",
           "title",
           "completed",
+          "students_participating",
+          "students_without_position",
           "claims",
           "ungrouped"
         ],
@@ -22598,6 +23015,16 @@
             "format": "int64",
             "description": "本題已產生總結的對話數。"
           },
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本活動本題有 ready 總結的學生人數，每人只計一次。"
+          },
+          "students_without_position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。"
+          },
           "title": {
             "type": "string"
           },
@@ -22608,7 +23035,7 @@
           "ungrouped": {
             "type": "integer",
             "format": "int64",
-            "description": "有主張但尚未分組的場數。"
+            "description": "有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。"
           }
         }
       },

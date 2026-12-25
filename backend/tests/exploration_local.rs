@@ -892,8 +892,11 @@ async fn dynamic_turn_adds_no_vague_reminder_once_the_discussion_may_close(pool:
         socrates_chat_backend::argument_registry::Candidate::Exploring
     );
     says(&app, &a, &id, "看情況吧").await;
-    let (_, content) = last_request(&ai);
-    assert_eq!(content, "看情況吧");
+    // 這一回合會收尾，背景的總結也可能已送出請求，所以取第二次請求（這一回合的回覆），不取最後一次
+    let requests = ai.requests.lock().unwrap();
+    let last = &requests[1].messages.last().unwrap().content;
+    assert!(last.starts_with("看情況吧"), "{last}");
+    assert!(!last.contains(VAGUE_NOTE), "{last}");
 }
 
 #[sqlx::test]
