@@ -9,7 +9,7 @@ import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { useRecommendations, type RecommendationTiming } from '@/features/chat/use-recommendations'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
-import { errorText, useT } from '@/i18n'
+import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { BookRecommendation, RecommendationReference } from '@/lib/types'
 
@@ -123,8 +123,17 @@ function safeSourceUrl(value: string | null): string | undefined {
   } catch { return undefined }
 }
 
+/** Catalogs store language codes; show an unrecognized value as it is. */
+function languageName(lang: string, code: string | null) {
+  try {
+    return code && new Intl.DisplayNames([lang], { type: 'language' }).of(code)
+  } catch {
+    return code
+  }
+}
+
 export function RecommendationBook({ book }: { book: RecommendationReference | BookRecommendation }) {
-  const t = useT()
+  const { t, lang } = useI18n()
   return (
     <article className="min-w-0 flex-1 space-y-3 border border-ink bg-surface p-4 wrap-anywhere">
       {book.editions.map((edition, index) => {
@@ -139,12 +148,12 @@ export function RecommendationBook({ book }: { book: RecommendationReference | B
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   <Meta icon={User} variant="bibliographic" value={edition.authors || t('chat.recommendations.authorMissing')} />
                   <Meta icon={Calendar} variant="bibliographic" value={edition.publication_year || t('chat.recommendations.yearMissing')} />
-                  <Meta icon={Languages} variant="bibliographic" value={edition.language || t('chat.recommendations.languageMissing')} />
+                  <Meta icon={Languages} variant="bibliographic" value={languageName(lang, edition.language) || t('chat.recommendations.languageMissing')} />
                 </div>
                 {edition.isbn ? <p className="type-note wrap-break-word text-ink-soft">ISBN: {edition.isbn}</p> : null}
               </div>
             </div>
-            {url ? <Button variant="link" className="h-auto max-w-full justify-start whitespace-normal text-left wrap-anywhere focus-visible:outline-solid" asChild><a href={url} target="_blank" rel="noopener noreferrer">{t('chat.recommendations.sourceLink', { title: edition.title })}</a></Button> : null}
+            {url ? <Button variant="link" className="h-auto max-w-full -ml-4 justify-start whitespace-normal text-left wrap-anywhere focus-visible:outline-solid" asChild><a href={url} target="_blank" rel="noopener noreferrer">{t('chat.recommendations.sourceLink', { title: edition.title })}</a></Button> : null}
           </div>
         )
       })}

@@ -35,14 +35,20 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
         const radar = page.getByTestId('radar-chart')
         await expect(radar).toBeVisible()
         const viewport = page.viewportSize()!.width
-        const width = viewport === 1440 ? 376 : viewport === 768 ? 720 : 343
+        const width = viewport === 1440 ? 1000 : viewport === 768 ? 720 : 343
         const summary = page.getByRole('region', { name: 'AI 學習總結' })
         const left = (await summary.boundingBox())!
         const books = (await panel.boundingBox())!
         expect(books.width).toBe(width)
-        expect(books.x).toBe(viewport === 1440 ? left.x + 600 + 24 : left.x)
-        expect(books.y).toBeGreaterThan((await radar.boundingBox())!.y)
-        expect((await cards.first().boundingBox())!.width).toBe(width === 720 ? 352 : width)
+        expect(books.x).toBe(left.x)
+        // The list spans both columns, below the summary and the radar.
+        expect(books.y).toBeGreaterThan(left.y + left.height)
+        const radarBox = (await radar.boundingBox())!
+        expect(books.y).toBeGreaterThan(radarBox.y + radarBox.height)
+        const back = (await page.getByRole('link', { name: '回到我的對話' }).boundingBox())!
+        expect(back.y).toBeGreaterThan(books.y + books.height)
+        expect(Math.abs(back.x + back.width - books.x - books.width)).toBeLessThanOrEqual(1)
+        expect((await cards.first().boundingBox())!.width).toBe(width === 343 ? width : (width - 16) / 2)
         await expectScreenshot(page, 'recommendations-ready.png')
         expect(reads).toBe(1)
         const link = panel.getByRole('link')
@@ -51,7 +57,10 @@ for (const scenario of ['ready', 'loading', 'empty', 'error', 'retry'] as const)
         await expectTarget(link)
         await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
         const cover = panel.locator('[data-vedute-book-cover]').first()
-        expect(await cover.boundingBox()).toMatchObject({ width: 56, height: 78 })
+        const coverBox = (await cover.boundingBox())!
+        expect(coverBox).toMatchObject({ width: 56, height: 78 })
+        const linkText = await link.evaluate(el => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft) + parseFloat(getComputedStyle(el).borderLeftWidth))
+        expect(Math.abs(linkText - coverBox.x)).toBeLessThanOrEqual(1)
       }
       await expectNoA11yViolations(page)
       if (!loading) {
