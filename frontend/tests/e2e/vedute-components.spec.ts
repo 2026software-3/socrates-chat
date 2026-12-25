@@ -247,10 +247,13 @@ test('Vedute visual baseline and accessibility', async ({ page }) => {
   expect(await locked.evaluate((element) => getComputedStyle(element, '::before').borderStyle)).toBe('solid')
   await expect(page.locator('[data-slot="skeleton"]').first()).toHaveCSS('animation-name', 'none')
 
-  // Keep the fixed toast visible near the bottom of the full-page snapshot.
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.mouse.move(0, 0)
   await expectNoA11yViolations(page)
+  // Font swaps can change the page height and move the sticky topbar and fixed toast.
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+  })
   await expectScreenshot(page, 'vedute-components.png')
 })
 
