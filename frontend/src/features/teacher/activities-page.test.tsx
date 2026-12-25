@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { classroom, mockClassrooms, ROOM_A, renderTeacherPage } from '@/features/teacher/test-helpers'
-import type { Activity, Topic } from '@/lib/types'
+import type { Activity, ListedActivity, Topic } from '@/lib/types'
 import { apiError, chooseMenuItem, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -33,8 +33,10 @@ const topics3: Topic[] = [
   { id: 't3', title: '正義是什麼', description: '', is_active: true, ...pendingless },
 ]
 
-function act(over: Partial<Activity> = {}): Activity {
+function act(over: Partial<Activity> = {}): ListedActivity {
   return {
+    students_participating: 0,
+    students_total: 0,
     id: 'a1',
     classroom_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     title: '第一週討論',

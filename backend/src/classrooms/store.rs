@@ -14,7 +14,7 @@ pub struct Classroom {
     pub is_archived: bool,
 }
 
-/// 教室列表的一列：教室加上「還沒設定模型」的旗標。
+/// 教室列表的一列，包含模型設定提示與教室統計。
 #[derive(Debug, Clone, Serialize, FromRow, utoipa::ToSchema)]
 pub struct ListedClassroom {
     #[sqlx(flatten)]
@@ -22,6 +22,13 @@ pub struct ListedClassroom {
     pub classroom: Classroom,
     /// 教室不是過渡中、沒封存、也還沒設定對話模型：學生目前無法使用 AI（見 F-40）
     pub ai_model_missing: bool,
+    /// 修課名單人數，排除停用帳號。
+    pub student_count: i64,
+    /// 未封存、已發布且目前在開放期間內的活動數（含開始、不含截止，未設定的界限不限）。
+    pub active_activity_count: i64,
+    /// 未封存、已發布活動中最近的未來截止時間，含尚未開放的活動，無則為 null。
+    #[schema(required)]
+    pub next_closes_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug)]
@@ -53,12 +60,37 @@ pub async fn list(
     is_admin: bool,
 ) -> Result<Vec<ListedClassroom>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT c.id, c.name, c.year_label, c.description, c.created_at, c.updated_at, c.is_archived,
+        "WITH visible AS (
+             SELECT id, name, year_label, description, created_at, updated_at, is_archived, ai_transitional
+             FROM classrooms WHERE $1 OR created_by = $2
+         ), roster AS (
+             SELECT e.classroom_id, count(*) AS student_count
+             FROM visible c
+             JOIN enrollments e ON e.classroom_id = c.id
+             JOIN users u ON u.id = e.user_id
+             WHERE u.disabled_at IS NULL
+             GROUP BY e.classroom_id
+         ), schedule AS (
+             SELECT a.classroom_id,
+                    count(*) FILTER (WHERE a.opens_at IS NULL OR a.opens_at <= statement_timestamp())
+                        AS active_activity_count,
+                    min(a.closes_at) AS next_closes_at
+             FROM visible c
+             JOIN activities a ON a.classroom_id = c.id
+             WHERE a.status = 'published' AND NOT a.is_archived
+               AND (a.closes_at IS NULL OR a.closes_at > statement_timestamp())
+             GROUP BY a.classroom_id
+         )
+         SELECT c.id, c.name, c.year_label, c.description, c.created_at, c.updated_at, c.is_archived,
                 (NOT c.ai_transitional AND NOT c.is_archived
                  AND NOT EXISTS (SELECT 1 FROM classroom_ai_models m WHERE m.classroom_id = c.id))
-                    AS ai_model_missing
-         FROM classrooms c
-         WHERE $1 OR c.created_by = $2
+                    AS ai_model_missing,
+                coalesce(r.student_count, 0) AS student_count,
+                coalesce(s.active_activity_count, 0) AS active_activity_count,
+                s.next_closes_at
+         FROM visible c
+         LEFT JOIN roster r ON r.classroom_id = c.id
+         LEFT JOIN schedule s ON s.classroom_id = c.id
          ORDER BY lower(c.name), c.id",
     )
     .bind(is_admin)

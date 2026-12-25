@@ -428,6 +428,9 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        return reply_off_topic(state, conv, &messages, reply).await;
+    }
     let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
         .map_err(|_| event("error", json!({"code":"internal"})))?;
@@ -507,12 +510,17 @@ async fn generate(
             content: m.content,
         })
         .collect();
+    // 同一場對話每回合用同一個標籤：系統提示不變，供應商才能快取提示與歷史
+    let note_tag = crate::chat::dimension_dialogue::note_tag(conv.id, &history);
     // 供應商拒絕 schema 時要能退回分隔標記格式，所以請求依格式各組一次
     let build_request = |structured: bool| -> AiRequest {
         let turn_note = dimension_context
             .as_ref()
-            .and_then(|(dimensions, covered, _)| {
-                let reminders: Vec<String> = [
+            .map(|(dimensions, covered, asked)| {
+                [
+                    Some(crate::chat::dimension_dialogue::turn_state(
+                        conv, covered, asked,
+                    )),
                     crate::chat::dimension_dialogue::turn_note_for(
                         &conv.language,
                         dimensions,
@@ -524,24 +532,12 @@ async fn generate(
                 ]
                 .into_iter()
                 .flatten()
-                .collect();
-                (!reminders.is_empty()).then(|| {
-                    (
-                        crate::chat::dimension_dialogue::new_note_tag(),
-                        reminders.join("\n"),
-                    )
-                })
+                .collect::<Vec<String>>()
+                .join("\n")
             });
         let mut req = AiRequest {
-            system: if let Some((dimensions, covered, asked)) = &dimension_context {
-                crate::chat::dimension_dialogue::prompt_for(
-                    conv,
-                    dimensions,
-                    covered,
-                    asked,
-                    turn_note.as_ref().map(|(tag, _)| tag.as_str()),
-                    structured,
-                )
+            system: if let Some((dimensions, _, _)) = &dimension_context {
+                crate::chat::dimension_dialogue::prompt_for(conv, dimensions, &note_tag, structured)
             } else {
                 build_system_prompt(&PromptContext {
                     title: &conv.title,
@@ -563,12 +559,12 @@ async fn generate(
             last.content.push_str("\n\n");
             last.content.push_str(closing_instruction(&conv.language));
         }
-        if let Some((tag, reminder)) = &turn_note
+        if let Some(note) = &turn_note
             && let Some(last) = req.messages.last_mut()
         {
             last.content.push_str("\n\n");
             last.content
-                .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, reminder));
+                .push_str(&crate::chat::dimension_dialogue::wrap_note(&note_tag, note));
         }
         if risky
             && !local
@@ -579,8 +575,12 @@ async fn generate(
         }
         if let Some(context) = &exploration {
             if local {
-                req.system =
-                    crate::exploration_store::local_prompt(context, &conv.title, &conv.language);
+                let parts = crate::exploration_store::local_prompt_parts(
+                    context,
+                    &conv.title,
+                    &conv.language,
+                );
+                req.system = parts.system;
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
                 }
@@ -593,6 +593,9 @@ async fn generate(
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
+                if let Some(turn_state) = &parts.turn_state {
+                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                }
             } else {
                 req.system
                     .push_str(&crate::exploration_store::prompt(context, &conv.language));
@@ -602,7 +605,7 @@ async fn generate(
                     crate::exploration_strategy::bound_messages(&mut req.messages);
                 }
                 if !exploration_structured && !structured {
-                    crate::exploration_strategy::append_protocol_note(&mut req);
+                    crate::exploration_strategy::append_protocol_note(&mut req, &note_tag);
                 }
             }
         }
@@ -711,7 +714,7 @@ async fn generate(
                 break;
             }
             // 供應商（或這個模型）不接受或不照 JSON schema：還沒送出任何內容，改用分隔標記格式再試，不算一次重試
-            Err((error, false)) if structured && schema_rejected(&error) => {
+            Err((error, false)) if structured && error.rejects_schema() => {
                 tracing::warn!(
                     http_status = ?error.http_status,
                     schema_ignored = error.is_schema_ignored(),
@@ -779,16 +782,102 @@ async fn generate(
     }
 }
 
+/// 判定離題：回固定提示，不呼叫教學 LLM。先存再顯示，存不成就不讓學生看到。
+async fn reply_off_topic(
+    state: &AppState,
+    conv: &Conversation,
+    messages: &[Message],
+    reply: &LiveReply,
+) -> Result<Done, Event> {
+    let text = crate::off_topic::warning(&conv.language);
+    let release = !reply.is_voice();
+    let student = messages.last().map(|m| m.id);
+    let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(event("error", json!({"code": "conflict"}))),
+        Err(e) => {
+            tracing::error!(class = %crate::error::db_error_class(&e), "failed to save off-topic reply");
+            return Err(event("error", json!({"code": "internal"})));
+        }
+    };
+    reply.delta(text);
+    // 提示不改變收斂狀態：之前已可以結束的對話，結束按鈕要留著
+    let suggest_end = current_suggest_end(&state.pool, conv, None)
+        .await
+        .unwrap_or(false);
+    Ok(Done {
+        event: event(
+            "done",
+            json!({
+                "message_id": message_id,
+                "question_type": null,
+                "stage": conv.stage,
+                "suggest_end": suggest_end,
+                "ended": false,
+            }),
+        ),
+        released: release,
+    })
+}
+
+/// 存固定提示並退回這一回合：回合數恢復成這次未回覆的第一則學生訊息送出之前。
+/// 對話已結束，或判斷的訊息已不是最後一則時不寫入，回傳 `None`。
+async fn save_off_topic_reply(
+    state: &AppState,
+    id: Uuid,
+    student: Option<Uuid>,
+    text: &str,
+    release: bool,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut tx = state.pool.begin().await?;
+    let active: Option<bool> =
+        sqlx::query_scalar("SELECT status = 'active' FROM conversations WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let last: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT id FROM messages WHERE conversation_id = $1 AND ",
+        heard_only!(),
+        " ORDER BY seq DESC LIMIT 1",
+    ))
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if active != Some(true) || last.is_none() || last != student {
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE conversations c
+         SET turn_count = GREATEST(0, COALESCE((
+                 SELECT min(m.rewind_turn_count) FROM messages m
+                 WHERE m.conversation_id = c.id AND m.role = 'student'
+                   AND m.seq > COALESCE((SELECT max(a.seq) FROM messages a
+                                         WHERE a.conversation_id = c.id AND a.role = 'ai'), 0)
+             ), c.turn_count) - 1),
+             generating_since = CASE WHEN $2 THEN NULL ELSE generating_since END
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(release)
+    .execute(&mut *tx)
+    .await?;
+    let message = sqlx::query_scalar(
+        "INSERT INTO messages (conversation_id, role, content, rules_version)
+         VALUES ($1, 'ai', $2, $3) RETURNING id",
+    )
+    .bind(id)
+    .bind(text)
+    .bind(crate::off_topic::warning_version!())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(message))
+}
+
 #[derive(Clone, Copy)]
 struct Guard<'a> {
     language: &'a str,
     settings: crate::ai::lang_check::GuardSettings,
-}
-
-/// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
-/// 其他 4xx 是金鑰、額度或限流，不是格式問題。
-fn schema_rejected(error: &AiError) -> bool {
-    matches!(error.http_status, Some(400 | 422)) || error.is_schema_ignored()
 }
 
 fn continuation_request(
@@ -1094,12 +1183,16 @@ pub(crate) fn suggest_end(
 /// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
 /// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
 /// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
-const DIMENSION_STATE_SQL: &str = "SELECT t.dimensions, c.covered_dimensions,
+const DIMENSION_STATE_SQL: &str = concat!(
+    "SELECT t.dimensions, c.covered_dimensions,
         COALESCE((SELECT question_dimensions FROM messages
-                  WHERE conversation_id=c.id AND role='ai' ORDER BY seq DESC LIMIT 1), '{}'),
+                  WHERE conversation_id=c.id AND role='ai' AND rules_version IS DISTINCT FROM '",
+    crate::off_topic::warning_version!(),
+    "' ORDER BY seq DESC LIMIT 1), '{}'),
         COALESCE((SELECT array_agg(DISTINCT d) FROM messages m, unnest(m.question_dimensions) d
                   WHERE m.conversation_id=c.id AND m.role='ai'), '{}')
-     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1";
+     FROM conversations c LEFT JOIN topics t ON t.id=c.topic_id WHERE c.id=$1",
+);
 
 type DimensionState = (
     Option<serde_json::Value>,

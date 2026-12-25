@@ -118,7 +118,10 @@ jobs:
     name: Sync main into staging (mention)
     needs: parse
     if: needs.parse.outputs.action == 'sync' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
-    environment: staging-sync
+    # 這個 environment 只用來保管私鑰，不是部署：不建立 deployment 紀錄，Deployments 頁才只剩真正的部署
+    environment:
+      name: staging-sync
+      deployment: false
     concurrency:
       group: staging-bot-mention-sync
       cancel-in-progress: false
@@ -217,7 +220,10 @@ jobs:
     name: Open or recreate staging to production PR (mention)
     needs: parse
     if: needs.parse.outputs.action == 'promote' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
-    environment: staging-sync
+    # 這個 environment 只用來保管私鑰，不是部署：不建立 deployment 紀錄，Deployments 頁才只剩真正的部署
+    environment:
+      name: staging-sync
+      deployment: false
     concurrency:
       group: staging-bot-mention-promote
       cancel-in-progress: false

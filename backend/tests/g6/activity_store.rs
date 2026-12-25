@@ -53,12 +53,20 @@ async fn teacher_queries_go_through_their_own_classrooms(pool: PgPool) {
         .unwrap();
     assert_eq!(topics, 1);
 
-    let mine = activity_store::list(&pool, t1, false, None, false, None, 200)
+    let filter = |classroom| activity_store::ActivityFilter {
+        classroom,
+        archived: false,
+        status: None,
+    };
+    let mine = activity_store::list(&pool, t1, false, filter(None), None, 200)
         .await
         .unwrap();
-    assert_eq!(mine.iter().map(|x| x.id).collect::<Vec<_>>(), [in_a.id]);
     assert_eq!(
-        activity_store::list(&pool, t1, true, None, false, None, 200)
+        mine.iter().map(|x| x.activity.id).collect::<Vec<_>>(),
+        [in_a.id]
+    );
+    assert_eq!(
+        activity_store::list(&pool, t1, true, filter(None), None, 200)
             .await
             .unwrap()
             .len(),
@@ -77,7 +85,7 @@ async fn teacher_queries_go_through_their_own_classrooms(pool: PgPool) {
             .is_some()
     );
     assert!(
-        activity_store::list(&pool, t1, false, Some(b), false, None, 200)
+        activity_store::list(&pool, t1, false, filter(Some(b)), None, 200)
             .await
             .unwrap()
             .is_empty()

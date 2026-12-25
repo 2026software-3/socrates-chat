@@ -52,7 +52,35 @@
   --size-bottom-nav: 63px;
 }
 
+/* 3D 蘇格拉底的淡彩（components/vedute/companion），只給角色使用，不產生 utility。部件優先沿用既有顏色。 */
+:root {
+  --companion-skin: #F0DCC0;
+  --companion-inner-ear: #DBA58B;
+  --companion-blush: #C97456;
+  --companion-hair: #FFF9EA;
+  --companion-eye: #FFFCF2;
+  --companion-iris: #75552A;
+  --companion-crease: #85694C;
+  --companion-linen: #FAF3DE;
+  --companion-lapel: #D6CBB1;
+  --companion-sage: #81A08A;
+  --companion-leather: #866448;
+  --companion-strap: #AD8553;
+  --companion-rubber: #F3ECDC;
+  --companion-navy: #53627A;
+  --companion-bronze: #705025;
+  --companion-leaf: #6F8A5F;
+  --companion-olive: #4D5A3C;
+  --companion-straw: #E6CF98;
+}
+
 /* 文字樣式：對應 Figma 的 Display、Title、Text、Latin。用 type- 前綴，避免和 text- 顏色 class 混在一起。 */
+/* 版畫排線：圖表類別多於顏色時，同一色的第二種畫法；顏色取文字色，外圍 1px 實線讓窄段仍看得出邊界 */
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, currentColor 0 1.5px, transparent 1.5px 4px);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
 @utility type-display {
   font-size: clamp(30px, 3.6vw, 40px);
   line-height: 1.3;

@@ -4,18 +4,21 @@
 //! 不連資料庫，也不呼叫 AI：模型呼叫與扮演學生交給外部腳本（`scripts/addc-sim/`），
 //! 兩邊透過 stdin／stdout 一行一個 JSON 交換。每個請求回一行 JSON；錯誤回 `{"error": "..."}`。
 //!
-//! - `{"cmd":"new","id":"s1","version":"addc-socratic-v2","language":"zh-TW","title":"...","parameters":{...}}`
+//! - `{"cmd":"new","id":"s1","version":"addc-socratic-v3","language":"zh-TW","title":"...","parameters":{...}}`
 //! - `{"cmd":"request","id":"s1","history":[{"role":"student"|"ai","content":"..."}]}`：最後一則必須是學生；
 //!   回 `{"system","messages","schema","schema_name"}`，照正式環境的結構化串流組成。
 //! - `{"cmd":"apply","id":"s1","reply":"...","exploration":{...}|null}`：照 `exploration_store::save` 驗證並更新帳本，
 //!   回 `{"accepted","reason","candidate","ended","f","h"}`；`ended` 是伺服器這回合會不會結束對話。
 use serde_json::{Value, json};
 use socrates_chat_backend::{
+    ai::{AiRequest, ChatRole, ChatTurn},
     argument_registry::{Candidate, Registry, TurnEvidence},
+    chat::dimension_dialogue::note_tag,
     dialogue_scoring::Parameters,
     exploration_store::{
-        Context, aspect_guard, bind_rejected_question, closing_guard, context_complete,
-        honor_offered_close, local_prompt, loop_guard, parse_batch, structured_transport,
+        Context, aspect_guard, attach_turn_state, bind_rejected_question, closing_guard,
+        context_complete, honor_offered_close, local_prompt_parts, loop_guard, parse_batch,
+        structured_transport,
     },
     exploration_structured::reply_schema,
 };
@@ -26,6 +29,7 @@ use std::{
 use uuid::Uuid;
 
 struct Session {
+    conversation: Uuid,
     version: String,
     language: String,
     title: String,
@@ -50,6 +54,7 @@ fn new_session(v: &Value) -> Result<Session, String> {
     let mut registry = Registry::new(parameters).map_err(str::to_owned)?;
     registry.local_autonomy = true;
     Ok(Session {
+        conversation: Uuid::new_v4(),
         version: v["version"].as_str().ok_or("version")?.to_owned(),
         language: v["language"].as_str().unwrap_or("zh-TW").to_owned(),
         title: v["title"].as_str().ok_or("title")?.to_owned(),
@@ -67,28 +72,43 @@ fn request(s: &mut Session, v: &Value) -> Result<Value, String> {
     let text = last["content"].as_str().ok_or("content")?.to_owned();
     s.student = Some((Uuid::new_v4(), text));
     let c = context(s)?;
-    let mut system = local_prompt(&c, &s.title, &s.language);
+    let parts = local_prompt_parts(&c, &s.title, &s.language);
+    let mut system = parts.system;
     for extra in [loop_guard(&c), aspect_guard(&c), closing_guard(&c)]
         .into_iter()
         .flatten()
     {
         system.push_str(&extra);
     }
-    system = structured_transport(&system);
-    let messages: Vec<Value> = history
+    let messages: Vec<ChatTurn> = history
+        .iter()
+        .map(|m| ChatTurn {
+            role: ChatRole::from_db_role(m["role"].as_str().unwrap_or_default()),
+            content: m["content"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect();
+    let tag = note_tag(s.conversation, &messages);
+    let mut req = AiRequest {
+        system: structured_transport(&system),
+        messages,
+    };
+    if let Some(turn_state) = &parts.turn_state {
+        attach_turn_state(&mut req, turn_state, &tag);
+    }
+    let messages: Vec<Value> = req
+        .messages
         .iter()
         .map(|m| {
-            let role = if m["role"] == "student" {
-                "user"
-            } else {
-                "assistant"
+            let role = match m.role {
+                ChatRole::User => "user",
+                ChatRole::Assistant => "assistant",
             };
-            json!({"role": role, "content": m["content"]})
+            json!({"role": role, "content": m.content})
         })
         .collect();
     let schema = reply_schema(false);
     Ok(
-        json!({"system": system, "messages": messages, "schema": schema.schema, "schema_name": schema.name}),
+        json!({"system": req.system, "messages": messages, "schema": schema.schema, "schema_name": schema.name}),
     )
 }
 

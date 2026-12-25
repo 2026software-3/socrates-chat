@@ -9,9 +9,10 @@
 
 - **CSRF**：`POST`／`PUT`／`PATCH`／`DELETE` 必須帶 `Origin` 標頭，且等於 `APP_BASE_URL`，否則 `403 csrf`（瀏覽器會自動帶）。
 - **錯誤格式**：`{ "error": { "code": "...", "request_id": "..." } }`；只有 `code`，沒有已翻譯文字，前端依 `code` 顯示（S-12.1）。回應標頭也有 `x-request-id`。
-- **常見錯誤碼**：`unauthorized`（401）、`forbidden`（403）、`account_disabled`（403，帳號已被管理者停用）、`password_change_required`（403，用臨時密碼登入尚未改密碼）、`not_enrolled`（403，名單外帳號）、`not_found`（404）、`csrf`（403）、`request_timeout`（408）、`payload_too_large`（413）、`internal`（500）。各端點特有的錯誤碼寫在 OpenAPI 的 responses 說明。
+- **常見錯誤碼**：`bad_request`（400，請求格式不正確，或內容含空字元 U+0000 等無法儲存的字元；部分端點有自己的錯誤碼）、`unauthorized`（401）、`forbidden`（403）、`account_disabled`（403，帳號已被管理者停用）、`password_change_required`（403，用臨時密碼登入尚未改密碼）、`not_enrolled`（403，名單外帳號）、`not_found`（404）、`csrf`（403）、`request_timeout`（408）、`payload_too_large`（413）、`internal`（500）。各端點特有的錯誤碼寫在 OpenAPI 的 responses 說明。
 - **請求大小上限**：所有端點的 request body 上限為 1 MiB（`MAX_BODY_BYTES`；最大的合法 JSON 是修課名單匯入，1 MiB 可容納兩萬筆以上信箱），只有 `POST /api/voice/transcribe` 放寬為 10 MB。超過時回 `413 payload_too_large`（統一的 JSON 錯誤格式，帶 `request_id`），有沒有 `Content-Length`（分段傳送）都一樣。
 - **請求逾時**：從收到請求到送出回應標頭為止（含讀取 request body 與 handler 處理）預設 10 秒（`REQUEST_TIMEOUT_SECS`），逾時回 `408 request_timeout`（統一的 JSON 錯誤格式），handler 中止、未提交的交易回滾。以下路由改用較長的逾時（`AI_TOTAL_TIMEOUT_SECS` + 60 秒，預設 120 秒）：同步等 AI 的 `POST /api/dashboard/class/regroup` 與 `POST /api/summaries/{id}/translation`、上傳音訊並等語音服務的 `POST /api/voice/transcribe`、同步等語音服務的 `POST /api/voice/speech`、匯入時逐一雜湊臨時密碼的 `POST /api/classrooms/{id}/roster/import`。逾時不含回應本文，SSE 的 `POST …/messages` 與 `GET …/stream` 在背景產生 AI 回覆，標頭送出後不會被截斷，串流長度由 AI 逾時限制（S-03.5）。
+- **頻率與並發上限**：所有 `/api/*` 端點都可能回 `429 rate_limited`（單一帳號或來源 IP 太頻繁）或 `503 server_busy`（同時處理的請求已滿），都帶 `Retry-After`（秒）；`/ready` 只會有前者。規則與數值見 [S-08.2 第 3 節](../specs/S-08.2-auth-verification.md)。登入的 `too_many_attempts` 是另外的限制。
 - **PATCH 語意**：沒帶的欄位保留原值；可為空的欄位（活動的 `opens_at`、`closes_at`）送 `null` 代表清除（JSON merge-patch，RFC 7396）。`description` 不可為 `null`，要清空請送 `""`。
 - **列表分頁**：`GET /api/conversations`、`/api/summaries`、`/api/classrooms/{id}/students`、`/api/classrooms/{id}/roster`、`/api/activities` 都用 `?limit=&cursor=` keyset 分頁，回 `{ "items": [...], "next_cursor": "..." | null }`。`limit` 預設 50，必須為 1–200 的整數，否則 `400 invalid_limit`；`cursor` 是上一頁非空的 `next_cursor`（不透明字串，不能跨端點使用），損壞時 `400 invalid_cursor`；最後一頁的 `next_cursor` 為 `null`。
 - **學生識別欄位命名**（#446）：`student_number` 一律是學號（8 位數字加 1 個大寫英文字母，個資，可見範圍見 S-01.4）；學生的使用者 UUID 在學生列表是 `id`，在總結列表與對話原文是 `student_user_id`。API 不使用 `student_id` 這個名稱（包含重設密碼請求）。資料庫欄位 `users.student_id`、`enrollments.student_id` 仍存學號，不對外。
@@ -57,7 +58,7 @@
   - `{ student_number }`（#413，沒有電子郵件的學生）：學號不分大小寫、轉大寫比對；格式錯誤回 `400 invalid_student_number`；學號不屬於任何已有帳號的學生回 `404`，**不建立帳號**。稽核對象用信箱，沒有信箱時用帳號的內部識別碼，日誌與錯誤回應都不含學號。
   - 回應 `{ email, temporary_password }`：`email` 為帳號的信箱，沒有信箱的學生為 `null`；臨時密碼**只出現在這次回應**。
   - 兩種方式都清除該使用者所有 session 與登入鎖定（含學號與信箱兩種登入帳號輸入的計數），並要求下次登入先改密碼；寫入稽核日誌。
-- `PUT /api/admin/users/{id}/status` 接受 `{ disabled, reason? }`，id 為使用者 UUID（學生列表的 `id`，沒有帳號時為 null）；舊 disable／enable POST 已移除。同值重送回 204 且不重複稽核。停用帳號：立即清除該帳號所有 session，資料保留；不能停用自己（`cannot_disable_self`），系統至少保留 1 位啟用中的管理者（`last_admin`）；停用與復原都寫入稽核日誌。
+- `PUT /api/admin/users/{id}/status` 接受 `{ disabled, reason? }`，id 為使用者 UUID（學生列表的 `id`，沒有帳號時為 null）；舊 disable／enable POST 已移除。同值重送回 204 且不重複稽核。停用帳號：立即清除該帳號所有 session，資料保留；不能停用自己（`cannot_disable_self`），系統至少保留 1 位啟用中的管理者（`last_admin`）；停用與復原都寫入稽核日誌（帳號沒有電子郵件時，對象記帳號 UUID）。
 - 管理者管理：`GET /api/admin/admins` 回傳 `{ emails, primary_email }`（`primary_email` 為 `ADMIN_EMAILS` 第一個信箱，未設定時為 `null`）；`POST /api/admin/admins` 接受 `{ email }`，沒有帳號就建立並回臨時密碼，既有非學生帳號則升為管理者不動密碼（學生帳號回 `409 is_student`）。
 - 新增教師重複送出也回 204（冪等）。
 
@@ -156,10 +157,10 @@
 論點分布的主體是「主張」：AI 為每場對話寫一句最終主張，再把意思相近的歸成一群並命名（轉變先不記，只有最終主張）。教師儀表板以活動內的單一題目彙整，不跨題目合併（S-04.7）。從題目庫開始的個人練習不屬於任何教室，不列入。
 
 - `GET /api/dashboard/me`：`{ total_conversations, total_turns, completed, recent }`，只算自己的資料；`recent` 是最近完成的 10 場（含主張與立場）。固定學派的雷達圖與學派人數已取消（S-04.6）。
-- `GET /api/dashboard/class?classroom_id=`：`{ masked, students_total, students_participating, completed, activities }`；`activities` 每項為 `{ activity_id, title, completed, topics }`，完成對話場數多的在前；`topics` 依活動設定順序，每項為 `{ topic_id, title, completed, claims, ungrouped }`，包含尚無總結的題目（計數為 0、分組為空）；`completed` 均為已產生總結的對話數，不代表完成全部題目的學生數。只計入自己管理的教室內的活動對話（管理者為全部），個人練習與他人教室一律不計入；帶 `classroom_id` 時只看那間教室（`students_total` 為該教室名單人數），不是自己管理的教室回 `404`。F-28.4 的教室頁面固定帶 `classroom_id`，依 S-14 顯示單一教室的彙整。既有呼叫若省略此參數，API 仍涵蓋呼叫者可管理的所有教室。是否改為必填**待需求方確認**。
+- `GET /api/dashboard/class?classroom_id=`：`{ masked, students_total, students_participating, completed, activities }`；`activities` 每項為 `{ activity_id, title, completed, topics }`，完成對話場數多的在前；`topics` 依活動設定順序，每項為 `{ topic_id, title, completed, students_participating, students_without_position, claims, ungrouped }`，包含尚無總結的題目（計數為 0、分組為空）；`completed` 均為已產生總結的對話數，不代表完成全部題目的學生數。只計入自己管理的教室內的活動對話（管理者為全部），個人練習與他人教室一律不計入；帶 `classroom_id` 時只看那間教室（`students_total` 為該教室名單人數），不是自己管理的教室回 `404`。F-28.4 的教室頁面固定帶 `classroom_id`，依 S-14 顯示單一教室的彙整。既有呼叫若省略此參數，API 仍涵蓋呼叫者可管理的所有教室。是否改為必填**待需求方確認**。
 - 班上儀表板只給教師（S-02.4 不設最小群體門檻），只有數量與分類，沒有學生身分或內容。管理者身分一律 `masked: true` 且沒有分布（S-02.2）。
 - 舊資料若已缺少 `topic_id`，保留原群組與總結，不推測題目；不會放入任意題目的分布。
-- 每題的 `claims`：人數多的在前；`reasons` 是這群人的核心理由（AI 總結的文字，最多 5 則、去重，沒有姓名與原文）；超過 6 群時最小的幾群併成 `other: true`（沒有名稱）；`ungrouped` 是有主張但還沒歸群的場數（分組失敗或尚未分組）。
+- 每題的 `claims`：人數多的在前；`reasons` 是這群人的核心理由（AI 總結的文字，最多 5 則、去重，沒有姓名與原文）；實質主張超過 6 群時最小的幾群併成 `other: true`（沒有名稱）。「未明確表態」群（三種語言）標記為 `no_position: true`，排在最後，不佔 6 群名額也不併進「其他」；這些人已算在 `students_without_position`（另含尚未歸群的未表態者），顯示人數時用後者並略過 `no_position` 群，不可重複加總。`ungrouped` 是有主張但還沒歸群的場數（分組失敗或尚未分組），不含未表態者。
 - 重新分組：`POST /api/dashboard/class/regroup`，本文 `{ activity_id, topic_id }`，教師請 AI 只把該活動指定題目的全部主張重新分組，其他題目的分組不變。活動不存在、不在自己管理的教室、題目不存在或不屬於活動均回相同的 `404`；該題沒有可分組的主張回 `409 no_claims`；AI 失敗回 `502 ai_unavailable` 並沿用原本的分組；管理者 `403`。
 
 ## 語音備援（只有修課名單內的學生）
@@ -180,12 +181,13 @@
 ### AI 用量（F-40.8，S-03.1）
 
 - **系統 AI（管理者，`/api/admin/system-ai`）**：系統用途（沒有教室的呼叫、過渡中的教室、翻譯、主張分組、維度、公告翻譯）使用的供應商、模型與多把系統 key；沒設定或沒有可用 key 時這些用途的 AI 無法使用（主機的 `.apikeylist` 已淘汰，後端不再讀取）。只有管理者（未登入 `401`、其他角色 `403`），寫入需同源（CSRF）。
-  - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
+  - `GET /api/admin/system-ai`：`{ source: "database" | "host_file", routing_enabled, encryption_configured, setting, host_model, off_topic_enabled, off_topic_model, keys[], providers[] }`；`keys[]` 只有遮蔽識別、狀態與近 30 天用量（請求數、輸入／輸出 token、未回報請求數），不含 key。
   - `PUT /api/admin/system-ai/model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代主模型與備援（最多 3 個、有順序、可跨供應商，不給就是沒有備援）。對主模型與每個備援，各用該供應商的一把系統 key 送一次最小串流與 JSON 請求驗證（少量費用），全部通過才儲存；任何一個供應商沒有系統 key 回 `400 no_key_for_provider`，超過三個 `400 too_many_fallbacks`，驗證失敗的代碼同教室 AI 設定；錯誤帶 `target`（`primary`、`fallback_1`…`fallback_3`）。驗證太頻繁 `429 key_test_rate_limited`（沿用 key 測試額度）。`GET` 的 `setting` 含 `fallbacks[]`（`provider`、`provider_name`、`model`）。換用備援的條件同教室備援（限流、額度用盡、key 失效），不分對話記位置。`DELETE` 清除主模型與備援（key 保留，系統用途的 AI 暫時無法使用，直到重新設定）。
+  - `PUT /api/admin/system-ai/off-topic-model` `{ provider, model, fallbacks?: [{ provider, model }] }`：整組取代離題檢查用的主模型與備援，格式、上限、頻率限制、`target` 與錯誤代碼同 `PUT …/model`（沒有串流相關的代碼）。每個模型各用該供應商的一把系統 key 驗證，全部通過才儲存，並記下呼叫方式 `method`（`decisions` 或 `json`）。`GET` 的 `off_topic_model` 含 `fallbacks[]`（`provider`、`provider_name`、`model`、`method`）。換用備援的條件是逾時或任何錯誤，不記住位置。`DELETE` 清除主模型與備援、改用預設。套用範圍與 key 見 [`off-topic-integration.md`](../off-topic-integration.md)。
   - `GET /api/admin/system-ai/models?provider=`：用該供應商的系統 key 取模型清單，只當模型欄位的輸入建議（不是白名單，儲存時仍會驗證）。回應與 `GET /api/teacher/keys/models` 相同（`ok`／`no_key`／`unavailable`，取不到仍回 `200`）；供應商不在名單 `400 invalid_provider`，太頻繁 `429 model_list_rate_limited`（與教師共用額度設定）。不使用教師的 key，也不改動 key 狀態。
   - `GET /api/admin/system-ai/usage?range=`：系統用途的 AI 用量，依（供應商、模型）細分並加總各系統 key，格式同 `GET /api/classrooms/{id}/ai-usage`（`range` 為 `today`、`7d`（預設）、`30d`、`all`，其他值 `400 invalid_range`）。只計次數與 token，不計金額；供應商沒回報 token 的請求標示未回報。刪除 key 時該 key 的用量一併刪除。
   - `POST /api/admin/system-ai/keys` `{ provider, key }` → `201`；`PUT …/keys/{id}` `{ key }` 更換（供應商與歷史用量不變、狀態重設）；`DELETE …/keys/{id}` → `204`（用量一併刪除）；`POST …/keys/{id}/test` → `{ result: "usable" | "connection_failed" }`（只呼叫模型清單端點）。錯誤代碼同教師 key（`invalid_provider`、`invalid_key`、`key_already_exists`——與教師 key 全域不得重複、`503 teacher_keys_unavailable`）。
-  - 稽核動作：`system_key_added`、`system_key_replaced`、`system_key_deleted`、`system_ai_model_set`、`system_ai_model_cleared`（對象只記供應商識別碼）。
+  - 稽核動作：`system_key_added`、`system_key_replaced`、`system_key_deleted`、`system_ai_model_set`、`system_ai_model_cleared`、`off_topic_model_set`、`off_topic_model_cleared`（對象只記供應商識別碼）。
 - `GET /api/teacher/keys/models?provider=`：用自己該供應商的 key 向供應商取模型清單，只當教室 AI 設定的輸入建議（不是白名單，儲存時仍以模型驗證為準）。回 `{ provider, status: "ok" | "no_key" | "unavailable", models: [string] }`：`ok` 時 `models` 已排序、去重、排除名稱明顯不是文字對話的模型（嵌入、語音、即時／音訊、圖片、影片、審核、重排與舊補全模型）；key 只用在文字對話，最多 500 個；`no_key` 是沒有該供應商的 key；`unavailable` 是有 key 但取不到清單（key 無效、供應商不提供、逾時；同一供應商最多依序試 3 把 key）。後兩者都回 `200`，前端退回純文字輸入。供應商不在名單或缺少 `provider` 回 `400`（`invalid_provider`）；每位教師每分鐘最多 30 次（暫定值，待需求方確認），超過回 `429 model_list_rate_limited`；沒有設定加密金鑰回 `503 teacher_keys_unavailable`。不改動 key 的狀態，回應與日誌不含 key。只有教師本人（管理者身分也是 `403`）。
 - `GET /api/teacher/keys/{id}/usage?range=`：自己某把 key 的用量。
 - `GET /api/classrooms/{id}/ai-usage?range=`：自己建立的教室的用量（各 key 加總；封存的教室仍可看）。
@@ -239,7 +241,7 @@
 
 - `GET /api/achievements` 只回本人的進度與解鎖時間，沒有查詢他人的路徑；教師（含助教）與管理者 `403`（S-07.3 第 6 節）。沒有任何成就時回 `[]`。
 - 啟用中的成就全部回傳；已停用的只在本人解鎖過時回傳，且 `levels` 只含已解鎖的等級。
-- `progress` 與解鎖判定用同一套計算：累積場數、最長連續天數（不是目前連續天數）、仍存在的對話中最高的維度分數（立場刻度不計），首次類為 0 或 1。是否解鎖一律看 `levels[].unlocked_at`，不要用 `progress` 推算。
+- `progress` 與解鎖判定用同一套計算：累積場數、最長連續天數（不是目前連續天數）、仍存在的對話中最高的維度分數（立場刻度不計），首次類為 0 或 1；不同題目數、單場 6 個維度中最低分的最高值、累積領取任務獎勵次數，以及用點數解鎖的部件數（免費部件不計）。是否解鎖一律看 `levels[].unlocked_at`，不要用 `progress` 推算。
 - `description` 的 `{n}` 由前端以該級的 `threshold` 代入；`points` 是目前設定的點數，不是實際入帳紀錄。
 - 沒有寫入 API，解鎖由後端事件觸發。
 
@@ -249,7 +251,7 @@
 
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
-| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
+| F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
 | F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |

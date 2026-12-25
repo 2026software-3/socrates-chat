@@ -15,9 +15,19 @@
 - `proxy` 只綁 `127.0.0.1:3080`（`PROXY_PORT` 可改），`app` 仍然綁 `127.0.0.1:3000`，所以切換與回退都只是改對外入口指向哪個埠，兩條路可以同時存在。
 - 代理刻意不 `depends_on` `app`，也設了 `restart: unless-stopped`：`app` 停著時代理仍在。`curl http://127.0.0.1:3080/proxy-health` 回 200 `ok` 只表示代理活著，與後端無關。
 - 代理的存取日誌只有來源位址、方法、路徑（不含查詢字串）、狀態、大小與耗時；不記 Cookie、Referer、User-Agent。例外：代理自己產生錯誤（連不上後端等）時，Pingap 的錯誤日誌會記該請求的 User-Agent（見 S-16）。
-- `app` 的位址固定在 `edge` 網路的 `172.29.250.10`，其他容器只從 `172.29.250.128/25` 配置。Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 若換 IP，代理要數分鐘才跟上；固定位址後重建 `app` 不受影響。若 app 位址仍被迫變更，重啟代理即可立即跟上（`--profile proxy restart proxy`）。
+- `app` 的位址固定在 `edge` 網路的 `172.29.250.10`，其他容器只從 `172.29.250.128/25` 配置。代理以 `extra_hosts` 把 `app` 對應到這個位址，不查 Docker DNS，所以先啟動代理、或重建 `app` 都不受影響。要改 `app` 的位址時，改 `docker-compose.yml` 的 `ipv4_address`（`extra_hosts` 引用同一個值），再重建兩個容器（`--profile app --profile proxy up -d app proxy`）。
 - `default` 網路刻意不宣告網段：宣告後 compose 會判定設定有變而重建它，重建要先停掉接在上面的所有容器（db、cascade…）。從舊版（`app` 固定在 `default` 網路）升級時，第一次套用會重建 `default` 網路，服務會短暫中斷，請挑沒人使用的時段。
-- 後端的 `TRUSTED_PROXIES` 要包含 compose 網段（例如 `172.16.0.0/12`，`172.29.250.0/24` 在其中），否則所有人在登入限流眼裡都是同一個來源。
+- 後端的 `TRUSTED_PROXIES` 要包含 compose 網段（例如 `172.16.0.0/12`，`172.29.250.0/24` 在其中），否則所有人在登入限流與 API 限流眼裡都是同一個來源。
+
+## API 頻率與並發上限
+
+規則與預設值見 [S-08.2 第 3 節](../specs/S-08.2-auth-verification.md)，環境變數見 `.env.example` 的 `API_RATE_*` 與 `API_MAX_CONCURRENT`。修改後要重建 `app` 容器才生效。
+
+- **正常使用者看到「請求過於頻繁」（429 `rate_limited`）**：先確認 `TRUSTED_PROXIES` 包含代理網段。設定正確仍發生在整班同時開頁面時，調高 `API_RATE_IP_BURST`；只有個別帳號發生時，調高 `API_RATE_USER_BURST` 與 `API_RATE_USER_PER_SECOND`。
+- **出現「系統忙碌中」（503 `server_busy`）**：同時處理的請求已滿。先看後台「連線池」與請求延遲，通常是資料庫或 CPU 變慢，不是上限太低。
+- 被擋下的次數可在 `/api/admin/metrics` 的 HTTP 請求指標依錯誤碼查看。
+- 這些上限只防單一來源或單一帳號，大量 IP 的分散式攻擊要靠 Cloudflare。
+- **不要在 Cloudflare 擋掉 `/ready`**：備援監控會從公開網址檢查它，擋掉可能誤觸發接管。
 
 ### 上線前驗證
 
@@ -84,6 +94,19 @@
   - 日誌有 `voice connection rejected`，`reason`＝`session_active`（同一位學生已有一場：上一場還在收尾，或對方沒正常關閉、要等 20 秒存活偵測收掉）、`at_capacity`（超過 `VOICE_MAX_SESSIONS`）、`no_healthy_service_node`（節點池沒有健康的 ASR／TTS）、`no_cascade_node`（舊路徑沒有節點）。不含使用者與對話。
   - `socrates_http_request_errors_total{route="/api/conversations/{id}/voice",error_code=…}` 與 `socrates_http_requests_total{…status_class="4xx"}` 有各錯誤碼的次數，`admin/metrics` 的「HTTP 錯誤」也看得到。
   - 瀏覽器會先換新的 socket 重試兩次（約 1 秒、2 秒後），所以偶發的 `session_active` 通常學生不會察覺；用完重試才改用瀏覽器語音。
+
+## 語音服務的快取目錄
+
+`docker/cascade/` 的映像以非 root 的 `app`（UID 1000）執行，模型與編譯快取都放在 `/cache`（`cascade_cache`），Hugging Face 模型在 `/cache/huggingface`（`cascade_hf`，或 `CASCADE_HF_CACHE` 指定的主機目錄）。新建的 volume 會自動屬於 `app`。
+
+- **從 root 版映像升級**：既有 volume 的檔案屬於 root，`app` 讀得到但寫不進去，下載新模型會失敗。換映像後先改一次擁有者，再啟動：
+
+  ```bash
+  docker compose -p <project> --profile cascade run --rm --no-deps --user root --entrypoint chown cascade-tts -R app:app /cache
+  ```
+
+- **`CASCADE_HF_CACHE` 指向主機目錄**：該目錄要能由 UID 1000 寫入。上面的指令也會改到這個主機目錄的擁有者；不想改時，自行調整權限即可。
+- **裝置權限**：NVIDIA 由 Container Toolkit 處理，不需額外設定。Intel XPU（`tts-xpu.Dockerfile`）除了 `--device /dev/dri`，還要 `--group-add "$(getent group render | cut -d: -f3)"`，否則開不了 `renderD*`。
 
 ## 獨立語音節點（S-21）
 

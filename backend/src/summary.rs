@@ -32,7 +32,7 @@ use crate::{
     classrooms::{ClassroomFilter, filtered_classroom},
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity},
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
     points,
     summary::translation::{via_ai, via_google},
 };
@@ -311,10 +311,9 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             if let Some(claimed) = radar {
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
-            // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結
-            if local_context.is_none()
-                && let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id)
-            {
+            // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結。
+            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群，所以不排除。
+            if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
                 crate::summary::claims::assign_group(state, id, activity, &title, claim).await;
             }
             Ok(true)
@@ -937,7 +936,7 @@ pub(crate) async fn list(
         search,
         fingerprint,
     } = query.filters(classroom)?;
-    let cursor: Option<(DateTime<Utc>, Uuid, String)> = query.page.cursor(CURSOR_KIND)?;
+    let cursor: Option<(DbTime, Uuid, String)> = query.page.cursor(CURSOR_KIND)?;
     if cursor.as_ref().is_some_and(|c| c.2 != fingerprint) {
         return Err(ApiError::invalid_cursor());
     }

@@ -1,8 +1,8 @@
-import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, Search, Trash2, UserMinus, UserRound } from 'lucide-react'
-import { useRef, useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { Ban, CircleCheck, CloudUpload, IdCard, KeyRound, ListChecks, LockKeyhole, Mail, Plus, School, Trash2, UserMinus, UserRound, X } from 'lucide-react'
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { EmptyBlock, ErrorBlock, LoadingBlock, Page } from '@/components/page'
+import { Page } from '@/components/page'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -16,49 +16,53 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Field } from '@/components/vedute/field'
 import { Textarea as VeduteTextarea } from '@/components/vedute/textarea'
 import { Meta } from '@/components/vedute/meta'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { Select } from '@/components/vedute/select'
 import { StatusChip } from '@/components/vedute/status-chip'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Textarea } from '@/components/ui/textarea'
 import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
 import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { LoadMore } from '@/components/load-more'
-import { useMediaQuery } from '@/hooks/use-media-query'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
-/** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。 */
-function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDialog = false }: {
+/** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
+function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentials }: {
   classroomId: string
   readOnly: boolean
-  classroomDetail: boolean
   onImported: () => void
-  /** Figma E04：教室詳細頁的匯入放在彈出視窗，標題與說明由視窗提供 */
-  inDialog?: boolean
+  onPendingChange: (pending: boolean) => void
+  /** 出現只顯示這一次的臨時密碼時呼叫。 */
+  onCredentials: () => void
 }) {
   const t = useT()
   const [text, setText] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const [result, setResult] = useState<RosterImportResult>()
+  // 臨時密碼只回傳一次：同一視窗內連續匯入時逐批累積，不隨下一次匯入清掉
+  const [credentials, setCredentials] = useState<NonNullable<RosterImportResult['credentials']>>([])
   const busy = useRef(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
-  const SubmitButton = classroomDetail ? VeduteButton : Button
+
+  // 複製後又匯入新的一批時，剪貼簿不含新密碼，不能再顯示「已複製」
+  const [copiedCount, setCopiedCount] = useState(0)
+
+  function copyCredentials() {
+    return copyToClipboard(credentials.map((c) => `${c.student_number},${c.temporary_password}`).join('\n'), () => setCopiedCount(credentials.length))
+  }
+
+  const copyLabel = t(isCopied && copiedCount === credentials.length ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
 
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -80,6 +84,7 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
     }
     busy.current = true
     setPending(true)
+    onPendingChange(true)
     setError(undefined)
     setResult(undefined)
     try {
@@ -87,6 +92,11 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
         text,
       })
       setResult(r)
+      const created = r.credentials ?? []
+      if (created.length > 0) {
+        setCredentials((previous) => [...previous, ...created])
+        onCredentials()
+      }
       setText('')
       onImported()
     } catch (err) {
@@ -94,6 +104,7 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
     } finally {
       busy.current = false
       setPending(false)
+      onPendingChange(false)
     }
   }
 
@@ -124,68 +135,25 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
           accept=".csv,.txt,text/csv,text/plain"
           onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
         />
-        <VeduteButton variant="quiet" disabled={readOnly} onClick={() => fileInput.current?.click()}>
+        <VeduteButton variant="quiet" disabled={readOnly} aria-describedby="roster-file-name" onClick={() => fileInput.current?.click()}>
           <CloudUpload aria-hidden="true" />
           {t('teacher.roster.browseFile')}
         </VeduteButton>
-        <span className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.fileLabel')}</span>
+        <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.noFile')}</span>
       </div>
     </>
   )
   const body = (
     <>
         <form onSubmit={submit} noValidate className="space-y-3">
-          {inDialog ? dialogFields : (
-          <>
-          <div className="space-y-1.5">
-            <Label htmlFor="roster-text">{t('teacher.roster.textLabel')}</Label>
-            <Textarea
-              id="roster-text"
-              disabled={readOnly}
-              rows={6}
-              placeholder={t('teacher.roster.textPlaceholder')}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="font-mono"
-              spellCheck={false}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="roster-file">{t('teacher.roster.fileLabel')}</Label>
-            {/* #794：原生檔案欄的文字跟著瀏覽器語言，改用自訂按鈕與檔名提示；原生欄保留給 Label 與上傳 */}
-            <input
-              ref={fileInput}
-              id="roster-file"
-              type="file"
-              tabIndex={-1}
-              className="sr-only"
-              disabled={readOnly}
-              accept=".csv,.txt,text/csv,text/plain"
-              onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
-            />
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <VeduteButton variant="quiet" disabled={readOnly} aria-describedby="roster-file-name" onClick={() => fileInput.current?.click()}>
-                <CloudUpload aria-hidden="true" />
-                {t('teacher.roster.browseFile')}
-              </VeduteButton>
-              <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.noFile')}</span>
-            </div>
-          </div>
-          </>
-          )}
-          {error ? (
-            inDialog ? <VeduteAlert kind="error">{error}</VeduteAlert> : (
-              <Alert variant="destructive" role="alert">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )
-          ) : null}
-          <div className={inDialog ? 'flex justify-end' : undefined}>
-            <SubmitButton type="submit" disabled={pending || readOnly}>
-              {classroomDetail && readOnly ? <LockKeyhole aria-hidden="true" /> : null}
+          {dialogFields}
+          {error ? <VeduteAlert kind="error">{error}</VeduteAlert> : null}
+          <div className="flex justify-end">
+            <VeduteButton type="submit" disabled={pending || readOnly}>
+              {readOnly ? <LockKeyhole aria-hidden="true" /> : null}
               {pending ? t('teacher.working') : t('teacher.roster.importButton')}
-              {inDialog ? <CloudUpload aria-hidden="true" /> : null}
-            </SubmitButton>
+              <CloudUpload aria-hidden="true" />
+            </VeduteButton>
           </div>
         </form>
         {/* 常駐的 live region，內容出現時才會被朗讀 */}
@@ -222,53 +190,37 @@ function ImportPanel({ classroomId, readOnly, classroomDetail, onImported, inDia
                   ))}
                 </ul>
               ) : null}
-              {result.credentials && result.credentials.length > 0 ? (
-                <div className="space-y-2 border-t pt-3">
-                  <h4 className="font-medium">{t('teacher.roster.credsHeading')}</h4>
-                  <Alert>
-                    <AlertDescription>{t('teacher.roster.credsHelp')}</AlertDescription>
-                  </Alert>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('teacher.roster.credsStudentNumber')}</TableHead>
-                        <TableHead>{t('teacher.roster.credsPassword')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {result.credentials.map((c) => (
-                        <TableRow key={c.student_number}>
-                          <TableCell className="break-all">{c.student_number}</TableCell>
-                          <TableCell className="font-mono">{c.temporary_password}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => copyToClipboard((result.credentials ?? []).map((c) => `${c.student_number},${c.temporary_password}`).join('\n'))}
-                  >
-                    {isCopied ? t('teacher.roster.credsCopied') : t('teacher.roster.credsCopyAll')}
-                  </Button>
-                </div>
-              ) : null}
+            </section>
+          ) : null}
+          {credentials.length > 0 ? (
+            <section aria-labelledby="roster-creds-title" className="mt-3 space-y-2 rounded-md border p-3">
+              <h3 id="roster-creds-title" className="font-medium">{t('teacher.roster.credsHeading')}</h3>
+              <Alert>
+                <AlertDescription>{t('teacher.roster.credsHelp')}</AlertDescription>
+              </Alert>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('teacher.roster.credsStudentNumber')}</TableHead>
+                    <TableHead>{t('teacher.roster.credsPassword')}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {credentials.map((c) => (
+                    <TableRow key={`${c.student_number}-${c.temporary_password}`}>
+                      <TableCell className="break-all">{c.student_number}</TableCell>
+                      <TableCell className="font-mono">{c.temporary_password}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <VeduteButton variant="quiet" onClick={copyCredentials}>{copyLabel}</VeduteButton>
             </section>
           ) : null}
         </div>
     </>
   )
-  if (inDialog) return <div className="space-y-3">{body}</div>
-  return (
-    <Card>
-      <CardContent className="space-y-3">
-        <h2 className="text-lg font-medium">{t('teacher.roster.importHeading')}</h2>
-        <p className="text-muted-foreground text-sm">{t('teacher.roster.importHelp')}</p>
-        {body}
-      </CardContent>
-    </Card>
-  )
+  return <div className="space-y-3">{body}</div>
 }
 
 type AccountAction = { kind: 'remove'; email: string; id: string } | { kind: 'disable'; email: string; id: string } | { kind: 'delete'; email: string; id: string; studentNumber: string }
@@ -283,18 +235,6 @@ function resetTargetOf(s: StudentRow, classroomName: string): ResetTarget | unde
   return undefined
 }
 
-function StatusBadge({ status }: { status: 'disabled' | 'pending' | 'active' }) {
-  const t = useT()
-  return (
-    <Badge variant={status === 'active' ? 'secondary' : status === 'disabled' ? 'destructive' : 'outline'}>
-      {t(`teacher.roster.status.${status}`)}
-    </Badge>
-  )
-}
-
-const selectClass =
-  'border-input bg-background h-9 w-full rounded-md border px-3 text-sm shadow-xs focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none'
-
 export function RosterPage() {
   const t = useT()
   const auth = useAuth()
@@ -305,33 +245,38 @@ export function RosterPage() {
   const isTeacher = auth.status === 'authed' && auth.me.roles.teacher
 
   return (
-    <Page title={t('teacher.roster.title')}>
-      {classrooms.loading && !list ? <LoadingBlock /> : null}
-      {classrooms.error ? <ErrorBlock error={classrooms.error} onRetry={classrooms.reload} /> : null}
+    <Page
+      title={t('teacher.roster.title')}
+      description={<span className="hidden md:inline">{t('teacher.roster.accountsIntro')}</span>}
+    >
+      {classrooms.loading && !list ? <RosterSkeleton /> : null}
+      {classrooms.error ? <RosterReadError error={classrooms.error} onRetry={classrooms.reload} /> : null}
       {list && list.length === 0 ? (
-        <EmptyBlock>
-          <p>{isTeacher ? t('teacher.roster.noClassrooms') : t('teacher.roster.noClassroomsAdmin')}</p>
+        <RosterEmpty>
+          <span className="block">{isTeacher ? t('teacher.roster.noClassrooms') : t('teacher.roster.noClassroomsAdmin')}</span>
           {isTeacher ? (
-            <Link to="/teacher/classrooms" className="mt-2 inline-block underline">
-              {t('teacher.roster.goToClassrooms')}
-            </Link>
+            <VeduteButton variant="link" asChild className="mt-2">
+              <Link to="/teacher/classrooms">{t('teacher.roster.goToClassrooms')}</Link>
+            </VeduteButton>
           ) : null}
-        </EmptyBlock>
+        </RosterEmpty>
       ) : null}
       {list && list.length > 0 && current ? (
-        <>
-          <div className="max-w-sm space-y-1.5">
-            <Label htmlFor="roster-classroom">{t('teacher.roster.classroomLabel')}</Label>
-            <select id="roster-classroom" className={selectClass} value={current.id} onChange={(e) => setSelected(e.target.value)}>
-              {list.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.year_label ? `${c.name}（${c.year_label}）` : c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <ClassroomRoster key={current.id} classroom={current} />
-        </>
+        <ClassroomRoster
+          classroom={current}
+          classroomPicker={
+            <Select
+              label={<span className="sr-only">{t('teacher.roster.classroomLabel')}</span>}
+              inset
+              value={current.id}
+              onValueChange={setSelected}
+              options={list.map((c) => ({
+                value: c.id,
+                label: c.year_label ? `${c.name}（${c.year_label}）` : c.name,
+              }))}
+            />
+          }
+        />
       ) : null}
     </Page>
   )
@@ -354,19 +299,21 @@ function RosterEmpty({ children }: { children: ReactNode }) {
   return <p className="type-note border border-dashed border-ink-faint p-6 text-center text-ink-soft">{children}</p>
 }
 
-type RosterActionButtonProps = Pick<ComponentProps<typeof Button>, 'aria-label' | 'children' | 'disabled' | 'onClick'> & {
-  classroomDetail: boolean
-  destructive?: boolean
+function RosterSkeleton() {
+  const t = useT()
+  return (
+    <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
+      <Skeleton className="h-11 w-full" />
+      <Skeleton className="h-16 w-full" />
+    </SkeletonRegion>
+  )
 }
 
-function RosterActionButton({ classroomDetail, destructive, ...props }: RosterActionButtonProps) {
-  return classroomDetail
-    ? <VeduteButton variant="quiet" {...props} />
-    : <Button variant={destructive ? 'destructive' : 'outline'} size="sm" {...props} />
-}
-
-/** 單一教室的學生名單與操作。 */
-export function ClassroomRoster({ classroom, classroomDetail = false }: { classroom: Classroom; classroomDetail?: boolean }) {
+export function ClassroomRoster({ classroom, classroomDetail = false, classroomPicker }: {
+  classroom: Classroom
+  classroomDetail?: boolean
+  classroomPicker?: ReactNode
+}) {
   const t = useT()
   const base = useClassroomsBase()
   const [input, setInput] = useState('')
@@ -383,13 +330,20 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
   const [confirmText, setConfirmText] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
+  // 換教室時清掉上一間的搜尋與錯誤；不用 key 重建整塊，教室下拉才留得住鍵盤焦點。
+  const [shownId, setShownId] = useState(classroom.id)
+  if (shownId !== classroom.id) {
+    setShownId(classroom.id)
+    setInput('')
+    setQuery('')
+    setActionError(undefined)
+  }
   const busy = useRef(false)
-  const wide = useMediaQuery('(min-width: 768px)')
+  const importTrigger = useRef<HTMLButtonElement>(null)
+  const accountTrigger = useRef<HTMLElement | null>(null)
 
   const students = roster.items
   const total = roster.page?.total ?? 0
-  const Empty = classroomDetail ? RosterEmpty : EmptyBlock
-  const ReadError = classroomDetail ? RosterReadError : ErrorBlock
   const searchField = {
     id: 'roster-search',
     type: 'search',
@@ -413,6 +367,9 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     setActionError(undefined)
     try {
       await call()
+      if (!classroomDetail && (action?.kind === 'remove' || action?.kind === 'delete')) {
+        accountTrigger.current = document.getElementById(searchField.id)
+      }
       toast.success(t(successKey))
       setAction(null)
     } catch (err) {
@@ -429,81 +386,39 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     await run(() => api.put(`/api/admin/users/${encodeURIComponent(id)}/status`, { disabled: false }), 'teacher.roster.enabledToast')
   }
 
-  const resetButton = (s: StudentRow) => {
+  function openNumberCorrection(student: StudentRow) {
+    if (student.id && student.has_account && !classroom.is_archived) setToCorrect(student)
+  }
+
+  function accountShortcuts(s: StudentRow) {
     const target = isAdmin ? resetTargetOf(s, classroom.name) : undefined
-    if (!target) return null
-    const label = t('admin.reset.resetConfirm')
+    const who = s.email ?? s.student_number
+    const resetLabel = target?.kind === 'email'
+      ? t('admin.reset.resetPassword', { email: target.email })
+      : t('admin.reset.resetStudent', { studentNumber: s.student_number })
+    const removeLabel = t('teacher.roster.removeLabel', { email: who })
+    const correctLabel = t('teacher.roster.correctLabel', { number: s.student_number })
     return (
-      <RosterActionButton
-        classroomDetail={classroomDetail}
-        aria-label={classroomDetail
-          ? `${label} ${s.email ?? s.student_number}`
-          : target.kind === 'email'
-            ? t('admin.reset.resetPassword', { email: target.email })
-            : t('admin.reset.resetStudent', { studentNumber: target.studentNumber })}
-        onClick={() => setToReset(target)}
-      >
-        {label}
-      </RosterActionButton>
+      <div className="hidden items-center md:flex">
+        {s.id && s.has_account ? (
+          <VeduteButton variant="icon" className="hidden lg:inline-flex" aria-label={correctLabel} title={correctLabel}
+            disabled={classroom.is_archived} onClick={() => openNumberCorrection(s)}>
+            <IdCard aria-hidden="true" />
+          </VeduteButton>
+        ) : null}
+        {target ? (
+          <VeduteButton variant="icon" aria-label={resetLabel} title={resetLabel} onClick={() => setToReset(target)}>
+            <KeyRound aria-hidden="true" />
+          </VeduteButton>
+        ) : null}
+        <VeduteButton variant="icon" aria-label={removeLabel} title={removeLabel}
+          disabled={classroom.is_archived} onClick={() => open({ kind: 'remove', email: who, id: s.id })}>
+          <UserMinus aria-hidden="true" />
+        </VeduteButton>
+      </div>
     )
   }
 
-  const rowActions = (s: StudentRow) => (
-    <>
-      {s.id && s.has_account ? (
-        <RosterActionButton
-          classroomDetail={classroomDetail}
-          disabled={classroom.is_archived}
-          aria-label={t('teacher.roster.correctLabel', { number: s.student_number })}
-          onClick={() => setToCorrect(s)}
-        >
-          {t('teacher.roster.correctNumber')}
-        </RosterActionButton>
-      ) : null}
-      {resetButton(s)}
-      {isAdmin && s.has_account ? (
-        s.disabled ? (
-          <RosterActionButton
-            classroomDetail={classroomDetail}
-            disabled={pending}
-            aria-label={t('teacher.roster.enableLabel', { email: s.email ?? s.student_number })}
-            onClick={() => void enable(s.id!)}
-          >
-            {t('teacher.roster.enable')}
-          </RosterActionButton>
-        ) : (
-          <RosterActionButton
-            classroomDetail={classroomDetail}
-            aria-label={t('teacher.roster.disableLabel', { email: s.email ?? s.student_number })}
-            onClick={() => open({ kind: 'disable', email: s.email ?? s.student_number, id: s.id! })}
-          >
-            {t('teacher.roster.disable')}
-          </RosterActionButton>
-        )
-      ) : null}
-      <RosterActionButton
-        classroomDetail={classroomDetail}
-        disabled={classroom.is_archived}
-        aria-label={t('teacher.roster.removeLabel', { email: s.email ?? s.student_number })}
-        onClick={() => open({ kind: 'remove', email: s.email ?? s.student_number, id: s.id })}
-      >
-        {classroomDetail && classroom.is_archived ? <LockKeyhole aria-hidden="true" /> : null}
-        {t('teacher.roster.remove')}
-      </RosterActionButton>
-      <RosterActionButton
-        classroomDetail={classroomDetail}
-        destructive
-        aria-label={classroomDetail
-          ? `${t('teacher.roster.deleteAccount')} ${s.email ?? s.student_number}`
-          : t('teacher.roster.deleteLabel', { email: s.email ?? s.student_number })}
-        onClick={() => open({ kind: 'delete', email: s.email ?? s.student_number, id: s.id, studentNumber: s.student_number })}
-      >
-        {t('teacher.roster.deleteAccount')}
-      </RosterActionButton>
-    </>
-  )
-
-  /** 教室詳細頁的名冊列：操作收進右側「更多」（Figma E03）。 */
   const rowMenu = (s: StudentRow) => {
     const who = s.email ?? s.student_number
     const reset = isAdmin ? resetTargetOf(s, classroom.name) : undefined
@@ -511,12 +426,6 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
       <MoreMenu
         label={t('common.moreActions', { name: s.display_name ?? who })}
         items={[
-          !!s.id && s.has_account && {
-            label: t('teacher.roster.correctNumber'),
-            icon: IdCard,
-            disabled: classroom.is_archived,
-            onSelect: () => setToCorrect(s),
-          },
           reset && { label: t('admin.reset.resetConfirm'), icon: KeyRound, onSelect: () => setToReset(reset) },
           isAdmin && s.has_account && (s.disabled
             ? { label: t('teacher.roster.enable'), icon: CircleCheck, disabled: pending, onSelect: () => void enable(s.id!) }
@@ -526,6 +435,12 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
             icon: UserMinus,
             disabled: classroom.is_archived,
             onSelect: () => open({ kind: 'remove', email: who, id: s.id }),
+          },
+          !!s.id && s.has_account && {
+            label: t('teacher.roster.correctNumber'),
+            icon: IdCard,
+            disabled: classroom.is_archived,
+            onSelect: () => openNumberCorrection(s),
           },
           {
             label: t('teacher.roster.deleteAccount'),
@@ -543,215 +458,227 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
     const label = text ?? s.email ?? s.student_number
     if (!s.has_account) return label
     const to = `${base}/${classroom.id}/students/${s.id}`
-    return classroomDetail ? (
-      <Link to={to} className="vedute-title-link">{label}</Link>
-    ) : <Link to={to} className="decoration-chalk underline-offset-4 hover:underline">{label}</Link>
+    return <Link to={to} className="vedute-title-link wrap-anywhere">{label}</Link>
   }
 
   const [importing, setImporting] = useState(false)
+  const [importPending, setImportPending] = useState(false)
+  const [credentialsShown, setCredentialsShown] = useState(false)
+  const [confirmingClose, setConfirmingClose] = useState(false)
+  // 臨時密碼只顯示這一次，關掉就拿不回來，所以先確認再關。
+  function closeImport() {
+    if (importPending) return
+    if (credentialsShown) setConfirmingClose(true)
+    else setImporting(false)
+  }
+  function discardCredentials() {
+    setConfirmingClose(false)
+    setCredentialsShown(false)
+    setImporting(false)
+  }
   const onImported = () => {
     setActionError(undefined)
     roster.reload()
   }
   // 封存的教室唯讀：不提供匯入
-  const importButton = classroomDetail && !classroom.is_archived ? (
-    <VeduteButton className="shrink-0" onClick={() => setImporting(true)}>
-      <Plus aria-hidden="true" />{t('teacher.roster.importAction')}
+  const importButton = !classroom.is_archived ? (
+    <VeduteButton ref={importTrigger} className="shrink-0" onClick={() => setImporting(true)}>
+      <Plus aria-hidden="true" />{t(classroomDetail ? 'teacher.roster.importAction' : 'teacher.roster.addStudent')}
     </VeduteButton>
   ) : null
 
   const target = action?.email ?? ''
+  const selectedStudent = students?.find((student) => student.id === action?.id)
+  const accountFacts = !classroomDetail && selectedStudent ? (
+    <div className="space-y-1 rounded-sm border border-ink-faint bg-paper p-3">
+      {selectedStudent.display_name ? <Meta variant="bibliographic" icon={UserRound} value={selectedStudent.display_name} /> : null}
+      <Meta variant="bibliographic" icon={IdCard} value={selectedStudent.student_number} />
+      <Meta variant="bibliographic" icon={Mail} value={selectedStudent.email ?? t('teacher.roster.noEmail')} />
+      {action?.kind === 'remove' ? <Meta variant="bibliographic" icon={School} value={classroom.name} /> : null}
+    </div>
+  ) : undefined
   const closeDialog = (o: boolean) => {
     if (!o && !pending) setAction(null)
   }
 
+  function restoreAccountFocus(event?: Event) {
+    if (classroomDetail) return
+    event?.preventDefault()
+    const trigger = accountTrigger.current
+    if (trigger?.isConnected) trigger.focus()
+    else document.getElementById(searchField.id)?.focus()
+  }
+
+  function rememberAccountTrigger(event: { target: EventTarget; currentTarget: HTMLDivElement }) {
+    if (!(event.target instanceof Element)) return
+    const button = event.target.closest<HTMLButtonElement>('button')
+    if (button && event.currentTarget.contains(button)) accountTrigger.current = button
+  }
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault()
+    setQuery(input.trim())
+  }
+
+  const searchInput = (
+    <div className="w-full min-w-0 sm:flex-1">
+      <Field
+        {...searchField}
+        hideLabel
+        placeholder={t('teacher.roster.searchPlaceholder')}
+        label={t('teacher.roster.searchLabel')}
+      />
+    </div>
+  )
+
+  const searchForm = (
+    <form
+      className="flex min-w-0 flex-col gap-2 md:flex-row md:items-end"
+      role="search"
+      onSubmit={submitSearch}
+    >
+      {searchInput}
+      <div className="flex items-end gap-2 md:contents">
+        <div className="min-w-0 flex-1 md:w-64 md:flex-none">{classroomPicker}</div>
+        <VeduteButton type="submit" variant="quiet">{t('teacher.roster.searchButton')}</VeduteButton>
+      </div>
+    </form>
+  )
+
   return (
-    <div className="space-y-4">
-      {/* 教室詳細頁：頁籤已寫明「學生名單」，Figma E03 不再放標題 */}
+    <div className={classroomDetail ? 'space-y-4' : 'max-w-5xl space-y-4'}>
       {classroomDetail ? null : (
-        <h2 className="text-xl font-medium">{t('teacher.roster.heading', { name: classroom.name })}</h2>
+        <>
+          <h2 className="sr-only">{t('teacher.roster.heading', { name: classroom.name })}</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            {roster.page ? <p className="type-note text-ink-soft" aria-live="polite">{t('teacher.roster.count', { count: total })}</p> : null}
+            <div className="ml-auto">{importButton}</div>
+          </div>
+          {searchForm}
+        </>
       )}
-      {roster.loading && !students ? (
-        classroomDetail ? (
-          <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
-            <Skeleton className="h-11 w-full" />
-            <Skeleton className="h-16 w-full" />
-          </SkeletonRegion>
-        ) : <LoadingBlock />
-      ) : null}
-      {roster.error ? <ReadError error={roster.error} onRetry={roster.reload} /> : null}
-      {actionError && action === null ? (
-        classroomDetail ? <VeduteAlert kind="error">{actionError}</VeduteAlert> : (
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>{actionError}</AlertDescription>
-          </Alert>
-        )
-      ) : null}
+      {roster.loading && !students ? <RosterSkeleton /> : null}
+      {roster.error ? <RosterReadError error={roster.error} onRetry={roster.reload} /> : null}
+      {actionError && action === null ? <VeduteAlert kind="error">{actionError}</VeduteAlert> : null}
       {students && total === 0 && !query ? (
         <>
-          <Empty>{t(classroom.is_archived ? 'teacher.roster.emptyArchived' : 'teacher.roster.empty')}</Empty>
-          {importButton}
+          <RosterEmpty>{t(classroom.is_archived ? 'teacher.roster.emptyArchived' : classroomDetail ? 'teacher.roster.empty' : 'teacher.roster.accountsEmpty')}</RosterEmpty>
+          {classroomDetail ? importButton : null}
         </>
       ) : null}
       {students && (total > 0 || query) ? (
         <div className="space-y-3">
-          <form
-            className={classroomDetail ? 'flex flex-col gap-2 sm:flex-row sm:items-center' : 'flex max-w-sm items-end gap-2'}
-            role="search"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setQuery(input.trim())
-            }}
-          >
-            {classroomDetail ? (
-              <>
-                {/* Figma E03：搜尋列滿寬、說明寫在 placeholder，按 Enter 送出；標籤只給螢幕閱讀器 */}
-                <div className="relative w-full min-w-0 sm:flex-1">
-                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 z-10 size-4 -translate-y-1/2 text-ink-soft" />
-                  <Field
-                    {...searchField}
-                    className="vedute-search"
-                    placeholder={t('teacher.roster.searchPlaceholder')}
-                    label={<span className="sr-only">{t('teacher.roster.searchLabel')}</span>}
-                  />
-                </div>
-                {importButton}
-              </>
-            ) : (
-              <>
-                <div className="flex-1 space-y-1.5">
-                  <Label htmlFor={searchField.id}>{t('teacher.roster.searchLabel')}</Label>
-                  <Input {...searchField} />
-                </div>
-                <Button type="submit" variant="outline">{t('teacher.roster.searchButton')}</Button>
-              </>
-            )}
-          </form>
-          {/* 教室詳細頁：人數已在頁首，只有搜尋時才寫出結果數 */}
-          <p className={classroomDetail ? (query ? 'type-note text-ink-soft' : 'sr-only') : 'text-sm font-medium'} aria-live="polite">
-            {t('teacher.roster.count', { count: total })}
-          </p>
-          {students.length === 0 ? (
-            <Empty>{t('teacher.roster.noMatch')}</Empty>
-          ) : (
-            <>
-              {classroomDetail ? (
-                <ul aria-label={t('teacher.roster.title')} className="divide-y divide-ink-faint border border-ink bg-surface">
-                  {students.map((s) => {
-                    const status = statusOf(s)
-                    const initial = Array.from(s.display_name?.trim() ?? '')[0]
-                    return (
-                      <li key={s.id} className="flex min-w-0 items-start gap-2 py-3 pr-2 pl-4 md:items-center md:gap-4">
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <span aria-hidden="true" className="type-note grid size-10 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper text-ink">
-                            {initial ?? <UserRound className="size-4" />}
-                          </span>
-                          <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-                              <p className="type-h3 min-w-0">{s.display_name ? studentLink(s, s.display_name) : studentLink(s)}</p>
-                              <StatusChip tone={status === 'active' ? 'active' : status === 'pending' ? 'draft' : 'inactive'}>
-                                {t(`teacher.roster.status.${status}`)}
-                              </StatusChip>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                              {s.student_number ? <Meta variant="bibliographic" icon={IdCard} value={s.student_number} /> : null}
-                              {s.email && s.display_name ? <Meta variant="bibliographic" icon={Mail} value={s.email} /> : null}
-                              <Meta variant="bibliographic" icon={ListChecks} value={t('teacher.roster.completedMeta', { count: s.completed_conversations })} />
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center justify-end">
-                          {rowMenu(s)}
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              ) : !wide ? (
-                /* 手機：每位學生一張卡片，操作按鈕不會被擠到畫面外 */
-                <ul className="space-y-3" aria-label={t('teacher.roster.title')}>
-                  {students.map((s) => {
-                    const status = statusOf(s)
-                    return (
-                      <li key={s.email ?? s.student_number} className="space-y-3 rounded-lg border p-3">
-                        <div className="space-y-1">
-                          <p className="font-medium break-all">{studentLink(s)}</p>
-                          {s.display_name ? <p className="text-muted-foreground text-sm">{s.display_name}</p> : null}
-                          <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <StatusBadge status={status} />
-                            <span className="text-muted-foreground">
-                              {t('teacher.roster.completedColumn')}：{s.completed_conversations}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-2">{rowActions(s)}</div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              ) : (
-                <div className="overflow-x-auto rounded-md border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('teacher.roster.emailColumn')}</TableHead>
-                        <TableHead>{t('teacher.roster.statusColumn')}</TableHead>
-                        <TableHead className="text-right">{t('teacher.roster.completedColumn')}</TableHead>
-                        <TableHead className="text-right">{t('teacher.roster.actionsColumn')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {students.map((s) => (
-                        <TableRow key={s.email ?? s.student_number}>
-                          <TableCell className="break-all">
-                            {studentLink(s)}
-                            {s.display_name ? <span className="text-muted-foreground block text-xs">{s.display_name}</span> : null}
-                          </TableCell>
-                          <TableCell>
-                            <StatusBadge status={statusOf(s)} />
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">{s.completed_conversations}</TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap justify-end gap-2">{rowActions(s)}</div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </>
-          )}
           {classroomDetail ? (
-            roster.moreError ? <RosterReadError error={roster.moreError} onRetry={roster.loadMore} />
-              : roster.hasMore ? (
-                <VeduteButton variant="quiet" disabled={roster.loadingMore} onClick={roster.loadMore}>
-                  {t(roster.loadingMore ? 'common.loadingMore' : 'common.loadMore')}
-                </VeduteButton>
-              ) : null
-          ) : <LoadMore hasMore={roster.hasMore} loading={roster.loadingMore} error={roster.moreError} onLoadMore={roster.loadMore} />}
+            <>
+              <form className="flex flex-col gap-2 sm:flex-row sm:items-center" role="search" onSubmit={submitSearch}>
+                {searchInput}
+                {importButton}
+              </form>
+              <p className={query ? 'type-note text-ink-soft' : 'sr-only'} aria-live="polite">
+                {t('teacher.roster.count', { count: total })}
+              </p>
+            </>
+          ) : null}
+          {students.length === 0 ? <RosterEmpty>{t(classroomDetail ? 'teacher.roster.noMatch' : 'teacher.roster.accountsNoMatch')}</RosterEmpty> : (
+            <ul aria-label={t('teacher.roster.title')} className="divide-y divide-ink-faint border border-ink bg-surface">
+              {students.map((s) => {
+                const status = statusOf(s)
+                const initial = Array.from(s.display_name?.trim() ?? '')[0]
+                return (
+                  <li key={s.id} className="flex min-w-0 items-start gap-2 py-3 pr-2 pl-4 md:items-center md:gap-4">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span aria-hidden="true" className="type-note grid size-10 shrink-0 place-items-center rounded-full border border-ink-faint bg-paper text-ink">
+                        {initial ?? <UserRound className="size-4" />}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <p className="type-h3 min-w-0">{s.display_name ? studentLink(s, s.display_name) : studentLink(s)}</p>
+                          <StatusChip tone={status === 'active' ? 'active' : status === 'pending' ? 'draft' : 'inactive'}>
+                            {t(`teacher.roster.status.${status}`)}
+                          </StatusChip>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {s.student_number && (classroomDetail || s.display_name || s.email) ? <Meta variant="bibliographic" icon={IdCard} value={s.student_number} /> : null}
+                          {s.email && s.display_name ? <Meta variant="bibliographic" icon={Mail} value={s.email} /> : null}
+                          {!s.email && !classroomDetail ? <Meta variant="bibliographic" icon={Mail} value={t('teacher.roster.noEmail')} /> : null}
+                          {!classroomDetail ? <Meta variant="bibliographic" icon={School} value={classroom.name} /> : null}
+                          <Meta variant="bibliographic" icon={ListChecks} value={t('teacher.roster.completedMeta', { count: s.completed_conversations })} />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center justify-end"
+                      onFocusCapture={classroomDetail ? undefined : rememberAccountTrigger}
+                      onPointerDownCapture={classroomDetail ? undefined : rememberAccountTrigger}
+                    >
+                      {classroomDetail ? null : accountShortcuts(s)}
+                      {rowMenu(s)}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {roster.moreError ? <RosterReadError error={roster.moreError} onRetry={roster.loadMore} />
+            : roster.hasMore ? (
+              <VeduteButton variant="quiet" disabled={roster.loadingMore} onClick={roster.loadMore}>
+                {t(roster.loadingMore ? 'common.loadingMore' : 'common.loadMore')}
+              </VeduteButton>
+            ) : null}
         </div>
       ) : null}
 
-      {classroomDetail ? (
-        <Dialog open={importing} onOpenChange={setImporting}>
-          <DialogContent className="max-h-dvh overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
-              <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
-            </DialogHeader>
-            <ImportPanel classroomId={classroom.id} classroomDetail readOnly={classroom.is_archived} onImported={onImported} inDialog />
-          </DialogContent>
-        </Dialog>
-      ) : (
-        <ImportPanel classroomId={classroom.id} classroomDetail={false} readOnly={classroom.is_archived} onImported={onImported} />
-      )}
-
-      <ResetPasswordDialog target={toReset} onClose={() => setToReset(undefined)} />
-      {toCorrect ? <CorrectStudentNumberDialog student={toCorrect} onClose={() => setToCorrect(undefined)} onCorrected={roster.reload} /> : null}
+      <Dialog open={importing && !classroom.is_archived} onOpenChange={(open) => { if (!open) closeImport() }}>
+        <DialogContent
+          className="max-h-dvh overflow-y-auto"
+          showCloseButton={classroomDetail}
+          onCloseAutoFocus={classroomDetail ? undefined : (event) => {
+            event.preventDefault()
+            importTrigger.current?.focus()
+          }}
+        >
+          {classroomDetail ? null : (
+            <div className="absolute top-2 right-2">
+              <DialogClose asChild>
+                <VeduteButton variant="icon" aria-label={t('teacher.roster.closeImport')} disabled={importPending}>
+                  <X aria-hidden="true" />
+                </VeduteButton>
+              </DialogClose>
+            </div>
+          )}
+          <DialogHeader className={classroomDetail ? undefined : 'pr-11'}>
+            <DialogTitle>{t('teacher.roster.importAction')}</DialogTitle>
+            <DialogDescription>{t('teacher.roster.importDialogHelp', { name: classroom.name })}</DialogDescription>
+          </DialogHeader>
+          <ImportPanel classroomId={classroom.id} readOnly={classroom.is_archived} onImported={onImported} onPendingChange={setImportPending} onCredentials={() => setCredentialsShown(true)} />
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog
+        open={confirmingClose}
+        onOpenChange={setConfirmingClose}
+        title={t('teacher.roster.credsCloseTitle')}
+        description={t('teacher.roster.credsCloseBody')}
+        confirmLabel={t('teacher.roster.credsCloseConfirm')}
+        onConfirm={discardCredentials}
+      />
+      <ResetPasswordDialog target={toReset} onClose={() => {
+        setToReset(undefined)
+        if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
+      }} />
+      {toCorrect ? (
+        <CorrectStudentNumberDialog
+          student={toCorrect}
+          onClose={() => {
+            setToCorrect(undefined)
+            if (!classroomDetail) window.requestAnimationFrame(() => restoreAccountFocus())
+          }}
+          onCorrected={roster.reload}
+        />
+      ) : null}
 
       <AccountDialog
         open={!classroom.is_archived && action?.kind === 'remove'}
+        facts={accountFacts}
+        onCloseAutoFocus={classroomDetail ? undefined : restoreAccountFocus}
         onOpenChange={closeDialog}
         title={t('teacher.roster.removeTitle')}
         description={t('teacher.roster.removeBody', { email: target, classroom: classroom.name })}
@@ -767,6 +694,8 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
 
       <AccountDialog
         open={action?.kind === 'disable'}
+        facts={accountFacts}
+        onCloseAutoFocus={classroomDetail ? undefined : restoreAccountFocus}
         onOpenChange={closeDialog}
         title={t('teacher.roster.disableTitle')}
         description={t('teacher.roster.disableBody', { email: target })}
@@ -780,14 +709,13 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
           )
         }
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="disable-reason">{t('teacher.roster.reasonLabel')}</Label>
-          <Input id="disable-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        </div>
+        <Field id="disable-reason" label={t('teacher.roster.reasonLabel')} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
       </AccountDialog>
 
       <AccountDialog
         open={action?.kind === 'delete'}
+        facts={accountFacts}
+        onCloseAutoFocus={classroomDetail ? undefined : restoreAccountFocus}
         onOpenChange={closeDialog}
         title={t('teacher.roster.deleteTitle')}
         description={t('teacher.roster.deleteBody', { email: target })}
@@ -802,10 +730,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false }: { classr
           )
         }
       >
-        <div className="space-y-1.5">
-          <Label htmlFor="delete-confirm">{t('teacher.roster.deleteConfirmLabel', { email: action?.kind === 'delete' ? action.studentNumber : '' })}</Label>
-          <Input id="delete-confirm" value={confirmText} autoComplete="off" onChange={(e) => setConfirmText(e.target.value)} />
-        </div>
+        <Field id="delete-confirm" label={t('teacher.roster.deleteConfirmLabel', { email: action?.kind === 'delete' ? action.studentNumber : '' })} value={confirmText} autoComplete="off" onChange={(e) => setConfirmText(e.target.value)} />
       </AccountDialog>
     </div>
   )
@@ -821,6 +746,8 @@ function AccountDialog({
   confirmDisabled = false,
   error,
   onConfirm,
+  facts,
+  onCloseAutoFocus,
   children,
 }: {
   open: boolean
@@ -832,16 +759,19 @@ function AccountDialog({
   confirmDisabled?: boolean
   error?: string
   onConfirm: () => void
+  facts?: ReactNode
+  onCloseAutoFocus?: (event: Event) => void
   children?: ReactNode
 }) {
   const t = useT()
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogTitle className={facts ? 'type-h3' : undefined}>{title}</AlertDialogTitle>
+          <AlertDialogDescription className={facts ? 'type-note wrap-anywhere text-ink-soft' : undefined}>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {facts}
         {children}
         {error ? (
           <Alert variant="destructive" role="alert">
@@ -849,9 +779,10 @@ function AccountDialog({
           </Alert>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>{t('common.cancel')}</AlertDialogCancel>
+          <AlertDialogCancel className={facts ? 'min-h-11' : undefined} disabled={pending}>{t('common.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
+            className={facts ? 'min-h-11' : undefined}
             disabled={pending || confirmDisabled}
             onClick={(e) => {
               e.preventDefault()

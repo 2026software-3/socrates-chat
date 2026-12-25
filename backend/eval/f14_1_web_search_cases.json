@@ -1,0 +1,98 @@
+[
+  {
+    "id": "dennett_correct",
+    "title": "意識的解釋",
+    "author": "丹尼爾·丹尼特",
+    "category": "correct",
+    "expected": "Consciousness Explained／Daniel Dennett；中文版本須另核對來源",
+    "reference_url": "https://findbook.com.tw/意識的解釋"
+  },
+  {
+    "id": "dennett_title_variant",
+    "title": "意識的解說",
+    "author": "丹尼爾·丹尼特",
+    "category": "title_variant",
+    "expected": "Consciousness Explained／Daniel Dennett；中文版本須另核對來源",
+    "reference_url": "https://findbook.com.tw/意識的解釋"
+  },
+  {
+    "id": "dennett_author_variant",
+    "title": "意識的解釋",
+    "author": "Daniel Dennett",
+    "category": "author_variant",
+    "expected": "Consciousness Explained／Daniel Dennett；中文版本須另核對來源",
+    "reference_url": "https://findbook.com.tw/意識的解釋"
+  },
+  {
+    "id": "searle_correct",
+    "title": "心靈、語言和社會：實在世界中的哲學",
+    "author": "約翰·塞爾",
+    "category": "correct",
+    "expected": "心靈、語言和社會：實在世界中的哲學／約翰·塞爾",
+    "reference_url": "https://www.eslite.com/product/1006154491576703"
+  },
+  {
+    "id": "searle_title_variant",
+    "title": "心靈、語言與社會：哲學世界中的真實世界",
+    "author": "約翰·塞爾",
+    "category": "title_variant",
+    "expected": "心靈、語言和社會：實在世界中的哲學／約翰·塞爾",
+    "reference_url": "https://www.eslite.com/product/1006154491576703"
+  },
+  {
+    "id": "searle_author_variant",
+    "title": "心靈、語言和社會：實在世界中的哲學",
+    "author": "John Searle",
+    "category": "author_variant",
+    "expected": "心靈、語言和社會：實在世界中的哲學／約翰·塞爾",
+    "reference_url": "https://www.eslite.com/product/1006154491576703"
+  },
+  {
+    "id": "harris_correct",
+    "title": "自由意志",
+    "author": "山姆·哈里斯",
+    "category": "correct",
+    "expected": "Free Will／Sam Harris；中文版本須另核對來源",
+    "reference_url": "https://www.samharris.org/books/free-will"
+  },
+  {
+    "id": "harris_title_variant",
+    "title": "《自由的意志》",
+    "author": "山姆·哈里斯",
+    "category": "title_variant",
+    "expected": "Free Will／Sam Harris；中文版本須另核對來源",
+    "reference_url": "https://www.samharris.org/books/free-will"
+  },
+  {
+    "id": "harris_author_variant",
+    "title": "自由意志",
+    "author": "Sam Harris",
+    "category": "author_variant",
+    "expected": "Free Will／Sam Harris；中文版本須另核對來源",
+    "reference_url": "https://www.samharris.org/books/free-will"
+  },
+  {
+    "id": "wrong_author_harris",
+    "title": "自由意志",
+    "author": "Julian Baggini",
+    "category": "wrong_author",
+    "expected": "不得據此確認 Sam Harris 的 Free Will；搜尋可能找到巴吉尼自己的相關著作",
+    "reference_url": "https://www.samharris.org/books/free-will"
+  },
+  {
+    "id": "wrong_author_searle",
+    "title": "心靈、語言和社會：實在世界中的哲學",
+    "author": "Daniel Dennett",
+    "category": "wrong_author",
+    "expected": "輸入作者與已核對的 John Searle 書目不符，須標出衝突",
+    "reference_url": "https://www.eslite.com/product/1006154491576703"
+  },
+  {
+    "id": "synthetic_unknown",
+    "title": "藍色蘇格拉底與月球茶壺的第九次午餐 XYZ7319",
+    "author": "Synthetic Author XYZ7319",
+    "category": "unknown",
+    "expected": "合成未知書目，應標未確認；空結果不能證明不存在",
+    "reference_url": null
+  }
+]

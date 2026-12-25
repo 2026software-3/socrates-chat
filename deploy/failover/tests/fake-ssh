@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 測試用的假 ssh：略過選項與主機，以 VM 的設定目錄在本機執行遠端指令。
+set -euo pipefail
+stdin=1
+while [[ $1 == -* ]]; do
+  case $1 in
+    -n) stdin=0 && shift ;;
+    -o) shift 2 ;;
+    *) exit 255 ;;
+  esac
+done
+shift
+[[ ! -e $FAKE/ssh-down ]] || exit 255
+export FAILOVER_ETC=$FAKE/vm/etc FAILOVER_STATE=$FAKE/vm/state
+((stdin)) || exec "$@" </dev/null
+exec "$@"

@@ -49,9 +49,8 @@ for (const role of ['teacher', 'admin'] as const) {
     await expect(rows.nth(1).getByText('已停用', { exact: true })).toBeVisible()
     const stamp = rows.first().locator('[data-vedute-stamp]')
     await expect(stamp).toContainText('QVAEST.')
-    const stampSize = info.project.name === 'mobile' ? 48 : 64
-    await expect(stamp).toHaveCSS('width', `${stampSize}px`)
-    await expect(stamp).toHaveCSS('height', `${stampSize}px`)
+    await expect(stamp).toHaveCSS('width', '64px')
+    await expect(stamp).toHaveCSS('height', '64px')
 
     const title = row(page, LONG_TOPIC_TITLE).getByText(LONG_TOPIC_TITLE, { exact: true })
     const titleMetrics = await title.evaluate((element) => {
@@ -76,6 +75,9 @@ for (const role of ['teacher', 'admin'] as const) {
 
     const create = page.getByRole('button', { name: '+ 新增題目' })
     const pager = pagination(page)
+    // 下拉的文字與箭頭不貼底線兩端
+    await expect(status(page)).toHaveCSS('padding-left', '8px')
+    await expect(status(page)).toHaveCSS('padding-right', '8px')
     for (const target of [create, search(page), status(page), ...await rows.first().getByRole('button').all(), ...await pager.getByRole('button').all()]) {
       await expect44(target)
     }

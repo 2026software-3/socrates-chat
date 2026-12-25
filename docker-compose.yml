@@ -26,7 +26,7 @@ services:
     networks:
       default: {}
       edge:
-        ipv4_address: 172.29.250.10
+        ipv4_address: &app_ip 172.29.250.10
     # 避免 Docker 預設日誌無限制占用主機磁碟；舊檔由 local driver 壓縮與輪替。
     logging:
       driver: local
@@ -77,9 +77,13 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    environment:
+      # 快取一律放 /cache：非 root 的映像讀不到 /root，以 root 執行的映像也適用
+      XDG_CACHE_HOME: /cache
+      HF_HOME: /cache/huggingface
     volumes:
-      - cascade_cache:/root/.cache
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - cascade_cache:/cache
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
       interval: 10s
@@ -101,8 +105,9 @@ services:
       WHISPER_COMPUTE: int8
       WHISPER_HOST: 0.0.0.0
       WHISPER_PORT: "8101"
+      HF_HOME: /cache/huggingface
     volumes:
-      - ${CASCADE_HF_CACHE:-cascade_hf}:/root/.cache/huggingface
+      - ${CASCADE_HF_CACHE:-cascade_hf}:/cache/huggingface
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8101/openapi.json', timeout=3)"]
       interval: 10s
@@ -135,6 +140,9 @@ services:
     # 只接 edge：解析 app 得到固定位址；不需要連 db 與 cascade。cloudflared 也在 edge 上（docker-compose.tunnel.yml）。
     networks:
       - edge
+    # 固定位址直接寫進 /etc/hosts，不查 Docker DNS：代理比 app 早啟動時，查不到的結果會被快取，app 就緒後仍有一段時間連不上（S-16）。
+    extra_hosts:
+      app: *app_ip
     # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:

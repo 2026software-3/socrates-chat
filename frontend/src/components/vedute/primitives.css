@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-stage-scale) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -224,11 +224,6 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
   background-size: 100% var(--vedute-field-focus), 100% var(--vedute-field-rule);
 }
 
-/* Figma E03 搜尋列：紙底＋淡墨框，左側留給 search 圖示；聚焦時仍由底部紅粉筆線展開 */
-.vedute-input.vedute-search {
-  @apply border border-ink-faint bg-paper pr-3 pl-10;
-}
-
 .vedute-input[aria-invalid]:not([aria-invalid="false"]) {
   --vedute-field-line: var(--color-error);
   --vedute-field-base: var(--color-error);
@@ -240,6 +235,10 @@ span:has(> .vedute-switch:disabled) + .vedute-label.type-switch-label {
 
 .vedute-input[data-slot="select-trigger"] {
   @apply min-w-0;
+}
+
+.vedute-input[data-slot="select-trigger"][data-inset] {
+  @apply px-2;
 }
 
 .vedute-input[data-slot="select-trigger"] [data-slot="select-value"] {
@@ -484,6 +483,38 @@ textarea.vedute-dialogue-input {
   @apply type-body;
 }
 
+.vedute-stage-scale {
+  @apply m-0 flex list-none items-start p-0;
+}
+
+/* 段落之間的空隙算在各段的內距裡，滑過時不會落在縫隙、來回收放。 */
+.vedute-stage-step {
+  @apply flex w-6.5 flex-col gap-1 overflow-hidden pr-1.5;
+  transition: width var(--vedute-motion);
+}
+
+.vedute-stage-step:last-child {
+  @apply w-5 pr-0;
+}
+
+.vedute-stage-step-label {
+  @apply whitespace-nowrap opacity-0;
+  transition: opacity var(--vedute-fade);
+}
+
+.vedute-stage-scale:not(:has(> :hover)) > [data-state="current"],
+.vedute-stage-step:hover {
+  @apply w-19.5;
+
+  &:last-child {
+    @apply w-18;
+  }
+
+  & > .vedute-stage-step-label {
+    @apply opacity-100;
+  }
+}
+
 .vedute-status-chip {
   @apply type-note h-auto rounded-sm px-2 py-0;
 }
@@ -585,6 +616,8 @@ textarea.vedute-dialogue-input {
   .vedute-input,
   .vedute-tab,
   .vedute-tab::after,
+  .vedute-stage-step,
+  .vedute-stage-step-label,
   .vedute-select-chevron,
   .vedute-select-item::before {
     transition: none;

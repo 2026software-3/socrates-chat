@@ -13,7 +13,7 @@ test.describe('student AI learning summary (Vedute)', () => {
     await expect(region.getByText('合成立場：反對色拉敘馬霍斯的強權即正義論')).toBeVisible()
     await expect(region.getByText('這份總結由 AI 產生，你無法編輯。')).toBeVisible()
     await expect(region.getByText('它整理立場脈絡，不是成績或正誤評判。')).toBeVisible()
-    // 主要動作放在整頁最後、靠右，在推薦書單與其他區塊之後
+    // 返回動作在摘要主體外，由結束區塊統一排列。
     const back = page.getByRole('link', { name: '回到我的對話' })
     await expect(back).toHaveAttribute('href', '/conversations')
     await expect(region.getByRole('link', { name: '回到我的對話' })).toHaveCount(0)
@@ -49,3 +49,25 @@ test.describe('student AI learning summary (Vedute)', () => {
     await expectNoA11yViolations(page)
   })
 })
+
+for (const [scenario, label, review] of [
+  ['result', '查看摘要', '回顧完整對話'],
+  ['en', 'View summary', 'Review full conversation'],
+  ['es', 'Ver resumen', 'Revisar la conversación completa'],
+] as const) {
+  test(`ended results fit long text and actions in ${scenario}`, async ({ page, loginAs }) => {
+    await loginAs('student')
+    const id = `dialogue-${scenario}`
+    await page.evaluate((key) => sessionStorage.setItem(key, 'ended'), id)
+    await page.goto(`/conversations/${id}`)
+    const results = page.getByRole('region', { name: label, exact: true })
+    await expect(results.getByRole('button', { name: review })).toBeVisible()
+    await expect(results.getByTestId('radar-chart')).toHaveCount(1)
+    await expect(results.getByRole('article')).toHaveCount(1)
+    await expect(results.getByText('當結果難以預料時，你會如何判斷自己的責任？')).toBeVisible()
+    await results.locator('[data-vedute-claim] p').last().evaluate((el) => { el.textContent = 'Responsabilidad'.repeat(30) })
+    await results.getByRole('article').getByRole('heading').evaluate((el) => { el.textContent = 'Transcontinental'.repeat(24) })
+    expect(await results.evaluate((el) => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expectNoA11yViolations(page)
+  })
+}

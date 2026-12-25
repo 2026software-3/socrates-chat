@@ -238,11 +238,18 @@ impl AiProvider for GenaiProvider {
             t.note(1, &self.target.model);
             t.request_sent();
         }
+        let low = matches!(self.target.adapter, AdapterKind::OpenAI)
+            && crate::books::recommendations::low_selection_effort(&req, &self.target.model);
         let chat_req = ChatRequest::new(vec![ChatMessage::user(req.input.to_string())])
             .with_system(req.system);
         let options = ChatOptions::default()
             .with_capture_usage(true)
             .with_response_format(JsonSpec::new(req.name, req.schema));
+        let options = if low {
+            options.with_reasoning_effort(genai::chat::ReasoningEffort::Low)
+        } else {
+            options
+        };
         let model = self.target.model.clone();
 
         let response = self
@@ -402,6 +409,10 @@ fn is_quota_body(body: Option<&str>) -> bool {
     let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
         return false;
     };
+    is_quota_value(&value)
+}
+
+pub(super) fn is_quota_value(value: &serde_json::Value) -> bool {
     ["/error/code", "/error/type"]
         .iter()
         .any(|p| value.pointer(p).and_then(|v| v.as_str()) == Some("insufficient_quota"))

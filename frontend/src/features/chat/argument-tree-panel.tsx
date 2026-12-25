@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { Network, X } from 'lucide-react'
+import { Button } from '@/components/vedute/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { usePollJob } from '@/lib/ai-jobs'
@@ -22,7 +23,16 @@ export type ArgumentNode = {
   origin: 'user' | 'assistant_question_scenario'
   children: ArgumentNode[]
 }
-type Tree = { topic_id: string; title: string; node_count: number; review_status: string; root: ArgumentNode }
+type Transition = { from_root: string; to_root: string; source_round: number; evidence: string; label: string }
+type Tree = {
+  topic_id: string
+  title: string
+  node_count: number
+  review_status: string
+  root: ArgumentNode
+  original_root?: ArgumentNode
+  transitions?: Transition[]
+}
 type TreeView = {
   status: 'missing' | 'pending' | 'ready' | 'failed'
   tree: Tree | null
@@ -88,10 +98,13 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
       setOpen(next)
     }}>
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={busy}>{t('chat.tree.button')}</Button>
+        <Button variant="quiet" disabled={busy}><Network aria-hidden />{t('chat.tree.button')}</Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
+      <DialogContent showCloseButton={false} className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+        <DialogClose asChild>
+          <Button variant="icon" aria-label={t('chat.tree.close')} className="absolute top-2 right-2"><X aria-hidden /></Button>
+        </DialogClose>
+        <DialogHeader className="pr-11">
           <DialogTitle>{t('chat.tree.title')}</DialogTitle>
           <DialogDescription>{t('chat.tree.note')}</DialogDescription>
         </DialogHeader>
@@ -102,7 +115,7 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
           <Alert variant="destructive" role="alert">
             <AlertTitle>{t('chat.tree.failed')}</AlertTitle>
             {state.kind === 'error' ? <AlertDescription>{errorText(t, state.error)}</AlertDescription> : null}
-            <Button variant="outline" className="mt-3" onClick={() => restart({ spec: treeSpec(conversationId, true) })}>
+            <Button variant="quiet" className="mt-3" onClick={() => restart({ spec: treeSpec(conversationId, true) })}>
               {t('chat.tree.retry')}
             </Button>
           </Alert>
@@ -110,7 +123,7 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
         {state.kind === 'slow' ? (
           <Alert role="status">
             <AlertTitle>{t('chat.tree.slow')}</AlertTitle>
-            <Button variant="outline" className="mt-3" onClick={() => restart({})}>
+            <Button variant="quiet" className="mt-3" onClick={() => restart({})}>
               {t('chat.tree.check')}
             </Button>
           </Alert>
@@ -118,7 +131,32 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
         {state.kind === 'ready' ? (
           <div className="min-w-0 space-y-4">
             <p className="text-sm font-medium">{topicTitle} · {t('chat.tree.count', { count: state.tree.node_count })}</p>
-            <ul className="min-w-0" aria-label={t('chat.tree.title')}><TreeNode node={state.tree.root} root /></ul>
+            {state.tree.original_root && state.tree.transitions?.[0] ? (
+              <div className="min-w-0 space-y-2">
+                <p className="text-xs text-muted-foreground lg:hidden">{t('chat.tree.scroll')}</p>
+                <div role="group" tabIndex={0} className="min-w-0 overflow-x-auto" aria-label={t('chat.tree.title')}>
+                  <div className="flex w-max min-w-full items-start gap-4">
+                    <section className="w-64 shrink-0 sm:w-80" aria-label={t('chat.tree.original')}>
+                      <h3 className="mb-2 text-sm font-medium">{t('chat.tree.original')}</h3>
+                      <ul><TreeNode node={state.tree.original_root} root /></ul>
+                    </section>
+                    <div className="mt-7 w-48 shrink-0 text-center break-words">
+                      <details data-testid="argument-tree-transition" className="rounded-lg border bg-card p-3">
+                        <summary className="cursor-pointer text-sm font-medium">
+                          <span aria-hidden="true">→</span> {state.tree.transitions[0].label}
+                        </summary>
+                        <p className="mt-2 text-xs text-muted-foreground">{t('chat.tree.round', { count: state.tree.transitions[0].source_round })}</p>
+                        <blockquote className="mt-1 border-l-2 pl-3 text-sm whitespace-pre-wrap break-words">{state.tree.transitions[0].evidence}</blockquote>
+                      </details>
+                    </div>
+                    <section className="w-64 shrink-0 sm:w-80" aria-label={t('chat.tree.current')}>
+                      <h3 className="mb-2 text-sm font-medium">{t('chat.tree.current')}</h3>
+                      <ul><TreeNode node={state.tree.root} root /></ul>
+                    </section>
+                  </div>
+                </div>
+              </div>
+            ) : <ul className="min-w-0" aria-label={t('chat.tree.title')}><TreeNode node={state.tree.root} root /></ul>}
             {showRawData && <details className="rounded-lg border p-3">
               <summary className="cursor-pointer text-sm font-medium">{t('chat.tree.json')}</summary>
               <pre data-testid="argument-tree-json" className="mt-3 max-h-96 overflow-auto text-xs whitespace-pre-wrap break-all">
@@ -143,15 +181,15 @@ function TreeNode({ node, root = false }: { node: ArgumentNode; root?: boolean }
           <path d="M1 0V18H18" stroke="currentColor" strokeWidth="2" />
         </svg>
       ) : null}
-      <details open className="mb-3 rounded-lg border bg-card p-3">
-        <summary className="cursor-pointer break-words text-sm font-medium">
+      <details open className="mb-3 rounded-lg border bg-card px-3 open:pb-3">
+        <summary className="min-h-11 cursor-pointer py-3 break-words text-sm font-medium">
           <span>{node.label}</span>
           <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
             <Badge variant={root ? 'default' : 'secondary'}>{t(kindKey)}</Badge>
             {node.relation ? <Badge variant="outline">{t(relationKey)}</Badge> : null}
           </span>
         </summary>
-        <p className="mt-2 text-xs text-muted-foreground">{t('chat.tree.round', { count: node.source_round })}</p>
+        <p className="text-xs text-muted-foreground">{t('chat.tree.round', { count: node.source_round })}</p>
         <blockquote className="mt-1 border-l-2 pl-3 text-sm whitespace-pre-wrap break-words">{node.evidence}</blockquote>
         {node.children.length > 0 ? (
           <ul className="mt-3 ml-2 border-l pl-5">{node.children.map((child) => <TreeNode key={child.id} node={child} />)}</ul>

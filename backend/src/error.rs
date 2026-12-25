@@ -112,9 +112,18 @@ pub fn db_error_class(e: &sqlx::Error) -> String {
         .unwrap_or_else(|| "non-database".to_string())
 }
 
+/// PostgreSQL 拒收文字內容時的 SQLSTATE：text 是 22021（character_not_in_repertoire），
+/// jsonb 是 22P05（untranslatable_character）。Rust 的字串必為合法 UTF-8，所以只會是含空字元（U+0000）。
+const UNSTORABLE_TEXT: [&str; 2] = ["22021", "22P05"];
+
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
-        tracing::error!(class = %db_error_class(&e), "database error");
+        let class = db_error_class(&e);
+        if UNSTORABLE_TEXT.contains(&class.as_str()) {
+            tracing::warn!(%class, "database rejected text content");
+            return Self::bad_request("bad_request", "內容含有無法儲存的字元");
+        }
+        tracing::error!(%class, "database error");
         Self::internal()
     }
 }

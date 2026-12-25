@@ -29,7 +29,7 @@ pub struct Unlock {
 }
 
 /// Record a summarized conversation exactly once, then award every newly met
-/// completion-count or Taipei-streak level atomically with its points.
+/// completion-count, Taipei-streak or distinct-topic level atomically with its points.
 pub async fn record_completed_conversation(
     pool: &PgPool,
     user_id: Uuid,
@@ -54,8 +54,12 @@ pub async fn record_completed_conversation_in_tx(
     lock_catalog_for_event(tx).await?;
     lock_user(tx, user_id).await?;
     let inserted = sqlx::query(
-        "INSERT INTO achievement_completion_events (user_id, conversation_id, completed_at)
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        "INSERT INTO achievement_completion_events
+            (user_id, conversation_id, completed_at, is_practice, topic_id)
+         VALUES ($1, $2, $3,
+            (SELECT activity_id IS NULL FROM conversations WHERE id = $2),
+            (SELECT topic_id FROM conversations WHERE id = $2))
+         ON CONFLICT DO NOTHING",
     )
     .bind(user_id)
     .bind(conversation_id)
@@ -73,6 +77,8 @@ pub async fn record_completed_conversation_in_tx(
     let mut unlocked = Vec::new();
     unlocked.extend(unlock_matching(tx, user_id, "completed_conversations", count, None).await?);
     unlocked.extend(unlock_matching(tx, user_id, "consecutive_days", streak, None).await?);
+    let topics = distinct_topics(tx, user_id).await?;
+    unlocked.extend(unlock_matching(tx, user_id, "distinct_topics", topics, None).await?);
     Ok(unlocked)
 }
 
@@ -94,49 +100,54 @@ pub async fn record_dimension_score_in_tx(
     user_id: Uuid,
     scores: &[i32],
 ) -> Result<Vec<Unlock>, sqlx::Error> {
-    let Some(best) = qualifying_score(scores) else {
+    let Some((lowest, best)) = score_range(scores) else {
         return Ok(vec![]);
     };
     lock_catalog_for_event(tx).await?;
-    unlock_matching(tx, user_id, "dimension_score", best, None).await
+    let mut unlocked = unlock_matching(tx, user_id, "dimension_score", best, None).await?;
+    unlocked.extend(unlock_matching(tx, user_id, "all_dimensions_score", lowest, None).await?);
+    Ok(unlocked)
 }
 
-/// Best dimension of one conversation, or None when its score set cannot qualify.
-fn qualifying_score(scores: &[i32]) -> Option<i64> {
+/// Lowest and best dimension of one conversation, or None when its score set cannot qualify.
+fn score_range(scores: &[i32]) -> Option<(i64, i64)> {
     if scores.len() != 6 || scores.iter().any(|score| !(0..=5).contains(score)) {
         return None;
     }
-    scores.iter().max().copied().map(i64::from)
+    let lowest = scores.iter().min().copied().map(i64::from)?;
+    let best = scores.iter().max().copied().map(i64::from)?;
+    Some((lowest, best))
 }
 
 /// Call only after a task reward has successfully been claimed.
-pub async fn record_first_task_reward(
-    pool: &PgPool,
-    user_id: Uuid,
-) -> Result<Vec<Unlock>, sqlx::Error> {
+pub async fn record_task_reward(pool: &PgPool, user_id: Uuid) -> Result<Vec<Unlock>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let unlocked = record_first_task_reward_in_tx(&mut tx, user_id).await?;
+    let unlocked = record_task_reward_in_tx(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(unlocked)
 }
 
 /// Transaction-aware task hook. If the caller locks the user row, it must lock
 /// the catalog for the event first.
-pub async fn record_first_task_reward_in_tx(
+pub async fn record_task_reward_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<Vec<Unlock>, sqlx::Error> {
     lock_catalog_for_event(tx).await?;
-    unlock_matching(tx, user_id, "first_task_claim", 1, None).await
+    lock_user(tx, user_id).await?;
+    let mut unlocked = unlock_matching(tx, user_id, "first_task_claim", 1, None).await?;
+    let claims = task_claims(tx, user_id).await?;
+    unlocked.extend(unlock_matching(tx, user_id, "task_claims", claims, None).await?);
+    Ok(unlocked)
 }
 
 /// Call only after a character part purchase has committed successfully.
-pub async fn record_first_character_part(
+pub async fn record_part_purchase(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Vec<Unlock>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let unlocked = record_first_character_part_in_tx(&mut tx, user_id).await?;
+    let unlocked = record_part_purchase_in_tx(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(unlocked)
 }
@@ -144,12 +155,16 @@ pub async fn record_first_character_part(
 /// Transaction-aware purchase hook; call only after the purchase succeeded,
 /// inside the transaction that commits the purchase. If the caller locks the
 /// user row, it must lock the catalog for the event first.
-pub async fn record_first_character_part_in_tx(
+pub async fn record_part_purchase_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<Vec<Unlock>, sqlx::Error> {
     lock_catalog_for_event(tx).await?;
-    unlock_matching(tx, user_id, "first_purchase", 1, None).await
+    lock_user(tx, user_id).await?;
+    let mut unlocked = unlock_matching(tx, user_id, "first_purchase", 1, None).await?;
+    let parts = part_purchases(tx, user_id).await?;
+    unlocked.extend(unlock_matching(tx, user_id, "part_purchases", parts, None).await?);
+    Ok(unlocked)
 }
 
 /// Events can run concurrently, but a catalog change and its backfill must
@@ -193,6 +208,45 @@ async fn completion_count(
         .await
 }
 
+/// Different topics among all completions. Events without a known topic do not count.
+async fn distinct_topics(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(DISTINCT topic_id) FROM achievement_completion_events WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+async fn task_claims(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM point_ledger WHERE user_id = $1 AND source_type = 'task'",
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// Parts bought with points; free parts do not count (S-07.3 3.2).
+async fn part_purchases(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM point_ledger
+         WHERE user_id = $1 AND source_type = 'purchase' AND unit_price > 0",
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 /// Longest run of adjacent Asia/Taipei calendar days with at least one completion.
 async fn longest_streak(
     tx: &mut Transaction<'_, Postgres>,
@@ -214,12 +268,13 @@ async fn longest_streak(
     .await
 }
 
-/// Best qualifying score over the conversations that still exist (S-07.3 5.4). Stance radars
-/// measure agreement, not ability, and never award, so they are left out here as well.
-async fn best_dimension_score(
+/// Best "lowest dimension" and best "best dimension" over the conversations that still exist
+/// (S-07.3 5.4), or None without a qualifying one. Stance radars measure agreement, not
+/// ability, and never award, so they are left out here as well.
+async fn best_score_range(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<(i64, i64)>, sqlx::Error> {
     let results: Vec<sqlx::types::Json<Scores>> = sqlx::query_scalar(
         "SELECT r.scores FROM conversation_radar_results r
          JOIN conversations c ON c.id = r.conversation_id
@@ -232,10 +287,9 @@ async fn best_dimension_score(
         .iter()
         .filter_map(|scores| {
             let values: Vec<i32> = scores.values().map(|score| i32::from(*score)).collect();
-            qualifying_score(&values)
+            score_range(&values)
         })
-        .max()
-        .unwrap_or(0))
+        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))))
 }
 
 async fn has_ledger_entry(
@@ -253,21 +307,31 @@ async fn has_ledger_entry(
 }
 
 /// The value a condition type compares with its thresholds, for one student right now.
+/// None when nothing can be judged yet, which must not reach even a threshold of 0.
 async fn current_value(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     kind: &str,
-) -> Result<i64, sqlx::Error> {
-    match kind {
-        "completed_conversations" => completion_count(tx, user_id).await,
-        "consecutive_days" => longest_streak(tx, user_id).await,
-        "dimension_score" => best_dimension_score(tx, user_id).await,
-        "first_task_claim" => has_ledger_entry(tx, user_id, "task").await.map(i64::from),
-        "first_purchase" => has_ledger_entry(tx, user_id, "purchase")
-            .await
-            .map(i64::from),
-        _ => Ok(0),
-    }
+) -> Result<Option<i64>, sqlx::Error> {
+    let value = match kind {
+        "completed_conversations" => completion_count(tx, user_id).await?,
+        "consecutive_days" => longest_streak(tx, user_id).await?,
+        "distinct_topics" => distinct_topics(tx, user_id).await?,
+        "dimension_score" => {
+            return Ok(best_score_range(tx, user_id).await?.map(|(_, best)| best));
+        }
+        "all_dimensions_score" => {
+            return Ok(best_score_range(tx, user_id)
+                .await?
+                .map(|(lowest, _)| lowest));
+        }
+        "first_task_claim" => i64::from(has_ledger_entry(tx, user_id, "task").await?),
+        "first_purchase" => i64::from(has_ledger_entry(tx, user_id, "purchase").await?),
+        "task_claims" => task_claims(tx, user_id).await?,
+        "part_purchases" => part_purchases(tx, user_id).await?,
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
 }
 
 /// Unlock every enabled, unlocked-not-yet level of `kind` whose threshold `value` reaches.
@@ -326,9 +390,6 @@ async fn unlock_matching(
 /// Call it in the transaction that created, lowered the threshold of, or re-enabled the
 /// achievement. Students are locked one at a time in id order, so it is safe next to live
 /// completions, and a rerun finds nothing left to unlock.
-///
-/// `dimension_score` has no persisted score source yet (radar scores are not stored), so it
-/// is skipped here; its first retroactive run belongs to the slice that stores the scores.
 pub async fn backfill_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     achievement_id: &str,
@@ -343,17 +404,17 @@ pub async fn backfill_in_tx(
         return Ok(vec![]);
     };
     let candidates_sql = match kind.as_str() {
-        "completed_conversations" | "consecutive_days" => {
+        "completed_conversations" | "consecutive_days" | "distinct_topics" => {
             "SELECT DISTINCT user_id FROM achievement_completion_events ORDER BY user_id"
         }
-        "first_task_claim" => {
+        "first_task_claim" | "task_claims" => {
             "SELECT DISTINCT user_id FROM point_ledger WHERE source_type = 'task' ORDER BY user_id"
         }
-        "first_purchase" => {
+        "first_purchase" | "part_purchases" => {
             "SELECT DISTINCT user_id FROM point_ledger WHERE source_type = 'purchase' ORDER BY user_id"
         }
-        // Same scope as `best_dimension_score`: conversations that still exist, stance excluded.
-        "dimension_score" => {
+        // Same scope as `best_score_range`: conversations that still exist, stance excluded.
+        "dimension_score" | "all_dimensions_score" => {
             "SELECT DISTINCT c.user_id FROM conversation_radar_results r
              JOIN conversations c ON c.id = r.conversation_id
              WHERE r.status = 'ready' AND r.rules_version NOT LIKE 'radar-stance-%'
@@ -367,7 +428,9 @@ pub async fn backfill_in_tx(
     let mut unlocked = Vec::new();
     for user_id in candidates {
         lock_user(tx, user_id).await?;
-        let value = current_value(tx, user_id, &kind).await?;
+        let Some(value) = current_value(tx, user_id, &kind).await? else {
+            continue;
+        };
         unlocked.extend(unlock_matching(tx, user_id, &kind, value, Some(achievement_id)).await?);
     }
     Ok(unlocked)
@@ -393,7 +456,8 @@ pub(crate) struct StudentAchievementLevel {
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct StudentAchievement {
     id: String,
-    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`
+    /// `completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、
+    /// `distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`
     condition_type: String,
     /// `false` 表示已停用；只有本人解鎖過才會出現，且 `levels` 只含已解鎖的等級
     enabled: bool,
@@ -401,7 +465,8 @@ pub(crate) struct StudentAchievement {
     name: Localized,
     /// `{n}` 以該級的 `threshold` 代入
     description: Localized,
-    /// 與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。
+    /// 與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數、首次類的 0／1、
+    /// 不同題目數、單場最低維度分數的最高值、累積領取次數，或用點數解鎖的部件數。
     /// 是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻
     progress: i64,
     levels: Vec<StudentAchievementLevel>,
@@ -471,7 +536,9 @@ pub(crate) async fn list(
         let progress = match values.get(&row.condition_type) {
             Some(value) => *value,
             None => {
-                let value = current_value(&mut tx, cu.user.id, &row.condition_type).await?;
+                let value = current_value(&mut tx, cu.user.id, &row.condition_type)
+                    .await?
+                    .unwrap_or(0);
                 values.insert(row.condition_type.clone(), value);
                 value
             }

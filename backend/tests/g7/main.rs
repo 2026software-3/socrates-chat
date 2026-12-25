@@ -3,6 +3,7 @@ mod common;
 
 mod ai_jobs_active;
 mod announcements;
+mod api_rate_limit;
 mod argument_tree_provider;
 mod book_works;
 mod classroom_ai_routing;
@@ -14,6 +15,7 @@ mod list_pagination;
 mod login_ip_limit;
 mod message_claims;
 mod observability_logs;
+mod off_topic;
 mod roster_import_format;
 mod summary_pagination;
 mod tasks_contract;

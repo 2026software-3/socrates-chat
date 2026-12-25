@@ -1,4 +1,4 @@
-import { Archive, ArrowRight, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Archive, ArrowRight, CalendarClock, ListChecks, Pencil, Plus, RotateCcw, Trash2, Users } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
@@ -10,14 +10,16 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
+import { Meta } from '@/components/vedute/meta'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Textarea } from '@/components/vedute/textarea'
-import { useT, errorText } from '@/i18n'
+import { useI18n, useT, errorText } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
-import type { Classroom } from '@/lib/types'
+import { formatShortDate } from '@/lib/format'
+import type { Classroom, ClassroomListItem } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 
 type ClassroomValues = { name: string; year_label: string; description: string }
@@ -149,11 +151,11 @@ function ClassroomError({ error, onRetry }: { error: unknown; onRetry?: () => vo
 }
 
 export function ClassroomsPage() {
-  const t = useT()
+  const { t, lang } = useI18n()
   const base = useClassroomsBase()
   const auth = useAuth()
   const canCreate = auth.status === 'authed' && auth.me.roles.teacher
-  const { data, error, loading, reload } = useFetch<Classroom[]>('/api/classrooms')
+  const { data, error, loading, reload } = useFetch<ClassroomListItem[]>('/api/classrooms')
   const [editing, setEditing] = useState<Classroom>()
   const [deleting, setDeleting] = useState<Classroom>()
   const [archiving, setArchiving] = useState<string>()
@@ -261,24 +263,36 @@ export function ClassroomsPage() {
                     title={<h2 className="break-words">{classroom.name}</h2>}
                     archived={archived}
                     meta={
-                      <div className="space-y-2">
+                      <>
                         {classroom.year_label || classroom.description ? (
-                          <p className="type-note text-ink-soft break-words">
+                          <p className="type-note w-full text-ink-soft break-words">
                             {[classroom.year_label, classroom.description].filter(Boolean).join(' · ')}
                           </p>
                         ) : null}
-                        {archived ? (
-                          <p className="type-note inline-flex items-center gap-1.5 text-ink-soft">
-                            <Archive aria-hidden="true" className="size-4 shrink-0" />
-                            {t('classrooms.archived')}
-                          </p>
+                        <Meta
+                          variant="bibliographic"
+                          icon={Users}
+                          value={t('classrooms.card.students', { count: classroom.student_count })}
+                        />
+                        <Meta
+                          variant="bibliographic"
+                          icon={ListChecks}
+                          value={t('classrooms.card.activeActivities', { count: classroom.active_activity_count })}
+                        />
+                        {classroom.next_closes_at ? (
+                          <Meta
+                            variant="bibliographic"
+                            icon={CalendarClock}
+                            value={t('classrooms.card.nextDeadline', { date: formatShortDate(classroom.next_closes_at, lang) })}
+                          />
                         ) : null}
+                        {archived ? <Meta variant="bibliographic" icon={Archive} value={t('classrooms.archived')} /> : null}
                         {canCreate && classroom.ai_model_missing ? (
                           <Button asChild variant="link">
                             <Link to={`${base}/${classroom.id}/ai`}>{t('classrooms.noModel.row')}</Link>
                           </Button>
                         ) : null}
-                      </div>
+                      </>
                     }
                     headerAction={
                       <MoreMenu

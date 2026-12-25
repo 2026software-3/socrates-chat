@@ -19,7 +19,8 @@ use crate::{
     catalog::activity_store,
     chat::reply::EventStream,
     error::ApiError,
-    pagination::{self, Page, Pagination},
+    off_topic::warning_version,
+    pagination::{self, DbTime, Page, Pagination},
     summary,
 };
 
@@ -305,7 +306,7 @@ pub(crate) async fn list(
     let query_activity = query.activity_id;
     let query = query.page;
     let limit = query.limit()?;
-    let cursor: Option<(DateTime<Utc>, Uuid)> = query.cursor("conversations")?;
+    let cursor: Option<(DbTime, Uuid)> = query.cursor("conversations")?;
     let (after_time, after_id) = cursor.unzip();
     let activity =
         match query_activity.as_deref() {
@@ -423,7 +424,17 @@ pub async fn load_ai_history(
     Ok(sqlx::query_as(concat!(
         "SELECT id, role, content, source, question_type, created_at FROM (
              SELECT *, lead(role) OVER (ORDER BY seq) AS next_role
-             FROM messages WHERE conversation_id = $1
+             FROM messages s WHERE conversation_id = $1
+               AND rules_version IS DISTINCT FROM '",
+        warning_version!(),
+        "'
+               AND (role <> 'student' OR (
+                   SELECT a.rules_version FROM messages a
+                   WHERE a.conversation_id = $1 AND a.role = 'ai' AND a.seq > s.seq
+                   ORDER BY a.seq LIMIT 1
+               ) IS DISTINCT FROM '",
+        warning_version!(),
+        "')
          ) m
          WHERE ",
         heard_only!(),
@@ -729,6 +740,11 @@ async fn rewind(
     .bind(edit.content)
     .fetch_one(&mut *tx)
     .await?;
+    // 同一則訊息換了內容，之前的離題判斷不再適用
+    sqlx::query("DELETE FROM off_topic_detections WHERE message_id = $1")
+        .bind(edit.message_id)
+        .execute(&mut *tx)
+        .await?;
     // 回合數取自訊息上存下的值：修改後的訊息就是那一回合，不加 1，也就不會觸發舊規則的回合上限
     let language: String = sqlx::query_scalar(
         "UPDATE conversations SET stage = $2, converge_ready = $3, covered_dimensions = $4,
@@ -780,16 +796,29 @@ pub(crate) async fn submit_message(
     language: Option<&str>,
     answered_only: bool,
 ) -> Result<Submitted, ApiError> {
+    let off_topic = crate::off_topic::check_at_turn_limit(state, user, id, content).await?;
+    // 離題的回答不算回合，所以也不觸發回合上限；接著的回覆流程會回固定提示並把回合數退回
+    let max_turns = if off_topic.as_ref().is_some_and(|(d, _)| d.blocks()) {
+        i32::MAX
+    } else {
+        state.config.max_turns as i32
+    };
     // 封存檢查與寫入在同一個交易內，教室列的共享鎖持續到提交
     let mut tx = state.pool.begin().await?;
     let mut conversation = crate::classrooms::writable_conversation(&mut tx, user, id).await?;
     if conversation.status != "active" {
         return Err(ApiError::conversation_ended());
     }
+    let turn = NewTurn {
+        content,
+        source,
+        language,
+        max_turns,
+    };
     let claimed = if answered_only {
-        claim_answered_turn(&mut tx, state, id, content, source, language).await?
+        claim_answered_turn(&mut tx, state, id, turn).await?
     } else {
-        claim_turn(&mut tx, state, id, content, source, language).await?
+        claim_turn(&mut tx, state, id, turn).await?
     };
     let Some(Claimed {
         turn_count: turn,
@@ -801,7 +830,14 @@ pub(crate) async fn submit_message(
     else {
         return Err(ApiError::reply_in_progress());
     };
+    if let Some((detection, _)) = &off_topic {
+        crate::off_topic::record(&mut tx, id, m.id, detection).await?;
+    }
     tx.commit().await?;
+    // 被攔下時由接著的回覆流程計一次；結束對話原本就不計
+    if let Some((_, slot)) = off_topic {
+        state.refund_ai(user, slot);
+    }
     // 第一個事件是保存好的學生訊息；之後才是 AI 回覆的 delta／done／error
     let first = reply::event(
         "message",
@@ -844,6 +880,14 @@ macro_rules! turn_state_columns {
     };
 }
 
+struct NewTurn<'a> {
+    content: &'a str,
+    source: &'a str,
+    language: Option<&'a str>,
+    /// 這一回合達到這個數字就直接結束對話
+    max_turns: i32,
+}
+
 #[derive(FromRow)]
 struct Claimed {
     turn_count: i32,
@@ -864,9 +908,7 @@ async fn claim_turn(
     conn: &mut sqlx::PgConnection,
     state: &AppState,
     id: Uuid,
-    content: &str,
-    source: &str,
-    language: Option<&str>,
+    new: NewTurn<'_>,
 ) -> Result<Option<Claimed>, sqlx::Error> {
     sqlx::query_as(concat!(
         "WITH c AS (
@@ -892,10 +934,10 @@ async fn claim_turn(
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
-    .bind(state.config.max_turns as i32)
-    .bind(content)
-    .bind(source)
-    .bind(language)
+    .bind(new.max_turns)
+    .bind(new.content)
+    .bind(new.source)
+    .bind(new.language)
     .fetch_optional(&mut *conn)
     .await
 }
@@ -906,9 +948,7 @@ async fn claim_answered_turn(
     conn: &mut sqlx::PgConnection,
     state: &AppState,
     id: Uuid,
-    content: &str,
-    source: &str,
-    language: Option<&str>,
+    new: NewTurn<'_>,
 ) -> Result<Option<Claimed>, ApiError> {
     // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
     let turn: Option<TurnState> = sqlx::query_as(concat!(
@@ -921,8 +961,8 @@ async fn claim_answered_turn(
     ))
     .bind(id)
     .bind(state.config.generation_stale_secs())
-    .bind(state.config.max_turns as i32)
-    .bind(language)
+    .bind(new.max_turns)
+    .bind(new.language)
     .fetch_optional(&mut *conn)
     .await?;
     let Some(turn) = turn else {
@@ -941,9 +981,9 @@ async fn claim_answered_turn(
             "上一則訊息還沒有回覆",
         ));
     }
-    let message = insert_student_message(conn, id, content, source, &turn).await?;
+    let message = insert_student_message(conn, id, new.content, new.source, &turn).await?;
     let auto_ended = !turn.dimension_rules
-        && turn.turn_count >= state.config.max_turns as i32
+        && turn.turn_count >= new.max_turns
         && summary::end_conversation(conn, id, state.config.generation_stale_secs()).await?;
     Ok(Some(Claimed {
         turn_count: turn.turn_count,
@@ -1007,14 +1047,19 @@ pub(crate) async fn rejoin_message(
     let Some(turn) = turn else {
         return Err(ApiError::reply_in_progress());
     };
-    let last: Option<(String, Option<i32>)> = sqlx::query_as(
-        "SELECT role, heard_chars FROM messages
+    // 離題提示就算沒被聽到，上一句也已經判斷完並退回回合數，接著說的是新的一輪
+    let last: Option<(String, Option<i32>, bool)> = sqlx::query_as(concat!(
+        "SELECT role, heard_chars, rules_version IS NOT DISTINCT FROM '",
+        warning_version!(),
+        "' FROM messages
          WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
-    )
+    ))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    if last.is_some_and(|(role, heard)| role == "ai" && heard.is_some_and(|h| h > 0)) {
+    if last.is_some_and(|(role, heard, warning)| {
+        role == "ai" && (warning || heard.is_some_and(|h| h > 0))
+    }) {
         return Ok(None);
     }
     // 疊在未回覆訊息後面的學生訊息要有上限，避免靠反覆失敗無限累積

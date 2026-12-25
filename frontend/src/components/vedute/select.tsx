@@ -15,20 +15,22 @@ type SelectOption = {
 type SelectProps = FieldLabels & Omit<ComponentProps<typeof SelectPrimitive.Root>, 'children'> & {
   id?: string
   className?: string
+  /** 篩選列用：文字與箭頭和底線兩端留 8px，不貼邊。 */
+  inset?: boolean
   placeholder?: string
   options: readonly SelectOption[]
   'aria-describedby'?: string
 }
 
 export function Select({
-  id, label, description, error, className, placeholder, options, disabled,
+  id, label, description, error, className, inset, placeholder, options, disabled,
   'aria-describedby': describedBy, ...props
 }: SelectProps) {
   return (
     <FieldLayout id={id} label={label} description={description} error={error} describedBy={describedBy}>
       {(attributes) => (
         <SelectPrimitive.Root {...props} disabled={disabled || options.length === 0}>
-          <SelectPrimitive.Trigger {...attributes} data-slot="select-trigger"
+          <SelectPrimitive.Trigger {...attributes} data-slot="select-trigger" data-inset={inset ? '' : undefined}
             className={cn('vedute-input vedute-select-trigger', className)}>
             <SelectPrimitive.Value data-slot="select-value" placeholder={placeholder} />
             <SelectPrimitive.Icon asChild>

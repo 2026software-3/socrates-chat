@@ -1,3 +1,5 @@
+import { mockStudentAccounts } from '@/test/e2e-student-accounts'
+import { ACCOUNTS_SCENARIO } from '@/test/e2e-student-accounts-data'
 import { DISTRIBUTION_SCENARIO } from '@/test/e2e-classroom-distribution-data'
 import { mockClassroomDistribution } from '@/test/e2e-classroom-distribution'
 import { mockClassroomActivities } from '@/test/e2e-classroom-activities'
@@ -13,7 +15,7 @@ import { mockTranscript } from '@/test/e2e-transcript'
 import { defaultHandlers } from '@/test/handlers'
 import { recommendationReady } from '@/test/recommendations-data'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, Classroom, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
+import type { Available, ClassroomListItem, Me, Roles, StudentActivity, TopicProgress } from '@/lib/types'
 
 const ROLES: Record<E2eRole, Roles> = {
   student: { student: true, teacher: false, admin: false },
@@ -60,8 +62,8 @@ function consumeFailOnce(pathname: string) {
 
 const CREATED = '2026-09-01T00:00:00Z'
 
-const CLASSROOMS: Classroom[] = [
-  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED },
+const CLASSROOMS: ClassroomListItem[] = [
+  { id: 'room-a', name: '合成 A 班', year_label: '115', description: '週二上午', is_archived: false, created_at: CREATED, updated_at: CREATED, ai_model_missing: false, student_count: 32, active_activity_count: 1, next_closes_at: null },
 ]
 
 const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProgress, TopicProgress] }] } = {
@@ -93,8 +95,10 @@ const CATALOG: Available & { activities: [StudentActivity & { topics: [TopicProg
       description: '從《理想國》第一卷色拉敘馬霍斯的論點出發，探討正義的本質。',
       guiding_questions: ['如果統治者制定對自己有利的法律，服從這些法律就是正義嗎？', '強者有沒有可能看錯自己的真正利益？'],
       is_active: true,
+      book_count: 0,
+      practice_count: 0,
     },
-    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true },
+    { id: 'topic-virtue', title: '美德可以教嗎？', description: '美諾篇的老問題：美德能不能像算術一樣被教會。', is_active: true, book_count: 0, practice_count: 0 },
   ],
 }
 
@@ -594,6 +598,8 @@ const scenarioHandlers = Object.keys(scenarioModules)
 export const worker = setupWorker(...scenarioHandlers, ...e2eHandlers, ...defaultHandlers)
 
 export function startWorker() {
+  const accountsScenario = sessionStorage.getItem(ACCOUNTS_SCENARIO)
+  if (accountsScenario) mockStudentAccounts(worker, accountsScenario)
   const topicBankScenario = sessionStorage.getItem(TOPIC_BANK_SCENARIO)
   if (topicBankScenario) mockTopicBank(worker, topicBankScenario)
   const transcriptScenario = sessionStorage.getItem(TRANSCRIPT_SCENARIO)
@@ -603,7 +609,7 @@ export function startWorker() {
   const activitiesScenario = sessionStorage.getItem('e2e-activities-scenario')
   if (activitiesScenario) mockClassroomActivities(worker, activitiesScenario)
   const classroomScenario = sessionStorage.getItem('e2e-classrooms-scenario')
-  if (classroomScenario === 'management' || classroomScenario === 'error-then-empty') {
+  if (classroomScenario === 'management' || classroomScenario === 'long-text' || classroomScenario === 'error-then-empty') {
     mockClassrooms(worker, classroomScenario)
   }
   const rosterScenario = sessionStorage.getItem('e2e-classroom-roster-scenario')

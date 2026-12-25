@@ -43,6 +43,7 @@ pub mod accounts;
 pub mod achievements;
 pub mod ai;
 pub mod announcements;
+pub mod api_limit;
 pub mod auth;
 pub mod books;
 pub mod catalog;
@@ -57,6 +58,7 @@ pub mod error;
 pub mod healthcheck;
 pub mod mail;
 pub(crate) mod mutex;
+pub mod off_topic;
 pub mod openapi;
 pub mod pagination;
 pub mod points;
@@ -119,6 +121,7 @@ pub struct AppStateInner {
     pub ai: Arc<dyn AiProvider>,
     /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
     pub book_source: Arc<dyn books::sources::BookSource>,
+    pub book_web_fallback: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub book_web_search: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub(crate) google_translation: Option<summary::google_translation::GoogleTranslation>,
     pub(crate) dimension_jobs: Arc<catalog::topic_dimensions::Jobs>,
@@ -132,6 +135,7 @@ pub struct AppStateInner {
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
     pub(crate) summary_translation_wake: Arc<tokio::sync::Notify>,
     pub(crate) ai_usage: Arc<user_limit::UserLimiter>,
+    pub(crate) api_limiter: Arc<api_limit::ApiLimiter>,
     pub(crate) maintenance: Arc<announcements::MaintenanceFlag>,
     pub(crate) announcement_retries: Arc<announcements::RetryJobs>,
     pub(crate) key_verifier: Arc<dyn ai::providers::KeyVerifier>,
@@ -162,9 +166,15 @@ impl AppState {
         let book_source = Arc::new(books::sources::HttpBookSource::new(
             config.google_books_api_key.clone(),
         ));
+        let book_web_fallback = config
+            .brave_book_search_key
+            .as_ref()
+            .and_then(|_| config.book_search_fallback.openai());
         let book_web_search = config.brave_book_search_key.clone().map(|key| {
-            Arc::new(books::web_search::BraveBookSearch::new(key))
-                as Arc<dyn books::web_search::BookWebSearch>
+            Arc::new(
+                books::web_search::BraveBookSearch::new(key)
+                    .with_backup(config.book_search_fallback.backup.clone()),
+            ) as Arc<dyn books::web_search::BookWebSearch>
         });
         let metrics = Arc::new(observability::metrics::Metrics::new());
         let google_translation = config
@@ -176,6 +186,10 @@ impl AppState {
         let ai_usage = Arc::new(user_limit::UserLimiter::new(
             config.ai_usage_max,
             config.ai_usage_window,
+        ));
+        let api_limiter = Arc::new(api_limit::ApiLimiter::new(
+            config.api_limits,
+            config.trusted_proxies.clone(),
         ));
         let voice_service_nodes = Arc::new(
             voice::service_nodes::VoiceServiceNodes::with_metrics(
@@ -219,6 +233,7 @@ impl AppState {
             voice,
             book_source,
             book_web_search,
+            book_web_fallback,
             speech_slots: Arc::default(),
             voice_sessions: Arc::default(),
             voice_nodes: Arc::default(),
@@ -228,6 +243,7 @@ impl AppState {
             translation_limit: Arc::default(),
             summary_translation_wake: Arc::default(),
             ai_usage,
+            api_limiter,
             maintenance: Arc::default(),
             announcement_retries: Arc::default(),
             key_verifier: Arc::new(ai::providers::HttpKeyVerifier),
@@ -271,6 +287,7 @@ impl AppState {
         );
         observability::request_stats::spawn(self);
         observability::error_fingerprints::spawn(self);
+        api_limit::spawn_cleanup(self);
     }
 
     pub async fn flush_request_stats(&self) {
@@ -467,7 +484,12 @@ mod timeout_observability_tests {
             google_translation_api_key: None,
             google_books_api_key: None,
             brave_book_search_key: None,
+            book_embeddings: None,
+            book_digests: None,
+            book_search_fallback: Default::default(),
             book_recommendation_diagnostics_dir: None,
+            book_proposal_mode: Default::default(),
+            book_lookup_mode: Default::default(),
             book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
@@ -477,6 +499,7 @@ mod timeout_observability_tests {
             login_rate_burst: 10,
             login_rate_replenish: Duration::from_secs(1),
             ai_usage_max: 10,
+            api_limits: api_limit::ApiLimits::default(),
             ai_usage_window: Duration::from_secs(60),
             frontend_dir: None,
             openai_keys: Arc::new(KeyPool::empty()),
@@ -497,6 +520,7 @@ mod timeout_observability_tests {
             internal_listen_addr: None,
             wrap_up_turn: 3,
             max_turns: 5,
+            off_topic: None,
             language_guard: crate::ai::lang_check::GuardSettings::default(),
             ai_first_token_timeout: Duration::from_secs(1),
             ai_total_timeout: Duration::from_secs(3),
@@ -1109,7 +1133,7 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // 合併所有請求中介層為單一層：避免每請求 6 次 Box::pin、6 次 state clone 與重複路由解析，
-        // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
+        // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → 頻率與並發上限 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
         .layer(middleware::from_fn_with_state(state.clone(), http_pipeline))
         .with_state(state)
 }
@@ -1288,12 +1312,30 @@ fn apply_security_headers(res: &mut Response, csp: &'static str, enable_hsts: bo
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    headers.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        "permissions-policy",
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
     if enable_hsts {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
             HeaderValue::from_static(HSTS),
         );
     }
+}
+
+/// PostgreSQL 的 text 不能含空字元，放行就會在查詢時變成 500。URI 不能直接放空字元，只會以 `%00` 出現。
+#[inline]
+fn has_nul_in_query(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.contains("%00"))
 }
 
 #[inline]
@@ -1328,6 +1370,16 @@ async fn run_guarded(
     is_api: bool,
 ) -> Response {
     use axum::extract::FromRequestParts;
+
+    // 頻率與並發上限最先檢查：被擋下的請求不查資料庫。名額持有到 handler 回應為止
+    let _slot = match state.api_limiter.admit(&req) {
+        Ok(slot) => slot,
+        Err(rejected) => return *rejected,
+    };
+
+    if is_api && has_nul_in_query(req.uri().query()) {
+        return ApiError::invalid_filter().into_response();
+    }
 
     // 1. CSRF 來源檢查（安全方法與內部端點免檢）
     let safe = matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
@@ -1402,6 +1454,7 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
     let route_str = route_label.as_str();
     let path = req.uri().path();
     let is_api = is_api_path(path);
+    let is_admin_api = path.starts_with("/api/admin/");
     let csp = if path == "/api/docs" || path.starts_with("/api/docs/") {
         CSP_API_DOCS
     } else {
@@ -1520,6 +1573,10 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
             .insert(observability::telemetry::TRACEPARENT_HEADER, v);
     }
     apply_security_headers(&mut res, csp, state.enable_hsts);
+    if is_admin_api {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
 
     let status = res.status().as_u16();
     let elapsed = started.elapsed();
@@ -1589,7 +1646,8 @@ fn maintenance_exempt(path: &str) -> bool {
     ) || path.starts_with("/api/docs")
 }
 
-/// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（React 的 `style` 屬性）；
+/// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（sonner、Radix 在執行期插入 `<style>`，
+/// 評估與接受風險見 docs/ops/security-scan.md）；
 /// `blob:` 給語音播放與圖片預覽。圖片另外放行推薦書封的來源（S-06.3 §7.1）：Google Books、Open Library，
 /// 以及 Open Library 轉址後的 archive.org（CSP 也檢查轉址後的網域）。
 const CSP_DEFAULT: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
@@ -1602,6 +1660,10 @@ const CSP_API_DOCS: &str = "default-src 'self'; script-src 'self' 'unsafe-inline
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
 connect-src 'self'; worker-src blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; \
 form-action 'self'";
+
+/// 只開語音對話要用的麥克風，其餘用不到的強大功能一律關閉（未列出的沿用瀏覽器預設，例如剪貼簿與自動播放）。
+const PERMISSIONS_POLICY: &str = "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), \
+serial=(), hid=(), midi=(), display-capture=(), accelerometer=(), gyroscope=(), magnetometer=()";
 
 /// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
 const HSTS: &str = "max-age=31536000";

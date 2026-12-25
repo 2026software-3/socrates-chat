@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
-import type { Roles, Activity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
+import type { Lang } from '@/i18n/define'
+import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -13,6 +14,7 @@ const STUDENT = 'stu-1'
 const group = (name: string, count: number, over: Partial<ClaimGroup> = {}): ClaimGroup => ({
   name,
   other: false,
+  no_position: false,
   count,
   reasons: [],
   ...over,
@@ -22,7 +24,7 @@ const distribution = (over: Partial<ActivityDistribution['topics'][number]> = {}
   activity_id: ACT,
   title: '第一週討論',
   completed: 20,
-  topics: [{ topic_id: 't1', title: '電車難題', completed: 20, claims: [
+  topics: [{ topic_id: 't1', title: '電車難題', completed: 20, students_participating: 20, students_without_position: 0, claims: [
     group('拉桿', 12, { reasons: ['救五人比救一人重要', '結果最重要'] }),
     group('不拉桿', 6, { reasons: ['不能把人當工具'] }),
     { ...group('', 2), name: null, other: true },
@@ -40,7 +42,9 @@ const dashboard: ClassDashboard = {
   activities: [distribution()],
 }
 
-const activity: Activity = {
+const activity: ListedActivity = {
+  students_participating: 12,
+  students_total: 30,
   id: ACT,
   title: '第一週討論',
   description: '電車難題',
@@ -93,10 +97,10 @@ function mockApi(data: ClassDashboard = dashboard) {
   )
 }
 
-function renderAt(route: string, roles: Partial<Roles> = { teacher: true }) {
+function renderAt(route: string, roles: Partial<Roles> = { teacher: true }, lang: Lang = 'zh-TW') {
   seen.length = 0
-  mockMe(makeMe(roles))
-  return renderApp(null, { route })
+  mockMe(makeMe(roles, { language: lang }))
+  return renderApp(null, { route, lang })
 }
 
 async function openClassroomLink(name: string) {
@@ -544,7 +548,7 @@ describe('activity claim distribution', () => {
     expect(groups[0]).toHaveTextContent('拉桿12(60%)')
     expect(groups[1]).toHaveTextContent('不拉桿6(30%)')
     expect(groups[2]).toHaveTextContent('其他2(10%)')
-    expect(screen.getByText('本題已完成 20 場對話')).toBeInTheDocument()
+    expect(screen.getByText('20 人完成')).toBeInTheDocument()
   })
 
   it('opens a claim group to show its core reasons', async () => {
@@ -565,8 +569,8 @@ describe('activity claim distribution', () => {
 
   it('shows separate ordered sections for every topic, including an empty topic', async () => {
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [
-      { topic_id: 't2', title: '第二題', completed: 2, claims: [group('第二題主張', 2)], ungrouped: 0 },
-      { topic_id: 't1', title: '第一題', completed: 0, claims: [], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 2, students_participating: 2, students_without_position: 0, claims: [group('第二題主張', 2)], ungrouped: 0 },
+      { topic_id: 't1', title: '第一題', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0 },
     ] }] })
     renderAt(path)
     await screen.findByRole('heading', { name: '第二題' })
@@ -578,8 +582,8 @@ describe('activity claim distribution', () => {
   it('confirms and regroups only the selected topic when several topics have claims', async () => {
     let body: unknown
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [
-      { topic_id: 't1', title: '第一題', completed: 1, claims: [group('甲', 1)], ungrouped: 0 },
-      { topic_id: 't2', title: '第二題', completed: 1, claims: [group('乙', 1)], ungrouped: 0 },
+      { topic_id: 't1', title: '第一題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('甲', 1)], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('乙', 1)], ungrouped: 0 },
     ] }] })
     server.use(http.post('/api/dashboard/class/regroup', async ({ request }) => {
       body = await request.json()
@@ -683,7 +687,7 @@ describe('Vedute argument distribution', () => {
 
   it('uses a Vedute chart for the selected activity and keeps each topic’s data separate', async () => {
     const first = distribution({ ungrouped: 3 }).topics[0]!
-    const second = { topic_id: 't2', title: '合成第二題', completed: 0, claims: [], ungrouped: 0 }
+    const second = { topic_id: 't2', title: '合成第二題', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0 }
     mockApi({ ...dashboard, activities: [
       { ...distribution(), topics: [first, second] },
       { activity_id: 'other-activity', title: '另一活動', completed: 7, topics: [
@@ -775,20 +779,109 @@ describe('Vedute argument distribution', () => {
     expect(within(first).queryByRole('button', { name: /拉桿/ })).not.toBeInTheDocument()
   })
 
-  it('shows one E11 card per topic with the claim split, ungrouped share and a link to that topic', async () => {
+  it('shows one E11 card per topic with the claim split, the ungrouped count and a link to that topic', async () => {
     mockApi({ ...dashboard, activities: [distribution({ ungrouped: 3 })] })
     renderAt(`${roomPath}?tab=distribution`)
     const title = await screen.findByRole('heading', { name: '電車難題', level: 4 })
     const card = within(title.closest('article')!)
-    expect(card.getByText('20 場已完成')).toBeVisible()
+    expect(card.getByText('20 人完成')).toBeVisible()
+    expect(within(card.getByRole('group', { name: '論點分布' })).queryByText('未表態')).not.toBeInTheDocument()
     const legend = card.getByRole('group', { name: '論點分布' })
-    for (const [label, count] of [['拉桿', '12'], ['不拉桿', '6'], ['其他', '2'], ['尚未分組', '3']] as const) {
+    for (const [label, count] of [['拉桿', '12'], ['不拉桿', '6'], ['其他', '2']] as const) {
       const item = within(legend).getByText(label, { exact: true }).closest('li')!
       expect(item).toHaveTextContent(count)
     }
+    expect(within(legend).getAllByRole('listitem')).toHaveLength(3)
+    expect(card.getByText('3 場的主張還沒有歸群。')).toBeVisible()
     expect(screen.getByText('只顯示人數與比例，不顯示個別學生。')).toBeVisible()
     expect(card.getByRole('link', { name: '查看主張與理由：電車難題' }))
       .toHaveAttribute('href', `${activityPath}#topic-t1`)
+  })
+
+  describe('students without a clear position', () => {
+    /** 28 人完成：24 人已歸群、1 人尚未分組、3 人未表態（其中 1 人還沒歸群，所以不在 claims 裡）。 */
+    const mixed = distribution({
+      completed: 28, students_participating: 28, students_without_position: 3, ungrouped: 1,
+      claims: [
+        group('拉桿', 14, { reasons: ['救五人比救一人重要'] }),
+        group('不拉桿', 8),
+        { ...group('', 2), name: null, other: true },
+        group('未明確表態', 1, { no_position: true, reasons: ['不得顯示的理由'] }),
+        group('No clear position', 1, { no_position: true }),
+      ],
+    })
+    const legendOf = async () => {
+      const chart = await screen.findByRole('group', { name: '論點分布' })
+      return within(chart).getAllByRole('listitem').map((item) => item.textContent)
+    }
+
+    it('draws them once, as the last E11 segment and apart from ungrouped claims', async () => {
+      mockApi({ ...dashboard, activities: [mixed] })
+      renderAt(`${roomPath}?tab=distribution`)
+      expect(await screen.findByText('28 人完成')).toBeVisible()
+      expect(await legendOf()).toEqual(['拉桿14', '不拉桿8', '其他2', '未表態3'])
+      expect(screen.getByText('1 場的主張還沒有歸群。')).toBeVisible()
+      const segments = [...document.querySelectorAll('[data-vedute-segment]')]
+      expect(segments.at(-1)).toHaveAttribute('data-tone', 'neutral')
+    })
+
+    it('adds the E12 segment without giving them a claim column', async () => {
+      mockApi({ ...dashboard, activities: [mixed] })
+      renderAt(activityPath)
+      expect(await screen.findByText('28 人完成')).toBeVisible()
+      expect(await legendOf()).toEqual(['拉桿14', '不拉桿8', '其他2', '未表態3'])
+      const columns = screen.getAllByTestId('claim-group')
+      expect(columns.map((column) => column.textContent)).toEqual([
+        expect.stringContaining('拉桿14(52%)'), expect.stringContaining('不拉桿8(30%)'), expect.stringContaining('其他2(7%)'),
+      ])
+      expect(screen.queryByText('不得顯示的理由')).not.toBeInTheDocument()
+      expect(screen.getByText('1 場的主張還沒有歸群。')).toBeVisible()
+    })
+
+    it.each([
+      ['E11', `${roomPath}?tab=distribution`],
+      ['E12', activityPath],
+    ])('gives six claims, other and no position a different look each in %s', async (_, path) => {
+      mockApi({ ...dashboard, activities: [distribution({
+        completed: 30, students_participating: 30, students_without_position: 2, ungrouped: 0,
+        claims: [
+          ...['一', '二', '三', '四', '五', '六'].map((n, index) => group(`主張${n}`, 9 - index, { reasons: [`理由${n}`] })),
+          { ...group('', 1), name: null, other: true },
+        ],
+      })] })
+      renderAt(path)
+      await legendOf()
+      const tones = [...document.querySelectorAll('[data-vedute-segment]')].map((segment) => segment.getAttribute('data-tone'))
+      expect(tones).toEqual(['caeruleum', 'ochra', 'aerugo', 'caeruleum-hatch', 'ochra-hatch', 'aerugo-hatch', 'ink-hatch', 'neutral'])
+    })
+
+    it('says claims are waiting to be grouped instead of calling the E11 card empty', async () => {
+      mockApi({ ...dashboard, activities: [distribution({ completed: 2, students_participating: 2, claims: [], ungrouped: 2 })] })
+      renderAt(`${roomPath}?tab=distribution`)
+      expect(await screen.findByText('2 場的主張還沒有歸群。')).toBeVisible()
+      expect(screen.queryByText('這道題目還沒有主張資料。')).not.toBeInTheDocument()
+    })
+
+    it('shows the segment instead of the empty state when nobody took a position', async () => {
+      mockApi({ ...dashboard, activities: [distribution({
+        completed: 2, students_participating: 2, students_without_position: 2,
+        claims: [group('Sin postura clara', 1, { no_position: true })],
+      })] })
+      renderAt(activityPath)
+      expect(await legendOf()).toEqual(['未表態2'])
+      expect(screen.queryByTestId('claim-group')).not.toBeInTheDocument()
+      expect(screen.queryByText('這道題目還沒有主張資料。')).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['en', 'Students completed: 28', 'No clear position3'],
+      ['es', 'Estudiantes que completaron: 28', 'Sin postura clara3'],
+    ] as const)('labels the count and the segment in %s', async (lang, completed, segment) => {
+      mockApi({ ...dashboard, activities: [mixed] })
+      renderAt(`${roomPath}?tab=distribution`, { teacher: true }, lang)
+      expect(await screen.findByText(completed)).toBeVisible()
+      expect(document.querySelector('[data-vedute-stack-bar] li:last-child')).toHaveTextContent(segment)
+    })
   })
 
   it('collapses claim columns on phones with only the first one open', async () => {
