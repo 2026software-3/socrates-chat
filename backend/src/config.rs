@@ -141,7 +141,7 @@ fn required(name: &str) -> Result<String, ConfigError> {
         .ok_or_else(|| ConfigError(format!("missing environment variable {name}")))
 }
 
-fn teacher_key_cipher_from_env()
+pub fn teacher_key_cipher_from_env()
 -> Result<Option<Arc<crate::teacher_keys::crypto::KeyCipher>>, ConfigError> {
     match env::var("TEACHER_KEY_ENCRYPTION_KEYS") {
         Ok(v) if !v.trim().is_empty() => crate::teacher_keys::crypto::KeyCipher::parse(&v)
@@ -541,6 +541,7 @@ impl Config {
                 "AI_USAGE_MAX and AI_USAGE_WINDOW_SECS must be at least 1".into(),
             ));
         }
+        let teacher_key_cipher = teacher_key_cipher_from_env()?;
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
             exploration_shadow,
@@ -581,8 +582,12 @@ impl Config {
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
             google_redirect_url,
-            book_digests: crate::books::recommendations::BookDigests::from_env(),
-            book_embeddings: crate::ai::embeddings::Embeddings::from_env(),
+            book_digests: crate::books::recommendations::BookDigests::from_env(
+                teacher_key_cipher.clone(),
+            ),
+            book_embeddings: crate::ai::embeddings::Embeddings::from_env(
+                teacher_key_cipher.clone(),
+            ),
             book_search_fallback: crate::books::web_search::SearchFallback::from_env(),
             brave_book_search_key: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
@@ -728,7 +733,7 @@ impl Config {
             request_timeout: Duration::from_secs(request_timeout_secs),
             demo_mode: env::var("DEMO_MODE").is_ok_and(|v| v == "true"),
             smtp: crate::mail::SmtpConfig::from_env()?,
-            teacher_key_cipher: teacher_key_cipher_from_env()?,
+            teacher_key_cipher,
             classroom_ai_routing: true,
             monitored_services,
             service_probe_interval,

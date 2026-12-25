@@ -59,6 +59,7 @@ fn queries(source: &Source, turns: &[ChatTurn]) -> Vec<String> {
 
 // Split long UTF-8 inputs, then take a length-weighted normalized mean per document.
 async fn request(
+    pool: &PgPool,
     client: &Embeddings,
     inputs: &[String],
     kind: &str,
@@ -79,7 +80,7 @@ async fn request(
     }
     let mut output = vec![vec![0.0; DIMENSIONS]; inputs.len()];
     for (batch, indices) in chunks.chunks(BATCH).zip(owners.chunks(BATCH)) {
-        let (vectors, tokens) = client.embed(batch).await?;
+        let (vectors, tokens) = client.embed(pool, batch).await?;
         stats.calls += 1;
         stats.tokens += tokens;
         stats.request_tokens.push(tokens);
@@ -145,7 +146,7 @@ async fn vectors(
     }
     for batch in missing.chunks(BATCH) {
         let input = batch.iter().map(|x| x.2.clone()).collect::<Vec<_>>();
-        let new = request(client, &input, "catalog", stats).await?;
+        let new = request(pool, client, &input, "catalog", stats).await?;
         stats.indexed += batch.len();
 
         let mut tx = pool.begin().await.map_err(|_| ())?;
@@ -259,6 +260,7 @@ async fn retrieve(
     content::load(&state.pool, &source.language, candidates).await;
     let docs = vectors(&state.pool, client, candidates, &mut IndexStats::default()).await?;
     let q = request(
+        &state.pool,
         client,
         &queries(source, turns),
         "discussion",
@@ -353,6 +355,10 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
+        // No system key yet. Never send a catalog request using a private fallback.
+        assert!(refresh(&pool, &client, work_id).await.is_err());
+        assert!(calls.lock().unwrap().is_empty());
+        crate::ai::book_openai::BookOpenAi::seed(&pool).await;
         refresh(&pool, &client, work_id).await.unwrap();
         assert_eq!(index_catalog(&pool, &client).await.unwrap().calls, 0);
         sqlx::query("UPDATE books SET recommendation_note='New note' WHERE id=$1")

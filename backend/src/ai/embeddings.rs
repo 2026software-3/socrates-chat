@@ -1,14 +1,14 @@
 //! OpenAI embedding transport, separate from chat generation and its message history.
+use super::book_openai::BookOpenAi;
+use crate::teacher_keys::crypto::KeyCipher;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub(crate) const DIMENSIONS: usize = 512;
 #[derive(Clone)]
 pub struct Embeddings {
-    client: reqwest::Client,
-    key: String,
+    client: BookOpenAi,
     pub(crate) model: String,
-    url: String,
 }
 impl std::fmt::Debug for Embeddings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -32,36 +32,32 @@ struct Usage {
 }
 
 impl Embeddings {
-    pub fn from_env() -> Option<Self> {
-        let read = |name| {
-            std::env::var(name)
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        };
+    pub fn from_env(cipher: Option<Arc<KeyCipher>>) -> Option<Self> {
+        let model = std::env::var("BOOK_EMBEDDING_MODEL")
+            .ok()?
+            .trim()
+            .to_owned();
+        if model.is_empty() {
+            return None;
+        }
         Some(Self {
-            key: read("BOOK_EMBEDDING_API_KEY")?,
-            model: read("BOOK_EMBEDDING_MODEL")?,
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(20))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .ok()?,
-            url: "https://api.openai.com/v1/embeddings".into(),
+            model,
+            client: BookOpenAi::new(cipher?, "embeddings", Duration::from_secs(20))?,
         })
     }
-    pub(crate) async fn embed(&self, input: &[String]) -> Result<(Vec<Vec<f32>>, u64), ()> {
-        let mut response=self.client.post(&self.url).bearer_auth(&self.key)
-      .json(&serde_json::json!({"model":self.model,"dimensions":DIMENSIONS,"input":input,"encoding_format":"float"}))
-      .send().await.map_err(|_|())?.error_for_status().map_err(|_|())?;
-        let mut body = Vec::new();
-        while let Some(part) = response.chunk().await.map_err(|_| ())? {
-            if body.len() + part.len() > 2_000_000 {
-                return Err(());
-            }
-            body.extend_from_slice(&part);
-        }
-        let mut data: Response = serde_json::from_slice(&body).map_err(|_| ())?;
+    pub(crate) async fn embed(
+        &self,
+        pool: &sqlx::PgPool,
+        input: &[String],
+    ) -> Result<(Vec<Vec<f32>>, u64), ()> {
+        let body = serde_json::json!({
+            "model": self.model,
+            "dimensions": DIMENSIONS,
+            "input": input,
+            "encoding_format": "float"
+        });
+        let answer = self.client.post(pool, &self.model, body).await?;
+        let mut data: Response = serde_json::from_value(answer).map_err(|_| ())?;
         if data.model != self.model || data.data.len() != input.len() {
             return Err(());
         }
@@ -85,10 +81,8 @@ impl Embeddings {
 impl Embeddings {
     pub(crate) fn synthetic(url: String) -> Self {
         Self {
-            client: reqwest::Client::new(),
-            key: "synthetic".into(),
+            client: BookOpenAi::synthetic(url),
             model: "synthetic-model".into(),
-            url,
         }
     }
 }

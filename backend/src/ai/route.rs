@@ -516,7 +516,7 @@ impl OffTopicRoute {
     }
 }
 
-fn is_eligible(key: &UsableKey) -> bool {
+pub(super) fn is_eligible(key: &UsableKey) -> bool {
     let cooldown = match key.status {
         KeyStatus::Ok => return true,
         KeyStatus::RateLimited => key

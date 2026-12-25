@@ -409,6 +409,10 @@ fn is_quota_body(body: Option<&str>) -> bool {
     let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
         return false;
     };
+    is_quota_value(&value)
+}
+
+pub(super) fn is_quota_value(value: &serde_json::Value) -> bool {
     ["/error/code", "/error/type"]
         .iter()
         .any(|p| value.pointer(p).and_then(|v| v.as_str()) == Some("insufficient_quota"))
