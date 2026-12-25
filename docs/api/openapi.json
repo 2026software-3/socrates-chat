@@ -13599,6 +13599,7 @@
           "parts"
         ],
         "summary": "可兌換及已擁有的部件",
+        "description": "依類別（衣服、鞋子、配件、帽子）與同類排序列出。每類第一件免費，所有學生預設擁有。",
         "operationId": "list",
         "responses": {
           "200": {
@@ -16302,6 +16303,16 @@
               "audio/mpeg": {
                 "schema": {
                   "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_language / invalid_text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -21020,6 +21031,8 @@
         "type": "object",
         "required": [
           "id",
+          "category",
+          "sort_order",
           "name_zh_tw",
           "name_en",
           "name_es",
@@ -21027,11 +21040,15 @@
           "enabled"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PartCategory"
+          },
           "enabled": {
             "type": "boolean"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "前端以識別碼對應縮圖與 3D 部件"
           },
           "name_en": {
             "type": "string"
@@ -21045,8 +21062,22 @@
           "price": {
             "type": "integer",
             "format": "int32"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "同類中的固定順序，從 1 開始；1 是所有學生預設擁有的免費部件"
           }
         }
+      },
+      "PartCategory": {
+        "type": "string",
+        "enum": [
+          "clothes",
+          "shoes",
+          "accessory",
+          "hat"
+        ]
       },
       "PartUpdate": {
         "type": "object",
@@ -21069,6 +21100,8 @@
         "type": "object",
         "required": [
           "id",
+          "category",
+          "sort_order",
           "name_zh_tw",
           "name_en",
           "name_es",
@@ -21077,11 +21110,15 @@
           "owned"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PartCategory"
+          },
           "enabled": {
             "type": "boolean"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "前端以識別碼對應縮圖與 3D 部件"
           },
           "name_en": {
             "type": "string"
@@ -21098,6 +21135,11 @@
           "price": {
             "type": "integer",
             "format": "int32"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "同類中的固定順序，從 1 開始；1 是所有學生預設擁有的免費部件"
           }
         }
       },

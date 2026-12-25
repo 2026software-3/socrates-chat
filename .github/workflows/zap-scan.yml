@@ -26,10 +26,10 @@ jobs:
     concurrency:
       group: zap-scan-${{ github.ref }}
       cancel-in-progress: true
-    outputs:
-      new_findings: ${{ steps.scan.outputs.new_findings }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -56,13 +56,11 @@ jobs:
           exit 1
 
       - name: Scan as student, teacher and admin
-        id: scan
         run: |
           status=0
           scripts/security-scan/run.sh || status=$?
           if [ -f zap-work/findings.md ]; then
             cat zap-work/findings.md >> "$GITHUB_STEP_SUMMARY"
-            if [ "$status" -ne 0 ]; then echo "new_findings=true" >> "$GITHUB_OUTPUT"; fi
           fi
           exit "$status"
 
@@ -90,33 +88,25 @@ jobs:
   issue:
     name: Open or update the findings issue
     needs: scan
-    if: always() && github.event_name == 'schedule' && needs.scan.outputs.new_findings == 'true'
+    if: always() && github.event_name == 'schedule' && needs.scan.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 掃描中斷時沒有 artifact，仍要開 issue
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: zap-reports
+          path: reports
       - name: Open or update the issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: "[弱掃] 夜間 ZAP 主動掃描有新發現"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          {
-            cat findings.md
-            echo
-            echo "最近一次：$RUN_URL（commit $GITHUB_SHA）。完整報告在該次執行的 artifact \`zap-reports\`。"
-            echo
-            echo "確認是誤判時，把規則加進 \`scripts/security-scan/baseline.tsv\` 並寫明理由；處理完請關閉這個 issue。"
-          } > body.md
-          number=$(gh issue list --state open --label security --limit 200 --json number,title \
-            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
-          if [ -n "$number" ]; then
-            gh issue edit "$number" --body-file body.md
-          else
-            gh issue create --title "$TITLE" --label security --body-file body.md
-          fi
+        run: .github/scripts/report-nightly.sh "[弱掃] 夜間 ZAP 主動掃描有新發現" reports/findings.md

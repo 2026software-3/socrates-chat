@@ -127,7 +127,7 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
         .execute(&notification_pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price) VALUES ('synthetic_part', $1, 'Test part', 'Pieza de prueba', 30)")
+    sqlx::query("INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price) VALUES ('synthetic_part', 'hat', 101, $1, 'Test part', 'Pieza de prueba', 30)")
         .bind(PURCHASE_DB_DETAIL).execute(&notification_pool).await.unwrap();
     sqlx::query("ALTER TABLE store_parts ADD CHECK (price <> 42)")
         .execute(&notification_pool)
