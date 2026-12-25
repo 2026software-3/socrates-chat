@@ -43,6 +43,7 @@ pub mod accounts;
 pub mod achievements;
 pub mod ai;
 pub mod announcements;
+pub mod api_limit;
 pub mod auth;
 pub mod books;
 pub mod catalog;
@@ -133,6 +134,7 @@ pub struct AppStateInner {
     pub(crate) translation_limit: Arc<user_limit::UserLimiter>,
     pub(crate) summary_translation_wake: Arc<tokio::sync::Notify>,
     pub(crate) ai_usage: Arc<user_limit::UserLimiter>,
+    pub(crate) api_limiter: Arc<api_limit::ApiLimiter>,
     pub(crate) maintenance: Arc<announcements::MaintenanceFlag>,
     pub(crate) announcement_retries: Arc<announcements::RetryJobs>,
     pub(crate) key_verifier: Arc<dyn ai::providers::KeyVerifier>,
@@ -177,6 +179,10 @@ impl AppState {
         let ai_usage = Arc::new(user_limit::UserLimiter::new(
             config.ai_usage_max,
             config.ai_usage_window,
+        ));
+        let api_limiter = Arc::new(api_limit::ApiLimiter::new(
+            config.api_limits,
+            config.trusted_proxies.clone(),
         ));
         let voice_service_nodes = Arc::new(
             voice::service_nodes::VoiceServiceNodes::with_metrics(
@@ -229,6 +235,7 @@ impl AppState {
             translation_limit: Arc::default(),
             summary_translation_wake: Arc::default(),
             ai_usage,
+            api_limiter,
             maintenance: Arc::default(),
             announcement_retries: Arc::default(),
             key_verifier: Arc::new(ai::providers::HttpKeyVerifier),
@@ -272,6 +279,7 @@ impl AppState {
         );
         observability::request_stats::spawn(self);
         observability::error_fingerprints::spawn(self);
+        api_limit::spawn_cleanup(self);
     }
 
     pub async fn flush_request_stats(&self) {
@@ -478,6 +486,7 @@ mod timeout_observability_tests {
             login_rate_burst: 10,
             login_rate_replenish: Duration::from_secs(1),
             ai_usage_max: 10,
+            api_limits: api_limit::ApiLimits::default(),
             ai_usage_window: Duration::from_secs(60),
             frontend_dir: None,
             openai_keys: Arc::new(KeyPool::empty()),
@@ -1111,7 +1120,7 @@ fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         // 合併所有請求中介層為單一層：避免每請求 6 次 Box::pin、6 次 state clone 與重複路由解析，
-        // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
+        // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → 頻率與並發上限 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
         .layer(middleware::from_fn_with_state(state.clone(), http_pipeline))
         .with_state(state)
 }
@@ -1348,6 +1357,12 @@ async fn run_guarded(
     is_api: bool,
 ) -> Response {
     use axum::extract::FromRequestParts;
+
+    // 頻率與並發上限最先檢查：被擋下的請求不查資料庫。名額持有到 handler 回應為止
+    let _slot = match state.api_limiter.admit(&req) {
+        Ok(slot) => slot,
+        Err(rejected) => return *rejected,
+    };
 
     if is_api && has_nul_in_query(req.uri().query()) {
         return ApiError::invalid_filter().into_response();
