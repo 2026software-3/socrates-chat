@@ -14,9 +14,9 @@ export function DialogueBubble({ speaker, label, currentLabel, children }: {
       student ? 'self-end gap-1 py-2 text-right' : 'self-start gap-1.5 py-3',
     )} data-speaker={speaker} data-current={currentLabel ? '' : undefined}>
       <div className={cn('type-note flex flex-wrap items-baseline gap-x-2', student ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
-        {student && <span className="font-latin" aria-hidden="true">DISC.</span>}
+        {student && <span className="font-greek" aria-hidden="true">ΜΑΘΗΤΗΣ</span>}
         <span>{label}</span>
-        {!student && <span className="font-latin" aria-hidden="true">INTER.</span>}
+        {!student && <span className="font-greek" aria-hidden="true">ΣΩΚΡΑΤΗΣ</span>}
         {currentLabel && <span className="text-chalk">{currentLabel}</span>}
       </div>
       <div className={student ? 'type-body wrap-anywhere text-ink' : 'type-body-strong wrap-anywhere text-ink'}>{children}</div>

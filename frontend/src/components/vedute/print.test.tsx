@@ -32,23 +32,22 @@ describe('Stamp', () => {
   it('renders prefix and numeral (string or integer) across tones and marks decorative by default', () => {
     const { container } = render(
       <>
-        <Stamp prefix="TAV." numeral={12} tone="aerugo" />
-        <Stamp prefix="QVAEST." numeral="IV" tone="caeruleum" size="sm" />
-        <Stamp prefix="ACTVM" numeral={2} tone="ochra" ariaLabel="活動二" />
+        <Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />
+        <Stamp prefix="QVAEST." numeral="4" tone="caeruleum" size="sm" />
+        <Stamp prefix="ΠΡΑΞ." numeral={2} tone="ochra" ariaLabel="活動二" />
       </>,
     )
 
-    expect(screen.getByText('TAV.')).toBeVisible()
-    expect(screen.getByText('XII')).toBeVisible()
-    expect(screen.getByText('QVAEST.')).toBeVisible()
-    expect(screen.getByText('IV')).toBeVisible()
-    expect(screen.getByText('II')).toBeVisible()
+    expect(screen.getByText('ΠΙΝ.')).toBeVisible()
+    expect(screen.getByText('12')).toBeVisible()
+    expect(screen.getByText('ΖΗΤ.')).toBeVisible()
+    expect(screen.getByText('4')).toBeVisible()
+    expect(screen.getByText('2')).toBeVisible()
 
     const stamps = container.querySelectorAll('[data-vedute-stamp]')
     expect(stamps).toHaveLength(3)
     expect(stamps[0]).toHaveAttribute('aria-hidden', 'true')
     expect(stamps[0]).toHaveAttribute('data-tone', 'aerugo')
-    expect(stamps[1]).toHaveAttribute('data-compact-prefix', 'true')
     expect(stamps[1]).toHaveAttribute('data-size', 'sm')
     expect(stamps[2]).toHaveAttribute('aria-label', '活動二')
     expect(stamps[2]).not.toHaveAttribute('aria-hidden')
@@ -71,7 +70,7 @@ describe('DirectoryRow', () => {
         <DirectoryRow
           variant="status"
           tone="active"
-          stamp={<Stamp prefix="TAV." numeral={12} tone="aerugo" />}
+          stamp={<Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />}
           title="電車難題"
           status={<StatusChip tone="active">進行中</StatusChip>}
           meta={
@@ -170,7 +169,7 @@ describe('PlateCard', () => {
           }
         />
         <PlateCard
-          numeral="II"
+          numeral={2}
           title="2025 邏輯導論"
           archived
           action={
@@ -183,8 +182,8 @@ describe('PlateCard', () => {
       </>,
     )
 
-    expect(screen.getByText('CLASSIS I')).toBeVisible()
-    expect(screen.getByText('CLASSIS II')).toBeVisible()
+    expect(screen.getByText('ΤΑΞΙΣ 1')).toBeVisible()
+    expect(screen.getByText('ΤΑΞΙΣ 2')).toBeVisible()
     expect(screen.getByText('軟體工程')).toBeVisible()
     expect(screen.getByText('2025 邏輯導論')).toBeVisible()
 

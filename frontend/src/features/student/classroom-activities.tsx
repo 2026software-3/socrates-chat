@@ -149,7 +149,7 @@ export function ClassroomActivityList({
             <li key={activity.id}>
               <DirectoryRow
                 tone={active ? 'active' : 'ended'}
-                stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
+                stamp={<Stamp prefix="ΠΡΑΞ." numeral={numeral} tone={active ? 'aerugo' : 'paper'} />}
                 title={
                   <h2 className="wrap-anywhere">
                     {mainTopic && mode !== 'readonly' && !upcoming ? <TopicTitleLink activity={activity} topic={mainTopic}>{activity.title}</TopicTitleLink> : activity.title}

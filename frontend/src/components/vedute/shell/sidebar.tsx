@@ -4,9 +4,9 @@ import { X } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/vedute/button'
 import { useT } from '@/i18n'
-import { BUILDINGS, ROLE_FOOTNOTE_KEY, type BuildingId, type ShellArea, type ShellRole } from './areas'
+import { ROLE_FOOTNOTE_KEY, buildingNameKey, type BuildingId, type ShellArea, type ShellRole } from './areas'
 import { useFocusTrap } from './focus-trap'
-import { ForumPlan } from './forum-plan'
+import { AgoraPlan } from './agora-plan'
 import { useAnimatedPresence } from './presence'
 
 export type LegendListProps = {
@@ -44,7 +44,6 @@ export function LegendList({
       {areas.map((area) => {
         const isCurrent = area.id === currentAreaId
         const isHovered = hoveredBuilding === area.building
-        const latin = BUILDINGS[area.building].latin
         return (
           <li key={area.id}>
             <Link
@@ -65,7 +64,7 @@ export function LegendList({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'type-latin-label text-center',
+                  'type-greek-label text-center',
                   isCurrent ? 'text-chalk' : 'text-ink-soft',
                 )}
               >
@@ -81,8 +80,8 @@ export function LegendList({
                 >
                   {t(area.labelKey)}
                 </span>
-                <span aria-hidden="true" className="type-latin-small truncate text-ink-soft">
-                  {latin}
+                <span aria-hidden="true" className="type-legend truncate text-ink-soft">
+                  {t(buildingNameKey(area.building))}
                 </span>
               </span>
             </Link>
@@ -124,7 +123,7 @@ export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, cla
       )}
     >
       <div className="flex flex-col gap-1.5">
-        <ForumPlan
+        <AgoraPlan
           areas={areas}
           currentAreaId={currentArea?.id}
           hoveredBuilding={hovered}
@@ -132,8 +131,8 @@ export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, cla
           onSelectArea={handleSelectArea}
         />
         <div className="flex items-baseline justify-between gap-2 text-ink-soft">
-          <span aria-hidden="true" className="type-latin-small">
-            Pianta del Foro
+          <span aria-hidden="true" className="type-greek-small">
+            ΑΓΟΡΑ
           </span>
           <span className="type-note">
             {currentArea ? t('shell.plan.youAreAt', { numeral: currentArea.numeral }) : '—'}

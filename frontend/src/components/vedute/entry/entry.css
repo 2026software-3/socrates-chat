@@ -1,12 +1,6 @@
 /* 入口。動畫的時間軸在 story.ts，句點與鏡頭的位置在 framing.ts；這裡是文字、表單與各種版面。
    data-motion：moving 或 still（減少動態、沒有 WebGL）；data-mode：desk、low 橫放手機、tab 直放平板、phone 直放手機
    data-lit：頁首在紙上；data-strip：頁首換成紙條；data-ready：動畫開始；data-drawn：3D 畫好了 */
-@font-face {
-  font-family: 'GFS Didot';
-  src: url('../../../assets/entry/gfs-didot-greek.woff2') format('woff2');
-  font-display: block;
-}
-
 .entry {
   --entry-gutter: clamp(20px, 3.4vw, 56px);
   --entry-ease: cubic-bezier(.2, .7, .1, 1);

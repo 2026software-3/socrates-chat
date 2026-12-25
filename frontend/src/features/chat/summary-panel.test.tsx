@@ -64,7 +64,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
     // 返回動作由 ConversationView 的操作區提供。
     expect(within(region).queryByRole('link', { name: '回到我的對話' })).not.toBeInTheDocument()
 
-    expect(within(region).queryByText('TAV.')).not.toBeInTheDocument()
+    expect(within(region).queryByText('ΠΙΝ.')).not.toBeInTheDocument()
     expect(within(region).getByText('合成題目：電車難題')).toBeInTheDocument()
     expect(within(region).getByText('合成 A 班')).toBeInTheDocument()
     expect(within(region).getByText('回合：4')).toBeInTheDocument()

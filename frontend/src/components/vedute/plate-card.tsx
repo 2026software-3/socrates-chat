@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from 'cn'
 import { DEFAULT_CARD_PLATE } from './shell/plates'
-import { toRoman } from './scales'
 import { Skeleton } from './skeleton'
 
 export type PlateCardProps = {
@@ -17,7 +16,7 @@ export type PlateCardProps = {
 }
 
 export function PlateCard({
-  prefix = 'CLASSIS',
+  prefix = 'ΤΑΞΙΣ',
   numeral,
   title,
   headerAction,
@@ -27,7 +26,6 @@ export function PlateCard({
   plateSrc,
   className,
 }: PlateCardProps) {
-  const formatted = typeof numeral === 'number' ? toRoman(numeral) : numeral
   const imgClassName = cn(
     'vedute-plate-image pointer-events-none size-full object-cover',
     archived && 'grayscale',
@@ -47,8 +45,7 @@ export function PlateCard({
           <img src={plateSrc} alt="" aria-hidden="true" className={imgClassName} />
         ) : (
           <picture className="block size-full">
-            <source type="image/avif" srcSet={DEFAULT_CARD_PLATE.avifSrcSet} sizes="(max-width: 767px) 100vw, 400px" />
-            <source type="image/webp" srcSet={DEFAULT_CARD_PLATE.webpSrcSet} sizes="(max-width: 767px) 100vw, 400px" />
+            <source type="image/avif" srcSet={DEFAULT_CARD_PLATE.smAvif} />
             <img src={DEFAULT_CARD_PLATE.smWebp} alt="" aria-hidden="true" className={imgClassName} />
           </picture>
         )}
@@ -69,7 +66,7 @@ export function PlateCard({
           aria-hidden="true"
           className="type-plate-tag absolute top-2.5 left-2.5 border border-ink bg-paper px-1.5 pt-0.5 pb-0 text-ink select-none"
         >
-          {prefix} {formatted}
+          {prefix} {numeral}
         </span>
       </div>
 

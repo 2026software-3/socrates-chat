@@ -9,7 +9,7 @@ export type BackHeaderProps = {
   backLabel: string
   title: ReactNode
   numeral: string
-  latin: string
+  inscription: string
   detail?: string
   trailing?: ReactNode
   /** Renders title as `<h1>` when the page itself does not render an `<h1>`. */
@@ -22,7 +22,7 @@ export function BackHeader({
   backLabel,
   title,
   numeral,
-  latin,
+  inscription,
   detail,
   trailing,
   asHeading = false,
@@ -61,8 +61,8 @@ export function BackHeader({
           {numeral}
         </span>
         <CarvedInscription
-          text={latin}
-          animateKey={`focus-${numeral}-${latin}`}
+          text={inscription}
+          animateKey={`focus-${numeral}-${inscription}`}
           variant="back"
           className="hidden md:inline"
         />

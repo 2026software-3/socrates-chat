@@ -22,7 +22,7 @@ const VIEWS: Record<Place, { stand: Stand; wide?: number; hide?: Place[]; sun?: 
   basileios: { stand: { p: [0.4, 1.4, -4.6], t: [-4.45, 1.0, -6], fov: 20 } },
 }
 
-/** 把每一棟畫成頁首版畫，回傳 PNG（由 scripts/header-plates.ts 轉檔） */
+/** 把每一棟畫成頁首版畫，回傳 PNG 與 WebP（AVIF 由 scripts/header-plates.ts 轉檔） */
 export async function engrave(only: readonly string[]) {
   const styles = getComputedStyle(document.documentElement)
   const canvas = document.createElement('canvas')
@@ -52,7 +52,8 @@ export async function engrave(only: readonly string[]) {
       const shot: Shot = stand({ ...from, fov: from.fov * (size === 'sm' ? wide : 1) }, frame.ox, 0)
       veduta.setCamera(shot)
       veduta.render(0)
-      images[`${place}-${size}`] = canvas.toDataURL('image/png')
+      images[`${place}-${size}.png`] = canvas.toDataURL('image/png')
+      images[`${place}-${size}.webp`] = canvas.toDataURL('image/webp', 0.7)
     }
   }
   veduta.dispose()

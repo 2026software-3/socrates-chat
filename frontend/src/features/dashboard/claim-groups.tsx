@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Users } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
-import { toRoman } from '@/components/vedute/scales'
 import { StackBar } from '@/components/vedute/stack-bar'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { type ClaimTone, claimSegments, statedClaims } from '@/lib/claim-segments'
@@ -176,7 +175,7 @@ function ClaimColumn({ label, count, percentage, reasons, rule, defaultOpen }: {
           <ol className="space-y-3">
             {reasons.map((reason, rank) => (
               <li key={reason} className={`flex gap-2 border-l-3 bg-surface py-2 pr-2 pl-3 ${rule}`}>
-                <span aria-hidden="true" className="type-latin-small shrink-0 text-ink-soft">{toRoman(rank + 1)}.</span>
+                <span aria-hidden="true" className="type-note shrink-0 text-ink-soft">{rank + 1}.</span>
                 <span className="type-body-strong min-w-0 wrap-anywhere text-ink">{reason}</span>
               </li>
             ))}

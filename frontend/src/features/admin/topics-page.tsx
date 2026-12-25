@@ -342,7 +342,7 @@ export function TopicsPage() {
                       <DirectoryRow
                         variant="topic"
                         tone={topic.is_active ? 'topic' : 'inactive'}
-                        stamp={<Stamp prefix="QVAEST." numeral={numerals.get(topic.id) ?? 0} tone="caeruleum" />}
+                        stamp={<Stamp prefix="ΖΗΤ." numeral={numerals.get(topic.id) ?? 0} tone="caeruleum" />}
                         title={title}
                         status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
                         actions={

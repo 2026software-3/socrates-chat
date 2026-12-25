@@ -1,3 +1,4 @@
+import { sites } from '@/components/vedute/entry/plan'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -11,10 +12,11 @@ import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 import {
   AREAS_BY_ROLE,
+  LegendList,
   BackHeader,
   CarvedInscription,
   Colophon,
-  ForumPlan,
+  AgoraPlan,
   PageHeader,
   PageTitle,
   PlanSheet,
@@ -79,30 +81,30 @@ afterEach(() => {
 })
 
 describe('shell area definitions and route resolution', () => {
-  it('defines exact Roman-numbered legend items per role matching DESIGN.md', () => {
+  it('defines exact Greek-numbered legend items per role matching DESIGN.md', () => {
     expect(AREAS_BY_ROLE.student.map((a) => [a.numeral, a.building, a.to])).toEqual([
-      ['I', 'basilica', '/'],
-      ['II', 'vesta', '/practice'],
-      ['III', 'rostra', '/conversations'],
-      ['IV', 'saturn', '/tasks'],
-      ['V', 'castor', '/parts'],
-      ['VI', 'tabularium', '/account'],
+      ['Α', 'south', '/'],
+      ['Β', 'tholos', '/practice'],
+      ['Γ', 'zeus', '/conversations'],
+      ['Δ', 'heroes', '/tasks'],
+      ['Ε', 'hephaistos', '/parts'],
+      ['ΣΤ', 'metroon', '/account'],
     ])
     expect(AREAS_BY_ROLE.teacher.map((a) => [a.numeral, a.building, a.to])).toEqual([
-      ['I', 'basilica', '/teacher/classrooms'],
-      ['II', 'tabularium', '/teacher/topics'],
-      ['III', 'saturn', '/teacher/books'],
-      ['IV', 'curia', '/teacher/roster'],
-      ['V', 'rostra', '/teacher/summaries'],
+      ['Α', 'south', '/teacher/classrooms'],
+      ['Β', 'metroon', '/teacher/topics'],
+      ['Γ', 'heroes', '/teacher/books'],
+      ['Δ', 'basileios', '/teacher/roster'],
+      ['Ε', 'zeus', '/teacher/summaries'],
     ])
     expect(AREAS_BY_ROLE.admin.map((a) => [a.numeral, a.building, a.to])).toEqual([
-      ['I', 'curia', '/admin'],
-      ['II', 'basilica', '/admin/classrooms'],
-      ['III', 'castor', '/admin/teachers'],
-      ['IV', 'saturn', '/admin/books'],
-      ['V', 'tabularium', '/admin/topics'],
-      ['VI', 'vesta', '/admin/system-ai'],
-      ['VII', 'rostra', '/admin/diagnostics'],
+      ['Α', 'basileios', '/admin'],
+      ['Β', 'south', '/admin/classrooms'],
+      ['Γ', 'hephaistos', '/admin/teachers'],
+      ['Δ', 'heroes', '/admin/books'],
+      ['Ε', 'metroon', '/admin/topics'],
+      ['ΣΤ', 'tholos', '/admin/system-ai'],
+      ['Ζ', 'zeus', '/admin/diagnostics'],
     ])
   })
 
@@ -150,18 +152,18 @@ describe('shell area definitions and route resolution', () => {
   it('identifies focus routes (conversation, transcript, student summary)', () => {
     expect(resolveFocusConfig('/conversations/c1', 'student')).toMatchObject({
       backTo: '/conversations',
-      numeral: 'III',
-      building: 'rostra',
+      numeral: 'Γ',
+      building: 'zeus',
     })
     expect(resolveFocusConfig('/teacher/classrooms/r1/conversations/c1', 'teacher')).toMatchObject({
       backTo: '/teacher/classrooms/r1',
-      numeral: 'V',
-      building: 'rostra',
+      numeral: 'Ε',
+      building: 'zeus',
     })
     expect(resolveFocusConfig('/admin/classrooms/r1/students/s1', 'admin')).toMatchObject({
       backTo: '/admin/classrooms/r1/students',
-      numeral: 'VII',
-      building: 'rostra',
+      numeral: 'Ζ',
+      building: 'zeus',
     })
     expect(resolveFocusConfig('/conversations', 'student')).toBeNull()
     expect(resolveFocusConfig('/teacher/classrooms/r1', 'teacher')).toBeNull()
@@ -169,20 +171,40 @@ describe('shell area definitions and route resolution', () => {
 })
 
 describe('Vedute shell primitives', () => {
-  it('carves Latin inscription with interpuncts and per-glyph stagger indices', () => {
-    const { container } = render(<CarvedInscription text="Basilica Ivlia" delayMs={380} animateKey="basilica" />)
+  it('writes building names and area numbers in Greek letters, never in look-alike Latin ones', () => {
+    for (const site of Object.values(sites)) expect(site.la).toMatch(/^[Α-Ω ]+$/)
+    for (const area of Object.values(AREAS_BY_ROLE).flat()) expect(area.numeral).toMatch(/^[Α-Ω]+$/)
+  })
+
+  it.each([
+    ['zh-TW', '南柱廊'],
+    ['en', 'South Stoa'],
+    ['es', 'Estoa Sur'],
+  ] as const)('names the buildings in the legend in the reader’s language (%s)', (lang, name) => {
+    render(
+      <I18nProvider initial={lang}>
+        <MemoryRouter>
+          <LegendList areas={AREAS_BY_ROLE.student} />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    expect(screen.getByText(name)).toBeInTheDocument()
+  })
+
+  it('carves the Greek inscription with interpuncts and per-glyph stagger indices', () => {
+    const { container } = render(<CarvedInscription text="ΝΟΤΙΑ ΣΤΟΑ" delayMs={380} animateKey="south" />)
     const root = container.querySelector('[data-vedute-inscription]')
     expect(root).toHaveAttribute('aria-hidden', 'true')
     expect(root?.getAttribute('style')).toContain('--chisel-delay: 380ms')
-    expect(root?.textContent).toBe('BASILICA·IVLIA')
+    expect(root?.textContent).toBe('ΝΟΤΙΑ·ΣΤΟΑ')
     const glyphs = root?.querySelectorAll('[data-glyph]')
-    expect(glyphs?.length).toBe('BASILICA·IVLIA'.length)
+    expect(glyphs?.length).toBe('ΝΟΤΙΑ·ΣΤΟΑ'.length)
   })
 
-  it('opens the current building on the Nolli ForumPlan and marks SVG aria-hidden', () => {
+  it('opens the current building on the Nolli AgoraPlan and marks SVG aria-hidden', () => {
     const onSelect = vi.fn()
     const { container } = render(
-      <ForumPlan
+      <AgoraPlan
         areas={AREAS_BY_ROLE.student}
         currentAreaId="conversations"
         onSelectArea={onSelect}
@@ -190,16 +212,16 @@ describe('Vedute shell primitives', () => {
     )
     const svg = container.querySelector('svg')
     expect(svg).toHaveAttribute('aria-hidden', 'true')
-    const rostra = container.querySelector('[data-building="rostra"]')
-    expect(rostra).toHaveClass('is-here')
-    expect(container.querySelector('[data-building="curia"]')).toHaveClass('is-inert')
-    expect(container.querySelector('[data-vedute-plan-pin]')?.textContent).toBe('III')
+    const zeus = container.querySelector('[data-building="zeus"]')
+    expect(zeus).toHaveClass('is-here')
+    expect(container.querySelector('[data-building="basileios"]')).toHaveClass('is-inert')
+    expect(container.querySelector('[data-vedute-plan-pin]')?.textContent).toBe('Γ')
 
-    fireEvent.click(container.querySelector('[data-building="tasks"]') ?? container.querySelector('[data-building="saturn"]')!)
+    fireEvent.click(container.querySelector('[data-building="heroes"]')!)
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'tasks' }))
   })
 
-  it('renders PageHeader with responsive AVIF/WebP plate, area wash, fade, numeral pin, and carved Latin', () => {
+  it('renders PageHeader with responsive AVIF/WebP plate, area wash, fade, numeral pin, and carved Greek', () => {
     const { container } = render(
       <I18nProvider initial="zh-TW">
         <MemoryRouter>
@@ -216,18 +238,19 @@ describe('Vedute shell primitives', () => {
     const webp = container.querySelector('picture source[type="image/webp"]')
     expect(avif).not.toBeNull()
     expect(webp).not.toBeNull()
-    expect(avif?.getAttribute('srcset')).toContain('768w')
-    expect(avif?.getAttribute('srcset')).toContain('1440w')
+    expect(avif?.getAttribute('srcset')).toContain('south-sm')
+    expect(avif).toHaveAttribute('media', '(max-width: 767px)')
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('south-lg')
     expect(container.querySelector('[data-vedute-wash="aerugo"]')).not.toBeNull()
     expect(container.querySelector('.vedute-page-header-fade')).not.toBeNull()
-    expect(container.querySelector('[data-vedute-header-pin]')?.textContent).toBe('I')
+    expect(container.querySelector('[data-vedute-header-pin]')?.textContent).toBe('Α')
   })
 
-  it('renders PageTitle with optional eyebrow, Latin inscription, and note', () => {
-    render(<PageTitle eyebrow="教室名稱" title="哲學概論" latin="BASILICA·IVLIA" note="唯讀" />)
+  it('renders PageTitle with optional eyebrow, inscription, and note', () => {
+    render(<PageTitle eyebrow="教室名稱" title="哲學概論" inscription="ΝΟΤΙΑ·ΣΤΟΑ" note="唯讀" />)
     expect(screen.getByRole('heading', { level: 1, name: '哲學概論' })).toBeInTheDocument()
     expect(screen.getByText('教室名稱')).toBeInTheDocument()
-    expect(screen.getByText('BASILICA·IVLIA')).toBeInTheDocument()
+    expect(screen.getByText('ΝΟΤΙΑ·ΣΤΟΑ')).toBeInTheDocument()
     expect(screen.getByText('唯讀')).toBeInTheDocument()
   })
 
@@ -239,16 +262,16 @@ describe('Vedute shell primitives', () => {
             backTo="/conversations"
             backLabel="返回我的對話"
             title="民主一定比較公平嗎？"
-            numeral="III"
-            latin="Rostra"
-            detail="講壇・第 5 輪"
+            numeral="Γ"
+            inscription="ΣΤΟΑ ΤΟΥ ΔΙΟΣ"
+            detail="宙斯柱廊・第 5 輪"
           />
         </MemoryRouter>
       </I18nProvider>,
     )
     expect(screen.getByRole('link', { name: /返回我的對話/ })).toHaveAttribute('href', '/conversations')
     expect(screen.getByText('民主一定比較公平嗎？')).toBeInTheDocument()
-    expect(screen.getByText('講壇・第 5 輪')).toBeInTheDocument()
+    expect(screen.getByText('宙斯柱廊・第 5 輪')).toBeInTheDocument()
   })
 
   it('renders Colophon with guide/privacy coming-soon toast and role-gated report link', async () => {
@@ -261,7 +284,7 @@ describe('Vedute shell primitives', () => {
       </I18nProvider>,
     )
     expect(screen.getByRole('contentinfo')).toBeInTheDocument()
-    expect(screen.getByText('SCHOLA SOCRATICA · MMXXVI')).toBeInTheDocument()
+    expect(screen.getByText('ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ · 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '回報問題' })).toHaveAttribute('href', '/complaint')
     await userEvent.click(screen.getByRole('button', { name: '使用說明' }))
     await userEvent.click(screen.getByRole('button', { name: '紀錄與隱私' }))
@@ -299,7 +322,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     )
     const nav = screen.getByRole('navigation', { name: '主要區域' })
     expect(within(nav).getAllByRole('link')).toHaveLength(3)
-    const plaza = within(nav).getByRole('button', { name: /IV・點數/ })
+    const plaza = within(nav).getByRole('button', { name: /Δ・點數/ })
     expect(plaza).toHaveAttribute('aria-current', 'page')
     await user.click(plaza)
     expect(onOpenSheet).toHaveBeenCalledTimes(1)
@@ -337,12 +360,12 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     const plazaBtn = within(tabBar).getByRole('button', { name: '廣場' })
     await userEvent.click(plazaBtn)
 
-    const sheet = await screen.findByRole('dialog', { name: /Pianta del Foro/i })
+    const sheet = await screen.findByRole('dialog', { name: '廣場平面圖' })
     expect(sheet).toHaveAttribute('aria-modal', 'true')
     await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true))
 
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Pianta del Foro/i })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '廣場平面圖' })).not.toBeInTheDocument())
     expect(plazaBtn).toHaveFocus()
   })
 
@@ -375,12 +398,12 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     vp.resize(375)
     const tabBar = screen.getByRole('navigation', { name: '主要區域' })
     await userEvent.click(within(tabBar).getByRole('button', { name: '廣場' }))
-    expect(await screen.findByRole('dialog', { name: /Pianta del Foro/i })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: '廣場平面圖' })).toBeInTheDocument()
 
     vp.resize(768)
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Pianta del Foro/i })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '廣場平面圖' })).not.toBeInTheDocument())
     vp.resize(375)
-    expect(screen.queryByRole('dialog', { name: /Pianta del Foro/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '廣場平面圖' })).not.toBeInTheDocument()
   })
 
   it('navigates between personal practice and the classroom home', async () => {
@@ -460,7 +483,7 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     expect(await within(header).findByText('對話')).toBeInTheDocument()
     expect(within(header).queryByText('正義是什麼？')).not.toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 1, name: '正義是什麼？' })).toBeInTheDocument()
-    expect(within(header).getByText('講壇')).toBeInTheDocument()
+    expect(within(header).getByText('宙斯柱廊')).toBeInTheDocument()
     expect(screen.getByText('回合：1')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
     expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument()

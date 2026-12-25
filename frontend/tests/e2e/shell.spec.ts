@@ -23,7 +23,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
       const sidebar = page.getByRole('navigation', { name: '主導覽' })
       await expect(sidebar).toBeVisible()
       await expect(sidebar.getByRole('link', { name: /我的教室/ })).toHaveAttribute('aria-current', 'page')
-      await expect(page.getByRole('banner').getByText('Schola Socratica')).toBeVisible()
+      await expect(page.getByRole('banner').getByText('ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ')).toBeVisible()
       await expect(page.getByRole('button', { name: '開啟導覽' })).toBeHidden()
       await expect(page.getByRole('navigation', { name: '主要區域' })).toBeHidden()
     } else if (project === 'tablet') {
@@ -49,7 +49,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
 
       const plazaBtn = tabBar.getByRole('button', { name: /廣場/ })
       await plazaBtn.click()
-      const sheet = page.getByRole('dialog', { name: /Pianta del Foro/i })
+      const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
       await expect(sheet).toBeVisible()
       await page.mouse.move(0, 0)
       await expectNoA11yViolations(page)
@@ -65,7 +65,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
       await sheet.getByRole('link', { name: /點數與任務/ }).click()
       await expect(page).toHaveURL(/\/tasks$/)
       await expect(sheet).toBeHidden()
-      await expect(tabBar.getByRole('button', { name: /IV・點數/ })).toHaveAttribute('aria-current', 'page')
+      await expect(tabBar.getByRole('button', { name: /Δ・點數/ })).toHaveAttribute('aria-current', 'page')
       await page.goto('/')
     }
 
@@ -155,7 +155,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     const header = page.getByRole('banner')
     await expect(header.getByRole('link', { name: /返回我的對話/ })).toBeVisible()
     await expect(header.getByText('對話', { exact: true })).toBeVisible()
-    await expect(header.getByText('講壇', { exact: true })).toBeVisible()
+    await expect(header.getByText('宙斯柱廊', { exact: true })).toBeVisible()
     await expect(page.getByText('回合：1', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 1, name: '正義是強者的利益嗎？' })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主導覽' })).toBeHidden()
@@ -172,8 +172,8 @@ test.describe('Vedute work shell across roles and viewports', () => {
     const project = testInfo.project.name
     if (project === 'desktop') return
 
+    await loginAs('student') // 入口有動畫時表單要等故事走到登入才能填，所以登入後才開動畫
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await loginAs('student')
     await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
 
     if (project === 'tablet') {
@@ -190,7 +190,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     } else {
       const tabBar = page.getByRole('navigation', { name: '主要區域' })
       await tabBar.getByRole('button', { name: /廣場/ }).click()
-      const sheet = page.getByRole('dialog', { name: /Pianta del Foro/i })
+      const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
       await expect(sheet).toHaveClass(/is-open/)
       const duration = await sheet.evaluate((el) => getComputedStyle(el).transitionDuration)
       expect(duration).toBe('0.32s')

@@ -8,7 +8,7 @@ test.describe('student AI learning summary (Vedute)', () => {
 
     const region = page.getByRole('region', { name: 'AI 學習總結' })
     await expect(region).toBeVisible({ timeout: 15_000 })
-    await expect(region.getByText('TAV.')).toHaveCount(0)
+    await expect(region.getByText('ΠΙΝ.')).toHaveCount(0)
     await expect(region.getByText('合成主張：正義應兼顧社群全體福祉，而非僅服務掌權者')).toBeVisible()
     await expect(region.getByText('合成立場：反對色拉敘馬霍斯的強權即正義論')).toBeVisible()
     await expect(region.getByText('這份總結由 AI 產生，你無法編輯。')).toBeVisible()

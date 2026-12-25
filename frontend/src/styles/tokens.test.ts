@@ -93,6 +93,8 @@ describe('字型', () => {
     expect(index).toMatch(/@fontsource\/im-fell-english\//)
     expect(declared(tokens, 'font-sans')).toMatch(/^'Noto Serif TC Variable'/)
     expect(declared(tokens, 'font-latin')).toMatch(/^'IM FELL English SC'/)
+    expect(index).toMatch(/@fontsource\/gfs-didot\/greek/)
+    expect(declared(tokens, 'font-greek')).toMatch(/^'GFS Didot'/)
     expect(declared(tokens, 'font-chalk')).toMatch(/^'IM FELL English'/)
   })
 })
@@ -105,8 +107,9 @@ describe('文字樣式（Figma Title/Text/Latin）', () => {
     ['type-body', '15px', '26px', '400'],
     ['type-body-strong', '15px', '26px', '700'],
     ['type-note', '13px', '21px', '400'],
-    ['type-latin-label', '17px', '22px', '400'],
-    ['type-latin-numeral', '20px', '24px', '400'],
+    ['type-greek-label', '17px', '22px', '400'],
+    ['type-greek-small', '12px', '1.2', '400'],
+    ['type-legend', '12px', '17px', '400'],
     ['type-latin-small', '12px', '1.2', '400'],
     ['type-chalk-note', '15px', '20px', '400'],
   ]

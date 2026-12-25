@@ -185,11 +185,11 @@ export function DesignOverview() {
       <section className="grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="stamps">
         <h3 id="stamps" className="type-h3">版號印章</h3>
         <div className="flex flex-wrap items-center gap-3">
-          <Stamp prefix="TAV." numeral={12} tone="aerugo" />
-          <Stamp prefix="ACTVM" numeral={2} tone="ochra" />
-          <Stamp prefix="QVAEST." numeral={1} tone="caeruleum" />
-          <Stamp prefix="TAV." numeral={10} tone="paper" />
-          <Stamp prefix="QVAEST." numeral={3} tone="caeruleum" size="sm" />
+          <Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />
+          <Stamp prefix="ΠΡΑΞ." numeral={2} tone="ochra" />
+          <Stamp prefix="ΖΗΤ." numeral={1} tone="caeruleum" />
+          <Stamp prefix="ΠΙΝ." numeral={10} tone="paper" />
+          <Stamp prefix="ΖΗΤ." numeral={3} tone="caeruleum" size="sm" />
           <StampSkeleton />
         </div>
       </section>
@@ -219,7 +219,7 @@ export function DesignOverview() {
           <DirectoryRow
             variant="status"
             tone="active"
-            stamp={<Stamp prefix="TAV." numeral={12} tone="aerugo" />}
+            stamp={<Stamp prefix="ΠΙΝ." numeral={12} tone="aerugo" />}
             title="電車難題"
             status={<StatusChip tone="active">進行中</StatusChip>}
             meta={
@@ -247,7 +247,7 @@ export function DesignOverview() {
           <DirectoryRow
             variant="status"
             tone="draft"
-            stamp={<Stamp prefix="ACTVM" numeral={2} tone="ochra" />}
+            stamp={<Stamp prefix="ΠΡΑΞ." numeral={2} tone="ochra" />}
             title="人數應是唯一判準嗎？"
             status={<StatusChip tone="draft">草稿</StatusChip>}
             meta={
@@ -284,7 +284,7 @@ export function DesignOverview() {
           <DirectoryRow
             variant="status"
             tone="ended"
-            stamp={<Stamp prefix="TAV." numeral={10} tone="paper" />}
+            stamp={<Stamp prefix="ΠΙΝ." numeral={10} tone="paper" />}
             title="民主一定比較公平嗎？"
             status={<StatusChip tone="inactive">已結束</StatusChip>}
             meta={
@@ -312,7 +312,7 @@ export function DesignOverview() {
           <DirectoryRow
             variant="topic"
             tone="topic"
-            stamp={<Stamp prefix="QVAEST." numeral={1} tone="caeruleum" />}
+            stamp={<Stamp prefix="ΖΗΤ." numeral={1} tone="caeruleum" />}
             title="忒修斯之船"
             meta={
               <>
@@ -541,7 +541,7 @@ export function DesignOverview() {
         <div className="grid gap-4 md:grid-cols-2">
           <div className="grid gap-3 border border-ink bg-surface p-4">
             <div className="flex items-center gap-3 md:gap-4">
-              <Stamp prefix="QVAEST." numeral={1} tone="caeruleum" />
+              <Stamp prefix="ΖΗΤ." numeral={1} tone="caeruleum" />
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <p className="type-h3 text-ink">為救五人該犧牲一人嗎？</p>
                 <Meta icon={Users} variant="bibliographic" value="28 人參與" />

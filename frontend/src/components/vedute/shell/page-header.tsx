@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
 import { useT } from '@/i18n'
-import { BUILDINGS, type AreaSubTab, type HeaderWash, type ShellArea } from './areas'
+import { sites } from '../entry/plan'
+import { HEADER_WASH, type AreaSubTab, type HeaderWash, type ShellArea } from './areas'
 import { CarvedInscription } from './carved-inscription'
 import { PLATES } from './plates'
 
@@ -33,9 +34,9 @@ export function PageHeader({
   asHeading = true,
   className,
 }: PageHeaderProps) {
-  const building = area ? BUILDINGS[area.building] : BUILDINGS.basilica
-  const plate = PLATES[building.plate]
-  const wash = building.wash
+  const building = area?.building ?? 'south'
+  const plate = PLATES[building]
+  const wash = HEADER_WASH[building]
   const TitleTag = asHeading ? 'h1' : 'p'
 
   return (
@@ -47,15 +48,10 @@ export function PageHeader({
       )}
     >
       <picture className="pointer-events-none absolute inset-0 block size-full">
-        <source type="image/avif" srcSet={plate.avifSrcSet} sizes="(max-width: 767px) 100vw, 1224px" />
-        <source type="image/webp" srcSet={plate.webpSrcSet} sizes="(max-width: 767px) 100vw, 1224px" />
-        <img
-          src={plate.fallback}
-          alt=""
-          aria-hidden="true"
-          style={{ objectPosition: building.pos }}
-          className="size-full object-cover"
-        />
+        <source media="(max-width: 767px)" type="image/avif" srcSet={plate.smAvif} />
+        <source media="(max-width: 767px)" type="image/webp" srcSet={plate.smWebp} />
+        <source type="image/avif" srcSet={plate.lgAvif} />
+        <img src={plate.lgWebp} alt="" aria-hidden="true" className="size-full object-cover" />
       </picture>
 
       {wash !== 'none' && (
@@ -105,9 +101,9 @@ export function PageHeader({
           <div className="flex min-w-0 flex-col gap-1">
             <TitleTag className="type-h1 text-ink">{title}</TitleTag>
             <CarvedInscription
-              text={building.latin}
+              text={sites[building].la}
               delayMs={380}
-              animateKey={area ? `${area.id}-${area.building}` : building.id}
+              animateKey={area ? `${area.id}-${area.building}` : building}
               variant="header"
             />
             {subtitle && <div className="type-body hidden text-ink-soft md:block">{subtitle}</div>}
@@ -122,22 +118,22 @@ export function PageHeader({
 export type PageTitleProps = {
   title: ReactNode
   eyebrow?: ReactNode
-  latin?: string
+  inscription?: string
   note?: ReactNode
   actions?: ReactNode
   className?: string
 }
 
-export function PageTitle({ title, eyebrow, latin, note, actions, className }: PageTitleProps) {
+export function PageTitle({ title, eyebrow, inscription, note, actions, className }: PageTitleProps) {
   return (
     <div className={cn('flex flex-wrap items-center justify-between gap-4', className)}>
       <div className="flex min-w-0 flex-col gap-1">
         {eyebrow && <p className="type-note tracking-[0.12em] text-ink-soft">{eyebrow}</p>}
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h1 className="type-h1 text-ink">{title}</h1>
-          {latin && (
+          {inscription && (
             <span aria-hidden="true" className="vedute-inscription vedute-inscription-header">
-              {latin}
+              {inscription}
             </span>
           )}
           {note && <p className="type-note text-chalk-deep">{note}</p>}
