@@ -50,16 +50,20 @@ describe('i18n', () => {
       .filter((file): file is string => typeof file === 'string' && file.endsWith('.rs'))
       .map((file) => readFileSync(resolve(backend, file), 'utf8'))
       .join('\n')
+      // In rustfmt output the impl ends at the next unindented closing brace.
+      .replace(/^impl ApiError \{[\s\S]*?^\}/gm, (block) => block.replaceAll('Self::', 'ApiError::'))
     const codes = new Set<string>(['invalid_name', 'invalid_description'])
     const patterns = [
       /ApiError::(?:bad_request|conflict|forbidden)\(\s*"([a-z][a-z0-9_]+)"/g,
-      /(?:ApiError|Self)::new\(\s*[^,]+,\s*"([a-z][a-z0-9_]+)"/g,
+      /ApiError::new\(\s*[^,]+,\s*"([a-z][a-z0-9_]+)"/g,
       /StatusCode::[A-Z_]+\s*=>\s*\("([a-z][a-z0-9_]+)"/g,
     ]
     for (const pattern of patterns) {
       for (const match of files.matchAll(pattern)) codes.add(match[1]!)
     }
 
+    // Keep checking codes constructed via Self::new inside impl ApiError.
+    expect(codes.has('unauthorized')).toBe(true)
     for (const code of codes) {
       for (const lang of LANGS) {
         expect(dictionaries[lang][`error.${code}`], `${lang}:error.${code}`).toBeTruthy()
