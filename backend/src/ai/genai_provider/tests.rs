@@ -786,3 +786,39 @@ async fn local_request_trace_gets_provider_usage_without_reading_shared_last_usa
         assert_eq!((usage.input, usage.output), (Some(11), Some(7)));
     }
 }
+
+#[tokio::test]
+async fn selection_effort_is_low_only_for_luna_initial_selection() {
+    let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
+    let client = GenaiClient::new().unwrap();
+    let name = "book_recommendations";
+    let luna = "gpt-6-luna";
+    for (model, schema, phase, complete, expected) in [
+        (luna, name, "catalog", false, Some("low")),
+        (luna, name, "catalog", true, None),
+        (luna, name, "external", false, Some("low")),
+        (luna, name, "external", true, None),
+        (MODEL, name, "external", false, None),
+        (luna, name, "proposals", false, None),
+        (luna, "book_recommendation_reasons", "writing", false, None),
+        (luna, "unrelated", "catalog", false, None),
+        (MODEL, name, "catalog", false, None),
+    ] {
+        let p = client.provider(AiTarget::new(
+            Family::OpenAi.adapter(),
+            &endpoint,
+            model,
+            KEY,
+        ));
+        let mut request = json_request();
+        request.name = schema.into();
+        request.input = json!({"phase":phase, "content_search_complete":complete});
+        p.complete_json(request).await.unwrap();
+        let body: Value = serde_json::from_str(&seen.lock().unwrap().last().unwrap().body).unwrap();
+        assert_eq!(
+            body["reasoning_effort"].as_str(),
+            expected,
+            "{model} {schema} {phase} {complete}"
+        );
+    }
+}

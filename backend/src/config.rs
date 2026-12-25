@@ -34,8 +34,14 @@ pub struct Config {
     pub google_books_api_key: Option<String>,
     /// Opt-in recommendation name verification; enabled only with the explicit switch.
     pub brave_book_search_key: Option<String>,
+    pub book_digests: Option<crate::books::recommendations::BookDigests>,
+    pub book_embeddings: Option<crate::ai::embeddings::Embeddings>,
+    pub book_search_fallback: crate::books::web_search::SearchFallback,
     /// Opt-in local recommendation diagnostics; never served through the API.
     pub book_recommendation_diagnostics_dir: Option<PathBuf>,
+    /// Optional comparison modes. Defaults preserve the normal proposal and source order.
+    pub book_proposal_mode: crate::books::recommendations::ProposalMode,
+    pub book_lookup_mode: crate::books::recommendations::LookupMode,
     /// Shared public-book identity records; opt in only after source storage rights are confirmed.
     pub book_verification_cache_ttl: Option<Duration>,
     /// 首次登入即成為管理者的信箱（小寫）。
@@ -136,7 +142,7 @@ fn required(name: &str) -> Result<String, ConfigError> {
         .ok_or_else(|| ConfigError(format!("missing environment variable {name}")))
 }
 
-fn teacher_key_cipher_from_env()
+pub fn teacher_key_cipher_from_env()
 -> Result<Option<Arc<crate::teacher_keys::crypto::KeyCipher>>, ConfigError> {
     match env::var("TEACHER_KEY_ENCRYPTION_KEYS") {
         Ok(v) if !v.trim().is_empty() => crate::teacher_keys::crypto::KeyCipher::parse(&v)
@@ -560,6 +566,7 @@ impl Config {
                 "AI_USAGE_MAX and AI_USAGE_WINDOW_SECS must be at least 1".into(),
             ));
         }
+        let teacher_key_cipher = teacher_key_cipher_from_env()?;
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
             exploration_shadow,
@@ -573,6 +580,8 @@ impl Config {
             exploration_strategy_ab,
             exploration_active_classrooms,
             exploration_dynamic_all,
+            book_proposal_mode: parse_or("BOOK_RECOMMENDATION_PROPOSALS", Default::default())?,
+            book_lookup_mode: parse_or("BOOK_RECOMMENDATION_LOOKUP", Default::default())?,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -598,6 +607,13 @@ impl Config {
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
             google_redirect_url,
+            book_digests: crate::books::recommendations::BookDigests::from_env(
+                teacher_key_cipher.clone(),
+            ),
+            book_embeddings: crate::ai::embeddings::Embeddings::from_env(
+                teacher_key_cipher.clone(),
+            ),
+            book_search_fallback: crate::books::web_search::SearchFallback::from_env(),
             brave_book_search_key: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
                 false,
@@ -743,7 +759,7 @@ impl Config {
             request_timeout: Duration::from_secs(request_timeout_secs),
             demo_mode: env::var("DEMO_MODE").is_ok_and(|v| v == "true"),
             smtp: crate::mail::SmtpConfig::from_env()?,
-            teacher_key_cipher: teacher_key_cipher_from_env()?,
+            teacher_key_cipher,
             classroom_ai_routing: true,
             monitored_services,
             service_probe_interval,
