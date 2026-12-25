@@ -1,10 +1,16 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 const COLOR_CHALK = 'rgb(169, 68, 43)'
 const COLOR_PAPER_DEEP = 'rgb(221, 212, 190)'
 const COLOR_INK_SOFT = 'rgb(74, 64, 56)'
 const TRANSPARENT = 'rgba(0, 0, 0, 0)'
+
+async function openGallery(page: Page) {
+  await page.goto('/__design')
+  // Vite loads the development gallery and its examples through a dynamic import.
+  await expect(page.getByRole('heading', { name: 'Vedute 基礎元件' })).toBeVisible({ timeout: 15_000 })
+}
 
 // Capture the short press state in the browser before its release timer can expire.
 async function quickPress(button: Locator) {
@@ -23,8 +29,7 @@ async function quickPress(button: Locator) {
 }
 
 test('Vedute component states, keyboard and pointer interactions', async ({ page }) => {
-  await page.goto('/__design')
-  await expect(page.getByRole('heading', { name: 'Vedute 基礎元件' })).toBeVisible()
+  await openGallery(page)
 
   const notifications = page.getByRole('switch', { name: '活動通知' })
   await notifications.focus()
@@ -64,7 +69,7 @@ test('Vedute component states, keyboard and pointer interactions', async ({ page
 
 test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.goto('/__design')
+  await openGallery(page)
 
   const field = page.getByRole('textbox', { name: '活動名稱' })
   await field.focus()
@@ -187,7 +192,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
 })
 
 test('Vedute select distinguishes the current value from keyboard focus', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   const trigger = page.getByRole('combobox', { name: '教室' })
   await trigger.click()
   await page.getByRole('option', { name: '倫理學討論室' }).click()
@@ -226,7 +231,7 @@ test('Vedute select distinguishes the current value from keyboard focus', async 
 })
 
 test('Vedute visual baseline and accessibility', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   await page.getByRole('button', { name: '顯示儲存失敗' }).click()
   await expect(page.getByRole('alert').filter({ hasText: '無法載入學生名單。' })).toHaveCSS('font-size', '13px')
   const disabled = page.getByRole('button', { name: '儲存中…' })
@@ -250,7 +255,7 @@ test('Vedute visual baseline and accessibility', async ({ page }) => {
 })
 
 test('Vedute print components interactions, equal card heights, and semantics', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   await expect(page.getByRole('heading', { name: 'Vedute 版畫元件' })).toBeVisible()
 
   const collapseJustice = page.getByRole('button', { name: '收合 2 個版本' })
@@ -313,7 +318,7 @@ test('Vedute print components interactions, equal card heights, and semantics', 
 
 // Tailwind v4 preflight resets <button> to `cursor: default`; Vedute controls set their own (prototypes/c-interior/shared.css .btn / .tab).
 test('Vedute clickable controls show a pointer cursor and disabled ones show not-allowed', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   const pointer = [
     page.getByRole('button', { name: '建立活動', exact: true }),
     page.getByRole('button', { name: '取消', exact: true }),
@@ -336,7 +341,7 @@ test('Vedute clickable controls show a pointer cursor and disabled ones show not
 })
 
 test('Vedute gallery covers validation, empty options and disabled controls', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   await expect(page.getByRole('combobox', { name: '分組' })).toBeDisabled()
   await expect(page.getByRole('combobox', { name: '分組' })).toHaveText('尚無分組')
   await expect(page.getByRole('combobox', { name: '課題' })).toHaveAccessibleDescription('請選擇課題。')
@@ -351,7 +356,7 @@ test('Vedute gallery covers validation, empty options and disabled controls', as
 })
 
 test('Vedute shell navigation stays inside the role preview', async ({ page }) => {
-  await page.goto('/__design')
+  await openGallery(page)
   const shell = page.getByRole('region', { name: 'Vedute 殼層' })
   await shell.getByRole('combobox', { name: '預覽角色' }).click()
   await page.getByRole('option', { name: '教師' }).click()
