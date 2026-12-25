@@ -1,0 +1,124 @@
+name: Release
+
+# 正式部署成功後，建立 GitHub Release（vYYYY.MM.DD，同一天第二版起加 .2、.3），並把映像標上同樣的版本與 latest。
+# 只做紀錄：失敗不影響已完成的部署，修好後用 workflow_dispatch 補建即可。說明見 docs/ops/release-pipeline.md。
+#
+# 為什麼放在 main 並用 GitHub App token：workflow_run 只認預設分支；部署分支含有 main 沒有的 workflow 檔，
+# 在那些 commit 上建 tag 需要 Workflows 權限，GITHUB_TOKEN 沒有。App 與 staging-sync 共用。
+on:
+  workflow_run:
+    workflows: ["Production deploy (msi_cubi)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print the release notes, do not create anything
+        type: boolean
+        default: true
+      deploy_sha:
+        description: Deployed commit (default - the latest successful production deploy)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Create the GitHub Release
+    if: >-
+      github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'deploy/msi-cubi-intel' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    environment:
+      name: staging-sync
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/${{ github.repository }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+      # 補建指定的舊部署時，不把它標成最新版
+      LATEST: ${{ github.event_name == 'workflow_run' || inputs.deploy_sha == '' }}
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.STAGING_SYNC_CLIENT_ID }}
+          private-key: ${{ secrets.STAGING_SYNC_PRIVATE_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Pick the deployed commit
+        id: deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          INPUT_SHA: ${{ inputs.deploy_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == workflow_run ]]; then
+            sha="$RUN_SHA"; url="$RUN_URL"
+          else
+            read -r sha url < <(gh api "repos/$REPO/actions/workflows/prod-deploy.yml/runs?branch=deploy%2Fmsi-cubi-intel&event=push&status=success&per_page=1${INPUT_SHA:+&head_sha=$INPUT_SHA}" \
+              --jq '.workflow_runs[0] | select(. != null) | [.head_sha, .html_url] | @tsv') || true
+          fi
+          [[ "${sha:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::找不到成功的正式部署（指定的 commit：${INPUT_SHA:-無}）"; exit 1; }
+          { echo "sha=$sha"; echo "url=$url"; } >>"$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find the deployed image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.deploy.outputs.sha }}
+        run: |
+          set -euo pipefail
+          digest=$(docker buildx imagetools inspect "$IMAGE:sha-$SHA" --format '{{.Manifest.Digest}}' 2>/dev/null) || digest=""
+          if [[ -z "$digest" ]]; then
+            echo "::warning::sha-$SHA 沒有 GHCR 映像（主機自行建置的部署），Release 不列映像。"
+            exit 0
+          fi
+          gh attestation verify "oci://$IMAGE@$digest" --repo "$REPO" \
+            --signer-workflow "$REPO/.github/workflows/image.yml" \
+            --source-ref refs/heads/deploy/msi-cubi-intel --source-digest "$SHA" --deny-self-hosted-runners
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Create the release
+        id: release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          DEPLOY_SHA: ${{ steps.deploy.outputs.sha }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          IMAGE_REF: ${{ steps.image.outputs.digest && format('{0}@{1}', env.IMAGE, steps.image.outputs.digest) || '' }}
+          RESULT_FILE: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          .github/scripts/create-release.sh
+          [[ ! -f "$RESULT_FILE" ]] || cat "$RESULT_FILE" >>"$GITHUB_OUTPUT"
+      - name: Tag the image with the version
+        if: steps.release.outputs.tag != '' && steps.image.outputs.digest != ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tags=(-t "$IMAGE:$TAG")
+          if [[ "$LATEST" == true ]]; then tags+=(-t "$IMAGE:latest"); fi
+          docker buildx imagetools create --prefer-index=false "${tags[@]}" "$IMAGE@$DIGEST"

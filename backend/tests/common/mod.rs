@@ -22,6 +22,7 @@ use socrates_chat_backend::{
         AiChunk, AiError, AiProvider, AiRequest, AiStream, ReplySchema, StructuredCompletion,
         StructuredRequest,
     },
+    api_limit::ApiLimits,
     app,
     auth::identity::{AuthRequest, Identity, IdentityError, IdentityProvider},
     config::Config,
@@ -80,6 +81,17 @@ impl IdentityProvider for FakeIdentity {
     }
 }
 
+/// 不會擋下任何請求的頻率與並發上限，給大量送請求的負載測試與 fuzzing 用。
+pub fn unlimited_api() -> ApiLimits {
+    ApiLimits {
+        ip_burst: u32::MAX,
+        ip_per_second: u32::MAX,
+        user_burst: u32::MAX,
+        user_per_second: u32::MAX,
+        max_concurrent: usize::MAX,
+    }
+}
+
 pub fn test_config() -> Config {
     Config {
         exploration_shadow: false,
@@ -98,7 +110,12 @@ pub fn test_config() -> Config {
         google_translation_api_key: None,
         google_books_api_key: None,
         brave_book_search_key: None,
+        book_embeddings: None,
+        book_digests: None,
+        book_search_fallback: Default::default(),
         book_recommendation_diagnostics_dir: None,
+        book_proposal_mode: Default::default(),
+        book_lookup_mode: Default::default(),
         book_verification_cache_ttl: None,
         admin_emails: vec!["admin@example.com".to_string()],
         admin_initial_password: None,
@@ -108,6 +125,7 @@ pub fn test_config() -> Config {
         login_rate_burst: socrates_chat_backend::auth::login_rate_limit::DEFAULT_BURST,
         login_rate_replenish: socrates_chat_backend::auth::login_rate_limit::DEFAULT_REPLENISH,
         ai_usage_max: 1000,
+        api_limits: ApiLimits::default(),
         ai_usage_window: Duration::from_secs(3600),
         frontend_dir: None,
         openai_keys: Arc::new(KeyPool::new(vec!["test-key".to_string()]).unwrap()),
@@ -323,6 +341,10 @@ fn alive_tasks() -> usize {
 }
 
 pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
+    wait_until_connections_blocked_on_lock(pool, 1).await;
+}
+
+pub async fn wait_until_connections_blocked_on_lock(pool: &PgPool, n: i64) {
     for _ in 0..1000 {
         let blocked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
@@ -331,12 +353,12 @@ pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
         .fetch_one(pool)
         .await
         .unwrap();
-        if blocked > 0 {
+        if blocked >= n {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("沒有任何連線卡在鎖上");
+    panic!("卡在鎖上的連線不到 {n} 條");
 }
 
 pub async fn wait_for_job(app: &Router, cookie: &str, id: &str) -> Value {

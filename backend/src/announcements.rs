@@ -26,6 +26,7 @@ use crate::{
     auth::RequireAdmin,
     catalog::nullable,
     error::ApiError,
+    pagination::DbTime,
 };
 
 const KINDS: [&str; 2] = ["general", "downtime"];
@@ -357,6 +358,12 @@ fn check_kind(kind: &str) -> Result<(), ApiError> {
 }
 
 fn check_period(starts: DateTime<Utc>, ends: Option<DateTime<Utc>>) -> Result<(), ApiError> {
+    if DbTime::try_from(starts).is_err() {
+        return Err(ApiError::bad_request(
+            "invalid_period",
+            "開始時間超出可用範圍",
+        ));
+    }
     if ends.is_some_and(|e| e <= starts) {
         return Err(ApiError::bad_request(
             "invalid_period",

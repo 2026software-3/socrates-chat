@@ -132,6 +132,8 @@ pub(crate) struct ClaimGroupView {
     /// 群組名稱（AI 命名，用對話語言）；`other` 為 `true` 時沒有名稱，前端顯示「其他」
     name: Option<String>,
     other: bool,
+    /// 「未明確表態」群（三種語言都算）：不併入「其他」，這些人已算在 `students_without_position`，不可重複加總
+    no_position: bool,
     count: i64,
     /// 這群人的核心理由（AI 總結的文字，不含姓名與對話原文），最多 5 則、去重
     reasons: Vec<String>,
@@ -157,7 +159,7 @@ pub(crate) struct TopicDistribution {
     students_participating: i64,
     /// 總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。
     students_without_position: i64,
-    /// 主張群依人數排序，超過六群後併入其他。
+    /// 主張群依人數排序，超過六群後併入其他；「未明確表態」群排在最後，不佔六群名額。
     claims: Vec<ClaimGroupView>,
     /// 有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。
     ungrouped: i64,
@@ -280,14 +282,15 @@ pub(crate) async fn class(
         if no_position {
             topic.without_position.insert(r.user_id);
         }
-        if let Some(name) = &r.group_name {
-            topic
+        // 主張和群組對不上時以主張為準，每場只算在一段：未表態者不留在實質主張群，未表態群裡的實質主張視為尚未分組。
+        match &r.group_name {
+            Some(name) if crate::ai::is_no_clear_claim(name) == no_position => topic
                 .groups
                 .entry(name.clone())
                 .or_default()
-                .add(r.reasons.as_deref());
-        } else if !no_position {
-            topic.ungrouped += 1;
+                .add(r.reasons.as_deref()),
+            _ if !no_position => topic.ungrouped += 1,
+            _ => {}
         }
     }
     let mut by_activity: BTreeMap<Uuid, ActivityDistribution> = BTreeMap::new();
@@ -358,31 +361,38 @@ impl TopicAcc {
     fn finish(self, topic_id: Uuid) -> TopicDistribution {
         let mut groups: Vec<(String, GroupAcc)> = self.groups.into_iter().collect();
         groups.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0)));
-        let mut claims: Vec<ClaimGroupView> = Vec::new();
+        let (no_position, stated): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .partition(|(name, _)| crate::ai::is_no_clear_claim(name));
+        let named = |no_position: bool| {
+            move |(name, g): (String, GroupAcc)| ClaimGroupView {
+                name: Some(name),
+                other: false,
+                no_position,
+                count: g.count,
+                reasons: g.reasons,
+            }
+        };
+        let mut stated = stated.into_iter();
+        let mut claims: Vec<ClaimGroupView> =
+            stated.by_ref().take(MAX_GROUPS).map(named(false)).collect();
         let mut rest = GroupAcc::default();
-        for (i, (name, g)) in groups.into_iter().enumerate() {
-            if i < MAX_GROUPS {
-                claims.push(ClaimGroupView {
-                    name: Some(name),
-                    other: false,
-                    count: g.count,
-                    reasons: g.reasons,
-                });
-            } else {
-                rest.count += g.count;
-                for r in g.reasons {
-                    rest.push_reason(Some(&r));
-                }
+        for (_, g) in stated {
+            rest.count += g.count;
+            for r in g.reasons {
+                rest.push_reason(Some(&r));
             }
         }
         if rest.count > 0 {
             claims.push(ClaimGroupView {
                 name: None,
                 other: true,
+                no_position: false,
                 count: rest.count,
                 reasons: rest.reasons,
             });
         }
+        claims.extend(no_position.into_iter().map(named(true)));
         TopicDistribution {
             topic_id,
             title: self.title,

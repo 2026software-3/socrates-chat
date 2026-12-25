@@ -34,8 +34,14 @@ pub struct Config {
     pub google_books_api_key: Option<String>,
     /// Opt-in recommendation name verification; enabled only with the explicit switch.
     pub brave_book_search_key: Option<String>,
+    pub book_digests: Option<crate::books::recommendations::BookDigests>,
+    pub book_embeddings: Option<crate::ai::embeddings::Embeddings>,
+    pub book_search_fallback: crate::books::web_search::SearchFallback,
     /// Opt-in local recommendation diagnostics; never served through the API.
     pub book_recommendation_diagnostics_dir: Option<PathBuf>,
+    /// Optional comparison modes. Defaults preserve the normal proposal and source order.
+    pub book_proposal_mode: crate::books::recommendations::ProposalMode,
+    pub book_lookup_mode: crate::books::recommendations::LookupMode,
     /// Shared public-book identity records; opt in only after source storage rights are confirmed.
     pub book_verification_cache_ttl: Option<Duration>,
     /// 首次登入即成為管理者的信箱（小寫）。
@@ -54,6 +60,7 @@ pub struct Config {
     /// 每位使用者在一個滑動時間窗內最多可觸發幾次 AI 呼叫（`AI_USAGE_MAX`、`AI_USAGE_WINDOW_SECS`）。
     /// 計入使用者按下去才發生的呼叫：對話回覆、語音辨識與合成、教師翻譯總結與重新分組。
     pub ai_usage_max: usize,
+    pub api_limits: crate::api_limit::ApiLimits,
     pub ai_usage_window: Duration,
     /// 前端建置產物目錄（`frontend/dist`）；設定後由後端同網域提供。
     pub frontend_dir: Option<std::path::PathBuf>,
@@ -135,7 +142,7 @@ fn required(name: &str) -> Result<String, ConfigError> {
         .ok_or_else(|| ConfigError(format!("missing environment variable {name}")))
 }
 
-fn teacher_key_cipher_from_env()
+pub fn teacher_key_cipher_from_env()
 -> Result<Option<Arc<crate::teacher_keys::crypto::KeyCipher>>, ConfigError> {
     match env::var("TEACHER_KEY_ENCRYPTION_KEYS") {
         Ok(v) if !v.trim().is_empty() => crate::teacher_keys::crypto::KeyCipher::parse(&v)
@@ -232,6 +239,30 @@ pub fn validate_google_redirect_url(
         )));
     }
     Ok(())
+}
+
+fn api_limits() -> Result<crate::api_limit::ApiLimits, ConfigError> {
+    let default = crate::api_limit::ApiLimits::default();
+    let limits = crate::api_limit::ApiLimits {
+        ip_burst: parse_or("API_RATE_IP_BURST", default.ip_burst)?,
+        ip_per_second: parse_or("API_RATE_IP_PER_SECOND", default.ip_per_second)?,
+        user_burst: parse_or("API_RATE_USER_BURST", default.user_burst)?,
+        user_per_second: parse_or("API_RATE_USER_PER_SECOND", default.user_per_second)?,
+        max_concurrent: parse_or("API_MAX_CONCURRENT", default.max_concurrent)?,
+    };
+    if limits.ip_burst == 0
+        || limits.ip_per_second == 0
+        || limits.user_burst == 0
+        || limits.user_per_second == 0
+        || limits.max_concurrent == 0
+    {
+        return Err(ConfigError(
+            "API_RATE_IP_BURST, API_RATE_IP_PER_SECOND, API_RATE_USER_BURST, \
+             API_RATE_USER_PER_SECOND and API_MAX_CONCURRENT must be at least 1"
+                .into(),
+        ));
+    }
+    Ok(limits)
 }
 
 pub fn validate_turns(wrap_up_turn: u32, max_turns: u32) -> Result<(), ConfigError> {
@@ -535,6 +566,7 @@ impl Config {
                 "AI_USAGE_MAX and AI_USAGE_WINDOW_SECS must be at least 1".into(),
             ));
         }
+        let teacher_key_cipher = teacher_key_cipher_from_env()?;
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
             exploration_shadow,
@@ -548,6 +580,8 @@ impl Config {
             exploration_strategy_ab,
             exploration_active_classrooms,
             exploration_dynamic_all,
+            book_proposal_mode: parse_or("BOOK_RECOMMENDATION_PROPOSALS", Default::default())?,
+            book_lookup_mode: parse_or("BOOK_RECOMMENDATION_LOOKUP", Default::default())?,
             book_verification_cache_ttl: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_SHARED_VERIFICATION",
                 false,
@@ -573,6 +607,13 @@ impl Config {
             google_client_id: required("GOOGLE_CLIENT_ID")?,
             google_client_secret: required("GOOGLE_CLIENT_SECRET")?,
             google_redirect_url,
+            book_digests: crate::books::recommendations::BookDigests::from_env(
+                teacher_key_cipher.clone(),
+            ),
+            book_embeddings: crate::ai::embeddings::Embeddings::from_env(
+                teacher_key_cipher.clone(),
+            ),
+            book_search_fallback: crate::books::web_search::SearchFallback::from_env(),
             brave_book_search_key: if parse_or::<bool>(
                 "BOOK_RECOMMENDATION_WEB_VERIFICATION",
                 false,
@@ -613,6 +654,7 @@ impl Config {
             login_rate_burst,
             login_rate_replenish: Duration::from_secs(login_rate_replenish_secs),
             ai_usage_max,
+            api_limits: api_limits()?,
             ai_usage_window: Duration::from_secs(ai_usage_window_secs),
             frontend_dir: env::var("FRONTEND_DIR")
                 .ok()
@@ -717,7 +759,7 @@ impl Config {
             request_timeout: Duration::from_secs(request_timeout_secs),
             demo_mode: env::var("DEMO_MODE").is_ok_and(|v| v == "true"),
             smtp: crate::mail::SmtpConfig::from_env()?,
-            teacher_key_cipher: teacher_key_cipher_from_env()?,
+            teacher_key_cipher,
             classroom_ai_routing: true,
             monitored_services,
             service_probe_interval,
@@ -919,6 +961,57 @@ mod tests {
         assert!(validate_dynamic_all(false, true).is_ok());
         assert!(validate_dynamic_all(false, false).is_ok());
         assert!(validate_dynamic_all(true, true).is_err());
+    }
+
+    #[test]
+    fn api_limits_come_from_the_environment_and_reject_zero() {
+        const CHILD: &str = "SOCRATES_API_LIMITS_TEST_CHILD";
+        const NAMES: [&str; 5] = [
+            "API_RATE_IP_BURST",
+            "API_RATE_IP_PER_SECOND",
+            "API_RATE_USER_BURST",
+            "API_RATE_USER_PER_SECOND",
+            "API_MAX_CONCURRENT",
+        ];
+        match env::var(CHILD).as_deref() {
+            Ok("values") => {
+                let limits = api_limits().unwrap();
+                assert_eq!(
+                    limits,
+                    crate::api_limit::ApiLimits {
+                        ip_burst: 1,
+                        ip_per_second: 2,
+                        user_burst: 3,
+                        user_per_second: 4,
+                        max_concurrent: 5,
+                    }
+                );
+                return;
+            }
+            Ok("zero") => {
+                assert!(api_limits().is_err());
+                return;
+            }
+            _ => {}
+        }
+        let run = |mode: &str, vars: Vec<(&str, String)>| {
+            let status = std::process::Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "config::tests::api_limits_come_from_the_environment_and_reject_zero",
+                ])
+                .env_clear()
+                .env(CHILD, mode)
+                .envs(vars)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{mode}");
+        };
+        let numbered = NAMES.iter().zip(1..).map(|(n, v)| (*n, v.to_string()));
+        run("values", numbered.collect());
+        for name in NAMES {
+            run("zero", vec![(name, "0".into())]);
+        }
     }
 
     #[test]

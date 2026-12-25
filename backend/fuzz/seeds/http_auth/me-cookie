@@ -1,0 +1,3 @@
+GET /api/me
+a=b; session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; session="x"
+
