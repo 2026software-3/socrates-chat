@@ -1,8 +1,37 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
+
+/// PostgreSQL 的 timestamptz 最早能存的時間：西元前 4714 年 11 月 24 日 00:00 UTC（格里曆）。
+/// 晚的一端不必檢查：chrono 能表示的最晚時間仍在資料庫範圍內。
+const EARLIEST_DB_TIMESTAMP: i64 = -210_866_803_200;
+
+/// 資料庫存得下的時間。查詢條件與游標的時間都用這個型別，超出範圍的值在解析時就被拒絕。
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Deserialize, Serialize, sqlx::Type)]
+#[serde(try_from = "DateTime<Utc>")]
+#[sqlx(transparent)]
+pub struct DbTime(DateTime<Utc>);
+
+impl DbTime {
+    /// 只給系統自己產生或從資料庫讀出的時間用，這些一定在範圍內。
+    pub fn trusted(time: DateTime<Utc>) -> Self {
+        Self(time)
+    }
+}
+
+impl TryFrom<DateTime<Utc>> for DbTime {
+    type Error = &'static str;
+
+    fn try_from(time: DateTime<Utc>) -> Result<Self, Self::Error> {
+        if time.timestamp() < EARLIEST_DB_TIMESTAMP {
+            return Err("time is before the earliest supported date");
+        }
+        Ok(Self(time))
+    }
+}
 
 #[derive(Default, Deserialize)]
 pub struct Pagination {

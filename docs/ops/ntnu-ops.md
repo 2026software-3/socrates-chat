@@ -51,7 +51,7 @@ staging：同一條 tunnel → staging-proxy:80 → staging-app:3000 → staging
 
 - `staging-proxy` 同時加入 `socrates-ntnu_default`，讓正式的 `cloudflared` 連得到它。它不叫 `proxy`，避免 Docker DNS 把正式網路裡的 `app` 解析到 staging。
 - 各網段不能重疊。
-- `app` 與 `staging-app` 的固定位址讓 Pingap 不會因為 DNS 快取而連到舊 IP（見 §6）。
+- `app` 與 `staging-app` 的固定位址由代理的 `extra_hosts` 引用，Pingap 不查 Docker DNS（見 §6）。
 
 ### 公開網址與 DNS
 
@@ -237,7 +237,7 @@ docker compose $F --profile app --profile cascade --profile proxy --profile tunn
 
 ### 固定位址與不要重建 default 網路
 
-- `app` 與 `staging-app` 用 `ipv4_address` 固定在各自的 edge 網路上。Pingap 沿用 DNS 記錄的 TTL（Docker 內建 DNS 是 600 秒），app 換 IP 後代理要數分鐘才跟上；固定位址後重建 `app` 不影響代理。其他容器只從 `ip_range` 配置，不會佔用它。
+- `app` 與 `staging-app` 用 `ipv4_address` 固定在各自的 edge 網路上。代理以 `extra_hosts` 把 `app`（staging 是 `staging-app`）對應到這個位址，不查 Docker DNS，所以先啟動代理、或重建 `app` 都不受影響；要改位址時，兩個容器都要重建。其他容器只從 `ip_range` 配置，不會佔用它。
 - **不要在 `docker-compose.yml` 對 `default` 網路加 `ipam`、`labels`、`driver_opts`。** 任何一項都會讓 compose 判定網路設定有變而重建它，會發生三件事：
   1. 重建網路要先停掉所有接在上面的容器，整個正式環境停止再啟動。
   2. 接在網路上的外部容器（`staging-proxy`）會擋住網路移除，正式環境整個停著。

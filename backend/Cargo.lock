@@ -3456,6 +3456,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "genai",
+ "governor",
  "hanconv",
  "http-body-util",
  "lettre",
