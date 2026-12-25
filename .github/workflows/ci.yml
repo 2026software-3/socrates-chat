@@ -59,7 +59,7 @@ jobs:
           if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             frontend=true
           fi
-          if grep -qE '^(\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$|scripts/(db-access|security-scan)/)' <<< "$files"; then
+          if grep -qE '^(Dockerfile$|\.dockerignore$|\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$|scripts/(db-access|security-scan)/)' <<< "$files"; then
             scripts=true
           fi
 
@@ -288,7 +288,7 @@ jobs:
           retention-days: 14
 
   scripts:
-    name: Scripts (project-status, staging-sync, staging-promote, staging-bot-mention, commitlint, db-access tests)
+    name: Scripts (project-status, staging-sync, staging-promote, staging-bot-mention, image-reuse, create-release, commitlint, db-access tests)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
@@ -299,6 +299,8 @@ jobs:
       - run: .github/scripts/staging-conflict-check.test.sh
       - run: .github/scripts/staging-promote.test.sh
       - run: .github/scripts/staging-bot-mention.test.sh
+      - run: .github/scripts/image-reuse.test.sh
+      - run: .github/scripts/create-release.test.sh
       - run: .github/scripts/commitlint-config.test.sh
       - run: .github/scripts/maintainers.test.sh
       - run: bash scripts/db-access/test-db-access.sh
