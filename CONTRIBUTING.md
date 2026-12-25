@@ -103,7 +103,7 @@
 - 「明確不包含」：哪些不要做；
 - 「相依」：前置是否真的都完成了。
 
-讀完仍不清楚，或發現規格沒定義到的情況，**先在 Issue 留言問**，不要自行假設（見[常見問題](#常見問題)）。
+讀完仍不清楚，或發現規格沒定義到的情況，在 Issue 留言問，並依[常見問題](#常見問題)的做法先繼續。
 
 **4. 開分支**
 
@@ -332,7 +332,7 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
 ### 相依（blocked-by）
 
 - 以 GitHub 原生的 blocked-by 標示，放在最細的層級。
-- **被 block 的 Issue，要等所有前置都關閉後才能開始。** 在 Issue 右側的 Relationships 可以看到它被哪些 Issue 擋住。
+- **被 block 的 Issue，要等所有前置都關閉後才能合併。** 不受前置影響的部分可以先做。 在 Issue 右側的 Relationships 可以看到它被哪些 Issue 擋住。
 
 ### Milestone
 
@@ -474,7 +474,7 @@ NTNU 試用環境自 **2026-11-07** 起視為正式環境，裡面的資料要�
 以 `docs/specs/` 為準，並在 Issue 留言告知，讓維護者修正 Issue。
 
 **做到一半，發現規格沒有定義某種情況？**
-不要自行決定。在 Issue 留言描述情況；若需要需求方決定，由維護者開規格 Issue 或更新既有的規格 Issue。其餘部分可以先做，未定義的部分在 PR 中標示為待確認。
+不用停工。先採用影響最小、容易改回來的暫定做法，在 PR 標示為待確認並列出替代方案；若需要需求方決定，由維護者開規格 Issue 或更新既有的規格 Issue，確認前不合併受影響的部分。會影響資料可見範圍、無法復原或推翻已確認決策的，要先問。
 
 **CI 的 commitlint 失敗了？**
 代表有 commit 訊息不符合格式。若是最近一個 commit 且還沒被別人拉取，可以 `git commit --amend` 修改訊息後 `git push --force-with-lease`（**只能對自己的分支這樣做**）。不確定怎麼修時，請詢問維護者。
