@@ -172,7 +172,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     const project = testInfo.project.name
     if (project === 'desktop') return
 
-    await loginAs('student') // 入口有動畫時表單要等故事走到登入才能填，所以登入後才開動畫
+    await loginAs('student')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
 
