@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { classroom, ROOM_A, ROOM_B, student } from '@/features/teacher/test-helpers'
-import type { Roles, Activity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
+import type { Roles, ListedActivity, ActivityDistribution, ClaimGroup, ClassDashboard, TeacherSummary } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
@@ -22,7 +22,7 @@ const distribution = (over: Partial<ActivityDistribution['topics'][number]> = {}
   activity_id: ACT,
   title: '第一週討論',
   completed: 20,
-  topics: [{ topic_id: 't1', title: '電車難題', completed: 20, claims: [
+  topics: [{ topic_id: 't1', title: '電車難題', completed: 20, students_participating: 20, students_without_position: 0, claims: [
     group('拉桿', 12, { reasons: ['救五人比救一人重要', '結果最重要'] }),
     group('不拉桿', 6, { reasons: ['不能把人當工具'] }),
     { ...group('', 2), name: null, other: true },
@@ -40,7 +40,9 @@ const dashboard: ClassDashboard = {
   activities: [distribution()],
 }
 
-const activity: Activity = {
+const activity: ListedActivity = {
+  students_participating: 12,
+  students_total: 30,
   id: ACT,
   title: '第一週討論',
   description: '電車難題',
@@ -565,8 +567,8 @@ describe('activity claim distribution', () => {
 
   it('shows separate ordered sections for every topic, including an empty topic', async () => {
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [
-      { topic_id: 't2', title: '第二題', completed: 2, claims: [group('第二題主張', 2)], ungrouped: 0 },
-      { topic_id: 't1', title: '第一題', completed: 0, claims: [], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 2, students_participating: 2, students_without_position: 0, claims: [group('第二題主張', 2)], ungrouped: 0 },
+      { topic_id: 't1', title: '第一題', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0 },
     ] }] })
     renderAt(path)
     await screen.findByRole('heading', { name: '第二題' })
@@ -578,8 +580,8 @@ describe('activity claim distribution', () => {
   it('confirms and regroups only the selected topic when several topics have claims', async () => {
     let body: unknown
     mockApi({ ...dashboard, activities: [{ activity_id: ACT, title: '第一週討論', completed: 2, topics: [
-      { topic_id: 't1', title: '第一題', completed: 1, claims: [group('甲', 1)], ungrouped: 0 },
-      { topic_id: 't2', title: '第二題', completed: 1, claims: [group('乙', 1)], ungrouped: 0 },
+      { topic_id: 't1', title: '第一題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('甲', 1)], ungrouped: 0 },
+      { topic_id: 't2', title: '第二題', completed: 1, students_participating: 1, students_without_position: 0, claims: [group('乙', 1)], ungrouped: 0 },
     ] }] })
     server.use(http.post('/api/dashboard/class/regroup', async ({ request }) => {
       body = await request.json()
@@ -683,7 +685,7 @@ describe('Vedute argument distribution', () => {
 
   it('uses a Vedute chart for the selected activity and keeps each topic’s data separate', async () => {
     const first = distribution({ ungrouped: 3 }).topics[0]!
-    const second = { topic_id: 't2', title: '合成第二題', completed: 0, claims: [], ungrouped: 0 }
+    const second = { topic_id: 't2', title: '合成第二題', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0 }
     mockApi({ ...dashboard, activities: [
       { ...distribution(), topics: [first, second] },
       { activity_id: 'other-activity', title: '另一活動', completed: 7, topics: [

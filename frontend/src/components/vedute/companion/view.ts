@@ -30,7 +30,7 @@ export function createView(canvas: HTMLCanvasElement) {
     draw(width: number, height: number, angle: number, { bust = false } = {}) {
       const theta = companion.root.rotation.y - (angle * Math.PI) / 180
       const center = bust ? 2.5 : 2.3
-      camera.position.set(Math.sin(theta) * 9.77, center + 0.75, Math.cos(theta) * 9.77)
+      camera.position.set(Math.sin(theta) * 10.26, center + 0.75, Math.cos(theta) * 10.26)
       camera.lookAt(0, center, 0)
       camera.aspect = width / height
       camera.zoom = bust ? 1.1 : Math.min(1, camera.aspect / 0.62)

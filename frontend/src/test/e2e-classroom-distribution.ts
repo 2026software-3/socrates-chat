@@ -9,7 +9,7 @@ import {
 } from './e2e-classroom-distribution-data'
 
 const firstTopic: TopicDistribution = {
-  topic_id: DISTRIBUTION_TOPIC, title: '電車難題', completed: 12, ungrouped: 2,
+  topic_id: DISTRIBUTION_TOPIC, title: '電車難題', completed: 12, students_participating: 12, students_without_position: 0, ungrouped: 2,
   claims: [
     { name: LONG_CLAIM, other: false, count: 6, reasons: [LONG_REASON, '合成理由：也要衡量對其他人的影響。'] },
     { name: '優先保護個人權利', other: false, count: 3, reasons: ['合成理由：尊重每個人的選擇。'] },
@@ -17,12 +17,12 @@ const firstTopic: TopicDistribution = {
   ],
 }
 const secondTopic: TopicDistribution = {
-  topic_id: '00000000-0000-4000-8000-000000000321', title: '自由意志與責任', completed: 0, claims: [], ungrouped: 0,
+  topic_id: '00000000-0000-4000-8000-000000000321', title: '自由意志與責任', completed: 0, students_participating: 0, students_without_position: 0, claims: [], ungrouped: 0,
 }
 const activities: ActivityDistribution[] = [
   { activity_id: DISTRIBUTION_ACTIVITY, title: ACTIVITY_TITLES.published, completed: 12, topics: [firstTopic, secondTopic] },
   { activity_id: OTHER_ACTIVITY, title: ACTIVITY_TITLES.closed, completed: 4, topics: [{
-    ...firstTopic, completed: 4, ungrouped: 0, claims: [{ name: '另一活動的合成主張', other: false, count: 4, reasons: [] }],
+    ...firstTopic, completed: 4, students_participating: 4, students_without_position: 0, ungrouped: 0, claims: [{ name: '另一活動的合成主張', other: false, count: 4, reasons: [] }],
   }] },
 ]
 

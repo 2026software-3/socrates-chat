@@ -32,7 +32,7 @@ use crate::{
     classrooms::{ClassroomFilter, filtered_classroom},
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity},
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
     points,
     summary::translation::{via_ai, via_google},
 };
@@ -936,7 +936,7 @@ pub(crate) async fn list(
         search,
         fingerprint,
     } = query.filters(classroom)?;
-    let cursor: Option<(DateTime<Utc>, Uuid, String)> = query.page.cursor(CURSOR_KIND)?;
+    let cursor: Option<(DbTime, Uuid, String)> = query.page.cursor(CURSOR_KIND)?;
     if cursor.as_ref().is_some_and(|c| c.2 != fingerprint) {
         return Err(ApiError::invalid_cursor());
     }

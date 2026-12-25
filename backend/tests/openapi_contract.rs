@@ -407,7 +407,15 @@ fn dashboard_contract_scopes_distributions_and_regroup_to_activity_topics() {
     assert!(activity["topics"].is_object());
     assert!(activity.get("claims").is_none());
     let topic = &schemas["TopicDistribution"]["properties"];
-    for field in ["topic_id", "title", "completed", "claims", "ungrouped"] {
+    for field in [
+        "topic_id",
+        "title",
+        "completed",
+        "students_participating",
+        "students_without_position",
+        "claims",
+        "ungrouped",
+    ] {
         assert!(
             topic[field].is_object(),
             "missing TopicDistribution.{field}"

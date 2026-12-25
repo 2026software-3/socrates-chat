@@ -15,6 +15,9 @@ const existing: Classroom = {
   is_archived: false,
   updated_at: '2026-10-01T00:00:00Z',
   ai_model_missing: false,
+  student_count: 0,
+  active_activity_count: 0,
+  next_closes_at: null,
 }
 const counts = { student_count: 0, joined_count: 0, never_logged_in_count: 0 }
 
