@@ -74,11 +74,67 @@
           "origin"
         ]
       }
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "original",
+              "current"
+            ]
+          },
+          "root_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "root_id"
+        ]
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from_root": {
+            "type": "string"
+          },
+          "to_root": {
+            "type": "string"
+          },
+          "source_round": {
+            "type": "integer"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_root",
+          "to_root",
+          "source_round",
+          "evidence",
+          "label"
+        ]
+      }
     }
   },
   "required": [
     "topic_id",
     "title",
-    "nodes"
+    "nodes",
+    "views",
+    "transitions"
   ]
 }

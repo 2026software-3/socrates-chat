@@ -21,7 +21,6 @@ fn name() -> VerifiedName {
         author: "Synthetic Author".into(),
         isbn: Some("9780306406157".into()),
         source_url: Some("https://example.test/book".into()),
-        quote: Some("合成書的正式名稱 Synthetic Author 9780306406157".into()),
     }
 }
 fn edition(id: &str, isbn: &str) -> RecommendationEdition {
@@ -91,7 +90,6 @@ async fn the_same_provider_id_cannot_override_conflicting_verified_isbns(pool: P
     let first_name = name();
     let mut second_name = name();
     second_name.isbn = Some("9783161484100".into());
-    second_name.quote = Some("合成書的正式名稱 Synthetic Author 9783161484100".into());
     let first = [edition("synthetic-same-id", "9780306406157")];
     let second = [edition("synthetic-same-id", "9783161484100")];
     let ttl = Duration::from_secs(86400);

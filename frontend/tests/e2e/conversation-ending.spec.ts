@@ -175,3 +175,16 @@ test('a refused end keeps the confirmation and never shows completion', async ({
   await expect(end).toBeFocused()
   await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
 })
+
+test('a saved argument tree connects the two positions and reveals the change evidence', async ({ page }) => {
+  await page.goto('/conversations/dialogue-shift')
+  await page.getByRole('button', { name: '查看摘要' }).click()
+  await page.getByRole('button', { name: '查看邏輯樹' }).click()
+  const tree = page.getByRole('dialog', { name: '邏輯樹' })
+  await expect(tree.getByRole('region', { name: '原先立場' })).toContainText('原本主張拉桿')
+  await expect(tree.getByRole('region', { name: '目前立場' })).toContainText('目前主張不拉桿')
+  const transition = tree.getByTestId('argument-tree-transition')
+  await transition.getByText(/從拉桿改為不拉桿/).click()
+  await expect(transition.getByText('後來我決定不拉桿，因為我不願主動改變方向。')).toBeVisible()
+  await expectNoA11yViolations(page)
+})

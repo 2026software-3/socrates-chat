@@ -1,0 +1,123 @@
+name: Fuzzing
+
+# 每晚對 main 的後端做短時間 fuzzing；也可手動執行。PR 只有改到 fuzzing 本身時才跑，每個 target 縮短為 60 秒。
+# 不擋合併：不在 CI Gate，也不要設為 required status check。說明見 backend/fuzz/README.md。
+on:
+  schedule:
+    - cron: "41 19 * * *" # 台北時間 03:41
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 每個 target 的秒數
+        default: "300"
+  pull_request:
+    paths:
+      - "backend/fuzz/**"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: cargo-fuzz (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: backend/fuzz
+    env:
+      CARGO_TERM_COLOR: always
+      DATABASE_URL: postgres://socrates:socrates@localhost:5432/socrates
+      SECONDS_PER_TARGET: ${{ inputs.seconds || (github.event_name == 'pull_request' && '60') || '300' }}
+    steps:
+      - name: Start Postgres (no fsync, tmpfs)
+        working-directory: .
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_USER=socrates -e POSTGRES_PASSWORD=socrates -e POSTGRES_DB=socrates \
+            -p 127.0.0.1:5432:5432 postgres:16 \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # rustup installs the toolchain pinned in backend/rust-toolchain.toml
+      - run: rustup show active-toolchain || rustup toolchain install
+      # run.sh 也會複製；先放好，clippy 與快取才用同一份依賴版本
+      - run: cp ../Cargo.lock Cargo.lock
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend/fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: Format and lint the fuzz crate
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: Wait for Postgres
+        run: |
+          for _ in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
+          docker logs pg; exit 1
+      # 接續前一晚找到的輸入，而不是每晚從種子重來
+      - name: Restore the corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Fuzz every target
+        run: ./run.sh "$SECONDS_PER_TARGET"
+      - name: Save the corpus
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: backend/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Fuzzing findings'
+            if [ -s artifacts/findings.md ]; then cat artifacts/findings.md; else echo 'none'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: backend/fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  issue:
+    name: Open or update the findings issue
+    needs: fuzz
+    if: always() && github.event_name == 'schedule' && needs.fuzz.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 編譯失敗時沒有 artifact，仍要開 issue
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: fuzz-crashes
+          path: crashes
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/report-nightly.sh "[Fuzz] 夜間 fuzzing 有新發現" crashes/findings.md

@@ -42,7 +42,10 @@ jobs:
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_branch == 'deploy/msi-cubi-staging' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
-    environment: staging-sync
+    # 這個 environment 只用來保管私鑰，不是部署：不建立 deployment 紀錄，Deployments 頁才只剩真正的部署
+    environment:
+      name: staging-sync
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

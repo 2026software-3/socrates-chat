@@ -68,9 +68,10 @@ SQL
 echo "→ 匯入示範活動、對話與總結"
 $DEMO_PSQL -v ON_ERROR_STOP=1 -q <<'SQL'
 BEGIN;
-INSERT INTO activities (title, description, topic_id, classroom_id, status, created_by)
-SELECT t.title, '[demo] ' || t.descr, t.topic::uuid, c.id, t.status, c.created_by
-FROM (VALUES
+CREATE TEMP TABLE demo_activity (
+  classroom text, title text, descr text, topic uuid, status text
+) ON COMMIT DROP;
+INSERT INTO demo_activity VALUES
   ('哲學導論 週一班', '電車難題：第一週', '先想想你的直覺，再說明理由', '00000000-0000-4000-8000-000000000001', 'published'),
   ('哲學導論 週一班', '說謊的界線',       '找出一個你認為可以說謊的情境',     '00000000-0000-4000-8000-000000000101', 'published'),
   ('哲學導論 週一班', '夢境與真實',       '討論期中前請先讀完笛卡兒第一沉思', '00000000-0000-4000-8000-000000000102', 'closed'),
@@ -79,9 +80,16 @@ FROM (VALUES
   ('哲學導論 週三班', 'AI 與心靈',       'AI 能擁有心靈嗎？',                 '00000000-0000-4000-8000-000000000103', 'published'),
   ('哲學導論 週一班', '自由意志（現場示範）', '還沒有人開始，留給現場示範：用學生帳號開一場新對話', '00000000-0000-4000-8000-000000000104', 'published'),
   ('哲學導論 週三班', '期末回顧（預定開放）', '兩天後自動開放、一週後自動關閉，示範活動排程', '00000000-0000-4000-8000-000000000001', 'published'),
-  ('哲學導論 舊班（已封存）', '電車難題：期末討論', '上學年的活動', '00000000-0000-4000-8000-000000000001', 'closed')
-) AS t(classroom, title, descr, topic, status)
+  ('哲學導論 舊班（已封存）', '電車難題：期末討論', '上學年的活動', '00000000-0000-4000-8000-000000000001', 'closed');
+INSERT INTO activities (title, description, classroom_id, status, created_by)
+SELECT t.title, '[demo] ' || t.descr, c.id, t.status, c.created_by
+FROM demo_activity t
 JOIN classrooms c ON c.name = t.classroom AND c.description LIKE '[demo]%';
+INSERT INTO activity_topics (activity_id, topic_id, position)
+SELECT a.id, t.topic, 0
+FROM demo_activity t
+JOIN classrooms c ON c.name = t.classroom AND c.description LIKE '[demo]%'
+JOIN activities a ON a.classroom_id = c.id AND a.title = t.title;
 UPDATE activities SET opens_at = now() + interval '2 days', closes_at = now() + interval '9 days'
 WHERE title = '期末回顧（預定開放）' AND description LIKE '[demo]%';
 
@@ -135,11 +143,12 @@ BEGIN
     stage_v := CASE WHEN r.state = 'active' THEN (CASE WHEN r.followup IS NULL THEN 1 ELSE 2 END) ELSE 3 END;
     INSERT INTO conversations (user_id, activity_id, topic_id, classroom_id, title, description, language,
                                status, stage, turn_count, converge_ready, created_at, ended_at)
-    SELECT u.id, a.id, a.topic_id, a.classroom_id, a.title, a.description, u.language, st, stage_v, turns,
+    SELECT u.id, a.id, t.topic_id, a.classroom_id, a.title, a.description, u.language, st, stage_v, turns,
            r.state <> 'active', now() - (n * interval '3 hours') - interval '30 minutes',
            CASE WHEN st = 'ended' THEN now() - n * interval '3 hours' END
     FROM users u
     JOIN activities a ON a.title = r.act AND a.description LIKE '[demo]%'
+    JOIN activity_topics t ON t.activity_id = a.id
     JOIN classrooms c ON c.id = a.classroom_id AND c.name = r.classroom
     JOIN demo_student d ON d.student_id = u.student_id AND d.alias = r.student
     RETURNING id INTO cid;
@@ -163,8 +172,9 @@ BEGIN
 
     IF r.state = 'ended' THEN
       gid := NULL;
-      INSERT INTO claim_groups (activity_id, name)
-      SELECT a.id, r.grp FROM activities a JOIN classrooms c ON c.id = a.classroom_id
+      INSERT INTO claim_groups (activity_id, topic_id, name)
+      SELECT a.id, t.topic_id, r.grp FROM activities a JOIN classrooms c ON c.id = a.classroom_id
+      JOIN activity_topics t ON t.activity_id = a.id
       WHERE a.title = r.act AND c.name = r.classroom AND a.description LIKE '[demo]%'
       ON CONFLICT DO NOTHING;
       SELECT g.id INTO gid FROM claim_groups g JOIN activities a ON a.id = g.activity_id

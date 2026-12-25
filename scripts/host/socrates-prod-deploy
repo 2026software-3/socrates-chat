@@ -15,6 +15,8 @@
 #     - 部署目錄 $PROD_BASE（預設 /var/lib/socrates-prod）由 root 擁有，內含不進版控的 .env（root 0600）。runner 讀不到。
 #     - 部署前先 pg_dump 備份到 $BACKUP_DIR；備份失敗就中止，不動任何容器。
 #     - 同時只會有一個部署（flock）。
+#     - app 映像不在主機上建：拉 GHCR 上 CI 測過的映像，並驗證它的出處證明（需要 gh 與 root 的 docker login ghcr.io）。
+#       GHCR 故障或回滾到沒有 GHCR 映像的舊 commit 時，root 可加 PROD_ALLOW_LOCAL_BUILD=1 改在主機上建置。
 #
 # 只更新 socrates-ntnu：不使用 down、不使用 -v，不碰資料庫 volume（socrates-ntnu_pgdata_v2）。沒有 DEMO_MODE。
 #
@@ -43,6 +45,8 @@ BACKUP_DIR="${BACKUP_DIR:-/var/backups/socrates-prod}"
 BRANCH="deploy/msi-cubi-intel"
 PROXY_PORT="${PROD_PROXY_PORT:-3080}"
 IMAGE_REPO="socrates-ntnu-app"
+GITHUB_REPO="2026software-3/socrates-chat"
+APP_PACKAGE="ghcr.io/$GITHUB_REPO"
 DB_CONTAINER="${PROD_DB_CONTAINER:-socrates-ntnu-db-1}"
 KEEP_IMAGES=5
 KEEP_BACKUPS=14
@@ -76,6 +80,40 @@ check_disk() {
     echo "磁碟可用空間 ${free:-0}G 小於 ${CASCADE_MIN_FREE_GB}G，不建 cascade 映像，中止（沒有動任何容器）" >&2
     exit 1
   fi
+}
+
+# 取得 app 映像：拉 CI（image.yml）為這個 commit 推送的映像，驗證出處證明後才加上本機 tag。
+# 標籤誰能寫 package 誰就能移動，所以只信證明：必須由 image.yml 在 $BRANCH 上、為這個 commit 簽的。
+# 證明從 registry 讀，不用 GitHub API；gh 沒有 token 不肯執行，因此給它一個不會用到的值。
+# package 是私有的，root 要先 docker login ghcr.io（read:packages），見 docs/ops/ntnu-ops.md §4。
+fetch_app_image() {
+  local local_ref="$1" remote="$APP_PACKAGE:sha-$SHA" pinned
+  if docker image inspect "$local_ref" >/dev/null 2>&1; then
+    echo "→ 主機上已有 $local_ref，直接使用"
+    return 0
+  fi
+  if [ "${PROD_ALLOW_LOCAL_BUILD:-0}" = 1 ]; then
+    echo "→ 在主機上建置 $local_ref（PROD_ALLOW_LOCAL_BUILD=1）"
+    docker build --quiet -t "$local_ref" .
+    return
+  fi
+  echo "→ 拉取 $remote"
+  if ! docker pull --quiet "$remote"; then
+    echo "拉不到 $remote，中止（沒有動任何容器）。GHCR 故障時 root 可設 PROD_ALLOW_LOCAL_BUILD=1 改在主機上建置" >&2
+    return 1
+  fi
+  pinned="$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$remote" | awk -v p="$APP_PACKAGE@sha256:" 'index($0, p) == 1 && !found { print; found = 1 }')"
+  if [ -z "$pinned" ] || ! GH_TOKEN=unused gh attestation verify "oci://$pinned" --repo "$GITHUB_REPO" --bundle-from-oci \
+    --signer-workflow "$GITHUB_REPO/.github/workflows/image.yml" \
+    --source-ref "refs/heads/$BRANCH" --source-digest "$SHA" --deny-self-hosted-runners >/dev/null; then
+    docker image rm "$remote" >/dev/null 2>&1 || true
+    echo "映像出處驗證失敗：$remote（${pinned:-沒有 digest}），中止（沒有動任何容器）" >&2
+    return 1
+  fi
+  echo "   已驗證：$pinned"
+  docker tag "$pinned" "$local_ref"
+  # 只留本機 tag，舊映像的清理才算得準
+  docker image rm "$remote" >/dev/null 2>&1 || true
 }
 
 cd "$PROD_BASE"
@@ -138,8 +176,7 @@ fi
 CTAG="intel-${CASCADE_COMMIT:0:12}"
 
 TAG="prod-$(git rev-parse --short=12 HEAD)"
-echo "→ 建置映像 $IMAGE_REPO:$TAG"
-docker build --quiet -t "$IMAGE_REPO:$TAG" .
+fetch_app_image "$IMAGE_REPO:$TAG"
 
 # 先把 cascade 映像備齊：這裡失敗就中止，舊的容器都還在跑。
 built_any=0

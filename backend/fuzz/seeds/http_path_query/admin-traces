@@ -1,0 +1,1 @@
+admin /api/admin/traces?from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z&route=a&min_duration_ms=10&limit=2

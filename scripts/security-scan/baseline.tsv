@@ -1,0 +1,10 @@
+# 已確認、不必再提醒的 ZAP 發現。欄位以 tab 分隔：規則編號、發現名稱、理由。
+# 用「編號＋名稱」比對：4xx 與 5xx 回應是同一個編號（100000），只忽略 4xx，5xx 仍會被列為新發現。
+100000	A Client Error response code was returned by the server	ZAP 會把參數換成攻擊字串，後端回 4xx 是預期行為
+100001	Unexpected Content-Type was returned	不存在的公開路徑由前端的 index.html 處理，回 text/html
+10024	Information Disclosure - Sensitive Information in URL	診斷查詢以 user_id（UUID）篩選，只限管理者
+10027	Information Disclosure - Suspicious Comments	比對到 ZAP 自己存進書目的攻擊字串
+10049	Non-Storable Content	只說明回應能否被快取，屬資訊性質
+10049	Storable and Cacheable Content	同上；沒有 Last-Modified 與 Expires，瀏覽器不會自行快取
+10096	Timestamp Disclosure - Unix	/api/admin/metrics 的指標本來就含時間戳記，只限管理者
+10112	Session Management Response Identified	新增或輪換語音節點時只回傳一次的密鑰
