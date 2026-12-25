@@ -48,7 +48,7 @@ export function AnnouncementBanners({ items, dismissible = true }: { items: Publ
         >
           <AlertDescription className="text-foreground min-w-0 whitespace-pre-line break-words">{a.text}</AlertDescription>
           {dismissible ? (
-            <Button variant="ghost" size="icon-sm" className="-my-1 -mr-1 shrink-0" aria-label={t('announcements.dismiss')} onClick={() => dismiss(a.id)}>
+            <Button type="button" variant="ghost" size="icon-sm" className="-my-1 -mr-1 shrink-0" aria-label={t('announcements.dismiss')} onClick={() => dismiss(a.id)}>
               <X aria-hidden />
             </Button>
           ) : null}

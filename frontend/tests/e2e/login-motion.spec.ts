@@ -25,6 +25,8 @@ test.describe('入口的動態版', () => {
     })
     await page.goto('/login')
     await expect(entry(page)).toHaveAttribute('data-drawn', '', { timeout: 60_000 })
+    // 3D 已經畫得出來；接下來只看操作的結果，略過繪圖，測試快慢才不受 CPU 影響
+    await page.evaluate(() => { WebGL2RenderingContext.prototype.drawElements = WebGL2RenderingContext.prototype.drawArrays = () => {} })
   })
 
   test('隨時按「登入」都直接進表單，按返回回到剛才的位置', async ({ page }) => {
@@ -56,6 +58,23 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toBeInViewport()
   })
 
+  test('填到一半往回捲：表單收起時焦點跟著離開，填好的內容還在', async ({ page }) => {
+    const scrollTo = (part: number) => page.evaluate((k) => window.scrollTo(0, (document.documentElement.scrollHeight - window.innerHeight) * k), part)
+    const login = page.locator('.entry-login')
+    await scrollTo(1)
+    await expect(login).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await account(page).fill('student@example.com')
+
+    await scrollTo(0.86)
+    await expect(login).toHaveCSS('opacity', '0', { timeout: 30_000 })
+    await expect(login).toHaveAttribute('inert')
+    await expect(page.getByRole('button', { name: '前往登入' })).toBeFocused()
+
+    await scrollTo(1)
+    await expect(login).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(account(page)).toHaveValue('student@example.com')
+  })
+
   test.describe('觸控', () => {
     test.use({ hasTouch: true })
 
@@ -65,8 +84,6 @@ test.describe('入口的動態版', () => {
       await expect(page.locator('.entry-login')).toHaveCSS('opacity', '1', { timeout: 30_000 })
 
       const tag = page.locator('.entry-tag')
-      // 只看標籤，不看畫面：略過繪圖，測試快慢不受 CPU 影響
-      await page.evaluate(() => { WebGL2RenderingContext.prototype.drawElements = WebGL2RenderingContext.prototype.drawArrays = () => {} })
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000)) // 留足餘裕，電腦再忙也不會變成過去的時間
       await page.touchscreen.tap(130, 280)
       await page.clock.runFor(3000) // 超過 60 格沒有變化，已經停止重畫
@@ -80,6 +97,6 @@ test.describe('入口的動態版', () => {
 
 test('只能用 CPU 算圖時改用靜態版，表單直接可用', async ({ page }) => {
   await page.goto('/login') // 測試用的 Chromium 沒有顯示卡，由 SwiftShader 算圖
-  await expect(page.locator('.entry')).toHaveAttribute('data-motion', 'still')
+  await expect(page.locator('.entry')).toHaveAttribute('data-motion', 'still', { timeout: 30_000 })
   await account(page).fill('student@example.com')
 })
