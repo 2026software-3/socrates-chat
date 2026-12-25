@@ -18,7 +18,7 @@
 | 個人檔案 | 檔案館 | 檔案館（Metroon） | 雅典存放國家檔案的地方 |
 | 登入 | 元老院 | 王者柱廊 | 他在這裡被正式控告，《歐緒弗洛》的場景 |
 
-### 內頁三種身分的對照（待 whyhugo 確認）
+### 內頁三種身分的對照（2026-12-26 確認）
 
 原型：[`11-agora/sidebar.html`](11-agora/sidebar.html)，截圖 [`previews/11-sidebar.jpg`](previews/11-sidebar.jpg)。同一個區域在不同身分用同一棟。
 
@@ -33,7 +33,7 @@
 | 元老院 | 王者柱廊 | ΣΤΟΑ ΒΑΣΙΛΕΙΟΣ | － | Δ 學生帳號 | Α 總覽 |
 
 - 新檔：`shared/agora.js`（模型）、`shared/agora-plan.js`（地圖、地名、頁面對應）、`11-agora/home.html`（登入後的內頁，由 `node tools/agora-home.mjs` 產生，不要手改）。`shared/veduta.js` 多了 `world` 參數，沒給就是羅馬。
-- 選這案要一起改的：正式系統的側欄平面圖（`forum-plan.tsx`）、地名與編號、`DESIGN.md`、Figma，以及內頁頁首的羅馬版畫（這版還沒換）。
+- 選這案要一起改的：正式系統的側欄平面圖（`forum-plan.tsx`）、地名與編號、`DESIGN.md`、Figma，以及內頁頁首的羅馬版畫。程式與 `DESIGN.md` 已於 2026-12-26 改完（`agora-plan.tsx`），Figma 還沒。
 - 建築位置與柱式依西元前五世紀末的阿哥拉示意，尺寸有調整。名祖英雄碑現存的遺跡較晚，放在檔案館對面；舊議事廳的正面沒有定論；王者柱廊與宙斯柱廊是否為同一棟，早期學者有不同意見；胸像是為了產品主題放的。正式採用前請找熟悉的老師看過。
 - 參考：[Ancient Agora of Athens](https://en.wikipedia.org/wiki/Ancient_Agora_of_Athens)、[Metroon](https://en.wikipedia.org/wiki/Metro%C3%B6n)、[Stoa Basileios](https://en.wikipedia.org/wiki/Stoa_Basileios)、[Stoa of Zeus](https://en.wikipedia.org/wiki/Stoa_of_Zeus)、[South Stoa I](https://en.wikipedia.org/wiki/South_Stoa_I_(Athens))、[Agora Picture Book 16](https://agora.ascsa.net/file?field=PDF&id=Agora%3APublication%3AAgora+Picture+Book+16&path=%2FAgora%2FPDFs%2FBooks%2FAgoraPicBk-16.pdf)。
 
