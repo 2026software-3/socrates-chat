@@ -15,11 +15,11 @@ type Size = keyof typeof FRAMES
 const VIEWS: Record<Place, { stand: Stand; wide?: number; hide?: Place[]; sun?: [number, number, number] }> = {
   south: { stand: { p: [-2.2, 1.7, -2.6], t: [0.8, 1.15, 5.7], fov: 17 }, wide: 1.5, sun: [-6, 5.6, -7] },
   tholos: { stand: { p: [1.2, 1.6, 4.9], t: [-5.2, 1.25, 3.6], fov: 20 }, hide: ['south', 'heroes'] },
-  zeus: { stand: { p: [2.2, 1.5, -0.6], t: [-4.9, 1.05, -2.6], fov: 17 }, wide: 1.5 },
+  zeus: { stand: { p: [2.2, 1.5, -0.6], t: [-4.9, 1.05, -2.6], fov: 17 }, wide: 1.5, hide: ['metroon', 'tholos'] },
   heroes: { stand: { p: [0.6, 1.1, 1.9], t: [-2.6, 0.72, 3.2], fov: 20 }, wide: 1.2, hide: ['south'] },
   hephaistos: { stand: { p: [0.2, 1.7, 2.4], t: [-8.5, 1.5, -1.5], fov: 14 }, hide: ['zeus', 'metroon', 'tholos'] },
   metroon: { stand: { p: [0.6, 1.5, 0.2], t: [-5.2, 1.35, 1.1], fov: 23 } },
-  basileios: { stand: { p: [0.4, 1.4, -4.6], t: [-4.45, 1.0, -6], fov: 20 } },
+  basileios: { stand: { p: [0.4, 1.4, -4.6], t: [-4.45, 1.0, -6], fov: 20 }, hide: ['zeus'] },
 }
 
 /** 把每一棟畫成頁首版畫，回傳 PNG 與 WebP（AVIF 由 scripts/header-plates.ts 轉檔） */
