@@ -55,6 +55,27 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toHaveValue('student@example.com')
     await expect(account(page)).toBeInViewport()
   })
+
+  test.describe('觸控', () => {
+    test.use({ hasTouch: true })
+
+    test('點建築顯示名稱，畫面靜止後過幾秒也會自己收起', async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== 'mobile', '點的位置照手機版面')
+      await page.getByRole('button', { name: '前往登入' }).click()
+      await expect(page.locator('.entry-login')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+
+      const tag = page.locator('.entry-tag')
+      // 只看標籤，不看畫面：略過繪圖，測試快慢不受 CPU 影響
+      await page.evaluate(() => { WebGL2RenderingContext.prototype.drawElements = WebGL2RenderingContext.prototype.drawArrays = () => {} })
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000)) // 留足餘裕，電腦再忙也不會變成過去的時間
+      await page.touchscreen.tap(130, 280)
+      await page.clock.runFor(3000) // 超過 60 格沒有變化，已經停止重畫
+      await expect(tag).toHaveAttribute('data-shown', '')
+      await expect(tag).toContainText('南柱廊')
+      await page.clock.runFor(1000)
+      await expect(tag).not.toHaveAttribute('data-shown')
+    })
+  })
 })
 
 test('只能用 CPU 算圖時改用靜態版，表單直接可用', async ({ page }) => {
