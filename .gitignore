@@ -37,3 +37,6 @@ skills-lock.json
 # 本機帳號資料與 Cloudflare 快取，不進版控
 /docs/account.csv
 /.cloudflare/cache/
+
+# 弱掃的輸入與報告，內含掃描用的登入 cookie
+/zap-work/

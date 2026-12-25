@@ -587,12 +587,10 @@ async fn the_foreign_share_threshold_is_configurable(pool: PgPool) {
     assert_eq!(s.ai.request_count(), 2);
 }
 
-const TREE: &str = r#"{"topic_id":"TREE","title":"Pull the lever","nodes":[{"id":"TREE-C0","kind":"claim","label":"Pull the lever","source_round":1,"evidence":"我認為應該拉桿。","parent":null,"relation":null,"origin":"user"}]}"#;
+const TREE: &str = r#"{"topic_id":"TREE","title":"Accionar la palanca","nodes":[{"id":"TREE-C0","kind":"claim","label":"Accionar la palanca","source_round":1,"evidence":"我認為應該拉桿。","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 
 #[sqlx::test]
-async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_language_without_translating(
-    pool: PgPool,
-) {
+async fn the_argument_tree_uses_account_language_and_keeps_mixed_language_quotes(pool: PgPool) {
     let s = setup(
         pool.clone(),
         vec![
@@ -605,6 +603,10 @@ async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_langu
     .await;
     say(&s, "我認為應該拉桿。", None).await;
     say(&s, "Because five is more than one.", Some("en")).await;
+    sqlx::query("UPDATE users SET language = 'es' WHERE email = 'student@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE conversations SET status = 'ended', ended_at = now() WHERE id = $1")
         .bind(s.conv.parse::<uuid::Uuid>().unwrap())
         .execute(&pool)
@@ -626,7 +628,14 @@ async fn the_argument_tree_of_a_mixed_language_conversation_uses_the_final_langu
 
     let reqs = s.ai.requests.lock().unwrap();
     let request = reqs.last().unwrap();
-    assert!(request.system.contains("對話語言 en"));
+    assert_eq!(
+        tree["prompt_version"],
+        "main-argument-tree-policy-shift-v3/es"
+    );
+    assert_eq!(
+        request.system,
+        socrates_chat_backend::summary::main_argument_tree::prompt_for("es")
+    );
     let input = &request.messages[0].content;
     assert!(input.contains("我認為應該拉桿。"));
     assert!(input.contains("Because five is more than one."));

@@ -775,7 +775,7 @@ fn availability(events: &[StatusEvent], from: DateTime<Utc>, to: DateTime<Utc>) 
             healthy += duration;
         }
     }
-    (known > 0).then(|| healthy as f64 / known as f64)
+    (known > 0).then_some(healthy as f64 / known as f64)
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1336,7 +1336,12 @@ mod tests {
             google_translation_api_key: None,
             google_books_api_key: None,
             brave_book_search_key: None,
+            book_embeddings: None,
+            book_digests: None,
+            book_search_fallback: Default::default(),
             book_recommendation_diagnostics_dir: None,
+            book_proposal_mode: Default::default(),
+            book_lookup_mode: Default::default(),
             book_verification_cache_ttl: None,
             admin_emails: vec![],
             admin_initial_password: None,
@@ -1346,6 +1351,7 @@ mod tests {
             login_rate_burst: 10,
             login_rate_replenish: Duration::from_secs(1),
             ai_usage_max: 10,
+            api_limits: crate::api_limit::ApiLimits::default(),
             ai_usage_window: Duration::from_secs(60),
             frontend_dir: None,
             openai_keys: Arc::new(KeyPool::empty()),

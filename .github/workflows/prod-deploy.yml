@@ -7,7 +7,7 @@ name: Production deploy (msi_cubi)
 #   /usr/local/sbin/socrates-prod-deploy <sha>（見 sudoers），部署邏輯與 .env 都在主機上 root 擁有的檔案中，不取自這個 commit。
 # - 包裝腳本只會部署 deploy/msi-cubi-intel 目前的 head；舊 commit 與分支外的 commit 會被拒絕（回滾由 root 手動）；
 #   部署前先 pg_dump 備份，備份失敗就中止。
-# - 信任邊界：能 push 到 deploy/msi-cubi-intel 的人，仍可以讓 app 原始碼與 Dockerfile 在主機上被建置並執行，
+# - 信任邊界：能 push 到 deploy/msi-cubi-intel 的人，仍可以讓 app 原始碼在主機上執行（正式環境的語音映像也在主機上建置），
 #   所以真正的防線是分支保護（只能經 PR）與 environment 的人工核准（見 docs/ops/ntnu-ops.md §4「信任邊界與 GitHub 設定」）。
 # - 這個 job 掛在 environment `prod-deploy` 下，該 environment 要設 Required reviewers，
 #   並把 deployment branch 限制為 deploy/msi-cubi-intel。
@@ -18,17 +18,30 @@ on:
 permissions:
   contents: read
 
-# 同一時間只跑一個部署；部署中途不取消（避免 compose 被打斷），排隊中的舊執行會被較新的取代。
-concurrency:
-  group: prod-deploy
-  cancel-in-progress: false
-
 jobs:
+  # 映像先備妥（測過、簽好出處證明）才進入人工核准；內容與已測過的映像相同就沿用，不重建（main 的 docs/ops/release-pipeline.md）。
+  image:
+    name: Image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+
   deploy:
     name: Deploy production to msi_cubi
-    environment: prod-deploy
+    needs: image
+    environment:
+      name: prod-deploy
+      url: https://se3socrateschat.ntnu.cc
+    # 同一時間只跑一個部署；部署中途不取消（避免 compose 被打斷），排隊中的舊執行會被較新的取代。
+    # 放在 job 而不是整個 workflow：否則等待核准的舊執行會擋住新 commit 備妥映像。
+    concurrency:
+      group: prod-deploy
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, msi-cubi-prod]
-    # app 映像約幾分鐘；cascade 映像沒有快取時冷建一組 30 分鐘以上，換 cascade 前最多再等 10 分鐘讓語音場次結束，另加起容器與健康檢查。
+    # app 映像由主機拉取；cascade 映像沒有快取時冷建一組 30 分鐘以上，換 cascade 前最多再等 10 分鐘讓語音場次結束，另加起容器與健康檢查。
     timeout-minutes: 120
     steps:
       - name: Deploy production (root wrapper via sudo)
