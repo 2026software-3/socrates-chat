@@ -6,7 +6,6 @@ import type { NavItem } from '@/app/feature'
 import {
   AREAS_BY_ROLE,
   AreaSubTabs,
-  BUILDINGS,
   BackHeader,
   Colophon,
   PageHeader as VedutePageHeader,
@@ -23,6 +22,7 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { sites } from '@/components/vedute/entry/plan'
 import { WorkspaceContext } from '@/components/page'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
@@ -151,7 +151,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const showReportLink = me.roles.student || me.roles.teacher
 
   if (focusConfig) {
-    const focusBuilding = BUILDINGS[focusConfig.building]
+    const focusBuilding = sites[focusConfig.building]
     const isConversation = pathname.startsWith('/conversations/')
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
@@ -167,8 +167,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               backLabel={t(focusConfig.backLabelKey)}
               title={focusTitle ?? t(focusConfig.titleKey)}
               numeral={focusConfig.numeral}
-              latin={focusBuilding.latin}
-              detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              inscription={focusBuilding.la}
+              detail={focusDetail ?? t('shell.focus.zeusDetail')}
               className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
               trailing={activeConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />

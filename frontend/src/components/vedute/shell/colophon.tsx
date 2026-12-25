@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { cn } from 'cn'
 import { LANG_LABELS } from '@/i18n/define'
 import { useI18n } from '@/i18n'
+import { SCHOOL } from '../entry/plan'
 
 export type ColophonProps = {
   showReportLink?: boolean
@@ -29,7 +30,7 @@ export function Colophon({ showReportLink = false, className }: ColophonProps) {
       <div aria-hidden="true" className="h-1 w-full border-t border-b border-ink" />
       <div className="flex flex-col items-start gap-2.5 lg:flex-row lg:items-baseline lg:justify-between">
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-ink-soft">
-          <span className="vedute-colophon-latin">SCHOLA SOCRATICA · MMXXVI</span>
+          <span aria-hidden="true" className="vedute-colophon-greek">{SCHOOL} · 2026</span>
           <span className="type-note">{t('shell.brand')}</span>
         </p>
 

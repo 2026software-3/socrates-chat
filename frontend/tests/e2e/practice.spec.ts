@@ -30,7 +30,7 @@ test('opens the old link, searches, reads guiding questions and starts a practic
       ? page.getByRole('button', { name: '開啟導覽' })
       : page.getByRole('navigation', { name: '主要區域' }).getByRole('button', { name: /廣場/ })
     await opener.click()
-    const overlay = page.getByRole('dialog', { name: tablet ? '主導覽' : /Pianta del Foro/i })
+    const overlay = page.getByRole('dialog', { name: tablet ? '主導覽' : '廣場平面圖' })
     await expect(overlay.getByRole('link', { name: /個人練習/ })).toHaveAttribute('aria-current', 'page')
     await expectNoA11yViolations(page)
     await expectScreenshot(page, tablet ? 'practice-drawer.png' : 'practice-plan.png', { fullPage: false })

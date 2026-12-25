@@ -27,7 +27,7 @@
   --font-serif: 'Noto Serif TC Variable', 'Songti TC', serif;
   --font-latin: 'IM FELL English SC', 'Times New Roman', serif;
   --font-chalk: 'IM FELL English', 'Times New Roman', serif;
-  --font-greek: 'GFS Didot', 'Times New Roman', serif;
+  --font-greek: 'GFS Didot', 'Noto Serif TC Variable', serif;
 
   --container-toast: 22.5rem;
 
@@ -146,27 +146,22 @@
   font-weight: 500;
 }
 
-@utility type-latin-plate-title {
-  font-family: var(--font-latin);
-  font-size: clamp(22px, 2.6vw, 34px);
-  line-height: 1;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-}
-@utility type-latin-label {
-  font-family: var(--font-latin);
+/* 刻在版上的希臘文與區域編號。內頁其他地方的數字用內文字體。 */
+@utility type-greek-label {
+  font-family: var(--font-greek);
   font-size: 17px;
   line-height: 22px;
   font-weight: 400;
   letter-spacing: 0.08em;
 }
-@utility type-latin-numeral {
-  font-family: var(--font-latin);
-  font-size: 20px;
-  line-height: 24px;
+@utility type-greek-small {
+  font-family: var(--font-greek);
+  font-size: 12px;
+  line-height: 1.2;
   font-weight: 400;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.14em;
 }
+/* 只剩對話原文頁（features/classrooms/transcript-page.tsx）的發言標記在用，改完就可以和 --font-latin 一起刪 */
 @utility type-latin-small {
   font-family: var(--font-latin);
   font-size: 12px;
@@ -174,12 +169,11 @@
   font-weight: 400;
   letter-spacing: 0.14em;
 }
-@utility type-latin-inscription {
-  font-family: var(--font-latin);
-  font-size: 19px;
-  line-height: 1.2;
+/* 側欄圖例第二行的建築名 */
+@utility type-legend {
+  font-size: 12px;
+  line-height: 17px;
   font-weight: 400;
-  letter-spacing: 0.26em;
 }
 @utility type-chalk-note {
   font-family: var(--font-chalk);
@@ -190,49 +184,35 @@
 }
 
 @utility type-stamp-label-md {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   font-size: 11px;
   line-height: 1.2;
   font-weight: 400;
   letter-spacing: 0.06em;
 }
 @utility type-stamp-label-sm {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   font-size: 10px;
   line-height: 1.2;
   font-weight: 400;
   letter-spacing: 0.06em;
 }
-@utility type-stamp-label-compact-md {
-  font-family: var(--font-latin);
-  font-size: 9px;
-  line-height: 1.2;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-}
-@utility type-stamp-label-compact-sm {
-  font-family: var(--font-latin);
-  font-size: 8px;
-  line-height: 1.2;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-}
 @utility type-stamp-numeral-md {
-  font-family: var(--font-latin);
+  font-family: var(--font-serif);
   font-size: 22px;
   line-height: 1.1;
   font-weight: 400;
   letter-spacing: 0.06em;
 }
 @utility type-stamp-numeral-sm {
-  font-family: var(--font-latin);
+  font-family: var(--font-serif);
   font-size: 18px;
   line-height: 1.1;
   font-weight: 400;
   letter-spacing: 0.06em;
 }
 @utility type-plate-tag {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   font-size: 11px;
   line-height: 1.2;
   font-weight: 400;

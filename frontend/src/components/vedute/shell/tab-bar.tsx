@@ -16,11 +16,10 @@ function PlazaMiniIcon() {
   return (
     <svg viewBox="0 0 30 21" aria-hidden="true" focusable="false" className="block h-[21px] w-[30px]">
       <rect x="0.5" y="0.5" width="29" height="20" fill="none" stroke="currentColor" />
-      <rect x="3" y="3" width="4" height="12" fill="currentColor" />
-      <rect x="11" y="13" width="13" height="5" fill="currentColor" />
-      <rect x="13" y="2" width="4" height="5" fill="currentColor" />
-      <circle cx="25" cy="9" r="2.2" fill="currentColor" />
-      <path d="M5 10 Q15 12 29 9" fill="none" stroke="currentColor" strokeWidth="0.8" strokeDasharray="1.6 1.2" />
+      <path d="M6 3h4v2H8v3h2v2H6z" fill="currentColor" />
+      <circle cx="7.6" cy="14" r="2" fill="currentColor" />
+      <rect x="12" y="15.5" width="11" height="2.5" fill="currentColor" />
+      <path d="M13 1C15 5 19 9 27 17" fill="none" stroke="currentColor" strokeWidth="0.8" strokeDasharray="1.6 1.2" />
     </svg>
   )
 }
@@ -32,10 +31,7 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
   const frequentAreas = areas.filter((a) => frequentIds.includes(a.id))
   const isElsewhere = currentArea !== undefined && !frequentIds.includes(currentArea.id)
 
-  const plazaLabel =
-    isElsewhere && currentArea
-      ? `${currentArea.numeral}・${t(currentArea.shortLabelKey ?? currentArea.labelKey)}`
-      : t('shell.plan.plaza')
+  const plazaLabel = isElsewhere ? t(currentArea.shortLabelKey ?? currentArea.labelKey) : t('shell.plan.plaza')
 
   return (
     <nav
@@ -57,7 +53,7 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
             {isCurrent && (
               <span aria-hidden="true" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
             )}
-            <span aria-hidden="true" className="type-latin-label">
+            <span aria-hidden="true" className="type-greek-label">
               {area.numeral}
             </span>
             <span className={cn('type-note max-w-full truncate', isCurrent && 'font-bold')}>
@@ -84,7 +80,10 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
           <span aria-hidden="true" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
         )}
         <PlazaMiniIcon />
-        <span className={cn('type-note max-w-full truncate', isElsewhere && 'font-bold')}>{plazaLabel}</span>
+        <span className={cn('type-note max-w-full truncate', isElsewhere && 'font-bold')}>
+          {isElsewhere && <span aria-hidden="true">{currentArea.numeral}・</span>}
+          {plazaLabel}
+        </span>
       </button>
     </nav>
   )

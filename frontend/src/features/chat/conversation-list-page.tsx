@@ -224,7 +224,7 @@ function ConversationRow({
   return (
     <DirectoryRow
       tone={ended ? 'ended' : 'active'}
-      stamp={<Stamp prefix="TAV." numeral={numeral} tone={ended ? 'paper' : 'aerugo'} />}
+      stamp={<Stamp prefix="ΠΙΝ." numeral={numeral} tone={ended ? 'paper' : 'aerugo'} />}
       title={<h2>{editing ? c.title : <ConversationTitleLink conversation={c} />}{c.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}</h2>}
       status={<StatusChip tone={ended ? 'inactive' : 'active'}>{t(`chat.status.${c.status}`)}</StatusChip>}
       meta={

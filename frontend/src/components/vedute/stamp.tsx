@@ -1,5 +1,4 @@
 import { cn } from 'cn'
-import { toRoman } from './scales'
 import { Skeleton } from './skeleton'
 
 export type StampTone = 'paper' | 'aerugo' | 'ochra' | 'caeruleum'
@@ -30,31 +29,31 @@ const toneStyles: Record<StampTone, { box: string; prefix: string; numeral: stri
 
 const sizeStyles: Record<
   StampSize,
-  { box: string; prefix: string; prefixCompact: string; numeral: string }
+  { box: string; prefix: string; numeral: string }
 > = {
   // 目錄列的印章：手機也用 64，比右側兩行文字（54～60）略大並垂直置中（2026-12-21）。
   responsive: {
     box: 'size-16',
     prefix: 'type-stamp-label-md',
-    prefixCompact: 'type-stamp-label-compact-md',
     numeral: 'type-stamp-numeral-md',
   },
   md: {
     box: 'size-16',
     prefix: 'type-stamp-label-md',
-    prefixCompact: 'type-stamp-label-compact-md',
     numeral: 'type-stamp-numeral-md',
   },
   sm: {
     box: 'size-12',
     prefix: 'type-stamp-label-sm',
-    prefixCompact: 'type-stamp-label-compact-sm',
     numeral: 'type-stamp-numeral-sm',
   },
 }
 
+/** ΠΙΝ. 對話（πίναξ，圖版）、ΖΗΤ. 題目（ζήτημα）、ΠΡΑΞ. 活動（πρᾶξις）。QVAEST. 只剩 features/classrooms 在用，顯示成 ΖΗΤ. */
+export type StampPrefix = 'ΠΙΝ.' | 'ΖΗΤ.' | 'ΠΡΑΞ.' | 'QVAEST.'
+
 export type StampProps = {
-  prefix: string
+  prefix: StampPrefix
   numeral: string | number
   tone?: StampTone
   size?: StampSize
@@ -70,8 +69,6 @@ export function Stamp({
   ariaLabel,
   className,
 }: StampProps) {
-  const compactPrefix = prefix.length >= 6
-  const formatted = typeof numeral === 'number' ? toRoman(numeral) : numeral
   const palette = toneStyles[tone]
   const sizing = sizeStyles[size]
 
@@ -80,7 +77,6 @@ export function Stamp({
       data-vedute-stamp=""
       data-tone={tone}
       data-size={size}
-      data-compact-prefix={compactPrefix ? 'true' : undefined}
       role={ariaLabel ? 'img' : undefined}
       aria-label={ariaLabel}
       aria-hidden={ariaLabel ? undefined : true}
@@ -94,14 +90,14 @@ export function Stamp({
       <span
         className={cn(
           'whitespace-nowrap',
-          compactPrefix ? sizing.prefixCompact : sizing.prefix,
+          sizing.prefix,
           palette.prefix,
         )}
       >
-        {prefix}
+        {prefix === 'QVAEST.' ? 'ΖΗΤ.' : prefix}
       </span>
       <span className={cn('whitespace-nowrap', sizing.numeral, palette.numeral)}>
-        {formatted}
+        {numeral}
       </span>
     </div>
   )

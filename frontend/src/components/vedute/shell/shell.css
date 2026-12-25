@@ -18,16 +18,16 @@
   pointer-events: none;
 }
 
-.vedute-brand-latin {
-  font-family: var(--font-latin);
+.vedute-brand-greek {
+  font-family: var(--font-greek);
   font-size: 14px;
   line-height: 1.2;
   letter-spacing: 0.14em;
   white-space: nowrap;
 }
 
-.vedute-colophon-latin {
-  font-family: var(--font-latin);
+.vedute-colophon-greek {
+  font-family: var(--font-greek);
   font-size: 13px;
   line-height: 22px;
   letter-spacing: 0.08em;
@@ -35,17 +35,16 @@
 }
 
 /*
- * 羅馬數字以墨跡置中，不以行框置中：IM FELL 的大寫字在行框裡偏上約 0.75px，
- * 上方多 2px 內距讓內容區往下 1px（文字會對齊整數像素，0.75px 會被吃掉）。
+ * 編號以墨跡置中，不以行框置中；上方內距依圓的大小各給一個，
+ * 由 tests/e2e/shell.spec.ts「topbar location optical alignment」量墨跡驗證。
  */
 .vedute-pin {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   font-size: 12px;
   line-height: 1;
   letter-spacing: 0;
   width: 26px;
   height: 26px;
-  padding-top: 2px;
   border: 1.2px solid var(--color-chalk);
   border-radius: 9999px;
   background-color: var(--color-paper);
@@ -53,13 +52,13 @@
 }
 
 .vedute-pin-lg {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   font-size: 14px;
   line-height: 1;
   letter-spacing: 0;
   width: 28px;
   height: 28px;
-  padding-top: 2px;
+  padding-top: 1.5px;
   border: 1.2px solid var(--color-chalk);
   border-radius: 9999px;
   background-color: var(--color-paper);
@@ -84,7 +83,7 @@
  * 跟後面的中文區名（或 ⌄）間距變大、整組也不再置中。用等量的負右邊界抵掉（Figma Page/Topbar 2269:1573 兩側都是 12）。
  */
 .vedute-inscription {
-  font-family: var(--font-latin);
+  font-family: var(--font-greek);
   white-space: nowrap;
   letter-spacing: var(--vedute-insc-tracking);
   margin-inline-end: calc(var(--vedute-insc-tracking) * -1);
@@ -100,7 +99,7 @@
   font-size: 19px;
   line-height: 1.2;
   color: var(--color-ink);
-  translate: 0 2px;
+  translate: 0 1px;
 }
 
 .vedute-topbar-area-label {
@@ -125,7 +124,7 @@
   .vedute-inscription-topbar {
     --vedute-insc-tracking: 0.2em;
     font-size: 17px;
-    translate: 0 2.5px;
+    translate: 0 1.5px;
   }
 }
 
@@ -133,7 +132,7 @@
   .vedute-inscription-topbar {
     --vedute-insc-tracking: 0.16em;
     font-size: 15px;
-    translate: 0 0.5px;
+    translate: 0 -0.25px;
   }
 }
 
@@ -168,6 +167,13 @@
   stroke-dashoffset: 400;
   transition: stroke-dashoffset 0.7s var(--vedute-ease);
 }
+/* 名祖英雄碑只有 4 格寬：外圍加一圈透明的感應範圍 */
+.vedute-plan-bld .vedute-plan-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 6;
+  pointer-events: all;
+}
 .vedute-plan-bld.is-here .vedute-plan-poche {
   fill: var(--color-surface);
 }
@@ -182,6 +188,9 @@
 }
 .vedute-plan-bld.is-inert {
   cursor: default;
+}
+.vedute-plan-bld.is-inert .vedute-plan-poche {
+  fill: color-mix(in srgb, var(--color-ink) 35%, var(--color-surface));
 }
 
 .vedute-page-header-fade {

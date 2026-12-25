@@ -285,7 +285,7 @@ function ActivityRow({
   return (
     <DirectoryRow
       tone={tone}
-      stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
+      stamp={<Stamp prefix="ΠΡΑΞ." numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
         <Link to={href} className="vedute-title-link wrap-anywhere">
           {title}

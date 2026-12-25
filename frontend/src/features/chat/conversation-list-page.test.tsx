@@ -54,7 +54,7 @@ describe('ConversationListPage', () => {
     expect(within(first).getByText('進行中')).toBeInTheDocument()
     expect(within(first).getByText('3 回合')).toBeInTheDocument()
     expect(within(first).getByText('今天')).toBeInTheDocument()
-    expect(within(first).getByText('I')).toBeInTheDocument()
+    expect(within(first).getByText('1')).toBeInTheDocument()
     const second = screen.getByRole('link', { name: '回顧對話：合成題目：功利主義' }).closest('li') as HTMLElement
     expect(within(second).getByText('已結束')).toBeInTheDocument()
   })
@@ -266,7 +266,7 @@ describe('ConversationListPage', () => {
     setup([makeConversation({ updated_at: 'not-a-date' })])
     renderApp(null, { route: '/conversations' })
     await screen.findByRole('link', { name: /繼續對話/ })
-    expect(screen.queryByText(/2026/)).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).queryByText(/2026/)).not.toBeInTheDocument()
   })
   it('navigates next and previous pages using the opaque cursor', async () => {
     mockMe(makeMe({ student: true }))

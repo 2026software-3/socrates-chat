@@ -25,7 +25,7 @@ async function openArea(page: Page, project: string, name: string, scenario = 't
   await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: SCENARIO, value: scenario })
   if (project === 'mobile') {
     await page.getByRole('banner').getByRole('button', { name: /目前位置/ }).click()
-    await page.getByRole('dialog', { name: /Pianta del Foro/i }).getByRole('link', { name }).click()
+    await page.getByRole('dialog', { name: '廣場平面圖' }).getByRole('link', { name }).click()
   } else if (project === 'tablet') {
     await page.getByRole('button', { name: '開啟導覽' }).click()
     await page.getByRole('dialog', { name: '主導覽' }).getByRole('link', { name }).click()
