@@ -160,17 +160,41 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.scan.yml down -v
 
-      - name: Trivy container vulnerability scan
+      # 兩步共用同一份漏洞資料庫（trivy-cache），結果才對得起來
+      - name: List HIGH and CRITICAL vulnerabilities without a fix (does not block)
         run: |
+          set -uo pipefail
           {
-            echo "### Trivy image scan (HIGH, CRITICAL; unfixed ignored)"
+            echo "### Trivy: HIGH, CRITICAL without a fix (listed only)"
             echo '```'
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              ghcr.io/aquasecurity/trivy:latest image \
-              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 \
-              socrates-chat:ci-test
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --severity HIGH,CRITICAL --ignore-status fixed --exit-code 0 \
+            socrates-chat:ci-test | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Fail on HIGH and CRITICAL vulnerabilities with a fix
+        run: |
+          set -uo pipefail
+          {
+            echo "### Trivy: HIGH, CRITICAL with a fix (blocks)"
             echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            socrates-chat:ci-test | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" != "0" ]]; then
+            echo "::error::Trivy found HIGH/CRITICAL vulnerabilities with a fix, or could not finish the scan; see the table above"
+          fi
+          exit "$status"
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.push)
