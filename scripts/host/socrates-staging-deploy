@@ -15,6 +15,8 @@
 #     - 部署目錄 $STAGING_BASE（預設 /var/lib/socrates-staging）由 root 擁有，內含不進版控的
 #       .env.staging（root 0600）。runner 讀不到。
 #     - 同時只會有一個部署（flock）。
+#     - app 映像不在主機上建：拉 GHCR 上 CI 測過的映像，並驗證它的出處證明（需要 gh 與 root 的 docker login ghcr.io）。
+#       GHCR 故障或回滾到沒有 GHCR 映像的舊 commit 時，root 可加 STAGING_ALLOW_LOCAL_BUILD=1 改在主機上建置。
 #
 # 只動 staging：不碰正式環境（socrates-ntnu）的容器、volume 與 .env；不使用 down、不使用 -v。
 # 沒有 STAGING_DEMO_MODE，所以自動部署不會把示範帳號打開。
@@ -34,7 +36,43 @@ STAGING_BASE="${STAGING_BASE:-/var/lib/socrates-staging}"
 BRANCH="deploy/msi-cubi-staging"
 PROXY_PORT="${STAGING_PROXY_PORT:-3081}"
 IMAGE_REPO="socrates-ntnu-app"
+GITHUB_REPO="2026software-3/socrates-chat"
+APP_PACKAGE="ghcr.io/$GITHUB_REPO"
 KEEP_IMAGES=5
+
+# 取得 app 映像：拉 CI（image.yml）為這個 commit 推送的映像，驗證出處證明後才加上本機 tag。
+# 標籤誰能寫 package 誰就能移動，所以只信證明：必須由 image.yml 在 $BRANCH 上、為這個 commit 簽的。
+# 證明從 registry 讀，不用 GitHub API；gh 沒有 token 不肯執行，因此給它一個不會用到的值。
+# package 是私有的，root 要先 docker login ghcr.io（read:packages），見 docs/ops/ntnu-ops.md §4。
+fetch_app_image() {
+  local local_ref="$1" remote="$APP_PACKAGE:sha-$SHA" pinned
+  if docker image inspect "$local_ref" >/dev/null 2>&1; then
+    echo "→ 主機上已有 $local_ref，直接使用"
+    return 0
+  fi
+  if [ "${STAGING_ALLOW_LOCAL_BUILD:-0}" = 1 ]; then
+    echo "→ 在主機上建置 $local_ref（STAGING_ALLOW_LOCAL_BUILD=1）"
+    docker build --quiet -t "$local_ref" .
+    return
+  fi
+  echo "→ 拉取 $remote"
+  if ! docker pull --quiet "$remote"; then
+    echo "拉不到 $remote，中止（沒有動任何容器）。GHCR 故障時 root 可設 STAGING_ALLOW_LOCAL_BUILD=1 改在主機上建置" >&2
+    return 1
+  fi
+  pinned="$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$remote" | awk -v p="$APP_PACKAGE@sha256:" 'index($0, p) == 1 && !found { print; found = 1 }')"
+  if [ -z "$pinned" ] || ! GH_TOKEN=unused gh attestation verify "oci://$pinned" --repo "$GITHUB_REPO" --bundle-from-oci \
+    --signer-workflow "$GITHUB_REPO/.github/workflows/image.yml" \
+    --source-ref "refs/heads/$BRANCH" --source-digest "$SHA" --deny-self-hosted-runners >/dev/null; then
+    docker image rm "$remote" >/dev/null 2>&1 || true
+    echo "映像出處驗證失敗：$remote（${pinned:-沒有 digest}），中止（沒有動任何容器）" >&2
+    return 1
+  fi
+  echo "   已驗證：$pinned"
+  docker tag "$pinned" "$local_ref"
+  # 只留本機 tag，舊映像的清理才算得準
+  docker image rm "$remote" >/dev/null 2>&1 || true
+}
 
 cd "$STAGING_BASE"
 
@@ -70,8 +108,7 @@ echo "→ 切換到 $SHA"
 git reset --hard --quiet "$SHA"
 
 TAG="staging-$(git rev-parse --short=12 HEAD)"
-echo "→ 建置映像 $IMAGE_REPO:$TAG"
-docker build --quiet -t "$IMAGE_REPO:$TAG" .
+fetch_app_image "$IMAGE_REPO:$TAG"
 
 echo "→ 更新 staging 服務（STAGING_APP_IMAGE_TAG=$TAG）"
 STAGING_APP_IMAGE_TAG="$TAG" docker compose -f docker-compose.staging.yml up -d --no-build

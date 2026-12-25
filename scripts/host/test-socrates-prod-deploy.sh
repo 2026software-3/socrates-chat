@@ -41,6 +41,7 @@ case "$1" in
     [ "${FAKE_DUMP_EMPTY:-0}" = 1 ] && exit 0
     echo "-- fake dump"
     ;;
+  pull) [ "${FAKE_PULL_FAIL:-0}" = 1 ] && exit 1 ;;
   build)
     [ "${FAKE_BUILD_FAIL:-0}" = 1 ] && [[ " $* " == *" socrates-cascade-"* ]] && exit 1
     ;;
@@ -54,7 +55,9 @@ case "$1" in
   info) echo "$WORK_DOCKER_ROOT" ;;
   image)
     case "$2" in
-      inspect) [[ " ${FAKE_IMAGES_EXIST:-} " == *" $3 "* ]] || exit 1 ;;
+      inspect)
+        [[ "$*" == *RepoDigests* ]] && { [ "${FAKE_NO_DIGEST:-0}" = 1 ] || echo "ghcr.io/2026software-3/socrates-chat@sha256:feed"; exit 0; }
+        [[ " ${FAKE_IMAGES_EXIST:-} " == *" $3 "* ]] || exit 1 ;;
       ls)
         case "$*" in
           *label=*) echo "${FAKE_LABELED_ID:-}" ;;
@@ -72,6 +75,12 @@ cat > "$BIN/df" <<'STUB'
 #!/usr/bin/env bash
 printf 'Avail\n %sG\n' "${FAKE_FREE_GB:-100}"
 STUB
+cat > "$BIN/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >> "$TEST_LOG"
+[ "${FAKE_ATTEST_FAIL:-0}" = 1 ] && exit 1
+exit 0
+STUB
 cat > "$BIN/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >> "$TEST_LOG"
@@ -81,6 +90,7 @@ STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/sleep"
 chmod +x "$BIN"/*
 
+DEPLOY_BRANCH=deploy/msi-cubi-intel
 GOOD_SHA=abcdef1234567890abcdef1234567890abcdef12
 export TEST_LOG="$LOG" PATH="$BIN:$PATH" PROD_BASE="$BASE" BACKUP_DIR="$BACKUPS" WORK_DOCKER_ROOT="$WORK/docker-root"
 CTAG=intel-111111111111   # FAKE_CASCADE_COMMIT 的前 12 碼
@@ -140,17 +150,17 @@ ok_if "分支外被拒時沒有呼叫 docker" no_docker
 : > "$LOG"
 check "分支 head 可以部署" 0 "$(FAKE_ANCESTOR=1 FAKE_HEAD=$GOOD_SHA run "$GOOD_SHA")"
 ok_if "備份檔已建立且不是空的" test -n "$(find "$BACKUPS" -name 'socrates-predeploy-*.sql.gz' -size +0 | head -1)"
-ok_if "建置並以 prod 專屬 tag 啟動" bash -c "grep -q 'APP_IMAGE_TAG=prod-abcdef123456' '$LOG' && grep -q 'docker build' '$LOG'"
+ok_if "取得映像並以 prod 專屬 tag 啟動" bash -c "grep -q 'APP_IMAGE_TAG=prod-abcdef123456' '$LOG' && grep -q 'docker pull' '$LOG'"
 ok_if "只保留最近 5 個 prod 映像" grep -q 'docker image rm socrates-ntnu-app:prod-ffff' "$LOG"
 ok_if "沒有使用 down 或 -v" bash -c "! grep -E 'docker compose.* down|docker compose.* -v( |$)' '$LOG'"
-ok_if "備份在 pg_dump 之後才建置（備份先於任何變更）" bash -c "[ \$(grep -n 'docker exec' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'docker build' '$LOG' | head -1 | cut -d: -f1) ]"
+ok_if "先備份才取得映像（備份先於任何變更）" bash -c "[ \$(grep -n 'docker exec' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'docker pull' '$LOG' | head -1 | cut -d: -f1) ]"
 
 # 4. 備份失敗或備份是空的：不能建置、不能動容器
 for mode in FAKE_DUMP_FAIL FAKE_DUMP_EMPTY; do
   : > "$LOG"
   rm -rf "$BACKUPS"
   check "$mode 時中止" 1 "$(env "$mode=1" FAKE_ANCESTOR=1 bash -c "bash '$WRAPPER' '$GOOD_SHA' >'$WORK/out' 2>&1; echo \$?")"
-  ok_if "$mode 時沒有 build 與 compose" bash -c "! grep -E 'docker (build|compose)' '$LOG'"
+  ok_if "$mode 時沒有取得映像也沒有 compose" bash -c "! grep -E 'docker (pull|build|compose)' '$LOG'"
   ok_if "$mode 時沒有留下空備份" bash -c "[ -z \"\$(find '$BACKUPS' -name '*.sql.gz' 2>/dev/null)\" ]"
 done
 
@@ -242,6 +252,30 @@ ok_if "輸入清單涵蓋 Dockerfile 的 COPY 來源（缺：${cover_missing:- �
 
 # 17. 不再依賴已刪除的 cascade-core 與 8110/health
 ok_if "沒有殘留 cascade-core 或 8110 參照" bash -c "! grep -qE 'socrates-cascade-core|8110/health|core\.Dockerfile' '$WRAPPER'"
+
+# app 映像：拉 GHCR 並驗證出處，不在主機上建置
+REMOTE="ghcr.io/2026software-3/socrates-chat:sha-$GOOD_SHA"
+expect() { local n="$1"; shift; if "$@"; then pass=$((pass + 1)); echo "ok   - $n"; else fail=$((fail + 1)); echo "FAIL - $n"; cat "$WORK/out" "$LOG"; fi; }
+: > "$LOG"
+check "拉取並驗證後部署" 0 "$(FAKE_HEAD=$GOOD_SHA run "$GOOD_SHA")"
+expect "拉的是這個 commit 的映像" grep -q "docker pull --quiet $REMOTE" "$LOG"
+expect "驗證綁定分支、commit 與簽署的 workflow" grep -q "gh attestation verify oci://ghcr.io/2026software-3/socrates-chat@sha256:feed .*--signer-workflow 2026software-3/socrates-chat/.github/workflows/image.yml --source-ref refs/heads/$DEPLOY_BRANCH --source-digest $GOOD_SHA --deny-self-hosted-runners" "$LOG"
+expect "以驗證過的 digest 加本機 tag" grep -q "docker tag ghcr.io/2026software-3/socrates-chat@sha256:feed socrates-ntnu-app:prod-abcdef123456" "$LOG"
+expect "沒有在主機上建 app 映像" bash -c "! grep -q 'docker build.*socrates-ntnu-app' '$LOG'"
+expect "驗證在啟動容器之前" bash -c "[ \$(grep -n '^gh attestation' '$LOG' | head -1 | cut -d: -f1) -lt \$(grep -n 'docker compose' '$LOG' | head -1 | cut -d: -f1) ]"
+for mode in FAKE_PULL_FAIL FAKE_ATTEST_FAIL FAKE_NO_DIGEST; do
+  : > "$LOG"
+  export "$mode=1"
+  check "$mode 時中止" 1 "$(FAKE_HEAD=$GOOD_SHA run "$GOOD_SHA")"
+  unset "$mode"
+  expect "$mode 時沒有動容器，也沒有加 tag" bash -c "! grep -qE 'docker (compose|tag .*socrates-ntnu-app)' '$LOG'"
+done
+: > "$LOG"
+check "root 可改在主機上建置" 0 "$(PROD_ALLOW_LOCAL_BUILD=1 FAKE_PULL_FAIL=1 FAKE_HEAD=$GOOD_SHA run "$GOOD_SHA")"
+expect "主機建置時不拉映像" bash -c "grep -q 'docker build.*socrates-ntnu-app:prod-' '$LOG' && ! grep -q 'docker pull' '$LOG'"
+: > "$LOG"
+check "主機上已有映像時直接使用" 0 "$(FAKE_IMAGES_EXIST="socrates-ntnu-app:prod-abcdef123456" FAKE_HEAD=abcdef123456 run "$GOOD_SHA")"
+expect "已有映像時不拉也不建" bash -c "! grep -qE 'docker (pull|build.*socrates-ntnu-app)' '$LOG'"
 
 echo
 echo "結果：$pass 通過，$fail 失敗"
