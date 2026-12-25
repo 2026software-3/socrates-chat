@@ -61,9 +61,7 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
     if (dy > DRAG_DISMISS_PX) onClose()
   }
 
-  const whereText = currentArea
-    ? t('shell.plan.where', { numeral: currentArea.numeral, label: t(currentArea.labelKey) })
-    : ''
+  const currentLabel = currentArea ? t(currentArea.labelKey) : ''
 
   return (
     <>
@@ -112,7 +110,14 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
         >
           <h2 id={headingId} className="sr-only">{t('shell.plan.title')}</h2>
           <span aria-hidden="true" className="type-greek-small text-ink">ΑΓΟΡΑ</span>
-          {whereText && <span className="type-note truncate text-ink-soft">{whereText}</span>}
+          {currentArea && (
+            <>
+              <span aria-hidden="true" className="type-note truncate text-ink-soft">
+                {t('shell.plan.where', { numeral: currentArea.numeral, label: currentLabel })}
+              </span>
+              <span className="sr-only">{t('shell.plan.here', { label: currentLabel })}</span>
+            </>
+          )}
           <Button
             variant="icon"
             aria-label={t('shell.plan.close')}

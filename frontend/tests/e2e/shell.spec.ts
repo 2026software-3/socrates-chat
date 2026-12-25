@@ -65,7 +65,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
       await sheet.getByRole('link', { name: /點數與任務/ }).click()
       await expect(page).toHaveURL(/\/tasks$/)
       await expect(sheet).toBeHidden()
-      await expect(tabBar.getByRole('button', { name: /Δ・點數/ })).toHaveAttribute('aria-current', 'page')
+      await expect(tabBar.getByRole('button', { name: '點數', exact: true })).toHaveAttribute('aria-current', 'page')
       await page.goto('/')
     }
 

@@ -31,10 +31,7 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
   const frequentAreas = areas.filter((a) => frequentIds.includes(a.id))
   const isElsewhere = currentArea !== undefined && !frequentIds.includes(currentArea.id)
 
-  const plazaLabel =
-    isElsewhere && currentArea
-      ? `${currentArea.numeral}・${t(currentArea.shortLabelKey ?? currentArea.labelKey)}`
-      : t('shell.plan.plaza')
+  const plazaLabel = isElsewhere ? t(currentArea.shortLabelKey ?? currentArea.labelKey) : t('shell.plan.plaza')
 
   return (
     <nav
@@ -83,7 +80,10 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
           <span aria-hidden="true" className="absolute top-0 left-1/2 h-0.5 w-11.5 -translate-x-1/2 bg-chalk" />
         )}
         <PlazaMiniIcon />
-        <span className={cn('type-note max-w-full truncate', isElsewhere && 'font-bold')}>{plazaLabel}</span>
+        <span className={cn('type-note max-w-full truncate', isElsewhere && 'font-bold')}>
+          {isElsewhere && <span aria-hidden="true">{currentArea.numeral}・</span>}
+          {plazaLabel}
+        </span>
       </button>
     </nav>
   )

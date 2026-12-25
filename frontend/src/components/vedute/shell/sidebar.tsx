@@ -135,7 +135,12 @@ export function Sidebar({ role, areas, currentArea, onNavigate, footerExtra, cla
             ΑΓΟΡΑ
           </span>
           <span className="type-note">
-            {currentArea ? t('shell.plan.youAreAt', { numeral: currentArea.numeral }) : '—'}
+            {currentArea ? (
+              <>
+                <span aria-hidden="true">{t('shell.plan.youAreAt', { numeral: currentArea.numeral })}</span>
+                <span className="sr-only">{t('shell.plan.here', { label: t(currentArea.labelKey) })}</span>
+              </>
+            ) : '—'}
           </span>
         </div>
       </div>

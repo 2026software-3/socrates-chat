@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
+import { PlateCard } from '@/components/vedute/plate-card'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 import {
@@ -176,6 +177,45 @@ describe('Vedute shell primitives', () => {
     for (const area of Object.values(AREAS_BY_ROLE).flat()) expect(area.numeral).toMatch(/^[Α-Ω]+$/)
   })
 
+  it.each(['zh-TW', 'en', 'es'] as const)('never lets a screen reader read the Greek decoration (%s)', (lang) => {
+    const areas = AREAS_BY_ROLE.student
+    const props = { role: 'student', areas, currentArea: areas[5] } as const
+    render(
+      <I18nProvider initial={lang}>
+        <MemoryRouter>
+          <Topbar me={makeMe()} role="student" area={areas[5]} drawerOpen={false} sheetOpen onOpenDrawer={vi.fn()} onOpenSheet={vi.fn()} />
+          <Sidebar {...props} />
+          <PlanSheet {...props} open onClose={vi.fn()} />
+          <TabBar {...props} sheetOpen={false} onOpenSheet={vi.fn()} />
+          <BackHeader backTo="/" backLabel="Back" title="Title" numeral="Γ" inscription="ΣΤΟΑ ΤΟΥ ΔΙΟΣ" detail="Detail" />
+          <PageHeader area={areas[5]} title="Title" />
+          <PageTitle title="Title" inscription="ΜΗΤΡΩΟΝ" />
+          <PlateCard numeral={1} title="Title" action={null} />
+          <Colophon />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    const spoken = document.body.cloneNode(true) as HTMLElement
+    for (const hidden of spoken.querySelectorAll('[aria-hidden="true"]')) hidden.remove()
+    expect(spoken.textContent.match(/[\u0370-\u03ff]+/g)).toBeNull()
+    for (const el of spoken.querySelectorAll('[aria-label]')) expect(el.getAttribute('aria-label')).not.toMatch(/[\u0370-\u03ff]/)
+  })
+
+  it('tells screen readers the current area by name in the sidebar and the plan sheet', () => {
+    const areas = AREAS_BY_ROLE.student
+    const props = { role: 'student', areas, currentArea: areas[5] } as const
+    render(
+      <I18nProvider initial="zh-TW">
+        <MemoryRouter>
+          <Sidebar {...props} />
+          <PlanSheet {...props} open onClose={vi.fn()} />
+        </MemoryRouter>
+      </I18nProvider>,
+    )
+    expect(screen.getAllByText('你在個人檔案')).toHaveLength(2)
+    expect(screen.getByText('你在 ΣΤ')).toHaveAttribute('aria-hidden', 'true')
+  })
+
   it.each([
     ['zh-TW', '南柱廊'],
     ['en', 'South Stoa'],
@@ -322,7 +362,8 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
     )
     const nav = screen.getByRole('navigation', { name: '主要區域' })
     expect(within(nav).getAllByRole('link')).toHaveLength(3)
-    const plaza = within(nav).getByRole('button', { name: /Δ・點數/ })
+    const plaza = within(nav).getByRole('button', { name: '點數' })
+    expect(plaza).toHaveTextContent('Δ・點數')
     expect(plaza).toHaveAttribute('aria-current', 'page')
     await user.click(plaza)
     expect(onOpenSheet).toHaveBeenCalledTimes(1)
