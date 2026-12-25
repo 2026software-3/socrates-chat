@@ -328,6 +328,10 @@ export type Classroom = {
   updated_at: string
 }
 
+/** `GET /api/classrooms` 的一列：一定帶教室統計。 */
+export type ClassroomListItem = Classroom &
+  Required<Pick<Classroom, 'ai_model_missing' | 'student_count' | 'active_activity_count' | 'next_closes_at'>>
+
 export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 
 export type RosterImportResult = {
