@@ -336,7 +336,7 @@ pub(crate) async fn set_status(
     sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR UPDATE")
         .fetch_all(&mut *tx)
         .await?;
-    let target: Option<(String, bool, bool)> = sqlx::query_as(
+    let target: Option<(Option<String>, bool, bool)> = sqlx::query_as(
         "SELECT email, is_admin, disabled_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -378,7 +378,7 @@ pub(crate) async fn set_status(
         } else {
             "account_enabled"
         },
-        &email,
+        email.as_deref().unwrap_or(&id.to_string()),
         reason.as_deref(),
     )
     .await?;
