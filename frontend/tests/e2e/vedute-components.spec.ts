@@ -334,3 +334,43 @@ test('Vedute clickable controls show a pointer cursor and disabled ones show not
   ]
   for (const control of notAllowed) await expect(control).toHaveCSS('cursor', 'not-allowed')
 })
+
+test('Vedute gallery covers validation, empty options and disabled controls', async ({ page }) => {
+  await page.goto('/__design')
+  await expect(page.getByRole('combobox', { name: '分組' })).toBeDisabled()
+  await expect(page.getByRole('combobox', { name: '分組' })).toHaveText('尚無分組')
+  await expect(page.getByRole('combobox', { name: '課題' })).toHaveAccessibleDescription('請選擇課題。')
+  await expect(page.getByRole('textbox', { name: '反思' })).toHaveAccessibleDescription('請填寫反思。')
+  await expect(page.getByRole('textbox', { name: '代碼' })).toBeDisabled()
+  await expect(page.getByRole('tab', { name: '待開放' })).toBeDisabled()
+  await page.getByRole('button', { name: '刪除範例' }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '確認刪除' }).click()
+  await expect(dialog).toBeHidden()
+})
+
+test('Vedute shell navigation stays inside the role preview', async ({ page }) => {
+  await page.goto('/__design')
+  const shell = page.getByRole('region', { name: 'Vedute 殼層' })
+  await shell.getByRole('combobox', { name: '預覽角色' }).click()
+  await page.getByRole('option', { name: '教師' }).click()
+  await expect(shell.locator('[data-vedute-page-header]')).toContainText('教室管理')
+  const keys = shell.getByRole('link', { name: 'API key', exact: true })
+  await keys.click()
+  await expect(keys).toHaveAttribute('aria-current', 'page')
+  await expect(page).toHaveURL(/\/__design$/)
+  const width = page.viewportSize()!.width
+  if (width < 1024) {
+    await shell.getByRole('button', { name: width < 768 ? /開啟廣場平面圖/ : '開啟導覽' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(page.getByRole('dialog', { includeHidden: true })).toHaveCount(0)
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.getByRole('dialog')).toBeHidden()
+  }
+  await shell.getByRole('combobox', { name: '預覽角色' }).click()
+  await page.getByRole('option', { name: '管理者' }).click()
+  await expect(shell.locator('[data-vedute-page-header]')).toContainText('總覽')
+  await expect(page).toHaveURL(/\/__design$/)
+})
