@@ -10,7 +10,6 @@ use std::{
 
 use axum::{Router, http::StatusCode};
 use common::*;
-use socrates_chat_backend::api_limit::ApiLimits;
 use sqlx::{PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 use tower::ServiceExt;
 
@@ -126,13 +125,7 @@ async fn measure(options: PgConnectOptions) {
             .unwrap();
         // 量的是連線池，不能被頻率與並發上限擋下
         let mut config = test_config();
-        config.api_limits = ApiLimits {
-            ip_burst: u32::MAX,
-            ip_per_second: u32::MAX,
-            user_burst: u32::MAX,
-            user_per_second: u32::MAX,
-            max_concurrent: usize::MAX,
-        };
+        config.api_limits = unlimited_api();
         let app = test_app_with_config(pool, FakeAi::with(vec![]), config);
         for path in PATHS {
             let res = app.clone().oneshot(get(path, Some(&cookie))).await.unwrap();

@@ -68,6 +68,7 @@ impl Env {
             // 放寬限流，否則大部分請求會停在 429
             config.ai_usage_max = 1_000_000_000;
             config.login_rate_burst = u32::MAX;
+            config.api_limits = common::unlimited_api();
             // 沒設定時供應商金鑰相關端點一律回 503
             let cipher =
                 KeyCipher::parse("fuzz:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
