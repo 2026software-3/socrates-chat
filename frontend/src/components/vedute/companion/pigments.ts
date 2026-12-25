@@ -7,7 +7,7 @@ export type Pigment = {
   hatch: number
   rim: number
   /** Surfaces whose strokes follow something other than plain cloth. */
-  cut?: 'skin' | 'hair' | 'lock' | 'stone'
+  cut?: 'skin' | 'hair' | 'lock' | 'stone' | 'straw'
   /** Colour token of the fret woven into the hem of a robe; also draws its pleats. */
   hem?: string
   opacity?: number
@@ -48,6 +48,7 @@ export const pigments = definePigments({
   bronze: { wash: 'companion-bronze', hatch: 0.7, rim: 0.6 },
   leaf: { wash: 'companion-leaf', hatch: 0.55, rim: 0.7 },
   olive: { wash: 'companion-olive', hatch: 0.4, rim: 0.6 },
+  straw: { wash: 'companion-straw', hatch: 0.7, rim: 0.8, cut: 'straw' },
   stone: { wash: 'color-paper', hatch: 1, rim: 1, cut: 'stone' },
 })
 export type PigmentName = keyof typeof pigments

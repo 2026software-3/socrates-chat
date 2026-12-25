@@ -251,6 +251,7 @@ pub(crate) async fn create(
     store::lock_catalog(&mut tx).await?;
     let book = store::create(&mut *tx, Some(cu.user.id), &data).await?;
     tx.commit().await?;
+    recommendations::schedule(&state, book.work_id);
     Ok((StatusCode::CREATED, Json(book)))
 }
 
@@ -285,6 +286,7 @@ pub(crate) async fn update(
         .await?
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
+    recommendations::schedule(&state, book.work_id);
     Ok(Json(book))
 }
 
@@ -326,6 +328,7 @@ pub(crate) async fn set_status(
         .await?
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
+    recommendations::schedule(&state, book.work_id);
     Ok(Json(book))
 }
 

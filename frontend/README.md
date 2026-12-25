@@ -102,6 +102,7 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
   這個 example 不進正式映像、不改 `main.rs`；代價是 `main.rs` 的組裝（讀設定、背景工作啟動）沒被涵蓋。
 - **測試**放在 `tests/fullstack/*.spec.ts`，設定在 `playwright.fullstack.config.ts`（只跑 Chromium、單一寬度、不比截圖、一次一個測試，
   因為共用一個資料庫）。帳號與假 AI 回覆的常數在 `tests/fullstack/accounts.ts`，要與 `e2e_server.rs` 一致。
+- **契約**：每個測試收到的 API 回應都會對照 `docs/api/openapi.json`；`contract.spec.ts` 以三種身分讀取全部 GET 端點。
 - **執行**需要一個**可丟棄的空 PostgreSQL**（`e2e_server` 會跑 migration 並寫入固定帳號與本次執行隨機產生的密碼，絕不能指向真實資料庫）：
 
   ```bash

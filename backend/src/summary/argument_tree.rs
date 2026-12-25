@@ -25,8 +25,8 @@ use crate::{
     error::{ApiError, db_error_class},
     observability::diagnostics::{self, AiActivity, Failure},
     summary::main_argument_tree::{
-        OUTPUT_SCHEMA, PROMPT_VERSION, SYSTEM_PROMPT, Transcript, model_input, parse_and_build,
-        parse_transcript, sanitized_transcript,
+        OUTPUT_SCHEMA, Transcript, model_input, parse_and_build, parse_transcript, prompt_for,
+        prompt_version_for, sanitized_transcript,
     },
 };
 
@@ -141,6 +141,8 @@ pub(crate) async fn create(
     let input = sanitized_transcript(&input).map_err(|_| ApiError::internal())?;
     let mut tx = state.pool.begin().await?;
     crate::classrooms::writable_conversation(&mut tx, cu.user.id, id).await?;
+    let language = cu.user.language.clone();
+    let prompt_version = prompt_version_for(&language);
     let attempt: Option<i32> = sqlx::query_scalar(
         "INSERT INTO conversation_argument_trees (conversation_id, status, attempt, prompt_version)
          VALUES ($1, 'pending', 1, $2)
@@ -152,7 +154,7 @@ pub(crate) async fn create(
          RETURNING attempt",
     )
     .bind(id)
-    .bind(PROMPT_VERSION)
+    .bind(prompt_version)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(attempt) = attempt else {
@@ -167,7 +169,6 @@ pub(crate) async fn create(
         slot: Some(slot),
     };
     tx.commit().await?;
-    let language = conversation.language;
     let classroom = conversation.classroom_id;
     tokio::spawn(crate::observability::diagnostics::inherit_request(
         crate::observability::telemetry::in_component_span(
@@ -195,7 +196,7 @@ pub(crate) async fn create(
         Json(ArgumentTreeView {
             status: "pending".into(),
             tree: None,
-            prompt_version: Some(PROMPT_VERSION.into()),
+            prompt_version: Some(prompt_version.into()),
             completed_at: None,
         }),
     ))
@@ -276,9 +277,7 @@ async fn produce(
     let schema = serde_json::from_str(OUTPUT_SCHEMA)
         .map_err(|_| fail(Stage::Input, AiError::unclassified()))?;
     let request = StructuredRequest {
-        system: format!(
-            "{SYSTEM_PROMPT}\n請以對話語言 {language} 撰寫 title 與 label；evidence 仍須逐字引用，不翻譯。"
-        ),
+        system: prompt_for(language).into(),
         input: model_input,
         schema,
         name: "main_argument_tree".into(),

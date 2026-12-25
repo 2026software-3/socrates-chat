@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json, Router,
@@ -132,6 +132,8 @@ pub(crate) struct ClaimGroupView {
     /// 群組名稱（AI 命名，用對話語言）；`other` 為 `true` 時沒有名稱，前端顯示「其他」
     name: Option<String>,
     other: bool,
+    /// 「未明確表態」群（三種語言都算）：不併入「其他」，這些人已算在 `students_without_position`，不可重複加總
+    no_position: bool,
     count: i64,
     /// 這群人的核心理由（AI 總結的文字，不含姓名與對話原文），最多 5 則、去重
     reasons: Vec<String>,
@@ -153,9 +155,13 @@ pub(crate) struct TopicDistribution {
     title: String,
     /// 本題已產生總結的對話數。
     completed: i64,
-    /// 主張群依人數排序，超過六群後併入其他。
+    /// 本活動本題有 ready 總結的學生人數，每人只計一次。
+    students_participating: i64,
+    /// 總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。
+    students_without_position: i64,
+    /// 主張群依人數排序，超過六群後併入其他；「未明確表態」群排在最後，不佔六群名額。
     claims: Vec<ClaimGroupView>,
-    /// 有主張但尚未分組的場數。
+    /// 有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。
     ungrouped: i64,
 }
 
@@ -191,7 +197,7 @@ struct ClassRow {
     tag = "dashboard",
     summary = "各活動的論點分布（只有教師）",
     params(("classroom_id" = Option<Uuid>, Query, description = "只看這間教室；不是自己管理的教室回 404。沒帶時涵蓋自己管理的所有教室")),
-    responses((status = 200, description = "班級統計", body = Class), crate::error::CommonErrors)
+    responses((status = 200, description = "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果", body = Class), crate::error::CommonErrors)
 )]
 pub(crate) async fn class(
     RequireTeacher(cu): RequireTeacher,
@@ -251,13 +257,11 @@ pub(crate) async fn class(
             (*activity, *topic),
             TopicAcc {
                 title: title.clone(),
-                completed: 0,
-                groups: BTreeMap::new(),
-                ungrouped: 0,
+                ..TopicAcc::default()
             },
         );
     }
-    let mut participants = std::collections::HashSet::new();
+    let mut participants = HashSet::new();
     let mut completed_by_activity: BTreeMap<Uuid, i64> = BTreeMap::new();
     for r in &rows {
         participants.insert(r.user_id);
@@ -269,15 +273,24 @@ pub(crate) async fn class(
             continue;
         };
         topic.completed += 1;
-        if r.claim.is_some() {
-            match &r.group_name {
-                Some(name) => topic
-                    .groups
-                    .entry(name.clone())
-                    .or_default()
-                    .add(r.reasons.as_deref()),
-                None => topic.ungrouped += 1,
-            }
+        topic.participants.insert(r.user_id);
+        let Some(claim) = r.claim.as_deref().filter(|c| !c.trim().is_empty()) else {
+            continue;
+        };
+        // 依總結原始主張判斷，避免受分組進度、重新分組或併入「其他」影響。
+        let no_position = crate::ai::is_no_clear_claim(claim);
+        if no_position {
+            topic.without_position.insert(r.user_id);
+        }
+        // 主張和群組對不上時以主張為準，每場只算在一段：未表態者不留在實質主張群，未表態群裡的實質主張視為尚未分組。
+        match &r.group_name {
+            Some(name) if crate::ai::is_no_clear_claim(name) == no_position => topic
+                .groups
+                .entry(name.clone())
+                .or_default()
+                .add(r.reasons.as_deref()),
+            _ if !no_position => topic.ungrouped += 1,
+            _ => {}
         }
     }
     let mut by_activity: BTreeMap<Uuid, ActivityDistribution> = BTreeMap::new();
@@ -312,8 +325,11 @@ pub(crate) async fn class(
     }))
 }
 
+#[derive(Default)]
 struct TopicAcc {
     title: String,
+    participants: HashSet<Uuid>,
+    without_position: HashSet<Uuid>,
     completed: i64,
     groups: BTreeMap<String, GroupAcc>,
     ungrouped: i64,
@@ -345,35 +361,44 @@ impl TopicAcc {
     fn finish(self, topic_id: Uuid) -> TopicDistribution {
         let mut groups: Vec<(String, GroupAcc)> = self.groups.into_iter().collect();
         groups.sort_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(&b.0)));
-        let mut claims: Vec<ClaimGroupView> = Vec::new();
+        let (no_position, stated): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .partition(|(name, _)| crate::ai::is_no_clear_claim(name));
+        let named = |no_position: bool| {
+            move |(name, g): (String, GroupAcc)| ClaimGroupView {
+                name: Some(name),
+                other: false,
+                no_position,
+                count: g.count,
+                reasons: g.reasons,
+            }
+        };
+        let mut stated = stated.into_iter();
+        let mut claims: Vec<ClaimGroupView> =
+            stated.by_ref().take(MAX_GROUPS).map(named(false)).collect();
         let mut rest = GroupAcc::default();
-        for (i, (name, g)) in groups.into_iter().enumerate() {
-            if i < MAX_GROUPS {
-                claims.push(ClaimGroupView {
-                    name: Some(name),
-                    other: false,
-                    count: g.count,
-                    reasons: g.reasons,
-                });
-            } else {
-                rest.count += g.count;
-                for r in g.reasons {
-                    rest.push_reason(Some(&r));
-                }
+        for (_, g) in stated {
+            rest.count += g.count;
+            for r in g.reasons {
+                rest.push_reason(Some(&r));
             }
         }
         if rest.count > 0 {
             claims.push(ClaimGroupView {
                 name: None,
                 other: true,
+                no_position: false,
                 count: rest.count,
                 reasons: rest.reasons,
             });
         }
+        claims.extend(no_position.into_iter().map(named(true)));
         TopicDistribution {
             topic_id,
             title: self.title,
             completed: self.completed,
+            students_participating: self.participants.len() as i64,
+            students_without_position: self.without_position.len() as i64,
             claims,
             ungrouped: self.ungrouped,
         }

@@ -480,6 +480,7 @@ pub(crate) struct SpeechBody {
     responses(
         (status = 200, description = "audio/mpeg", content_type = "audio/mpeg", body = AudioBytes,
             headers(("X-Speech-Pacing" = String, description = "只在自架語音時出現，值為 sentence：逐句請求，不合併"))),
+        (status = 400, description = "invalid_language / invalid_text", body = crate::error::ErrorBody),
         (status = 429, description = "ai_usage_exceeded：AI 用量已達上限；speech_busy：自架語音同一使用者已有請求進行中", body = crate::error::ErrorBody),
         (status = 503, description = "voice_unavailable", body = crate::error::ErrorBody),
         (status = 502, description = "voice_failed", body = crate::error::ErrorBody)

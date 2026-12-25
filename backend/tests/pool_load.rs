@@ -123,7 +123,10 @@ async fn measure(options: PgConnectOptions) {
             .connect_with(options.clone())
             .await
             .unwrap();
-        let app = test_app(pool);
+        // 量的是連線池，不能被頻率與並發上限擋下
+        let mut config = test_config();
+        config.api_limits = unlimited_api();
+        let app = test_app_with_config(pool, FakeAi::with(vec![]), config);
         for path in PATHS {
             let res = app.clone().oneshot(get(path, Some(&cookie))).await.unwrap();
             assert_eq!(

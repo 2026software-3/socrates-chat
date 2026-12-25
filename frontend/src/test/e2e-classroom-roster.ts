@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { SetupWorker } from 'msw/browser'
-import type { Activity, Classroom, ClassDashboard, StudentRow } from '@/lib/types'
+import type { Classroom, ClassDashboard, ListedActivity, StudentRow } from '@/lib/types'
 
 import {
   ARCHIVED_ROSTER_ROOM, ARCHIVED_ROSTER_TITLE, LONG_EMAIL, LONG_NAME,
@@ -24,10 +24,11 @@ const otherStudents: StudentRow[] = [
     student_number: '12345678C', completed_conversations: 0 },
 ]
 
-const activity: Activity = {
+const activity: ListedActivity = {
   id: '00000000-0000-4000-8000-000000000221', title: '合成討論活動', description: '',
   topic_ids: ['00000000-0000-4000-8000-000000000231'], opens_at: null, closes_at: null,
   classroom_id: ROSTER_ROOM, status: 'published', is_archived: false, created_at: createdAt,
+  students_participating: 1, students_total: 3,
 }
 
 function error(status: number, code: string) {

@@ -333,11 +333,12 @@ pub(crate) async fn set_status(
     let reason = clean_reason(body.reason);
     let mut tx = state.pool.begin().await?;
     // 以相同順序鎖住管理者，避免並行操作把最後兩位管理者同時停用。
-    sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR UPDATE")
+    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE，FOR UPDATE 會與它互鎖。
+    sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR NO KEY UPDATE")
         .fetch_all(&mut *tx)
         .await?;
-    let target: Option<(String, bool, bool)> = sqlx::query_as(
-        "SELECT email, is_admin, disabled_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE",
+    let target: Option<(Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT email, is_admin, disabled_at IS NOT NULL FROM users WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -378,7 +379,7 @@ pub(crate) async fn set_status(
         } else {
             "account_enabled"
         },
-        &email,
+        email.as_deref().unwrap_or(&id.to_string()),
         reason.as_deref(),
     )
     .await?;

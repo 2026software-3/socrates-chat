@@ -20,7 +20,7 @@ const endedElsewhere = [
   makeMessage({ id: 'elsewhere-2', role: 'ai', content: '謝謝你的思考，討論到此結束。', question_type: 'wrap_up' }),
 ]
 const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es']
-const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', ...resultPreviews]
+const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', ...resultPreviews]
 const treeRoot: ArgumentNode = {
   id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
   evidence: '應考量不同選擇可能造成的傷害。', parent: null, relation: null, origin: 'user',
@@ -32,6 +32,21 @@ const treeRoot: ArgumentNode = {
     evidence: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？', parent: 'preview-root',
     relation: 'attack', origin: 'assistant_question_scenario', children: [],
   }],
+}
+
+const shiftQuote = '後來我決定不拉桿，因為我不願主動改變方向。'
+const shiftMessages = [
+  makeMessage({ id: 'shift-q1', role: 'ai', content: '想像你可以扳動拉桿，改變電車前進的方向。你會怎麼選？' }),
+  makeMessage({ id: 'shift-1', content: '我會拉桿。' }),
+  makeMessage({ id: 'shift-q2', role: 'ai', content: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？' }),
+  makeMessage({ id: 'shift-2', content: shiftQuote }),
+]
+const shiftedTree = {
+  topic_id: 'TREE', title: '電車難題', node_count: 2, review_status: 'unreviewed',
+  original_root: { ...treeRoot, id: 'TREE-H0', label: '原本主張拉桿', evidence: '我會拉桿。', children: [] },
+  root: { ...treeRoot, id: 'TREE-C0', label: '目前主張不拉桿', source_round: 2, evidence: shiftQuote, children: [] },
+  views: [{ status: 'original', root_id: 'TREE-H0' }, { status: 'current', root_id: 'TREE-C0' }],
+  transitions: [{ from_root: 'TREE-H0', to_root: 'TREE-C0', source_round: 2, evidence: shiftQuote, label: '從拉桿改為不拉桿' }],
 }
 
 function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof makeMessage>) {
@@ -81,10 +96,10 @@ export const dialogueHandlers = [
     const language = scenario === 'es' ? 'es' : scenario === 'en' ? 'en' : 'zh-TW'
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
-    const messages = scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+    const messages = scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
       : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
-    const ended = endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended'
+    const ended = scenario === 'shift' || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
     if (ended && scenario === 'detail-retry' && !sessionStorage.getItem('detail-failed')) {
       sessionStorage.setItem('detail-failed', '1')
       return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
@@ -106,7 +121,7 @@ export const dialogueHandlers = [
     const path = `/api/conversations/${id}`
     const summary = makeSummary({
       ...(resultPreviews.includes(id) ? { claim: '選擇傷害較少的方案，也要為自己的決定負責。' } : {}),
-      stance: '合成立場：減少傷害', reasons: '合成理由：同時考量責任。',
+      stance: id === 'dialogue-shift' ? '不拉桿' : '合成立場：減少傷害', reasons: '合成理由：同時考量責任。',
     })
     return [
       http.post(`${path}/end`, () => {
@@ -119,7 +134,7 @@ export const dialogueHandlers = [
         : summary)),
       http.get(`${path}/radar`, () => HttpResponse.json(makeRadar())),
       http.get(`${path}/argument-tree`, () => HttpResponse.json({
-        status: 'ready', tree: { topic_id: 't1', title: '電車難題', node_count: 3, review_status: 'ready', root: treeRoot },
+        status: 'ready', tree: id === 'dialogue-shift' ? shiftedTree : { topic_id: 't1', title: '電車難題', node_count: 3, review_status: 'ready', root: treeRoot },
         prompt_version: 'preview', completed_at: '2026-03-05T09:00:00Z',
       })),
     ]

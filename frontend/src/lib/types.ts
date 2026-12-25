@@ -47,6 +47,11 @@ export type Activity = {
   created_at: string
 }
 
+export type ListedActivity = Activity & {
+  students_participating: number
+  students_total: number
+}
+
 export type TopicProgress = {
   title_pending?: boolean
   topic_id: string
@@ -252,6 +257,8 @@ export type StudentRow = {
 export type ClaimGroup = {
   name: string | null
   other: boolean
+  /** 「未明確表態」群：這些人已算在 `students_without_position`，不可重複加總 */
+  no_position: boolean
   count: number
   reasons: string[]
 }
@@ -267,6 +274,8 @@ export type TopicDistribution = {
   topic_id: string
   title: string
   completed: number
+  students_participating: number
+  students_without_position: number
   claims: ClaimGroup[]
   ungrouped: number
 }
@@ -309,6 +318,9 @@ export type AdminList = {
 
 export type Classroom = {
   ai_model_missing?: boolean
+  student_count?: number
+  active_activity_count?: number
+  next_closes_at?: string | null
   is_archived: boolean
   id: string
   name: string
@@ -317,6 +329,10 @@ export type Classroom = {
   created_at: string
   updated_at: string
 }
+
+/** `GET /api/classrooms` 的一列：一定帶教室統計。 */
+export type ClassroomListItem = Classroom &
+  Required<Pick<Classroom, 'ai_model_missing' | 'student_count' | 'active_activity_count' | 'next_closes_at'>>
 
 export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 

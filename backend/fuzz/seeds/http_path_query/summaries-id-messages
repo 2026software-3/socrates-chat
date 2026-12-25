@@ -1,0 +1,1 @@
+teacher /api/summaries/{conversation}/messages?language=en

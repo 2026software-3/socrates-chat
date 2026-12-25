@@ -206,7 +206,12 @@ async fn claims_without_a_position_get_their_own_group_without_asking_the_ai(poo
         names
     };
     let expected = vec![("拉桿".to_owned(), 1), ("未明確表態".to_owned(), 1)];
-    assert_eq!(names(&class(&app, &a.teacher).await), expected);
+    let dashboard = class(&app, &a.teacher).await;
+    assert_eq!(names(&dashboard), expected);
+    let topic = &dashboard["activities"][0]["topics"][0];
+    assert_eq!(topic["students_participating"], 2);
+    assert_eq!(topic["students_without_position"], 1);
+    assert_eq!(topic["ungrouped"], 0);
     {
         let reqs = ai.requests.lock().unwrap();
         assert_eq!(reqs.len(), 3, "沒表態的主張不呼叫 AI 分組");
@@ -335,40 +340,58 @@ async fn regroup_is_for_teachers_and_keeps_old_groups_when_the_ai_fails(pool: Pg
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// 直接寫入 `count` 位合成學生在活動第一題的總結；`group` 為 `None` 表示尚未歸群。
+async fn seed_claims(
+    pool: &PgPool,
+    activity: uuid::Uuid,
+    group: Option<&str>,
+    claim: &str,
+    count: usize,
+) {
+    let mut group_id: Option<uuid::Uuid> = None;
+    if let Some(name) = group {
+        group_id = sqlx::query_scalar(
+            "INSERT INTO claim_groups (activity_id, topic_id, name)
+             VALUES ($1, (SELECT topic_id FROM activity_topics WHERE activity_id = $1 ORDER BY position LIMIT 1), $2)
+             ON CONFLICT (activity_id, topic_id, name) DO UPDATE SET name = EXCLUDED.name
+             RETURNING id",
+        )
+        .bind(activity)
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    }
+    for _ in 0..count {
+        sqlx::query(
+            "WITH u AS (INSERT INTO users (email) VALUES ($5) RETURNING id),
+                  c AS (INSERT INTO conversations (user_id, activity_id, topic_id, classroom_id, title, status, ended_at)
+                        SELECT id, $1, (SELECT topic_id FROM activity_topics WHERE activity_id = $1 ORDER BY position LIMIT 1), (SELECT classroom_id FROM activities WHERE id = $1),
+                               '電車難題', 'ended', now() FROM u RETURNING id)
+             INSERT INTO summaries (conversation_id, status, stance, reasons, claim,
+                                    claim_group_id, completed_at)
+             SELECT id, 'ready', 's', $3, $4, $2, now() FROM c",
+        )
+        .bind(activity)
+        .bind(group_id)
+        .bind(format!("{claim}的理由"))
+        .bind(claim)
+        .bind(format!("{}@example.com", uuid::Uuid::new_v4()))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
 #[sqlx::test]
 async fn the_smallest_groups_are_merged_into_other_and_admins_see_no_claims(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     let act = published_activity_with_topic(&app, &a, "電車難題").await;
     let act_id: uuid::Uuid = act.parse().unwrap();
-    for n in 1..=8_i32 {
-        let (gid,): (uuid::Uuid,) = sqlx::query_as(
-            "INSERT INTO claim_groups (activity_id, topic_id, name) VALUES ($1, (SELECT topic_id FROM activity_topics WHERE activity_id = $1 ORDER BY position LIMIT 1), $2) RETURNING id",
-        )
-        .bind(act_id)
-        .bind(format!("主張{n}"))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        for i in 0..n {
-            sqlx::query(
-                "WITH u AS (INSERT INTO users (email) VALUES ($5) RETURNING id),
-                      c AS (INSERT INTO conversations (user_id, activity_id, topic_id, classroom_id, title, status, ended_at)
-                            SELECT id, $1, (SELECT topic_id FROM activity_topics WHERE activity_id = $1 ORDER BY position LIMIT 1), (SELECT classroom_id FROM activities WHERE id = $1),
-                                   '電車難題', 'ended', now() FROM u RETURNING id)
-                 INSERT INTO summaries (conversation_id, status, stance, reasons, claim,
-                                        claim_group_id, completed_at)
-                 SELECT id, 'ready', 's', $3, $4, $2, now() FROM c",
-            )
-            .bind(act_id)
-            .bind(gid)
-            .bind(format!("理由{n}"))
-            .bind(format!("主張{n}"))
-            .bind(format!("s{n}-{i}@example.com"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
+    for n in 1..=8_usize {
+        let name = format!("主張{n}");
+        seed_claims(&pool, act_id, Some(&name), &name, n).await;
     }
     let d = class(&app, &a.teacher).await;
     let claims = d["activities"][0]["topics"][0]["claims"]
@@ -386,11 +409,99 @@ async fn the_smallest_groups_are_merged_into_other_and_admins_see_no_claims(pool
     assert_eq!(claims[6]["other"], true);
     assert!(claims[6]["name"].is_null());
     assert_eq!(claims[6]["count"], 2 + 1);
-    assert_eq!(claims[0]["reasons"], json!(["理由8"]), "同樣的理由只列一次");
+    assert_eq!(
+        claims[0]["reasons"],
+        json!(["主張8的理由"]),
+        "同樣的理由只列一次"
+    );
+    assert!(
+        claims.iter().all(|c| c["no_position"] == false),
+        "沒有未表態者時不標記任何群組"
+    );
 
     let d = class(&app, &a.admin).await;
     assert_eq!(d["masked"], true);
     assert!(d["activities"].as_array().unwrap().is_empty());
+}
+
+#[sqlx::test]
+async fn no_position_groups_are_flagged_and_never_merged_into_other(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let act = published_activity_with_topic(&app, &a, "電車難題").await;
+    let act_id: uuid::Uuid = act.parse().unwrap();
+    // 8 群實質主張（2 到 9 人），三種語言的未表態群各 1 人，是人數最少的群
+    for n in 2..=9_usize {
+        let name = format!("主張{n}");
+        seed_claims(&pool, act_id, Some(&name), &name, n).await;
+    }
+    let unclear = ["未明確表態", "No clear position", "Sin postura clara"];
+    for name in unclear {
+        seed_claims(&pool, act_id, Some(name), name, 1).await;
+    }
+    // 尚未歸群的未表態者，只算在 students_without_position
+    seed_claims(&pool, act_id, None, "未明確表態。", 1).await;
+    // 群組和主張對不上：未表態者不留在實質主張群，實質主張也不算進未表態群
+    seed_claims(&pool, act_id, Some("主張9"), "No clear position", 1).await;
+    seed_claims(&pool, act_id, Some("未明確表態"), "其實有主張", 1).await;
+
+    let d = class(&app, &a.teacher).await;
+    let topic = &d["activities"][0]["topics"][0];
+    let claims = topic["claims"].as_array().unwrap();
+    let (no_position, stated): (Vec<&Value>, Vec<&Value>) =
+        claims.iter().partition(|c| c["no_position"] == true);
+
+    let stated: Vec<(Option<&str>, bool, i64)> = stated
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str(),
+                c["other"].as_bool().unwrap(),
+                c["count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        stated,
+        [
+            (Some("主張9"), false, 9),
+            (Some("主張8"), false, 8),
+            (Some("主張7"), false, 7),
+            (Some("主張6"), false, 6),
+            (Some("主張5"), false, 5),
+            (Some("主張4"), false, 4),
+            (None, true, 3 + 2),
+        ],
+        "未表態群不佔實質主張的六個名額，也不併進其他"
+    );
+    let mut names: Vec<&str> = no_position
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["No clear position", "Sin postura clara", "未明確表態"]
+    );
+    assert!(
+        no_position
+            .iter()
+            .all(|c| c["count"] == 1 && c["other"] == false)
+    );
+
+    assert_eq!(topic["students_without_position"], 3 + 1 + 1);
+    assert_eq!(topic["ungrouped"], 1, "未表態群裡的實質主張視為尚未分組");
+    let shown = stated.iter().map(|(_, _, count)| count).sum::<i64>()
+        + topic["ungrouped"].as_i64().unwrap()
+        + topic["students_without_position"].as_i64().unwrap();
+    assert_eq!(shown, topic["students_participating"].as_i64().unwrap());
+
+    let d = class(&app, &a.admin).await;
+    assert_eq!(d["masked"], true);
+    assert!(d["activities"].as_array().unwrap().is_empty());
+    for name in unclear {
+        assert!(!d.to_string().contains(name));
+    }
 }
 
 #[sqlx::test]

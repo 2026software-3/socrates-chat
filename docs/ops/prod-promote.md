@@ -2,6 +2,8 @@
 
 staging 部署成功後，自動開（或更新）**一個**滾動的發布 PR，讓人決定要不要把 staging 上的版本更新到正式環境。這裡自動化的只有「開 PR」：**機器人永遠不合併這個 PR**。合併（push 到 `deploy/msi-cubi-intel`）會觸發 `prod-deploy.yml`，還要在 `prod-deploy` environment 再核准一次，部署前先 `pg_dump` 備份。
 
+部署成功後的版本紀錄（GitHub Release）與映像見 [`release-pipeline.md`](release-pipeline.md)。
+
 前一段是 [`staging-sync.md`](staging-sync.md)（main → staging）。整條線：`main` →（每晚同步 PR，自動合併）→ `staging` →（staging 部署成功）→ **發布 PR（人工合併）** → `intel`（正式）。
 
 ## 運作

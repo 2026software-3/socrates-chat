@@ -1,0 +1,2 @@
+tree 0
+{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-P1","kind":"premise","label":"節省時間","source_round":1,"evidence":"可以省時。","parent":"TREE-C0","relation":"support","origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}

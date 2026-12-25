@@ -69,7 +69,7 @@
         "tags": [
           "activities"
         ],
-        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；草稿、已發布、已停止開放都列出）",
+        "summary": "列出活動（自己管理的教室內的活動；管理者為全部；預設列出所有狀態）",
         "operationId": "list_activities",
         "parameters": [
           {
@@ -110,6 +110,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "依活動狀態篩選，與開放時間無關",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ActivityStatus"
+            }
           }
         ],
         "responses": {
@@ -124,7 +133,7 @@
             }
           },
           "400": {
-            "description": "invalid_limit / invalid_cursor / invalid_archived",
+            "description": "invalid_limit / invalid_cursor / invalid_archived / validation（不合法的 status）",
             "content": {
               "application/json": {
                 "schema": {
@@ -9274,7 +9283,7 @@
         "operationId": "list_classrooms",
         "responses": {
           "200": {
-            "description": "教室列表",
+            "description": "含學生數、進行中活動數與下個截止時間的教室列表，封存教室仍提供統計",
             "content": {
               "application/json": {
                 "schema": {
@@ -12919,7 +12928,7 @@
         ],
         "responses": {
           "200": {
-            "description": "班級統計",
+            "description": "班級統計，含各活動逐題參與和未表態人數。管理者僅取得遮蔽結果",
             "content": {
               "application/json": {
                 "schema": {
@@ -13590,6 +13599,7 @@
           "parts"
         ],
         "summary": "可兌換及已擁有的部件",
+        "description": "依類別（衣服、鞋子、配件、帽子）與同類排序列出。每類第一件免費，所有學生預設擁有。",
         "operationId": "list",
         "responses": {
           "200": {
@@ -13643,6 +13653,7 @@
           "parts"
         ],
         "summary": "購買部件",
+        "description": "本文帶學生確認的價格；與目前價格不同時回 `price_changed`，不扣點。過渡期可以不送本文（送 `null` 會回 422），此時照目前價格扣點；商店前端改為送出後，本文改為必填（#1038）。",
         "operationId": "buy",
         "parameters": [
           {
@@ -13654,12 +13665,38 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PurchaseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PartView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request：確認的價格為負數；bad_request：本文不是合法的 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -13695,6 +13732,17 @@
             }
           },
           "409": {
+            "description": "part_owned：已擁有；price_changed：價格與學生確認的不同；insufficient_points：點數不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_body：有本文但缺少 expected_price，或不是整數",
             "content": {
               "application/json": {
                 "schema": {
@@ -16497,6 +16545,16 @@
               }
             }
           },
+          "400": {
+            "description": "invalid_language / invalid_text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入（`unauthorized`）",
             "content": {
@@ -16871,7 +16929,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized"
@@ -17039,7 +17097,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Activity"
+              "$ref": "#/components/schemas/ListedActivity"
             }
           },
           "next_cursor": {
@@ -17097,6 +17155,14 @@
             }
           }
         }
+      },
+      "ActivityStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "published",
+          "closed"
+        ]
       },
       "AddAdminResponse": {
         "type": "object",
@@ -18245,6 +18311,7 @@
         "description": "一個主張群組：AI 把意思相近的主張歸成一群並命名（暫定）。",
         "required": [
           "other",
+          "no_position",
           "count",
           "reasons"
         ],
@@ -18259,6 +18326,10 @@
               "null"
             ],
             "description": "群組名稱（AI 命名，用對話語言）；`other` 為 `true` 時沒有名稱，前端顯示「其他」"
+          },
+          "no_position": {
+            "type": "boolean",
+            "description": "「未明確表態」群（三種語言都算）：不併入「其他」，這些人已算在 `students_without_position`，不可重複加總"
           },
           "other": {
             "type": "boolean"
@@ -19966,6 +20037,32 @@
           }
         }
       },
+      "ListedActivity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Activity"
+          },
+          {
+            "type": "object",
+            "required": [
+              "students_participating",
+              "students_total"
+            ],
+            "properties": {
+              "students_participating": {
+                "type": "integer",
+                "format": "int64",
+                "description": "目前修課名單中未停用且在此活動開始過對話的學生數，跨題去重，不要求完成。"
+              },
+              "students_total": {
+                "type": "integer",
+                "format": "int64",
+                "description": "此活動所屬教室目前修課名單中的未停用學生數。"
+              }
+            }
+          }
+        ]
+      },
       "ListedClassroom": {
         "allOf": [
           {
@@ -19974,17 +20071,38 @@
           {
             "type": "object",
             "required": [
-              "ai_model_missing"
+              "ai_model_missing",
+              "student_count",
+              "active_activity_count",
+              "next_closes_at"
             ],
             "properties": {
+              "active_activity_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "未封存、已發布且目前在開放期間內的活動數（含開始、不含截止，未設定的界限不限）。"
+              },
               "ai_model_missing": {
                 "type": "boolean",
                 "description": "教室不是過渡中、沒封存、也還沒設定對話模型：學生目前無法使用 AI（見 F-40）"
+              },
+              "next_closes_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "未封存、已發布活動中最近的未來截止時間，含尚未開放的活動，無則為 null。"
+              },
+              "student_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "修課名單人數，排除停用帳號。"
               }
             }
           }
         ],
-        "description": "教室列表的一列：教室加上「還沒設定模型」的旗標。"
+        "description": "教室列表的一列，包含模型設定提示與教室統計。"
       },
       "Localized": {
         "type": "object",
@@ -20370,7 +20488,8 @@
             }
           },
           "condition_type": {
-            "type": "string"
+            "type": "string",
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/NewText"
@@ -21228,6 +21347,8 @@
         "type": "object",
         "required": [
           "id",
+          "category",
+          "sort_order",
           "name_zh_tw",
           "name_en",
           "name_es",
@@ -21235,11 +21356,15 @@
           "enabled"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PartCategory"
+          },
           "enabled": {
             "type": "boolean"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "前端以識別碼對應縮圖與 3D 部件"
           },
           "name_en": {
             "type": "string"
@@ -21253,8 +21378,22 @@
           "price": {
             "type": "integer",
             "format": "int32"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "同類中的固定順序，從 1 開始；1 是所有學生預設擁有的免費部件"
           }
         }
+      },
+      "PartCategory": {
+        "type": "string",
+        "enum": [
+          "clothes",
+          "shoes",
+          "accessory",
+          "hat"
+        ]
       },
       "PartUpdate": {
         "type": "object",
@@ -21277,6 +21416,8 @@
         "type": "object",
         "required": [
           "id",
+          "category",
+          "sort_order",
           "name_zh_tw",
           "name_en",
           "name_es",
@@ -21285,11 +21426,15 @@
           "owned"
         ],
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PartCategory"
+          },
           "enabled": {
             "type": "boolean"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "前端以識別碼對應縮圖與 3D 部件"
           },
           "name_en": {
             "type": "string"
@@ -21306,6 +21451,11 @@
           "price": {
             "type": "integer",
             "format": "int32"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32",
+            "description": "同類中的固定順序，從 1 開始；1 是所有學生預設擁有的免費部件"
           }
         }
       },
@@ -21540,6 +21690,21 @@
             "description": "維護模式是否開啟（登入頁據此顯示維護提示）"
           }
         }
+      },
+      "PurchaseRequest": {
+        "type": "object",
+        "required": [
+          "expected_price"
+        ],
+        "properties": {
+          "expected_price": {
+            "type": "integer",
+            "format": "int32",
+            "description": "學生在確認視窗同意的價格（點數）",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "PutSettings": {
         "type": "object",
@@ -22491,7 +22656,7 @@
         "properties": {
           "condition_type": {
             "type": "string",
-            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`"
+            "description": "`completed_conversations`、`consecutive_days`、`dimension_score`、`first_task_claim`、`first_purchase`、\n`distinct_topics`、`all_dimensions_score`、`task_claims`、`part_purchases`"
           },
           "description": {
             "$ref": "#/components/schemas/Localized",
@@ -22517,7 +22682,7 @@
           "progress": {
             "type": "integer",
             "format": "int64",
-            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數，或首次類的 0／1。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
+            "description": "與各級 `threshold` 比較的目前數值：累積場數、最長連續天數、最高維度分數、首次類的 0／1、\n不同題目數、單場最低維度分數的最高值、累積領取次數，或用點數解鎖的部件數。\n是否解鎖以 `unlocked_at` 為準，門檻調高或對話刪除後，進度可能低於已解鎖的門檻"
           }
         }
       },
@@ -23083,10 +23248,14 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward"
         ],
         "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
+          },
           "goal": {
             "type": "integer",
             "format": "int32"
@@ -23102,6 +23271,17 @@
             "format": "int32"
           }
         }
+      },
+      "TaskCondition": {
+        "type": "string",
+        "description": "What a task counts within its period (S-07.4 3.2).",
+        "enum": [
+          "conversations",
+          "practices",
+          "active_days",
+          "topics",
+          "daily_task_claims"
+        ]
       },
       "TaskUpdate": {
         "type": "object",
@@ -23126,6 +23306,7 @@
         "required": [
           "id",
           "period",
+          "condition",
           "goal",
           "reward",
           "period_start",
@@ -23135,6 +23316,9 @@
         "properties": {
           "claimed": {
             "type": "boolean"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/TaskCondition"
           },
           "goal": {
             "type": "integer",
@@ -23213,6 +23397,8 @@
           "topic_id",
           "title",
           "completed",
+          "students_participating",
+          "students_without_position",
           "claims",
           "ungrouped"
         ],
@@ -23222,12 +23408,22 @@
             "items": {
               "$ref": "#/components/schemas/ClaimGroupView"
             },
-            "description": "主張群依人數排序，超過六群後併入其他。"
+            "description": "主張群依人數排序，超過六群後併入其他；「未明確表態」群排在最後，不佔六群名額。"
           },
           "completed": {
             "type": "integer",
             "format": "int64",
             "description": "本題已產生總結的對話數。"
+          },
+          "students_participating": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本活動本題有 ready 總結的學生人數，每人只計一次。"
+          },
+          "students_without_position": {
+            "type": "integer",
+            "format": "int64",
+            "description": "總結主張明確標記為「未明確表態」的學生人數。已分組者也在 claims 中，不可重複加總。"
           },
           "title": {
             "type": "string"
@@ -23239,7 +23435,7 @@
           "ungrouped": {
             "type": "integer",
             "format": "int64",
-            "description": "有主張但尚未分組的場數。"
+            "description": "有實質主張但尚未分組的場數，不含未明確表態或缺少主張的總結。"
           }
         }
       },

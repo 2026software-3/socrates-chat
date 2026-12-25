@@ -12,6 +12,13 @@ const root = { id: 'TREE-C0', kind: 'claim', label: '支持使用工具', source
   { id: 'TREE-P1', kind: 'premise', label: '<img src=x onerror=alert(1)>節省時間', source_round: 1, evidence: '可以省時。', parent: 'TREE-C0', relation: 'support', origin: 'user', children: [] },
 ] }
 const ready = { status: 'ready', tree: { topic_id: 'TREE', title: '合成題目', node_count: 2, review_status: 'unreviewed', root }, prompt_version: 'v2.1.1', completed_at: '2026-11-10T00:00:00Z' }
+const shifted = { status: 'ready', tree: {
+  ...ready.tree,
+  node_count: 2,
+  root: { ...root, label: '目前保留部分考試', source_round: 3, evidence: '後來我認為基礎課應保留考試。', children: [] },
+  original_root: { ...root, id: 'TREE-H0', label: '原先全面取消考試', evidence: '應全面取消考試。', children: [] },
+  transitions: [{ from_root: 'TREE-H0', to_root: 'TREE-C0', source_round: 3, label: '改依課程性質決定', evidence: '後來我認為基礎課應保留考試。' }],
+}, prompt_version: 'v3/zh-TW', completed_at: '2026-11-10T00:00:00Z' }
 const state = (status: string) => ({ status, tree: null, prompt_version: null, completed_at: null })
 
 function renderPage(ended = true, title?: string) {
@@ -53,6 +60,21 @@ describe('saved argument tree button', () => {
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/Localized topic/)).toBeInTheDocument()
     expect(within(dialog).getByText('支持使用工具')).toBeInTheDocument()
+  })
+
+  it('shows both roots and their quoted change on one scrollable canvas', async () => {
+    server.use(http.get('/api/conversations/c1/argument-tree', () => HttpResponse.json(shifted)))
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: '查看邏輯樹' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('原先全面取消考試')).toBeInTheDocument()
+    expect(within(dialog).getByText('目前保留部分考試')).toBeInTheDocument()
+    expect(within(dialog).getByRole('region', { name: '原先立場' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('region', { name: '目前立場' })).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByText(/改依課程性質決定/))
+    const transition = within(dialog).getByTestId('argument-tree-transition')
+    expect(transition).toHaveAttribute('open')
+    expect(within(transition).getByText('後來我認為基礎課應保留考試。')).toBeInTheDocument()
   })
 
   it('reads a saved tree after remount without another model request', async () => {

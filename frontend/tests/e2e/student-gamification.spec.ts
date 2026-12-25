@@ -42,8 +42,8 @@ test('renders the responsive tasks screen and claims a reward with the keyboard'
   await expect(page.getByRole('heading', { name: '點數與任務' })).toBeVisible()
   const daily = page.getByRole('region', { name: '每日任務' })
   const weekly = page.getByRole('region', { name: '每週任務' })
-  await expect(daily.getByRole('article')).toHaveCount(1)
-  await expect(weekly.getByRole('article')).toHaveCount(1)
+  await expect(daily.getByRole('article')).toHaveCount(3)
+  await expect(weekly.getByRole('article')).toHaveCount(5)
   await expect(daily.getByRole('progressbar')).toHaveAttribute('value', '1')
   await expect(page.getByRole('tab')).toHaveText(['任務', '紀錄'])
 
@@ -54,16 +54,16 @@ test('renders the responsive tasks screen and claims a reward with the keyboard'
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-tasks.png')
 
-  const claimRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/tasks/daily-0/claim'))
+  const claimRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/tasks/daily_dialogue/claim'))
   await claim.focus()
   await page.keyboard.press('Enter')
   expect((await claimRequest).postDataJSON()).toEqual({ period_start: '2026-11-02' })
   await expect(daily.getByText('已領取', { exact: true })).toHaveCount(1)
-  await expect(page.getByRole('status').filter({ hasText: '已領取獎勵，獲得 10 點。' })).toBeAttached()
+  await expect(page.getByRole('status').filter({ hasText: '已領取獎勵，獲得 5 點。' })).toBeAttached()
   if (testInfo.project.name === 'mobile') {
-    await expect(page.getByText('思辨點數 138')).toBeVisible()
+    await expect(page.getByText('思辨點數 133')).toBeVisible()
   } else {
-    await expect(page.getByRole('banner').getByText('138', { exact: true })).toBeVisible()
+    await expect(page.getByRole('banner').getByText('133', { exact: true })).toBeVisible()
   }
 })
 

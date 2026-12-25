@@ -1,11 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
-const part = { id: 'synthetic', name_zh_tw: '測試部件', name_en: 'Test part', name_es: 'Pieza de prueba', price: 30, enabled: true, owned: false }
+const view = vi.hoisted(() => ({ equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }))
+const loadView = vi.hoisted(() => vi.fn())
+vi.mock('@/components/vedute/companion/load-view', () => ({ loadView }))
+
+const part = { id: 'synthetic', category: 'hat', sort_order: 9, name_zh_tw: '測試部件', name_en: 'Test part', name_es: 'Pieza de prueba', price: 30, enabled: true, owned: false }
 
 const toastText = () => [...document.querySelectorAll('.vedute-toast')].map((toast) => toast.textContent).join(' ')
 
@@ -362,6 +366,74 @@ describe('part purchase', () => {
     expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
   })
 
+  it('sends the price shown in the dialog, including one that changed after it opened', async () => {
+    let price = 30
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ ...part, price, owned: true })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    const button = await screen.findByRole('button', { name: '解鎖，30 點' })
+    price = 45
+    await userEvent.click(button)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(await within(dialog).findByText(/價格已變更為 45 點。使用 45 點/)).toBeInTheDocument()
+    const confirm = within(dialog).getByRole('button', { name: '解鎖' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await userEvent.click(confirm)
+    await waitFor(() => expect(bodies).toEqual([{ expected_price: 45 }]))
+  })
+
+  it('shows the new price without buying again when the price changed during confirmation', async () => {
+    let price = 30
+    let balance = 50
+    const bodies: unknown[] = []
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([{ ...part, price }])),
+      http.get('/api/points', () => HttpResponse.json({ balance })),
+      http.post('/api/parts/synthetic/purchase', async ({ request }) => {
+        bodies.push(await request.json())
+        if (bodies.length > 1) return HttpResponse.json({ ...part, price, owned: true })
+        price = 45
+        balance = 60
+        return HttpResponse.json({ error: { code: 'price_changed', request_id: 'changed' } }, { status: 409 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await waitFor(() => expect(toastText()).toContain('價格已變更為 45 點。'))
+    expect(toastText()).not.toContain('changed')
+    expect(await screen.findByRole('button', { name: '解鎖，45 點' })).toBeInTheDocument()
+    expect(await screen.findByText('目前餘額：60 點')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(bodies).toEqual([{ expected_price: 30 }])
+
+    await unlock()
+    await waitFor(() => expect(bodies).toEqual([{ expected_price: 30 }, { expected_price: 45 }]))
+  })
+
+  it('falls back to a general message when the new price cannot be loaded', async () => {
+    let fail = false
+    server.use(
+      http.get('/api/parts', () => fail
+        ? HttpResponse.json({ error: { code: 'internal', request_id: 'parts' } }, { status: 500 })
+        : HttpResponse.json([part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+      http.post('/api/parts/synthetic/purchase', () => {
+        fail = true
+        return HttpResponse.json({ error: { code: 'price_changed', request_id: 'changed' } }, { status: 409 })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await waitFor(() => expect(toastText()).toContain('部件價格已變更，請用新價格重新確認。'))
+  })
+
   it('explains the new price when a price increase causes insufficient points', async () => {
     let price = part.price
     server.use(
@@ -377,6 +449,96 @@ describe('part purchase', () => {
     await waitFor(() => expect(toastText()).toContain('價格已變更為 60 點，目前點數不足。'))
     expect(screen.getByText('60 點')).toBeInTheDocument()
     expect(screen.queryByText('已擁有')).not.toBeInTheDocument()
+  })
+})
+
+describe('part catalog', () => {
+  const robe = { ...part, id: 'robe_classic', category: 'clothes', sort_order: 1, name_zh_tw: '古典長袍', price: 0, owned: true }
+  const suit = { ...part, id: 'top_06', category: 'clothes', sort_order: 3, name_zh_tw: '休閒西裝' }
+  const boots = { ...part, id: 'boots', category: 'shoes', sort_order: 3, name_zh_tw: '長靴' }
+  const card = (name: string) => within(screen.getByRole('region', { name }))
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    loadView.mockResolvedValue({ createView: () => view })
+    mockMe(makeMe({ student: true }))
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([robe, suit, boots, part])),
+      http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
+    )
+  })
+
+  it('groups parts by category and shows the picture of each part', async () => {
+    renderApp(null, { route: '/parts' })
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['衣服', '鞋子', '帽子'])
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getAllByRole('heading', { level: 3 }).map((name) => name.textContent)).toEqual(['古典長袍', '休閒西裝'])
+    expect(screen.getByRole('region', { name: '休閒西裝' }).querySelector('img')).toHaveAttribute('src', expect.stringContaining('top_06'))
+    expect(card('古典長袍').getByText('已擁有')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: '鞋子' }))
+    expect(screen.getAllByRole('heading', { level: 3 }).map((name) => name.textContent)).toEqual(['長靴'])
+  })
+
+  it('sells a part this version cannot draw without a picture or a fitting', async () => {
+    renderApp(null, { route: '/parts' })
+    await userEvent.click(await screen.findByRole('tab', { name: '帽子' }))
+    expect(screen.getByRole('region', { name: '測試部件' }).querySelector('img')).not.toBeInTheDocument()
+    expect(card('測試部件').queryByRole('button', { name: '試穿' })).not.toBeInTheDocument()
+    expect(card('測試部件').getByRole('button', { name: '解鎖，30 點' })).toBeEnabled()
+  })
+
+  it('loads the 3D figure only for a fitting and combines parts of different categories', async () => {
+    renderApp(null, { route: '/parts' })
+    await screen.findByRole('region', { name: '休閒西裝' })
+    // The picture stands in the same frame as the 3D figure, so a fitting changes only the figure.
+    expect(screen.getByRole('img', { name: '蘇格拉底預設造型' }).closest('.vedute-companion')).toBeInTheDocument()
+    expect(loadView).not.toHaveBeenCalled()
+
+    await userEvent.click(card('休閒西裝').getByRole('button', { name: '試穿' }))
+    expect(await screen.findByRole('slider', { name: /蘇格拉底/ })).toBeInTheDocument()
+    expect(card('休閒西裝').getByRole('button', { name: '卸下' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: '鞋子' }))
+    await userEvent.click(card('長靴').getByRole('button', { name: '試穿' }))
+    expect(view.equip).toHaveBeenLastCalledWith({ clothes: 'top_06', shoes: 'boots', accessory: null, hat: null })
+    expect(screen.getByText('試穿中：休閒西裝和長靴')).toBeInTheDocument()
+
+    await userEvent.click(card('長靴').getByRole('button', { name: '卸下' }))
+    expect(view.equip).toHaveBeenLastCalledWith({ clothes: 'top_06', shoes: 'sandals', accessory: null, hat: null })
+    await userEvent.click(screen.getByRole('button', { name: '結束試穿' }))
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '蘇格拉底預設造型' })).toBeInTheDocument()
+    // The pressed button is gone; focus stays at the figure instead of falling back to the page.
+    expect(document.activeElement).toContainElement(screen.getByRole('img', { name: '蘇格拉底預設造型' }))
+    expect(document.body).not.toHaveFocus()
+  })
+
+  it('celebrates only an unlock the server confirmed', async () => {
+    let refuse = true
+    let owned = false
+    server.use(
+      http.get('/api/parts', () => HttpResponse.json([robe, { ...suit, owned }, boots])),
+      http.post('/api/parts/top_06/purchase', () => {
+        if (refuse) return HttpResponse.json({ error: { code: 'internal', request_id: 'r' } }, { status: 500 })
+        owned = true
+        return HttpResponse.json({ ...suit, owned })
+      }),
+    )
+    renderApp(null, { route: '/parts' })
+    await unlock()
+    await waitFor(() => expect(toastText()).not.toBe(''))
+    expect(document.querySelector('[data-unlocked], .vedute-points-spent')).not.toBeInTheDocument()
+    refuse = false
+    await unlock()
+    await waitFor(() => expect(screen.getByRole('region', { name: '休閒西裝' })).toHaveAttribute('data-unlocked'))
+    expect(document.querySelector('.vedute-points-spent')).toHaveTextContent('−30')
+    expect(document.querySelectorAll('[data-unlocked]')).toHaveLength(1)
+
+    // Coming back to the tab must not play the effect again.
+    await userEvent.click(screen.getByRole('tab', { name: '鞋子' }))
+    await userEvent.click(screen.getByRole('tab', { name: '衣服' }))
+    expect(screen.getByRole('region', { name: '休閒西裝' })).not.toHaveAttribute('data-unlocked')
   })
 })
 

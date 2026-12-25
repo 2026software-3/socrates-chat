@@ -1,0 +1,112 @@
+name: ZAP active scan
+
+# 每晚對 main 做 ZAP 主動掃描；也可手動執行，或替 PR 加上 zap-scan 標籤執行一次（重掃就移除再加回）。
+# 不擋合併：不在 CI Gate，也不要設為 required status check。說明見 docs/ops/security-scan.md 5.3 節。
+on:
+  schedule:
+    - cron: "23 18 * * *" # 台北時間 02:23
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+env:
+  SCAN_APP_IMAGE: socrates-chat:zap-scan
+  SCAN_DEMO_MODE: "true"
+  COMPOSE_FILE: docker-compose.scan.yml
+
+jobs:
+  scan:
+    name: ZAP active scan (report only)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'zap-scan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: zap-scan-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build app image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.SCAN_APP_IMAGE }}
+          cache-from: type=gha
+
+      - name: Start scan stack
+        run: |
+          # 先起 app 再起 proxy：proxy 先查不到 app 的 DNS 記錄時，可能一直連不上（#1030）
+          docker compose up -d app
+          docker compose up -d proxy
+          for _ in $(seq 1 60); do
+            curl -sf -o /dev/null http://127.0.0.1:3080/ready && exit 0
+            sleep 2
+          done
+          echo "::error::scan stack did not become ready within 120s"
+          docker compose logs
+          exit 1
+
+      - name: Scan as student, teacher and admin
+        run: |
+          status=0
+          scripts/security-scan/run.sh || status=$?
+          if [ -f zap-work/findings.md ]; then
+            cat zap-work/findings.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          # 不含 zap-*.conf 與 openapi-*.json：那是掃描的輸入，內含登入 cookie
+          path: |
+            zap-work/findings.md
+            zap-work/zap-*.html
+            zap-work/zap-*.json
+            zap-work/coverage-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # 5xx 可能是後端錯誤，也可能是後端 panic 斷線後由 proxy 回 502，兩邊的日誌都要看
+      - name: Server errors in app and proxy logs
+        if: failure()
+        run: |
+          docker compose logs --no-color --timestamps app | grep -E 'panicked|"message":"database error"|"status":5[0-9][0-9]' | tail -n 100 || true
+          docker compose logs --no-color --timestamps proxy | grep -E ' ERROR |" 5[0-9][0-9] ' | tail -n 100 || true
+
+  issue:
+    name: Open or update the findings issue
+    needs: scan
+    if: always() && github.event_name == 'schedule' && needs.scan.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # 掃描中斷時沒有 artifact，仍要開 issue
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: zap-reports
+          path: reports
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/report-nightly.sh "[弱掃] 夜間 ZAP 主動掃描有新發現" reports/findings.md

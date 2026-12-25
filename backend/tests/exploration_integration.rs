@@ -338,7 +338,7 @@ async fn persisted_ready_does_not_start_a_new_request_or_end_a_conversation_on_r
     assert_eq!(status, "active");
 }
 
-const TREE: &str = r#"{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-P1","kind":"premise","label":"節省時間","source_round":1,"evidence":"可以省時。","parent":"TREE-C0","relation":"support","origin":"user"}]}"#;
+const TREE: &str = r#"{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-P1","kind":"premise","label":"節省時間","source_round":1,"evidence":"可以省時。","parent":"TREE-C0","relation":"support","origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 
 #[sqlx::test]
 async fn on_demand_tree_enforces_end_gate_and_cache_without_reclassifying_exploration(
