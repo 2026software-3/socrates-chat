@@ -7,7 +7,7 @@ const main = (page: Page) => page.getByRole('main')
 test.describe('靜態版（減少動態或沒有 WebGL）', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/login')
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '問題是他的' })).toBeVisible()
   })
 
   test('整頁：主視覺、示意對話、地圖上的地方與登入表單', async ({ page }) => {
@@ -46,7 +46,7 @@ for (const [lang, title] of [['en', 'The questions are his.'], ['es', 'Las pregu
   test(`${lang}：文字放得下，不會超出畫面`, async ({ page }) => {
     await page.goto('/login')
     await page.getByRole('combobox', { name: '語言' }).selectOption(lang)
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(title)
+    await expect(page.getByRole('heading', { name: title })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     const toggle = await page.locator('.entry-toggle').boundingBox()
     expect(toggle!.x + toggle!.width).toBeLessThanOrEqual(page.viewportSize()!.width)

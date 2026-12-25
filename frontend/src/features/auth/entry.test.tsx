@@ -8,7 +8,7 @@ import { server } from '@/test/server'
 const openEntry = async (route = '/login', lang?: 'en' | 'es') => {
   mockMe(null)
   renderApp(null, { route, lang })
-  return screen.findByRole('heading', { level: 1 })
+  return screen.findByRole('heading', { name: /問題是他的|The questions are his|Las preguntas son suyas/ })
 }
 
 it('introduces the product before the login form', async () => {

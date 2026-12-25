@@ -25,7 +25,7 @@ type Options = {
 export type Story = ReturnType<typeof startStory>
 
 /** 時間軸上表單完全出現、可以操作的位置 */
-const READY = 0.945
+const READY = 0.915
 const ease = (x: number) => x * x * (3 - 2 * x)
 const clamp = (low: number, high: number, value: number) => Math.max(low, Math.min(high, value))
 const mix = (from: number, to: number, part: number) => from + (to - from) * part
@@ -154,7 +154,17 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     const met = !onPaper && r > Math.hypot(disc.x - brand, disc.y - 48)
     root.toggleAttribute('data-lit', onPaper || met)
     root.toggleAttribute('data-strip', met || r > W * 0.92 || (phone() && onPaper))
-    showPlace(pointing && v.live ? veduta.pick(pointer.x, pointer.y) : null)
+    showPlace(pointing && v.live ? placeAt(veduta) : null)
+  }
+
+  /** 手指沒有游標準，點在建築旁邊一點也算 */
+  function placeAt({ pick }: Veduta) {
+    const slack = coarse.matches ? [[0, 0], [0, -14], [0, 14], [-14, 0], [14, 0]] as const : [[0, 0]] as const
+    for (const [x, y] of slack) {
+      const found = pick(pointer.x + x, pointer.y + y)
+      if (found) return found
+    }
+    return null
   }
 
   function showPlace(next: Place | null) {

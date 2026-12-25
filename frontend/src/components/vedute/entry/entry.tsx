@@ -67,6 +67,9 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
   useEffect(() => {
     if (still) return settle()
     let active = true
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const settleDown = () => setStill(true) // 看到一半才開啟減少動態
+    calm.addEventListener('change', settleDown)
     import('./story').then(({ startStory }) => {
       if (!active) return
       storyRef.current = startStory(rootRef.current!, {
@@ -79,6 +82,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
     })
     return () => {
       active = false
+      calm.removeEventListener('change', settleDown)
       storyRef.current?.dispose()
       storyRef.current = null
     }
@@ -96,7 +100,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
   return (
     <div ref={rootRef} className="entry" data-motion={still ? 'still' : 'moving'} data-phase={still ? undefined : phase} data-mode={mode}>
       <header className="entry-top">
-        <p className="entry-brand">{t('entry.brand')}<Greek>ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ</Greek></p>
+        <h1 className="entry-brand">{t('entry.brand')}<Greek>ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ</Greek></h1>
         <div className="entry-actions">
           {actions}
           <button type="button" className="entry-toggle" aria-label={t(atLogin ? 'entry.toStory' : 'entry.toLogin')} onClick={toggle}>
@@ -110,7 +114,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
           {still && <img src={agora} alt="" className="entry-picture" />}
           <div className="entry-story">
             <div className="entry-beat entry-hero">
-              <h1><Lines text={t('entry.title')} /></h1>
+              <h2><Lines text={t('entry.title')} /></h2>
               <p>{t('entry.lead')}</p>
             </div>
             <p className="entry-beat entry-cue"><span>{t('entry.cue')}</span></p>

@@ -29,6 +29,7 @@ test.describe('入口的動態版', () => {
     await page.getByRole('button', { name: '前往登入' }).click()
     await expect(entry(page)).toHaveAttribute('data-phase', 'login')
     await expect(page.locator('.entry-login')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await account(page).fill('student@example.com')
     await expectNoA11yViolations(page)
 
@@ -43,5 +44,11 @@ test.describe('入口的動態版', () => {
     await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 60_000 })
     await account(page).fill('student@example.com')
     await expect(account(page)).toHaveValue('student@example.com')
+
+    // 用到一半才開啟減少動態：換成靜態版，填好的內容還在
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(entry(page)).toHaveAttribute('data-motion', 'still')
+    await expect(account(page)).toHaveValue('student@example.com')
+    await expect(account(page)).toBeInViewport()
   })
 })

@@ -92,8 +92,8 @@
 .entry-form > section:last-child { margin-top: 18px; }
 
 /* ---- 對話與地名，兩種版本共用 ---- */
-.entry-hero h1, .entry-full h2 { font-weight: 900; letter-spacing: .04em; }
-.entry:not(:lang(zh)) :is(.entry-hero h1, .entry-full h2, .entry-heading, .entry-brand, .entry-toggle) { letter-spacing: 0; }
+.entry-hero h2, .entry-full h2 { font-weight: 900; letter-spacing: .04em; }
+.entry:not(:lang(zh)) :is(.entry-hero h2, .entry-full h2, .entry-heading, .entry-brand, .entry-toggle) { letter-spacing: 0; }
 .entry-say { font-weight: 700; line-height: 1.45; }
 .entry-who { display: block; font-size: 15px; font-weight: 400; line-height: 1.5; letter-spacing: .04em; }
 .entry-who .entry-greek { margin-right: .6em; font-size: 13px; }
@@ -125,7 +125,7 @@
   .entry-hero > * { animation: entry-rise 1.1s var(--entry-ease) both; }
   .entry-hero > p { animation-delay: .16s; }
   .entry-hero, .entry-say { left: max(34px, var(--entry-gutter)); top: 50%; width: min(600px, 44vw); translate: 0 -50%; }
-  .entry-hero h1 { font-size: var(--entry-title); line-height: 1.3; }
+  .entry-hero h2 { font-size: var(--entry-title); line-height: 1.3; }
   .entry-hero p { max-width: 25em; margin-top: 16px; font-size: clamp(16px, 1.25vw, 19px); }
   .entry-say { font-size: var(--entry-line); }
   .entry-say[data-who='socrates'] { color: var(--color-chalk-lit); }
@@ -228,7 +228,7 @@
     .entry-actions select { padding-inline: 0; }
     .entry-brand .entry-greek { display: none; }
     .entry-hero { inset: 92px 24px auto; width: auto; }
-    .entry-hero h1 { line-height: 1.28; }
+    .entry-hero h2 { line-height: 1.28; }
     .entry-hero p { margin-top: 10px; font-size: 16px; }
     .entry-say { left: 24px; right: 24px; width: auto; }
     .entry-cue, .entry-sample { left: 24px; bottom: 30px; }
@@ -276,7 +276,7 @@
 .entry[data-motion='still'] {
   .entry-picture { display: block; width: 100%; height: 100svh; object-fit: cover; object-position: 72% 50%; }
   .entry-hero { position: absolute; inset: 0 0 auto; padding: 13.5vh var(--entry-gutter) 0; text-align: center; }
-  .entry-hero h1 { font-size: clamp(38px, 4.4vw, 68px); line-height: 1.3; }
+  .entry-hero h2 { font-size: clamp(38px, 4.4vw, 68px); line-height: 1.3; }
   .entry-hero p { max-width: 34em; margin: 16px auto 0; font-size: clamp(16px, 1.25vw, 19px); }
   :is(.entry-cue, .entry-view, .entry-plate, .entry-tag, .entry-track, .entry-hero br, .entry-say br, .entry-full br) { display: none; }
   .entry-talk, .entry-full, .entry-places { max-width: 760px; margin: 72px auto 0; padding-inline: var(--entry-gutter); }
@@ -295,13 +295,13 @@
     .entry-top { padding-inline: 24px; }
     .entry-brand .entry-greek { display: none; }
     .entry-hero { padding: 84px 24px 0; }
-    .entry-hero h1 { font-size: clamp(31px, 9.4vw, 54px); }
-    &:not(:lang(zh)) .entry-hero h1 { font-size: clamp(23px, 6.9vw, 44px); }
+    .entry-hero h2 { font-size: clamp(31px, 9.4vw, 54px); }
+    &:not(:lang(zh)) .entry-hero h2 { font-size: clamp(23px, 6.9vw, 44px); }
     &:not(:lang(zh)) :is(.entry-brand, .entry-toggle, .entry-actions select) { font-size: 15px; }
     .entry-top { gap: 8px; }
     .entry-actions { gap: 6px; }
     .entry-actions select { padding-inline: 0; }
-    .entry-hero h1 br { display: inline; }
+    .entry-hero h2 br { display: inline; }
     &:lang(zh) .entry-say br { display: inline; }
     .entry-login { padding-block: 48px; }
   }
