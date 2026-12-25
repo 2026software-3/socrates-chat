@@ -202,11 +202,10 @@ function ActivityForm({
 const ACTIVITY_VIEWS = ['all', 'published', 'draft', 'closed', 'archived'] as const
 type ActivityView = (typeof ACTIVITY_VIEWS)[number]
 
-/** Figma E31：人數圖示＋96×8 長條＋「22／28」；草稿還不能參與，顯示「—」與空長條。 */
+/** Figma E31：人數圖示＋96×8 長條＋「22／28」。 */
 function Participation({ activity }: { activity: ListedActivity }) {
   const t = useT()
-  const { status, students_participating: count, students_total: total } = activity
-  const draft = status === 'draft'
+  const { students_participating: count, students_total: total } = activity
   return (
     <Meta
       variant="bibliographic"
@@ -216,14 +215,14 @@ function Participation({ activity }: { activity: ListedActivity }) {
           <StackBar
             size="sm"
             showLegend={false}
-            ariaLabel={draft ? t('teacher.activities.participationDraft') : t('teacher.activities.participation', { count, total })}
-            segments={draft ? [] : [
+            ariaLabel={t('teacher.activities.participation', { count, total })}
+            segments={[
               { label: 'participating', value: count, tone: 'caeruleum' },
               { label: 'remaining', value: total - count, tone: 'track' },
             ]}
             className="w-24 shrink-0"
           />
-          <span aria-hidden="true">{draft ? '—' : t('teacher.activities.participationRatio', { count, total })}</span>
+          <span aria-hidden="true">{t('teacher.activities.participationRatio', { count, total })}</span>
         </span>
       )}
     />
@@ -300,7 +299,8 @@ function ActivityRow({
       meta={(
         <>
           {schedule ? <Meta variant="bibliographic" icon={CalendarClock} value={schedule} /> : null}
-          <Participation activity={activity} />
+          {/* 草稿還沒發布，學生不可能參與，整項不顯示（2026-12-25 需求方決定） */}
+          {activity.status === 'draft' ? null : <Participation activity={activity} />}
           {/* Figma 的列只有截止與參與；題目與說明是既有功能（F-29.1），收成一行 Data/Meta 與一行小字保留 */}
           {activity.topic_ids.length > 0 ? (
             <Meta

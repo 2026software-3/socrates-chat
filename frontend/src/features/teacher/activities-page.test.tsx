@@ -379,10 +379,11 @@ describe('ActivitiesPanel', () => {
       expect(segments.map(([tone]) => tone)).toEqual(['track'])
     })
 
-    it('shows a dash for a draft, which students cannot join yet', async () => {
+    it('leaves participation out of a draft, which students cannot join yet', async () => {
       const { row, segments } = await show({ status: 'draft', students_total: 28 })
-      expect(row.getByText('—')).toBeVisible()
-      expect(row.getByRole('img', { name: '尚未發布，還沒有參與人數' })).toBeInTheDocument()
+      expect(row.getByText('尚未發布')).toBeVisible()
+      expect(row.queryByRole('img')).not.toBeInTheDocument()
+      expect(row.queryByText(/／28/)).not.toBeInTheDocument()
       expect(segments).toEqual([])
     })
   })
