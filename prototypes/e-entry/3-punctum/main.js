@@ -34,7 +34,7 @@ function start() {
   const chars = [...box.children]
   const heroChars = []
   $('.hero h1').setAttribute('aria-label', $('.hero h1').textContent)
-  $$('.hero .l').forEach((l) => { const t = l.textContent; l.setAttribute('aria-hidden', 'true'); l.innerHTML = [...t].map((c) => `<span class="ch">${c}</span>`).join(''); heroChars.push(...l.children) })
+  $$('.hero .l').forEach((l) => { const t = l.textContent; l.setAttribute('aria-hidden', 'true'); l.replaceChildren(...[...t].map((c) => { const s = document.createElement('span'); s.className = 'ch'; s.textContent = c; return s })); heroChars.push(...l.children) })
 
   let full, W, H, S, places, tl, st
   const p = { x: 0, y: 0, s: 1, m: 0, sw: 26, c: RED, dot: 1, swing: 1, draw: 1 } // 標點
