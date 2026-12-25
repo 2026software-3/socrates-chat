@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-Hant" data-gl>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案十・同行　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=4" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=4">
+<link rel="stylesheet" href="../shared/plate.css?v=4">
+<link rel="stylesheet" href="style.css?v=4">
+<script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
+{ const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl') } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=4","../shared/entry.js":"../shared/entry.js?v=4","../shared/forum.js":"../shared/forum.js?v=4","../shared/quick.js":"../shared/quick.js?v=4","../shared/tour.js":"../shared/tour.js?v=4","../shared/plan.js":"../shared/plan.js?v=4","../shared/look.js":"../shared/look.js?v=4","../shared/line.js":"../shared/line.js?v=4","../shared/veduta.js":"../shared/veduta.js?v=4","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=4" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室<span class="latin">Schola Socratica</span></a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <canvas id="line" aria-hidden="true"></canvas>
+    <aside class="atlas"><i class="sheet" aria-hidden="true"></i>
+      <div class="plan"></div>
+      <p class="cap" aria-hidden="true"><span class="latin">Pianta del Foro</span><span class="now"></span></p>
+      <nav class="key" aria-label="導覽"><button type="button" data-go="1">廣場</button><button type="button" data-go="2">講壇</button><button type="button" data-go="3">檔案館</button><button type="button" data-go="4"><span>元老院，</span>登入</button></nav>
+    </aside>
+    <div class="story">
+    <section class="beat card hero">
+      <h1>跟他走一圈，<br>把理由說清楚</h1>
+      <p>AI 不給答案，只追問你的理由，直到想法站得住腳。</p>
+      <p class="cue">往下捲，跟著他走</p>
+    </section>
+    <section class="beat card" data-s="1"><h2>廣場<span class="latin">Forvm</span></h2><p>老師在教室裡開一道哲學題目。你先說出自己的看法。</p></section>
+    <section class="beat card talk" data-s="2" aria-label="示意對話"><h2>講壇<span class="latin">Rostra</span></h2>
+      <div class="lines"><p class="you">民主一定比較公平。</p><p class="ai">「公平」指的是誰的標準？</p><p class="you">多數人同意就是標準。</p><p class="ai">少數人被忽略時呢？</p><p class="you">那要加上保障少數。</p></div>
+      <p class="tag">示意對話</p></section>
+    <section class="beat card" data-s="3"><h2>檔案館<span class="latin">Tabvlarivm</span></h2>
+      <dl><dt>老師看得到</dt><dd>對話總結，和活動結束後的原文（唯讀）</dd><dt>老師看不到</dt><dd>還在進行的對話，和你的個人練習</dd></dl></section>
+    </div>
+    <p class="tagline" aria-hidden="true"></p>
+  </div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+</body>
+</html>

@@ -2,21 +2,23 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
+import { LOOP, views, stand, rail } from '../shared/tour.js'
+import { lookAround } from '../shared/look.js'
 
 gsap.registerPlugin(ScrollTrigger)
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)]
 const HOME = '../../c-interior/index.html#home'
 const root = document.documentElement, RAD = Math.PI / 180
-// 路線（平面圖座標）：從灶神殿旁出發，經廣場、講壇，繞過轉角，到元老院門口。每一段都離建築夠遠，人走得過去
-const ROAD = [[181, 65.5], [165, 67.5], [150, 69], [112, 71], [90, 70], [70, 68], [57, 71.5], [44, 71], [36.6, 64], [36.2, 57], [37, 49.5], [46, 45.8], [60, 47], [76, 49], [92, 50.5]]
+// 路線（平面圖座標）：從灶神殿旁出發，經廣場、講壇，走到檔案館正前方，再到元老院門口。每一段都離建築夠遠，人走得過去
+const ROAD = [[181, 65.5], [165, 67.5], [150, 69], ...LOOP, [92, 50.5]]
 
 const q = new URLSearchParams(location.search)
-let view = null, ID, BUST, path = null, S = {}, L = 1
-try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, BUST } = m); path = m.routeCurve(ROAD); path.arcLengthDivisions = 600; await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { route: ROAD, reach: ROAD, guide: 'color', dprMax: isSmall() ? 1.75 : 2 }); L = view.reachLength } } catch (e) { view = null; useStatic(e) }
+let view = null, ID, path = null, S = {}, L = 1
+try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID } = m); path = m.routeCurve(ROAD); path.arcLengthDivisions = 600; await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { route: ROAD, reach: ROAD, guide: 'color', dprMax: isSmall() ? 1.75 : 2 }); L = view.reachLength } } catch (e) { view = null; useStatic(e) }
 if (path) { const near = (x, y) => { let k = 0, b = 1e9; for (let i = 0; i <= 600; i++) { const p = path.getPointAt(i / 600), d = Math.hypot(p.x - x, p.y - y); if (d < b) { b = d; k = i / 600 } } return k }
-  S = { start: near(174, 66), mid: near(150, 69), forum: near(isSmall() ? 107 : 120, 71), rostra: near(69.5, 68), corner: near(69, 48.2), end: 1 } }
+  S = { start: near(174, 66), mid: near(150, 69), forum: near(isSmall() ? 107 : 120, 71), rostra: near(74.6, 63.5), corner: near(45.6, 42.6), end: 1 } }
 
-let W = innerWidth, H = innerHeight, time = 0
+let W = innerWidth, H = innerHeight, time = 0, look = null
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
 const c = { px: 0, py: 40, pz: 0.1, tx: 0, ty: 0, tz: 0, fov: 30, ox: 0, oy: 0 }
 // front：刻線畫到哪裡；chalk：紅粉筆打稿到哪裡（都是沿路線的距離）
@@ -28,7 +30,7 @@ const walk = (dt) => {
   const M = view.man; if (!M) return; where()
   const dx = at3.x - gait.x, dz = at3.z - gait.z, sp = Math.hypot(dx, dz) / Math.max(m.h, 0.1); gait.x = at3.x; gait.z = at3.z
   gait.go += (Math.min(1, sp * 40) - gait.go) * 0.12; gait.ph += Math.min(sp * 9, 0.45)
-  const cam = view.camera.position, face = Math.atan2(cam.x - at3.x, cam.z - at3.z), go = Math.atan2(dx, dz) - face, want = sp > 0.002 && gait.go > 0.4 ? face + Math.max(-1.35, Math.min(1.35, Math.atan2(Math.sin(go), Math.cos(go)))) : face - 0.08 + pointer.x * 0.2
+  const cam = view.camera.position, face = Math.atan2(cam.x - at3.x, cam.z - at3.z), go = Math.atan2(dx, dz) - face, want = sp > 0.002 && gait.go > 0.4 ? face + Math.max(-2.3, Math.min(2.3, Math.atan2(Math.sin(go), Math.cos(go)))) : face - 0.08 + pointer.x * 0.55
   gait.ry += Math.atan2(Math.sin(want - gait.ry), Math.cos(want - gait.ry)) * 0.14
   Object.assign(M, { x: at3.x, z: at3.z, h: m.h, y: Math.abs(Math.sin(gait.ph)) * 0.035 * m.h * gait.go, ry: gait.ry, rz: Math.sin(gait.ph) * 0.07 * gait.go + Math.sin(time * 0.9) * 0.01 })
 }
@@ -44,8 +46,6 @@ const shots = () => { const s = isSmall(), tall = !wide()
     hero: s ? orbit({ tx: 6.4, ty: 0.55, tz: -0.75, d: 5.2, yaw: -62, pitch: 3, fov: 40, ox: 0.08, oy: -0.2 }) : orbit({ tx: 6.4, ty: 0.7, tz: -0.7, d: 4.5, yaw: -66, pitch: 3, fov: 40, ox: 0.2, oy: -0.06 }),
     mid: { px: s ? 3.7 : 3.3, py: 1.15, pz: s ? 2.3 : 2.1, tx: s ? 3.8 : 3.0, ty: s ? 0.7 : 0.9, tz: -1.4, fov: s ? 52 : 46, ox: s ? 0 : 0.06, oy: s ? -0.16 : -0.08 },
     forum: s ? orbit({ tx: -4.4, ty: 1.5, tz: -1.2, d: 9.4, yaw: 72, pitch: 1.5, fov: 52, ox: 0, oy: -0.02 }) : orbit({ tx: -4, ty: 1.8, tz: -1.5, d: 10, yaw: 73.5, pitch: 0.8, fov: 42, ox: 0.1, oy: -0.02 }),
-    rostra: s ? orbit({ tx: BUST.x, ty: 1, tz: BUST.z, d: 4.1, yaw: 20, pitch: -8.5, fov: 51, ox: -0.13, oy: -0.08 }) : orbit({ tx: BUST.x, ty: 1.1, tz: BUST.z, d: 3.7, yaw: 21, pitch: -4, fov: 42, ox: 0.16, oy: -0.08 }),
-    corner: { px: -2.75, py: 0.95, pz: s ? -1.0 : -1.35, tx: s ? -4.3 : -5.1, ty: 1.15, tz: s ? -3.2 : -3.0, fov: s ? 58 : 50, ox: s ? 0 : 0.12, oy: s ? -0.08 : -0.04 },
     lift: orbit({ tx: -0.4, ty: 0.4, tz: 0.4, d: s ? 44 : 25, yaw: 30, pitch: 47, fov: 30, ox: s ? 0 : 0.12, oy: s ? -0.12 : -0.06 }),
     map: plan(mapD, tall ? 66 : 60, tall ? 0 : -0.2, tall ? 0.5 - (top + room / 2) / H : 0.01),
   } }
@@ -61,7 +61,7 @@ const draw = (dt = 16) => {
   U.uQuiet.value = v.hush; root.classList.toggle('walk', !still && v.hush < 0.5 && v.plan < 0.5)
   g.uPlan.value = v.plan; g.uPoche.value = v.poche; g.uShOn.value = 1 - v.plan
   for (let i = 1; i < 9; i++) view.rise[i] = rise[i]
-  walk(dt); view.render(time); if (!still) drawLine()
+  walk(dt); look?.step(); view.render(time); if (!still) drawLine()
 }
 
 // 粉筆線離開地圖，走到正在填的欄位底下
@@ -117,6 +117,7 @@ function start() {
     },
   })
   $('#login-title').dataset.latin = 'Cvria'
+  if (view) look = lookAround({ view, ID, tag: $('.tagline'), on: () => !quick.active && st.progress < 0.9 && Math.abs(st.getVelocity()) < 400 }) // 停下來時，游標指到哪一棟就描哪一棟
   const size = () => { W = innerWidth; H = innerHeight; view?.resize(W, H) }
   size(); build()
 
@@ -139,9 +140,11 @@ function start() {
     const [y1, a1, y2, a2, y3, a3, y4] = $$('.talk .say')
     tl.fromTo('.tag', { opacity: 0 }, { opacity: 1, duration: 1.5 }, 20).to('.tag', { opacity: 0, duration: 1.5 }, 76)
     beat(y1, 19, 24); beat(a1, 25.5, 31); ask('forum', 25.5, 11); beat(y2, 32.5, 38.5); cut('forum', 33, 7.2)
-    fly('rostra', 39, 9); step('rostra', 38.5, 9, 2.4, 0.86)
+    // 鏡頭跟著他走：講壇正面 → 經過胸像 → 檔案館正前方
+    { const V = views(isSmall()), o = isSmall() ? [0, -0.06] : [0.1, -0.05], g = (k, x = o[0], y = o[1]) => stand(V[k], x, y); const r = rail([[37.5, s.forum], [42.5, g('near')], [48, g('rostra')], [57, g('rostra2')], [60.5, g('pass')], [64, g('round')], [68, g('tab')], [78.5, g('tab2')]]); tl.to(c, r.vars, r.at) }
+    step('rostra', 38.5, 9, 2.4, 0.86)
     beat(a2, 43.5, 50); ask('rostra', 44.5, 11.5); beat(y3, 51.5, 57.5); cut('rostra', 52, 7.2)
-    fly('corner', 58, 9); tl.to(v, { side: 1, duration: 4 }, 59).to(v, { side: 0, duration: 3 }, 79); step('corner', 57, 11, 1.4, 0.74)
+    tl.to(v, { side: 1, duration: 4 }, 59).to(v, { side: 0, duration: 3 }, 79); step('corner', 57, 11, 1.4, 0.74)
     beat(a3, 65.5, 71); tl.to(v, { trace: 1, duration: 4 }, 66); beat(y4, 72.5, 78); tl.to(v, { deep: 1, sky: 1, duration: 4.5 }, 73).to(v, { trace: 0, duration: 3 }, 73.5); cut('corner', 73, 9)
     // 3 升空回頭看：走過的路，就是側欄那張圖
     fly('lift', 79, 9, 'power2.inOut'); step('end', 78, 8, 14, 0.9); tl.to(v, { chalk: 0, duration: 3 }, 76)

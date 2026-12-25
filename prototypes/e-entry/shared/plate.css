@@ -1,5 +1,5 @@
 /* 第二輪提案共用：沿用內頁已定案的版畫樣式（DESIGN.md）：版痕框、拉丁地名、編號、刻印按鈕、紅粉筆 */
-@font-face { font-family: 'Entry Fell SC'; src: url('../fonts/im-fell-sc-entry.woff2?v=3') format('woff2'); font-display: block; }
+@font-face { font-family: 'Entry Fell SC'; src: url('../fonts/im-fell-sc-entry.woff2?v=4') format('woff2'); font-display: block; }
 :root { --latin: 'Entry Fell SC', 'IM Fell English SC', 'Times New Roman', serif; --chalk-lit: #DD7355; }
 .latin { font-family: var(--latin); letter-spacing: .08em; font-weight: 400; }
 .mark { flex-wrap: wrap; font-weight: 900; font-size: 17px; }
@@ -17,3 +17,6 @@
 .over { overflow: hidden; } .over.is-login:not(.gone) .top-login { opacity: 1; visibility: visible; pointer-events: auto; }
 .gone .top-login { opacity: 0; visibility: hidden; }
 @media (max-width: 759px) { .top { padding: max(20px, env(safe-area-inset-top)) 24px 0; } .mark .latin { display: none; } }
+/* 指到建築時的小牌 */
+.tagline { position: fixed; z-index: 30; left: 0; top: 0; display: grid; padding: 7px 14px 8px; background: var(--paper-lit); border: 1px solid var(--chalk); pointer-events: none; opacity: 0; transition: opacity .18s; font-size: 14px; line-height: 1.5; white-space: nowrap; color: var(--ink); }
+.tagline.on { opacity: 1; } .tagline b { font-size: 16px; color: var(--chalk-deep); } .still .tagline, .gone .tagline { display: none; }

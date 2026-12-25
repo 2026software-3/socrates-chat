@@ -8,7 +8,7 @@ Vedute（廣場版畫）視覺方向的 HTML 原型，給前端實作時參考�
 | --- | --- |
 | [b-roman-forum/vedute.html](b-roman-forum/vedute.html) | **入口**：可以轉動的 3D 廣場版畫（排線著色、墨線輪廓、版痕框）。編號圖例就是導覽，I 廣場、II 講壇、III 檔案館、IV 元老院之門依序移動鏡頭；登入在元老院之門，成功後穿門、墨水淹滿畫面再進入內頁。 |
 | [c-interior/index.html](c-interior/index.html) | **系統內頁（登入後）**：Topbar＋廣場平面圖側欄＋版畫頁首。換頁時平面圖上的建築打開、Topbar 的拉丁名逐字刻出；手機改成底部分頁列＋平面圖面板。可以切換學生、教師與對話頁。細節見 [c-interior/README.md](c-interior/README.md)。 |
-| [e-entry/](e-entry/README.md) | **入口重新設計提案**（#837，待選）：兩輪共六個登入前頁面，第二輪從廣場版畫的主軸延伸，從 `e-entry/index.html` 切換。選定後才寫正式程式。 |
+| [e-entry/](e-entry/README.md) | **入口重新設計提案**（#837，待選）：四輪共十個登入前頁面，第二輪起從廣場版畫的主軸延伸，從 `e-entry/index.html` 切換。選定後才寫正式程式。 |
 | [d-companion-3d/](d-companion-3d/PROPOSAL.md) | **3D 蘇格拉底換裝**：可旋轉、可換衣服、鞋子與配件。正式畫風是「銅版淡彩」。需要先 `npm ci`，啟動方式見 [PROPOSAL.md](d-companion-3d/PROPOSAL.md)。 |
 
 其他入口提案（`a-plaza/`、`b-roman-forum/` 的 sticker-v1、moneta、salve）沒有採用，只留作紀錄，不再維護。

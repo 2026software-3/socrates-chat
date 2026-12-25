@@ -2,21 +2,23 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { still, isSmall, setupLogin, useStatic } from '../shared/entry.js'
 import { quickLogin } from '../shared/quick.js'
+import { LOOP, views, stand, rail, toOrbit } from '../shared/tour.js'
+import { lookAround } from '../shared/look.js'
 
 gsap.registerPlugin(ScrollTrigger)
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)]
 const HOME = '../../c-interior/index.html#home'
 const root = document.documentElement, RAD = Math.PI / 180
-// 路線（平面圖座標）：從聖道進城，經廣場、講壇、檔案館，到元老院門口。每一段都離建築夠遠，人走得過去
-const ROAD = [[219, 61], [185, 66], [150, 69], [112, 71], [90, 70], [70, 68], [57, 71.5], [44, 71], [36.6, 64], [36.2, 57], [37, 49.5], [46, 45.8], [60, 47], [76, 49]]
-const ROUTE = [...ROAD, [89, 48.5], [92, 41]], WALK = [...ROAD, [92, 50], [99, 46.5], [99.6, 40.8]] // 最後他讓到門邊，粉筆線進門
-const PIN = [[112, 67], [62, 73], [35.5, 57], [92, 41]]
+// 路線（平面圖座標）：從聖道進城，經廣場、講壇，走到檔案館正前方，再到元老院門口。每一段都離建築夠遠，人走得過去
+const ROAD = [[219, 61], [185, 66], [150, 69], ...LOOP]
+const ROUTE = [...ROAD, [90.5, 47.5], [92, 41]], WALK = [...ROAD, [93, 50.2], [99.2, 47.1], [99.6, 40.8]] // 最後他讓到門邊，粉筆線進門
+const PIN = [[112, 67], [70, 73], [44, 41], [92, 41]]
 
 const q = new URLSearchParams(location.search)
 let view = null, ID, DOOR, BUST, path = null, S = {}, toRoute = 1
 try { if (!root.classList.contains('no-gl')) { const m = await import('../shared/veduta.js'); ({ ID, DOOR, BUST } = m); path = m.routeCurve(WALK); path.arcLengthDivisions = 600; toRoute = path.getLength() / m.routeCurve(ROUTE).getLength(); await document.fonts.load('20px "Entry Fell SC"').catch(() => {}); view = await m.createVeduta($('#view'), { doors: true, route: ROUTE, guide: q.has('classic') ? '' : 'color', dprMax: isSmall() ? 1.75 : 2 }) } } catch (e) { view = null; useStatic(e) }
 
-let W = innerWidth, H = innerHeight, time = 0
+let W = innerWidth, H = innerHeight, time = 0, look = null
 const pointer = { x: 0, y: 0, tx: 0, ty: 0 }
 // 鏡頭用「看哪裡、多遠、方位、俯角」描述，從正上方落到地面才會順
 const c = { tx: 0, ty: 0, tz: 0, d: 40, yaw: 0, pitch: 89.9, fov: 30, ox: 0, oy: 0 }
@@ -25,7 +27,7 @@ const rise = new Array(10).fill(0); rise[0] = 1; rise[9] = 1
 const intro = { in: 1 }
 // 帶路的人：系統裡的 3D 蘇格拉底。r=0 像棋子一樣放在平面圖上（x、z），r=1 走在路線上（s 是走到第幾成）；走動時左右搖，停下來就看向你
 if (path) { const near = (x, y) => { let k = 0, b = 1e9; for (let i = 0; i <= 600; i++) { const p = path.getPointAt(i / 600), d = Math.hypot(p.x - x, p.y - y); if (d < b) { b = d; k = i / 600 } } return k }
-  S = { lift: near(128, 70), forum: near(isSmall() ? 107 : 120, 71), rostra: near(69.5, 68), tab: near(44, 71), turn: near(76, 49), curia: 1 } }
+  S = { lift: near(128, 70), forum: near(isSmall() ? 107 : 120, 71), rostra: near(74.6, 63.5), tab: near(45.6, 42.6), curia: 1 } }
 const m = { x: 0, z: 0, h: 0, s: 0, r: 0 }, at3 = { x: 0, y: 0, z: 0 }, gait = { x: 0, z: 0, ph: 0, go: 0, ry: 0 }
 const spots = () => { const s = isSmall()
   return {
@@ -35,13 +37,13 @@ const spots = () => { const s = isSmall()
 // 站在哪裡；元老院門前有臺階，要跟著往上走
 const where = () => {
   at3.x = m.x; at3.z = m.z; if (path && m.r > 0) { const p = path.getPointAt(Math.min(1, m.s)); at3.x += ((p.x - 110) / 10 - m.x) * m.r; at3.z += ((p.y - 75) / 10 - m.z) * m.r }
-  at3.y = DOOR && Math.abs(at3.x - DOOR.x) < 1.35 ? 0.2 * Math.max(0, Math.min(1, (DOOR.z + 0.92 - at3.z) / 0.3)) : 0
+  at3.y = DOOR && Math.abs(at3.x - DOOR.x) < 1.35 ? 0.2 * Math.max(0, Math.min(1, (DOOR.z + 1.0 - at3.z) / 0.3)) : 0
 }
 const walk = (dt) => {
   const M = view.man; if (!M) return; where()
   const dx = at3.x - gait.x, dz = at3.z - gait.z, sp = Math.hypot(dx, dz) / Math.max(m.h, 0.1); gait.x = at3.x; gait.z = at3.z
   gait.go += (Math.min(1, sp * 40) - gait.go) * 0.12; gait.ph += Math.min(sp * 9, 0.45)
-  const cam = view.camera.position, face = Math.atan2(cam.x - at3.x, cam.z - at3.z), want = sp > 0.002 && gait.go > 0.4 ? face + Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(Math.atan2(dx, dz) - face), Math.cos(Math.atan2(dx, dz) - face)))) : face - 0.08 + pointer.x * 0.2
+  const cam = view.camera.position, face = Math.atan2(cam.x - at3.x, cam.z - at3.z), want = sp > 0.002 && gait.go > 0.4 ? face + Math.max(-2.3, Math.min(2.3, Math.atan2(Math.sin(Math.atan2(dx, dz) - face), Math.cos(Math.atan2(dx, dz) - face)))) : face - 0.08 + pointer.x * 0.55
   gait.ry += Math.atan2(Math.sin(want - gait.ry), Math.cos(want - gait.ry)) * 0.14
   Object.assign(M, { x: at3.x, z: at3.z, h: m.h, y: at3.y + Math.abs(Math.sin(gait.ph)) * 0.035 * m.h * gait.go, ry: gait.ry, rz: Math.sin(gait.ph) * 0.07 * gait.go + Math.sin(time * 0.9) * 0.01 })
 }
@@ -54,8 +56,6 @@ const shots = () => { const s = isSmall()
     hero: s ? { tx: -0.4, ty: 0, tz: 0, d: planD * 0.92, yaw: 0, pitch: 58, fov: 30, ox: 0, oy: -0.12 } : { tx: 0, ty: 0.6, tz: 0, d: planD * 0.96, yaw: 0, pitch: 50, fov: 30, ox: 0.235, oy: 0.01 },
     lift: { tx: -1, ty: 0.4, tz: 0.2, d: s ? 36 : 25, yaw: 38, pitch: 44, fov: 30, ox: s ? 0 : 0.08, oy: s ? 0.06 : 0 },
     forum: s ? { tx: -4.4, ty: 1.5, tz: -1.2, d: 9.4, yaw: 72, pitch: 1.5, fov: 52, ox: 0, oy: 0.13 } : { tx: -4, ty: 1.7, tz: -1.5, d: 10, yaw: 73.5, pitch: 0.8, fov: 40, ox: 0.12, oy: 0.02 },
-    rostra: s ? { tx: BUST.x, ty: 1, tz: BUST.z, d: 4.4, yaw: 20, pitch: -8.5, fov: 40, ox: -0.13, oy: 0.15 } : { tx: BUST.x, ty: 1, tz: BUST.z, d: 3, yaw: 20, pitch: 0.5, fov: 40, ox: 0.12, oy: -0.02 },
-    tab: { tx: -8.4, ty: 1.6, tz: s ? -1.9 : -2.0, d: s ? 5.4 : 5.6, yaw: 62, pitch: -4, fov: 44, ox: s ? 0.2 : 0.14, oy: s ? 0.22 : 0 },
     curia: { tx: DOOR.x, ty: 1.25, tz: DOOR.z, d: s ? 6 : 5.4, yaw: 8, pitch: -3, fov: s ? 43 : 40, ox: 0, oy: s ? 0.05 : 0 },
     door: { tx: DOOR.x, ty: DOOR.y + DOOR.h / 2 + 0.01, tz: DOOR.z, d: doorD, yaw: 0, pitch: 0, fov: 40, ox: 0, oy: 0 },
   } }
@@ -71,7 +71,7 @@ const draw = (dt = 16) => {
   g.uPlan.value = v.plan; g.uPoche.value = v.poche; g.uShOn.value = 1 - v.plan
   for (let i = 1; i < 9; i++) view.rise[i] = rise[i]
   view.leaves[0].rotation.y = -v.open * 1.95; view.leaves[1].rotation.y = v.open * 1.95
-  walk(dt); view.render(time)
+  walk(dt); look?.step(); view.render(time)
   pins.forEach((el, i) => { if (v.pins <= 0) { el.style.opacity = 0; return } const p = view.project((PIN[i][0] - 110) / 10, 0.02, (PIN[i][1] - 75) / 10); el.style.opacity = p.front ? v.pins * intro.in : 0; el.style.transform = `translate(${p.x}px, ${p.y}px)` })
 }
 
@@ -116,11 +116,12 @@ function start() {
   })
   let opening = null
   $('#login-title').dataset.latin = 'Cvria'
+  if (view) look = lookAround({ view, ID, tag: $('.tagline'), on: () => !quick.active && st.progress < 0.88 && Math.abs(st.getVelocity()) < 400 }) // 停下來時，游標指到哪一棟就描哪一棟
   const size = () => { W = innerWidth; H = innerHeight; view?.resize(W, H) }
   size(); build()
 
   function build() {
-    const s = shots(), sp = spots(); Object.assign(c, s.hero); Object.assign(m, sp.plan, { r: 0, s: S.lift })
+    const s = shots(), sp = spots(), V = { ...views(isSmall()), o: isSmall() ? [0, 0.16] : [0.1, -0.01] }; Object.assign(c, s.hero); Object.assign(m, sp.plan, { r: 0, s: S.lift })
     // 人往前走，地上的紅粉筆跟在腳邊
     const step = (k, t, d, ease = 'sine.inOut') => { tl.to(m, { s: S[k], duration: d, ease }, t).to(m, { h: sp[k].h, duration: d * 0.7, ease: 'sine.inOut' }, t).to(v, { route: k === 'curia' ? 1 : S[k] * toRoute, duration: d, ease }, t) }
     tl = gsap.timeline({ defaults: { ease: 'none' }, paused: true })
@@ -137,15 +138,16 @@ function start() {
     // 2 落到地面，走四站
     fly(s.forum, 16, 11); step('forum', 14, 10); tl.to(v, { sway: 1, duration: 4 }, 24)
     card('[data-s="1"]', 25.5, 34)
-    fly({ ...s.rostra, d: undefined }, 33, 11); tl.to(c, { d: s.rostra.d, duration: 7, ease: 'sine.out' }, 32); // 先靠近再轉，才不會擦到會堂
-     step('rostra', 32.5, 10)
+    // 鏡頭跟著他走：講壇正面 → 經過胸像 → 檔案館正前方 → 退出來到元老院
+    { const o = V.o, g = (k, x = o[0], y = o[1]) => stand(V[k], x, y), end = (({ tx, ty, tz, d, yaw, pitch, fov, ox, oy }) => { const a = yaw * RAD, b = pitch * RAD; return { px: tx + d * Math.cos(b) * Math.sin(a), py: ty + d * Math.sin(b), pz: tz + d * Math.cos(b) * Math.cos(a), tx, ty, tz, fov, ox, oy } })(s.curia)
+      const r = rail([[32, g('forum', s.forum.ox, s.forum.oy)], [37.5, g('near')], [43.5, g('rostra')], [55, g('rostra2')], [58.5, g('pass')], [62, g('round')], [66, g('tab', o[0], o[1] + (isSmall() ? 0.09 : 0.02))], [73, g('tab2', o[0], o[1] + (isSmall() ? 0.09 : 0.02))], [76, g('back')], [79.5, g('cross')], [84, end]], toOrbit); tl.to(c, r.vars, r.at) }
+    step('rostra', 32.5, 10)
     card('[data-s="2"]', 41.5, 57)
     $$('.lines p').forEach((p, i) => tl.fromTo(p, { opacity: 0, x: p.className === 'you' ? 12 : -12 }, { opacity: 1, x: 0, duration: 1.8, ease: 'power2.out' }, 43.4 + i * 2))
-    tl.to(c, { yaw: '+=5', duration: 11 }, 44.5)
-    fly(s.tab, 56, 10); step('tab', 55, 9)
+    step('tab', 54.5, 10)
     card('[data-s="3"]', 64.5, 74)
     // 3 元老院：門打開，門裡就是登入
-    fly(s.curia, 73, 10); step('curia', 72, 11.5)
+    step('curia', 73, 11)
     tl.to(v, { open: 1, duration: 8, ease: 'power2.inOut' }, 83).to(v, { sway: 0, duration: 4 }, 83)
     fly(s.door, 84, 11, 'power2.inOut')
     tl.fromTo('.login-wrap', { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 3.4, ease: 'power2.out' }, 92)
