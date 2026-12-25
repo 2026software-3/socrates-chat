@@ -3,6 +3,8 @@ use serde::Serialize;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::pagination::DbTime;
+
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub struct Activity {
     pub id: Uuid,
@@ -88,7 +90,7 @@ pub async fn list(
     actor_id: Uuid,
     is_admin: bool,
     filter: ActivityFilter,
-    after: Option<(DateTime<Utc>, Uuid)>,
+    after: Option<(DbTime, Uuid)>,
     limit: i64,
 ) -> Result<Vec<ListedActivity>, sqlx::Error> {
     let (after_time, after_id) = after.unzip();

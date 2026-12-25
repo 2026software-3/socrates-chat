@@ -20,7 +20,7 @@ use crate::{
     chat::reply::EventStream,
     error::ApiError,
     off_topic::warning_version,
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
     summary,
 };
 
@@ -306,7 +306,7 @@ pub(crate) async fn list(
     let query_activity = query.activity_id;
     let query = query.page;
     let limit = query.limit()?;
-    let cursor: Option<(DateTime<Utc>, Uuid)> = query.cursor("conversations")?;
+    let cursor: Option<(DbTime, Uuid)> = query.cursor("conversations")?;
     let (after_time, after_id) = cursor.unzip();
     let activity =
         match query_activity.as_deref() {

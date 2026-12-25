@@ -26,7 +26,7 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     classrooms::{ClassroomFilter, filtered_classroom, visible_classroom},
     error::ApiError,
-    pagination::{self, Page, Pagination},
+    pagination::{self, DbTime, Page, Pagination},
 };
 
 pub use crate::catalog::activity_store::Activity;
@@ -505,7 +505,7 @@ pub(crate) async fn list_activities(
     let Query(query) =
         query.map_err(|_| ApiError::bad_request("validation", "活動篩選條件不正確"))?;
     let limit = query.page.limit()?;
-    let after: Option<(DateTime<Utc>, Uuid)> = query.page.cursor("activities")?;
+    let after: Option<(DbTime, Uuid)> = query.page.cursor("activities")?;
     let classroom = filtered_classroom(&state, &cu, &query.classroom).await?;
     let rows = activity_store::list(
         &state.pool,

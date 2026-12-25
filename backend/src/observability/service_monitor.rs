@@ -1346,6 +1346,7 @@ mod tests {
             login_rate_burst: 10,
             login_rate_replenish: Duration::from_secs(1),
             ai_usage_max: 10,
+            api_limits: crate::api_limit::ApiLimits::default(),
             ai_usage_window: Duration::from_secs(60),
             frontend_dir: None,
             openai_keys: Arc::new(KeyPool::empty()),

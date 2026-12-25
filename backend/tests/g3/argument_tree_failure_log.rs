@@ -15,7 +15,7 @@ use socrates_chat_backend::observability::logging;
 use sqlx::PgPool;
 use tracing_subscriber::fmt::MakeWriter;
 
-const BAD_QUOTE: &str = r#"{"topic_id":"TREE","title":"MARKER-TITLE","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"MARKER-QUOTE","parent":null,"relation":null,"origin":"user"}]}"#;
+const BAD_QUOTE: &str = r#"{"topic_id":"TREE","title":"MARKER-TITLE","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"MARKER-QUOTE","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 const NOT_JSON_SCHEMA: &str = r#"{"private":"MARKER-OUTPUT"}"#;
 
 #[derive(Clone, Default)]

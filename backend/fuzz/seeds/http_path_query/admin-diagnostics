@@ -1,0 +1,1 @@
+admin /api/admin/diagnostics?from=2026-01-01T00:00:00Z&to=2027-01-01T00:00:00Z&classroom_id={classroom}&limit=2
