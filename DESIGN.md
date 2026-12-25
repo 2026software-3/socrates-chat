@@ -129,7 +129,7 @@ components:
 - 入口：[`prototypes/b-roman-forum/vedute.html`](prototypes/b-roman-forum/vedute.html)（3D 繪製、刻版進場、站點移動、穿門）。
 - 內頁：[`prototypes/c-interior/index.html`](prototypes/c-interior/index.html)（標題刻字、平面圖位置描線、抽屜與手機面板、對話的思考中與逐字產出、頁首版畫）。原型的頁面內容只是示意，以 Figma 為準。
 - 例外：載入狀態一律用 skeleton（見「載入中」），原型或 Figma 畫成別的樣式都不照做。
-- 幾份之間不一致時回報 @whyhugo，先修本文件或原型，不要各自決定。
+- 幾份之間不一致時由設計負責人定案，並修正本文件或原型。實作可以先依上面的分工採用暫定做法，在 PR 標「待設計確認」並列出差異，不必停工。
 
 ### 前端程式邊界
 
