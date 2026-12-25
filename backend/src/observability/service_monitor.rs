@@ -775,7 +775,7 @@ fn availability(events: &[StatusEvent], from: DateTime<Utc>, to: DateTime<Utc>) 
             healthy += duration;
         }
     }
-    (known > 0).then(|| healthy as f64 / known as f64)
+    (known > 0).then_some(healthy as f64 / known as f64)
 }
 
 #[derive(Serialize, ToSchema)]
