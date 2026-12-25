@@ -50,7 +50,7 @@ for (const role of ['student', 'teacher', 'admin'] as const) {
       if (res.ok()) ok += 1
     }
     expect(violations).toEqual([])
-    // 至少讀到這麼多份真的資料，避免全部是 403／404 也算通過
-    expect(ok).toBeGreaterThanOrEqual(15)
+    // 避免登入失效、全部是 403／404 也算通過；學生能讀的最少，種子資料下有 12 個
+    expect(ok).toBeGreaterThanOrEqual(10)
   })
 }
