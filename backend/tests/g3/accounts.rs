@@ -185,6 +185,91 @@ async fn status_put_works_for_students_without_an_email(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn status_change_and_password_reset_of_the_same_student_do_not_deadlock(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let id = user_id(&pool, "student@example.com").await;
+
+    // 鎖住學生的 session，讓重設密碼停在已鎖住帳號、還沒寫稽核的地方
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM sessions WHERE user_id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let reset = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/admin/users/reset-password",
+            Some(&a.admin),
+            Some(json!({"email": "student@example.com"})),
+        ),
+    );
+    let disable = async {
+        wait_until_blocked_on_lock(&pool).await;
+        send(
+            &app,
+            json_req(
+                "PUT",
+                &format!("/api/admin/users/{id}/status"),
+                Some(&a.admin),
+                Some(json!({"disabled": true})),
+            ),
+        )
+        .await
+    };
+    let release = async {
+        wait_until_connections_blocked_on_lock(&pool, 2).await;
+        tx.commit().await.unwrap();
+    };
+    let (reset, disable, ()) = tokio::join!(reset, disable, release);
+    assert_eq!(
+        (reset.status(), disable.status()),
+        (StatusCode::OK, StatusCode::NO_CONTENT)
+    );
+}
+
+#[sqlx::test]
+async fn two_admins_cannot_disable_each_other_at_the_same_time(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    sqlx::query("UPDATE users SET is_admin = true WHERE email = 'teacher@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let first = user_id(&pool, "admin@example.com").await;
+    let second = user_id(&pool, "teacher@example.com").await;
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM users WHERE is_admin FOR UPDATE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let disable = async |cookie: &str, id: uuid::Uuid| {
+        let path = format!("/api/admin/users/{id}/status");
+        send(
+            &app,
+            json_req("PUT", &path, Some(cookie), Some(json!({"disabled": true}))),
+        )
+        .await
+        .status()
+    };
+    let release = async {
+        wait_until_connections_blocked_on_lock(&pool, 2).await;
+        tx.commit().await.unwrap();
+    };
+    let (one, other, ()) = tokio::join!(
+        disable(&a.admin, second),
+        disable(&a.teacher, first),
+        release
+    );
+    let mut statuses = [one, other];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT]);
+}
+
+#[sqlx::test]
 async fn status_put_requires_admin_and_existing_uuid(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
