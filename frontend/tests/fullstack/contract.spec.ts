@@ -40,7 +40,8 @@ for (const role of ['student', 'teacher', 'admin'] as const) {
     const violations: string[] = []
     let ok = 0
     for (const [template, item] of Object.entries(openapi.paths)) {
-      if (!('get' in item) || SKIPPED.test(template)) continue
+      // `/ready`、`/health` 不經前端的代理
+      if (!template.startsWith('/api/') || !('get' in item) || SKIPPED.test(template)) continue
       const id = Object.entries(ids).find(([prefix]) => template.startsWith(`${prefix}/{`))?.[1] ?? MISSING
       const path = template.replaceAll(/\{(\w+)\}/g, (_, name) => (name === 'topic_id' ? topic : id))
       const res = await page.request.get(path)

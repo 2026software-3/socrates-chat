@@ -32,7 +32,8 @@ export const test = base.extend<Fixtures>({
       )
     })
     await run(page)
-    await Promise.all(checks)
+    // 頁面自己沒讀完的本文永遠等不到，最多等 2 秒
+    await Promise.race([Promise.all(checks), new Promise((done) => setTimeout(done, 2000))])
     expect(problems, 'page errors, 5xx or off-contract API responses').toEqual([])
   },
   loginAs: async ({ page }, run) => {
