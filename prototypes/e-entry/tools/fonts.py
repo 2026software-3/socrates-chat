@@ -13,9 +13,13 @@ def bare(s):
 
 
 text = "".join(
-    bare(p.read_text("utf8")) for pat in ("*.html", "*/*.html", "*/*.js") for p in root.glob(pat)
+    bare(p.read_text("utf8"))
+    for pat in ("*.html", "*/*.html", "*/*.js")
+    for p in root.glob(pat)
+    if p.name != "home.html"
 )
 han = "".join(sorted(set(c for c in text if ord(c) > 0x2000) | set(map(chr, range(32, 127)))))
+greek = "".join(sorted(set(c for c in text if "\u0370" <= c <= "\u03ff")))
 latin = "".join(map(chr, range(32, 127))) + "·"
 UA = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
@@ -29,6 +33,7 @@ def get(url):
 for family, chars, name in (
     ("Noto+Serif+TC:wght@200..900", han, "noto-serif-tc-entry"),
     ("IM+Fell+English+SC", latin, "im-fell-sc-entry"),
+    ("GFS+Didot", greek, "gfs-didot-entry"),
 ):
     css = get(
         f"https://fonts.googleapis.com/css2?family={family}&text={urllib.parse.quote(chars)}"

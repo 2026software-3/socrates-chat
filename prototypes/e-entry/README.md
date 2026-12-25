@@ -4,6 +4,26 @@
 
 所有提案說同一件事：**AI 只追問，答案由學生自己想出來**。登入表單的行為相同，概念與動態語言不同。
 
+## 雅典版：提案十一（2026-12-25）
+
+需求方問「蘇格拉底為何會是羅馬廣場」。史實上他是雅典人，西元前 399 年過世，所以把提案九換成雅典的阿哥拉，其他都不變。資料夾 `11-agora/`，版面沿用 `9-punctum/style.css`。
+
+| 頁面 | 羅馬（現在的系統） | 雅典 | 為什麼 |
+| --- | --- | --- | --- |
+| 我的教室 | 尤利亞會堂 | 南柱廊 | 後面是一長排房間 |
+| 個人練習 | 灶神殿 | 圓堂 | 同樣是圓形；執政團吃飯、值夜的地方 |
+| 我的對話 | 講壇 | 宙斯柱廊 | 傳統上說他在這裡和朋友談話 |
+| 點數與任務 | 農神殿 | 名祖英雄碑 | 基座是城邦的公告欄 |
+| 我的蘇格拉底 | 卡斯托神殿 | 赫菲斯托斯神殿 | 工匠之神，對應裝扮 |
+| 個人檔案 | 檔案館 | 檔案館（Metroon） | 雅典存放國家檔案的地方 |
+| 登入 | 元老院 | 王者柱廊 | 他在這裡被正式控告，《歐緒弗洛》的場景 |
+
+- 新檔：`shared/agora.js`（模型）、`shared/agora-plan.js`（地圖、地名、頁面對應）、`11-agora/home.html`（登入後的內頁，由 `node tools/agora-home.mjs` 產生，不要手改）。`shared/veduta.js` 多了 `world` 參數，沒給就是羅馬。
+- 選這案要一起改的：正式系統的側欄平面圖（`forum-plan.tsx`）、地名與編號、`DESIGN.md`、Figma，以及內頁頁首的羅馬版畫（這版還沒換）。
+- 建築位置與柱式依西元前五世紀末的阿哥拉示意，尺寸有調整。名祖英雄碑現存的遺跡較晚，放在檔案館對面；舊議事廳的正面沒有定論；王者柱廊與宙斯柱廊是否為同一棟，早期學者有不同意見；胸像是為了產品主題放的。正式採用前請找熟悉的老師看過。
+- 參考：[Ancient Agora of Athens](https://en.wikipedia.org/wiki/Ancient_Agora_of_Athens)、[Metroon](https://en.wikipedia.org/wiki/Metro%C3%B6n)、[Stoa Basileios](https://en.wikipedia.org/wiki/Stoa_Basileios)、[Stoa of Zeus](https://en.wikipedia.org/wiki/Stoa_of_Zeus)、[South Stoa I](https://en.wikipedia.org/wiki/South_Stoa_I_(Athens))、[Agora Picture Book 16](https://agora.ascsa.net/file?field=PDF&id=Agora%3APublication%3AAgora+Picture+Book+16&path=%2FAgora%2FPDFs%2FBooks%2FAgoraPicBk-16.pdf)。
+- 檢查：1440 與 375 都沒有穿模、鏡頭沒有撞到建築；短登入 1.2 到 1.3 秒；鍵盤、錯誤訊息、Google、減少動態、沒有 WebGL、axe 都通過。流暢度平均 16.9 到 18.4 毫秒（1440 @2x，量三次）、16.7 毫秒（375，CPU 降速 4 倍），同時段的提案九是 16.9 到 17.3。桌機偶爾有單格 50 到 77 毫秒，每次位置不同，當時電腦負載高；選定後要在真手機上重測。
+
 ## 第四輪：地圖貫穿、鏡頭跟隨、游標互動（2026-12-25）
 
 依第三輪的回饋：句點的意象好但失去地圖；檔案館與講壇的鏡頭沒有對準建築、也沒跟上他；開門和足跡變登入線要留；靜止時要有游標互動。
@@ -137,6 +157,7 @@
 | `shared/companion.js`（提案四、五、七到十的 3D 蘇格拉底） | 本專案 `frontend/src/components/vedute/companion/`，模型沒有修改；由 `tools/companion-entry.ts` 打包 | 本專案自有 |
 | `fonts/noto-serif-tc-entry.woff2` | Google Fonts，Noto Serif TC，只取用到的字 | SIL OFL 1.1 |
 | `fonts/im-fell-sc-entry.woff2`（第二輪的拉丁地名） | Google Fonts，IM Fell English SC，Igino Marini | SIL OFL 1.1 |
+| `fonts/gfs-didot-entry.woff2`（提案十一的希臘地名） | Google Fonts，GFS Didot，Greek Font Society | SIL OFL 1.1 |
 | Three.js、GSAP（CDN 載入） | npm 套件 `three`、`gsap` | MIT；GSAP 標準免費授權 |
 
 廣場模型、刻線、迷宮、螺旋、指紋、標點與示意對話都是這次自己寫的。《歐緒德謨》那句是意譯，不是引用現成譯本。文案改過之後要重跑 `python3 tools/fonts.py`，否則新字會缺字。

@@ -1,0 +1,10 @@
+/* 提案十一「落點，雅典」：版面與動態和提案九相同（../9-punctum/style.css），這裡只換希臘字與靜態主視覺 */
+@font-face { font-family: 'Entry Greek'; src: url('../fonts/gfs-didot-entry.woff2?v=5') format('woff2'); font-display: block; }
+:root { --latin: 'Entry Greek', 'Entry Fell SC', 'Times New Roman', serif; }
+.mark .latin { font-size: 13px; letter-spacing: .1em; }
+.who i { font-style: normal; font-size: 13px; letter-spacing: .1em; }
+.login h2::after { font-size: 14px; letter-spacing: .1em; }
+.no-gl .stage::before { background-image: url('hero.jpg'); }
+@media (max-width: 759px) { .no-gl .stage::before { background-image: url('hero-small.jpg'); } }
+.moving .talk .tag { padding: 2px 8px; margin-left: -8px; background: var(--ink); } /* 碑座的線會經過這裡 */
+.moving:not(.lit) .top-login { background: var(--ink); } /* 圓點張開經過時，按鈕仍看得清楚 */

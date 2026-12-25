@@ -223,3 +223,5 @@ export function buildDoors() {
 }
 export const DOOR = { x: X(92), y: 0.2, z: Z(24) + 1.33, half: 0.36, h: 1.21 }
 export const BUST = { x: X(53) + 0.92, y: 1.15, z: Z(56.5) + 0.2 }
+// 提案十一（雅典）共用的積木
+export { Part, lathe, tri, extrude, steps, statue }

@@ -2,9 +2,9 @@
 // 刻線貼在石頭上（世界座標），線距以螢幕像素計，遠近都一樣細；越暗，線越粗、層數越多。
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { buildForum, buildDoors, KIND, ID, DOOR, BUST } from './forum.js'
+import { buildForum, buildDoors, KIND, ID as FORUM_ID, DOOR as FORUM_DOOR, BUST as FORUM_BUST } from './forum.js'
 
-export { ID, DOOR, BUST }
+export { FORUM_ID as ID, FORUM_DOOR as DOOR, FORUM_BUST as BUST }
 const TOKENS = { 'color-ink': '#1F1A16', 'color-ink-soft': '#4A4038', 'color-surface': '#FFFFFF', 'color-paper': '#E8E1CF', 'color-aerugo': '#3B6455', 'color-ochra-graphic': '#B0862F', 'color-ochra-wash': '#F0E4C4', 'color-caeruleum': '#34557A', 'companion-skin': '#F0DCC0', 'companion-inner-ear': '#DBA58B', 'companion-blush': '#C97456', 'companion-hair': '#FFF9EA', 'companion-eye': '#FFFCF2', 'companion-iris': '#75552A', 'companion-crease': '#85694C', 'companion-linen': '#FAF3DE', 'companion-sage': '#81A08A', 'companion-leather': '#866448', 'companion-strap': '#AD8553' }
 // 還沒上色時，角色只剩白底和墨線；這幾個是本來就深的部分
 const BARE = { iris: 0.3, ink: 0.1, softInk: 0.2, crease: 0.35, sage: 0.86, leather: 0.74, strap: 0.82, gold: 0.88 }
@@ -21,7 +21,7 @@ void main(){
 const G_FS = /* glsl */`
 precision highp float; precision highp sampler2D;
 in vec3 vP; in vec3 vN; in vec4 vM; in vec4 vS; in float vR; layout(location=0) out vec4 o;
-uniform float uPart; uniform vec3 uSun; uniform sampler2D uShadow; uniform sampler2D uPlanTex; uniform float uPlan; uniform float uPoche; uniform float uShOn;
+uniform vec4 uWay; uniform float uPart; uniform vec3 uSun; uniform sampler2D uShadow; uniform sampler2D uPlanTex; uniform float uPlan; uniform float uPoche; uniform float uShOn;
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
 float shadow(){
@@ -51,9 +51,9 @@ void main(){
   if (k == 5) lum *= .42;
   if (k == 6) {
     lum = (.42 + .62 * sh);
-    vec2 g = vP.xz; float path = smoothstep(.62, .5, abs(g.y + .72 + .25 * sin(g.x * .32)));
+    vec2 g = vP.xz; float path = smoothstep(.62, .5, uWay.w > 0. ? abs(dot(g, uWay.xy) - uWay.z + .12 * sin(g.x * .7)) : abs(g.y + .72 + .25 * sin(g.x * .32)));
     float fade = smoothstep(26., 12., length(g));
-    lum *= mix(1., masonry(g.yx * vec2(1., 1.) + .05 * sin(g.yx * 3.1), .42, .66, .9), path * fade);
+    lum *= mix(1., masonry(g.yx * vec2(1., 1.) + .05 * sin(g.yx * 3.1), .42, .66, uWay.w > 0. ? 0. : .9), path * fade);
     float pz = vn(g * .55) * .6 + vn(g * 2.3) * .4; lum -= (.34 * smoothstep(.5, .78, pz)) * (1. - path * .55) * fade; lum -= .12 * smoothstep(5., 12., g.x);
     vec2 u = g / vec2(22., 15.) + .5; float ink = 0.;
     if (u.x > 0. && u.y > 0. && u.x < 1. && u.y < 1.) ink = texture(uPlanTex, vec2(u.x, 1. - u.y)).r;
@@ -214,7 +214,9 @@ function reachMap(pts) {
   const t = new THREE.DataTexture(half, w, h, THREE.RedFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return { t, L }
 }
 
-export async function createVeduta(canvas, { reach = null, doors = false, route = null, bust = true, guide = '', dprMax = 2, assets = '../assets/' } = {}) {
+export async function createVeduta(canvas, { reach = null, doors = false, route = null, bust = true, guide = '', dprMax = 2, assets = '../assets/', world = null } = {}) {
+  // world：換一座城（提案十一的雅典）；沒給就是羅馬廣場。way 是大道的直線：法向量 x、z、距離
+  const { build, ID, DOOR, BUST, plan, way } = world ?? { build: buildForum, ID: FORUM_ID, DOOR: FORUM_DOOR, BUST: FORUM_BUST, plan: drawPlan }
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, 0.12, 120)
@@ -225,20 +227,20 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
   const shadowRT = new THREE.WebGLRenderTarget(SM, SM, { depthTexture: new THREE.DepthTexture(SM, SM, THREE.UnsignedIntType), colorSpace: THREE.NoColorSpace })
   const planC = document.createElement('canvas'); planC.width = 2200; planC.height = 1500
   const planTex = new THREE.CanvasTexture(planC); planTex.generateMipmaps = true; planTex.minFilter = THREE.LinearMipmapLinearFilter; planTex.anisotropy = 8; planTex.flipY = true
-  const paintPlan = () => { const c = planC.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, 2200, 1500); drawPlan(c, 10, { poche: false, ink: '#fff', soft: '#ddd', hatch: '#1a1a1a' }); if (route) paintRoute(c, route); planTex.needsUpdate = true }
+  const paintPlan = () => { const c = planC.getContext('2d'); c.fillStyle = '#000'; c.fillRect(0, 0, 2200, 1500); plan(c, 10, { poche: false, ink: '#fff', soft: '#ddd', hatch: '#1a1a1a' }); if (route) paintRoute(c, route); planTex.needsUpdate = true }
   paintPlan()
 
   const rise = new Array(10).fill(1)
-  const gu = { uRise: { value: rise }, uSunM: { value: sunM }, uSun: { value: sunDir }, uShadow: { value: shadowRT.depthTexture }, uShOn: { value: 1 }, uPlanTex: { value: planTex }, uPlan: { value: 0 }, uPoche: { value: 0 }, uPart: { value: 0 } }
+  const gu = { uRise: { value: rise }, uSunM: { value: sunM }, uSun: { value: sunDir }, uShadow: { value: shadowRT.depthTexture }, uShOn: { value: 1 }, uPlanTex: { value: planTex }, uPlan: { value: 0 }, uPoche: { value: 0 }, uPart: { value: 0 }, uWay: { value: new THREE.Vector4(...(way ?? [0, 0, 0]), way ? 1 : 0) } }
   const mk = (fixed) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: G_VS, fragmentShader: G_FS, uniforms: { ...gu, uFixed: { value: fixed } }, side: THREE.DoubleSide })
-  const mat = mk(0), parts = buildForum(), meshes = {}
+  const mat = mk(0), parts = build(), meshes = {}
   for (const [k, g] of Object.entries(parts)) { const m = new THREE.Mesh(g, mat); m.frustumCulled = false; scene.add(m); meshes[k] = m }
   const leaves = doors ? buildDoors().map((g, i) => { const m = new THREE.Mesh(g, mat); m.position.set(DOOR.x + (i ? 1 : -1) * DOOR.half, DOOR.y, DOOR.z); scene.add(m); return m }) : []
   if (doors) { // 門後的亮處：登入表單放在這裡
     const g = new THREE.PlaneGeometry(DOOR.half * 2, DOOR.h), n = g.attributes.position.count, m = new Float32Array(n * 4); for (let i = 0; i < n; i++) m.set([KIND.marble, 9, ID.curia, 0], i * 4)
     g.setAttribute('meta', new THREE.BufferAttribute(m, 4)); const s = new THREE.Mesh(g, mat); s.position.set(DOOR.x, DOOR.y + DOOR.h / 2, DOOR.z - 0.012); scene.add(s) }
   let bustMesh = null
-  if (bust) { try { bustMesh = await loadBust(assets + 'socrates.bin', mat); bustMesh.position.set(BUST.x, BUST.y, BUST.z); scene.add(bustMesh) } catch (e) { console.info('胸像沒有載入', e) } }
+  if (bust) { try { bustMesh = await loadBust(assets + 'socrates.bin', mat, BUST.id ?? ID.rostra); bustMesh.position.set(BUST.x, BUST.y, BUST.z); scene.add(bustMesh) } catch (e) { console.info('胸像沒有載入', e) } }
 
   // guide：'color' 直接是系統內的淡彩；'print' 先跟著版畫一起刻（可反相），上色後才是淡彩
   let man = null
@@ -308,13 +310,13 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
   return { boxes, ground, pick, reachLength: far?.L ?? 0, man, U, g: gu, rise, leaves, meshes, camera, resize, setCamera, render, project, paintPlan, renderer, get size() { return { W, H, dpr } } }
 }
 
-async function loadBust(url, mat) {
+async function loadBust(url, mat, id) {
   const buf = await (await fetch(url)).arrayBuffer(), [nv, ni] = new Uint32Array(buf, 0, 4), q = new Uint16Array(buf, 16, nv * 3), pos = new Float32Array(nv * 3)
   for (let i = 0; i < nv; i++) { pos[i * 3] = q[i * 3] / 65535; pos[i * 3 + 1] = q[i * 3 + 2] / 65535; pos[i * 3 + 2] = -q[i * 3 + 1] / 65535 }
   const ao = new Uint8Array(buf, 16 + nv * 6 + ni * 2, nv), g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(buf, 16 + nv * 6, ni), 1)); g.computeVertexNormals(); g.computeBoundingBox()
   const b = g.boundingBox, s = 0.62 / (b.max.y - b.min.y); g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2); g.scale(s, s, s)
-  const meta = new Float32Array(nv * 4); for (let i = 0; i < nv; i++) meta.set([KIND.figure, 0.45 + 0.68 * (ao[i] / 255) ** 1.4, ID.rostra, 0], i * 4)
+  const meta = new Float32Array(nv * 4); for (let i = 0; i < nv; i++) meta.set([KIND.figure, 0.45 + 0.68 * (ao[i] / 255) ** 1.4, id, 0], i * 4)
   g.setAttribute('meta', new THREE.BufferAttribute(meta, 4))
   return new THREE.Mesh(g, mat)
 }

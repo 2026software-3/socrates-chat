@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant" data-gl>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>提案十一・落點，雅典　蘇格拉底・教室</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=4" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=5">
+<link rel="stylesheet" href="../shared/plate.css?v=5">
+<link rel="stylesheet" href="../9-punctum/style.css?v=5">
+<link rel="stylesheet" href="style.css?v=5">
+<script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
+{ const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl') } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=5","../shared/entry.js":"../shared/entry.js?v=5","../shared/forum.js":"../shared/forum.js?v=5","../shared/quick.js":"../shared/quick.js?v=5","../shared/tour.js":"../shared/tour.js?v=5","../shared/plan.js":"../shared/plan.js?v=5","../shared/agora.js":"../shared/agora.js?v=5","../shared/agora-plan.js":"../shared/agora-plan.js?v=5","../shared/line.js":"../shared/line.js?v=5","../shared/veduta.js":"../shared/veduta.js?v=5","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=5" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="./">蘇格拉底・教室<span class="latin" lang="el">ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ</span></a>
+  <button class="top-login" type="button">登入</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <canvas id="line" aria-hidden="true"></canvas>
+    <div class="story">
+    <section class="beat say hero">
+      <h1>問題是他的，<br>句點由你落下</h1>
+      <p>AI 不給答案，只追問你的理由，直到想法站得住腳。</p>
+    </section>
+    <p class="beat cue"><span>往下捲，看句點落在哪裡</span></p>
+    <section class="talk" aria-label="示意對話">
+      <p class="tag beat">示意對話</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>民主一定比較公平。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>「公平」指的是<br>誰的標準？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>多數人同意<br>就是標準。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>少數人被忽略時呢？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>那要加上保障少數。</p>
+      <p class="beat say ai"><span class="who"><i lang="el">ΣΩΚΡΑΤΗΣ</i>　蘇格拉底</span>你剛才改變了<br>什麼主張？</p>
+      <p class="beat say you"><span class="who"><i lang="el">ΜΑΘΗΤΗΣ</i>　你</span>我原本只看人數。</p>
+    </section>
+    <section class="beat full"><h2>走過的每一步，<br class="m">連成一張地圖。</h2></section>
+    </div>
+    <p class="tagline" aria-hidden="true"></p><i class="spot latin" aria-hidden="true">Α</i>
+  </div>
+  <div class="plate" aria-hidden="true"></div>
+  <div class="login-wrap" id="login"></div>
+  <div class="track" aria-hidden="true"></div>
+</main>
+</body>
+</html>
