@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>提案十一・落點，雅典　蘇格拉底・教室</title>
 <link rel="icon" href="data:,">
-<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=5" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../shared/entry.css?v=7">
-<link rel="stylesheet" href="../shared/plate.css?v=7">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="preload" href="../fonts/noto-serif-tc-entry.woff2?v=6" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../shared/entry.css?v=8">
+<link rel="stylesheet" href="../shared/plate.css?v=8">
+<link rel="stylesheet" href="style.css?v=8">
 <script>/* 主程式載好前就先決定版面，不會閃過沒排版的文字；主程式沒載到就重試一次，再不行就用靜態版 */
 { const c = document.documentElement.classList; c.add(matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')
 /* 版面：low 橫放手機、desk 左右並排、tab 直放平板、phone 直放手機 */
 window.layout = () => { const w = innerWidth, h = innerHeight, r = w / h; return document.documentElement.dataset.mode = h < 520 && r > 1.2 ? 'low' : r > 1.15 && w >= 760 || r > .95 && w >= 1040 ? 'desk' : w >= 700 ? 'tab' : 'phone' }; layout()
-window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl'); history.replaceState(null, '', '?nogl'); import('../shared/entry.js?v=7').then((m) => m.setupLogin({ home: 'home.html#home' })) } }</script>
-<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=7","../shared/entry.js":"../shared/entry.js?v=7","../shared/forum.js":"../shared/forum.js?v=7","../shared/quick.js":"../shared/quick.js?v=7","../shared/tour.js":"../shared/tour.js?v=7","../shared/plan.js":"../shared/plan.js?v=7","../shared/agora.js":"../shared/agora.js?v=7","../shared/agora-plan.js":"../shared/agora-plan.js?v=7","../shared/veduta.js":"../shared/veduta.js?v=7","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
-<script type="module" src="main.js?v=7" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
+window.lost = () => { let n = 1; try { n = +sessionStorage.lost || 0; sessionStorage.lost = n + 1 } catch {} if (!n) return location.reload(); c.remove('moving'); c.add('still', 'no-gl'); history.replaceState(null, '', '?nogl'); import('../shared/entry.js?v=8').then((m) => m.setupLogin({ home: 'home.html#home' })) } }</script>
+<script type="importmap">{"imports":{"../shared/companion.js":"../shared/companion.js?v=8","../shared/entry.js":"../shared/entry.js?v=8","../shared/forum.js":"../shared/forum.js?v=8","../shared/quick.js":"../shared/quick.js?v=8","../shared/tour.js":"../shared/tour.js?v=8","../shared/plan.js":"../shared/plan.js?v=8","../shared/agora.js":"../shared/agora.js?v=8","../shared/agora-plan.js":"../shared/agora-plan.js?v=8","../shared/veduta.js":"../shared/veduta.js?v=8","three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/","gsap":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/index.js","gsap/ScrollTrigger":"https://cdn.jsdelivr.net/npm/gsap@3.15.1/ScrollTrigger.js"}}</script>
+<script type="module" src="main.js?v=8" onload="try { delete sessionStorage.lost } catch {}" onerror="lost()"></script>
 </head>
 <body>
 <header class="top">

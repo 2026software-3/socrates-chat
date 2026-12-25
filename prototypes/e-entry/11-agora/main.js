@@ -83,10 +83,10 @@ const draw = (dt = 16) => {
   // 圓窗碰到左上角的名稱時，頁首就換成紙條，字不會淺色疊淺色
   const paper = v.plate < 0.5, met = !paper && R > Math.hypot(disc.x - (side() || W >= 700 ? 360 : 190), disc.y - 48)
   root.classList.toggle('lit', paper || met); root.classList.toggle('walk', !still && (met || R > W * 0.92 || (s && paper))); root.style.setProperty('--fg', paper || met ? '#1F1A16' : '#F3EEE1')
-  // 圓點照到哪一棟，小牌說它登入後是哪一頁
-  const hot = live && v.pop < 0.5 && v.roam > 0.5 && Math.hypot(off.x, off.y) > v.r ? names[view.pick(disc.x, disc.y)] || '' : live && v.pop > 0.5 && pointer.scene ? names[view.pick(pointer.x, pointer.y)] || '' : ''
+  // 登入畫面指到哪一棟，小牌說它提供什麼功能；開場只讓建築立起來，不出現文字
+  const hot = live && v.pop > 0.5 ? names[view.pick(pointer.x, pointer.y)] || '' : ''
   if (hot !== shown) { shown = hot; if (hot) { const [t, n] = tagText(hot); tag.innerHTML = `<b>${t}</b><span>${n}</span>` } tag.classList.toggle('on', !!hot) }
-  if (hot) { const x = v.pop > 0.5 ? pointer.x + 16 : disc.x + R * 0.8, y = v.pop > 0.5 ? pointer.y - 66 : disc.y + R * 0.7; tag.style.transform = `translate(${Math.min(W - tag.offsetWidth - 8, x)}px, ${Math.min(H - 70, y)}px)` }
+  if (hot) { const x = pointer.x + 16, y = pointer.y - 66; tag.style.transform = `translate(${Math.min(W - tag.offsetWidth - 8, x)}px, ${Math.min(H - 70, y)}px)` }
 }
 let gaze = 0
 

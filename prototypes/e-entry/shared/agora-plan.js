@@ -9,7 +9,9 @@ export const AREAS = {
   metroon: { n: 'ΣΤ', name: '檔案館', zh: '個人檔案', la: 'ΜΗΤΡΩΟΝ', pin: [58, 86], d: '<rect x="47" y="75" width="22" height="22"/>' },
   basileios: { n: '', name: '王者柱廊', zh: '從這裡登入', la: 'ΣΤΟΑ ΒΑΣΙΛΕΙΟΣ', pin: [65.5, 15], d: '<rect x="60" y="5" width="11" height="20"/>' },
 }
-export const tagText = (k) => (k === 'basileios' ? ['王者柱廊', '從這裡登入'] : [AREAS[k].name, `登入後，這裡是「${AREAS[k].zh}」`])
+// 登入畫面指到建築時的說明：這個地方在系統裡提供什麼功能
+const DOES = { south: '參加老師開的討論活動', tholos: '自己選題目，和 AI 練習討論', zeus: '繼續對話，回看學習總結', heroes: '完成任務，累積思辨點數', hephaistos: '用點數兌換蘇格拉底的部件', metroon: '查看學習統計，設定隱私', basileios: '從這裡登入' }
+export const tagText = (k) => [AREAS[k].name, DOES[k]]
 
 /** 淡色的部分：街區、彩繪柱廊、十二神祭壇 */
 export const BLOCKS = ['M0 0h50v7H26v14H0z', 'M106 2.5h36v9h-36z', 'M152 0h68v8h-68z', 'M212 40h8v78h-8z', 'M94 27h9v9h-9z', 'M0 96h32v28H0z', 'M60 144h120v6H60z']
