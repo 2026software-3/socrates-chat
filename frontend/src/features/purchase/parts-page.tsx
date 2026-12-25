@@ -19,7 +19,7 @@ import { useFetch } from '@/lib/use-fetch'
 import { partName, type PartView } from './part'
 import './parts.css'
 
-const grid = 'grid grid-cols-2 gap-3 lg:grid-cols-3'
+const grid = 'grid grid-cols-2 gap-3 xl:grid-cols-3'
 const card = 'vedute-part flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center'
 const figure = 'h-80 w-full md:h-100 lg:h-136'
 const categoryLabels = { clothes: 'companion.clothes', shoes: 'companion.shoes', accessory: 'companion.accessories', hat: 'companion.hats' } as const
