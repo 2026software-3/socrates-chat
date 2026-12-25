@@ -205,9 +205,9 @@ function TopicDistributionCard({ topic, numeral, title, href }: { topic: TopicDi
   const segments = claimSegments(t, topic)
   return (
     <article className="flex h-full flex-col gap-3 border border-ink bg-surface px-4 pt-3.5 pb-4">
-      <div className="flex items-center gap-3">
-        <Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" size="sm" />
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex items-center gap-3 md:gap-4">
+        <Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <h4 className="type-h3 wrap-anywhere text-ink">{title}</h4>
           <Meta variant="bibliographic" icon={Users} value={t('classrooms.topicCompleted', { count: topic.students_participating })} />
         </div>

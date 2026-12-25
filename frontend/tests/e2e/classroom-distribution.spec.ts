@@ -70,6 +70,14 @@ test('E11 opens scoped activities from the classroom distribution tab', async ({
   await expect(card.getByText('14 人完成', { exact: true })).toBeVisible()
   await expect(card.getByRole('listitem')).toHaveText([`${LONG_CLAIM}6`, '優先保護個人權利3', '其他1', '未表態2'])
   await expect(card.getByText('2 場的主張還沒有歸群。')).toBeVisible()
+  // DESIGN.md 版號目錄列：印章 64，比右側兩行文字略大並垂直置中
+  const lockup = await card.locator('[data-vedute-stamp]').evaluate((stamp) => {
+    const [mark, text] = [stamp.getBoundingClientRect(), stamp.nextElementSibling!.getBoundingClientRect()]
+    return { stamp: mark.height, text: text.height, offset: Math.abs(mark.top + mark.height / 2 - text.top - text.height / 2) }
+  })
+  expect(lockup.stamp).toBe(64)
+  expect(lockup.text).toBeCloseTo(54, 0)
+  expect(lockup.offset).toBeLessThan(1)
   const columns = await panel.getByRole('list').first().evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   expect(columns).toBe(info.project.name === 'desktop' ? 2 : 1)
   await expectNoOverflow(page.locator('html'))
