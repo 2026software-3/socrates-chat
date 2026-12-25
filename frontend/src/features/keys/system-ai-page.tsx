@@ -1,3 +1,5 @@
+import { searchService, useKeyTest } from './search-services'
+import { SearchKeySection } from './search-key-section'
 import { FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
@@ -94,6 +96,51 @@ export function SystemAiPage() {
   }
 
   const signalOf = useAbortOnUnmount()
+
+  const aiKeys = (overview?.keys ?? []).filter((key) => !searchService(key.provider))
+  const renderKey = (k: SystemAiKey) => (
+    <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-medium">{k.provider_name}</span>
+        <code className="text-muted-foreground text-sm">{k.mask}</code>
+        <StatusBadge status={k.status} />
+        <span className="text-muted-foreground text-xs">
+          {searchService(k.provider) ? t('keys.search.usage', { requests: nf.format(k.requests_30d) }) : t('systemAi.usage', { requests: nf.format(k.requests_30d), input: nf.format(k.input_tokens_30d), output: nf.format(k.output_tokens_30d) })}
+        </span>
+        {results[k.id] ? <span className="text-xs">{results[k.id]}</span> : null}
+      </div>
+      <div className="flex gap-1">
+        <Button variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => requestTest(k)}>
+          <FlaskConical aria-hidden />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('keys.replace.label', { provider: k.provider_name, mask: k.mask })}
+          onClick={() => {
+            setError(undefined)
+            setReplaceSecret('')
+            setToReplace(k)
+          }}
+        >
+          <RefreshCw aria-hidden />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('keys.delete.label', { provider: k.provider_name, mask: k.mask })}
+          onClick={() => {
+            setError(undefined)
+            setToDelete(k)
+          }}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      </div>
+    </li>
+  )
+
+  const { requestTest, confirmation } = useKeyTest(onTest)
 
   async function onTest(k: SystemAiKey) {
     const signal = signalOf()
@@ -197,57 +244,17 @@ export function SystemAiPage() {
             </TabsContent>
             <TabsContent value="keys" className="space-y-6">
               <section className="space-y-2">
-                <h2 className="text-base font-medium">{t('systemAi.keys.title')}</h2>
-                {overview.keys.length === 0 ? (
+                <h2 className="type-h2">{t('systemAi.keys.ai')}</h2>
+                {aiKeys.length === 0 ? (
                   <p className="text-muted-foreground text-sm">{t('systemAi.keys.empty')}</p>
                 ) : (
                   <ul aria-label={t('systemAi.keys.title')} className="divide-y rounded-md border">
-                    {overview.keys.map((k) => (
-                      <li key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="font-medium">{k.provider_name}</span>
-                          <code className="text-muted-foreground text-sm">{k.mask}</code>
-                          <StatusBadge status={k.status} />
-                          <span className="text-muted-foreground text-xs">
-                            {t('systemAi.usage', { requests: nf.format(k.requests_30d), input: nf.format(k.input_tokens_30d), output: nf.format(k.output_tokens_30d) })}
-                          </span>
-                          {results[k.id] ? <span className="text-xs">{results[k.id]}</span> : null}
-                        </div>
-                        <div className="flex gap-1">
-                          <Button variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => void onTest(k)}>
-                            <FlaskConical aria-hidden />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t('keys.replace.label', { provider: k.provider_name, mask: k.mask })}
-                            onClick={() => {
-                              setError(undefined)
-                              setReplaceSecret('')
-                              setToReplace(k)
-                            }}
-                          >
-                            <RefreshCw aria-hidden />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t('keys.delete.label', { provider: k.provider_name, mask: k.mask })}
-                            onClick={() => {
-                              setError(undefined)
-                              setToDelete(k)
-                            }}
-                          >
-                            <Trash2 aria-hidden />
-                          </Button>
-                        </div>
-                      </li>
-                    ))}
+                    {aiKeys.map(renderKey)}
                   </ul>
                 )}
               </section>
               <form onSubmit={onAdd} className="space-y-3" aria-label={t('keys.add.title')}>
-                <h2 className="text-base font-medium">{t('keys.add.title')}</h2>
+                <h3 className="type-h3">{t('keys.add.title')}</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="sys-add-provider">{t('keys.add.provider')}</Label>
@@ -269,6 +276,7 @@ export function SystemAiPage() {
                   {busy === 'add' ? t('keys.add.submitting') : t('keys.add.submit')}
                 </Button>
               </form>
+              <SearchKeySection system items={overview.keys} renderKey={renderKey} reload={data.reload} />
             </TabsContent>
             <TabsContent value="usage" className="space-y-4">
               <section className="space-y-2" aria-label={t('systemAi.usage.title')}>
@@ -315,7 +323,7 @@ export function SystemAiPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('keys.delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('systemAi.delete.body')}</AlertDialogDescription>
+            <AlertDialogDescription>{t(toDelete && searchService(toDelete.provider) ? 'keys.search.delete' : 'systemAi.delete.body')}</AlertDialogDescription>
           </AlertDialogHeader>
           {error && toDelete ? (
             <Alert variant="destructive" role="alert">
@@ -334,6 +342,7 @@ export function SystemAiPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {confirmation}
     </Page>
   )
 }

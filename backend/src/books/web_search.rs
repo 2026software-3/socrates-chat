@@ -58,42 +58,29 @@ impl BookWebSearch for BraveBookSearch {
         query: &str,
         language: &str,
     ) -> Result<Vec<WebBookPage>, BookSearchError> {
-        for key in std::iter::once(&self.key).chain(self.backup.iter()) {
-            let response = self
-                .client
-                .get(&self.url)
-                .header("X-Subscription-Token", key)
-                .query(&[
-                    ("q", query),
-                    ("count", "5"),
-                    ("country", "ALL"),
-                    (
-                        "search_lang",
-                        match language {
-                            "en" => "en",
-                            "es" => "es",
-                            _ => "zh-hant",
-                        },
-                    ),
-                ])
-                .send()
-                .await
-                .map_err(|_| BookSearchError)?;
-            let status = response.status();
-            let body = read_body(response).await?;
-            if status.is_success() {
-                return parse_brave(&body);
-            }
-            let code = body.pointer("/error/code").and_then(Value::as_str);
-            if !matches!(
-                (status.as_u16(), code),
-                (429, Some("QUOTA_LIMITED"))
-                    | (402, Some("CREDIT_EXHAUSTED" | "USAGE_LIMIT_EXCEEDED"))
-            ) {
-                break;
-            }
-        }
-        Err(BookSearchError)
+        let request = self.client.get(&self.url).query(&[
+            ("q", query),
+            ("count", "5"),
+            ("country", "ALL"),
+            (
+                "search_lang",
+                match language {
+                    "en" => "en",
+                    "es" => "es",
+                    _ => "zh-hant",
+                },
+            ),
+        ]);
+        let body = super::search_keys::lookup(
+            request,
+            super::search_keys::BRAVE,
+            "search",
+            Some(&self.key),
+            self.backup.as_deref(),
+        )
+        .await
+        .map_err(|_| BookSearchError)?;
+        parse_brave(&body)
     }
 }
 async fn read_body(mut response: reqwest::Response) -> Result<Value, BookSearchError> {
@@ -284,6 +271,7 @@ mod fallback_tests {
 
 #[derive(Clone, Default)]
 pub struct SearchFallback {
+    pub(crate) enabled: bool,
     pub(crate) backup: Option<String>,
     openai: Option<(String, String)>,
 }
@@ -293,7 +281,7 @@ impl std::fmt::Debug for SearchFallback {
     }
 }
 impl SearchFallback {
-    pub(crate) fn from_env() -> Self {
+    pub(crate) fn from_env(enabled: bool) -> Self {
         let read = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -301,6 +289,7 @@ impl SearchFallback {
                 .filter(|s| !s.is_empty())
         };
         Self {
+            enabled,
             backup: read("BRAVE_SEARCH_API_KEY_2"),
             openai: read("BOOK_OPENAI_WEB_SEARCH_MODEL")
                 .zip(read("BOOK_OPENAI_WEB_SEARCH_API_KEY")),

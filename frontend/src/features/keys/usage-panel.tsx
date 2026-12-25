@@ -1,3 +1,4 @@
+import { searchService } from './search-services'
 import { useMemo, useState } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
 import { ErrorBlock, LoadingBlock } from '@/components/page'
@@ -61,7 +62,9 @@ export function UsagePanel({ path, providers, idPrefix }: { path: string; provid
                 {data.items.map((item) => (
                   <UsageRow
                     key={`${item.provider}/${item.model}`}
-                    label={`${names.get(item.provider) ?? item.provider} / ${item.model}`}
+                    label={searchService(item.provider)
+                      ? `${searchService(item.provider)?.name} / ${t(item.model === 'test' ? 'keys.search.check' : item.model === 'detail' ? 'keys.search.detail' : 'keys.search.search')}`
+                      : `${names.get(item.provider) ?? item.provider} / ${item.model}`}
                     numbers={item}
                     num={num}
                   />
