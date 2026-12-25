@@ -129,14 +129,28 @@ SCAN_DEMO_MODE=true docker compose -f docker-compose.scan.yml up -d
 
 #### 判讀結果
 
-報告在 `zap-work/`（不進版控，內含登入 cookie）：`zap-<身分>.html` 是 ZAP 報告，`coverage-<身分>.json` 是涵蓋統計。
+報告在 `zap-work/`（不進版控，內含登入 cookie）：`findings.md` 是新發現，`zap-<身分>.html`／`.json` 是 ZAP 報告，`coverage-<身分>.json` 是涵蓋統計。
 
-- **先看 `operations_reached`／`operations`**：有多少端點至少成功一次。沒成功過的列在 `never_succeeded`，代表只測到輸入驗證。
+- **先看腳本最後印的 `FAIL-NEW`**：這是 `baseline.tsv` 以外的發現數，大於 0 時結束碼為 1。不要看 ZAP 自己印的 `FAIL-NEW`，沒有逐條設定規則等級時它一律是 0。
+- **確認是誤判才加進 [`baseline.tsv`](../../scripts/security-scan/baseline.tsv)**，並寫明理由。它以「規則編號＋名稱」忽略該規則的所有位置；5xx 不要加。
+- **再看 `operations_reached`／`operations`**：有多少端點至少成功一次。沒成功過的列在 `never_succeeded`，代表只測到輸入驗證。
 - **`success_ratio` 不會接近 100%**：ZAP 每次把一個參數換成攻擊字串，UUID、列舉值被換掉後本來就該回 4xx。這個值適合跟上一次比，突然掉下來通常是範例值過期。
-- **`status_codes` 的 5xx 要逐一查**：`FAIL-NEW: 0` 不包含 5xx，ZAP 只把它列為 WARN。
+- **5xx 要逐一查**：ZAP 列為低風險，`findings.py` 會當成新發現；次數看 `status_codes`。
 - 結果只代表 ZAP 內建規則沒有發現問題，不涵蓋 AI 對話、語音，也不檢查跨帳號存取等商業邏輯。
 
 API 新增或改了必填欄位時，要同步更新 `prepare.py` 的範例值；它啟動時會列出因為沒有可用資料而略過的端點。
+
+#### 自動執行
+
+[`zap-scan.yml`](../../.github/workflows/zap-scan.yml) 以同一個腳本掃描從原始碼建置的映像，**不擋合併**：不在 CI Gate，也不要設為 required status check。
+
+| 觸發 | 掃描對象 | 有新發現時 |
+| --- | --- | --- |
+| 每晚 02:23（台北時間） | `main` | 標紅，並開啟或更新 issue「[弱掃] 夜間 ZAP 主動掃描有新發現」 |
+| 在 Actions 頁手動執行 | 選擇的分支 | 標紅 |
+| 替 PR 加上 `zap-scan` 標籤 | 該 PR（要重掃就移除標籤再加回） | 標紅 |
+
+報告在該次執行的 artifact `zap-reports`，保留 14 天。掃描沒有完成也會標紅，但不開 issue。本 repo 是公開的，artifact 與 issue 也是公開的。
 
 ### 5.4 單獨驗證 CSRF 與登入限流
 
