@@ -177,10 +177,12 @@ export function drawPlan(ctx, s, { poche = true, ink = '#000', soft = '#555', fa
   ctx.restore()
 }
 
+/** 路線的曲線（平面圖座標）：地上的紅粉筆和走在上面的人用同一條 */
+export const routeCurve = (pts) => new THREE.CatmullRomCurve3(pts.map(([a, b]) => new THREE.Vector3(a, b, 0)), false, 'centripetal')
 // 路線寫進貼圖的綠、藍通道，不影響紅色通道的平面圖
 function paintRoute(c, pts) {
   const W = 2200, H = 1500, o = document.createElement('canvas'); o.width = W; o.height = H; const x = o.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, W, H); x.lineCap = 'round'
-  const curve = new THREE.CatmullRomCurve3(pts.map(([a, b]) => new THREE.Vector3(a, b, 0)), false, 'centripetal'), N = 700, p = curve.getSpacedPoints(N)
+  const curve = routeCurve(pts), N = 700, p = curve.getSpacedPoints(N)
   for (const [w, b] of [[46, 0], [11, 1]]) for (let i = 0; i < N; i++) { x.lineWidth = b ? w * (0.8 + 0.35 * Math.sin(i * 0.7) * Math.sin(i * 0.23)) : w; x.strokeStyle = `rgb(0 ${Math.round((i / N) * 250) + 2} ${b * 255})`; x.beginPath(); x.moveTo(p[i].x * 10, p[i].y * 10); x.lineTo(p[i + 1].x * 10, p[i + 1].y * 10); x.stroke() }
   const A = c.getImageData(0, 0, W, H), B = x.getImageData(0, 0, W, H); for (let i = 0; i < A.data.length; i += 4) { A.data[i + 1] = B.data[i + 1] || 255; A.data[i + 2] = B.data[i + 2] } c.putImageData(A, 0, 0)
 }

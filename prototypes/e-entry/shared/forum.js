@@ -156,7 +156,7 @@ export function buildForum() {
     p.box(0.92, 0.1, 0.1, KIND.marble, 0, 1.42, 1.44).box(1.06, 0.05, 0.18, KIND.marble, 0, 1.52, 1.46)
     for (const x of [-1, 1]) p.box(0.14, 2.42, 0.06, KIND.marble, x * 1.13, 0.08, 1.42)
     p.box(2.5, 0.08, 2.9, KIND.marble, 0, 0, 0)
-    steps(p, 1.5, 4, 0.05, 0.1, 0, 1.4)
+    p.box(2.3, 0.2, 0.45, KIND.ashlar, 0, 0, 1.62); steps(p, 2.3, 3, 0.05, 0.1, 0, 1.845) // 門前的平臺：帶路的人站在這裡
     const y = entablature(p, 2.42, 2.82, 2.5, 0.22); gable(p, 2.62, 3.0, y, 0.66)
     parts.curia = p.done() }
 
@@ -191,10 +191,10 @@ export function buildForum() {
     // 散落的柱鼓與石塊
     const p = new Part(ID.city, 110, 75)
     for (const [x, y, w, d, h] of [[133, 54, 3, 2, 0.09], [127, 50, 1.5, 1.1, 0.2], [141, 57, 1.2, 1.2, 0.26]]) p.box(w, h, d, KIND.ashlar, X(x), 0, Z(y), { shade: 0.9 }) // 只剩地基的街區
-    for (const [x, y, r] of [[150, 92, 0.4], [139, 100, 1.2], [161, 84, 2.1], [104, 72, 0.2], [184, 92, 1.7]]) p.add(lathe([[0, -0.16], [0.13, -0.16], [0.125, 0.16], [0, 0.16]], 18), KIND.column, X(x), 0.125, Z(y), { rx: Math.PI / 2, ry: r })
+    for (const [x, y, r] of [[150, 92, 0.4], [139, 100, 1.2], [161, 84, 2.1], [106, 86, 0.2], [184, 92, 1.7]]) p.add(lathe([[0, -0.16], [0.13, -0.16], [0.125, 0.16], [0, 0.16]], 18), KIND.column, X(x), 0.125, Z(y), { rx: Math.PI / 2, ry: r })
     for (const [x, y, r] of [[146, 95, 0.4], [166, 90, 0.9], [100, 78, 1.4], [178, 88, 0.1]]) p.box(0.3, 0.14, 0.18, KIND.marble, X(x), 0, Z(y), { ry: r })
-    // 街上的人，給畫面一個尺度
-    for (const [x, y, r] of [[120, 72, 0], [123, 73, 2], [96, 66, 1], [82, 72, 3], [140, 74, 2.4], [168, 70, 0.6], [70, 72, 1.1], [88, 52, 0.4], [90, 50, 2.5], [152, 78, 1]]) statue(p, X(x), 0, Z(y), 0.21, r)
+    // 街上的人，給畫面一個尺度；都站在路線旁邊，不擋路
+    for (const [x, y, r] of [[126, 85, 0], [129, 86, 2], [98, 59, 1], [84, 82, 3], [142, 85, 2.4], [168, 78, 0.6], [73, 83, 1.1], [73, 38, 0.4], [75, 36.5, 2.5], [154, 83, 1]]) statue(p, X(x), 0, Z(y), 0.21, r)
     list.push(p.done()); parts.city = mergeGeometries(list) }
 
   const ground = new THREE.PlaneGeometry(90, 70); ground.rotateX(-Math.PI / 2)
