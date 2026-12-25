@@ -56,7 +56,7 @@ const shots = () => { const s = isSmall()
     forum: s ? { tx: -4.4, ty: 1.5, tz: -1.2, d: 9.4, yaw: 72, pitch: 1.5, fov: 52, ox: 0, oy: 0.13 } : { tx: -4, ty: 1.7, tz: -1.5, d: 10, yaw: 73.5, pitch: 0.8, fov: 40, ox: 0.12, oy: 0.02 },
     rostra: s ? { tx: BUST.x, ty: 1, tz: BUST.z, d: 4.4, yaw: 20, pitch: -8.5, fov: 40, ox: -0.13, oy: 0.15 } : { tx: BUST.x, ty: 1, tz: BUST.z, d: 3, yaw: 20, pitch: 0.5, fov: 40, ox: 0.12, oy: -0.02 },
     tab: { tx: -8.4, ty: 1.6, tz: s ? -1.9 : -2.0, d: s ? 5.4 : 5.6, yaw: 62, pitch: -4, fov: 44, ox: s ? 0.2 : 0.14, oy: s ? 0.22 : 0 },
-    curia: { tx: DOOR.x, ty: 1.25, tz: DOOR.z, d: s ? 6.6 : 5.4, yaw: 8, pitch: -3, fov: 40, ox: 0, oy: s ? 0.05 : 0 },
+    curia: { tx: DOOR.x, ty: 1.25, tz: DOOR.z, d: s ? 6 : 5.4, yaw: 8, pitch: -3, fov: s ? 43 : 40, ox: 0, oy: s ? 0.05 : 0 },
     door: { tx: DOOR.x, ty: DOOR.y + DOOR.h / 2 + 0.01, tz: DOOR.z, d: doorD, yaw: 0, pitch: 0, fov: 40, ox: 0, oy: 0 },
   } }
 const pins = $$('.pins i')
@@ -125,7 +125,7 @@ function start() {
     const step = (k, t, d, ease = 'sine.inOut') => { tl.to(m, { s: S[k], duration: d, ease }, t).to(m, { h: sp[k].h, duration: d * 0.7, ease: 'sine.inOut' }, t).to(v, { route: k === 'curia' ? 1 : S[k] * toRoute, duration: d, ease }, t) }
     tl = gsap.timeline({ defaults: { ease: 'none' }, paused: true })
     const card = (el, a, b) => { tl.fromTo(el, { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 2.2, ease: 'power2.out' }, a).to(el, { opacity: 0, y: -14, duration: 1.4, ease: 'power2.in' }, b) }
-    const fly = (to, t, d, ease = 'sine.inOut') => tl.to(c, { ...to, duration: d, ease }, t)
+    const fly = ({ ...to }, t, d, ease = 'sine.inOut') => { if (to.d === undefined) delete to.d; tl.to(c, { ...to, duration: d, ease }, t) }
     gsap.set('.hero', { opacity: 1 })
     tl.to('.hero', { opacity: 0, x: -30, duration: 3, ease: 'power1.in' }, 0.5)
     // 1 平面圖立起來
@@ -137,7 +137,8 @@ function start() {
     // 2 落到地面，走四站
     fly(s.forum, 16, 11); step('forum', 14, 10); tl.to(v, { sway: 1, duration: 4 }, 24)
     card('[data-s="1"]', 25.5, 34)
-    fly(s.rostra, 33, 11); step('rostra', 32.5, 10)
+    fly({ ...s.rostra, d: undefined }, 33, 11); tl.to(c, { d: s.rostra.d, duration: 7, ease: 'sine.out' }, 32); // 先靠近再轉，才不會擦到會堂
+     step('rostra', 32.5, 10)
     card('[data-s="2"]', 41.5, 57)
     $$('.lines p').forEach((p, i) => tl.fromTo(p, { opacity: 0, x: p.className === 'you' ? 12 : -12 }, { opacity: 1, x: 0, duration: 1.8, ease: 'power2.out' }, 43.4 + i * 2))
     tl.to(c, { yaw: '+=5', duration: 11 }, 44.5)
