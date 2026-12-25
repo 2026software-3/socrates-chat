@@ -121,11 +121,11 @@ AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPEN
 流程：
 
 1. 功能先在 `deploy/msi-cubi-staging` 上部署到 staging 驗證。
-2. 開 PR 把 `deploy/msi-cubi-staging` 合併到 `deploy/msi-cubi-intel`。合併（push）後 GitHub Actions「Production deploy (msi_cubi)」開始，等待 environment `prod-deploy` 的人工核准。
+2. 開 PR 把 `deploy/msi-cubi-staging` 合併到 `deploy/msi-cubi-intel`。合併（push）後 GitHub Actions「Production deploy (msi_cubi)」先備妥映像（內容與 staging 測過的相同就沿用同一份），再等待 environment `prod-deploy` 的人工核准。
 3. 核准後，主機上的 runner（`gha-runner-prod`）執行 `sudo -n /usr/local/sbin/socrates-prod-deploy <sha>`。包裝腳本（`scripts/host/socrates-prod-deploy`，root 擁有，不取自被推送的 commit）依序做：
    - 只接受 40 位小寫十六進位 SHA，且必須是 `deploy/msi-cubi-intel` 的目前 head（回滾例外，見下）。
    - 部署前 `pg_dump` 到 `/var/backups/socrates-prod`（保留最近 14 份）。**備份失敗就中止，不動任何容器。**
-   - 切到該 commit（`/var/lib/socrates-prod`）；`docker build -t socrates-ntnu-app:prod-<sha12>`。
+   - 切到該 commit（`/var/lib/socrates-prod`）；取得 app 映像：拉 `ghcr.io/2026software-3/socrates-chat:sha-<sha>`，驗證出處證明（由 `image.yml` 在這個分支、為這個 commit 簽的），標成 `socrates-ntnu-app:prod-<sha12>`。拉不到或驗證失敗就中止，不動任何容器。
    - **cascade 映像（§13）**：算出 tag `intel-<最後改到 cascade 輸入檔的 commit 前 12 碼>`，缺的映像先建好（失敗或磁碟可用空間不足 50 GB，在動任何容器之前中止）。要換 cascade 時先等進行中的語音場次結束（讀 cascade 的 `/health`，最多約 10 分鐘），等不到就**延後**：其他服務照常部署，cascade 維持原 tag，下次部署再試。
    - `CASCADE_INTEL_TAG=<實際使用的 tag> APP_IMAGE_TAG=prod-<sha12> docker compose`（四個檔、四個 profile）`up -d --no-build`。`db` 不會被停；cascade 只在上面決定要換時才重建，其他服務只有設定有變的會重建。tag 以環境變數傳入，優先於 `.env`。
    - 健康檢查：經 `proxy` 的 `/ready`，90 秒內要回 200，否則標為失敗。換了 cascade 的話再等它變 healthy（最多 5 分鐘），否則標為失敗。成功後把 `.env` 的 `CASCADE_INTEL_TAG` 同步成實際使用的 tag（手動操作才不會把 cascade 換回舊映像）。
@@ -134,10 +134,10 @@ AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPEN
 
 ### staging（自動部署）
 
-推送到 `deploy/msi-cubi-staging` 後，GitHub Actions「Staging deploy (msi_cubi)」等待 environment `staging-deploy` 核准，然後 runner（`gha-runner`）執行 `sudo -n /usr/local/sbin/socrates-staging-deploy <sha>`：
+推送到 `deploy/msi-cubi-staging` 後，GitHub Actions「Staging deploy (msi_cubi)」先建置並測試映像，再等待 environment `staging-deploy` 核准，然後 runner（`gha-runner`）執行 `sudo -n /usr/local/sbin/socrates-staging-deploy <sha>`：
 
 - 同正式的檢查（SHA 格式、必須是分支目前的 head、`flock`）。
-- 切到該 commit（`/var/lib/socrates-staging`）；`docker build -t socrates-ntnu-app:staging-<sha12>`；`STAGING_APP_IMAGE_TAG=… docker compose -f docker-compose.staging.yml up -d --no-build`。
+- 切到該 commit（`/var/lib/socrates-staging`）；同正式的方式拉取並驗證 app 映像，標成 `socrates-ntnu-app:staging-<sha12>`；`STAGING_APP_IMAGE_TAG=… docker compose -f docker-compose.staging.yml up -d --no-build`。
 - 健康檢查：`127.0.0.1:3081/ready` 60 秒內要回 200。失敗時新版容器可能已經取代舊的，看 `docker logs socrates-staging-staging-app-1`，修好後推新 commit 或在 Actions 對該次執行按 Re-run。
 - 只保留最近 5 個 staging 映像。staging 部署不做資料庫備份（資料是合成資料）。
 
@@ -146,14 +146,15 @@ AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPEN
 - 正式：`sudo PROD_ALLOW_ROLLBACK=1 /usr/local/sbin/socrates-prod-deploy <祖先 sha>`。
 - staging：`sudo STAGING_ALLOW_ROLLBACK=1 /usr/local/sbin/socrates-staging-deploy <祖先 sha>`。
 - sudoers 不保留環境變數，runner 設不了這兩個變數，所以回滾只能由 root 手動做。
+- 版本對應的 commit 查 GitHub Releases。主機上還留著的映像（最近 5 個）直接使用，其餘從 GHCR 拉。改用 GHCR 之前的舊 commit 沒有 GHCR 映像，要再加 `PROD_ALLOW_LOCAL_BUILD=1`（staging 是 `STAGING_ALLOW_LOCAL_BUILD=1`）在主機上建置；GHCR 故障時的緊急部署也用這個變數。
 - **migration 只往前。** 回滾程式前先看 `git diff --stat <舊 sha> <新 sha> -- backend/migrations`：沒有輸出，舊版程式通常能用；有 migration，舊程式可能跟新 schema 不相容，要另外評估。還原資料庫只能用部署前的備份，但會讓備份之後的資料一起消失，不要為了回滾程式而還原。
 
 ### 信任邊界與 GitHub 設定
 
-- 能 push 到部署分支的人，仍可以讓任意 app 原始碼與 Dockerfile 在主機上被建置並執行，等同 root。包裝腳本與 sudoers 只限制 runner 的權限，**真正的防線是下面三項**：
+- 能 push 到部署分支的人，仍可以讓任意 app 原始碼在主機上執行（正式環境的語音映像也在主機上建置，等同 root）。主機只接受由 `image.yml` 在部署分支上簽過的映像，所以能寫 package 但不能推部署分支的人，換不掉部署的映像。包裝腳本與 sudoers 只限制 runner 的權限，**真正的防線是下面三項**：
   1. 分支保護（ruleset「Protect deploy/msi-cubi-staging」與對應的 intel 分支規則）：只能經 PR，禁止刪除與 force push。
   2. environment `prod-deploy`、`staging-deploy`：Required reviewers；deployment branch 限制為對應的部署分支。
-  3. 兩個 deploy workflow 只接 `push`，不要加 `pull_request`（公開 repo，fork PR 不能觸發 self-hosted runner）。
+  3. 兩個 deploy workflow 只接 `push`，不要加 `pull_request`。但 fork PR 可以自帶改過的 workflow，指定跑在這兩個 runner 上，所以 repo 的 Actions 設定「Approval for running fork pull request workflows」要選「Require approval for all external contributors」，核准前先看它有沒有改 `.github/workflows/`。
 - prod runner 只該跑 `prod-deploy.yml`。runner 上線後不要以 root 執行 runner 目錄裡的腳本（`svc.sh` 等由 runner 使用者擁有），改用 `systemctl`。
 
 ### 主機的一次性設定（首次設定或重建主機時）
@@ -165,6 +166,10 @@ AI 金鑰與系統模型：後端伺服器不讀 `.apikeylist`、也不讀 `OPEN
   3. `visudo -cf scripts/host/gha-runner-staging.sudoers`，通過後 `install -o root -g root -m 0440 scripts/host/gha-runner-staging.sudoers /etc/sudoers.d/gha-runner-staging`。
   4. `gpasswd -d gha-runner docker`，再 `systemctl restart "actions.runner.*msi-cubi-staging*"`。
   5. 驗證：`runuser -u gha-runner -- docker ps` 應該失敗；`runuser -u gha-runner -- sudo -n /usr/local/sbin/socrates-staging-deploy 0000000000000000000000000000000000000000` 應該被拒絕。
+- 兩個環境共用的映像存取（root，做一次）：
+  1. 安裝 `gh`（<https://github.com/cli/cli/blob/trunk/docs/install_linux.md>），`gh attestation verify --help` 要有 `--source-digest`。不需要 `gh auth login`。
+  2. GHCR 的 package 是私有的：用只有 `read:packages` 的 classic token 執行 `sudo docker login ghcr.io -u <帳號>`。token 過期後部署會停在「拉不到」，不影響執行中的服務。把 package 改成公開就不需要這一步。
+  3. 從還在主機上建置的舊包裝腳本換過來時，**先**讓含 `image` job 的 workflow 合進該部署分支並成功部署一次，**再**重新安裝包裝腳本；順序反過來，部署會因為沒有映像而中止。
 - 包裝腳本與 sudoers **不會隨 commit 自動更新**。改了 `scripts/host/` 的檔案後，要由 root 重新安裝到 `/usr/local/sbin/` 與 `/etc/sudoers.d/`。
 
 ## 5. 手動操作

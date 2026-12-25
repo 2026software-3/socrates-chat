@@ -5,7 +5,7 @@ name: Staging deploy (msi_cubi)
 # - runner 使用者 gha-runner 不在 docker 群組。它只能執行 /usr/local/sbin/socrates-staging-deploy <sha>（見 sudoers），
 #   部署邏輯與 secrets 都在主機上 root 擁有的檔案中，不取自這個 commit。
 # - 包裝腳本只會部署 deploy/msi-cubi-staging 上的 commit（只接受目前的 head；舊 commit 與分支外的 commit 會被拒絕，回滾要 root 手動）。
-# - 信任邊界：能 push 到 deploy/msi-cubi-staging 的人，仍可以讓 app 原始碼與 Dockerfile 在主機上被建置並執行，
+# - 信任邊界：能 push 到 deploy/msi-cubi-staging 的人，仍可以讓 app 原始碼在主機上執行，
 #   所以真正的防線是分支保護與 environment 的人工核准（見 docs/ops/ntnu-ops.md §4「信任邊界與 GitHub 設定」）。
 # - 這個 job 掛在 environment `staging-deploy` 下，請在 repo 設定該 environment 的 Required reviewers，
 #   並把 deployment branch 限制為 deploy/msi-cubi-staging。
@@ -17,15 +17,28 @@ on:
 permissions:
   contents: read
 
-# 同一時間只跑一個部署；部署中途不取消（避免 compose 被打斷），排隊中的舊執行會被較新的取代。
-concurrency:
-  group: staging-deploy
-  cancel-in-progress: false
-
 jobs:
+  # 映像先備妥（測過、簽好出處證明）才進入人工核准；內容與已測過的映像相同就沿用，不重建（main 的 docs/ops/release-pipeline.md）。
+  image:
+    name: Image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/image.yml
+
   deploy:
     name: Deploy staging to msi_cubi
-    environment: staging-deploy
+    needs: image
+    environment:
+      name: staging-deploy
+      url: https://staging.se3socrateschat.ntnu.cc
+    # 同一時間只跑一個部署；部署中途不取消（避免 compose 被打斷），排隊中的舊執行會被較新的取代。
+    # 放在 job 而不是整個 workflow：否則等待核准的舊執行會擋住新 commit 備妥映像。
+    concurrency:
+      group: staging-deploy
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, msi-cubi-staging]
     timeout-minutes: 30
     steps:
