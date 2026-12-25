@@ -116,18 +116,17 @@ pub(super) async fn shared(
          FROM book_works w
          CROSS JOIN LATERAL (
              SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at, b.id) AS editions,
-                    bool_or(lang = ANY($3) OR starts_with(lang, $4)) AS native_language
+                    bool_or(lang = ANY($2) OR starts_with(lang, $3)) AS native_language
              FROM books b
              CROSS JOIN LATERAL (SELECT lower(replace(btrim(b.language), '_', '-')) AS lang) codes
              WHERE b.work_id = w.id AND b.is_active
-               AND (lang = ANY($3) OR starts_with(lang, $4)
-                    OR ($5 AND (lang = ANY($6) OR starts_with(lang, $7))))
+               AND (lang = ANY($2) OR starts_with(lang, $3)
+                    OR ($4 AND (lang = ANY($5) OR starts_with(lang, $6))))
          ) e
          WHERE w.is_active AND NOT (w.id = ANY($1)) AND e.editions IS NOT NULL
-         ORDER BY e.native_language DESC, w.created_at DESC, w.id LIMIT $2",
+         ORDER BY e.native_language DESC, w.created_at DESC, w.id",
     )
     .bind(exclude)
-    .bind(selection::MAX_WORKS as i64)
     .bind(aliases)
     .bind(prefix)
     .bind(matches!(language, "zh-TW" | "es"))

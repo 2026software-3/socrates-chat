@@ -1,5 +1,15 @@
 //! F-14.1 post-summary reading recommendations and student-only snapshots.
+mod content;
+mod digest;
+pub use digest::BookDigests;
+mod embedding;
+pub(super) use embedding::schedule;
+pub use embedding::{IndexStats, index_catalog};
+mod experiments;
+mod knowledge;
+pub use experiments::{LookupMode, ProposalMode};
 mod selection;
+pub(super) use selection::possible_search_title;
 mod store;
 pub(crate) mod trace;
 mod verification;
@@ -27,9 +37,25 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v7";
+const RULES_VERSION: &str = "book-recommendations-v23";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
+
+// B was evaluated only on Luna. Check the actual target on every attempt,
+// including model failover, without changing conversation-wide settings.
+pub(crate) fn low_selection_effort(req: &crate::ai::StructuredRequest, model: &str) -> bool {
+    model == "gpt-6-luna"
+        && req.name == "book_recommendations"
+        && matches!(
+            req.input.get("phase").and_then(serde_json::Value::as_str),
+            Some("catalog" | "external")
+        )
+        && req
+            .input
+            .get("content_search_complete")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+}
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -125,6 +151,15 @@ impl Edition {
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
 struct Recommendation {
+    // Only used while merging the independent selection batches.
+    #[serde(skip)]
+    score: u8,
+    #[serde(skip)]
+    #[schema(ignore)]
+    web_content: Vec<crate::books::web_search::WebBookPage>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    needs_content: bool,
     work_id: Option<Uuid>,
     source: RecommendationCategory,
     teacher_recommended: bool,
@@ -373,10 +408,17 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
             .filter_map(|work| Candidate::from_work(work, false, &source.language)),
     );
     candidates.sort_by_key(|candidate| candidate.priority(&source.language));
-    candidates.truncate(selection::MAX_WORKS);
+
     let turns = crate::summary::load_messages_for(state, id).await?;
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
-    let mut generation = std::pin::pin!(selection::generate(state, &source, &turns, &candidates));
+    let mut generation = std::pin::pin!(async {
+        embedding::filter(state, &source, &turns, &mut candidates).await;
+        super::sources::with_volume_cache(
+            Some(&state.pool),
+            selection::generate(state, &source, &turns, &candidates),
+        )
+        .await
+    });
     let result = loop {
         tokio::select! {
             biased;

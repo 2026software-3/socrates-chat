@@ -13,7 +13,21 @@ use std::sync::{
 async fn server(google_status: StatusCode, google: Value, ol: Value) -> (String, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
+    let volumes = google.clone();
     let app = Router::new()
+        .route(
+            "/volumes/{id}",
+            get(
+                move |axum::extract::Path(id): axum::extract::Path<String>| {
+                    let detail = volumes["items"]
+                        .as_array()
+                        .and_then(|items| items.iter().find(|item| item["id"] == id))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    async move { Json(detail) }
+                },
+            ),
+        )
         .route(
             "/volumes",
             get(move |headers: HeaderMap| {
@@ -572,6 +586,54 @@ async fn google_detail_server(
 }
 
 #[tokio::test]
+async fn teacher_search_uses_google_details_instead_of_search_metadata() {
+    use std::time::Duration;
+
+    for language in ["zh-TW", "zh"] {
+        let (url, requests) = google_detail_server(
+            json!({"id":"synthetic-volume", "volumeInfo": {
+                "title":"Search title", "subtitle":"Verified subtitle",
+                "authors":["Verified Author"], "language":language,
+                "publishedDate":"2026-01-01", "description":"Verified description"
+            }}),
+            StatusCode::OK,
+            Duration::ZERO,
+        )
+        .await;
+        let books = provider(&url, true).search("Search title").await.unwrap();
+
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].language.as_deref(), Some(language));
+        assert_eq!(books[0].title, "Search title: Verified subtitle");
+        assert_eq!(books[0].authors.as_deref(), Some("Verified Author"));
+        assert_eq!(books[0].publication_year.as_deref(), Some("2026"));
+        assert_eq!(
+            books[0].description.as_deref(),
+            Some("Verified description")
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn teacher_search_does_not_restore_missing_language_from_search_results() {
+    use std::time::Duration;
+
+    let (url, requests) = google_detail_server(
+        json!({"id":"synthetic-volume", "volumeInfo":{"title":"Search title"}}),
+        StatusCode::OK,
+        Duration::ZERO,
+    )
+    .await;
+    let books = provider(&url, true).search("Search title").await.unwrap();
+
+    assert_eq!(books.len(), 1);
+    assert!(books[0].language.is_none());
+    assert!(books[0].authors.is_none());
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn google_recommendation_details_must_match_id_and_do_not_inherit_search_metadata() {
     use socrates_chat_backend::books::sources::RecommendationSource;
     use std::time::Duration;
@@ -610,6 +672,11 @@ async fn google_recommendation_detail_errors_are_failures_not_empty_results() {
                 .await
                 .is_err()
         );
+        let error = provider(&url, true)
+            .search("Search title")
+            .await
+            .unwrap_err();
+        assert_eq!(error.provider, RecommendationSource::GoogleBooks);
     }
 }
 
@@ -689,10 +756,10 @@ async fn google_recommendation_isbn_only_fetches_matching_details_and_rechecks_i
         .search_recommendations(RecommendationSource::GoogleBooks, "0-306-40615-2")
         .await
         .unwrap();
-    assert_eq!(
-        *calls.lock().unwrap(),
-        ["isbn:9780306406157", "matching", "stale"]
-    );
+    let mut calls = calls.lock().unwrap().clone();
+    assert_eq!(calls[0], "isbn:9780306406157");
+    calls[1..].sort();
+    assert_eq!(calls[1..], ["matching", "stale"]);
     assert_eq!(books.len(), 1);
     assert_eq!(books[0].book.source_id, "matching");
     assert_eq!(books[0].book.isbn.as_deref(), Some("9780306406157"));

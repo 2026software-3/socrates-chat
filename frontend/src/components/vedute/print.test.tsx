@@ -387,6 +387,16 @@ describe('StackBar', () => {
     expect(screen.getByText('未表態')).toBeVisible()
   })
 
+  it('hatches segments and legend swatches that reuse a hue', () => {
+    const { container } = render(
+      <StackBar segments={[{ label: '甲', value: 2, tone: 'caeruleum' }, { label: '丁', value: 1, tone: 'caeruleum-hatch' }]} />,
+    )
+    const [solid, hatched] = container.querySelectorAll('[data-vedute-segment]')
+    expect(solid).not.toHaveClass('hatch')
+    expect(hatched).toHaveClass('hatch')
+    expect(screen.getByText('丁').previousElementSibling).toHaveClass('hatch')
+  })
+
   it('handles empty and zero-total datasets without NaN widths and supports compact inline mode', () => {
     const { container, rerender } = render(
       <StackBar

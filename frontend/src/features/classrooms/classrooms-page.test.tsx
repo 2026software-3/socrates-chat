@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { assert, describe, expect, it } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
+import type { Lang } from '@/i18n/define'
 import type { Classroom } from '@/lib/types'
 import { apiError, chooseMenuItem, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
@@ -21,9 +22,15 @@ const existing: Classroom = {
 }
 const counts = { student_count: 0, joined_count: 0, never_logged_in_count: 0 }
 
-function renderTeacher() {
-  mockMe(makeMe({ teacher: true }))
-  return renderApp(null, { route: '/teacher/classrooms' })
+function renderTeacher(lang: Lang = 'zh-TW') {
+  mockMe(makeMe({ teacher: true }, { language: lang }))
+  return renderApp(null, { route: '/teacher/classrooms', lang })
+}
+
+async function findCard(name: string) {
+  const card = (await screen.findByRole('heading', { name })).closest<HTMLElement>('[data-vedute-plate-card]')
+  assert(card, 'The classroom name should be inside a Vedute PlateCard')
+  return card
 }
 
 describe('Vedute classroom list', () => {
@@ -90,6 +97,61 @@ describe('Vedute classroom list', () => {
     expect(alert).toHaveClass('vedute-alert')
     expect(alert).toHaveAttribute('data-kind', 'error')
     expect(screen.getByRole('button', { name: '重試' })).toBeInTheDocument()
+  })
+})
+
+describe('classroom card statistics', () => {
+  const busy = { ...existing, student_count: 56, active_activity_count: 2, next_closes_at: '2026-11-26T04:00:00Z' }
+
+  afterEach(() => vi.useRealTimers())
+
+  function freezeDate() {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-02T01:00:00Z') })
+  }
+
+  it.each([
+    ['zh-TW', ['56 位學生', '2 個進行中活動', '下個截止 11/26']],
+    ['en', ['Students: 56', 'Active activities: 2', 'Next deadline: 11/26']],
+    ['es', ['Estudiantes: 56', 'Actividades en curso: 2', 'Próximo plazo: 26/11']],
+  ] as const)('shows students, active activities and the next deadline in %s', async (lang, expected) => {
+    freezeDate()
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([busy])))
+    renderTeacher(lang)
+
+    const card = await findCard(busy.name)
+    for (const text of expected) expect(within(card).getByText(text)).toBeInTheDocument()
+  })
+
+  it('keeps zero counts and leaves out the deadline when there is none', async () => {
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([existing])))
+    renderTeacher()
+
+    const card = await findCard(existing.name)
+    expect(within(card).getByText('0 位學生')).toBeInTheDocument()
+    expect(within(card).getByText('0 個進行中活動')).toBeInTheDocument()
+    expect(within(card).queryByText(/下個截止/)).not.toBeInTheDocument()
+  })
+
+  it('shows the deadline of a published activity that has not opened yet', async () => {
+    freezeDate()
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([{ ...busy, active_activity_count: 0 }])))
+    renderTeacher()
+
+    const card = await findCard(busy.name)
+    expect(within(card).getByText('0 個進行中活動')).toBeInTheDocument()
+    expect(within(card).getByText('下個截止 11/26')).toBeInTheDocument()
+  })
+
+  it('still shows the statistics on an archived classroom', async () => {
+    freezeDate()
+    server.use(http.get('/api/classrooms', () => HttpResponse.json([{ ...busy, is_archived: true }])))
+    renderTeacher()
+
+    await userEvent.click(await screen.findByRole('tab', { name: /已封存/ }))
+    const card = await findCard(busy.name)
+    for (const text of ['56 位學生', '2 個進行中活動', '下個截止 11/26', '已封存（唯讀）']) {
+      expect(within(card).getByText(text)).toBeInTheDocument()
+    }
   })
 })
 

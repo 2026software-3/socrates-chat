@@ -1,0 +1,2 @@
+tree 0
+{"topic_id":"TREE","title":"工具使用","nodes":[{"id":"TREE-H0","kind":"claim","label":"原立場：支持工具","source_round":1,"evidence":"我支持工具。","parent":null,"relation":null,"origin":"user"},{"id":"TREE-C0","kind":"claim","label":"目前立場：不使用工具","source_round":2,"evidence":"後來我改成不要使用工具。","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"original","root_id":"TREE-H0"},{"status":"current","root_id":"TREE-C0"}],"transitions":[{"from_root":"TREE-H0","to_root":"TREE-C0","source_round":2,"evidence":"後來我改成不要使用工具。","label":"從支持使用轉為不使用"}]}

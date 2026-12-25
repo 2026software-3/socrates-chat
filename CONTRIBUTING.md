@@ -45,28 +45,39 @@
    cd socrates-chat
    ```
 
-3. **安裝 Rust**：到 [rustup.rs](https://rustup.rs/) 依指示安裝。版本由 `backend/rust-toolchain.toml` 指定，第一次在 `backend/` 執行 `cargo` 時會自動安裝正確版本與 rustfmt、clippy。
-4. **確認後端可以跑**
+3. **安裝工具**
+
+   | 工具 | 用途 |
+   | --- | --- |
+   | [Rust（rustup）](https://rustup.rs/) | 後端。工具鏈由 `backend/rust-toolchain.toml` 指定，第一次在 `backend/` 執行 `cargo` 時會自動安裝，含 rustfmt 與 clippy |
+   | [Node.js](https://nodejs.org/) 24 | 前端與 commit 格式檢查，版本與 CI 相同 |
+   | [Docker](https://docs.docker.com/get-started/get-docker/) | 本機的 PostgreSQL，以及產生前端基準截圖 |
+   | [GitHub CLI](https://cli.github.com/)（建議） | 用指令開 PR、看 Issue。安裝後執行 `gh auth login` |
+   | [uv](https://docs.astral.sh/uv/)（選用） | 改到 `.py` 時用 `uvx ruff` 檢查 |
+
+4. **設定後端並執行測試**（在 repo 根目錄開始）：整合測試需要 PostgreSQL，`sqlx::test` 會為每個測試建立獨立的資料庫。
 
    ```bash
+   docker compose up -d --wait db
+   export DATABASE_URL=postgres://socrates:socrates@127.0.0.1:5432/socrates
    cd backend
-   cargo test                      # 測試全部通過
-   cargo run                       # 啟動於 http://127.0.0.1:3000
-   curl http://127.0.0.1:3000/health   # 另開終端機，應回傳 {"status":"ok"}
+   cargo test
    ```
 
-5. **（建議）安裝 GitHub CLI**：[cli.github.com](https://cli.github.com/)，安裝後執行 `gh auth login`，之後可以用指令開 PR、看 Issue。
-6. **（選用）Node.js**：只用來在本機檢查 commit 格式（見 [Commit 規範](#commit-規範)）。
+5. **設定前端並執行檢查**（回到 repo 根目錄開始）：前端測試用 MSW 假後端，不需要啟動後端或資料庫。
 
-> 前端工具鏈會在對應的 Issue 完成後補進本節。
+   ```bash
+   cd frontend
+   npm ci                            # 依 package-lock.json 安裝
+   npx playwright install chromium   # 畫面測試用的瀏覽器，只需裝一次
+   npm run lint                      # oxlint 與設計 lint
+   npm run typecheck
+   npm test                          # Vitest
+   ```
 
-**本機資料庫**：資料庫整合測試需要 PostgreSQL（`sqlx::test` 會為每個測試建立獨立資料庫）。
+6. **把整個系統跑起來**：依 [README 的快速開始](README.md#快速開始)設定 `.env`，再分別啟動後端與前端。後端啟動後，`curl http://127.0.0.1:3000/health` 應回傳 `{"status":"ok"}`；前端開在 http://localhost:5173，`/api` 會轉給後端。
 
-```bash
-docker compose up -d --wait
-export DATABASE_URL=postgres://socrates:socrates@127.0.0.1:5432/socrates   # 或複製根目錄的 .env.example
-cd backend && cargo test
-```
+目錄慣例、新增功能與畫面測試的寫法見 [`frontend/README.md`](frontend/README.md)；設計規則見 [`DESIGN.md`](DESIGN.md)；Figma 與 AI agent 的設定見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)。
 
 ## 從領任務到合併：完整流程
 
@@ -82,7 +93,7 @@ cd backend && cargo test
 
 **2. 認領**
 
-在 Issue 右側 Assignees 指派自己，並在 Project 上把 Status 改成 `In progress`。
+在 Issue 右側 Assignees 指派自己，Project 會自動把 Status 改成 `In progress`；沒有自動更新時請手動修改。
 
 **3. 讀懂要做什麼**
 
@@ -92,7 +103,7 @@ cd backend && cargo test
 - 「明確不包含」：哪些不要做；
 - 「相依」：前置是否真的都完成了。
 
-讀完仍不清楚，或發現規格沒定義到的情況，**先在 Issue 留言問**，不要自行假設（見[常見問題](#常見問題)）。
+讀完仍不清楚，或發現規格沒定義到的情況，在 Issue 留言問，並依[常見問題](#常見問題)的做法先繼續。
 
 **4. 開分支**
 
@@ -122,6 +133,8 @@ git commit -am "feat(backend): save student messages before calling AI"
 
 **7. 本機檢查**
 
+改到後端時，三項都要通過：
+
 ```bash
 cd backend
 cargo fmt --check
@@ -129,7 +142,24 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-三項都要通過。改到 `docker/` 或 `scripts/` 的 Python 檔時，在 repo 根目錄另跑 `uvx ruff check` 與 `uvx ruff format --check`（設定在 `ruff.toml`）。
+改到前端時：
+
+```bash
+cd frontend
+npm run lint
+npm run typecheck
+npx vitest run <改到的檔案或資料夾>
+```
+
+畫面有改變時，另外更新受影響的基準截圖，看過新圖再提交（需要 Docker）：
+
+```bash
+npm run test:e2e:linux -- tests/e2e/<畫面>.spec.ts --update-snapshots
+```
+
+完整的前端測試、建置與整套畫面測試交給 CI，分工見 [`agent-setup.md`](docs/guides/agent-setup.md#本機跑什麼交給-ci-跑什麼)。
+
+改到 `docker/` 或 `scripts/` 的 Python 檔時，在 repo 根目錄另跑 `uvx ruff check` 與 `uvx ruff format --check`（設定在 `ruff.toml`）。
 
 **8. 推送並開 PR**
 
@@ -140,7 +170,7 @@ gh pr create --base main      # 或在 GitHub 網頁上開
 
 - PR 標題要符合 Conventional Commits，例如 `feat(backend): save student messages before calling AI`（合併後會成為 `main` 上的 commit 訊息）。
 - PR 描述會自動帶出模板，逐項填寫，第一行寫 `Closes #<Issue 編號>`。
-- 連結 Issue 後，Project 會自動把它移到 `In review`；沒有自動移動時請手動修改。
+- 連結 Issue 後，PR 不是 draft 時，Project 會自動把 Issue 移到 `In review`；沒有自動移動時請手動修改。
 
 **9. 通過檢查與 review**
 
@@ -152,6 +182,7 @@ gh pr create --base main      # 或在 GitHub 網頁上開
 
 - PR 合併時，`Closes #` 會自動關閉 Issue，Project 自動把它移到 `Done`；遠端分支會自動刪除。
 - 清理本機：`git switch main && git pull`，再用 `git branch -D <分支名稱>` 刪除本機分支（squash 合併後 `-d` 會判斷為未合併而拒絕，所以用 `-D`）。
+- 合併進 `main` 的改動會由機器人開 PR 同步到 staging，再由維護者發布到正式環境（見 [`staging-sync.md`](docs/ops/staging-sync.md)、[`prod-promote.md`](docs/ops/prod-promote.md)）。
 - 被你擋住的 Issue 在所有前置都完成後，`Project status` workflow 會自動把 Status 從 `Backlog` 改成 `Ready`（見下方「Status 自動化」）；若沒有更新，可以到「Blocks」清單確認後手動改。
 
 ## 分支規則
@@ -243,12 +274,19 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
    - 改動摘要，以及明確不包含的範圍
    - 測試證據，包括新增的測試與如何執行
    - 規格檢查：改到規則時，已同步更新 `docs/specs/`
-4. 必須通過的檢查：
+4. 合併前必須通過的檢查：
    - `Conventional Commits`：PR 內每個 commit 的訊息格式；
    - `PR title`：PR 標題格式；
-   - `Reviewer approval`：核准者符合下一點的規則；
-   - 改到 `backend/` 時，另有後端 CI（fmt、clippy、test），也必須通過；
-   - 改到 `.py` 時，另有 `Python lint`（ruff check、ruff format --check）。
+   - `CI Gate`：彙整依改動範圍執行的 CI，任一項失敗就不能合併：
+
+     | 改到 | 執行的檢查 |
+     | --- | --- |
+     | `backend/` | fmt、clippy、`cargo audit`、測試與覆蓋率報告 |
+     | `frontend/` | lint、typecheck、Vitest、建置、Playwright（點擊、截圖、axe） |
+     | `docs/api/openapi.json` | 上面兩組都跑 |
+     | `.github/scripts/` 等維運腳本 | 腳本測試 |
+
+   另有只在相關檔案變動時執行、不在 `CI Gate` 內的檢查，例如 `Python lint`（ruff）、`Test flake lint` 與 `Figma map`；失敗時一樣要修正。
 5. **必須有一位符合資格的成員 approve 才能合併**，任一位即可：
    - 維護者：`@Ray05202006`、`@whyhugo`、`@freEZeT29276632`；
    - 或 PR 的 label 所對應 GitHub team 的成員：
@@ -262,11 +300,11 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
      | `security` | `Security` |
 
    - PR 的 label 依對應 Issue 的面向套用；有多個 label 時，任一個對應 team 的成員都可以核准。沒有上述 label 的 PR（例如只改文件）需由維護者核准。
-   - 這由 `Reviewer approval` 檢查（`.github/workflows/approval.yml`）與 ruleset 強制執行；加上或移除 label、新的 review 都會重新檢查。其他人的 approve 不會讓檢查通過。
+   - 核准者的資格由 `Reviewer approval`（`.github/workflows/approval.yml`）檢查；加上或移除 label、新的 review 都會重新檢查。它目前不是 ruleset 的必要檢查，不會擋下合併，合併前請自行確認它已通過。
    - 改到 `.github/` 或 `commitlint.config.mjs`（CI 與核准規則本身）時，一律需要維護者核准，由 `.github/CODEOWNERS` 強制執行，開 PR 時也會自動請維護者 review。
    - GitHub 不允許核准自己的 PR，需由另一位符合資格的成員核准。
    - 有新的 push 後，之前的 approve 會失效，需要重新 review。
-6. 只能用 **Squash and merge** 合併（repo 已關閉其他合併方式）；合併後分支會自動刪除。
+6. 進 `main` 的 PR 只能用 **Squash and merge** 合併（由 ruleset 限制）；合併後分支會自動刪除。同步 staging 與發布正式環境的 PR 例外，必須用 merge commit。
 
 `main` 受 ruleset 保護：不能直接 push、不能 force push、不能刪除，所有改動都必須經過上述 PR 流程。
 
@@ -288,13 +326,13 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
 | 功能切片（其他功能） | `F-11.1` | 本身就是要做的工作 | `Task` | 涉及的面向 |
 
 - **實際開發與 PR 都針對葉節點**，PR 以 `Closes #<葉節點>` 關閉；父 Issue 在所有 sub-issue 完成、且整體驗收通過後關閉。
-- **面向任務的順序**：`DB`／`AI` → `BE`（先定 API 契約）→ `SEC`、`FE`。前端技術選型（S-11）已定案，不再阻擋前端任務。
+- **面向任務的順序**：`DB`／`AI` → `BE`（先定 API 契約）→ `SEC`、`FE`。
 - 新建 Issue 時請選用模板：「規格決策」、「功能」或「錯誤回報」（`.github/ISSUE_TEMPLATE/`）。
 
 ### 相依（blocked-by）
 
 - 以 GitHub 原生的 blocked-by 標示，放在最細的層級。
-- **被 block 的 Issue，要等所有前置都關閉後才能開始。** 在 Issue 右側的 Relationships 可以看到它被哪些 Issue 擋住。
+- **被 block 的 Issue，要等所有前置都關閉後才能合併。** 不受前置影響的部分可以先做。 在 Issue 右側的 Relationships 可以看到它被哪些 Issue 擋住。
 
 ### Milestone
 
@@ -377,7 +415,7 @@ Labels 一律使用英文、可多選，只加在實際要做的 Issue（葉節�
 NTNU 正式環境的資料要保留，所以 migration **只往前**（[S-09.3](docs/specs/S-09.3-ops-procedures.md)）：
 
 - 已合併的 migration 檔不修改也不刪除。後端以 checksum 比對已套用的 migration，檔案內容一變，部署時就會 `VersionMismatch`、後端無法啟動。
-- 要改 schema，一律用 `sqlx migrate add <描述>` 新增 migration，包含 `ALTER TABLE`、`DROP COLUMN` 與既有資料的搬移；不再直接改原本的 `CREATE`。
+- 要改 schema，一律用 `sqlx migrate add <描述>`（需要 [sqlx-cli](https://crates.io/crates/sqlx-cli)）新增 migration，包含 `ALTER TABLE`、`DROP COLUMN` 與既有資料的搬移；不再直接改原本的 `CREATE`。
 - 會讓舊資料失效的變更（刪欄位、加 `NOT NULL`）要在同一個 migration 內處理既有資料，並寫測試：先套用到變更前的 migration、放入合成資料，再套用全部，檢查資料搬移結果。
 - 已套用的 migration 內容以 NTNU 資料庫（`_sqlx_migrations`）的記錄為準。
 
@@ -415,7 +453,7 @@ NTNU 正式環境的資料要保留，所以 migration **只往前**（[S-09.3](
 1. **SDD：先固定規格。** Issue 需連結來源需求，描述使用者情境、成功與失敗流程、資料／權限邊界、錯誤或等待狀態，以及可觀察的驗收條件。未定義事項標為待確認，不自行補成產品決策。
 2. **TDD：先寫會失敗的測試**，再做最小實作，最後在本 Issue 範圍內整理程式。
 3. **AI 功能**：以固定情境與行為評分準則驗收，不要求生成文字逐字相同，並記錄提示／規則版本。
-4. **測試不能靠時間**：後端整合測試不要「睡一段時間再斷言」、不要用耗時當斷言、不要數連線池取用次數，機器一慢就會偶發失敗。改成等明確的事件或輪詢實際結果（`backend/tests/common/mod.rs` 有 `wait_until_ai_called`、`wait_until_background_idle`、`wait_until_blocked_on_lock`）。CI 的 `Test flake lint` 會擋，規則與 `flaky-ok` 的用法見 [`scripts/test-flake-lint/README.md`](scripts/test-flake-lint/README.md)。
+4. **測試不能靠時間**：後端測試（整合與單元）不要「睡一段時間再斷言」、不要用耗時當斷言、不要數連線池取用次數，也不要用不到 1 秒的逾時等預期成功的結果；機器一慢就會偶發失敗。改成等明確的事件或輪詢實際結果（`backend/tests/common/mod.rs` 有 `wait_until_ai_called`、`wait_until_background_idle`、`wait_until_blocked_on_lock`）。CI 的 `Test flake lint` 會擋，規則與 `flaky-ok` 的用法見 [`scripts/test-flake-lint/README.md`](scripts/test-flake-lint/README.md)。
 5. **完成條件**：
    - 規格、測試與實作一致，新增測試通過
    - 權限與個資條件有測試證據
@@ -432,14 +470,11 @@ NTNU 正式環境的資料要保留，所以 migration **只往前**（[S-09.3](
 **找不到 `Ready` 的任務怎麼辦？**
 在「待辦總表」看 `Backlog` 的 Issue 被哪些前置擋住。前置通常是未決定的規格（`Spec`）或尚未完成的任務；可以協助推動該規格的討論，或詢問維護者。
 
-**前端任務為什麼不再被 S-11 擋住？**
-前端技術選型已在 S-11 定案（見 `docs/specs/decisions.md`），S-11.5 已關閉；前端任務是否 `Ready` 只看各自其他的 blocked-by。
-
 **Issue 寫的和 `docs/specs/` 不一樣，聽誰的？**
 以 `docs/specs/` 為準，並在 Issue 留言告知，讓維護者修正 Issue。
 
 **做到一半，發現規格沒有定義某種情況？**
-不要自行決定。在 Issue 留言描述情況；若需要需求方決定，由維護者開規格 Issue 或更新既有的規格 Issue。其餘部分可以先做，未定義的部分在 PR 中標示為待確認。
+不用停工。先採用影響最小、容易改回來的暫定做法，在 PR 標示為待確認並列出替代方案；若需要需求方決定，由維護者開規格 Issue 或更新既有的規格 Issue，確認前不合併受影響的部分。會影響資料可見範圍、無法復原或推翻已確認決策的，要先問。
 
 **CI 的 commitlint 失敗了？**
 代表有 commit 訊息不符合格式。若是最近一個 commit 且還沒被別人拉取，可以 `git commit --amend` 修改訊息後 `git push --force-with-lease`（**只能對自己的分支這樣做**）。不確定怎麼修時，請詢問維護者。
