@@ -1,15 +1,16 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
-import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { LangSwitcher } from '@/components/lang-switcher'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Entry, EntryHeading } from '@/components/vedute/entry/entry'
+import { Field } from '@/components/vedute/field'
 import { dictionaries, errorText, useT, type MessageKey } from '@/i18n'
 import { AnnouncementBanners } from '@/features/announcements/announcement-banner'
 import { useAnnouncements } from '@/features/announcements/use-announcements'
 import { api } from '@/lib/api'
+import { hasLoggedInBefore } from '@/lib/returning'
 import { DemoAccounts } from './demo-accounts'
 
 function loginErrorKey(code: string | null): MessageKey | null {
@@ -45,66 +46,49 @@ export function LoginPage() {
   if (auth.status === 'authed') return <Navigate to="/" replace />
 
   return (
-    <AuthFrame footer={t('login.footer')}>
-      <div className="flex w-full max-w-[400px] flex-col gap-4">
-      {announcements ? <AnnouncementBanners items={announcements.announcements} /> : null}
-      <AuthCard>
-        <AuthHeading title={t('login.title')} description={t('login.subtitle')} />
-        {errorKey ? (
-          <Alert variant="destructive" role="alert">
-            <AlertTitle>{t(errorKey)}</AlertTitle>
-          </Alert>
-        ) : announcements?.maintenance ? (
-          <Alert role="status">
-            <AlertTitle>{t('login.maintenanceNotice')}</AlertTitle>
-          </Alert>
-        ) : null}
-        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
-          {formError ? (
-            <p role="alert" id="login-form-error" className="text-destructive text-sm">
-              {errorText(t, formError)}
-            </p>
-          ) : null}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="login-account">{t('login.account')}</Label>
-            <Input
-              id="login-account"
-              type="text"
-              autoComplete="username"
-              autoCapitalize="off"
-              spellCheck={false}
-              required
-              value={account}
-              onChange={(e) => setAccount(e.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="login-password">{t('login.password')}</Label>
-            <Input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              aria-invalid={formError ? true : undefined}
-              aria-describedby={formError ? 'login-form-error' : undefined}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <p className="text-muted-foreground text-xs">{t('login.forgot')}</p>
-          </div>
-          <Button type="submit" size="lg" className="mt-2 w-full" disabled={submitting}>
-            {t('login.submit')}
-          </Button>
-        </form>
-        <div className="text-muted-foreground flex items-center gap-3 text-xs" aria-hidden="true">
-          <span className="bg-border h-px flex-1" />
-          {t('login.or')}
-          <span className="bg-border h-px flex-1" />
+    <Entry
+      start={params.has('error') || params.has('login') || hasLoggedInBefore() ? 'login' : 'story'}
+      busy={submitting}
+      actions={<LangSwitcher />}
+    >
+      <form onSubmit={(e) => void submit(e)} className="entry-form">
+        {announcements ? <AnnouncementBanners items={announcements.announcements} /> : null}
+        <EntryHeading>{t('login.title')}</EntryHeading>
+        {errorKey ? <Alert kind="error">{t(errorKey)}</Alert>
+          : announcements?.maintenance ? <Alert>{t('login.maintenanceNotice')}</Alert>
+          : null}
+        {formError ? <Alert kind="error" id="login-form-error">{errorText(t, formError)}</Alert> : null}
+        <div className="entry-field">
+          <Field
+            id="login-account"
+            label={t('login.account')}
+            type="text"
+            autoComplete="username"
+            autoCapitalize="off"
+            spellCheck={false}
+            required
+            value={account}
+            onChange={(e) => setAccount(e.target.value)}
+          />
         </div>
-        <Button variant="outline" size="lg" className="w-full" onClick={() => window.location.assign('/api/auth/google/login')}>
-          {t('login.google')}
-        </Button>
-        <p className="text-muted-foreground text-center text-xs">{t('login.noSignup')}</p>
+        <div className="entry-field">
+          <Field
+            id="login-password"
+            label={t('login.password')}
+            type="password"
+            autoComplete="current-password"
+            required
+            aria-invalid={formError ? true : undefined}
+            aria-describedby={formError ? 'login-form-error' : undefined}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        <p className="entry-hint">{t('login.forgot')}</p>
+        <Button type="submit" disabled={submitting}>{t('login.submit')}</Button>
+        <p className="entry-or" aria-hidden="true">{t('login.or')}</p>
+        <Button variant="quiet" onClick={() => window.location.assign('/api/auth/google/login')}>{t('login.google')}</Button>
+        <p className="entry-hint">{t('login.noSignup')}</p>
         <DemoAccounts
           onPick={(a, p) => {
             setAccount(a)
@@ -112,8 +96,7 @@ export function LoginPage() {
             setFormError(null)
           }}
         />
-      </AuthCard>
-      </div>
-    </AuthFrame>
+      </form>
+    </Entry>
   )
 }
