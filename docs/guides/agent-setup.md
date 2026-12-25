@@ -104,7 +104,7 @@ cd frontend && npm run test:e2e:linux -- tests/e2e/<畫面>.spec.ts --update-sna
 3. 先寫會失敗的測試：Vitest＋MSW 的元件測試，以及 frontend/tests/e2e/<畫面>.spec.ts 的 Playwright 點擊測試（含 expectNoA11yViolations、expectScreenshot），涵蓋主要操作、載入（skeleton）、錯誤、空資料與權限情境。只用合成資料。
 4. 最小實作：只用 tokens.css 的 token、type-* 文字樣式與 src/components/vedute/ 的元件；不寫原始色碼或任意值，不改 src/components/ui/，不新增主要依賴。文案三種語言都要加。
 5. 在 frontend/ 跑 npm run lint、npm run typecheck、改到的 Vitest 測試，以及 npm run test:e2e:linux -- tests/e2e/<畫面>.spec.ts（畫面有意改變時加 --update-snapshots），全部通過（axe 不能有 serious、critical）；完整的 npm test、build 與整套 e2e 交給 CI。把 tests/e2e/__screenshots__/ 的 375／768／1440 截圖與 Figma 對照，列出差異並修正。
-6. Figma、DESIGN.md、原型之間不一致或規格沒寫到時，停下來問，不要自行決定。
+6. Figma、DESIGN.md、原型之間不一致或規格沒寫到時，依 AGENTS.md「自主執行」採用暫定做法並繼續，在 PR 標「待設計確認」或「待確認」；只有該節列出的情況才停下來問。
 7. 依 CONTRIBUTING.md 開分支、commit，開 draft PR，填好 PR 範本的「前端與設計」段落（Figma 節點、三寬度截圖、axe 結果、清單勾選），並寫 Closes #<編號>。
 ```
 

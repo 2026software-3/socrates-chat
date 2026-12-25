@@ -61,11 +61,11 @@ docker compose -f docker-compose.scan.yml down -v
 
 ## 4. 針對特定分支（例如 `staging` 或 `prod`）發布弱掃映像
 
-`.github/workflows/image.yml` 會在 `main` 推送或手動觸發時建立並推送映像到 `ghcr.io/2026software-3/socrates-chat`。若要測試特定分支（例如 `deploy/msi-cubi-staging` 或 `deploy/msi-cubi-intel`）的快照：
+映像在 `ghcr.io/2026software-3/socrates-chat`，各標籤的意義見 [release-pipeline.md](release-pipeline.md#映像標籤)。掃 staging 用 `:staging`，掃正式版用 `:latest` 或 `:vYYYY.MM.DD`，不必另外建置。若要測試其他分支的快照：
 
 1. 在 GitHub Actions 找到 **Distroless image (GHCR)** workflow，點 **Run workflow**。
-2. 選擇目標分支，於 `tag` 填入自訂標籤（例如 `staging` 或 `prod`），勾選 `push: true`。
-3. 建置與 smoke test 通過後，組員端改用該標籤啟動：
+2. 選擇目標分支，於 `tag` 填入自訂標籤（不要用 `staging`、`latest` 等既有標籤，例如 `scan-my-branch`），勾選 `push: true`。
+3. 建置與 smoke test 通過後，組員端改用該標籤啟動（以 staging 為例）：
    ```bash
    SCAN_APP_IMAGE=ghcr.io/2026software-3/socrates-chat:staging \
      docker compose -f docker-compose.scan.yml pull
