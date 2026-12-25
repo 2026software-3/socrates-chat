@@ -324,6 +324,10 @@ fn alive_tasks() -> usize {
 }
 
 pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
+    wait_until_connections_blocked_on_lock(pool, 1).await;
+}
+
+pub async fn wait_until_connections_blocked_on_lock(pool: &PgPool, n: i64) {
     for _ in 0..1000 {
         let blocked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
@@ -332,12 +336,12 @@ pub async fn wait_until_blocked_on_lock(pool: &PgPool) {
         .fetch_one(pool)
         .await
         .unwrap();
-        if blocked > 0 {
+        if blocked >= n {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("沒有任何連線卡在鎖上");
+    panic!("卡在鎖上的連線不到 {n} 條");
 }
 
 pub async fn wait_for_job(app: &Router, cookie: &str, id: &str) -> Value {
