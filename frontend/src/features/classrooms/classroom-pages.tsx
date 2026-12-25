@@ -11,12 +11,13 @@ import { Alert as VeduteAlert } from '@/components/vedute/alert'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
-import { StackBar, type StackBarSegment } from '@/components/vedute/stack-bar'
+import { StackBar } from '@/components/vedute/stack-bar'
 import { Stamp } from '@/components/vedute/stamp'
 import { Meta } from '@/components/vedute/meta'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ClaimGroups } from '@/features/dashboard/claim-groups'
+import { claimSegments } from '@/lib/claim-segments'
 import { ActivitiesPanel } from '@/features/teacher/activities-page'
 import { ClassroomRoster } from '@/features/teacher/roster-page'
 import { SummaryCard } from '@/features/teacher/summaries-page'
@@ -148,7 +149,7 @@ function ClassroomBody({ classroom }: { classroom: Classroom }) {
 }
 
 /**
- * Figma E11：論點分布頁籤。每個活動底下逐題一張卡：題號版號、完成場數、主張比例長條與圖例，
+ * Figma E11：論點分布頁籤。每個活動底下逐題一張卡：題號版號、完成人數、主張比例長條與圖例，
  * 「查看主張與理由」連到該活動頁的那一題（E12）。只顯示人數與比例，不列個別學生。
  */
 function DistributionPanel({ stats, detail }: { stats: ReturnType<typeof useFetch<ClassDashboard>>; detail: string }) {
@@ -201,25 +202,24 @@ function DistributionPanel({ stats, detail }: { stats: ReturnType<typeof useFetc
 
 function TopicDistributionCard({ topic, numeral, title, href }: { topic: TopicDistribution; numeral: number; title: string; href: string }) {
   const t = useT()
-  const segments: StackBarSegment[] = topic.claims.map((group) => ({
-    label: group.other ? t('dashboard.claims.other') : (group.name ?? ''),
-    value: group.count,
-  }))
-  if (topic.ungrouped > 0) segments.push({ label: t('classrooms.ungroupedSegment'), value: topic.ungrouped, tone: 'neutral' })
+  const segments = claimSegments(t, topic)
   return (
     <article className="flex h-full flex-col gap-3 border border-ink bg-surface px-4 pt-3.5 pb-4">
-      <div className="flex items-center gap-3">
-        <Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" size="sm" />
-        <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex items-center gap-3 md:gap-4">
+        <Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <h4 className="type-h3 wrap-anywhere text-ink">{title}</h4>
-          <Meta variant="bibliographic" icon={Users} value={t('classrooms.topicCompleted', { count: topic.completed })} />
+          <Meta variant="bibliographic" icon={Users} value={t('classrooms.topicCompleted', { count: topic.students_participating })} />
         </div>
       </div>
       {segments.length > 0 ? (
         <StackBar ariaLabel={t('dashboard.claims')} segments={segments} className="min-w-0" />
-      ) : (
+      ) : null}
+      {topic.ungrouped > 0 ? (
+        <p className="type-note text-ink-soft">{t('dashboard.claims.ungrouped', { count: topic.ungrouped })}</p>
+      ) : segments.length === 0 ? (
         <p className="type-note text-ink-soft">{t('dashboard.claims.empty')}</p>
-      )}
+      ) : null}
       <VeduteButton asChild variant="quiet" className="mt-auto w-full sm:w-auto sm:self-start focus-visible:outline-solid">
         <Link to={href} aria-label={t('classrooms.viewClaimsOf', { title })}>
           <ArrowRight aria-hidden="true" />
@@ -293,7 +293,7 @@ function ActivityBody({ classroom, activityId }: { classroom: Classroom; activit
                     variant="topic"
                     stamp={<Stamp prefix="QVAEST." numeral={index + 1} tone="caeruleum" />}
                     title={<h3 className="wrap-anywhere">{topicTitles.get(topic.topic_id) ?? topic.title}</h3>}
-                    meta={<Meta variant="bibliographic" icon={CircleCheck} value={t('dashboard.class.activityCompleted', { count: topic.completed })} />}
+                    meta={<Meta variant="bibliographic" icon={Users} value={t('classrooms.topicCompleted', { count: topic.students_participating })} />}
                   />
                   <ClaimGroups topic={topic} activityTitle={title} activityId={distribution.activity_id} onChanged={dashboard.reload} canRegroup={!classroom.is_archived} />
                 </section>
