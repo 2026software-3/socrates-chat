@@ -5,6 +5,8 @@ mod achievements;
 mod admin_audit;
 mod admin_health;
 mod audit;
+mod audit_coverage;
+mod audit_rollback;
 mod book_migration;
 mod books;
 mod classroom_ai_settings_api;

@@ -44,6 +44,7 @@ pub mod achievements;
 pub mod ai;
 pub mod announcements;
 pub mod api_limit;
+pub mod audit;
 pub mod auth;
 pub mod books;
 pub mod catalog;
