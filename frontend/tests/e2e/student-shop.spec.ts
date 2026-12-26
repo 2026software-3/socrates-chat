@@ -21,6 +21,7 @@ async function openShop(page: Page, viewport: string) {
   } else {
     await page.getByRole('navigation', { name: '主導覽' }).getByRole('link', area).click()
   }
+  await page.getByRole('link', { name: '商店', exact: true }).click()
   await page.mouse.move(0, 0)
 }
 
