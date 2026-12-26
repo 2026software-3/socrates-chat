@@ -5,6 +5,8 @@ test('shows progress and confirms deletion from edit mode', async ({ page, login
   await page.evaluate(() => sessionStorage.setItem('socrates:e2e-conversation-list', 'list'))
   await page.goto('/conversations')
   const row = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '勇氣是一種知識嗎？' }) })
+  await expect(row.getByRole('img', { name: 'TAV. 14' })).toContainText('XIV')
+  await expect(page.getByRole('img', { name: 'TAV. 3' })).toContainText('III')
   const stage = row.getByRole('list', { name: '追問階段' })
   await expect(stage.getByText('論證')).toBeVisible()
   await page.evaluate(() => document.fonts.ready)

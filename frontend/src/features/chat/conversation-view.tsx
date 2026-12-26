@@ -329,6 +329,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           >
             <SummaryPanel
               conversationId={detail.id}
+              conversationNumber={detail.conversation_number}
               topicTitle={detail.title}
               turnCount={final?.turn_count}
               onRetryDetail={needsFinalDetail && finalDetail.error !== undefined && !finalDetail.loading ? finalDetail.reload : undefined}

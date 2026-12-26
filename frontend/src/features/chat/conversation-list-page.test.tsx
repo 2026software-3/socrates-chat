@@ -15,6 +15,13 @@ function setup(list: Conversation[] | 'error', language: 'zh-TW' | 'en' | 'es' =
 }
 
 describe('ConversationListPage', () => {
+  it('keeps the student number when recent updates reorder conversations', async () => {
+    setup([makeConversation({ conversation_number: 49 }), makeConversation({ id: 'c2', conversation_number: 3 })])
+    renderApp(null, { route: '/conversations' })
+    const stamps = await screen.findAllByText('TAV.')
+    expect(stamps.map(stamp => stamp.nextElementSibling?.textContent)).toEqual(['XLIX', 'III'])
+  })
+
   it('shows the saved stage and gates deletion behind edit mode', async () => {
     setup([makeConversation({ stage: 2 })])
     renderApp(null, { route: '/conversations' })
@@ -275,13 +282,14 @@ describe('ConversationListPage', () => {
       const cursor = new URL(request.url).searchParams.get('cursor')
       cursors.push(cursor)
       return HttpResponse.json(cursor
-        ? { items: [makeConversation({ id: 'c2', title: 'Second page' })], next_cursor: null }
+        ? { items: [makeConversation({ id: 'c2', title: 'Second page', conversation_number: 14 })], next_cursor: null }
         : { items: [makeConversation({ title: 'First page' })], next_cursor: 'opaque+/=' })
     }))
     renderApp(null, { route: '/conversations' })
     await screen.findByRole('link', { name: '繼續對話：First page' })
     await userEvent.click(screen.getByRole('button', { name: '下一頁' }))
     await screen.findByRole('link', { name: '繼續對話：Second page' })
+    expect(screen.getByText('XIV')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '下一頁' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '上一頁' }))
     await screen.findByRole('link', { name: '繼續對話：First page' })
