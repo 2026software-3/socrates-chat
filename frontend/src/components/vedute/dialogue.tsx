@@ -10,8 +10,8 @@ export function DialogueBubble({ speaker, label, currentLabel, children }: {
 }) {
   const student = speaker === 'student'
   return (
-    <div className={cn('vedute-dialogue-bubble flex w-fit min-w-0 flex-col px-4 md:px-5',
-      student ? 'self-end gap-1 py-2 text-right' : 'self-start gap-1.5 py-3',
+    <div className={cn('vedute-dialogue-bubble flex w-fit min-w-0 flex-col gap-1 text-left',
+      student ? 'items-end self-end' : 'items-start self-start',
     )} data-speaker={speaker} data-current={currentLabel ? '' : undefined}>
       <div className={cn('type-note flex flex-wrap items-baseline gap-x-2', student ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
         {student && <span className="font-latin" aria-hidden="true">DISC.</span>}
@@ -19,7 +19,7 @@ export function DialogueBubble({ speaker, label, currentLabel, children }: {
         {!student && <span className="font-latin" aria-hidden="true">INTER.</span>}
         {currentLabel && <span className="text-chalk">{currentLabel}</span>}
       </div>
-      <div className={student ? 'type-body wrap-anywhere text-ink' : 'type-body-strong wrap-anywhere text-ink'}>{children}</div>
+      <div className={cn('vedute-dialogue-text max-w-full px-4 py-2.5 wrap-anywhere text-ink', student ? 'type-body' : 'type-body-strong')}>{children}</div>
     </div>
   )
 }
