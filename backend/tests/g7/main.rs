@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/logs.rs"]
+mod logs;
 
 mod ai_jobs_active;
 mod announcements;

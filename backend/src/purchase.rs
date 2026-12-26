@@ -10,6 +10,7 @@ use sqlx::FromRow;
 
 use crate::{
     AppState, achievements,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireStudent},
     error::ApiError,
     points::{self, Entry},
@@ -214,8 +215,11 @@ pub(crate) async fn update(
             .bind(body.enabled)
             .fetch_one(&mut *tx)
             .await?;
-    sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email, old_value, new_value) VALUES ($1, 'part_updated', $2, $3, $4)")
-        .bind(cu.user.id).bind(&id).bind(sqlx::types::Json(&old)).bind(sqlx::types::Json(&new)).execute(&mut *tx).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::PartUpdated, &id).values(Some(&old), &new),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(new))
 }

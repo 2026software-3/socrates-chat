@@ -1,12 +1,8 @@
 //! 總結的思考軌跡（起點、關鍵追問）與帶走的問題（#989）。對話都是合成資料。
 
-use crate::common;
+use crate::{common, logs};
 
-use std::{
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use axum::{Router, http::StatusCode};
 use common::Script::*;
@@ -14,7 +10,6 @@ use common::*;
 use serde_json::{Value, json};
 use socrates_chat_backend::AppState;
 use sqlx::{PgPool, migrate::Migrator};
-use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 
 const FIELDS: [&str; 3] = ["starting_point", "key_question", "take_away_question"];
@@ -393,36 +388,13 @@ async fn a_translation_requested_by_a_teacher_does_not_send_the_new_fields(pool:
     assert_eq!(s["starting_point"], "人數多的一方應該優先");
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
-
-/// tracing 的全域訂閱者整個程序只能設定一次：g6 的其他測試不得再設定。
 #[sqlx::test]
 async fn logs_never_contain_the_new_fields(pool: PgPool) {
-    let logs = Captured::default();
-    socrates_chat_backend::observability::logging::json_subscriber()
-        .with_writer(logs.clone())
-        .with_max_level(tracing::Level::TRACE)
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        socrates_chat_backend::observability::logging::json_subscriber()
+            .with_writer(writer)
+            .with_max_level(tracing::Level::TRACE)
+    });
 
     let fabricated = r#"{"stance":"會猶豫","reasons":"關係也重要","starting_point":"MARKER-START","key_question":"MARKER-FAKE？","take_away_question":"MARKER-TAKE？"}"#;
     let ai = FakeAi::with(vec![Reply(vec![fabricated]), Reply(vec!["MARKER-RAW"])]);
@@ -437,7 +409,7 @@ async fn logs_never_contain_the_new_fields(pool: PgPool) {
         .await
         .unwrap();
 
-    let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let text = logs.text();
     assert!(text.contains("/api/conversations/"), "沒有收到任何請求日誌");
     for (idx, secret) in ["MARKER-", ASKED, "起初的原文"].iter().enumerate() {
         assert!(!text.contains(secret), "日誌不得含敏感內容（index={idx}）");

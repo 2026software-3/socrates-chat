@@ -9,7 +9,13 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{AppState, accounts, auth::RequireAdmin, error::ApiError, student_notifications};
+use crate::{
+    AppState,
+    audit::{self, AuditAction, AuditEntry},
+    auth::RequireAdmin,
+    error::ApiError,
+    student_notifications,
+};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -112,12 +118,9 @@ pub(crate) async fn delete_key(
         .await?;
     student_notifications::record_teacher_key_deleted(&mut tx, key.owner_id).await?;
     // 稽核只記操作者與受影響的教師帳號；不記 key 內容、遮蔽識別或用量
-    accounts::audit(
-        &mut *tx,
-        cu.user.id,
-        "teacher_key_deleted",
-        &owner_email,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::TeacherKeyDeleted, &owner_email),
     )
     .await?;
     tx.commit().await?;
