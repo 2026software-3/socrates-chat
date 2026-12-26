@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [`specs/`](specs/) | 規格：`decisions.md`（已定案決策）、`open-decisions.md`（未定案）、各 S-xx／F-xx 詳細規格 | 所有人（規格以這裡為準） |
 | [`api/`](api/) | API 參考與 OpenAPI 契約快照 `openapi.json` | 前後端開發者 |
-| [`design/`](design/) | 設計相關：Figma 節點對照 `figma-map.md`、前端改版計畫 `vedute-frontend-plan.md` | 前端開發者、設計 |
+| [`design/`](design/) | 設計相關：Figma 節點對照 `figma-map.md`、任務圖示清單 `task-icons.md`、前端改版計畫 `vedute-frontend-plan.md` | 前端開發者、設計 |
 | [`guides/`](guides/) | 開發流程指南：`agent-setup.md`（工具安裝與 agent 指令範本） | 開發者與 AI agent |
 | [`ops/`](ops/) | 維運程序：與部署無關的維運 `operations.md`、正式發布 `prod-promote.md`、staging 同步 `staging-sync.md`、弱點掃描 `security-scan.md`、各種自動檢查的分工 `verification.md` | 維運者 |
 | [`product/`](product/) | 產品：`PRODUCT.md`（產品脈絡）、`GLOSSARY.md`（名詞定義）、產品介紹 DM（`product-dm.html`／`.pdf`） | 所有人、需求方 |
