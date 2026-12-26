@@ -174,3 +174,55 @@ it('faces the front without turning when the system prefers reduced motion', asy
     vi.unstubAllGlobals()
   }
 })
+
+it('hops on the spot when asked to celebrate, and any input ends it', async () => {
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => { frame = next; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
+  const pose = () => view.draw.mock.lastCall![3] as { lift: number; lean: number }
+  const showing = (celebration: number) => (
+    <I18nProvider initial="zh-TW"><Companion outfit={defaultOutfit} celebration={celebration} /></I18nProvider>
+  )
+  try {
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    const { rerender } = render(showing(0))
+    const figure = await screen.findByRole('slider')
+    expect(frame).toBeUndefined()
+
+    rerender(showing(1))
+    frame!(0)
+    frame!(200)
+    expect(pose().lift).toBeGreaterThan(0)
+    frame!(5000)
+    expect(pose()).toEqual({ lift: 0, lean: 0 })
+
+    rerender(showing(2))
+    frame!(0)
+    frame!(200)
+    figure.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(frame).toBeUndefined()
+    expect(pose()).toEqual({ lift: 0, lean: 0 })
+  } finally {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})
+
+it('does not hop when the system prefers reduced motion', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', request)
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  try {
+    const showing = (celebration: number) => (
+      <I18nProvider initial="zh-TW"><Companion outfit={defaultOutfit} celebration={celebration} /></I18nProvider>
+    )
+    const { rerender } = render(showing(0))
+    await screen.findByRole('slider')
+    rerender(showing(1))
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

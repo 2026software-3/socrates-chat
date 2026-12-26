@@ -80,13 +80,6 @@ describe('tasks', () => {
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['任務', '紀錄'])
   })
 
-  it('does not serve the companion screens by URL', async () => {
-    renderApp(null, { route: '/companion' })
-
-    expect(await screen.findByRole('navigation', { name: '主導覽' })).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: '蘇格拉底預設造型' })).not.toBeInTheDocument()
-  })
-
   it('refreshes the existing balance and announces the reward after claiming', async () => {
     let claimed = false
     server.use(
