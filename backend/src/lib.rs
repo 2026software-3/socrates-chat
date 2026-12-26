@@ -1499,7 +1499,7 @@ async fn run_guarded(
     }
 }
 
-async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) -> Response {
+async fn http_pipeline(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let request_uuid = observability::telemetry::fast_uuid_v4();
     let id = request_uuid.to_string();
     let trace = observability::telemetry::TraceContext::from_traceparent(
@@ -1521,6 +1521,10 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
     } else {
         CSP_DEFAULT
     };
+    if is_admin_api {
+        // 下方才加上的 `no-store` 在壓縮層外面，`is_compressible` 看不到，所以直接不接受壓縮
+        req.headers_mut().remove(header::ACCEPT_ENCODING);
+    }
     let limit = if is_long_running_route(route_str) {
         state.config.long_request_timeout()
     } else {

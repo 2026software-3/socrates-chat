@@ -62,3 +62,20 @@ async fn the_reply_stream_is_never_compressed(pool: PgPool) {
     let events = parse_sse(&text_body(res).await);
     assert!(events.iter().any(|(name, _)| name == "delta"));
 }
+
+/// 管理端點的 `no-store` 由壓縮層外面的 `http_pipeline` 加上，壓縮層看不到。
+#[sqlx::test]
+async fn admin_responses_are_never_compressed(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let res = send(
+        &app,
+        accepting_gzip(get("/api/admin/parts", Some(&a.admin))),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(!res.headers().contains_key(header::CONTENT_ENCODING));
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.len() > 1024, "必須大於壓縮門檻，測試才有意義");
+}
