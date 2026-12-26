@@ -1,3 +1,5 @@
+import { searchService, useKeyTest } from './search-services'
+import { SearchKeySection } from './search-key-section'
 import { BarChart3, FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { nativeSelectClass } from '@/components/native-select-class'
@@ -35,7 +37,7 @@ export function KeysPage() {
   const providers = useFetch<AiProvider[]>('/api/teacher/ai-providers')
   const keys = useFetch<TeacherKey[]>('/api/teacher/keys')
   const names = useMemo(() => new Map((providers.data ?? []).map((p) => [p.id, p.name])), [providers.data])
-  const nameOf = (id: string) => names.get(id) ?? id
+  const nameOf = (id: string) => searchService(id)?.name ?? names.get(id) ?? id
   const time = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang])
 
   const [provider, setProvider] = useState('')
@@ -116,6 +118,91 @@ export function KeysPage() {
 
   const signalOf = useAbortOnUnmount()
 
+  const aiKeys = (keys.data ?? []).filter((key) => !searchService(key.provider))
+  const renderKey = (k: TeacherKey) => {
+    const result = results[k.id]
+    return (
+      <li key={k.id} className="space-y-3 px-3 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium">{nameOf(k.provider)}</span>
+            <code className="text-muted-foreground text-sm">{k.mask}</code>
+            <StatusBadge status={k.status} />
+            {k.status !== 'ok' && k.status_at ? (
+              <span className="text-muted-foreground text-xs">{t('keys.status.since', { time: time.format(new Date(k.status_at)) })}</span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t('keys.test.label', { provider: nameOf(k.provider), mask: k.mask })}
+              disabled={testing !== undefined}
+              onClick={() => requestTest(k)}
+            >
+              <FlaskConical aria-hidden />
+              {testing === k.id ? t('keys.test.running') : t('keys.test')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t('keys.usage.label', { provider: nameOf(k.provider), mask: k.mask })}
+              aria-expanded={usageOf === k.id}
+              onClick={() => setUsageOf(usageOf === k.id ? undefined : k.id)}
+            >
+              <BarChart3 aria-hidden />
+              {usageOf === k.id ? t('keys.usage.hide') : t('keys.usage')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t('keys.replace.label', { provider: nameOf(k.provider), mask: k.mask })}
+              onClick={() => {
+                setReplaceError(undefined)
+                setReplaceSecret('')
+                setToReplace(k)
+              }}
+            >
+              <RefreshCw aria-hidden />
+              {t('keys.replace')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t('keys.delete.label', { provider: nameOf(k.provider), mask: k.mask })}
+              onClick={() => {
+                setDeleteError(undefined)
+                setToDelete(k)
+              }}
+            >
+              <Trash2 aria-hidden />
+              {t('keys.delete')}
+            </Button>
+          </div>
+        </div>
+        <p className="text-muted-foreground text-xs">{t(searchService(k.provider) ? 'keys.search.test' : 'keys.test.notice')}</p>
+        <div aria-live="polite">
+          {result === 'usable' ? (
+            <p role="status" className="text-sm text-green-700 dark:text-green-400">
+              {t('keys.test.usable')}
+            </p>
+          ) : result === 'connection_failed' ? (
+            <p role="status" className="text-destructive text-sm">
+              {t('keys.test.failed')}
+            </p>
+          ) : result ? (
+            <Alert variant="destructive" role="alert">
+              <AlertTitle>{errorText(t, result.error)}</AlertTitle>
+            </Alert>
+          ) : null}
+        </div>
+        {usageOf === k.id ? <UsagePanel idPrefix={`key-${k.id}`} path={`/api/teacher/keys/${encodeURIComponent(k.id)}/usage`} providers={providers.data} /> : null}
+      </li>
+    )
+  }
+
+  const { requestTest, confirmation } = useKeyTest(onTest)
+
   async function onTest(key: TeacherKey) {
     if (testing) return
     const signal = signalOf()
@@ -123,7 +210,7 @@ export function KeysPage() {
     try {
       const res = await api.post<{ result: 'usable' | 'connection_failed' }>(`/api/teacher/keys/${encodeURIComponent(key.id)}/test`, undefined, signal)
       setResults((r) => ({ ...r, [key.id]: res.result }))
-      if (res.result === 'usable') keys.reload()
+      if (res.result === 'usable' || searchService(key.provider)) keys.reload()
     } catch (err) {
       if (isAbortError(err) || signal?.aborted) return
       setResults((r) => ({ ...r, [key.id]: { error: err } }))
@@ -136,10 +223,8 @@ export function KeysPage() {
     <Page title={t('keys.title')} description={t('keys.intro')}>
       {providers.error ? <ErrorBlock error={providers.error} onRetry={providers.reload} /> : null}
 
+      <h2 id="keys-add-title" className="type-h2">{t('keys.search.ai')}</h2>
       <form onSubmit={onAdd} className="space-y-3 rounded-md border p-4" noValidate aria-labelledby="keys-add-title">
-        <h2 id="keys-add-title" className="text-base font-medium">
-          {t('keys.add.title')}
-        </h2>
         <div className="grid gap-3 sm:grid-cols-[14rem_1fr_auto] sm:items-end">
           <div className="space-y-1.5">
             <Label htmlFor="key-provider">{t('keys.add.provider')}</Label>
@@ -185,94 +270,16 @@ export function KeysPage() {
       {keys.loading && !keys.data ? <LoadingBlock /> : null}
       {keys.error ? <ErrorBlock error={keys.error} onRetry={keys.reload} /> : null}
       {keys.data ? (
-        keys.data.length === 0 ? (
+        aiKeys.length === 0 ? (
           <EmptyBlock>{t('keys.empty')}</EmptyBlock>
         ) : (
           <ul aria-label={t('keys.list')} className="divide-y rounded-md border">
-            {keys.data.map((k) => {
-              const result = results[k.id]
-              return (
-                <li key={k.id} className="space-y-3 px-3 py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-medium">{nameOf(k.provider)}</span>
-                      <code className="text-muted-foreground text-sm">{k.mask}</code>
-                      <StatusBadge status={k.status} />
-                      {k.status !== 'ok' && k.status_at ? (
-                        <span className="text-muted-foreground text-xs">{t('keys.status.since', { time: time.format(new Date(k.status_at)) })}</span>
-                      ) : null}
-                    </div>
-                    <div className="flex shrink-0 flex-wrap gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('keys.test.label', { provider: nameOf(k.provider), mask: k.mask })}
-                        disabled={testing !== undefined}
-                        onClick={() => void onTest(k)}
-                      >
-                        <FlaskConical aria-hidden />
-                        {testing === k.id ? t('keys.test.running') : t('keys.test')}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('keys.usage.label', { provider: nameOf(k.provider), mask: k.mask })}
-                        aria-expanded={usageOf === k.id}
-                        onClick={() => setUsageOf(usageOf === k.id ? undefined : k.id)}
-                      >
-                        <BarChart3 aria-hidden />
-                        {usageOf === k.id ? t('keys.usage.hide') : t('keys.usage')}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('keys.replace.label', { provider: nameOf(k.provider), mask: k.mask })}
-                        onClick={() => {
-                          setReplaceError(undefined)
-                          setReplaceSecret('')
-                          setToReplace(k)
-                        }}
-                      >
-                        <RefreshCw aria-hidden />
-                        {t('keys.replace')}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('keys.delete.label', { provider: nameOf(k.provider), mask: k.mask })}
-                        onClick={() => {
-                          setDeleteError(undefined)
-                          setToDelete(k)
-                        }}
-                      >
-                        <Trash2 aria-hidden />
-                        {t('keys.delete')}
-                      </Button>
-                    </div>
-                  </div>
-                  <p className="text-muted-foreground text-xs">{t('keys.test.notice')}</p>
-                  <div aria-live="polite">
-                    {result === 'usable' ? (
-                      <p role="status" className="text-sm text-green-700 dark:text-green-400">
-                        {t('keys.test.usable')}
-                      </p>
-                    ) : result === 'connection_failed' ? (
-                      <p role="status" className="text-destructive text-sm">
-                        {t('keys.test.failed')}
-                      </p>
-                    ) : result ? (
-                      <Alert variant="destructive" role="alert">
-                        <AlertTitle>{errorText(t, result.error)}</AlertTitle>
-                      </Alert>
-                    ) : null}
-                  </div>
-                  {usageOf === k.id ? <UsagePanel idPrefix={`key-${k.id}`} path={`/api/teacher/keys/${encodeURIComponent(k.id)}/usage`} providers={providers.data} /> : null}
-                </li>
-              )
-            })}
+            {aiKeys.map(renderKey)}
           </ul>
         )
       ) : null}
+
+      {keys.data && <SearchKeySection items={keys.data} renderKey={renderKey} reload={keys.reload} />}
 
       <Dialog open={toReplace !== undefined} onOpenChange={(o) => !o && !replacing && setToReplace(undefined)}>
         <DialogContent>
@@ -317,7 +324,7 @@ export function KeysPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('keys.delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('keys.delete.body')}</AlertDialogDescription>
+            <AlertDialogDescription>{t(toDelete && searchService(toDelete.provider) ? 'keys.search.delete' : 'keys.delete.body')}</AlertDialogDescription>
           </AlertDialogHeader>
           {deleteError ? (
             <Alert variant="destructive" role="alert">
@@ -332,6 +339,7 @@ export function KeysPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {confirmation}
     </Page>
   )
 }
