@@ -1,7 +1,6 @@
-use crate::common;
+use crate::{common, logs};
 
 use std::{
-    io,
     path::Path,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -19,7 +18,6 @@ use common::*;
 use serde_json::json;
 use socrates_chat_backend::{AppState, app, voice::OpenAiVoice};
 use sqlx::PgPool;
-use tracing_subscriber::fmt::MakeWriter;
 
 const PROVIDER_ERROR_SENTINEL: &str = "SYNTHETIC_STT_INTERNAL_ERROR_9a8b";
 const TRANSCRIPT_SENTINEL: &str = "TRANSCRIPT_SECRET_SENTINEL_我認為不應該拉桿";
@@ -51,48 +49,6 @@ const AI_REPLY: [&str; 2] = [
     "為什麼你認為不應該拉桿？\n<<<META>>>\n",
     "{\"question_type\":\"reason\",\"advance\":false,\"reason\":\"尚未說明理由\"}",
 ];
-
-#[derive(Clone, Default)]
-struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
-
-struct LogSink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for LogSink {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for CapturedLogs {
-    type Writer = LogSink;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        LogSink(self.0.clone())
-    }
-}
-
-/// 整個測試檔共用一個 tracing subscriber（只能設定一次），回傳它收集到的日誌。
-fn captured_logs() -> &'static CapturedLogs {
-    static LOGS: OnceLock<CapturedLogs> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let logs = CapturedLogs::default();
-        let _ = tracing_subscriber::fmt()
-            .with_writer(logs.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::TRACE)
-            .try_init();
-        logs
-    })
-}
-
-fn log_output() -> String {
-    String::from_utf8_lossy(&captured_logs().0.lock().unwrap()).into_owned()
-}
 
 type CapturedRequests = Arc<Mutex<Vec<Vec<u8>>>>;
 
@@ -208,7 +164,10 @@ fn assert_audio_absent_from_disk() {
 }
 
 fn assert_audio_absent_from_logs() {
-    assert!(!contains_audio(&log_output()), "raw audio found in logs");
+    assert!(
+        !contains_audio(&logs::capture_process().text()),
+        "raw audio found in logs"
+    );
 }
 
 async fn post_transcript(
@@ -233,7 +192,7 @@ async fn post_transcript(
 
 #[sqlx::test]
 async fn successful_transcription_leaves_no_raw_audio_anywhere(pool: PgPool) {
-    captured_logs();
+    logs::capture_process();
     let (base, requests) = spawn_fake_openai(StatusCode::OK).await;
     let app = app_with_openai_voice(pool.clone(), &base);
     let actors = seed_actors(&app).await;
@@ -249,12 +208,12 @@ async fn successful_transcription_leaves_no_raw_audio_anywhere(pool: PgPool) {
     assert_audio_absent_from_every_table(&pool).await;
     assert_audio_absent_from_disk();
     assert_audio_absent_from_logs();
-    assert!(!log_output().contains(TRANSCRIPT_SENTINEL));
+    assert!(!logs::capture_process().text().contains(TRANSCRIPT_SENTINEL));
 }
 
 #[sqlx::test]
 async fn failed_transcription_hides_audio_and_provider_error(pool: PgPool) {
-    captured_logs();
+    logs::capture_process();
     let (base, requests) = spawn_fake_openai(StatusCode::INTERNAL_SERVER_ERROR).await;
     let app = app_with_openai_voice(pool.clone(), &base);
     let actors = seed_actors(&app).await;
@@ -273,7 +232,7 @@ async fn failed_transcription_hides_audio_and_provider_error(pool: PgPool) {
 
     assert_audio_absent_from_every_table(&pool).await;
     assert_audio_absent_from_disk();
-    let output = log_output();
+    let output = logs::capture_process().text();
     assert!(
         output.contains("speech-to-text returned an error status"),
         "expected to capture OpenAiVoice's failure log; got: {output}"
@@ -284,7 +243,7 @@ async fn failed_transcription_hides_audio_and_provider_error(pool: PgPool) {
 
 #[sqlx::test]
 async fn speech_interaction_stores_only_the_transcript_and_completes_the_turn(pool: PgPool) {
-    captured_logs();
+    logs::capture_process();
     let (base, _) = spawn_fake_openai(StatusCode::OK).await;
     let app = app_with_openai_voice(pool.clone(), &base);
     let actors = seed_actors(&app).await;
@@ -330,12 +289,12 @@ async fn speech_interaction_stores_only_the_transcript_and_completes_the_turn(po
     assert!(text_body(res).await.contains(TRANSCRIPT_SENTINEL));
 
     assert_audio_absent_from_every_table(&pool).await;
-    assert!(!log_output().contains(TRANSCRIPT_SENTINEL));
+    assert!(!logs::capture_process().text().contains(TRANSCRIPT_SENTINEL));
 }
 
 #[sqlx::test]
 async fn transcript_is_not_readable_by_anyone_but_its_owner(pool: PgPool) {
-    captured_logs();
+    logs::capture_process();
     let (base, _) = spawn_fake_openai(StatusCode::OK).await;
     let app = app_with_openai_voice(pool.clone(), &base);
     let actors = seed_actors(&app).await;

@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 use crate::{
     AppState,
-    accounts::audit,
+    audit::{self, AuditAction, AuditEntry},
     auth::password,
     auth::{RequireAdmin, RequireTeacher, hash_blocking},
     classrooms::roster_store,
@@ -98,7 +98,11 @@ pub(crate) async fn add_teacher(
         .execute(&mut *tx)
         .await?;
     if r.rows_affected() > 0 {
-        audit(&mut *tx, cu.user.id, "teacher_added", &email, None).await?;
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, AuditAction::TeacherAdded, &email),
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -122,7 +126,7 @@ pub(crate) async fn remove_teacher(
         DELETE_TEACHER,
         &email,
         cu.user.id,
-        "teacher_removed",
+        AuditAction::TeacherRemoved,
     )
     .await
 }
@@ -132,14 +136,18 @@ async fn delete_email(
     sql: &'static str,
     email: &str,
     actor: uuid::Uuid,
-    action: &str,
+    action: AuditAction,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = pool.begin().await?;
     let r = sqlx::query(sql).bind(email).execute(&mut *tx).await?;
     if r.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
-    audit(&mut *tx, actor, action, &email.to_lowercase(), None).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(actor, action, &email.to_lowercase()),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -226,7 +234,11 @@ pub(crate) async fn add_admin(
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            audit(&mut *tx, cu.user.id, "admin_added", &email, None).await?;
+            audit::record(
+                &mut tx,
+                AuditEntry::new(cu.user.id, AuditAction::AdminAdded, &email),
+            )
+            .await?;
             None
         }
         None => {
@@ -241,7 +253,11 @@ pub(crate) async fn add_admin(
             if created.rows_affected() == 0 {
                 return Err(ApiError::conflict("conflict", "帳號剛被建立，請重試"));
             }
-            audit(&mut *tx, cu.user.id, "admin_added", &email, None).await?;
+            audit::record(
+                &mut tx,
+                AuditEntry::new(cu.user.id, AuditAction::AdminAdded, &email),
+            )
+            .await?;
             Some(temporary_password)
         }
     };
@@ -487,12 +503,9 @@ pub(crate) async fn import_roster(
         };
         if roster_store::add_user(&mut tx, classroom.id, user_id).await? {
             added += 1;
-            audit(
-                &mut *tx,
-                cu.user.id,
-                "roster_added",
-                &user_id.to_string(),
-                None,
+            audit::record(
+                &mut tx,
+                AuditEntry::new(cu.user.id, AuditAction::RosterAdded, &user_id.to_string()),
             )
             .await?;
         } else {
@@ -539,7 +552,11 @@ pub(crate) async fn remove_from_roster(
     } else {
         user_id.to_string()
     };
-    audit(&mut *tx, cu.user.id, "roster_removed", &target, None).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::RosterRemoved, &target),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

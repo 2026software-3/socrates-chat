@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, achievements,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireStudent},
     error::ApiError,
     points::{self, Entry, Source},
@@ -259,8 +260,11 @@ pub(crate) async fn update(
     .bind(body.reward)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email, old_value, new_value) VALUES ($1, 'task_updated', $2, $3, $4)")
-        .bind(cu.user.id).bind(&id).bind(sqlx::types::Json(&old)).bind(sqlx::types::Json(&new)).execute(&mut *tx).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::TaskUpdated, &id).values(Some(&old), &new),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(new))
 }

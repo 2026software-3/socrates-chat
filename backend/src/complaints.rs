@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    audit::{self, AuditAction, AuditEntry},
     auth::store::display_name_sql,
     auth::{CurrentUser, RequireAdmin},
     error::ApiError,
@@ -270,17 +271,16 @@ pub(crate) async fn update(
             .execute(&mut *tx)
             .await?;
         let action = if body.status == "resolved" {
-            "complaint_resolved"
+            AuditAction::ComplaintResolved
         } else {
-            "complaint_reopened"
+            AuditAction::ComplaintReopened
         };
         // 稽核只記操作者與客訴編號，不記描述
-        sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email) VALUES ($1, $2, $3)")
-            .bind(cu.user.id)
-            .bind(action)
-            .bind(id.to_string())
-            .execute(&mut *tx)
-            .await?;
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, action, &id.to_string()),
+        )
+        .await?;
     }
     tx.commit().await?;
     let view = sqlx::query_as(view_select!("WHERE c.id = $1"))
