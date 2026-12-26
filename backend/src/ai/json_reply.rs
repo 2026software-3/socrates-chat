@@ -177,6 +177,8 @@ impl JsonReplySplitter {
                         Mode::Scan
                     };
                 }
+                // 名稱裡有跳脫字元就不是 `reply`；當成一般字串略過，`\"` 才不會被當成結尾
+                '\\' => self.mode = Mode::Skip { escaped: true },
                 _ => {
                     let mut overflow = overflow;
                     let mut len = len;
@@ -422,6 +424,22 @@ mod tests {
     fn a_reply_key_inside_a_nested_value_is_not_the_reply() {
         let (shown, _) = run(&[r#"{"extra":{"reply":"巢狀的不算"},"reply":"頂層的"}"#]);
         assert_eq!(shown, "頂層的");
+    }
+
+    #[test]
+    fn an_escaped_quote_in_an_earlier_field_name_does_not_hide_the_reply() {
+        for body in [
+            r#"{"a\"b":1,"reply":"看得到"}"#,
+            r#"{"a\\":1,"reply":"看得到"}"#,
+            r#"{"\"reply":"不是回覆","reply":"看得到"}"#,
+        ] {
+            let value: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(value["reply"], "看得到");
+            assert_eq!(run(&[body]).0, "看得到", "{body}");
+            let chars: Vec<String> = body.chars().map(String::from).collect();
+            let chunks: Vec<&str> = chars.iter().map(String::as_str).collect();
+            assert_eq!(run(&chunks).0, "看得到", "one character at a time: {body}");
+        }
     }
 
     #[test]
