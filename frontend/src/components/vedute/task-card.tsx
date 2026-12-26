@@ -6,6 +6,8 @@ import './task-card.css'
 
 type TaskCardProps = {
   row?: boolean
+  /** Decorative picture of the task; the title already names it. */
+  icon?: string
   title: string
   progress: string
   reward: string
@@ -16,10 +18,11 @@ type TaskCardProps = {
   onClaim: () => void
 }
 
-export function TaskCard({ row = false, title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
+export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
   const titleId = useId()
   return (
-    <article className="vedute-task-card" data-state={state} data-row={row || undefined}>
+    <article className="vedute-task-card" data-state={state} data-row={row || undefined} data-icon={icon ? '' : undefined}>
+      {icon && <img src={icon} alt="" className="vedute-task-card-icon" />}
       <h3 id={titleId} className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <div className="type-note flex flex-wrap gap-x-2 text-ink-soft lg:flex-col-reverse">
         <p>{progress}</p>
@@ -44,8 +47,9 @@ export function TaskCard({ row = false, title, progress, reward, state, statusLa
 
 export function TaskCardSkeleton() {
   return (
-    <div className="vedute-task-card" data-skeleton="">
-      <Skeleton className="h-6 w-24" />
+    <div className="vedute-task-card" data-skeleton="" data-icon="">
+      <Skeleton className="vedute-task-card-icon" />
+      <Skeleton className="h-6 w-24 max-w-full" />
       <div><Skeleton className="h-5 w-32" /></div>
       <div data-skeleton-action=""><Skeleton className="h-11 w-28" /></div>
     </div>
