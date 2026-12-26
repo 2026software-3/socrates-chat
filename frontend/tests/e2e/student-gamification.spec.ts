@@ -45,7 +45,7 @@ test('renders the responsive tasks screen and claims a reward with the keyboard'
   await expect(daily.getByRole('article')).toHaveCount(3)
   await expect(weekly.getByRole('article')).toHaveCount(5)
   await expect(daily.getByRole('progressbar')).toHaveAttribute('value', '1')
-  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect(page.getByRole('tab')).toHaveText(['任務', '紀錄'])
 
   const claim = daily.getByRole('button', { name: '領取獎勵', exact: true }).first()
   const claimBounds = await claim.boundingBox()
@@ -78,6 +78,53 @@ test('shows the read error and recovers to the empty state via retry', async ({ 
   await expect(page.getByText('目前沒有任務。')).toBeVisible()
   await expect(page.getByRole('button', { name: '領取獎勵', exact: true })).toHaveCount(0)
   await expectNoA11yViolations(page)
+})
+
+test('shows the points history, filters it and loads older entries', async ({ page, loginAs }, testInfo) => {
+  await loginAs('student')
+  await openArea(page, testInfo.project.name, '點數與任務')
+  await page.getByRole('tab', { name: '紀錄' }).click()
+  const panel = page.getByRole('tabpanel')
+  await expect(panel.getByText('128', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('list', { name: '近七天點數走勢' }).getByRole('listitem')).toHaveCount(7)
+  await expect(panel.getByRole('region', { name: /^今天/ }).getByRole('listitem')).toHaveCount(1)
+  await expect(panel.getByRole('region', { name: /^昨天/ }).getByRole('listitem')).toHaveCount(3)
+  await page.mouse.move(0, 0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-points-history.png')
+
+  await panel.getByRole('button', { name: '載入更多' }).click()
+  await expect(panel.getByRole('region').last().getByRole('listitem')).toHaveCount(2)
+  await expect(panel.getByRole('button', { name: '載入更多' })).toHaveCount(0)
+
+  const spent = panel.getByRole('button', { name: '花費' })
+  expect((await spent.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  await spent.click()
+  await expect(spent).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByText('商店兌換')).toBeVisible()
+  await expect(panel.getByText('完成對話')).toHaveCount(0)
+})
+
+test('recovers the points history from an error to its empty state', async ({ page, loginAs }, testInfo) => {
+  await loginAs('student')
+  await openArea(page, testInfo.project.name, '點數與任務', 'history-error')
+  await page.getByRole('tab', { name: '紀錄' }).click()
+  const panel = page.getByRole('tabpanel')
+  await expect(panel.getByRole('alert')).toHaveCount(2)
+  await page.mouse.move(0, 0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-points-history-error.png')
+
+  await page.evaluate((key) => localStorage.setItem(key, 'empty'), SCENARIO)
+  await panel.getByRole('alert').last().getByRole('button', { name: '重試' }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(1)
+  await panel.getByRole('alert').getByRole('button', { name: '重試' }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await expect(panel.getByText('還沒有點數紀錄。完成一場對話就會獲得點數。')).toBeVisible()
+  await expect(panel.getByRole('region')).toHaveCount(0)
+  await page.mouse.move(0, 0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-points-history-empty.png')
 })
 
 test('opens the shop directly while the companion screens are hidden', async ({ page, loginAs }, testInfo) => {
