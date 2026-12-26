@@ -48,8 +48,25 @@ export async function expectNoA11yViolations(page: Page, { exclude = [] }: { exc
   expect(blocking, 'axe serious/critical violations').toEqual([])
 }
 
+/**
+ * 等字型載入後，強制 <select> 重新排版。
+ * 網頁字型換上時，Chromium 不一定會重算 <select> 內文字的位置（差不到 1px），同一頁會隨機拍出兩種截圖。
+ * 用 letter-spacing 而不是 display: none，避免動到焦點。
+ */
+async function settleSelectText(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    for (const select of document.querySelectorAll('select')) {
+      const { letterSpacing } = select.style
+      select.style.letterSpacing = '1px'
+      void select.offsetWidth
+      select.style.letterSpacing = letterSpacing
+    }
+  })
+}
+
 /** 整頁（或視窗覆蓋層）截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
 export async function expectScreenshot(page: Page, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
-  await page.evaluate(() => document.fonts.ready)
+  await settleSelectText(page)
   await expect(page).toHaveScreenshot(name, { fullPage })
 }
