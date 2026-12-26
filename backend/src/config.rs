@@ -567,6 +567,7 @@ impl Config {
             ));
         }
         let teacher_key_cipher = teacher_key_cipher_from_env()?;
+        let web_verification = parse_or::<bool>("BOOK_RECOMMENDATION_WEB_VERIFICATION", false)?;
         let shared_google_api_key = env::var("GOOGLE_API_KEY").ok();
         Ok(Self {
             exploration_shadow,
@@ -613,21 +614,14 @@ impl Config {
             book_embeddings: crate::ai::embeddings::Embeddings::from_env(
                 teacher_key_cipher.clone(),
             ),
-            book_search_fallback: crate::books::web_search::SearchFallback::from_env(),
-            brave_book_search_key: if parse_or::<bool>(
-                "BOOK_RECOMMENDATION_WEB_VERIFICATION",
-                false,
-            )? {
-                let key = env::var("BRAVE_SEARCH_API_KEY")
+            book_search_fallback: crate::books::web_search::SearchFallback::from_env(
+                web_verification,
+            ),
+            brave_book_search_key: if web_verification {
+                env::var("BRAVE_SEARCH_API_KEY")
                     .ok()
                     .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty());
-                if key.is_none() {
-                    tracing::warn!(
-                        "Brave book verification disabled: BRAVE_SEARCH_API_KEY is missing or blank"
-                    );
-                }
-                key
+                    .filter(|value| !value.is_empty())
             } else {
                 None
             },

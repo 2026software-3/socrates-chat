@@ -885,3 +885,53 @@ async fn off_topic_fallbacks_are_verified_ordered_and_replaced_as_a_whole(pool: 
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[sqlx::test]
+async fn search_keys_are_masked_role_scoped_and_not_chat_providers(pool: PgPool) {
+    let app = build(pool.clone(), true, Arc::new(Fake::default()));
+    let a = seed_actors(&app).await;
+    let (s, system) = add(&app, &a.admin, "brave_search", KEY_A).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(system["provider_name"], "Brave Search");
+    let body = json!({"provider":"google_books","key":TEACHER_KEY});
+    for cookie in [None, Some(a.student.as_str()), Some(a.outsider.as_str())] {
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/teacher/keys",
+            cookie,
+            Some(body.clone()),
+        )
+        .await;
+        assert!(matches!(
+            s,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ));
+    }
+    let (s, teacher) = call(
+        &app,
+        "POST",
+        "/api/teacher/keys",
+        Some(&a.teacher),
+        Some(body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, mine) = call(&app, "GET", "/api/teacher/keys", Some(&a.teacher), None).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["provider"], "google_books");
+    assert!(!format!("{teacher}{mine}").contains(TEACHER_KEY));
+    assert!(!system.to_string().contains(KEY_A));
+    let (s, _) = call(
+        &app,
+        "GET",
+        "/api/teacher/keys/models?provider=google_books",
+        Some(&a.teacher),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let path = format!("/api/teacher/keys/{}/test", system["id"].as_str().unwrap());
+    let (s, _) = call(&app, "POST", &path, Some(&a.teacher), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

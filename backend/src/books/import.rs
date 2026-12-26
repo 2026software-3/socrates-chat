@@ -122,6 +122,23 @@ fn author_key(value: &str) -> Vec<String> {
     names
 }
 
+/// Shared catalogue imports never borrow a teacher's search credentials.
+pub async fn import_shared_csv(
+    pool: &PgPool,
+    text: &str,
+    source: &dyn BookSource,
+    cipher: Option<&crate::teacher_keys::crypto::KeyCipher>,
+) -> Result<ImportReport, ImportError> {
+    use super::search_keys::{Plan, Rotations};
+    let Some(cipher) = cipher else {
+        return import_csv(pool, text, source).await;
+    };
+    Plan::resolve(pool, cipher, &Rotations::default(), None, None)
+        .await
+        .run(import_csv(pool, text, source))
+        .await
+}
+
 pub async fn import_csv(
     pool: &PgPool,
     text: &str,

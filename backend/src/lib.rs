@@ -9,7 +9,7 @@ use axum::{
     Json, Router,
     body::Body,
     extract::{DefaultBodyLimit, MatchedPath, Request, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode, Version, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -18,7 +18,14 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use sqlx::PgPool;
 use tower::ServiceExt;
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::{
+    CompressionLevel,
+    compression::{
+        CompressionLayer,
+        predicate::{Predicate, SizeAbove},
+    },
+    services::{ServeDir, ServeFile},
+};
 use tracing::Instrument;
 use utoipa_redoc::Redoc;
 
@@ -120,6 +127,7 @@ pub struct AppStateInner {
     pub identity: Arc<dyn IdentityProvider>,
     pub ai: Arc<dyn AiProvider>,
     /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
+    pub(crate) search_rotations: Arc<books::search_keys::Rotations>,
     pub book_source: Arc<dyn books::sources::BookSource>,
     pub book_web_fallback: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub book_web_search: Option<Arc<dyn books::web_search::BookWebSearch>>,
@@ -208,10 +216,15 @@ impl AppState {
         let enable_hsts = config.app_base_url.starts_with("https://");
         let static_files = config.frontend_dir.as_ref().map(|dir| {
             (
-                ServeDir::new(dir).precompressed_gzip(),
+                ServeDir::new(dir).precompressed_br().precompressed_gzip(),
                 ServeDir::new(dir)
+                    .precompressed_br()
                     .precompressed_gzip()
-                    .fallback(ServeFile::new(dir.join("index.html")).precompressed_gzip()),
+                    .fallback(
+                        ServeFile::new(dir.join("index.html"))
+                            .precompressed_br()
+                            .precompressed_gzip(),
+                    ),
             )
         });
         Self(Arc::new(AppStateInner {
@@ -231,6 +244,7 @@ impl AppState {
             google_translation,
             dimension_jobs: Arc::default(),
             voice,
+            search_rotations: Arc::default(),
             book_source,
             book_web_search,
             book_web_fallback,
@@ -537,6 +551,31 @@ mod timeout_observability_tests {
             trace_capture: observability::trace_spans::CaptureConfig::default(),
         };
         AppState::new(pool, config, Arc::new(DummyId), Arc::new(DummyAi))
+    }
+
+    #[test]
+    fn only_storable_text_responses_are_compressible() {
+        let compressible = |content_type: &'static str, cache: Option<&'static str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            if let Some(cache) = cache {
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            }
+            is_compressible(
+                StatusCode::OK,
+                Version::HTTP_11,
+                &headers,
+                &Extensions::new(),
+            )
+        };
+        assert!(compressible("application/json", None));
+        assert!(compressible(
+            "text/javascript; charset=utf-8",
+            Some("public, max-age=86400")
+        ));
+        assert!(!compressible("application/json", Some("no-store")));
+        assert!(!compressible("text/event-stream", None));
+        assert!(!compressible("audio/wav", None));
     }
 
     #[tokio::test]
@@ -1128,10 +1167,32 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .route("/api/docs", get(redoc_html))
 }
 
+/// 比一個 TCP 封包還小的回應，壓縮省不到往返。
+const COMPRESS_MIN_BYTES: u64 = 1024;
+
+/// 只壓縮列出的文字類型：SSE 壓縮後會被緩衝，逐字輸出就不即時。
+/// `no-store` 的回應可能含一次性密碼等機密，不壓縮，避免由壓縮後的長度推測內容（BREACH）。
+fn is_compressible(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
+    let is_text = headers.get(header::CONTENT_TYPE).is_some_and(|value| {
+        ["application/json", "text/html", "text/javascript"]
+            .iter()
+            .any(|kind| value.as_bytes().starts_with(kind.as_bytes()))
+    });
+    let no_store = headers
+        .get(header::CACHE_CONTROL)
+        .is_some_and(|value| value == "no-store");
+    is_text && !no_store
+}
+
 fn with_layers(router: Router<AppState>, state: AppState) -> Router {
     router
         .fallback(fallback)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(
+            CompressionLayer::new()
+                .quality(CompressionLevel::Fastest)
+                .compress_when(SizeAbove::new(COMPRESS_MIN_BYTES).and(is_compressible)),
+        )
         // 合併所有請求中介層為單一層：避免每請求 6 次 Box::pin、6 次 state clone 與重複路由解析，
         // 同時保持完全一致的執行順序（安全標頭 → request_id/追蹤 → 逾時 → 頻率與並發上限 → CSRF → 維護模式 → 本文上限/handler → 框架拒絕轉換）。
         .layer(middleware::from_fn_with_state(state.clone(), http_pipeline))
@@ -1438,7 +1499,7 @@ async fn run_guarded(
     }
 }
 
-async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) -> Response {
+async fn http_pipeline(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let request_uuid = observability::telemetry::fast_uuid_v4();
     let id = request_uuid.to_string();
     let trace = observability::telemetry::TraceContext::from_traceparent(
@@ -1460,6 +1521,10 @@ async fn http_pipeline(State(state): State<AppState>, req: Request, next: Next) 
     } else {
         CSP_DEFAULT
     };
+    if is_admin_api {
+        // 下方才加上的 `no-store` 在壓縮層外面，`is_compressible` 看不到，所以直接不接受壓縮
+        req.headers_mut().remove(header::ACCEPT_ENCODING);
+    }
     let limit = if is_long_running_route(route_str) {
         state.config.long_request_timeout()
     } else {
