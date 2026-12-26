@@ -60,14 +60,31 @@ for (const ended of [false, true]) {
       })
       expect(lines.length).toBeGreaterThan(4)
       expect.soft(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1)
+      // 說話者那行在底色區塊外的上方，底色與側線只包住正文
+      const tint = long.locator('.vedute-dialogue-text')
+      await expect(long).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(tint).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const speakerLine = await long.getByText(student ? 'DISC.' : 'INTER.', { exact: true }).boundingBox()
+      expect(speakerLine!.y + speakerLine!.height).toBeLessThanOrEqual((await tint.boundingBox())!.y)
       if (student) {
-        await expect(long).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
         const label = long.getByText('DISC.', { exact: true })
         expect(await label.evaluate(el => {
           const row = el.parentElement!
           return row.getBoundingClientRect().right - row.lastElementChild!.getBoundingClientRect().right
         })).toBeCloseTo(0, 0)
       }
+    }
+    // 寬度只受欄寬上限限制：放得進上限的短句與標記不提早折行
+    for (const bubble of await log.locator('[data-role] [data-speaker]').all()) {
+      const size = await bubble.evaluate((el: HTMLElement) => {
+        const limit = Math.min(el.closest('[data-role]')!.getBoundingClientRect().width * 0.84, 560)
+        const width = el.getBoundingClientRect().width
+        el.style.cssText = 'width: max-content; max-width: none; flex-shrink: 0'
+        const natural = el.getBoundingClientRect().width
+        el.style.cssText = ''
+        return { width, expected: Math.min(natural, limit) }
+      })
+      expect.soft(Math.abs(size.width - size.expected)).toBeLessThan(2)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await log.locator('[data-speaker="student"]').last().scrollIntoViewIfNeeded()
