@@ -68,6 +68,7 @@ pub mod mail;
 pub(crate) mod mutex;
 pub mod off_topic;
 pub mod openapi;
+pub mod outfits;
 pub mod pagination;
 pub mod points;
 pub mod purchase;
@@ -1152,6 +1153,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(points::routes())
         .merge(tasks::routes())
         .merge(purchase::routes())
+        .merge(outfits::routes())
         .merge(achievements::admin::routes())
         .merge(achievements::routes())
         .merge(complaints::routes())

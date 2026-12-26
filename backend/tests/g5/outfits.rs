@@ -23,7 +23,7 @@ async fn save(
 
 /// 直接寫入兌換紀錄，讓學生擁有部件。
 async fn own(pool: &PgPool, part: &str) {
-    sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id) SELECT id, -30, 'part_purchase', 'purchase', $1 FROM users WHERE email='student@example.com'")
+    sqlx::query("INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price) SELECT id, -30, 'part_purchase', 'purchase', $1, 30 FROM users WHERE email='student@example.com'")
         .bind(part).execute(pool).await.unwrap();
 }
 
@@ -97,7 +97,8 @@ async fn unowned_unknown_or_misplaced_parts_are_refused_and_keep_the_saved_outfi
         // 已擁有，但不是帽子
         ("hat", "sandals", StatusCode::BAD_REQUEST, "invalid_part"),
     ] {
-        let mut body = json!({"clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": null});
+        let mut body =
+            json!({"clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": null});
         body[slot] = json!(part);
         let res = save(&app, Some(&a.student), "1", body).await;
         assert_json_error(res, status, code).await;
@@ -132,8 +133,7 @@ async fn owned_parts_stay_wearable_after_they_are_retired(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
     own(&pool, "straw_hat").await;
-    let body =
-        json!({"clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": "straw_hat"});
+    let body = json!({"clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": "straw_hat"});
     let res = save(&app, Some(&a.student), "1", body.clone()).await;
     assert_eq!(res.status(), StatusCode::OK);
 

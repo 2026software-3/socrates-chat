@@ -137,6 +137,8 @@ DELETE /api/me/google-link	-	yes	-	-
 GET /api/me/usage	yes	yes	yes	yes
 GET /api/notifications	-	yes	yes	-
 POST /api/notifications/{id}/read	-	yes	yes	-
+GET /api/outfits	-	yes	-	-
+PUT /api/outfits/{number}	-	yes	-	-
 GET /api/parts	-	yes	-	-
 POST /api/parts/{id}/purchase	-	yes	-	-
 GET /api/points	-	yes	-	-
