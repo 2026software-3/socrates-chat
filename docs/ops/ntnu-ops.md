@@ -530,6 +530,7 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 
 - 短音訊分流：實際人聲短於 2 秒的音訊，`cascade-whisper` 改用 faster-whisper `small`（CPU int8，2 個 worker、各 2 條執行緒）辨識並丟掉信心不足與重複迴圈的段落，因為 NPU 版拿不到信心分數、短回音會變成假的學生發言；2 秒以上仍走 NPU。真正的短回答因此多約 1 秒。CPU 模型第一次啟動時下載到 HF 快取（約 500 MB）。超過 2 秒的回音與整句回音擋不住。
 - 主機需求：核心已載入 `xe`（iGPU）與 `intel_vpu`（NPU），`/dev/dri/renderD128` 與 `/dev/accel/accel0` 存在；容器內的使用者要能存取這兩個裝置，`RENDER_GID` 填主機 render 群組的 gid（`getent group render`，msi_cubi 是 991）。
+- 兩個映像都以非 root 的 `app`（UID 1000）執行，只有 `/cache`、家目錄與 `/tmp` 可寫。從舊的 root 版升級時要調整快取的擁有者，見本節「語音映像改成非 root」。
 - 建置前提：NPU 的使用者空間驅動不在 Ubuntu 倉庫。要把 Intel linux-npu-driver 發行檔的 `intel-level-zero-npu`、`intel-driver-compiler-npu` 與 PPA 的 `libze1` 三個 `.deb`（版本與主機一致，msi_cubi 放在 `~/npu_driver`）放進 `docker/cascade-intel/npu-debs/`（已列入 `.gitignore`）。
 - 建置與啟動：
 
@@ -540,7 +541,7 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
   正式環境的啟動、重建方式見 §5（四個檔、四個 profile）。
 - 換版：正式環境由自動部署處理（§4，tag 與判斷規則見該節），不需要手動改 `CASCADE_INTEL_TAG`。手動換版才改 `.env` 的 `CASCADE_INTEL_TAG`，再重建 cascade 服務（不要重建 `app`）。
 - 自動建映像的限制：
-  - `docker/cascade-intel/npu-debs/` 在部署目錄（`/var/lib/socrates-prod`）裡沒有 `.deb`，所以自動部署**不會重建 `cascade-whisper` 映像**，沿用現有映像並印警告；whisper 的變更要由 root 把 `.deb` 放進去後手動建置。
+  - `docker/cascade-intel/npu-debs/` 在部署目錄（`/var/lib/socrates-prod`）裡沒有 `.deb` 時，自動部署**不會重建 `cascade-whisper` 映像**，沿用現有映像並印警告；whisper 的變更要由 root 把 `.deb` 放進去後手動建置。msi_cubi 的正式部署目錄已放好（2026-12-26 確認）。
     - 放進去的是三個 `.deb`：`intel-level-zero-npu`、`intel-driver-compiler-npu`、`libze1`（msi_cubi 在 `~/npu_driver`，合計約 49 MB）。`intel-fw-npu` 是核心用的韌體，只裝在主機，**不要**放進這個目錄（`COPY *.deb` 會把它一起裝進映像）。
     - **不能用 symlink。** docker build 的 `COPY` 不跟隨指向 build context 外面的 symlink，會直接失敗（`"/debs/a.deb": not found`，2026-11-27 在 msi_cubi 以 docker 29.1.3 實測）。同一個檔案系統上的**硬連結**可以（`/home/ray520` 與 `/var/lib/socrates-prod` 在同一個裝置），複製也可以。
     - 放法（root）：`cd /var/lib/socrates-prod/docker/cascade-intel/npu-debs && ln ~ray520/npu_driver/{intel-level-zero-npu,intel-driver-compiler-npu,libze1}_*.deb .`（`ln` 失敗就改 `cp`）。`.deb` 被 `.gitignore` 忽略，部署時的 `git reset --hard` 不會刪它們。放好之後，下一次 whisper 輸入檔有變動，自動部署就會重建 whisper 映像。
@@ -570,6 +571,32 @@ sudo -H bash -c 'cd /var/lib/socrates-staging && export STAGING_APP_IMAGE_TAG=st
 - 取不到功耗（RAPL、hwmon 要 root）；省電只以 CPU 秒數佐證。
 - Kokoro 遇到新長度的句子首次會多 0.1 到 0.7 秒（SYCL 核心編譯，`SYCL_CACHE_PERSISTENT=1`，快取在 `cascade_cache` volume）。
 - cascade 日誌有 mooncake、nixl 的 ERROR：可選的傳輸層沒裝，不影響功能。
+
+### 語音映像改成非 root（一次性）
+
+正式環境的兩個快取 volume 由舊的 root 版映像建立，檔案屬於 root。`app` 讀得到，所以沒改擁有者也能啟動與使用，但寫不進去：SYCL 編譯快取不會更新，換模型時會下載失敗，日誌會出現 `Permission denied`。
+
+在 msi_cubi 執行（`ray520` 即可，不用 sudo；借用現行的 TTS 映像，不連網路，不到一秒）：
+
+```bash
+docker run --rm --network none -u 0 --entrypoint chown \
+  -v socrates-intel-test_cascade_hf:/hf -v socrates-intel-test_cascade_cache:/cache \
+  "$(docker inspect -f '{{.Config.Image}}' socrates-ntnu-cascade-tts-1)" -hR 1000:1000 /hf /cache
+```
+
+1. **部署前**跑一次。執行中的 root 版容器不受影響，不必停服務。
+2. 部署，等語音服務變 healthy。
+3. **部署後**再跑一次，補上舊容器在這段期間以 root 寫的檔案。
+4. 確認兩個指令都印 `1000`。`cascade-whisper` 仍是 `0` 時，代表映像沒有重建（見上面的 `npu-debs`）。
+
+   ```bash
+   docker exec socrates-ntnu-cascade-tts-1 id -u
+   docker exec socrates-ntnu-cascade-whisper-1 id -u
+   ```
+
+還原：換回舊的 root 版映像即可，擁有者不必改回來，root 照樣能讀寫。之後再換成非 root 版時，重跑一次上面的指令。
+
+全新的 volume 會沿用映像裡 `/cache` 的擁有者，不需要這個步驟。但 `cascade-tts` 第一次編譯 SYCL 核心時記憶體用量較高：2026-12-26 在 msi_cubi 實測，限制 3.5 GB 會被 OOM 終止，5.5 GB 可以完成。
 
 ### 新語音引擎上線到正式環境（Rust 直接協調，一次性，root）
 
