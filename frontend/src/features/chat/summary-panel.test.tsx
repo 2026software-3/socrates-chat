@@ -69,14 +69,23 @@ describe('SummaryPanel: Vedute layout and states', () => {
   })
 
 
-  it('presents the three steps in order while retaining the claim card', async () => {
+  it('shows the claim only as the last step when the path is complete', async () => {
     mockSummaryEndpoint(makeSummary(path))
     renderPanel()
     const steps = await screen.findByRole('list', { name: '你的思考軌跡' })
     expect(within(steps).getAllByRole('listitem').map(item => item.textContent)).toEqual([
       '起點一開始相信規則', '蘇格拉底追問規則能否例外？', '目前需要衡量後果',
     ])
-    expect(screen.getAllByText(path.claim)).toHaveLength(2)
+    expect(screen.getAllByText(path.claim)).toHaveLength(1)
+    expect(screen.queryByText('你的最終主張')).toBeNull()
+  })
+
+  it('puts the question to take away after the stance and reasons', async () => {
+    mockSummaryEndpoint(makeSummary({ ...path, stance: '合成立場', reasons: '合成理由', take_away_question: '誰負責？' }))
+    renderPanel()
+    const reasons = await screen.findByText('合成理由')
+    const question = screen.getByRole('heading', { name: '帶走一個問題' })
+    expect(reasons.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it.each(['starting_point', 'key_question', 'claim'])('hides the whole path without %s', async field => {
@@ -84,6 +93,7 @@ describe('SummaryPanel: Vedute layout and states', () => {
     renderPanel()
     await screen.findByText('這份總結由 AI 產生，你無法編輯。')
     expect(screen.queryByText('你的思考軌跡')).toBeNull()
+    expect(screen.queryAllByText('你的最終主張')).toHaveLength(field === 'claim' ? 0 : 1)
     expect(screen.queryByText(path.starting_point)).toBeNull()
     expect(screen.queryByText(path.key_question)).toBeNull()
   })

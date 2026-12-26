@@ -23,7 +23,7 @@ export function ConversationListPage() {
   const t = useT()
   const [params, setParams] = useSearchParams()
   const archived = params.get('archived') === 'true'
-  // 每一頁記下游標與前面已列出的筆數，版號才能跨頁連續編下去
+  // 每一頁的游標，供「上一頁」返回
   const [pages, setPages] = useState<(string | null)[]>([null])
   const cursor = pages[pages.length - 1] ?? null
   return (

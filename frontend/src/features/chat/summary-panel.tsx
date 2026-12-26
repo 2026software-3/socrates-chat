@@ -71,6 +71,8 @@ export function SummaryPanel({
   const question = state.kind === 'ready' ? state.summary.key_question?.trim() : null
   const takeAway = state.kind === 'ready' ? state.summary.take_away_question?.trim() : null
   const trajectoryId = useId()
+  // A complete path already ends with the claim, so the claim card is only a fallback.
+  const hasTrajectory = Boolean(start && question && claim)
   const stance = state.kind === 'ready' ? translation?.stance?.trim() || state.summary.stance?.trim() : null
   const reasons = state.kind === 'ready' ? translation?.reasons?.trim() || state.summary.reasons?.trim() : null
 
@@ -188,7 +190,7 @@ export function SummaryPanel({
 
         {state.kind === 'ready' ? (
           <>
-            {start && question && claim ? (
+            {hasTrajectory ? (
               <div className="space-y-6">
                 <h3 id={trajectoryId} className="type-body-strong text-ink">{t('chat.summary.trajectory')}</h3>
                 <ol aria-labelledby={trajectoryId}>
@@ -211,19 +213,10 @@ export function SummaryPanel({
                 </ol>
               </div>
             ) : null}
-            {takeAway ? (
-              <div className="space-y-2 border border-caeruleum bg-caeruleum-wash px-5 py-4">
-                <h3 className="type-note flex items-center gap-2 text-caeruleum">
-                  <CircleQuestionMark aria-hidden className="size-4 shrink-0" />
-                  {t('chat.summary.takeAway')}
-                </h3>
-                <p className="type-h3 whitespace-pre-wrap wrap-anywhere text-ink md:type-h2">{takeAway}</p>
-              </div>
-            ) : null}
             {!claim && !stance && !reasons && !takeAway ? (
               <p className="type-body text-ink-soft">{t('chat.summary.empty')}</p>
             ) : null}
-            {claim ? (
+            {claim && !hasTrajectory ? (
               <div data-vedute-claim="" className="border-l-[3px] border-ink bg-paper px-4 py-3.5">
                 <p className="type-note text-ink-soft">{t('chat.summary.claim')}</p>
                 <p className="type-h3 mt-1 wrap-break-word text-ink">{claim}</p>
@@ -242,6 +235,16 @@ export function SummaryPanel({
                   label={t('chat.summary.reasons')}
                   text={reasons}
                 />
+              </div>
+            ) : null}
+
+            {takeAway ? (
+              <div className="space-y-2 border border-caeruleum bg-caeruleum-wash px-5 py-4">
+                <h3 className="type-note flex items-center gap-2 text-caeruleum">
+                  <CircleQuestionMark aria-hidden className="size-4 shrink-0" />
+                  {t('chat.summary.takeAway')}
+                </h3>
+                <p className="type-h3 whitespace-pre-wrap wrap-anywhere text-ink md:type-h2">{takeAway}</p>
               </div>
             ) : null}
 
