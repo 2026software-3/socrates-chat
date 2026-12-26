@@ -13,6 +13,7 @@ mod migration_versions;
 mod observability;
 mod openai;
 mod request_rejections;
+mod response_transfer;
 mod roster_classroom;
 mod static_files;
 mod student_number_logs;

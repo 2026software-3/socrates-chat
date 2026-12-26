@@ -117,6 +117,34 @@ async fn serves_the_precompressed_file_when_the_client_accepts_gzip() {
 }
 
 #[tokio::test]
+async fn prefers_the_brotli_file_over_gzip() {
+    let (app, dir) = app_with_frontend();
+    for name in ["assets/app.js", "index.html"] {
+        std::fs::write(dir.join(format!("{name}.gz")), "gzip").unwrap();
+        std::fs::write(dir.join(format!("{name}.br")), "brotli").unwrap();
+    }
+    let accepting = |path: &str, encodings: &str| {
+        let mut req = get(path, None);
+        req.headers_mut()
+            .insert(header::ACCEPT_ENCODING, encodings.parse().unwrap());
+        req
+    };
+
+    for path in ["/assets/app.js", "/", "/conversations/abc"] {
+        for (encodings, expected, body) in [
+            ("gzip, deflate, br, zstd", "br", "brotli"),
+            ("gzip", "gzip", "gzip"),
+        ] {
+            let res = send(&app, accepting(path, encodings)).await;
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+            assert_eq!(res.headers()[header::CONTENT_ENCODING], expected, "{path}");
+            assert_eq!(text_body(res).await, body, "{path}");
+        }
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test]
 async fn unknown_api_paths_stay_json_404_not_the_spa() {
     let (app, dir) = app_with_frontend();
     let res = send(&app, get("/api/does-not-exist", None)).await;
