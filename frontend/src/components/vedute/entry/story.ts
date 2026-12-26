@@ -361,12 +361,21 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   function next() {
     if (phase !== 'story' || quick) return
     const now = glide ? heading : trigger.progress * timeline.duration()
-    heading = STOPS.find((stop) => stop > now + 1) ?? timeline.duration()
+    glideTo(STOPS.find((stop) => stop > now + 1) ?? timeline.duration())
+  }
+
+  function glideTo(stop: number) {
+    heading = stop
     glide?.kill()
     const scroll = { y: window.scrollY }, y = mix(trigger.start, trigger.end, heading / timeline.duration())
+    let at = scroll.y
     glide = gsap.to(scroll, {
       y, duration: 1.8, ease: 'sine.inOut',
-      onUpdate: () => window.scrollTo(0, scroll.y),
+      onUpdate: () => {
+        if (Math.abs(window.scrollY - at) > 2) return stopGlide() // 拖捲軸或別的方式捲走了，不把人拉回來
+        window.scrollTo(0, scroll.y)
+        at = window.scrollY
+      },
       onComplete: () => {
         glide = null
         if (heading === STOPS.at(-1)) focusForm() // 箭頭收起了，焦點接到表單
@@ -409,6 +418,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   }
 
   function back() {
+    if (phase === 'end' && !isBusy()) return glideTo(STOPS.at(-2)!) // 一路捲到登入的人，退回上一段
     if (phase !== 'login' || !quick || isBusy()) return
     setPhase('story')
     focusToggle()
@@ -555,7 +565,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   if (login.firstElementChild) grown.observe(login.firstElementChild)
 
   return {
-    toggle: () => (phase === 'login' ? back() : enter()),
+    toggle: () => (phase === 'story' ? enter() : back()),
     next,
     dispose() {
       life.abort()

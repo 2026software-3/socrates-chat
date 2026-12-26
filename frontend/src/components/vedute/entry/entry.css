@@ -125,7 +125,8 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
   &[data-drawn] .entry-view { opacity: 1; }
   &[data-phase='login']:not([data-ready]) .entry-story { visibility: hidden; }
 
-  .entry-plate { position: fixed; z-index: 8; inset: 14px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); pointer-events: none; transition: border-color .4s; }
+  /* 高度照網址列收起後算，不跟著可視範圍跳；網址列收起時下緣自然露出來 */
+  .entry-plate { --edge: 14px; position: fixed; z-index: 8; inset: var(--edge) var(--edge) auto; height: calc(100lvh - 2 * var(--edge)); border: 1px solid color-mix(in srgb, currentColor 28%, transparent); pointer-events: none; transition: border-color .4s; }
 
   .entry-top { height: 72px; margin-top: 12px; }
   .entry-top::before { opacity: 0; }
@@ -137,7 +138,6 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
     color: var(--entry-invert);
     :is(.entry-toggle, .entry-actions select):focus-visible { outline-color: var(--entry-invert); }
   }
-  &[data-phase='end'] .entry-toggle { visibility: hidden; }
 
   .entry-beat { position: absolute; opacity: 0; }
   .entry-hero, .entry-cue { opacity: 1; }
@@ -227,7 +227,7 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
     .entry-top { height: 56px; margin-top: 8px; padding-inline: max(28px, env(safe-area-inset-left)) max(28px, env(safe-area-inset-right)); }
     &[data-strip] .entry-top { height: 48px; margin-top: 0; }
     .entry-brand .entry-greek { display: none; }
-    .entry-plate { inset: 8px; }
+    .entry-plate { --edge: 8px; }
     .entry-hero, .entry-say { left: max(28px, env(safe-area-inset-left)); width: 40vw; }
     .entry-hero p { max-width: 22em; margin-top: 8px; font-size: 15px; line-height: 1.6; }
     .entry-cue { left: max(28px, env(safe-area-inset-left)); bottom: calc(var(--entry-bar) + 18px); width: 44px; height: 44px; }

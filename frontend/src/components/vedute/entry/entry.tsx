@@ -101,7 +101,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
     else early.current = true
   }
 
-  const atLogin = !still && phase === 'login'
+  const atLogin = !still && phase !== 'story'
   return (
     <div ref={rootRef} className="entry" data-motion={still ? 'still' : 'moving'} data-phase={still ? undefined : phase} data-mode={mode}>
       <header className="entry-top">

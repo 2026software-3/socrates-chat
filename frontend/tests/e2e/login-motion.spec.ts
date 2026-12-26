@@ -51,6 +51,15 @@ test.describe('入口的動態版', () => {
     await account(page).fill('student@example.com')
     await expect(account(page)).toHaveValue('student@example.com')
 
+    // 右上角的「返回」退回上一段，再捲到底，填好的內容還在
+    await page.getByRole('button', { name: '返回剛才的畫面' }).click()
+    await expect(entry(page)).toHaveAttribute('data-phase', 'story', { timeout: 30_000 })
+    await expect(page.locator('.entry-full')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(page.getByRole('button', { name: '前往登入' })).toBeFocused()
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 60_000 })
+    await expect(account(page)).toHaveValue('student@example.com')
+
     // 用到一半才開啟減少動態：換成靜態版，填好的內容還在
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await expect(entry(page)).toHaveAttribute('data-motion', 'still')
