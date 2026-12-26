@@ -1,53 +1,21 @@
-//! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次（做法同 `observability_logs.rs`）。
+use crate::{common, logs};
 
-use crate::common;
-
-use std::{
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::{Script::*, *};
 use serde_json::Value;
 use socrates_chat_backend::observability::logging;
 use sqlx::PgPool;
-use tracing_subscriber::fmt::MakeWriter;
 
 const BAD_QUOTE: &str = r#"{"topic_id":"TREE","title":"MARKER-TITLE","nodes":[{"id":"TREE-C0","kind":"claim","label":"支持工具","source_round":1,"evidence":"MARKER-QUOTE","parent":null,"relation":null,"origin":"user"}],"views":[{"status":"current","root_id":"TREE-C0"}],"transitions":[]}"#;
 const NOT_JSON_SCHEMA: &str = r#"{"private":"MARKER-OUTPUT"}"#;
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
-
-impl Captured {
-    fn failures(&self) -> Vec<Value> {
-        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
-        text.lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|v| v["fields"]["message"] == "argument tree generation failed")
-            .collect()
-    }
+fn failures(logs: &str) -> Vec<Value> {
+    logs.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| v["fields"]["message"] == "argument tree generation failed")
+        .collect()
 }
 
 async fn status_of(
@@ -63,11 +31,11 @@ async fn status_of(
 
 #[sqlx::test]
 async fn failure_logs_carry_the_http_status_and_the_rejecting_rule_but_no_content(pool: PgPool) {
-    let logs = Captured::default();
-    logging::json_subscriber()
-        .with_writer(logs.clone())
-        .with_env_filter(logging::env_filter(Some("info")))
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        logging::json_subscriber()
+            .with_writer(writer)
+            .with_env_filter(logging::env_filter(Some("info")))
+    });
 
     let ai = FakeAi::with(vec![
         FailStatus(503),
@@ -102,7 +70,7 @@ async fn failure_logs_carry_the_http_status_and_the_rejecting_rule_but_no_conten
         );
     }
 
-    let failures = logs.failures();
+    let failures = failures(&logs.text());
     let fields: Vec<&Value> = failures.iter().map(|v| &v["fields"]).collect();
     assert_eq!(fields.len(), 4, "{fields:?}");
 
@@ -121,7 +89,7 @@ async fn failure_logs_carry_the_http_status_and_the_rejecting_rule_but_no_conten
     assert!(fields[3].get("http_status").is_none(), "{:?}", fields[3]);
     assert!(fields[3].get("rule").is_none(), "{:?}", fields[3]);
 
-    let all = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let all = logs.text();
     for (idx, secret) in [
         "MARKER-QUOTE",
         "MARKER-TITLE",

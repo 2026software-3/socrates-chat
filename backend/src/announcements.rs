@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     ai::{AiRequest, ChatRole, ChatTurn, collect_background},
+    audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     catalog::nullable,
     error::ApiError,
@@ -373,16 +374,6 @@ fn check_period(starts: DateTime<Utc>, ends: Option<DateTime<Utc>>) -> Result<()
     Ok(())
 }
 
-async fn audit(pool: &PgPool, actor: Uuid, action: &str, target: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO audit_logs (actor_id, action, target_email) VALUES ($1, $2, $3)")
-        .bind(actor)
-        .bind(action)
-        .bind(target)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 async fn translate(state: &AppState, language: &str, text: &str) -> Option<String> {
     crate::observability::telemetry::in_component_span("ai", "announcement_translation", async {
         let started = std::time::Instant::now();
@@ -711,6 +702,7 @@ pub(crate) async fn create(
         .map(|((code, _), _)| code.to_string())
         .collect();
 
+    let mut tx = state.pool.begin().await?;
     let view: AnnouncementView = sqlx::query_as(concat!(
         "INSERT INTO announcements (kind, text_zh_tw, text_en, text_es, pending_languages, starts_at, ends_at, enabled)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ",
@@ -724,15 +716,18 @@ pub(crate) async fn create(
         .bind(starts)
         .bind(b.ends_at)
         .bind(b.enabled.unwrap_or(true))
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?;
-    audit(
-        &state.pool,
-        cu.user.id,
-        "announcement_created",
-        &view.id.to_string(),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::AnnouncementCreated,
+            &view.id.to_string(),
+        ),
     )
     .await?;
+    tx.commit().await?;
     if !view.pending_languages.is_empty() {
         schedule_retry(&state, view.id);
     }
@@ -838,6 +833,7 @@ pub(crate) async fn update(
     // 翻譯可能等很久，期間其他管理者可能改過這則公告：只寫這次請求真正要改的欄位，
     // 其餘欄位保留資料庫當下的值，不用一開始讀到的舊快照整列寫回（#527）。
     // 起訖時間以合併後的結果再檢查一次，衝突時不寫入。
+    let mut tx = state.pool.begin().await?;
     let view: Option<AnnouncementView> = sqlx::query_as(concat!(
         "UPDATE announcements SET
              kind = COALESCE($2, kind),
@@ -872,14 +868,14 @@ pub(crate) async fn update(
     .bind(b.ends_at.is_some())
     .bind(b.ends_at.flatten())
     .bind(b.enabled)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(view) = view else {
         // 沒寫入：公告已被刪除，或與期間其他修改合併後的起訖時間不合法
         let exists: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM announcements WHERE id = $1)")
                 .bind(id)
-                .fetch_one(&state.pool)
+                .fetch_one(&mut *tx)
                 .await?;
         return Err(if exists {
             ApiError::bad_request("invalid_period", "結束時間必須晚於開始時間")
@@ -887,13 +883,16 @@ pub(crate) async fn update(
             ApiError::not_found()
         });
     };
-    audit(
-        &state.pool,
-        cu.user.id,
-        "announcement_updated",
-        &id.to_string(),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::AnnouncementUpdated,
+            &id.to_string(),
+        ),
     )
     .await?;
+    tx.commit().await?;
     if !view.pending_languages.is_empty() {
         schedule_retry(&state, id);
     }
@@ -935,13 +934,18 @@ pub(crate) async fn retranslate(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    audit(
-        &state.pool,
-        cu.user.id,
-        "announcement_retranslated",
-        &id.to_string(),
+    // 譯文由重試流程自己寫入，這裡只剩稽核要寫
+    let mut tx = state.pool.begin().await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::AnnouncementRetranslated,
+            &id.to_string(),
+        ),
     )
     .await?;
+    tx.commit().await?;
     if !view.pending_languages.is_empty() {
         schedule_retry(&state, id);
     }
@@ -961,20 +965,24 @@ pub(crate) async fn remove(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
     let deleted = sqlx::query("DELETE FROM announcements WHERE id = $1")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
     }
-    audit(
-        &state.pool,
-        cu.user.id,
-        "announcement_deleted",
-        &id.to_string(),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::AnnouncementDeleted,
+            &id.to_string(),
+        ),
     )
     .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1013,25 +1021,27 @@ pub(crate) async fn set_maintenance(
     body: Result<Json<MaintenanceState>, JsonRejection>,
 ) -> Result<Json<MaintenanceState>, ApiError> {
     let Json(b) = body.map_err(invalid_body)?;
+    let mut tx = state.pool.begin().await?;
     let changed = sqlx::query(
         "UPDATE maintenance_mode SET enabled = $1, updated_at = now(), updated_by = $2
          WHERE enabled <> $1",
     )
     .bind(b.enabled)
     .bind(cu.user.id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
         > 0;
-    state.maintenance.set(b.enabled);
     if changed {
         let action = if b.enabled {
-            "maintenance_enabled"
+            AuditAction::MaintenanceEnabled
         } else {
-            "maintenance_disabled"
+            AuditAction::MaintenanceDisabled
         };
-        audit(&state.pool, cu.user.id, action, "maintenance").await?;
+        audit::record(&mut tx, AuditEntry::new(cu.user.id, action, "maintenance")).await?;
     }
+    tx.commit().await?;
+    state.maintenance.set(b.enabled);
     Ok(Json(MaintenanceState { enabled: b.enabled }))
 }
 

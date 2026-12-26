@@ -258,6 +258,41 @@ async fn unlinking_clears_the_email_and_the_student_id_still_signs_in(pool: PgPo
     );
 }
 
+#[sqlx::test]
+async fn linking_and_unlinking_are_audited_by_account_id_only(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let a = seed_actors(&app).await;
+    let cookie = emailless_student(&app, &a, "11234567A").await;
+    let id = me(&app, &cookie).await["id"].as_str().unwrap().to_owned();
+    let state = start(&app, &cookie).await;
+    finish(&app, Some(&cookie), "ok:sub-a:audited@example.com", &state).await;
+    let state = start(&app, &a.student).await;
+    let refused = finish(
+        &app,
+        Some(&a.student),
+        "ok:sub-a:audited@example.com",
+        &state,
+    )
+    .await;
+    assert!(location(&refused).contains("link_error=email_in_use"));
+    let res = send(
+        &app,
+        json_req("DELETE", "/api/me/google-link", Some(&cookie), None),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT action, actor_id::text, target_email FROM audit_logs
+         WHERE action IN ('link_google', 'unlink_google') ORDER BY created_at, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expected = |action: &str| (action.to_owned(), id.clone(), id.clone());
+    assert_eq!(rows, [expected("link_google"), expected("unlink_google")]);
+}
+
 /// Google 暫時連不上的身分供應者。
 struct UnreachableIdentity;
 

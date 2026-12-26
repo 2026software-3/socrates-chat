@@ -140,6 +140,8 @@ POST /api/notifications/{id}/read	-	yes	yes	-
 GET /api/parts	-	yes	-	-
 POST /api/parts/{id}/purchase	-	yes	-	-
 GET /api/points	-	yes	-	-
+GET /api/points/daily	-	yes	-	-
+GET /api/points/history	-	yes	-	-
 DELETE /api/students/{email}	-	-	yes	yes
 PUT /api/students/{id}/student-number	-	-	yes	yes
 GET /api/summaries	-	-	yes	yes

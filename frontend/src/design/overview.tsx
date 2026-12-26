@@ -26,7 +26,7 @@ import { Alert } from '@/components/vedute/alert'
 import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
 import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
-import { EditionRow } from '@/components/vedute/edition-row'
+import { EditionRow, EditionRowSkeleton } from '@/components/vedute/edition-row'
 import { Field } from '@/components/vedute/field'
 import { Meta } from '@/components/vedute/meta'
 import { Pagination } from '@/components/vedute/pagination'
@@ -42,6 +42,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/ta
 import { Textarea } from '@/components/vedute/textarea'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { WorkRow, WorkRowSkeleton } from '@/components/vedute/work-row'
+import cover from '@/assets/plate-2-sm.webp'
+import { ActivityExamples, OverlayExamples } from './examples'
+import { ShellPreview } from './shell-preview'
 
 const pageLabels = {
   navigation: '教室頁碼',
@@ -98,6 +101,10 @@ export function DesignOverview() {
           <Button variant="icon" aria-label="編輯"><Pencil aria-hidden="true" /></Button>
           <Button variant="icon" aria-label="無法編輯" disabled><Pencil aria-hidden="true" /></Button>
           <Button disabled>儲存中…</Button>
+          <Button variant="quiet" disabled>無法取消</Button>
+          <Button variant="ghost" disabled>無法返回</Button>
+          <Button variant="link" disabled>無法查看</Button>
+          <Button variant="destructive" disabled>無法刪除</Button>
         </div>
       </section>
 
@@ -110,13 +117,29 @@ export function DesignOverview() {
             <Switch label="每日摘要" disabled />
             <Switch label="活動提醒" defaultChecked disabled />
             <Switch label="公開反思" locked />
+            <Switch label="自動翻譯" icon={Languages} defaultChecked />
           </div>
         </section>
 
         <section className="grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="fields">
-          <h2 id="fields" className="type-h3">表單</h2>
+          <h2 id="fields" className="type-h3">單行輸入</h2>
+          <Field label="標題" defaultValue="自由與責任" description="最多 30 字。" />
+          <Field label="代碼" defaultValue="A01" disabled />
           <Field label="活動名稱" placeholder="輸入活動名稱" error="請填寫活動名稱。" />
+        </section>
+
+        <section className="grid content-start gap-3 border-t border-ink-faint pt-3" aria-labelledby="selects">
+          <h2 id="selects" className="type-h3">下拉選單</h2>
           <Select label="教室" placeholder="選擇教室" options={classrooms} />
+          <Select label="課題" placeholder="選擇課題" options={[{ value: 'a', label: '公平' }]} error="請選擇課題。" />
+          <Select label="分組" placeholder="尚無分組" options={[]} />
+          <Select label="篩選" inset defaultValue="a" disabled options={classrooms} />
+        </section>
+
+        <section className="grid content-start gap-3 border-t border-ink-faint pt-3" aria-labelledby="textareas">
+          <h2 id="textareas" className="type-h3">多行輸入</h2>
+          <Textarea label="反思" error="請填寫反思。" rows={2} />
+          <Textarea label="備註" defaultValue="已封存" disabled rows={2} />
           <Textarea label="討論說明" placeholder="輸入討論說明" rows={2} />
         </section>
       </div>
@@ -128,9 +151,11 @@ export function DesignOverview() {
             <TabsList aria-label="篩選活動">
               <TabsTrigger value="active">進行中</TabsTrigger>
               <TabsTrigger value="archived">已封存</TabsTrigger>
+              <TabsTrigger value="future" disabled>待開放</TabsTrigger>
             </TabsList>
             <TabsContent value="active">自由與責任</TabsContent>
             <TabsContent value="archived">沒有已封存的活動。</TabsContent>
+            <TabsContent value="future">尚未開放。</TabsContent>
           </Tabs>
         </section>
 
@@ -169,16 +194,20 @@ export function DesignOverview() {
         <Pagination page={page} pageCount={5} labels={pageLabels} onPageChange={setPage} />
       </section>
 
-      <section className="grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="notifications">
+      <section className="relative grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="notifications">
         <h2 id="notifications" className="type-h3">操作通知</h2>
         <div className="flex flex-wrap gap-2">
           <Button variant="quiet" onClick={() => notify('success')}>儲存活動</Button>
           <Button variant="quiet" onClick={() => notify('info')}>複製連結</Button>
           <Button variant="quiet" onClick={() => notify('error')}>顯示儲存失敗</Button>
         </div>
-        <Toast notification={notification} dismissLabel="關閉通知"
+        <Toast placement={notification?.kind === 'info' ? 'anchor' : 'viewport'}
+          notification={notification} dismissLabel="關閉通知"
           onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
       </section>
+
+      <OverlayExamples />
+      <ActivityExamples />
 
       <h2 className="type-h1 border-t border-ink pt-6">Vedute 版畫元件</h2>
 
@@ -190,7 +219,9 @@ export function DesignOverview() {
           <Stamp prefix="QVAEST." numeral={1} tone="caeruleum" />
           <Stamp prefix="TAV." numeral={10} tone="paper" />
           <Stamp prefix="QVAEST." numeral={3} tone="caeruleum" size="sm" />
+          <Stamp prefix="CLASSIS" numeral={4} size="md" />
           <StampSkeleton />
+          <StampSkeleton size="sm" />
         </div>
       </section>
 
@@ -205,6 +236,7 @@ export function DesignOverview() {
           <div className="grid content-start gap-3">
             <StageScale variant="compact" round={3} roundLabel="回合 3" labels={stageLabels} ariaLabel="精簡階段進度" />
             <StageScale variant="compact" round={9} roundLabel="回合 9" labels={stageLabels} ariaLabel="精簡論證進度" />
+            <StageScale variant="compact" round={15} roundLabel="回合 15" labels={stageLabels} ariaLabel="精簡挑戰進度" />
             <SkeletonRegion loadingLabel="正在載入階段刻度" className="grid gap-2">
               <StageScaleSkeleton showRound />
               <StageScaleSkeleton variant="compact" showRound />
@@ -327,6 +359,9 @@ export function DesignOverview() {
               </Button>
             }
           />
+          <DirectoryRow variant="topic" tone="inactive" title="已停用的題目"
+            stamp={<Stamp prefix="QVAEST." numeral={2} tone="paper" />}
+            actions={<Button disabled>暫停練習</Button>} />
           <SkeletonRegion loadingLabel="正在載入目錄列" className="grid gap-3">
             <DirectoryRowSkeleton variant="status" showStage />
             <DirectoryRowSkeleton variant="topic" />
@@ -438,6 +473,7 @@ export function DesignOverview() {
           <BookCover size="sm" />
           <BookCover size="md" />
           <BookCover size="lg" placeholderLabel="封面" />
+          <BookCover size="md" src={cover} alt="廣場版畫封面" />
           <BookCoverSkeleton size="md" />
         </div>
         <div className="grid gap-3">
@@ -530,7 +566,11 @@ export function DesignOverview() {
               actions={<Button variant="icon" aria-label="查看理想國版本"><Eye aria-hidden="true" /></Button>}
             />
           </WorkRow>
-          <SkeletonRegion loadingLabel="正在載入共用書庫" className="grid gap-3">
+          <EditionRow title="待補書目" tone="pending" language="中文" />
+          <SkeletonRegion loadingLabel="正在載入共用書庫">
+            <EditionRowSkeleton />
+          </SkeletonRegion>
+          <SkeletonRegion loadingLabel="正在載入作品" className="grid gap-3">
             <WorkRowSkeleton editionsCount={1} />
           </SkeletonRegion>
         </div>
@@ -572,12 +612,21 @@ export function DesignOverview() {
                 { label: '立場乙', value: 0 },
               ]}
             />
+            <StackBar ariaLabel="分組結果" className="bg-paper p-2" onPaper segments={[
+              { label: '甲', value: 4, tone: 'caeruleum-hatch' },
+              { label: '乙', value: 3, tone: 'ochra-hatch' },
+              { label: '丙', value: 2, tone: 'aerugo-hatch' },
+              { label: '其他', value: 1, tone: 'ink-hatch' },
+              { label: '錯誤', value: 1, tone: 'error' },
+            ]} />
             <SkeletonRegion loadingLabel="正在載入比例長條">
+              <StackBarSkeleton size="sm" showLegend={false} />
               <StackBarSkeleton legendCount={3} />
             </SkeletonRegion>
           </div>
         </div>
       </section>
+      <ShellPreview />
     </main>
   )
 }

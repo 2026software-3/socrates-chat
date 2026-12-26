@@ -324,7 +324,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             ref={endedSummary}
             tabIndex={-1}
             aria-label={t('chat.end.summary')}
-            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:max-w-262 lg:flex-row lg:items-start lg:py-10"
+            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:grid lg:max-w-262 lg:grid-cols-[minmax(0,1fr)_--spacing(94)] lg:items-start lg:py-10"
           >
             <SummaryPanel
               conversationId={detail.id}
@@ -340,13 +340,13 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               maxPollMs={maxPollMs}
               onReadyChange={setSummaryReady}
             />
-            <div className="flex min-w-0 flex-col gap-3 lg:w-94 lg:shrink-0">
-              {summaryReady ? (
-                <>
-                  <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} />
-                  <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} />
-                </>
-              ) : null}
+            {summaryReady ? (
+              <>
+                <div className="min-w-0 empty:hidden"><RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} /></div>
+                <div className="min-w-0 empty:hidden lg:col-span-2"><RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /></div>
+              </>
+            ) : null}
+            <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
               <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
                 <Eye aria-hidden />{t('chat.summary.reviewConversation')}
               </VeduteButton>
@@ -361,7 +361,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               ) : null}
               {report}
               {summaryReady ? (
-                <VeduteButton asChild variant="primary" className="w-full">
+                <VeduteButton asChild variant="primary" className="w-full lg:w-auto">
                   <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
                 </VeduteButton>
               ) : null}

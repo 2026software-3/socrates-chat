@@ -189,9 +189,9 @@ export const pages = [
       {
         name: 'S07 點數紀錄',
         match: /^S07 /,
-        route: null,
-        feature: null,
-        tests: [],
+        route: '/tasks',
+        feature: 'features/tasks/points-history.tsx',
+        tests: ['features/tasks/points-history.test.tsx'],
         issue: 999,
       },
       {
