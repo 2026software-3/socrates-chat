@@ -8,6 +8,8 @@ import { InfoHint } from '@/components/vedute/info-hint'
 import { MoreMenu } from '@/components/vedute/more-menu'
 import { IconPopover } from '@/components/vedute/popover'
 import { SkeletonRegion } from '@/components/vedute/skeleton'
+import dailyIcon from '@/assets/task-icons/daily_dialogue.svg'
+import weeklyIcon from '@/assets/task-icons/weekly_practice.svg'
 import { TaskCard, TaskCardSkeleton, TaskProgress } from '@/components/vedute/task-card'
 
 export function OverlayExamples() {
@@ -86,13 +88,13 @@ export function ActivityExamples() {
         <h2 id="tasks" className="type-h3">任務與進度</h2>
         <TaskProgress label="任務進度" value={2} total={3} />
         <div className="grid gap-3 md:grid-cols-2">
-          <TaskCard {...reward} title="完成討論" progress="1 / 2" state="incomplete" disabled statusLabel="未完成" />
-          <TaskCard {...reward} title="完成反思" progress="1 / 1" state={claimed ? 'claimed' : 'ready'}
+          <TaskCard {...reward} icon={dailyIcon} title="完成討論" progress="1 / 2" state="incomplete" disabled statusLabel="未完成" />
+          <TaskCard {...reward} icon={dailyIcon} title="完成反思" progress="1 / 1" state={claimed ? 'claimed' : 'ready'}
             disabled={claimed} statusLabel={claimed ? '已領取' : '可領取'} />
-          <TaskCard {...reward} title="加入教室" progress="1 / 1" state="claimed" disabled statusLabel="已領取" />
+          <TaskCard {...reward} icon={dailyIcon} title="加入教室" progress="1 / 1" state="claimed" disabled statusLabel="已領取" />
           <SkeletonRegion loadingLabel="正在載入任務"><TaskCardSkeleton /></SkeletonRegion>
         </div>
-        <TaskCard {...reward} row title="每週練習" progress="3 / 3" state="ready" disabled
+        <TaskCard {...reward} row icon={weeklyIcon} title="每週練習" progress="3 / 3" state="ready" disabled
           actionLabel="領取中…" statusLabel="處理中" />
       </section>
     </>

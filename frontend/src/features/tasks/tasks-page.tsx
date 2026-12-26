@@ -12,6 +12,7 @@ import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
 import { PointsHistory } from './points-history'
+import { taskIcon } from './task-icon'
 import { taskNameKey } from './task-name'
 import { AchievementsPreview } from './task-previews'
 
@@ -77,6 +78,7 @@ function TaskGroup({ period, tasks, busy, claimDisabled, onClaim }: {
         {tasks.map((task) => (
           <TaskCard key={task.id}
             row={asRows}
+            icon={taskIcon(task.id)}
             title={t(taskNameKey(task))}
             progress={t(`tasks.progress.${task.condition}`, { current: numbers.format(Math.min(task.progress, task.goal)), goal: numbers.format(task.goal) })}
             reward={t('tasks.reward', { points: numbers.format(task.reward) })}
