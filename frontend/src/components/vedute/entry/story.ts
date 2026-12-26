@@ -26,6 +26,8 @@ export type Story = ReturnType<typeof startStory>
 
 /** 時間軸上表單完全出現、可以操作的位置 */
 const READY = 0.915
+/** 按箭頭依序停下的地方：每一句話、走過的地圖、登入 */
+const STOPS = [14, 21.5, 29.5, 37, 44.5, 52, 59.5, 73.5, 94]
 const ease = (x: number) => x * x * (3 - 2 * x)
 const clamp = (low: number, high: number, value: number) => Math.max(low, Math.min(high, value))
 const mix = (from: number, to: number, part: number) => from + (to - from) * part
@@ -40,6 +42,7 @@ const opening = {
   plate: 1, blank: 0, // 句點外面：黑版，或空白的紙
   rim: 0, ring: 0, ringR: 0, // 句點的墨邊；紅粉筆的外圈畫了幾成、半徑
   outside: 0.4, plan: 1, sky: 0, // 句點外的景多清楚；是不是平面圖；天空
+  hush: 0, // 平面圖上，文字後面的建築淡掉幾成
   up: 0, near: 1, // 所有建築一起立起來；只有句點附近的立起來
   route: 0, live: 0, // 紅粉筆的路走到第幾成；登入的地圖能不能指
 }
@@ -140,20 +143,20 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     print.uSky.value = v.sky
     print.uRoute.value = v.route
     print.uPlan.value = model.uPlan.value = v.plan
+    print.uHush.value = Math.max(1 - v.plan, v.hush)
     model.uShadowOn.value = 1 - v.plan
     print.uFar.value = 1 - 0.85 * v.plan
     print.uPitch.value = phone() ? 4.4 : clamp(4.4, 5.6, W / 300)
     print.uLine.value = phone() ? 0.9 : 1
     if (onPaper) print.uClear.value.set(0, 0, 0, 0)
-    else if (sideBySide()) print.uClear.value.set(0.17, 0.5, 0.36, 0.42)
+    else if (sideBySide()) print.uClear.value.set(0.17 + 0.05 * v.hush * v.plan, 0.5, 0.36 + 0.08 * v.hush * v.plan, 0.42)
     else print.uClear.value.set(0.4, talkTop / H, 0.8, 0.2)
     veduta.render(time)
 
-    // 圓窗碰到左上角的名稱時，頁首就換成紙條，字不會淺色疊淺色
-    const brand = sideBySide() || W >= 700 ? 360 : 190
-    const met = !onPaper && r > Math.hypot(disc.x - brand, disc.y - 48)
-    root.toggleAttribute('data-lit', onPaper || met)
-    root.toggleAttribute('data-strip', met || r > W * 0.92 || (phone() && onPaper))
+    // 整個畫面都是景時，頁首才換成紙條；句點只是經過時由 entry.css 反色
+    const strip = (!quick && r > W * 0.92) || (phone() && onPaper)
+    root.toggleAttribute('data-lit', onPaper || strip)
+    root.toggleAttribute('data-strip', strip)
     showPlace(pointing && v.live ? placeAt(veduta) : null)
   }
 
@@ -256,11 +259,11 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       const { at, vars } = rail(keys)
       tl.to(shot, vars, at)
     }
-    const hero = find('hero'), cue = find('cue'), sample = find('sample'), whole = find('full'), banner = whole.querySelector('h2')!
+    const hero = find('hero'), cue = find('cue'), whole = find('full'), banner = whole.querySelector('h2')!
     const [say1, ask1, say2, ask2, say3, ask3, say4] = [...root.querySelectorAll('.entry-say')] as [Element, Element, Element, Element, Element, Element, Element]
 
     gsap.set([hero, cue], { opacity: 1 })
-    tl.to(hero, { opacity: 0, x: -30, duration: 2.6, ease: 'power1.in' }, 0.5).to(cue, { opacity: 0, duration: 1.2 }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
+    tl.to(hero, { opacity: 0, x: -30, duration: 2.6, ease: 'power1.in' }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
 
     // 1 問號收成一點，沿著地圖上的路走，經過的建築立起來
     tl.to(v, { hookFrom: 1, duration: 8, ease: 'power1.inOut' }, 1.5)
@@ -268,7 +271,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     tl.to(v, { r: place.dot * 1.55, duration: 9, ease: 'sine.inOut' }, 7)
     const map2 = side ? map : { ...map, oy: small ? -0.12 : -0.13 } // 直放時標題走了，地圖往上補
     if (!side) tl.to(shot, { oy: map2.oy, duration: 10, ease: 'sine.inOut' }, 4)
-    tl.fromTo(sample, { opacity: 0 }, { opacity: 1, duration: 1.5 }, 12).to(sample, { opacity: 0, duration: 1.5 }, 60)
+    tl.to(v, { hush: 1, duration: 4 }, 7)
     beat(say1, 11, 17)
     beat(ask1, 18.5, 25)
 
@@ -316,7 +319,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     tl.to(v, { up: 0, near: 0, duration: 7, ease: 'power2.inOut' }, 78.5).to(v, { plan: 1, duration: 5 }, 80)
       .to(v, { ...end, duration: 9.5, ease: 'power3.inOut' }, 77.5).to(v, { rim: place.rim, duration: 5, ease: 'power2.out' }, 83)
       .fromTo(login, { opacity: 0, x: side ? 28 : 0, y: side ? 0 : 24 }, { opacity: 1, x: 0, y: 0, duration: 3.4, ease: 'power2.out' }, 85.5)
-      .set(v, { live: 1 }, 88).set({}, {}, 94)
+      .to(cue, { autoAlpha: 0, duration: 2 }, 80).set(v, { live: 1 }, 88).set({}, {}, 94)
 
     timeline = tl
     trigger = ScrollTrigger.create({
@@ -351,12 +354,38 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   const focusToggle = () => root.querySelector<HTMLElement>('.entry-toggle')?.focus({ preventScroll: true })
 
+  // ---- 箭頭：捲到下一段；連按就接著往後，自己捲動就停下 ----
+
+  let glide: gsap.core.Tween | null = null, heading = 0
+
+  function next() {
+    if (phase !== 'story' || quick) return
+    const now = glide ? heading : trigger.progress * timeline.duration()
+    heading = STOPS.find((stop) => stop > now + 1) ?? timeline.duration()
+    glide?.kill()
+    const scroll = { y: window.scrollY }, y = mix(trigger.start, trigger.end, heading / timeline.duration())
+    glide = gsap.to(scroll, {
+      y, duration: 1.8, ease: 'sine.inOut',
+      onUpdate: () => window.scrollTo(0, scroll.y),
+      onComplete: () => {
+        glide = null
+        if (heading === STOPS.at(-1)) focusForm() // 箭頭收起了，焦點接到表單
+      },
+    })
+  }
+
+  function stopGlide() {
+    glide?.kill()
+    glide = null
+  }
+
   function enter({ instant = false, focus = true } = {}) {
     if (phase === 'end') return focusForm() // 已經捲到登入
     setPhase('login')
     page.classList.add('entry-held')
     if (focus && !login.contains(document.activeElement)) focusForm()
     if (quick) return void quick.timeScale(1).play() // 退到一半又按登入
+    stopGlide()
     trigger.getTween()?.pause()
     hello?.progress(1)
     const { full, end, rim } = place
@@ -389,6 +418,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   /** 視窗大小改變：放掉短動畫，重建故事，再回到原來的地方 */
   function rebuild(keepScroll: boolean) {
     const atLogin = phase === 'login', { progress } = trigger
+    stopGlide()
     quick?.kill()
     quick = null
     trigger.kill()
@@ -469,7 +499,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   // ---- 游標與觸控 ----
 
-  const onControls = (event: Event) => event.target instanceof Element && !!event.target.closest('.entry-top, .entry-login > *')
+  const onControls = (event: Event) => event.target instanceof Element && !!event.target.closest('.entry-top, .entry-cue, .entry-login > *')
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse') return
     const blocked = onControls(event)
@@ -501,7 +531,9 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   window.addEventListener('scroll', () => {
     if (window.scrollY > 4 && trigger.progress < 0.95) pointer.last = -Infinity
   }, passive)
+  for (const name of ['wheel', 'touchmove'] as const) window.addEventListener(name, stopGlide, passive)
   window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') stopGlide()
     if (event.key === 'Escape') back()
   }, listen)
 
@@ -524,8 +556,10 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
 
   return {
     toggle: () => (phase === 'login' ? back() : enter()),
+    next,
     dispose() {
       life.abort()
+      stopGlide()
       grown.disconnect()
       window.clearTimeout(lost)
       window.clearTimeout(release)

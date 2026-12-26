@@ -58,6 +58,34 @@ test.describe('入口的動態版', () => {
     await expect(account(page)).toBeInViewport()
   })
 
+  test('按箭頭一段一段往下，最後停在登入表單', async ({ page }) => {
+    const down = page.getByRole('button', { name: '往下看下一段' })
+    const lines = page.locator('.entry-say')
+    await down.click()
+    await expect(lines.nth(0)).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await down.click()
+    await expect(lines.nth(1)).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(lines.nth(0)).toHaveCSS('opacity', '0')
+
+    for (let i = 0; i < 7; i++) await down.click() // 連按就接著往後
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
+    await expect(down).toBeHidden({ timeout: 30_000 })
+    await expect(account(page)).toBeFocused()
+  })
+
+  test('句點跟著游標經過頁首時，頁首不會換成紙條', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '手機與平板沒有游標')
+    await page.evaluate(() => {
+      const root = document.querySelector('.entry')!
+      new MutationObserver(() => root.setAttribute('data-stripped', '')).observe(root, { attributeFilter: ['data-strip'] })
+    })
+    for (let i = 0; i < 30; i++) { // 等開場寫完問號，句點再慢慢跟上游標
+      await page.mouse.move(360 + (i % 2), 90)
+      await page.clock.runFor(200)
+    }
+    await expect(entry(page)).not.toHaveAttribute('data-stripped')
+  })
+
   test('填到一半往回捲：表單收起時焦點跟著離開，填好的內容還在', async ({ page }) => {
     const scrollTo = (part: number) => page.evaluate((k) => window.scrollTo(0, (document.documentElement.scrollHeight - window.innerHeight) * k), part)
     const login = page.locator('.entry-login')

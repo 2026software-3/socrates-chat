@@ -95,7 +95,7 @@ uniform sampler2D uScene, uDepth, uPlanMap, uGuide;
 uniform vec2 uSize; uniform float uScale, uTime; // 畫布大小（實際像素）、像素比
 uniform mat4 uUnproject; uniform vec3 uEye; uniform float uTan;
 uniform float uPitch, uLine; // 線距與線寬（CSS 像素）
-uniform float uPlan, uSky, uFar, uOutside, uPlate, uBlank, uRim, uRoute;
+uniform float uPlan, uHush, uSky, uFar, uOutside, uPlate, uBlank, uRim, uRoute;
 uniform vec4 uGuideBox; uniform float uGuideOn;
 uniform vec3 uDisc; uniform vec3 uHook; uniform vec2 uHookPart; uniform vec2 uRing; // 句點、問號的鉤、外圈（半徑、畫了幾成）
 uniform vec4 uClear; // 文字後面留白的橢圓
@@ -186,7 +186,7 @@ void main() {
     ink = max(ink, strokes(dot(P, a3), dot(P, a2), grad.z, uLine * 2.1 * smoothstep(.62, 1.05, dark), 9.));
     if (kind == 4) ink = max(ink, .9 * mix(uOutside, 1., window));
     ink = max(ink, smoothstep(.3, .62, tone) * uPlan * (kind != 6 ? smoothstep(1., 1.3, tone) : 1.));
-    ink *= 1. - .9 * uPlate * quiet * (1. - uPlan);
+    ink *= 1. - .9 * uPlate * quiet * uHush;
   } else { // 天空：橫線順著雲的邊彎
     vec2 q = vec2(uv.x * uSize.x / uSize.y, uv.y);
     float c1 = cloudy(q * vec2(2.1, 4.2) + vec2(uTime * .006, 0.)), c2 = cloudy(q * vec2(4.4, 9.) + 3.);

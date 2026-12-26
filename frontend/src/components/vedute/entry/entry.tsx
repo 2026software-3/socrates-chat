@@ -1,3 +1,4 @@
+import { ArrowDown } from 'lucide-react'
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import agora from '@/assets/entry/agora.webp'
 import { useT } from '@/i18n'
@@ -121,9 +122,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
               <h2><Lines text={t('entry.title')} /></h2>
               <p>{t('entry.lead')}</p>
             </div>
-            <p className="entry-beat entry-cue"><span>{t('entry.cue')}</span></p>
             <section className="entry-talk" aria-label={t('entry.sample')}>
-              <p className="entry-beat entry-sample">{t('entry.sample')}</p>
               <ol>
                 {LINES.map(([who, line]) => (
                   <li key={line} className="entry-beat entry-say" data-who={who === 'entry.you' ? 'you' : 'socrates'}>
@@ -134,6 +133,9 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
               </ol>
             </section>
             <div className="entry-beat entry-full"><h2><Lines text={t('entry.map')} /></h2></div>
+            <button type="button" className="entry-beat entry-cue" aria-label={t('entry.cue')} onClick={() => storyRef.current?.next()}>
+              <ArrowDown aria-hidden="true" strokeWidth={1.5} />
+            </button>
           </div>
           <ul className="entry-places" aria-label={t('entry.places')}>
             {places.map((name) => (
