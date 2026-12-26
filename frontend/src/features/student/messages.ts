@@ -4,6 +4,7 @@ export const studentMessages = defineMessages({
   'zh-TW': {
     'student.activities.next': '下一步',
     'student.activities.nextDue': '下一步・還有 {days} 天截止',
+    'student.activities.nextDueToday': '下一步・今天截止',
     'student.activities.open': '進行中',
     'student.activities.upcoming': '尚未開放',
     'student.activities.ended': '已結束',
@@ -76,6 +77,7 @@ export const studentMessages = defineMessages({
   en: {
     'student.activities.next': 'Next up',
     'student.activities.nextDue': 'Next up · days until deadline: {days}',
+    'student.activities.nextDueToday': 'Next up · due today',
     'student.activities.open': 'In progress',
     'student.activities.upcoming': 'Not yet open',
     'student.activities.ended': 'Ended',
@@ -148,6 +150,7 @@ export const studentMessages = defineMessages({
   es: {
     'student.activities.next': 'Siguiente paso',
     'student.activities.nextDue': 'Siguiente paso · días hasta el plazo: {days}',
+    'student.activities.nextDueToday': 'Siguiente paso · vence hoy',
     'student.activities.open': 'En curso',
     'student.activities.upcoming': 'Aún no disponible',
     'student.activities.ended': 'Finalizadas',

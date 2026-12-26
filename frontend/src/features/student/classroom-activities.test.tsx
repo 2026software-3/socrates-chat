@@ -252,6 +252,23 @@ it('recommends the nearest unfinished deadline and distinguishes unavailable his
   expect(await screen.findByRole('tooltip')).toHaveTextContent('目前無法取得完整的已結束活動清單。')
 })
 
+it.each([
+  // 用日曆日計算：離截止 41 天又幾小時是 41 天，不進位成 42 天
+  ['2026-12-26T15:49:00', '2027-02-05T18:00:00', '下一步・還有 41 天截止', /・還有 41 天$/],
+  ['2026-12-26T23:00:00', '2026-12-27T08:00:00', '下一步・還有 1 天截止', /・還有 1 天$/],
+  ['2026-12-26T09:00:00', '2026-12-26T18:00:00', '下一步・今天截止', /・今天截止$/],
+])('counts the same calendar days in the next card and the list (%s to %s)', (now, closesAt, card, row) => {
+  vi.useFakeTimers({ now: new Date(now), toFake: ['Date'] })
+  try {
+    mockMe(makeMe({ student: true }))
+    renderApp(<ClassroomActivityList activities={[activity('合成活動', { closes_at: new Date(closesAt).toISOString() })]} onStart={vi.fn()} />)
+    expect(within(screen.getByRole('region', { name: '下一步' })).getByText(card)).toBeInTheDocument()
+    expect(within(screen.getByRole('tabpanel')).getByText(row)).toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('shows a locked upcoming activity, hides drafts and individually archived activities, and protects ended actions', async () => {
   server.use(http.get('/api/conversations', () => HttpResponse.json({ items: [], next_cursor: null })))
   const ended = activity('已截止的討論', { status: 'closed' })
