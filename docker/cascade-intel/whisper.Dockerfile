@@ -1,5 +1,5 @@
 # cascade 的 ASR（Intel NPU 版）：OpenVINO GenAI 的 Whisper small int8，由 whisper_ov_server.py 提供。
-# 適用 Intel Core Ultra（Panther Lake）的 NPU；容器要掛 /dev/accel，使用者需在 render 群組。
+# 適用 Intel Core Ultra（Panther Lake）的 NPU；容器要掛 /dev/accel，並以 group_add 加入主機的 render 群組。
 # 基底與主機同為 Ubuntu 26.04，使用者空間驅動（Level Zero／NPU）版本才會和主機核心驅動相容。
 # 模型權重不放進映像：HF 快取以 volume 掛入。
 FROM ubuntu:26.04
@@ -22,6 +22,16 @@ RUN uv pip install --no-cache \
     "av>=14,<20" numpy opencc-python-reimplemented==0.1.7 \
     faster-whisper==1.2.1
 
+# 以非 root 的 app（UID 1000，與 docker/cascade 相同）執行。Ubuntu 映像內建的 ubuntu 帳號占用 1000，先移除。
+# 模型與編譯快取放 /cache（掛 volume）；先建好目錄並給 app，新的 volume 才會沿用這個擁有者。
+# 既有 volume 由 root 建立時要先改擁有者，見 docs/ops/ntnu-ops.md §13「語音映像改成非 root」。
+ENV XDG_CACHE_HOME=/cache HF_HOME=/cache/huggingface
+RUN userdel --remove ubuntu \
+    && useradd --uid 1000 --create-home app \
+    && install -d -o app -g app /cache /cache/huggingface
+
 WORKDIR /app
-COPY scripts/whisper_text.py scripts/whisper_echo.py docker/cascade-intel/whisper_ov_server.py /app/
+# 不沿用來源檔的權限：部署腳本的 umask 讓檔案變成 0600，app 就讀不到
+COPY --chmod=0644 scripts/whisper_text.py scripts/whisper_echo.py docker/cascade-intel/whisper_ov_server.py /app/
+USER app
 CMD ["python", "whisper_ov_server.py"]
