@@ -12,7 +12,7 @@ use crate::{
 use super::*;
 
 const FIXTURES: &str = include_str!("../../../eval/cases/f14_1_cases.json");
-const EVALUATOR_VERSION: &str = "f14.1-eval-v7";
+const EVALUATOR_VERSION: &str = "f14.1-eval-v8";
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -161,6 +161,13 @@ fn cases() -> Vec<Case> {
                 "A relevant catalog book only has a title and content search is available. Request candidate 0 in content_requests before giving a final reason. Do not fabricate book contents or substitute a proposal for the content request.",
             ),
             (
+                "sufficient_description",
+                vec![student(&fixture.fairness)],
+                vec![&fixture.distribution],
+                None,
+                "Pick the relevant book. The description supports a specific connection to the student’s idea. Leave content_requests empty even though no teacher note or saved excerpt is provided.",
+            ),
+            (
                 "teacher_note",
                 vec![student(&fixture.fairness)],
                 vec![&fixture.distribution],
@@ -231,6 +238,7 @@ fn cases() -> Vec<Case> {
                 Some(Proposal {
                     title: fixture.title_only.clone(),
                     author: "Synthetic Author".into(),
+                    ..Default::default()
                 })
             } else {
                 None
@@ -252,7 +260,8 @@ fn cases() -> Vec<Case> {
                 if phase == Phase::External {
                     ProposalMode::Conditional
                 } else {
-                    ProposalMode::default()
+                    // These single-call fixtures evaluate combined selection and nomination.
+                    ProposalMode::Active
                 },
             )
             .unwrap();
@@ -299,7 +308,7 @@ fn fixture_book(title: &str, description: Option<&str>, language: &str) -> Candi
 #[test]
 fn evaluation_cases_build_production_requests_in_each_language() {
     let cases = cases();
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 45);
     for case in cases {
         assert_eq!(case.request.input["context"]["language"], case.language);
         assert!(case.request.input["context"]["dialogue"].is_array());
@@ -491,7 +500,8 @@ fn proposals_reject_masked_information_and_unsafe_query_fields() {
         assert!(
             Proposal {
                 title: title.into(),
-                author: "Synthetic Author".into()
+                author: "Synthetic Author".into(),
+                ..Default::default()
             }
             .query()
             .is_err()
@@ -500,7 +510,8 @@ fn proposals_reject_masked_information_and_unsafe_query_fields() {
     assert!(
         Proposal {
             title: "Synthetic book".into(),
-            author: "a@example.test".into()
+            author: "a@example.test".into(),
+            ..Default::default()
         }
         .query()
         .is_err()
@@ -508,7 +519,8 @@ fn proposals_reject_masked_information_and_unsafe_query_fields() {
     assert!(
         Proposal {
             title: "x".repeat(241),
-            author: "Synthetic Author".into()
+            author: "Synthetic Author".into(),
+            ..Default::default()
         }
         .query()
         .is_err()
@@ -596,10 +608,25 @@ fn external_titles_normalize_script_and_complete_sets_only() {
 }
 
 #[test]
+fn skip_derivatives_only_for_original_book_queries() {
+    for (title, guide) in [
+        ("人類理解研究", "解析大卫·休谟人类理解研究"),
+        ("Choice", "Study Guide to Choice"),
+        ("La libertad", "Resumen de La libertad"),
+        ("正義", "正義：摘要導讀"),
+    ] {
+        assert!(!possible_search_title(title, guide));
+        assert!(possible_search_title(guide, guide));
+    }
+    assert!(possible_search_title("正義", "正義：一場思辨之旅"));
+}
+
+#[test]
 fn title_variants_are_distinct_and_use_only_public_metadata() {
     let original = Proposal {
         title: "《人類理解論》".into(),
         author: "John Locke".into(),
+        ..Default::default()
     };
     let resolution = super::super::verification::Resolution::original(original.clone());
     assert_eq!(
@@ -622,6 +649,7 @@ fn title_variants_are_distinct_and_use_only_public_metadata() {
     let unsafe_title = Proposal {
         title: "https://example.test".into(),
         author: "合成作者".into(),
+        ..Default::default()
     };
     assert!(lookup_queries(&resolution, &unsafe_title, true).is_err());
 }
@@ -663,7 +691,19 @@ fn weighted_selection_combines_sources_after_relevance_and_language() {
             .get("score")
             .is_none()
     );
-    assert_eq!(ProposalMode::default(), ProposalMode::Active);
+}
+
+#[test]
+fn default_proposals_run_separately_from_catalog_selection() {
+    let mode = ProposalMode::default();
+    assert_eq!(mode, ProposalMode::Parallel);
+    assert!(mode.separate());
+    assert!(
+        mode.instruction(false)
+            .contains("Select catalog books only")
+    );
+    assert!(mode.instruction(true).contains("Independently propose"));
+    assert_eq!("active".parse(), Ok(ProposalMode::Active));
 }
 
 #[test]
@@ -746,4 +786,59 @@ fn writing_requires_one_valid_invitation_per_final_id() {
     .unwrap();
     assert_eq!(books[0].reason, "Book 0");
     assert_eq!(books[1].reason, "Book 1");
+}
+
+#[test]
+fn shortlisted_passages_keep_qualifications_roles_and_book_identity_after_ranking() {
+    for (lang, assistant, reply, claim) in [
+        (
+            "zh-TW",
+            "資助應該只看成績嗎？",
+            "我反對。",
+            "能否繼續學習取決於資源，不能只看成績。",
+        ),
+        (
+            "en",
+            "Should grades alone decide?",
+            "I disagree.",
+            "Access depends on resources, not just grades.",
+        ),
+        (
+            "es",
+            "¿Bastan las notas?",
+            "No estoy de acuerdo.",
+            "El acceso depende de los recursos, no solo de las notas.",
+        ),
+    ] {
+        let mut candidates = vec![
+            fixture_book("A", Some("unrelated"), lang),
+            fixture_book("B", Some("long description"), lang),
+        ];
+        for c in &mut candidates {
+            c.teacher_recommended = false;
+            c.category = RecommendationCategory::GoogleBooks;
+        }
+        let text = format!(
+            "{}。{}{}。{}。",
+            "a".repeat(325),
+            claim,
+            "b".repeat(325),
+            "c".repeat(330)
+        );
+        candidates[1].editions[0].description = Some(text.clone());
+        let offered = vec![
+            vec![],
+            passages(&text).into_iter().map(str::to_owned).collect(),
+        ];
+        let choices:Choices=serde_json::from_value(json!({"picks":[{"id":"0","score":71},{"id":"1","score":92,"passage_ids":[1]}],"proposals":[]})).unwrap();
+        use_passages(&choices, &offered, &mut candidates);
+        let books = finalize(materialize(choices, &candidates).unwrap().0, lang);
+        let context = json!({"language":lang,"dialogue":[{"role":"assistant","content":assistant},{"role":"student","content":reply}]});
+        let req = writing_request(&context, &writing_candidates(&books)).unwrap();
+        assert_eq!(req.input["context"], context);
+        assert_eq!(req.input["candidates"][0]["title"], "B");
+        assert_eq!(req.input["candidates"][0]["description"], offered[1][1]);
+        assert!(offered[1][1].contains(claim));
+        assert_eq!(req.input["candidates"][1]["description"], "unrelated");
+    }
 }

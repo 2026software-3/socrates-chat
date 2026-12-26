@@ -122,6 +122,7 @@ POST /api/conversations/{id}/messages/{message_id}/edit	-	yes	-	-
 GET /api/conversations/{id}/radar	-	yes	-	-
 POST /api/conversations/{id}/radar/retry	-	yes	-	-
 GET /api/conversations/{id}/recommendations	-	yes	-	-
+POST /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations/retry	-	yes	-	-
 GET /api/conversations/{id}/stream	-	yes	-	-
 GET /api/conversations/{id}/summary	-	yes	-	-
