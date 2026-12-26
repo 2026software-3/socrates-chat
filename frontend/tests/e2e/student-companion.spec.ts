@@ -115,3 +115,54 @@ test('shows a read error and recovers with retry', async ({ page, loginAs }, tes
   await retry.click()
   await expect(page.getByRole('list', { name: '目前穿戴' })).toBeVisible()
 })
+
+/** Changes the language the way a student does; names are longer than in Chinese and stress the layout. */
+async function useLanguage(page: Page, value: 'en' | 'es') {
+  await page.getByRole('banner').getByRole('button', { name: '合成學生' }).click()
+  await page.getByLabel('語言', { exact: true }).selectOption(value)
+  await expect(page.locator('html')).toHaveAttribute('lang', value)
+  await page.keyboard.press('Escape')
+}
+
+test('keeps the Spanish category tabs inside the frame and shows the chosen one in full', async ({ page, loginAs }, testInfo) => {
+  await start(page, 'shop')
+  await loginAs('student')
+  await openCompanion(page, testInfo.project.name)
+  await page.getByRole('link', { name: '換裝', exact: true }).click()
+  await useLanguage(page, 'es')
+  const list = page.getByRole('tablist').filter({ hasText: 'Sombreros' })
+  const last = list.getByRole('tab', { name: 'Sombreros' })
+  await last.click()
+  const gaps = () => last.evaluate((tab) => {
+    const row = tab.closest('[role=tablist]')!
+    const frame = row.closest('.bg-paper')!.getBoundingClientRect()
+    const right = row.getBoundingClientRect().right
+    return { frame: frame.right - right, tab: right - tab.getBoundingClientRect().right }
+  })
+  await expect.poll(async () => (await gaps()).tab).toBeGreaterThanOrEqual(-1)
+  expect((await gaps()).frame).toBeGreaterThanOrEqual(0)
+})
+
+test('lines up the shop buttons when part names wrap to different heights', async ({ page, loginAs }, testInfo) => {
+  await start(page, 'shop')
+  await loginAs('student')
+  await openCompanion(page, testInfo.project.name)
+  await page.getByRole('link', { name: '商店', exact: true }).click()
+  await useLanguage(page, 'es')
+  const top = async (name: string) => (await page.getByRole('region', { name }).getByRole('button', { name: 'Probar' }).boundingBox())!.y
+  await expect(page.getByRole('region', { name: 'Túnica clásica' })).toBeVisible()
+  expect(Math.abs(await top('Túnica clásica') - await top('Túnica con ribete dorado'))).toBeLessThanOrEqual(1)
+})
+
+test('draws the area tab underline from the left unless motion is reduced', async ({ page, loginAs }, testInfo) => {
+  await start(page, 'shop')
+  await loginAs('student')
+  await openCompanion(page, testInfo.project.name)
+  const underline = (name: string) => page.getByRole('link', { name, exact: true }).and(page.locator('.vedute-area-tab'))
+    .evaluate((tab) => { const { scale, transitionDuration } = getComputedStyle(tab, '::after'); return { scale, transitionDuration } })
+  expect(await underline('換裝')).toEqual({ scale: '0 1', transitionDuration: '0s' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  expect((await underline('換裝')).transitionDuration).toBe('0.32s')
+  await page.getByRole('link', { name: '換裝', exact: true }).click()
+  await expect.poll(async () => (await underline('換裝')).scale).toBe('1')
+})

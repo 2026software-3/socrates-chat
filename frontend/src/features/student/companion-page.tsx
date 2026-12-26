@@ -57,13 +57,13 @@ function LookTabs({ ref, look, onLook, actions, children }: {
   const { t } = useI18n()
   return (
     <Tabs ref={ref} value={String(look)} onValueChange={(value) => onLook(Number(value))} className={`${frame} scroll-mt-20 gap-3 p-3 md:p-4`}>
-      <div className="flex flex-col items-center gap-3 md:flex-row md:justify-between">
+      <div className="flex flex-col items-center gap-3 md:flex-row md:flex-wrap md:justify-between">
         <TabsList aria-label={t('companion.looks')}>
           {outfitNumbers.map((number) => (
             <TabsTrigger key={number} value={String(number)}>{t('companion.look', { number })}</TabsTrigger>
           ))}
         </TabsList>
-        <div className="flex flex-wrap justify-center gap-2">{actions}</div>
+        <div className="flex flex-wrap justify-center gap-2 md:ml-auto">{actions}</div>
       </div>
       <TabsContent value={String(look)} className="space-y-3">{children}</TabsContent>
     </Tabs>
@@ -209,9 +209,11 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
       </LookTabs>
 
       <Tabs defaultValue="clothes" className="gap-0 border border-t-0 border-ink-faint bg-paper">
-        <TabsList aria-label={t('companion.categories')} className="mx-3">
-          {slots.map((slot) => <TabsTrigger key={slot} value={slot}>{t(categoryLabels[slot])}</TabsTrigger>)}
-        </TabsList>
+        <div className="flex px-3">
+          <TabsList aria-label={t('companion.categories')}>
+            {slots.map((slot) => <TabsTrigger key={slot} value={slot}>{t(categoryLabels[slot])}</TabsTrigger>)}
+          </TabsList>
+        </div>
         {slots.map((slot) => {
           const owned = parts.filter((part) => part.category === slot && canWear(part))
           return (
