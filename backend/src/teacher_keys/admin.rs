@@ -70,8 +70,9 @@ pub(crate) async fn list_keys(
             |(id, owner_email, provider, mask, status, status_at, created_at)| AdminKeyItem {
                 id,
                 owner_email,
-                provider_name: crate::ai::providers::find(&provider)
-                    .map_or_else(|| provider.clone(), |p| p.name.to_owned()),
+                provider_name: crate::books::search_keys::name(&provider)
+                    .unwrap_or(&provider)
+                    .to_owned(),
                 provider,
                 mask,
                 status,
