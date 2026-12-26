@@ -1,0 +1,53 @@
+@reference "../../index.css";
+
+/* Coins fly from the pressed button to the balance; the claimed card takes its stamp. */
+.vedute-claim-effect {
+  @apply pointer-events-none fixed inset-0 z-50 overflow-hidden;
+}
+
+.vedute-claim-coin {
+  @apply absolute -mt-3 -ml-3 size-6;
+  opacity: 0;
+  animation: vedute-claim-coin-x 0.8s var(--delay) cubic-bezier(0.5, 0, 0.8, 0.6) both;
+}
+
+.vedute-claim-coin svg {
+  @apply block size-full fill-ochra-graphic stroke-ink-soft;
+  animation: vedute-claim-coin-y 0.8s var(--delay) both;
+}
+
+.vedute-claim-coin path {
+  @apply fill-none stroke-ochra-wash;
+}
+
+.vedute-task-card[data-stamped] {
+  animation: vedute-task-seal 0.9s 0.25s ease-out both;
+}
+
+.vedute-task-card[data-stamped] .vedute-task-card-claimed {
+  animation: vedute-task-stamp 0.4s cubic-bezier(0.5, 0, 0.8, 0.4) both;
+}
+
+@keyframes vedute-claim-coin-x {
+  from { opacity: 0; translate: 0 0; }
+  15%, 90% { opacity: 1; }
+  to { opacity: 0; translate: var(--dx) 0; }
+}
+
+@keyframes vedute-claim-coin-y {
+  from { translate: 0 0; scale: 0.4; animation-timing-function: ease-out; }
+  30% { translate: var(--spread) -28px; scale: 1.25; animation-timing-function: ease-in; }
+  to { translate: 0 var(--dy); scale: 0.7; }
+}
+
+@keyframes vedute-task-stamp {
+  from { opacity: 0; scale: 1.4; rotate: -10deg; }
+  60% { opacity: 1; scale: 0.92; rotate: -4deg; }
+  to { scale: 1; rotate: 0deg; }
+}
+
+@keyframes vedute-task-seal {
+  from { box-shadow: 0 0 0 0 var(--color-aerugo); }
+  40% { box-shadow: 0 0 0 4px var(--color-aerugo); }
+  to { box-shadow: 0 0 0 12px transparent; }
+}
