@@ -1,11 +1,6 @@
-//! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次。
+use crate::{common, logs};
 
-use crate::common;
-
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -24,30 +19,7 @@ use socrates_chat_backend::{
     teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
-use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
 
 const STUDENT_MESSAGE: &str = "SECRETMESSAGE老師我覺得存在主義很難懂";
 const WRONG_PASSWORD: &str = "SECRETPASSWORD-wrong-1";
@@ -95,15 +67,15 @@ async fn failing_ai_base_url() -> String {
 
 #[sqlx::test]
 async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) {
-    let logs = Captured::default();
-    socrates_chat_backend::observability::logging::json_subscriber()
-        .with_writer(logs.clone())
-        // 正式程序的 filter，並以最詳細的 `RUST_LOG=trace` 檢驗：genai 會在 trace 層級印出回應本文，
-        // 一定要被擋掉（教師 key 的呼叫走 genai，F-40.2）
-        .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
-            Some("trace"),
-        ))
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        socrates_chat_backend::observability::logging::json_subscriber()
+            .with_writer(writer)
+            // 正式程序的 filter，並以最詳細的 `RUST_LOG=trace` 檢驗：genai 會在 trace 層級印出回應本文，
+            // 一定要被擋掉（教師 key 的呼叫走 genai，F-40.2）
+            .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
+                Some("trace"),
+            ))
+    });
 
     let provider = OpenAiProvider::new(
         &failing_ai_base_url().await,
@@ -314,7 +286,7 @@ async fn logs_never_contain_passwords_emails_keys_or_message_text(pool: PgPool) 
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 
-    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output = logs.text();
     assert!(!output.contains(student["student_number"].as_str().unwrap()));
     assert!(!output.contains(notice_id));
     let entries: Vec<serde_json::Value> = output

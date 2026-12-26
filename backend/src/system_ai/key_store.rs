@@ -1,7 +1,7 @@
 //! 任何回傳型別的 `Debug` 都不含 key。
 
 use chrono::{DateTime, Utc};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
@@ -37,13 +37,13 @@ macro_rules! columns {
     };
 }
 
-async fn taken(pool: &PgPool, fp: &[u8]) -> Result<bool, sqlx::Error> {
+async fn taken(conn: &mut PgConnection, fp: &[u8]) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM teacher_api_keys WHERE fingerprint = $1)
              OR EXISTS (SELECT 1 FROM system_api_keys WHERE fingerprint = $1)",
     )
     .bind(fp)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
 }
 
@@ -54,8 +54,20 @@ pub async fn add(
     provider: &str,
     key: &str,
 ) -> Result<SystemKey, AddError> {
+    let mut conn = pool.acquire().await?;
+    add_in(&mut conn, cipher, actor, provider, key).await
+}
+
+/// 同 [`add`]，用呼叫端的交易，讓稽核紀錄一起提交。
+pub async fn add_in(
+    conn: &mut PgConnection,
+    cipher: &KeyCipher,
+    actor: Uuid,
+    provider: &str,
+    key: &str,
+) -> Result<SystemKey, AddError> {
     let fp = fingerprint(key);
-    if taken(pool, &fp).await? {
+    if taken(&mut *conn, &fp).await? {
         return Err(AddError::Duplicate);
     }
     let sealed = cipher.encrypt(key);
@@ -70,7 +82,7 @@ pub async fn add(
     .bind(mask(key))
     .bind(fp)
     .bind(actor)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
     .map_err(|e| {
         if e.as_database_error().is_some_and(|d| {
@@ -95,7 +107,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<SystemKey>, sqlx::Error> {
 
 /// 更換同一筆項目的 key：`id`、供應商與建立時間不變，狀態重設為可用。不存在回 `Ok(None)`。
 pub async fn replace(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     cipher: &KeyCipher,
     id: Uuid,
     key: &str,
@@ -107,7 +119,7 @@ pub async fn replace(
     )
     .bind(&fp)
     .bind(id)
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
     if other {
         return Err(AddError::Duplicate);
@@ -126,7 +138,7 @@ pub async fn replace(
     .bind(sealed.key_id)
     .bind(mask(key))
     .bind(fp)
-    .fetch_optional(pool)
+    .fetch_optional(conn)
     .await?)
 }
 

@@ -1,10 +1,9 @@
-use crate::common;
+use crate::{common, logs};
 
 use std::{
-    io,
     net::SocketAddr,
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -29,57 +28,7 @@ use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::{
     Message, client::IntoClientRequest, http::header as ws_header,
 };
-use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
-
-#[derive(Clone, Default)]
-struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
-
-struct LogSink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for LogSink {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for CapturedLogs {
-    type Writer = LogSink;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        LogSink(self.0.clone())
-    }
-}
-
-/// 全程式共用一份日誌擷取（TRACE 等級）。用全域 subscriber 而不是 thread-local，
-/// 這樣不管 runtime 是單執行緒或多執行緒、被測程式在哪個 task 寫日誌都擷取得到；
-/// 各測試的音訊內容各自獨特，並行測試之間不會互相誤判。
-fn logs() -> &'static CapturedLogs {
-    static LOGS: OnceLock<CapturedLogs> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let logs = CapturedLogs::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(logs.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::TRACE)
-            .finish();
-        tracing::subscriber::set_global_default(subscriber)
-            .expect("no other global tracing subscriber in this test binary");
-        logs
-    })
-}
-
-fn log_text() -> String {
-    String::from_utf8_lossy(&logs().0.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
-}
 
 fn audio_bytes() -> Vec<u8> {
     format!("RAW_AUDIO_SECRET_SENTINEL_{}", Uuid::new_v4().simple()).into_bytes()
@@ -148,7 +97,7 @@ async fn scan_database(pool: &PgPool, needles: &[(String, String)]) -> Vec<Strin
 }
 
 fn scan_logs(needles: &[(String, String)]) -> Vec<String> {
-    found_in(log_text().as_bytes(), needles)
+    found_in(logs::capture_process().text().as_bytes(), needles)
 }
 
 fn scan_temp_files(since: SystemTime, needles: &[(String, String)]) -> Vec<String> {
@@ -256,7 +205,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 #[sqlx::test]
 async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool) {
-    logs();
+    logs::capture_process();
     let since = test_started();
     let audio = audio_bytes();
 
@@ -292,7 +241,9 @@ async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool)
     assert!(contains(&failure_requests.lock().unwrap()[0], &audio));
 
     assert!(
-        log_text().contains("speech-to-text returned an error status"),
+        logs::capture_process()
+            .text()
+            .contains("speech-to-text returned an error status"),
         "expected to capture OpenAiVoice's failure log"
     );
 
@@ -301,7 +252,7 @@ async fn transcribe_discards_audio_after_success_and_after_failure(pool: PgPool)
 
 #[sqlx::test]
 async fn rejected_uploads_never_reach_the_provider_or_storage(pool: PgPool) {
-    logs();
+    logs::capture_process();
     let since = test_started();
     let audio = audio_bytes();
 
@@ -385,7 +336,7 @@ async fn spawn_fake_cascade(drop_after_audio: bool) -> (String, Arc<Mutex<Vec<St
 }
 
 async fn relayed_audio_is_not_kept(pool: PgPool, drop_after_audio: bool) {
-    logs();
+    logs::capture_process();
     let since = test_started();
     let audio = audio_bytes();
 
@@ -511,7 +462,7 @@ async fn the_database_scanner_finds_planted_audio_in_every_form(pool: PgPool) {
 
 #[test]
 fn the_log_scanner_finds_audio_written_to_the_log() {
-    logs();
+    logs::capture_process();
     let audio = audio_bytes();
     assert!(scan_logs(&needles(&audio)).is_empty());
     tracing::info!(leaked = %String::from_utf8_lossy(&audio), "synthetic leak");
