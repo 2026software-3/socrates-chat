@@ -50,8 +50,9 @@
   border-bottom: 2px solid var(--color-ink);
   transition: opacity .25s;
 }
-.entry-brand { display: flex; align-items: center; gap: 12px; font-weight: 900; font-size: 17px; letter-spacing: .06em; white-space: nowrap; }
+.entry-brand { display: flex; align-items: baseline; gap: 12px; font-weight: 900; font-size: 17px; letter-spacing: .06em; white-space: nowrap; }
 .entry-brand .entry-greek { font-size: 13px; }
+.entry:lang(zh) .entry-brand .entry-greek { translate: 0 1.5px; } /* 中文字的下緣比基線低一點，希臘文跟著往下對齊 */
 .entry-actions { display: flex; align-items: center; gap: 12px; }
 .entry-actions label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .entry-actions select { height: 44px; padding-inline: 6px; border: 0; background: transparent; color: inherit; font-size: 15px; }
