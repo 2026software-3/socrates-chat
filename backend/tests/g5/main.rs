@@ -12,6 +12,7 @@ mod classroom_store;
 mod dashboard_per_topic;
 mod language_switch;
 mod openapi;
+mod outfits;
 mod pii_masking;
 mod purchase;
 mod purchase_contract;

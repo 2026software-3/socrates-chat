@@ -126,11 +126,3 @@ test('recovers the points history from an error to its empty state', async ({ pa
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-points-history-empty.png')
 })
-
-test('opens the shop directly while the companion screens are hidden', async ({ page, loginAs }, testInfo) => {
-  await loginAs('student')
-  await openArea(page, testInfo.project.name, '我的蘇格拉底')
-  await expect(page).toHaveURL(/\/parts$/)
-  await expect(page.getByRole('tab')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: '換裝' })).toHaveCount(0)
-})

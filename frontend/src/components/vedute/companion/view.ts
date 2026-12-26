@@ -26,8 +26,10 @@ export function createView(canvas: HTMLCanvasElement) {
     equip(outfit: Outfit) {
       for (const slot of slots) companion.equip(slot, outfit[slot])
     },
-    /** `width` and `height` are device pixels; `angle` is how far the figure has turned to the viewer's right, in degrees. */
-    draw(width: number, height: number, angle: number, { bust = false } = {}) {
+    /** `width` and `height` are device pixels; `angle` is how far the figure has turned to the viewer's right, in degrees. `lift` and `lean` pose it above the plinth. */
+    draw(width: number, height: number, angle: number, { bust = false, lift = 0, lean = 0 } = {}) {
+      companion.root.position.y = lift
+      companion.root.rotation.z = lean
       const theta = companion.root.rotation.y - (angle * Math.PI) / 180
       const center = bust ? 2.5 : 2.3
       camera.position.set(Math.sin(theta) * 10.26, center + 0.75, Math.cos(theta) * 10.26)
