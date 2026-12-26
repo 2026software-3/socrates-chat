@@ -51,6 +51,8 @@ Inter 字型（`@fontsource-variable/inter`）與 Noto Sans TC 字型（`@fontso
 
 兩者皆以 SIL Open Font License, Version 1.1 授權。授權全文與 FAQ：https://openfontlicense.org 。完整文字也隨套件放在 `node_modules/@fontsource-variable/inter/LICENSE` 與 `node_modules/@fontsource-variable/noto-sans-tc/LICENSE`。
 
+`frontend/src/assets/fonts/noto-serif-tc-*.woff2` 是 Noto Serif TC（https://github.com/google/fonts ，`ofl/notoseriftc`）的子集，由 `scripts/ui-font/build.py` 產生，同樣以 SIL Open Font License, Version 1.1 授權。
+
 ## 由後端提供的 Redoc
 
 API reference 頁面（`GET /api/docs`）使用的 Redoc 2.5.4 bundle 被複製進原始碼並由後端自己提供，不依賴外部 CDN。
