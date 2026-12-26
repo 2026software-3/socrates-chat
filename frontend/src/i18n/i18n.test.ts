@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { dictionaries, errorText, translate } from '@/i18n'
+import '@/i18n/staff'
 import { LANGS, pickLang } from '@/i18n/define'
 import { ApiError } from '@/lib/api'
 
