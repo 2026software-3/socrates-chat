@@ -22,11 +22,11 @@ describe('ConversationListPage', () => {
     expect(stamps.map(stamp => stamp.nextElementSibling?.textContent)).toEqual(['XLIX', 'III'])
   })
 
-  it('shows the saved stage and gates deletion behind edit mode', async () => {
+  it('omits the saved stage and gates deletion behind edit mode', async () => {
     setup([makeConversation({ stage: 2 })])
     renderApp(null, { route: '/conversations' })
-    const scale = await screen.findByRole('list', { name: '追問階段' })
-    expect(within(scale).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+    await screen.findByRole('link', { name: /繼續對話/ })
+    expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /刪除對話/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '編輯對話' }))
     expect(screen.getByRole('button', { name: /刪除對話/ })).toBeInTheDocument()
@@ -123,10 +123,11 @@ describe('ConversationListPage', () => {
   it.each([
     ['en', 'Edit', 'Questioning stage', 'Delete conversation:'],
     ['es', 'Editar', 'Etapa de preguntas', 'Eliminar conversación:'],
-  ] as const)('localizes the edit control, progress and row actions in %s', async (lang, edit, stage, remove) => {
+  ] as const)('localizes the edit control and row actions in %s', async (lang, edit, stage, remove) => {
     setup([makeConversation()], lang)
     renderApp(null, { route: '/conversations', lang })
-    expect(await screen.findByRole('list', { name: stage })).toBeInTheDocument()
+    await screen.findByRole('heading', { name: '合成題目：電車難題' })
+    expect(screen.queryByRole('list', { name: stage })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: edit }))
     expect(screen.getByRole('button', { name: `${remove} 合成題目：電車難題` })).toBeInTheDocument()
   })

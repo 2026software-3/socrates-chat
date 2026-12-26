@@ -93,7 +93,7 @@ export function ChatThread({
           ? 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-3 lg:px-6 lg:py-5'
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
-        <div className="dialogue-thread-messages flex flex-col gap-2">
+        <div className="dialogue-thread-messages flex flex-col gap-4">
           <div data-testid="opening" className="flex flex-col items-start">
             <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
               <p className="whitespace-pre-wrap">{opening}</p>
@@ -169,7 +169,7 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
       className="flex flex-col items-start gap-1"
     >
       {/* 重播比照學生訊息的編輯鈕放在氣泡側邊，一直顯示，切換語音模式時版面不位移（2026-12-20） */}
-      <div className="flex max-w-full items-center gap-1">
+      <div className="flex w-full items-center gap-1">
         {hasText || (active && running) ? (
           <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
             ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
@@ -182,12 +182,12 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
         {replay && hasText && !running && status === 'complete' ? (
           replay.playing === id ? (
             // 正在重播這則：同一個位置換成停止鈕，文字模式也停得掉（#1025）
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
               <VolumeX aria-hidden />
             </VeduteButton>
           ) : (
             // 有回覆在串流、或語音對話正在進行時停用，舊訊息的重播不會打斷新回覆
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')}
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.replay')}
               disabled={replayLocked || replay.locked} onClick={() => replay.play(id, fullText)}>
               <Volume2 aria-hidden />
             </VeduteButton>

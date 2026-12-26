@@ -91,7 +91,7 @@ describe('readSseFrames', () => {
 const sse = (...frames: string[]) =>
   new HttpResponse(streamOf(frames.map((f) => enc.encode(f))), { headers: { 'Content-Type': 'text/event-stream' } })
 
-const done: StreamDone = { message_id: 'm1', question_type: 'clarify', stage: 2, suggest_end: false }
+const done: StreamDone = { message_id: 'm1', question_type: 'clarify', suggest_end: false }
 
 describe('streamReply', () => {
   it('yields delta then done events and ignores unknown events', async () => {
@@ -144,7 +144,7 @@ describe('streamReply', () => {
   })
 
   it('treats a malformed done frame as a finished stream without a done event', async () => {
-    for (const bad of ['event: done\ndata: not-json\n\n', 'event: done\ndata: {"stage":9}\n\n']) {
+    for (const bad of ['event: done\ndata: not-json\n\n', 'event: done\ndata: {"suggest_end":"yes"}\n\n']) {
       server.use(http.get('/api/conversations/c1/stream', () => sse('event: delta\ndata: {"text":"x"}\n\n' + bad)))
       const events = await collect(streamReply('c1'))
       expect(events).toEqual([{ type: 'delta', text: 'x' }])

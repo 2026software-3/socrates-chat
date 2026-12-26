@@ -349,7 +349,6 @@ export type RosterImportResult = {
 export type StreamDone = {
   message_id: string
   question_type: string | null
-  stage: 1 | 2 | 3
   suggest_end: boolean
   ended?: boolean
 }
