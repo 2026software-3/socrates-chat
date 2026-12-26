@@ -6,6 +6,9 @@
 
 @fontsource 把 Noto Serif TC 切成一百多片，介面只用幾百個漢字卻散在二十幾片裡，每片都要整片下載。
 這裡把介面用字、對話常用字各做成一個檔案；沒收進來的字仍由 @fontsource 的切片提供，不會缺字。
+
+全形標點另外依 @fontsource 的切片分組，一組一檔：瀏覽器用字型的 chws／halt 特性收窄相鄰標點，
+只在同一個字型檔內有效，分組不同換行位置就會變。
 """
 
 import hashlib
@@ -19,6 +22,7 @@ from fontTools import subset
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "frontend/src"
 CSS = SRC / "styles/ui-font.css"
+SLICES = ROOT / "frontend/node_modules/@fontsource-variable/noto-serif-tc/index.css"
 FONT_COMMIT = "8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5"
 FONT_URL = (
     f"https://raw.githubusercontent.com/google/fonts/{FONT_COMMIT}"
@@ -59,8 +63,28 @@ def unicode_ranges(codes: set[int]) -> str:
     return ",".join(f"U+{a:X}" if a == b else f"U+{a:X}-{b:X}" for a, b in spans)
 
 
+def is_punctuation(code: int) -> bool:
+    return 0x3000 <= code <= 0x303F or 0xFF00 <= code <= 0xFFEF
+
+
+def slices() -> dict[str, set[int]]:
+    """@fontsource 每個切片的名稱與涵蓋的字。"""
+    found = {}
+    for name, ranges in re.findall(
+        r"files/noto-serif-tc-([\w-]+)-wght-normal\.woff2.*?unicode-range:\s*([^;]+);",
+        SLICES.read_text(encoding="utf-8"),
+        re.DOTALL,
+    ):
+        codes: set[int] = set()
+        for part in ranges.split(","):
+            start, _, end = part.strip().removeprefix("U+").partition("-")
+            codes.update(range(int(start, 16), int(end or start, 16) + 1))
+        found[name] = codes
+    return found
+
+
 def build(font: bytes, codes: set[int], file: str) -> str:
-    options = subset.Options(flavor="woff2", layout_features=["kern", "locl"])
+    options = subset.Options(flavor="woff2", layout_features=["*"])
     face = subset.load_font(io.BytesIO(font), options)
     codes = codes & face.getBestCmap().keys()
     subsetter = subset.Subsetter(options)
@@ -69,7 +93,7 @@ def build(font: bytes, codes: set[int], file: str) -> str:
     target = SRC / "assets/fonts" / file
     target.parent.mkdir(exist_ok=True)
     subset.save_font(face, target, options)
-    print(f"{file}: {len(codes)} 字，{target.stat().st_size // 1024} KB")
+    print(f"{file}: {len(codes)} 字，{target.stat().st_size / 1024:.1f} KB")
     return FACE.format(file=file, ranges=unicode_ranges(codes))
 
 
@@ -86,10 +110,16 @@ def main() -> None:
             *(ROOT / "backend/examples/data").rglob("*.json"),
         ]
     )
+    marks = {code for code in ui | dialogue if is_punctuation(code)}
+    for old in (SRC / "assets/fonts").glob("noto-serif-tc-*.woff2"):
+        old.unlink()
     faces = [
-        build(font, ui, "noto-serif-tc-ui.woff2"),
-        build(font, dialogue - ui, "noto-serif-tc-dialogue.woff2"),
+        build(font, ui - marks, "noto-serif-tc-ui.woff2"),
+        build(font, dialogue - ui - marks, "noto-serif-tc-dialogue.woff2"),
     ]
+    for name, codes in slices().items():
+        if group := marks & codes:
+            faces.append(build(font, group, f"noto-serif-tc-marks-{name}.woff2"))
     CSS.write_text(HEADER + "".join(faces), encoding="utf-8")
 
 
