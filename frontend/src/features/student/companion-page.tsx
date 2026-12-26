@@ -1,89 +1,265 @@
-import { useState } from 'react'
-import { cn } from 'cn'
-import { Check, LogOut, Pencil, Share2, Shirt, X } from 'lucide-react'
-import { Link } from 'react-router'
-import image from '@/assets/socrates-preview.png'
+import { useId, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
+import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { Companion } from '@/components/vedute/companion/companion'
+import { partImage } from '@/components/vedute/companion/part-images'
+import { slots, type Outfit, type Slot } from '@/components/vedute/companion/parts-index'
+import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
+import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
-import { useT } from '@/i18n'
+import { Toast, type ToastNotification } from '@/components/vedute/toast'
+import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
+import { errorText, useI18n } from '@/i18n'
+import { api, isApiError } from '@/lib/api'
+import { bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
+import './companion.css'
 
-const outfits = ['1', '2', '3']
-const categories = ['clothes', 'shoes', 'hats', 'accessories'] as const
+const frame = 'border border-ink-faint bg-paper'
+const figure = 'h-80 w-full md:h-96 lg:h-120'
 
 export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
-  const t = useT()
-  const [outfit, setOutfit] = useState('1')
+  const { t } = useI18n()
+  const { data, error, loading, reload } = useOutfits()
 
   return (
     <>
       <PageHeader title={t('shell.area.student.companion')} description={t('companion.description')} />
-      <div className="md:-mx-1 lg:-mx-2">
-        <Tabs value={outfit} onValueChange={setOutfit}
-          className={cn('gap-3 border border-ink-faint bg-paper p-3 md:grid md:grid-cols-2 md:p-4', !dressing && 'lg:grid-cols-3')}>
-          <TabsList aria-label={t('companion.looks')}
-            className={cn('self-center md:justify-self-start', !dressing && 'lg:col-start-3 lg:row-start-1 lg:justify-self-end')}>
-            {outfits.map((number) => <TabsTrigger key={number} value={number}>{t('companion.look', { number })}</TabsTrigger>)}
-          </TabsList>
-          {dressing ? (
-            <div className="flex flex-wrap gap-2 md:justify-end">
-              <Button variant="quiet" asChild><Link to="/companion"><LogOut aria-hidden="true" />{t('companion.exit')}</Link></Button>
-              <Button variant="quiet" disabled><X aria-hidden="true" />{t('companion.clear')}</Button>
-              <Button disabled>{t('companion.save')}<Check aria-hidden="true" /></Button>
-            </div>
-          ) : (
-            <div className="order-last flex flex-wrap justify-center gap-2 md:order-none md:justify-end lg:contents"><CompanionActions /></div>
-          )}
-          {outfits.map((number) => (
-            <TabsContent key={number} value={number}
-              className={cn('md:col-span-2', !dressing && 'lg:col-span-1 lg:col-start-2 lg:row-start-2')}>
-              <img src={image} alt={t('companion.base')} width={351} height={659}
-                className={dressing ? 'mx-auto h-70 w-auto md:h-84 lg:h-100' : 'mx-auto h-70 w-auto md:h-82 lg:h-120'} />
-            </TabsContent>
-          ))}
-        </Tabs>
-        {dressing && <DressingCategories />}
-        <Alert className="mt-4">{t(dressing ? 'companion.dressNotice' : 'companion.previewNotice')}</Alert>
-      </div>
+      {error && (
+        <Alert kind="error" className="mb-4">
+          <span>{errorText(t, error)}</span>
+          {error.requestId && <span>{t('common.requestId', { id: error.requestId })}</span>}
+          <Button variant="link" onClick={reload} disabled={loading}>{t('common.retry')}</Button>
+        </Alert>
+      )}
+      {!data && !error && (
+        <SkeletonRegion loadingLabel={t('common.loading')} className={`${frame} space-y-4 p-3 md:p-4`}>
+          <Skeleton className="h-11 w-60 max-w-full" />
+          <Skeleton className={figure} />
+          <Skeleton className="h-11 w-full" />
+        </SkeletonRegion>
+      )}
+      {data && (dressing ? <DressingRoom {...data} reloadParts={reload} /> : <Looks {...data} />)}
     </>
   )
 }
 
-function CompanionActions() {
-  const t = useT()
+/** The outfit tabs with the page's actions beside them; everything about the chosen outfit is in the one panel. */
+function LookTabs({ ref, look, onLook, actions, children }: {
+  ref?: Ref<HTMLDivElement>
+  look: number
+  onLook: (look: number) => void
+  actions: ReactNode
+  children: ReactNode
+}) {
+  const { t } = useI18n()
+  return (
+    <Tabs ref={ref} value={String(look)} onValueChange={(value) => onLook(Number(value))} className={`${frame} scroll-mt-20 gap-3 p-3 md:p-4`}>
+      <div className="flex flex-col items-center gap-3 md:flex-row md:justify-between">
+        <TabsList aria-label={t('companion.looks')}>
+          {outfitNumbers.map((number) => (
+            <TabsTrigger key={number} value={String(number)}>{t('companion.look', { number })}</TabsTrigger>
+          ))}
+        </TabsList>
+        <div className="flex flex-wrap justify-center gap-2">{actions}</div>
+      </div>
+      <TabsContent value={String(look)} className="space-y-3">{children}</TabsContent>
+    </Tabs>
+  )
+}
+
+function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] }) {
+  const { t, lang } = useI18n()
+  const [params, setParams] = useSearchParams()
+  const look = lookFrom(params)
+  const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
+
+  return (
+    <LookTabs look={look} onLook={(next) => setParams({ look: String(next) }, { replace: true })}
+      actions={<Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>}>
+      <Companion outfit={outfit} className={figure} />
+      <ul aria-label={t('companion.worn')} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {slots.map((slot) => {
+          const part = parts.find(({ id }) => id === outfit[slot])
+          const image = part && partImage(part.id)
+          return (
+            <li key={slot} className="flex min-w-0 items-center gap-3 border border-ink-faint bg-surface p-2">
+              <div className="grid size-12 shrink-0 place-items-center bg-paper-deep" aria-hidden="true">
+                {image ? <img src={image} alt="" width={512} height={512} className="size-full object-contain" />
+                  : <Shirt className="size-5 text-ink-soft" />}
+              </div>
+              <div className="min-w-0">
+                <p className="type-note text-ink-soft">{t(categoryLabels[slot])}</p>
+                <p className={part ? 'type-body-strong wrap-anywhere' : 'type-body text-ink-soft'}>
+                  {part ? partName(part, lang) : t('companion.empty')}
+                </p>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </LookTabs>
+  )
+}
+
+function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; parts: PartView[]; reloadParts: () => void }) {
+  const { t, lang } = useI18n()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const look = lookFrom(params)
+  /** Changes not saved yet, per outfit, so looking at another one loses nothing. */
+  const [drafts, setDrafts] = useState<Partial<Record<number, Outfit>>>({})
+  /** What the server answered to a save, until the page is opened again. */
+  const [saved, setSaved] = useState<Partial<Record<number, OutfitView>>>({})
+  const [saving, setSaving] = useState(false)
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const [effect, setEffect] = useState<{ id: number; kind: 'worn' | 'saved' }>()
+  const [leaving, setLeaving] = useState<string>()
+  const panel = useRef<HTMLDivElement>(null)
+  const ids = useRef(0)
+  const list = new Intl.ListFormat(lang)
+
+  const savedOutfit = (number: number) => wearable(saved[number] ?? outfits.find((outfit) => outfit.number === number) ?? bare, parts)
+  const shownOutfit = (number: number) => wearable(drafts[number] ?? savedOutfit(number), parts)
+  const outfit = shownOutfit(look)
+  const unsaved = outfitNumbers.filter((number) => !sameOutfit(shownOutfit(number), savedOutfit(number)))
+  const worn = slots.flatMap((slot) => parts.find(({ id }) => id === outfit[slot]) ?? [])
+
+  function wear(slot: Slot, id: string | null) {
+    setDrafts((current) => ({ ...current, [look]: { ...outfit, [slot]: id } }))
+    setNotification(null)
+    setEffect(id ? { id: ++ids.current, kind: 'worn' } : undefined)
+    // The parts are below the figure; scroll back so the change and 儲存 can be seen.
+    panel.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function clear() {
+    const before = outfit
+    setDrafts((current) => ({ ...current, [look]: bare }))
+    setEffect(undefined)
+    setNotification({
+      id: ++ids.current, kind: 'info', message: t('companion.cleared'),
+      action: {
+        label: t('companion.undo'),
+        onClick: () => {
+          setDrafts((current) => ({ ...current, [look]: before }))
+          setNotification(null)
+        },
+      },
+    })
+  }
+
+  async function save() {
+    setSaving(true)
+    setNotification(null)
+    try {
+      const answer = await api.put<OutfitView>(`/api/outfits/${look}`, outfit)
+      setSaved((current) => ({ ...current, [look]: answer }))
+      setEffect({ id: ++ids.current, kind: 'saved' })
+      setNotification({ id: ++ids.current, kind: 'success', message: t('companion.saved', { number: look }) })
+    } catch (error) {
+      let message = errorText(t, error)
+      // The student can act on a refusal; only faults need a code to report.
+      if (isApiError(error) && error.requestId && error.status >= 500) message += ` ${t('common.requestId', { id: error.requestId })}`
+      setNotification({ id: ++ids.current, kind: 'error', message })
+      reloadParts()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function leave(event: MouseEvent, to: string) {
+    if (!unsaved.length) return
+    event.preventDefault()
+    setLeaving(to)
+  }
+
+  const exit = `/companion?look=${look}`
   return (
     <>
-      <Button className="lg:col-start-3 lg:row-start-2 lg:self-start lg:justify-self-end" asChild>
-        <Link to="/companion/dress">{t('companion.edit')}<Pencil aria-hidden="true" /></Link>
-      </Button>
-      <Button className="lg:col-start-1 lg:row-start-1 lg:justify-self-start" disabled>
-        {t('companion.share')}<Share2 aria-hidden="true" />
-      </Button>
+      <LookTabs ref={panel} look={look}
+        onLook={(next) => {
+          setParams({ look: String(next) }, { replace: true })
+          setNotification(null)
+          setEffect(undefined)
+        }}
+        actions={(
+          <>
+            <Button variant="quiet" asChild>
+              <Link to={exit} onClick={(event) => leave(event, exit)}><LogOut aria-hidden="true" />{t('companion.exit')}</Link>
+            </Button>
+            <Button variant="quiet" disabled={!worn.length || saving} onClick={clear}><X aria-hidden="true" />{t('companion.clear')}</Button>
+            <Button disabled={saving || !unsaved.includes(look)} onClick={() => void save()}>
+              {t(saving ? 'companion.saving' : 'companion.save')}<Check aria-hidden="true" />
+            </Button>
+          </>
+        )}>
+        <div className="relative">
+          <Companion outfit={outfit} turnOnChange celebration={effect?.kind === 'saved' ? effect.id : 0} className={figure} />
+          {effect && <span key={effect.id} className="vedute-dress-effect" data-effect={effect.kind} aria-hidden="true" />}
+        </div>
+        <div className="flex flex-wrap items-baseline justify-center gap-x-4 gap-y-1 text-center">
+          <p className="type-note text-ink-soft" aria-live="polite">
+            {worn.length ? t('companion.wearing', { parts: list.format(worn.map((part) => partName(part, lang))) }) : t('companion.nothing')}
+          </p>
+          {unsaved.includes(look) && <p className="type-note text-ochra">{t('companion.unsaved')}</p>}
+        </div>
+      </LookTabs>
+
+      <Tabs defaultValue="clothes" className="gap-0 border border-t-0 border-ink-faint bg-paper">
+        <TabsList aria-label={t('companion.categories')} className="mx-3">
+          {slots.map((slot) => <TabsTrigger key={slot} value={slot}>{t(categoryLabels[slot])}</TabsTrigger>)}
+        </TabsList>
+        {slots.map((slot) => {
+          const owned = parts.filter((part) => part.category === slot && canWear(part))
+          return (
+            <TabsContent key={slot} value={slot} className="space-y-3 border-t border-ink-faint bg-paper-deep p-3 md:p-4">
+              {owned.length ? (
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
+                  {owned.map((part) => (
+                    <WardrobeCard key={part.id} part={part} name={partName(part, lang)} worn={outfit[slot] === part.id} disabled={saving}
+                      onToggle={() => wear(slot, outfit[slot] === part.id ? null : part.id)} />
+                  ))}
+                </div>
+              ) : <p className="type-body text-ink-soft">{t('companion.noneOwned')}</p>}
+              <Button variant="link" asChild>
+                <Link to="/parts" onClick={(event) => leave(event, '/parts')}><Store aria-hidden="true" />{t('companion.more')}</Link>
+              </Button>
+            </TabsContent>
+          )
+        })}
+      </Tabs>
+
+      <ConfirmDialog open={leaving !== undefined} onOpenChange={(open) => { if (!open) setLeaving(undefined) }}
+        title={t('companion.leaveTitle')}
+        description={t('companion.leaveBody', { looks: list.format(unsaved.map((number) => t('companion.look', { number }))) })}
+        confirmLabel={t('companion.leave')} onConfirm={() => { if (leaving) void navigate(leaving) }} />
+      <Toast notification={notification} dismissLabel={t('companion.dismiss')}
+        onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </>
   )
 }
 
-function DressingCategories() {
-  const t = useT()
+/** The same button stays in place when a part is put on or taken off, so keyboard focus does too. */
+function WardrobeCard({ part, name, worn, disabled, onToggle }: {
+  part: PartView
+  name: string
+  worn: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const { t } = useI18n()
+  const titleId = useId()
   return (
-    <Tabs defaultValue="hats" className="gap-0 border border-t-0 border-ink-faint bg-paper">
-      <TabsList aria-label={t('companion.categories')} className="mx-3">
-        {categories.map((category) => <TabsTrigger key={category} value={category}>{t(`companion.${category}`)}</TabsTrigger>)}
-      </TabsList>
-      {categories.map((category) => (
-        <TabsContent key={category} value={category} className="space-y-3 border-t border-ink-faint bg-paper-deep p-3 md:p-4">
-          <p className="type-note text-ink-soft">{t('companion.partsUnavailable')}</p>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
-            {['equip', 'remove'].map((action) => (
-              <div key={action} className="flex flex-col items-center gap-3 border border-ink-faint bg-paper p-3">
-                <div className="grid size-16 place-items-center bg-paper-deep" aria-hidden="true"><Shirt className="size-6 text-ink-soft" /></div>
-                <Button className="w-full" variant="quiet" disabled>{t(action === 'equip' ? 'companion.equip' : 'companion.remove')}</Button>
-              </div>
-            ))}
-          </div>
-        </TabsContent>
-      ))}
-    </Tabs>
+    <section aria-labelledby={titleId}
+      className={`flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center ${worn ? 'border-aerugo bg-aerugo-wash' : 'border-ink-faint bg-paper'}`}>
+      <img src={partImage(part.id)} alt="" width={512} height={512} className="aspect-square w-full max-w-28 object-contain" />
+      <h3 id={titleId} className={`type-body-strong wrap-anywhere ${worn ? 'text-aerugo' : ''}`}>{name}</h3>
+      <Button variant="quiet" className="mt-auto w-full" aria-describedby={titleId} disabled={disabled} onClick={onToggle}>
+        {worn ? <>{t('companion.remove')}<X aria-hidden="true" /></> : <>{t('companion.equip')}<Plus aria-hidden="true" /></>}
+      </Button>
+    </section>
   )
 }

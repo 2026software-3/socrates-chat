@@ -85,7 +85,7 @@ describe('my outfits', () => {
     expect(alert).toHaveTextContent('req-outfits')
     await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
     expect(await screen.findByRole('list', { name: '目前穿戴' })).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).toBeEmptyDOMElement()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 

@@ -5,6 +5,10 @@ export const defaultHandlers = [
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
   http.get('/api/me/usage', () => HttpResponse.json({ used: 0, limit: 200, window_secs: 86400, resets_in_secs: null })),
+  http.get('/api/parts', () => HttpResponse.json([])),
+  http.get('/api/outfits', () => HttpResponse.json([1, 2, 3].map((number) => (
+    { number, clothes: 'robe_classic', shoes: 'sandals', accessory: null, hat: null }
+  )))),
   http.get('/api/points', () => HttpResponse.json({ balance: 0 })),
   http.get('/api/points/daily', () => HttpResponse.json([])),
   http.get('/api/points/history', () => HttpResponse.json({ items: [], next_cursor: null })),

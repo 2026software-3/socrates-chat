@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
-import { partName, type Part } from './part'
+import { partName, type Part } from '@/components/vedute/companion/part'
 
 function PartForm({ part, reload }: { part: Part; reload: () => void }) {
   const { t, lang } = useI18n()
