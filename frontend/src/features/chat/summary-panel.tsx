@@ -18,7 +18,6 @@ import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { ConversationStamp } from '@/features/chat/conversation-stamp'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useSummary } from '@/features/chat/use-summary'
-import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import { formatDate } from '@/lib/format'
@@ -30,7 +29,6 @@ type Props = {
   turnCount?: number
   classroomName?: string | null
   classroomActivity?: boolean
-  stage?: 1 | 2 | 3
   endedAt?: string | null
   onRetryDetail?: () => void
   pollMs?: number
@@ -45,7 +43,6 @@ export function SummaryPanel({
   turnCount,
   classroomName,
   classroomActivity,
-  stage,
   endedAt,
   onRetryDetail,
   pollMs,
@@ -120,7 +117,6 @@ export function SummaryPanel({
             <Button variant="quiet" onClick={onRetryDetail}>{t('common.retry')}</Button>
           </Alert>
         ) : null}
-        {stage ? <ResponsiveStageScale stage={stage} /> : null}
         <div aria-hidden="true" className="space-y-0.5">
           <div className="border-b border-ink" />
           <div className="border-b border-ink" />

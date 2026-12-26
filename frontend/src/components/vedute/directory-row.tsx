@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from 'cn'
 import { Skeleton } from './skeleton'
-import { StageScaleSkeleton } from './stage-scale'
 import { StampSkeleton } from './stamp'
 
 export type DirectoryRowVariant = 'status' | 'topic'
@@ -33,7 +32,7 @@ function rowFrameClass(variant: DirectoryRowVariant, tone: DirectoryRowTone) {
   return cn('border-l-3 py-3.5 pl-4 pr-3 md:px-4', statusToneClasses[tone])
 }
 
-/** 印章和標題、資訊那一塊垂直置中；手機的按鈕列在下一行、用滿整列寬度，階段刻度和按鈕才排得進同一行。 */
+/** 印章和標題、資訊那一塊垂直置中；手機的按鈕列在下一行、用滿整列寬度。 */
 const stampClass = 'shrink-0'
 
 export type DirectoryRowProps = {
@@ -112,11 +111,9 @@ export function DirectoryRow({
 
 export function DirectoryRowSkeleton({
   variant = 'status',
-  showStage = false,
   className,
 }: {
   variant?: DirectoryRowVariant
-  showStage?: boolean
   className?: string
 }) {
   const tone: DirectoryRowTone = variant === 'topic' ? 'inactive' : 'ended'
@@ -142,8 +139,7 @@ export function DirectoryRowSkeleton({
           </div>
         </div>
         <div className="col-span-full flex flex-wrap items-center justify-between gap-3 md:shrink-0 md:flex-nowrap md:justify-end md:gap-4">
-          {showStage && <StageScaleSkeleton />}
-          <Skeleton className={cn('h-11 w-28', !showStage && 'ml-auto')} />
+          <Skeleton className="ml-auto h-11 w-28" />
         </div>
       </div>
     </div>
