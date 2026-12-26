@@ -1,6 +1,7 @@
 import { useEffect, useId } from 'react'
 import {
   Calendar,
+  CircleQuestionMark,
   Eye,
   Lightbulb,
   MessageSquare,
@@ -14,6 +15,8 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { ConversationStamp } from '@/features/chat/conversation-stamp'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useSummary } from '@/features/chat/use-summary'
 import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { errorText, useI18n, useT } from '@/i18n'
@@ -22,6 +25,7 @@ import { formatDate } from '@/lib/format'
 
 type Props = {
   conversationId: string
+  conversationNumber: number
   topicTitle?: string
   turnCount?: number
   classroomName?: string | null
@@ -36,6 +40,7 @@ type Props = {
 
 export function SummaryPanel({
   conversationId,
+  conversationNumber,
   topicTitle,
   turnCount,
   classroomName,
@@ -49,6 +54,7 @@ export function SummaryPanel({
 }: Props) {
   const t = useT()
   const { lang } = useI18n()
+  const smallStamp = useMediaQuery('(width < 48rem)')
   const titleId = useId()
   const { state, check, retry, retrying, retryError } = useSummary(conversationId, { pollMs, maxPollMs })
 
@@ -61,6 +67,10 @@ export function SummaryPanel({
   const ended = formatDate(endedAt ?? null, lang)
   const translation = state.kind === 'ready' && state.summary.translation?.language === lang ? state.summary.translation : null
   const claim = state.kind === 'ready' ? state.summary.claim?.trim() : null
+  const start = state.kind === 'ready' ? state.summary.starting_point?.trim() : null
+  const question = state.kind === 'ready' ? state.summary.key_question?.trim() : null
+  const takeAway = state.kind === 'ready' ? state.summary.take_away_question?.trim() : null
+  const trajectoryId = useId()
   const stance = state.kind === 'ready' ? translation?.stance?.trim() || state.summary.stance?.trim() : null
   const reasons = state.kind === 'ready' ? translation?.reasons?.trim() || state.summary.reasons?.trim() : null
 
@@ -72,6 +82,7 @@ export function SummaryPanel({
     >
       <header className="space-y-4">
         <div className="flex items-start gap-3.5 md:gap-4">
+          <ConversationStamp number={conversationNumber} small={smallStamp} />
           <div className="min-w-0 flex-1 space-y-1">
             <p className="type-note text-ink-soft">{t('chat.summary.ended')}</p>
             <h2 id={titleId} className="type-h2 text-ink">
@@ -177,7 +188,39 @@ export function SummaryPanel({
 
         {state.kind === 'ready' ? (
           <>
-            {!claim && !stance && !reasons ? (
+            {start && question && claim ? (
+              <div className="space-y-6">
+                <h3 id={trajectoryId} className="type-body-strong text-ink">{t('chat.summary.trajectory')}</h3>
+                <ol aria-labelledby={trajectoryId}>
+                  {[
+                    { label: t('chat.summary.start'), text: start, dot: 'border-ink', style: 'type-body text-ink' },
+                    { label: t('chat.summary.question'), text: question, dot: 'border-caeruleum bg-caeruleum', style: 'type-body text-caeruleum' },
+                    { label: t('chat.summary.current'), text: claim, dot: 'border-ink bg-ink', style: 'type-body-strong text-ink' },
+                  ].map(({ label, text, dot, style }, index) => (
+                    <li key={label} className="group flex gap-4">
+                      <div aria-hidden className="flex shrink-0 flex-col items-center">
+                        <span className={`mt-1.5 size-3 rounded-full border-2 ${dot}`} />
+                        {index < 2 ? <span className="mt-0.5 w-px flex-1 bg-ink-faint" /> : null}
+                      </div>
+                      <div className="min-w-0 space-y-1 pb-5 group-last:pb-0">
+                        <p className={index === 1 ? 'type-note text-caeruleum' : 'type-note text-ink-soft'}>{label}</p>
+                        <p className={`whitespace-pre-wrap wrap-anywhere ${style}`}>{text}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+            {takeAway ? (
+              <div className="space-y-2 border border-caeruleum bg-caeruleum-wash px-5 py-4">
+                <h3 className="type-note flex items-center gap-2 text-caeruleum">
+                  <CircleQuestionMark aria-hidden className="size-4 shrink-0" />
+                  {t('chat.summary.takeAway')}
+                </h3>
+                <p className="type-h3 whitespace-pre-wrap wrap-anywhere text-ink md:type-h2">{takeAway}</p>
+              </div>
+            ) : null}
+            {!claim && !stance && !reasons && !takeAway ? (
               <p className="type-body text-ink-soft">{t('chat.summary.empty')}</p>
             ) : null}
             {claim ? (

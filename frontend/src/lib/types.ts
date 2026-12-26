@@ -160,6 +160,9 @@ export type RecommendationView = {
 }
 
 export type SummaryView = {
+  starting_point?: string | null
+  key_question?: string | null
+  take_away_question?: string | null
   status: SummaryStatus
   stance: string | null
   reasons: string | null

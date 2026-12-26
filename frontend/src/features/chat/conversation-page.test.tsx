@@ -1177,6 +1177,23 @@ describe('ConversationPage: summary states', () => {
     expect(screen.queryByText('Translation pending. Showing the original summary.')).not.toBeInTheDocument()
   })
 
+  it('switches summary labels without translating original questions or changing the stamp', async () => {
+    mockDetail(makeDetail({ status: 'ended', conversation_number: 49 }))
+    mockSummaries(makeSummary({
+      starting_point: '先考慮人數',
+      key_question: '你說的「應該」是依據什麼原則呢？',
+      claim: '減少傷害',
+      take_away_question: '責任會改變嗎？',
+    }))
+    renderPage()
+    await screen.findByRole('heading', { name: '帶走一個問題' })
+    await userEvent.click(screen.getByRole('button', { name: 'switch-en' }))
+    const journey = await screen.findByRole('list', { name: 'Your thinking journey' })
+    expect(within(journey).getByText('你說的「應該」是依據什麼原則呢？')).toBeVisible()
+    expect(screen.getByText('責任會改變嗎？')).toBeVisible()
+    expect(screen.getByRole('img', { name: 'TAV. 49' })).toHaveTextContent('XLIX')
+  })
+
   it('shows the saved stance and reasons in the student account language', async () => {
     const translation = { language: 'en', stance: 'Pull the lever', reasons: 'Save more people' }
     mockDetail(makeDetail({ status: 'ended' }))
