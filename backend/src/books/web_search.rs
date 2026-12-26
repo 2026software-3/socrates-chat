@@ -273,7 +273,7 @@ mod fallback_tests {
 pub struct SearchFallback {
     pub(crate) enabled: bool,
     pub(crate) backup: Option<String>,
-    openai: Option<(String, String)>,
+    pub(crate) openai: Option<(String, String)>,
 }
 impl std::fmt::Debug for SearchFallback {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

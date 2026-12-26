@@ -6,6 +6,7 @@ use crate::{
         providers::{self, KeyCheck},
         route::is_eligible,
     },
+    books::web_search::{BookWebSearch, BraveBookSearch, SearchFallback},
     observability::diagnostics::Failure,
     system_ai::key_store,
     teacher_keys::{
@@ -15,7 +16,7 @@ use crate::{
 };
 use sqlx::PgPool;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -35,6 +36,7 @@ pub(crate) fn name(id: &str) -> Option<&'static str> {
     }
 }
 
+type WebSearch = (Arc<dyn BookWebSearch>, Option<Arc<dyn BookWebSearch>>);
 type Rotation = HashMap<(Option<Uuid>, &'static str), Arc<AtomicUsize>>;
 #[derive(Default)]
 pub(crate) struct Rotations(Mutex<Rotation>);
@@ -51,6 +53,8 @@ struct Group {
 #[derive(Default)]
 pub(super) struct Plan {
     groups: HashMap<&'static str, Vec<Group>>,
+    /// Services with stored keys, including keys that are cooling down.
+    configured: HashSet<&'static str>,
     pool: Option<PgPool>,
     classroom: Option<Uuid>,
 }
@@ -119,6 +123,9 @@ impl Plan {
                 let Some(keys) = all.remove(service) else {
                     continue;
                 };
+                if !keys.is_empty() {
+                    plan.configured.insert(service);
+                }
                 let slots: Vec<_> = keys
                     .into_iter()
                     .filter(is_eligible)
@@ -155,6 +162,17 @@ impl Plan {
                 .iter()
                 .any(|g| g.slots.iter().any(|s| !s.failed.load(Ordering::Relaxed)))
         })
+    }
+    /// Web lookup backed by keys managed in the UI. Cooling keys still enable it:
+    /// Brave then fails without a request and the OpenAI fallback takes over.
+    pub(super) fn web_search(&self, config: &SearchFallback) -> Option<WebSearch> {
+        if !config.enabled || !self.configured.contains(BRAVE) {
+            return None;
+        }
+        Some((
+            Arc::new(BraveBookSearch::new(String::new())),
+            config.openai(),
+        ))
     }
     pub(super) async fn run<F: Future>(self, f: F) -> F::Output {
         SEARCH.scope(self, f).await
