@@ -133,6 +133,11 @@ export function ClassroomActivityList({
       : t('student.activities.deadlineIn', { date: short, days })
   }
 
+  function nextDueLabel(date: string) {
+    const days = daysFromToday(date, now)
+    return days <= 0 ? t('student.activities.nextDueToday') : t('student.activities.nextDue', { days })
+  }
+
   function renderRows(items: typeof rows) {
     if (!items.length) return <p role="status" className="type-note text-ink-soft">{t(needle ? 'student.available.noMatch' : 'student.available.noActivities')}</p>
     return (
@@ -207,9 +212,7 @@ export function ClassroomActivityList({
       )}
       {next?.topic && (
         <section aria-label={t('student.activities.next')} className="flex flex-col gap-3 border border-ochra bg-ochra-wash p-4 text-ink md:p-6">
-          <Meta variant="bibliographic" icon={Timer} value={t('student.activities.nextDue', {
-            days: Math.ceil((Date.parse(next.activity.closes_at!) - now) / 86_400_000),
-          })} />
+          <Meta variant="bibliographic" icon={Timer} value={nextDueLabel(next.activity.closes_at!)} />
           <h2 className="type-h2 wrap-anywhere">{next.topic.title}</h2>
           {next.activity.title !== next.topic.title && <p className="type-note wrap-anywhere text-ink-soft">{next.activity.title}</p>}
           {next.activity.description && <p className="type-body whitespace-pre-line wrap-anywhere">{next.activity.description}</p>}
