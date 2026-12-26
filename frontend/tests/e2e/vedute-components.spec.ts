@@ -290,8 +290,6 @@ test('Vedute print components interactions, equal card heights, and semantics', 
   )
   expect(tones).toEqual(['caeruleum', 'ochra', 'aerugo', 'neutral'])
 
-  await expect(page.locator('[data-vedute-stage-scale][data-variant="compact"]').first()).toContainText('釐清')
-
   const swapRegion = page.getByTestId('plate-card-swap')
   const belowHeading = page.getByRole('heading', { name: '書目與共用書庫' })
   const getDocTop = (el: Element) => el.getBoundingClientRect().top + window.scrollY

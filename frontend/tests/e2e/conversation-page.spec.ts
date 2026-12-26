@@ -18,21 +18,15 @@ async function sendWithKeyboard(page: Page, text: string) {
 
 test.beforeEach(async ({ loginAs }) => loginAs('student'))
 
-test('normal conversation shows the responsive workspace and keyboard controls', async ({ page }, testInfo) => {
+test('normal conversation shows the responsive workspace and keyboard controls', async ({ page }) => {
   await page.goto('/conversations/dialogue-normal')
   const log = page.getByRole('log')
   await expect(log).toHaveCSS('scrollbar-width', 'none')
   await expect(page.getByRole('banner').getByText('對話', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '電車難題' })).toHaveCount(1)
   await expect(log.getByText('待回答')).toHaveCount(1)
-  const desktop = testInfo.project.name === 'desktop'
-  const scale = page.locator(`[data-vedute-stage-scale][data-variant="${desktop ? 'full' : 'compact'}"]`)
-  await expect(scale).toBeVisible()
-  if (!desktop) {
-    const round = (await page.getByText(/^回合：/).boundingBox())!
-    const stage = (await scale.getByText('釐清').boundingBox())!
-    expect(Math.abs(round.y + round.height / 2 - stage.y - stage.height / 2)).toBeLessThanOrEqual(0.5)
-  }
+  await expect(page.locator('[data-vedute-stage-scale]')).toHaveCount(0)
+  await expect(page.getByText(/^回合：/)).toBeVisible()
   await expect(page.getByRole('button', { name: '搜尋', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /思考脈絡/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '結束討論' })).toBeVisible()
@@ -226,10 +220,10 @@ test('normal motion uses the sweep, ink fade and blinking caret', async ({ page 
   await expect(input).toBeEnabled()
 })
 
-test('the fifteenth turn shows the saved challenge stage and wrap-up action', async ({ page }) => {
+test('the fifteenth turn shows the wrap-up action without stages', async ({ page }) => {
   await page.goto('/conversations/dialogue-wrap')
   await expect(page.getByText('回合：15', { exact: true })).toBeVisible()
-  await expect(page.locator('[data-vedute-stage-scale][data-stage="3"]').filter({ visible: true })).toBeVisible()
+  await expect(page.locator('[data-vedute-stage-scale]')).toHaveCount(0)
   await page.getByRole('button', { name: '結束討論' }).click()
   await expect(page.getByRole('alertdialog')).toBeVisible()
   await page.keyboard.press('Escape')
