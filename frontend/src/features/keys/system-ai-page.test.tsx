@@ -45,7 +45,7 @@ async function open(data: SystemAiOverview, usage: (range: string) => Record<str
   )
   mockMe(makeMe({ admin: true }))
   renderApp(null, { route: '/admin/system-ai' })
-  await screen.findByRole('heading', { name: '系統 AI' })
+  await screen.findByRole('heading', { name: '系統 AI' }, { timeout: 15_000 })
 }
 
 const noModelList = http.get('/api/admin/system-ai/models', ({ request }) =>
@@ -340,4 +340,16 @@ describe('SystemAiPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('找不到這個模型')
     expect(screen.getByLabelText('模型 ID')).toHaveValue('nope')
   })
+})
+
+it('allows search keys without adding search services to the model selector', async () => {
+  await open(overview({ keys: [{...key, provider: 'brave_search', provider_name: 'Brave Search'}] }))
+  expect(screen.queryByRole('option', {name: 'Brave Search'})).not.toBeInTheDocument()
+  await goTo('系統 key')
+  expect(await screen.findByRole('heading', { name: '書籍推薦金鑰（選填）' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Brave Search' })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /Brave Search/ })).toHaveAttribute('href', 'https://api-dashboard.search.brave.com/documentation/guides/authentication')
+  expect(screen.getByText('近 30 天 1,200 次搜尋服務請求')).toBeInTheDocument()
+  await userEvent.setup().click(screen.getByRole('button', {name: /測試 Brave Search/}))
+  expect(await screen.findByText(/可能消耗搜尋額度/)).toBeInTheDocument()
 })

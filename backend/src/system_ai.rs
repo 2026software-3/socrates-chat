@@ -122,7 +122,7 @@ pub(crate) struct Overview {
 }
 
 fn provider_name(id: &str) -> String {
-    providers::find(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned())
+    crate::books::search_keys::name(id).unwrap_or(id).to_owned()
 }
 
 fn off_topic_model(choices: Vec<off_topic::ModelChoice>) -> Option<OffTopicModel> {
@@ -532,23 +532,19 @@ pub(crate) async fn add_key(
     State(state): State<AppState>,
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<SystemKeyItem>), ApiError> {
-    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
+    let provider = body.provider.as_str();
+    if crate::books::search_keys::name(provider).is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_provider",
+            "不支援這個供應商",
+        ));
+    }
     let key = teacher_keys::clean_key(&body.key)?;
     let cipher = teacher_keys::cipher(&state)?;
-    let added = store::add(&state.pool, cipher, cu.user.id, provider.id, key)
+    let added = store::add(&state.pool, cipher, cu.user.id, provider, key)
         .await
         .map_err(teacher_keys::add_error)?;
-    accounts::audit(
-        &state.pool,
-        cu.user.id,
-        "system_key_added",
-        provider.id,
-        None,
-    )
-    .await?;
+    accounts::audit(&state.pool, cu.user.id, "system_key_added", provider, None).await?;
     Ok((StatusCode::CREATED, Json(item(added, &[]))))
 }
 
@@ -635,7 +631,6 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -643,7 +638,7 @@ pub(crate) async fn test_key(
             "測試太頻繁，請稍後再試",
         ));
     }
-    let result = match state.key_verifier.verify_key(provider, key.secret()).await {
+    let result = match crate::books::search_keys::check(&state, false, &provider_id, &key).await? {
         KeyCheck::Usable => {
             store::set_status_after(&state.pool, &key, KeyStatus::Ok, None).await?;
             "usable"
