@@ -80,6 +80,12 @@ test('student can cancel, finish, review and reopen a completed discussion', asy
     const box = await close.boundingBox()
     return box ? Math.min(box.width, box.height) : 0
   }).toBeGreaterThanOrEqual(44)
+  // 整顆關閉鈕都在視窗右上角 64 見方內，沒有被撐成一整行。
+  await expect.poll(async () => {
+    const [button, dialog] = await Promise.all([close.boundingBox(), tree.boundingBox()])
+    if (!button || !dialog) return Infinity
+    return Math.max(button.y + button.height - dialog.y, dialog.x + dialog.width - button.x)
+  }).toBeLessThanOrEqual(64)
   await expectNoA11yViolations(page)
   await page.keyboard.press('Escape')
   await expect(treeTrigger).toBeFocused()

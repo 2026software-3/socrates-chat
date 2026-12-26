@@ -101,9 +101,12 @@ export function ArgumentTreePanel({ conversationId, topicTitle, showRawData = tr
         <Button variant="quiet" disabled={busy}><Network aria-hidden />{t('chat.tree.button')}</Button>
       </DialogTrigger>
       <DialogContent showCloseButton={false} className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogClose asChild>
-          <Button variant="icon" aria-label={t('chat.tree.close')} className="absolute top-2 right-2"><X aria-hidden /></Button>
-        </DialogClose>
+        {/* Vedute 按鈕自己是 relative，絕對定位要放在外層，否則按鈕會被撐成一整行。 */}
+        <div className="absolute top-2 right-2">
+          <DialogClose asChild>
+            <Button variant="icon" aria-label={t('chat.tree.close')}><X aria-hidden /></Button>
+          </DialogClose>
+        </div>
         <DialogHeader className="pr-11">
           <DialogTitle>{t('chat.tree.title')}</DialogTitle>
           <DialogDescription>{t('chat.tree.note')}</DialogDescription>
