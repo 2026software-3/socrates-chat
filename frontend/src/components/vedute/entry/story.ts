@@ -228,11 +228,11 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     const { width: W, height: H } = screen, small = phone(), side = sideBySide()
     const views = stops(small), { near, far, full, end, map } = place
     Object.assign(shot, map)
-    if (veduta && route && !side) { // 問號不壓到標題
+    if (veduta && route) { // 問號不壓到標題與頁首
       veduta.setCamera(shot)
       const step = route.at(marks.start)
       const { y } = veduta.project(worldX(step.x), place.tall * 0.36, worldZ(step.y))
-      place.dot = Math.min(place.dot, (y - titleEnd - 16) / 7.4)
+      place.dot = Math.min(place.dot, (y - (side ? (screen.mode === 'low' ? 56 : 72) : titleEnd + 16)) / 7.4)
     }
     if (!side) { // 對話貼著圓的上緣
       const top = Math.max(far.y - far.r * 1.07 - (small ? 14 : 26), small ? 186 : 260)
