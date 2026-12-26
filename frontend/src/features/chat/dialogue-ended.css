@@ -12,10 +12,6 @@
 .dialogue-end-completion { max-width: --spacing(128); }
 .dialogue-end-actions { @apply mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3; }
 .dialogue-ended-workspace { height: calc(100dvh - --spacing(16)); min-height: --spacing(128); }
-.dialogue-ended-workspace .vedute-dialogue-bubble[data-speaker="socrates"] {
-  width: 100%;
-  max-width: --spacing(140);
-}
 @media (width < 64rem) {
   .dialogue-ended-workspace { padding-block-end: --spacing(8); }
   .dialogue-ended-workspace:not([data-map-open]) .dialogue-thread { margin-block-start: --spacing(9); }

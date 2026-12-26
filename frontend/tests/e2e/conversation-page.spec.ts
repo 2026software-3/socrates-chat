@@ -18,6 +18,64 @@ async function sendWithKeyboard(page: Page, text: string) {
 
 test.beforeEach(async ({ loginAs }) => loginAs('student'))
 
+for (const ended of [false, true]) {
+  test(`dialogue keeps short and multiline messages on their side with left-aligned text (${ended ? 'review' : 'active'})`, async ({ page }) => {
+    if (ended) await page.evaluate(() => sessionStorage.setItem('dialogue-alignment', 'ended'))
+    await page.goto('/conversations/dialogue-alignment')
+    const log = page.getByRole('log')
+    await expect(log.getByText(/但如果創作者/)).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '訊息輸入' })).toHaveCount(ended ? 0 : 1)
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const speaker of ['socrates', 'student']) {
+      const student = speaker === 'student'
+      const messages = log.locator(`[data-role] [data-speaker="${speaker}"]`)
+      const short = messages.first()
+      const long = messages.nth(1)
+      for (const bubble of [short, long]) {
+        const box = await bubble.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          const row = el.closest('[data-role]')!
+          const bounds = row.getBoundingClientRect()
+          const button = row.querySelector('button')?.getBoundingClientRect()
+          return {
+            left: rect.left - bounds.left, right: bounds.right - rect.right,
+            width: rect.width, limit: Math.min(bounds.width * 0.84, 560),
+            align: getComputedStyle(el.querySelector('p')!).textAlign,
+            fits: el.scrollWidth <= el.clientWidth && row.scrollWidth <= row.clientWidth,
+            clear: !button || button.right <= rect.left || button.left >= rect.right,
+          }
+        })
+        expect(student ? box.right : box.left).toBeCloseTo(0, 0)
+        expect.soft(box.width).toBeLessThanOrEqual(box.limit + 1)
+        expect(box.fits).toBe(true)
+        expect(box.clear).toBe(true)
+        expect.soft(box.align).toMatch(/^(left|start)$/)
+      }
+      expect((await short.boundingBox())!.width).toBeLessThan((await long.boundingBox())!.width)
+      const lines = await long.locator('p').evaluate(p => {
+        const range = document.createRange()
+        range.selectNodeContents(p)
+        return [...range.getClientRects()].filter(r => r.width > 0).map(r => r.left)
+      })
+      expect(lines.length).toBeGreaterThan(4)
+      expect.soft(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1)
+      if (student) {
+        await expect(long).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        const label = long.getByText('DISC.', { exact: true })
+        expect(await label.evaluate(el => {
+          const row = el.parentElement!
+          return row.getBoundingClientRect().right - row.lastElementChild!.getBoundingClientRect().right
+        })).toBeCloseTo(0, 0)
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await log.locator('[data-speaker="student"]').last().scrollIntoViewIfNeeded()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, ended ? 'dialogue-alignment-review.png' : 'dialogue-alignment-active.png')
+  })
+}
+
 test('normal conversation shows the responsive workspace and keyboard controls', async ({ page }) => {
   await page.goto('/conversations/dialogue-normal')
   const log = page.getByRole('log')
@@ -190,6 +248,7 @@ test('waiting, incremental reply and completion keep the input and live region i
   await expect(input).toBeDisabled()
   await advance(page, 'first')
   await expect(answer).toContainText(replyStart)
+  await expect(answer.locator('[data-speaker="socrates"] p')).toHaveCSS('text-align', 'left')
   await expect(answer).toHaveAttribute('data-message-id', id ?? '')
   await expect(answer).toHaveAttribute('aria-busy', 'true')
   await expect(answer.locator('.dialogue-caret')).toBeVisible()

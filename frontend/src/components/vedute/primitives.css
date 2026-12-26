@@ -256,6 +256,7 @@ textarea.vedute-input {
 
 .vedute-dialogue-bubble[data-speaker="student"] {
   border-inline-end: var(--stroke-emphasis) solid var(--color-ink-faint);
+  background: color-mix(in srgb, var(--color-paper-deep) 25%, var(--color-surface));
 }
 
 .vedute-dialogue-bubble[data-speaker="socrates"] {
