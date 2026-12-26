@@ -15,13 +15,16 @@ type TaskCardProps = {
   statusLabel: string
   actionLabel: string
   disabled: boolean
-  onClaim: () => void
+  /** Plays the stamp on a card whose reward was just claimed. */
+  stamped?: boolean
+  onClaim: (button: HTMLButtonElement) => void
 }
 
-export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, onClaim }: TaskCardProps) {
+export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, stamped = false, onClaim }: TaskCardProps) {
   const titleId = useId()
   return (
-    <article className="vedute-task-card" data-state={state} data-row={row || undefined} data-icon={icon ? '' : undefined}>
+    <article className="vedute-task-card" data-state={state} data-row={row || undefined} data-icon={icon ? '' : undefined}
+      data-stamped={stamped && state === 'claimed' ? '' : undefined}>
       {icon && <img src={icon} alt="" className="vedute-task-card-icon" />}
       <h3 id={titleId} className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <div className="type-note flex flex-wrap gap-x-2 text-ink-soft lg:flex-col-reverse">
@@ -35,7 +38,7 @@ export function TaskCard({ row = false, icon, title, progress, reward, state, st
         </p>
       ) : (
         <Button className="vedute-task-card-action" disabled={disabled || state === 'incomplete'}
-          onClick={onClaim} aria-describedby={titleId}>
+          onClick={(event) => onClaim(event.currentTarget)} aria-describedby={titleId}>
           {actionLabel}
           <Trophy aria-hidden="true" />
         </Button>
