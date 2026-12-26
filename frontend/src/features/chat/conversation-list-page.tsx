@@ -8,7 +8,6 @@ import { Button } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
-import { StageScale } from '@/components/vedute/stage-scale'
 import { ConversationStamp } from '@/features/chat/conversation-stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -125,7 +124,7 @@ function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: C
         {loading && !data ? (
           <div role="status" className="flex flex-col gap-3">
             <span className="sr-only">{t('common.loading')}</span>
-            {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} showStage />)}
+            {Array.from({ length: 3 }, (_, index) => <DirectoryRowSkeleton key={index} />)}
           </div>
         ) : null}
         {error && !data ? (
@@ -228,13 +227,6 @@ function ConversationRow({
           {date && <Meta variant="bibliographic" icon={Clock} value={<time dateTime={c.updated_at}>{date}</time>} />}
           <Meta variant="bibliographic" icon={MessageSquare} value={rounds} />
         </>
-      }
-      trailing={
-        <StageScale
-          stage={c.stage}
-          labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]}
-          ariaLabel={t('chat.stage.label')}
-        />
       }
       actions={
         editing ? (

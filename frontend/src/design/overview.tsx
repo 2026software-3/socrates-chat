@@ -34,7 +34,6 @@ import { PlateCard, PlateCardSkeleton } from '@/components/vedute/plate-card'
 import { Select } from '@/components/vedute/select'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StackBar, StackBarSkeleton } from '@/components/vedute/stack-bar'
-import { StageScale, StageScaleSkeleton } from '@/components/vedute/stage-scale'
 import { Stamp, StampSkeleton } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Switch } from '@/components/vedute/switch'
@@ -59,7 +58,6 @@ const classrooms = [
   { value: 'c', label: '形上學討論室', disabled: true, hint: '已封存' },
 ]
 
-const stageLabels = ['釐清', '論證', '挑戰'] as const
 
 const argumentSegments = [
   { label: '拉桿救五人', value: 14 },
@@ -225,26 +223,6 @@ export function DesignOverview() {
         </div>
       </section>
 
-      <section className="grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="stage-scales">
-        <h3 id="stage-scales" className="type-h3">階段刻度</h3>
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="grid content-start gap-3">
-            <StageScale round={3} roundLabel="3 回合" labels={stageLabels} ariaLabel="釐清階段進度" />
-            <StageScale round={8} roundLabel="8 回合" labels={stageLabels} ariaLabel="論證階段進度" />
-            <StageScale round={15} roundLabel="15 回合" labels={stageLabels} ariaLabel="挑戰階段進度" />
-          </div>
-          <div className="grid content-start gap-3">
-            <StageScale variant="compact" round={3} roundLabel="回合 3" labels={stageLabels} ariaLabel="精簡階段進度" />
-            <StageScale variant="compact" round={9} roundLabel="回合 9" labels={stageLabels} ariaLabel="精簡論證進度" />
-            <StageScale variant="compact" round={15} roundLabel="回合 15" labels={stageLabels} ariaLabel="精簡挑戰進度" />
-            <SkeletonRegion loadingLabel="正在載入階段刻度" className="grid gap-2">
-              <StageScaleSkeleton showRound />
-              <StageScaleSkeleton variant="compact" showRound />
-            </SkeletonRegion>
-          </div>
-        </div>
-      </section>
-
       <section className="grid gap-3 border-t border-ink-faint pt-3" aria-labelledby="directory-rows">
         <h3 id="directory-rows" className="type-h3">目錄列</h3>
         <div className="grid gap-3">
@@ -263,12 +241,7 @@ export function DesignOverview() {
                 </span>
               </>
             }
-            trailing={
-              <span className="inline-flex items-start gap-2.5">
-                <span className="type-note hidden whitespace-nowrap text-ink-soft lg:inline">8 回合</span>
-                <StageScale round={8} labels={stageLabels} ariaLabel="電車難題階段" />
-              </span>
-            }
+            trailing={<span className="type-note hidden whitespace-nowrap text-ink-soft lg:inline">8 回合</span>}
             actions={
               <Button>
                 繼續對話
@@ -328,12 +301,7 @@ export function DesignOverview() {
                 </span>
               </>
             }
-            trailing={
-              <span className="inline-flex items-start gap-2.5">
-                <span className="type-note hidden whitespace-nowrap text-ink-soft lg:inline">15 回合</span>
-                <StageScale round={15} labels={stageLabels} ariaLabel="民主討論階段" />
-              </span>
-            }
+            trailing={<span className="type-note hidden whitespace-nowrap text-ink-soft lg:inline">15 回合</span>}
             actions={
               <Button variant="quiet">
                 <Eye aria-hidden="true" />
@@ -363,7 +331,7 @@ export function DesignOverview() {
             stamp={<Stamp prefix="QVAEST." numeral={2} tone="paper" />}
             actions={<Button disabled>暫停練習</Button>} />
           <SkeletonRegion loadingLabel="正在載入目錄列" className="grid gap-3">
-            <DirectoryRowSkeleton variant="status" showStage />
+            <DirectoryRowSkeleton variant="status" />
             <DirectoryRowSkeleton variant="topic" />
           </SkeletonRegion>
         </div>
