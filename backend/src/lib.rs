@@ -120,6 +120,7 @@ pub struct AppStateInner {
     pub identity: Arc<dyn IdentityProvider>,
     pub ai: Arc<dyn AiProvider>,
     /// 外部書目來源；可替換為測試來源，不讓測試呼叫真實服務。
+    pub(crate) search_rotations: Arc<books::search_keys::Rotations>,
     pub book_source: Arc<dyn books::sources::BookSource>,
     pub book_web_fallback: Option<Arc<dyn books::web_search::BookWebSearch>>,
     pub book_web_search: Option<Arc<dyn books::web_search::BookWebSearch>>,
@@ -231,6 +232,7 @@ impl AppState {
             google_translation,
             dimension_jobs: Arc::default(),
             voice,
+            search_rotations: Arc::default(),
             book_source,
             book_web_search,
             book_web_fallback,
