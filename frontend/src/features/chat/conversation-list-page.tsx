@@ -9,7 +9,7 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { StageScale } from '@/components/vedute/stage-scale'
-import { Stamp } from '@/components/vedute/stamp'
+import { ConversationStamp } from '@/features/chat/conversation-stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
@@ -23,9 +23,9 @@ export function ConversationListPage() {
   const t = useT()
   const [params, setParams] = useSearchParams()
   const archived = params.get('archived') === 'true'
-  // 每一頁記下游標與前面已列出的筆數，版號才能跨頁連續編下去
-  const [pages, setPages] = useState<{ cursor: string | null; offset: number }[]>([{ cursor: null, offset: 0 }])
-  const { cursor, offset } = pages[pages.length - 1]!
+  // 每一頁的游標，供「上一頁」返回
+  const [pages, setPages] = useState<(string | null)[]>([null])
+  const cursor = pages[pages.length - 1] ?? null
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title={t('chat.list.title')} description={t('chat.list.subtitle')} />
@@ -34,7 +34,7 @@ export function ConversationListPage() {
         value={archived ? 'archived' : 'active'}
         onValueChange={(next) => {
           setParams(next === 'archived' ? { archived: 'true' } : {})
-          setPages([{ cursor: null, offset: 0 }])
+          setPages([null])
         }}
         className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
       >
@@ -46,10 +46,9 @@ export function ConversationListPage() {
           key={`${archived}:${cursor ?? ''}`}
           archived={archived}
           cursor={cursor}
-          offset={offset}
-          onNext={(next, count) => setPages((previous) => [...previous, { cursor: next, offset: offset + count }])}
+          onNext={next => setPages((previous) => [...previous, next])}
           onPrevious={pages.length > 1 ? () => setPages((previous) => previous.slice(0, -1)) : undefined}
-          onRestart={() => setPages([{ cursor: null, offset: 0 }])}
+          onRestart={() => setPages([null])}
         />
       </Tabs>
     </div>
@@ -59,13 +58,12 @@ export function ConversationListPage() {
 type ConversationListProps = {
   archived: boolean
   cursor: string | null
-  offset: number
-  onNext: (cursor: string, count: number) => void
+  onNext: (cursor: string) => void
   onPrevious?: () => void
   onRestart: () => void
 }
 
-function ConversationList({ archived, cursor, offset, onNext, onPrevious, onRestart }: ConversationListProps) {
+function ConversationList({ archived, cursor, onNext, onPrevious, onRestart }: ConversationListProps) {
   const t = useT()
   const { lang } = useI18n()
   const query = new URLSearchParams({ language: lang })
@@ -149,7 +147,6 @@ function ConversationList({ archived, cursor, offset, onNext, onPrevious, onRest
               <li key={c.id}>
                 <ConversationRow
                   conversation={c}
-                  numeral={offset + data!.items.indexOf(c) + 1}
                   editing={editing}
                   onArchive={() => void toggleArchive(c)}
                   onDelete={(button) => {
@@ -165,7 +162,7 @@ function ConversationList({ archived, cursor, offset, onNext, onPrevious, onRest
         {onPrevious || nextCursor ? (
           <nav aria-label={t('chat.list.pagination')} className="flex gap-2">
             {onPrevious ? <Button variant="quiet" onClick={onPrevious}>{t('chat.list.previous')}</Button> : null}
-            {nextCursor ? <Button variant="quiet" disabled={loading} onClick={() => onNext(nextCursor, data?.items.length ?? 0)}>{t('chat.list.next')}</Button> : null}
+            {nextCursor ? <Button variant="quiet" disabled={loading} onClick={() => onNext(nextCursor)}>{t('chat.list.next')}</Button> : null}
           </nav>
         ) : null}
       </TabsContent>
@@ -203,13 +200,11 @@ function sourceLabel(t: ReturnType<typeof useT>, c: Conversation): string {
 
 function ConversationRow({
   conversation: c,
-  numeral,
   editing,
   onArchive,
   onDelete,
 }: {
   conversation: Conversation
-  numeral: number
   editing: boolean
   onArchive: () => void
   onDelete: (button: HTMLButtonElement) => void
@@ -224,7 +219,7 @@ function ConversationRow({
   return (
     <DirectoryRow
       tone={ended ? 'ended' : 'active'}
-      stamp={<Stamp prefix="TAV." numeral={numeral} tone={ended ? 'paper' : 'aerugo'} />}
+      stamp={<ConversationStamp number={c.conversation_number} active={!ended} />}
       title={<h2>{editing ? c.title : <ConversationTitleLink conversation={c} />}{c.title_pending && <> <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint></>}</h2>}
       status={<StatusChip tone={ended ? 'inactive' : 'active'}>{t(`chat.status.${c.status}`)}</StatusChip>}
       meta={
