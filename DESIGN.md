@@ -18,6 +18,7 @@ colors:
   ochra-wash: "#F0E4C4"
   ochra-graphic: "#B0862F"
   ochra-graphic-deep: "#957024"
+  badge-bronze: "#9A5A36"
   caeruleum: "#34557A"
   caeruleum-wash: "#DCE3EC"
   error: "#8A1C12"
@@ -195,6 +196,7 @@ components:
     - **加 1px 墨框**：適合本來就有框的東西，例如卡片、圖片佔位。
     - **改用深赭金裝飾色**（`ochra-graphic-deep` #957024；對白 4.54、對紙 3.49、對深紙 3.08、對 `ochra-wash` 3.59）：適合加框不自然的長條、圖例點。
   - 頁首淡彩（`Page/Header`）只是裝飾，不受 3:1 限制。
+- **Badge Bronze 徽章銅色**（`badge-bronze` #9A5A36）：只用在銅級成就徽章的外框與底座（[徽章清單](docs/design/achievement-badges.md)），不作文字、按鈕、狀態或圖表，也不算第五種顏料。`tokens.css` 的變數是 `--badge-bronze`，不產生 utility。2026-12-27 決定（#741）。
 - 顏料是 2026-11-21 由 [90] 的提案採用。銅綠與赭金比提案的 #3F6B5B、#7A5A1C 各加深一點，讓小字放在深紙底也有 4.5。
 
 ### Neutral
