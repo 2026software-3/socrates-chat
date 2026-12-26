@@ -415,14 +415,11 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
         embedding::filter(state, &source, &turns, &mut candidates).await;
         let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
         let mut scoped = state.clone();
-        if scoped.config.book_search_fallback.enabled
-            && scoped.book_web_search.is_none()
-            && plan.has(super::search_keys::BRAVE)
+        if scoped.book_web_search.is_none()
+            && let Some((search, fallback)) = plan.web_search(&scoped.config.book_search_fallback)
         {
-            scoped.book_web_search = Some(std::sync::Arc::new(
-                super::web_search::BraveBookSearch::new(String::new()),
-            ));
-            scoped.book_web_fallback = scoped.config.book_search_fallback.openai();
+            scoped.book_web_search = Some(search);
+            scoped.book_web_fallback = fallback;
         }
         plan.run(super::sources::with_volume_cache(
             Some(&state.pool),

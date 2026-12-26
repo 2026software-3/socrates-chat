@@ -178,3 +178,68 @@ async fn shared_import_uses_system_google_only(pool: PgPool) {
     .unwrap();
     assert_eq!(report.added, 1);
 }
+
+#[sqlx::test]
+async fn cooling_brave_keys_still_reach_the_openai_fallback(pool: PgPool) {
+    let cipher = cipher();
+    let owner = teacher(&pool, "cooldown@example.org").await;
+    let classroom = sqlx::query_scalar(
+        "INSERT INTO classrooms(name,created_by) VALUES('synthetic',$1) RETURNING id",
+    )
+    .bind(owner)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let rotations = Rotations::default();
+    let load = || Plan::resolve(&pool, &cipher, &rotations, None, Some(classroom));
+    let config = SearchFallback {
+        enabled: true,
+        backup: None,
+        openai: Some(("synthetic-model".into(), "synthetic-key".into())),
+    };
+
+    // Keys for another service do not turn on web lookup.
+    key_store::add(&pool, &cipher, owner, GOOGLE, "google")
+        .await
+        .unwrap();
+    assert!(load().await.web_search(&config).is_none());
+
+    store::add(&pool, &cipher, owner, BRAVE, "owner")
+        .await
+        .unwrap();
+    key_store::add(&pool, &cipher, owner, BRAVE, "system")
+        .await
+        .unwrap();
+    load()
+        .await
+        .run(async {
+            for teacher in [true, false] {
+                let keys = attempts(BRAVE, teacher);
+                assert_eq!(keys.len(), 1);
+                keys[0]
+                    .finish("search", Some(KeyStatus::QuotaExhausted), None)
+                    .await;
+            }
+        })
+        .await;
+
+    let plan = load().await;
+    assert!(!plan.has(BRAVE));
+    let (search, fallback) = plan
+        .web_search(&config)
+        .expect("cooling keys must not turn off web lookup");
+    assert!(fallback.is_some());
+    // No usable key: Brave fails before sending, which hands over to the fallback.
+    plan.run(async {
+        assert!(attempts(BRAVE, true).is_empty());
+        assert!(attempts(BRAVE, false).is_empty());
+        assert!(search.search("Synthetic Author", "en").await.is_err());
+    })
+    .await;
+
+    let off = SearchFallback {
+        enabled: false,
+        ..config
+    };
+    assert!(load().await.web_search(&off).is_none());
+}
