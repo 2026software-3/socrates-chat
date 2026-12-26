@@ -15,9 +15,8 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    accounts::{
-        DeleteSpec, audit, clean_reason, confirmation, delete_with_audit, ensure_confirmed,
-    },
+    accounts::{DeleteSpec, clean_reason, confirmation, delete_with_audit, ensure_confirmed},
+    audit::{self, AuditAction, AuditEntry},
     auth::{CurrentUser, RequireTeacher},
     catalog::nullable,
     classrooms::store::{Classroom, ClassroomChanges, ClassroomStoreError, ListedClassroom},
@@ -311,16 +310,14 @@ pub(crate) async fn update_classroom(
         .ok_or_else(ApiError::not_found)?;
     if updated.is_archived != was_archived {
         let action = if updated.is_archived {
-            "classroom_archived"
+            AuditAction::ClassroomArchived
         } else {
-            "classroom_restored"
+            AuditAction::ClassroomRestored
         };
-        audit(
-            &mut *tx,
-            cu.user.id,
-            action,
-            &updated.name,
-            clean_reason(reason).as_deref(),
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, action, &updated.name)
+                .reason(clean_reason(reason).as_deref()),
         )
         .await?;
     }
@@ -364,7 +361,7 @@ pub(crate) async fn delete_classroom(
             lock: "SELECT id FROM classrooms WHERE id = $1 FOR UPDATE",
             count_conversations: "SELECT count(*) FROM conversations WHERE classroom_id = $1",
             delete: "DELETE FROM classrooms WHERE id = $1",
-            action: "classroom_deleted",
+            action: AuditAction::ClassroomDeleted,
         },
         classroom.id,
         cu.user.id,

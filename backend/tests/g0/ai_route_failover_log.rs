@@ -1,11 +1,6 @@
-//! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次。
+use crate::{common, logs};
 
-use crate::common;
-
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -20,30 +15,7 @@ use socrates_chat_backend::{
     teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
-use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
 
 const STUDENT_MESSAGE: &str = "SECRETMESSAGE我覺得應該拉下拉桿";
 const PROVIDER_BODY: &str = "SECRETPROVIDERBODY";
@@ -79,13 +51,13 @@ async fn rate_limiting_provider() -> String {
 
 #[sqlx::test]
 async fn failover_log_says_why_the_provider_refused_without_keys_or_bodies(pool: PgPool) {
-    let logs = Captured::default();
-    socrates_chat_backend::observability::logging::json_subscriber()
-        .with_writer(logs.clone())
-        .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
-            Some("trace"),
-        ))
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        socrates_chat_backend::observability::logging::json_subscriber()
+            .with_writer(writer)
+            .with_env_filter(socrates_chat_backend::observability::logging::env_filter(
+                Some("trace"),
+            ))
+    });
 
     register_fixture_pool(&pool);
     let db = pool.clone();
@@ -136,7 +108,7 @@ async fn failover_log_says_why_the_provider_refused_without_keys_or_bodies(pool:
         .map(|(_, data)| data["code"].clone());
     assert_eq!(code, Some(json!("classroom_ai_unavailable")));
 
-    let raw = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let raw = logs.text();
     let failover: Vec<Value> = raw
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())

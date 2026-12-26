@@ -97,7 +97,7 @@
 
 ## 語音服務的快取目錄
 
-`docker/cascade/` 的映像以非 root 的 `app`（UID 1000）執行，模型與編譯快取都放在 `/cache`（`cascade_cache`），Hugging Face 模型在 `/cache/huggingface`（`cascade_hf`，或 `CASCADE_HF_CACHE` 指定的主機目錄）。新建的 volume 會自動屬於 `app`。
+`docker/cascade/` 與 `docker/cascade-intel/` 的映像以非 root 的 `app`（UID 1000）執行，模型與編譯快取都放在 `/cache`（`cascade_cache`），Hugging Face 模型在 `/cache/huggingface`（`cascade_hf`，或 `CASCADE_HF_CACHE` 指定的主機目錄）。新建的 volume 會自動屬於 `app`。
 
 - **從 root 版映像升級**：既有 volume 的檔案屬於 root，`app` 讀得到但寫不進去，下載新模型會失敗。換映像後先改一次擁有者，再啟動：
 
@@ -106,6 +106,7 @@
   ```
 
 - **`CASCADE_HF_CACHE` 指向主機目錄**：該目錄要能由 UID 1000 寫入。上面的指令也會改到這個主機目錄的擁有者；不想改時，自行調整權限即可。
+- **msi_cubi 的正式環境**：volume 名稱不同，步驟見 [ntnu-ops.md](ntnu-ops.md) §13「語音映像改成非 root」。
 - **裝置權限**：NVIDIA 由 Container Toolkit 處理，不需額外設定。Intel XPU（`tts-xpu.Dockerfile`）除了 `--device /dev/dri`，還要 `--group-add "$(getent group render | cut -d: -f3)"`，否則開不了 `renderD*`。
 
 ## 獨立語音節點（S-21）

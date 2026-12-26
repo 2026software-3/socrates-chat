@@ -46,8 +46,10 @@ tests/e2e/      Playwright 點擊測試、截圖與 axe（S-11.6）；__screensh
 
 1. 建立 `src/features/<name>/`，在 `index.tsx` 匯出 `Feature`（路由＋導覽，各自標明 `access`: `member`／`teacher`／`admin`）。
 2. 在 `messages.ts` 用 `defineMessages` 寫三種語言的翻譯；鍵名加功能前綴。三種語言的鍵值不一致時 `tsc` 會失敗，`i18n.test.ts` 也會檢查。
-3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`。
+3. 把 `Feature` 加進 `src/app/routes.tsx`，把 `messages` 加進 `src/i18n/index.tsx`；只有教職員頁面用到的加進 `src/i18n/staff.ts`，學生就不必下載。教職員頁面載入前就會用到的鍵（導覽列、學生頁面共用的提示）放 `src/i18n/staff-shell.messages.ts`，放錯時 `first-load.test.ts` 會失敗。
 4. 用 `renderApp`＋`mockMe`＋`server.use(http.get(...))` 寫測試；沒被處理的請求會直接讓測試失敗。
+
+中文字型另有一份只含介面與對話常用字的子集（`src/styles/ui-font.css`），省去下載整片切片。新文案用到子集沒有的字時畫面不受影響，只是多下載一片；累積太多時 `ui-font.test.ts` 會失敗，在 repo 根目錄執行 `uv run scripts/ui-font/build.py` 重新產生。
 
 ### 3D 蘇格拉底
 

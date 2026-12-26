@@ -1,15 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { companionFigureMessages } from '@/components/vedute/companion/messages'
-import { bookMessages } from '@/features/books/messages'
 import { accountMessages } from '@/features/account/messages'
-import { adminMessages } from '@/features/admin/messages'
 import { announcementsMessages } from '@/features/announcements/messages'
-import { keysMessages } from '@/features/keys/messages'
 import { notificationMessages } from '@/features/notifications/messages'
 import { authMessages } from '@/features/auth/messages'
 import { chatMessages } from '@/features/chat/messages'
 import { recommendationMessages } from '@/features/chat/recommendation-messages'
-import { classroomsMessages } from '@/features/classrooms/messages'
 import { complaintMessages } from '@/features/complaints/messages'
 import { voiceMessages } from '@/features/chat/voice/messages'
 import { dashboardMessages } from '@/features/dashboard/messages'
@@ -17,14 +13,15 @@ import { studentMessages } from '@/features/student/messages'
 import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
-import { teacherMessages } from '@/features/teacher/messages'
 import { common } from '@/i18n/common.messages'
-import { DEFAULT_LANG, isLang, pickLang, type Lang } from '@/i18n/define'
+import { DEFAULT_LANG, LANGS, isLang, pickLang, type Lang } from '@/i18n/define'
+import type { staffBundles } from '@/i18n/staff'
+import { staffShellMessages } from '@/i18n/staff-shell.messages'
 import { isApiError } from '@/lib/api'
 
 const bundles = [
   common,
-  bookMessages,
+  staffShellMessages,
   authMessages,
   studentMessages,
   companionMessages,
@@ -33,20 +30,16 @@ const bundles = [
   purchaseMessages,
   chatMessages,
   recommendationMessages,
-  classroomsMessages,
   voiceMessages,
   dashboardMessages,
   accountMessages,
-  teacherMessages,
-  adminMessages,
   announcementsMessages,
   notificationMessages,
   complaintMessages,
-  keysMessages,
 ] as const
 
 type KeysOf<B> = B extends { 'zh-TW': infer M } ? keyof M : never
-export type MessageKey = KeysOf<(typeof bundles)[number]>
+export type MessageKey = KeysOf<(typeof bundles)[number] | (typeof staffBundles)[number]>
 
 function merge(lang: Lang): Record<string, string> {
   return Object.assign({}, ...bundles.map((b) => b[lang]))
@@ -56,6 +49,11 @@ export const dictionaries: Record<Lang, Record<string, string>> = {
   'zh-TW': merge('zh-TW'),
   en: merge('en'),
   es: merge('es'),
+}
+
+/** 加入延後載入的字串；要在用到它們的元件渲染之前呼叫（見 `@/i18n/staff`）。 */
+export function registerMessages(added: readonly Record<Lang, Record<string, string>>[]) {
+  for (const lang of LANGS) Object.assign(dictionaries[lang], ...added.map((b) => b[lang]))
 }
 
 export type TFunction = (key: MessageKey, vars?: Record<string, string | number>) => string
