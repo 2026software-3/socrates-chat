@@ -19721,7 +19721,7 @@
         "properties": {
           "result": {
             "type": "string",
-            "description": "`usable` 或 `connection_failed`；額度不足仍算可用，key 無效或已撤銷算連線失敗"
+            "description": "`usable` 或 `connection_failed`。搜尋測試必須成功，AI 金鑰僅驗證認證。"
           }
         }
       },
@@ -20465,6 +20465,7 @@
           },
           "provider": {
             "type": "string",
+            "description": "對話供應商 ID，或僅供書目搜尋的 google_books、brave_search。",
             "example": "openai"
           }
         },
