@@ -1,4 +1,4 @@
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, Globe } from 'lucide-react'
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import agora from '@/assets/entry/agora.webp'
 import { useT } from '@/i18n'
@@ -107,7 +107,7 @@ export function Entry({ start, busy, actions, children }: EntryProps) {
       <header className="entry-top">
         <h1 className="entry-brand">{t('entry.brand')}<Greek>ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ</Greek></h1>
         <div className="entry-actions">
-          {actions}
+          <div className="entry-lang">{actions}<Globe aria-hidden="true" strokeWidth={1.5} /></div>
           <button type="button" className="entry-toggle" aria-label={t(atLogin ? 'entry.toStory' : 'entry.toLogin')} onClick={toggle}>
             {t(atLogin ? 'entry.back' : 'entry.login')}
           </button>

@@ -263,7 +263,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     const [say1, ask1, say2, ask2, say3, ask3, say4] = [...root.querySelectorAll('.entry-say')] as [Element, Element, Element, Element, Element, Element, Element]
 
     gsap.set([hero, cue], { opacity: 1 })
-    tl.to(hero, { opacity: 0, x: -30, duration: 2.6, ease: 'power1.in' }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
+    tl.to(hero, { opacity: 0, ...(side ? { x: -30 } : { y: -18 }), duration: 2.6, ease: 'power1.in' }, 0.5).to(v, { roam: 0, duration: 2 }, 0.3)
 
     // 1 問號收成一點，沿著地圖上的路走，經過的建築立起來
     tl.to(v, { hookFrom: 1, duration: 8, ease: 'power1.inOut' }, 1.5)

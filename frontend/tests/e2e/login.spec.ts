@@ -44,6 +44,19 @@ test('取消 Google 授權後回來，直接看到登入表單與原因', async 
   await expectScreenshot(page, 'login-error.png', { fullPage: false })
 })
 
+test('最窄的手機：三種語言的頁首都不重疊、不超出畫面', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/login')
+  for (const lang of ['zh-TW', 'en', 'es']) {
+    await page.getByRole('combobox', { name: /語言|Language|Idioma/ }).selectOption(lang)
+    await expect(page.locator('html')).toHaveAttribute('lang', new RegExp(lang.slice(0, 2)))
+    const [brand, picker, toggle] = await Promise.all(['.entry-brand', '.entry-lang', '.entry-toggle'].map((name) => page.locator(name).boundingBox()))
+    expect(brand!.x + brand!.width).toBeLessThanOrEqual(picker!.x)
+    expect(picker!.x + picker!.width).toBeLessThanOrEqual(toggle!.x)
+    expect(toggle!.x + toggle!.width).toBeLessThanOrEqual(320 - 14) // 不碰到版痕框
+  }
+})
+
 for (const [lang, title] of [['en', 'The questions are his.'], ['es', 'Las preguntas son suyas.']] as const) {
   test(`${lang}：文字放得下，不會超出畫面`, async ({ page }) => {
     await page.goto('/login')
