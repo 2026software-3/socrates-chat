@@ -57,6 +57,7 @@
 .entry-actions label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .entry-actions select { height: 44px; padding-inline: 6px; border: 0; background: transparent; color: inherit; font-size: 15px; }
 .entry-actions option { background: var(--color-surface); color: var(--color-ink); }
+.entry :is(.entry-toggle, .entry-cue, .entry-actions select) { cursor: pointer; }
 .entry-lang { position: relative; }
 .entry-lang > svg { display: none; }
 /* 手機：語言選單收成地球圖示，點了還是同一份選單；西文的名稱與按鈕才放得下 */
