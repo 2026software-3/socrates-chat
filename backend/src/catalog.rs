@@ -20,9 +20,8 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    accounts::{
-        DeleteSpec, audit, clean_reason, confirmation, delete_with_audit, ensure_confirmed,
-    },
+    accounts::{DeleteSpec, clean_reason, confirmation, delete_with_audit, ensure_confirmed},
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireStudent, RequireTeacher},
     classrooms::{ClassroomFilter, filtered_classroom, visible_classroom},
     error::ApiError,
@@ -801,16 +800,14 @@ async fn set_archived(
     let updated = activity_store::set_archived(&mut *tx, id, archived).await?;
     if was_archived != archived {
         let action = if archived {
-            "activity_archived"
+            AuditAction::ActivityArchived
         } else {
-            "activity_restored"
+            AuditAction::ActivityRestored
         };
-        audit(
-            &mut *tx,
-            cu.user.id,
-            action,
-            &updated.title,
-            clean_reason(reason).as_deref(),
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, action, &updated.title)
+                .reason(clean_reason(reason).as_deref()),
         )
         .await?;
     }
@@ -889,7 +886,7 @@ pub(crate) async fn delete_activity(
             lock: "SELECT id FROM activities WHERE id = $1 FOR UPDATE",
             count_conversations: "SELECT count(*) FROM conversations WHERE activity_id = $1",
             delete: "DELETE FROM activities WHERE id = $1",
-            action: "activity_deleted",
+            action: AuditAction::ActivityDeleted,
         },
         id,
         cu.user.id,
