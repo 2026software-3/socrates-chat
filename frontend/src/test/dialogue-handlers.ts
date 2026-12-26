@@ -19,7 +19,7 @@ const endedElsewhere = [
   makeMessage({ id: 'elsewhere-1', content: '我在另一個分頁補上了最後的想法。' }),
   makeMessage({ id: 'elsewhere-2', role: 'ai', content: '謝謝你的思考，討論到此結束。', question_type: 'wrap_up' }),
 ]
-const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es']
+const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es', 'dialogue-legacy', 'dialogue-partial']
 const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', ...resultPreviews]
 const treeRoot: ArgumentNode = {
   id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
@@ -113,14 +113,19 @@ export const dialogueHandlers = [
       id, title, language, activity_id: scenario === 'detail-retry' ? null : 'act-1',
       ...(ended ? { status: 'ended', ended_at: '2026-03-05T09:00:00Z' } : {}),
       turn_count: scenario === 'wrap' ? 15 : messages.filter((part) => part.role === 'student').length,
-      ...(showResults ? { classroom_name: '合成 A 班' } : {}),
+      ...(showResults ? { classroom_name: '合成 A 班', conversation_number: 3 } : {}),
       stage: scenario === 'wrap' ? 3 : showResults ? 2 : 1, converge_ready: scenario === 'wrap',
     }, messages))
   }),
   ...endPreviews.flatMap((id) => {
     const path = `/api/conversations/${id}`
     const summary = makeSummary({
-      ...(resultPreviews.includes(id) ? { claim: '選擇傷害較少的方案，也要為自己的決定負責。' } : {}),
+      ...(resultPreviews.includes(id) ? {
+        claim: '選擇傷害較少的方案，也要為自己的決定負責。',
+        starting_point: id === 'dialogue-legacy' ? null : '救下更多人是我最初的考量。',
+        key_question: id === 'dialogue-legacy' || id === 'dialogue-partial' ? null : '人數是唯一的判斷原則嗎？',
+        take_away_question: id === 'dialogue-legacy' ? null : '如果選擇不行動，我們仍要為結果負責嗎？',
+      } : {}),
       stance: id === 'dialogue-shift' ? '不拉桿' : '合成立場：減少傷害', reasons: '合成理由：同時考量責任。',
     })
     return [

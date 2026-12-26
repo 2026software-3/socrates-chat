@@ -2,8 +2,8 @@ import { http, HttpResponse } from 'msw'
 import { makeConversation } from '@/features/chat/test-data'
 
 const fixture = [
-  makeConversation({ id: '00000000-0000-4000-8000-000000000041', title: '勇氣是一種知識嗎？', stage: 2, turn_count: 8 }),
-  makeConversation({ id: '00000000-0000-4000-8000-000000000042', title: '什麼是公平？', status: 'ended', stage: 3, turn_count: 15 }),
+  makeConversation({ id: '00000000-0000-4000-8000-000000000041', conversation_number: 14, title: '勇氣是一種知識嗎？', stage: 2, turn_count: 8 }),
+  makeConversation({ id: '00000000-0000-4000-8000-000000000042', conversation_number: 3, title: '什麼是公平？', status: 'ended', stage: 3, turn_count: 15 }),
 ]
 
 const scenarioKey = 'socrates:e2e-conversation-list'
