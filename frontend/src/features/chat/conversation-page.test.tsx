@@ -27,7 +27,7 @@ function sse(...frames: string[]) {
 }
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
 const doneFrame = (over: Partial<StreamDone> = {}) =>
-  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'secret_type', stage: 1, suggest_end: false, ...over })}\n\n`
+  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'secret_type', suggest_end: false, ...over })}\n\n`
 const errorFrame = (code: string) => `event: error\ndata: ${JSON.stringify({ code })}\n\n`
 
 const sentMessage = (auto_ended = false) => ({
@@ -336,7 +336,7 @@ describe('ConversationPage: sending', () => {
     server.use(
       http.post('/api/conversations/c1/messages', async ({ request }) => {
         posts.push(await request.json())
-        return postSse(delta('那你'), delta('為什麼這樣想？'), doneFrame({ stage: 2 }))
+        return postSse(delta('那你'), delta('為什麼這樣想？'), doneFrame())
       }),
     )
     renderPage()
@@ -391,7 +391,7 @@ describe('ConversationPage: sending', () => {
     mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () =>
-        postSse(delta('謝謝你的討論。'), doneFrame({ stage: 2, ended: true })),
+        postSse(delta('謝謝你的討論。'), doneFrame({ ended: true })),
       ),
     )
     mockSummaries(makeSummary())
@@ -661,7 +661,7 @@ describe('ConversationPage: coming back mid-reply', () => {
     server.use(
       http.get('/api/conversations/c1/stream', () => {
         streams += 1
-        return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame({ stage: 2 }))
+        return sse(delta('已產生的部分，'), delta('接著的部分'), doneFrame())
       }),
     )
     renderPage()
