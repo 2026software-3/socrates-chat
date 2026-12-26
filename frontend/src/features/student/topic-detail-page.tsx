@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useMatch, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, Calendar, CalendarClock, ExternalLink, Eye, Lock, Play, User } from 'lucide-react'
+import { ArrowLeft, BookOpen, Calendar, CalendarClock, CircleCheck, Clock, ExternalLink, Eye, Lock, Play, User } from 'lucide-react'
 import { EmptyBlock, Page } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
@@ -8,39 +8,42 @@ import { Button } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { StatusChip } from '@/components/vedute/status-chip'
 import { safeBookUrl } from '@/features/books/book-validation'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
 import { formatDate } from '@/lib/format'
 import { errorText, useI18n, useT } from '@/i18n'
 import type { Available, StudentActivity, StudentBook } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
-import { studentActivityStatus } from './activity-availability'
+import { studentActivityStatus, type StudentActivityStatus } from './activity-availability'
 import { useTopicStart } from './use-topic-start'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 
-function activityStatusInfo(activity: StudentActivity, now: number) {
+const STATUS_CHIP_CLASS = {
+  active: 'border-aerugo bg-aerugo-wash text-aerugo',
+  draft: 'border-ochra bg-ochra-wash text-ochra',
+  inactive: 'border-ink-faint bg-transparent text-ink-soft',
+} as const
+
+function activityStatusInfo(activity: StudentActivity, status: StudentActivityStatus) {
   if (activity.completed) {
-    return { tone: 'inactive' as const, labelKey: 'student.available.completed' as const, ended: true }
+    return { tone: 'inactive' as const, labelKey: 'student.available.completed' as const, icon: CircleCheck, ended: true }
   }
-  const status = studentActivityStatus(activity, now)
   if (status === 'ended') {
-    return { tone: 'inactive' as const, labelKey: 'student.detail.statusClosed' as const, ended: true }
-  }
-  if (activity.status === 'draft') {
-    return { tone: 'draft' as const, labelKey: 'student.detail.statusDraft' as const, ended: false }
+    return { tone: 'inactive' as const, labelKey: 'student.detail.statusClosed' as const, icon: CircleCheck, ended: true }
   }
   if (status === 'upcoming') {
-    return { tone: 'draft' as const, labelKey: 'student.activities.upcoming' as const, ended: false }
+    return { tone: 'draft' as const, labelKey: 'student.activities.upcoming' as const, icon: Lock, ended: false }
   }
-  return { tone: 'active' as const, labelKey: 'student.detail.statusOpen' as const, ended: false }
+  return { tone: 'active' as const, labelKey: 'student.detail.statusOpen' as const, icon: Clock, ended: false }
 }
 
 /**
- * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17 R02）：
- * - 從教室活動進來時帶 `?activity=<id>`：依 DESIGN.md「教室活動・活動詳細」在白色內容區排版。
- * - 從個人練習題庫進來時（`/practice/:topicId`，不帶 `activity`）：顯示題目標題、引導問題與開始按鈕。
+ * 教室活動・活動詳細與題目詳情頁（S-04.8、F-41.17.1 R02）：
+ * - 從教室活動進來時帶 `?activity=<id>`：頁首為活動名稱，內容區不使用底色大卡，
+ *   依序呈現「教室活動 › 活動詳細」路徑、狀態標籤＋「討論題目」、題目大字（22/18）、圖示資訊、細線、
+ *   活動說明／引導問題／教師推薦書籍與動作列。
+ * - 從個人練習題庫進來時（`/practice/:topicId`，不帶 `activity`）：顯示題目標題、引導問題與開始練習按鈕。
  */
 export function TopicDetailPage() {
   const t = useT()
@@ -151,7 +154,8 @@ export function TopicDetailPage() {
         ended: progress.conversation_status === 'ended',
       }
     : undefined
-  const statusInfo = activity ? activityStatusInfo(activity, now) : null
+  const statusInfo = activity && activityStatus ? activityStatusInfo(activity, activityStatus) : null
+  const StatusIcon = statusInfo?.icon
   const isActivityClosed = statusInfo?.ended ?? false
   const isLocked = activityId !== null && (!progress || activityStatus === 'upcoming' || activityStatus === 'hidden')
   const publisherName = activity?.publisher_name?.trim()
@@ -160,48 +164,70 @@ export function TopicDetailPage() {
 
   return (
     <Page
-      title={topic.title}
-      description={activity ? activity.title : undefined}
-      crumbs={[
-        { label: activity ? activity.classroom_name : fromPractice ? sectionTitle : back.label, to: back.to },
-        ...(activity ? [{ label: activity.title }] : []),
-      ]}
-      actions={statusInfo ? <StatusChip tone={statusInfo.tone}>{t(statusInfo.labelKey)}</StatusChip> : undefined}
+      title={activity ? activity.title : topic.title}
+      crumbs={
+        activity
+          ? [{ label: t('student.available.activities'), to: back.to }, { label: t('student.detail.breadcrumb') }]
+          : [{ label: fromPractice ? sectionTitle : back.label, to: back.to }]
+      }
     >
       <div className="flex max-w-3xl flex-col gap-6">
-        {/* 翻譯中狀態提示（題目或活動標題待翻譯） */}
-        {(topic.title_pending || activity?.title_pending) && (
-          <div>
-            <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
-          </div>
+        {/* R02 內容區頂部路徑：「教室活動 › 活動詳細」 */}
+        {activity && (
+          <nav aria-label={t('student.detail.breadcrumb')} className="type-note flex flex-wrap items-center gap-1.5 text-ink-soft">
+            <Link to={back.to} className="inline-flex min-h-11 items-center text-ink-soft underline-offset-4 hover:text-chalk hover:underline">
+              {t('student.available.activities')}
+            </Link>
+            <span aria-hidden="true">›</span>
+            <span aria-current="page" className="text-ink">{t('student.detail.breadcrumb')}</span>
+          </nav>
         )}
 
-        {/* R02 活動 Meta 資訊列：教室名稱、發布人、發布時間、截止時間 */}
+        {/* R02 狀態標籤＋「討論題目」→ 題目大字（桌機 22，手機 18） */}
+        <div className="space-y-2">
+          {(statusInfo || activity) && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              {statusInfo && StatusIcon && (
+                <span className={`vedute-status-chip inline-flex items-center gap-1.5 border ${STATUS_CHIP_CLASS[statusInfo.tone]}`}>
+                  <StatusIcon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  {t(statusInfo.labelKey)}
+                </span>
+              )}
+              <span className="type-note text-ink-soft">{t('student.detail.discussionTopic')}</span>
+              {(topic.title_pending || activity?.title_pending) && (
+                <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
+              )}
+            </div>
+          )}
+
+          {!activity && topic.title_pending && (
+            <div>
+              <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>
+            </div>
+          )}
+
+          {activity && (
+            <h2 className="type-h3 md:type-h2 wrap-anywhere text-ink">{topic.title}</h2>
+          )}
+        </div>
+
+        {/* R02 圖示資訊列（發布、截止，若有發布人亦顯示）＋細線 */}
         {activity && (
           <div className="type-note flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-ink-faint pb-4 text-ink-soft">
             <span>{activity.classroom_name}</span>
             {publisherLabel && (
-              <span className="inline-flex items-center gap-1.5">
-                <User className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                {publisherLabel}
-              </span>
+              <Meta icon={User} variant="bibliographic" value={publisherLabel} />
             )}
             {activity.opens_at && (
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                {t('student.detail.opensAt', { date: formatDate(activity.opens_at, lang) })}
-              </span>
+              <Meta icon={Calendar} variant="bibliographic" value={t('student.detail.opensAt', { date: formatDate(activity.opens_at, lang) })} />
             )}
             {activity.closes_at && (
-              <span className="inline-flex items-center gap-1.5">
-                <CalendarClock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                {t('student.detail.closesAt', { date: formatDate(activity.closes_at, lang) })}
-              </span>
+              <Meta icon={CalendarClock} variant="bibliographic" value={t('student.detail.closesAt', { date: formatDate(activity.closes_at, lang) })} />
             )}
           </div>
         )}
 
-        {/* 教師填寫的活動說明（DESIGN.md：不用底色大卡，直接在白色內容區排） */}
+        {/* 教師填寫的活動說明（DESIGN.md：不用底色大卡，直接在內容區排） */}
         {activity?.description && (
           <section aria-labelledby="activity-description-heading" className="space-y-2">
             <div className="flex flex-wrap items-baseline gap-2">
@@ -321,7 +347,7 @@ export function TopicDetailPage() {
           </Alert>
         )}
 
-        {/* 動作列：桌機「返回活動列表」（Quiet）在左、主要動作靠右；手機主要動作在上、滿寬 */}
+        {/* 動作列：桌機「返回活動列表」（Quiet）＋主要動作靠右；手機主要動作在上、滿寬 */}
         <div className="flex flex-col-reverse gap-3 border-t border-ink-faint pt-4 md:flex-row md:items-center md:justify-end">
           <Button variant="quiet" className="w-full md:w-auto" asChild>
             <Link to={back.to}>

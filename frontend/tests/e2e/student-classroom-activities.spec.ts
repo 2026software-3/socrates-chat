@@ -57,12 +57,39 @@ test('opens the topic with guiding questions and returns to the same classroom b
   await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
   await page.goto('/classrooms/room-a/activities')
   await page.getByRole('link', { name: '什麼是正義？' }).click()
-  await expect(page.getByRole('heading', { name: '正義是強者的利益嗎？' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '什麼是正義？' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '正義是強者的利益嗎？' })).toBeVisible()
+  await expect(page.getByText('討論題目')).toBeVisible()
   await expect(page.getByText('強者有沒有可能看錯自己的真正利益？')).toBeVisible()
-  await page.getByRole('link', { name: '返回活動列表' }).click()
+  const backLink = page.getByRole('link', { name: '返回活動列表' })
+  expect((await backLink.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  await backLink.click()
   await expect(page).toHaveURL(/\/classrooms\/room-a\/activities$/)
   await page.getByRole('link', { name: '繼續對話：正義是強者的利益嗎？' }).click()
   await expect(page).toHaveURL(/\/conversations\/e2e-conv-1$/)
+})
+
+test('opens an ended activity detail from the classroom ended tab with status chip and a11y', async ({ page, loginAs }) => {
+  await loginAs('student')
+  await page.evaluate(() => sessionStorage.setItem('socrates:e2e-classroom-activities', 'list'))
+  await page.goto('/classrooms/room-a/activities')
+  await page.getByRole('tab', { name: /^已結束/ }).click()
+  await page.getByRole('link', { name: '已截止的合成活動' }).click()
+
+  await expect(page.getByRole('heading', { level: 1, name: '已截止的合成活動' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: '正義是強者的利益嗎？' })).toBeVisible()
+  await expect(page.getByText('已結束')).toBeVisible()
+  await expect(page.getByText('討論題目')).toBeVisible()
+  await expect(page.getByRole('button', { name: /開始討論/ })).toHaveCount(0)
+
+  const backLink = page.getByRole('link', { name: '返回活動列表' })
+  expect((await backLink.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'classroom-activity-detail-ended.png')
+
+  await backLink.click()
+  await expect(page).toHaveURL(/\/classrooms\/room-a\/activities$/)
 })
 
 test('locks a topic detail when its activity deadline passes without navigation', async ({ page, loginAs }) => {
