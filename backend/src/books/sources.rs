@@ -1,5 +1,6 @@
 //! Bibliographic lookup. Credentials stay server-side; provider failures never trigger fallback.
 mod cache;
+use super::search_keys;
 use crate::observability::diagnostics::Failure;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -244,6 +245,25 @@ impl HttpBookSource {
         self
     }
 
+    async fn google_json(
+        &self,
+        request: reqwest::RequestBuilder,
+        operation: &str,
+    ) -> Result<Value, BookSourceError> {
+        search_keys::lookup(
+            request.timeout(self.provider_timeout),
+            search_keys::GOOGLE,
+            operation,
+            self.key.as_deref(),
+            None,
+        )
+        .await
+        .map_err(|(status, class)| match status {
+            Some(code) => BookSourceError::http(BookProvider::GoogleBooks, code, class),
+            None => BookSourceError::new(BookProvider::GoogleBooks, class),
+        })
+    }
+
     async fn json(
         &self,
         request: reqwest::RequestBuilder,
@@ -273,17 +293,7 @@ impl HttpBookSource {
         let status = response.status();
         if !status.is_success() {
             let code = status.as_u16();
-            let class = if provider == BookProvider::GoogleBooks && matches!(code, 400 | 401 | 403)
-            {
-                let mut bytes = Vec::new();
-                while let Ok(Some(chunk)) = response.chunk().await {
-                    if bytes.len() + chunk.len() > 64 * 1024 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                classify_google_error(code, &bytes)
-            } else if code == 429 {
+            let class = if code == 429 {
                 Failure::RateLimited
             } else {
                 Failure::ServiceError
@@ -310,7 +320,7 @@ impl HttpBookSource {
             .map_err(|_| BookSourceError::new(provider, Failure::InvalidOutput))
     }
     async fn lookup(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+        if !self.google_available() {
             return Ok(self
                 .openlibrary_with_budget(query, false)
                 .await?
@@ -340,20 +350,14 @@ impl HttpBookSource {
     }
 
     async fn google_search(&self, query: &str) -> Result<Vec<Value>, BookSourceError> {
-        let key = self
-            .key
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
-            })?;
         let payload = self
-            .json(
-                self.client
-                    .get(&self.google)
-                    .header("X-Goog-Api-Key", key)
-                    .query(&[("q", query), ("maxResults", "5"), ("printType", "books")]),
-                BookProvider::GoogleBooks,
+            .google_json(
+                self.client.get(&self.google).query(&[
+                    ("q", query),
+                    ("maxResults", "5"),
+                    ("printType", "books"),
+                ]),
+                "search",
             )
             .await?;
         // A malformed response is a failure, not a reason to switch providers.
@@ -521,20 +525,7 @@ impl HttpBookSource {
                     .push(&id);
                 url.set_query(None);
                 url.set_fragment(None);
-                let detail = self
-                    .json(
-                        self.client.get(url).header(
-                            "X-Goog-Api-Key",
-                            self.key.as_deref().ok_or_else(|| {
-                                BookSourceError::new(
-                                    BookProvider::GoogleBooks,
-                                    Failure::InvalidOutput,
-                                )
-                            })?,
-                        ),
-                        BookProvider::GoogleBooks,
-                    )
-                    .await?;
+                let detail = self.google_json(self.client.get(url), "detail").await?;
                 if !detail.is_object() || detail.get("error").is_some() {
                     return Err(BookSourceError::new(
                         BookProvider::GoogleBooks,
@@ -794,7 +785,7 @@ struct GoogleErrorDetail {
     #[serde(default)]
     reason: String,
 }
-fn classify_google_error(status: u16, body: &[u8]) -> Failure {
+pub(super) fn classify_google_error(status: u16, body: &[u8]) -> Failure {
     const QUOTA_REASONS: [&str; 3] = [
         "dailyLimitExceeded",
         "userRateLimitExceeded",
@@ -835,9 +826,11 @@ fn classify_google_error(status: u16, body: &[u8]) -> Failure {
 #[async_trait]
 impl BookSource for HttpBookSource {
     fn google_available(&self) -> bool {
-        self.key
-            .as_deref()
-            .is_some_and(|key| !key.trim().is_empty())
+        search_keys::available(search_keys::GOOGLE)
+            || self
+                .key
+                .as_deref()
+                .is_some_and(|key| !key.trim().is_empty())
     }
     async fn related(
         &self,

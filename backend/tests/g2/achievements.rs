@@ -642,9 +642,9 @@ async fn the_third_part_bought_with_points_unlocks_style_collector(pool: PgPool)
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO store_parts (id, name_zh_tw, name_en, name_es, price, enabled) VALUES
-            ('synthetic_free', '測試', 'Test', 'Prueba', 0, true),
-            ('synthetic_paid', '測試', 'Test', 'Prueba', 30, true)",
+        "INSERT INTO store_parts (id, category, sort_order, name_zh_tw, name_en, name_es, price, enabled) VALUES
+            ('synthetic_free', 'hat', 101, '測試', 'Test', 'Prueba', 0, true),
+            ('synthetic_paid', 'hat', 102, '測試', 'Test', 'Prueba', 30, true)",
     )
     .execute(&pool)
     .await

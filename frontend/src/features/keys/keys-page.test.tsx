@@ -83,7 +83,7 @@ describe('KeysPage', () => {
     mockKeys([])
     render()
     expect(screen.getByRole('status')).toBeInTheDocument()
-    expect(await screen.findByText('還沒有 key。請先在下方新增一把。')).toBeInTheDocument()
+    expect(await screen.findByText('尚未設定對話 AI 金鑰。')).toBeInTheDocument()
   })
 
   it('shows an error with retry', async () => {
@@ -186,7 +186,7 @@ describe('KeysPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '刪除 OpenAI …aaaa 的 key' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '確認刪除' }))
     await waitFor(() => expect(calls).toEqual([{ method: 'DELETE', url: '/api/teacher/keys/k-1' }]))
-    expect(await screen.findByText('還沒有 key。請先在下方新增一把。')).toBeInTheDocument()
+    expect(await screen.findByText('尚未設定對話 AI 金鑰。')).toBeInTheDocument()
   })
 
   it('tests a key with the no-cost explanation and shows the result', async () => {
@@ -305,4 +305,23 @@ describe('KeysPage access', () => {
     expect(await screen.findByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'API key 管理' })).not.toBeInTheDocument()
   })
+})
+
+it('shows optional search services separately and adds a Google Books key', async () => {
+  mockKeys([])
+  const user = userEvent.setup()
+  render()
+  const section = within(await screen.findByRole('region', { name: '書籍推薦金鑰（選填）' }))
+  expect(screen.queryByRole('option', { name: 'Google Books' })).not.toBeInTheDocument()
+  expect(section.getAllByText('尚未設定')).toHaveLength(2)
+  for (const service of ['Google Books', 'Brave Search']) {
+    const guide = section.getByRole('link', { name: new RegExp(service) })
+    expect(guide).toHaveAttribute('target', '_blank')
+    expect(guide).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+  await user.click(section.getByRole('button', { name: '新增 Google Books 金鑰' }))
+  await user.type(section.getByLabelText('Google Books API key'), SECRET)
+  await user.click(section.getByRole('button', { name: '新增' }))
+  expect(await section.findByText('…aaaa')).toBeVisible()
+  expect(section.getAllByText('尚未設定')).toHaveLength(1)
 })

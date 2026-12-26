@@ -1,6 +1,7 @@
 pub mod editions;
 pub mod import;
 pub mod recommendations;
+pub(crate) mod search_keys;
 pub mod sources;
 pub mod store;
 pub mod verifications;
@@ -375,10 +376,12 @@ pub(crate) async fn search(
     Query(query): Query<SearchQuery>,
 ) -> Result<Json<Vec<crate::books::sources::BookCandidate>>, ApiError> {
     let q = query_text(&query, true)?.ok_or_else(ApiError::invalid_filter)?;
+    let owner = (!cu.roles.admin).then_some(cu.user.id);
+    let plan = search_keys::Plan::load(&state, owner, None).await;
     let result = crate::observability::telemetry::in_component_span(
         "book_source",
         "book_search",
-        state.book_source.search(q),
+        plan.run(state.book_source.search(q)),
     )
     .await;
     match result {

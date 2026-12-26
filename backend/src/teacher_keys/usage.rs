@@ -45,7 +45,7 @@ pub fn log_record_failure(e: &sqlx::Error) {
 pub async fn record(
     pool: &PgPool,
     key_id: Uuid,
-    classroom_id: Uuid,
+    classroom_id: impl Into<Option<Uuid>>,
     provider: &str,
     model: &str,
     tokens: Option<(i64, i64)>,
@@ -65,7 +65,7 @@ pub async fn record(
             unreported_requests = teacher_key_usage.unreported_requests + EXCLUDED.unreported_requests",
     )
     .bind(key_id)
-    .bind(classroom_id)
+    .bind(classroom_id.into())
     .bind(provider)
     .bind(model)
     .bind(input)

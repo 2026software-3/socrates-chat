@@ -10,7 +10,7 @@ vi.mock('@/lib/open-screens', () => ({
   openScreens: { achievements: true, pointsHistory: true, companion: true },
 }))
 
-it('opens the achievement and points history previews and uses only the real balance', async () => {
+it('switches between tasks, the achievement preview and the points history without reloading the balance', async () => {
   mockMe(makeMe({ student: true }))
   const getBalance = vi.fn(() => HttpResponse.json({ balance: 0 }))
   server.use(http.get('/api/tasks', () => HttpResponse.json([])), http.get('/api/points', getBalance))
@@ -23,10 +23,7 @@ it('opens the achievement and points history previews and uses only the real bal
   await user.click(screen.getByRole('tab', { name: '紀錄' }))
   const history = screen.getByRole('tabpanel')
   expect(within(history).getByText('0')).toBeInTheDocument()
-  expect(within(history).getByRole('img', { name: '近七天點數走勢' })).toBeInTheDocument()
-  await user.click(within(history).getByRole('button', { name: '花費' }))
-  expect(within(history).getByRole('button', { name: '花費' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(history).getByText('目前無法顯示點數收支紀錄。')).toBeInTheDocument()
+  expect(await within(history).findByText('還沒有點數紀錄。完成一場對話就會獲得點數。')).toBeInTheDocument()
   expect(getBalance).toHaveBeenCalledTimes(1)
   await user.click(screen.getByRole('tab', { name: '任務' }))
   expect(screen.getByText('目前沒有任務。')).toBeInTheDocument()

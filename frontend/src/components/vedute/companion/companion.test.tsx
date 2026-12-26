@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n'
@@ -96,4 +96,81 @@ it('lets the page replace the default height', async () => {
   const root = container.querySelector('[data-slot="companion"]')
   expect(root).toHaveClass('h-60')
   expect(root).not.toHaveClass('h-100')
+})
+
+it('turns once around after a change when asked, and stops as soon as the student turns it', async () => {
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => { frame = next; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
+  const angles = () => view.draw.mock.calls.map((call) => call[2] as number)
+  const showing = (hat: string) => (
+    <I18nProvider initial="zh-TW"><Companion outfit={{ ...defaultOutfit, hat }} turnOnChange /></I18nProvider>
+  )
+  try {
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    const { rerender } = render(showing('straw_hat'))
+    const figure = await screen.findByRole('slider')
+    await waitFor(() => expect(frame).toBeDefined())
+    frame!(0)
+    frame!(600)
+    expect(angles().at(-1)).toBeGreaterThan(90)
+    expect(figure).toHaveAttribute('aria-valuenow', '0')
+    frame!(5000)
+    expect(angles().at(-1)).toBe(0)
+
+    rerender(showing('mortarboard'))
+    frame!(0)
+    frame!(600)
+    figure.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(frame).toBeUndefined()
+    expect(angles().at(-1)).toBe(15)
+
+    // From any angle, a new part turns the figure at least once around and leaves it facing the front.
+    for (const [key, hat] of [['{ArrowRight}', 'straw_hat'], ['{ArrowLeft}', 'mortarboard']] as const) {
+      figure.focus()
+      await userEvent.keyboard(key.repeat(3))
+      const from = angles().at(-1)!
+      view.draw.mockClear()
+      rerender(showing(hat))
+      for (let time = 0; time <= 1200; time += 100) {
+        const run = frame
+        frame = undefined
+        act(() => run?.(time))
+      }
+      const path = [from, ...angles()]
+      const travelled = path.slice(1).reduce((sum, angle, index) => {
+        const step = Math.abs(angle - path[index]!) % 360
+        return sum + Math.min(step, 360 - step)
+      }, 0)
+      expect(travelled).toBeGreaterThanOrEqual(360)
+      expect(angles().at(-1)).toBe(0)
+      expect(figure).toHaveAttribute('aria-valuenow', '0')
+      expect(frame).toBeUndefined()
+    }
+  } finally {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})
+
+it('faces the front without turning when the system prefers reduced motion', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('requestAnimationFrame', request)
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  try {
+    const showing = (hat: string | null) => (
+      <I18nProvider initial="zh-TW"><Companion outfit={{ ...defaultOutfit, hat }} turnOnChange /></I18nProvider>
+    )
+    const { rerender } = render(showing(null))
+    await screen.findByRole('slider')
+    await waitFor(() => expect(view.equip).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: '向右轉' }))
+    rerender(showing('straw_hat'))
+    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '0'))
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

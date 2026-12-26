@@ -10,12 +10,14 @@ import { Companion } from '@/components/vedute/companion/companion'
 
 - 每個欄位放一個部件識別碼，`null` 是不穿戴。後端給了這個版本還不認得的識別碼時，該欄位當成空的。
 - 高度預設 400px，用 `className` 調整，例如 `className="h-60"`；無法顯示 3D 時的說明也算在這個高度裡。
+- 加上 `turnOnChange` 時，換上部件後會轉一圈（1.2 秒），不論原本朝哪個方向，最後都停在正面；使用者一操作就停止，減少動態時直接回到正面。
 - 同一頁只放一個。Three.js 在元件出現時才下載。
+- 要等使用者操作才載入 3D 的頁面，先放 `<CompanionStill alt={…} />`：同樣的畫框與背景，裡面是預設造型的圖片。兩者給相同的 `className`，切換時版面不變。
 - 瀏覽器不支援 WebGL 2 時顯示固定的預設造型，**不會反映穿戴**，所以頁面要另外用文字標示目前穿戴的部件。
 
 ## 首批部件清單
 
-給 [#90](https://github.com/2026software-3/socrates-chat/issues/90) 匯入 `store_parts`。識別碼與 `parts-index.ts` 相同，同類排序是固定值，1 是免費的第一件。前端不使用這裡的名稱，畫面上的名稱以後端資料為準。英文與西班牙文是草稿，匯入前要再確認。
+由 [#90](https://github.com/2026software-3/socrates-chat/issues/90) 匯入 `store_parts`。識別碼與 `parts-index.ts` 相同，同類排序是固定值，1 是免費的第一件。前端不使用這裡的名稱，畫面上的名稱以後端資料為準。
 
 | 類別 | 排序 | 識別碼 | zh-TW | en | es |
 | --- | --- | --- | --- | --- | --- |
@@ -32,7 +34,7 @@ import { Companion } from '@/components/vedute/companion/companion'
 | 帽子 `hat` | 2 | `mortarboard` | 學士帽 | Graduation cap | Birrete |
 | 帽子 `hat` | 3 | `straw_hat` | 草帽 | Straw hat | Sombrero de paja |
 
-縮圖是 `src/assets/companion-parts/<識別碼>.webp`。
+縮圖是 `src/assets/companion-parts/<識別碼>.webp`，頁面用 `part-images.ts` 的 `partImage(id)` 取得。
 
 ## 新增一個部件
 

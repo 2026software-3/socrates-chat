@@ -413,10 +413,18 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut generation = std::pin::pin!(async {
         embedding::filter(state, &source, &turns, &mut candidates).await;
-        super::sources::with_volume_cache(
+        let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
+        let mut scoped = state.clone();
+        if scoped.book_web_search.is_none()
+            && let Some((search, fallback)) = plan.web_search(&scoped.config.book_search_fallback)
+        {
+            scoped.book_web_search = Some(search);
+            scoped.book_web_fallback = fallback;
+        }
+        plan.run(super::sources::with_volume_cache(
             Some(&state.pool),
-            selection::generate(state, &source, &turns, &candidates),
-        )
+            selection::generate(&scoped, &source, &turns, &candidates),
+        ))
         .await
     });
     let result = loop {

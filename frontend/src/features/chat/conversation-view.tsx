@@ -22,7 +22,6 @@ import type { RecognitionSource } from '@/features/chat/voice/recognizer'
 import { ChatThread } from '@/features/chat/chat-thread'
 import { createEditHandoff, MessageEditProvider, useMessageEdit } from '@/features/chat/message-edit-context'
 import { DiscussionCompleted, EndConfirmation } from '@/features/chat/dialogue-end-dialogs'
-import { ResponsiveStageScale } from '@/features/chat/stage-indicator'
 import { ArgumentTreePanel } from '@/features/chat/argument-tree-panel'
 import { RadarPanel } from '@/features/chat/radar-panel'
 import { SummaryPanel } from '@/features/chat/summary-panel'
@@ -41,7 +40,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
-  const [stage, setStage] = useState(detail.stage)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
@@ -79,7 +77,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           if (unsent) setUnsentNotice(true)
         },
         onDone: (done) => {
-          setStage(done.stage)
           setSuggestEnd(done.suggest_end)
           setHasClosingRemark(done.question_type === 'wrap_up' && Boolean(done.ended))
           // AI 的結束語：討論已結束、總結產生中
@@ -115,7 +112,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
         api
           .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
           .then((d) => {
-            setStage(d.stage)
             setSuggestEnd(d.suggest_end)
             setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
             setStatus(d.status)
@@ -292,13 +288,10 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
         </header>
 
-        <div className="dialogue-progress flex items-center gap-2 lg:items-start lg:justify-between">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <RoundCount uncounted={uncounted} saved={final?.turn_count} />
-            {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
-            {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
-          </div>
-          <ResponsiveStageScale stage={final?.stage ?? stage} />
+        <div className="dialogue-progress flex flex-wrap items-baseline gap-2">
+          <RoundCount uncounted={uncounted} saved={final?.turn_count} />
+          {!ended && suggestEnd && <span className="type-note text-ink-soft">{t('chat.suggestEnd.title')}</span>}
+          {ended && <span className="type-note text-ink-soft">{t('chat.end.readonlyShort')}</span>}
         </div>
 
         <ChatThread
@@ -324,28 +317,28 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
             ref={endedSummary}
             tabIndex={-1}
             aria-label={t('chat.end.summary')}
-            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:max-w-262 lg:flex-row lg:items-start lg:py-10"
+            className="mx-auto flex w-full max-w-192 scroll-mt-18 flex-col gap-6 px-4 py-6 wrap-anywhere md:px-6 lg:grid lg:max-w-262 lg:grid-cols-[minmax(0,1fr)_--spacing(94)] lg:items-start lg:py-10"
           >
             <SummaryPanel
               conversationId={detail.id}
+              conversationNumber={detail.conversation_number}
               topicTitle={detail.title}
               turnCount={final?.turn_count}
               onRetryDetail={needsFinalDetail && finalDetail.error !== undefined && !finalDetail.loading ? finalDetail.reload : undefined}
               classroomActivity={detail.activity_id != null}
-              stage={final?.stage ?? stage}
               classroomName={detail.classroom_name}
               endedAt={saved?.ended_at}
               pollMs={pollMs}
               maxPollMs={maxPollMs}
               onReadyChange={setSummaryReady}
             />
-            <div className="flex min-w-0 flex-col gap-3 lg:w-94 lg:shrink-0">
-              {summaryReady ? (
-                <>
-                  <RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} />
-                  <RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} />
-                </>
-              ) : null}
+            {summaryReady ? (
+              <>
+                <div className="min-w-0 empty:hidden"><RadarPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} detailsRef={setRadarDetail} /></div>
+                <div className="min-w-0 empty:hidden lg:col-span-2"><RecommendationsPanel conversationId={detail.id} pollMs={pollMs} maxPollMs={maxPollMs} /></div>
+              </>
+            ) : null}
+            <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end">
               <VeduteButton variant="quiet" className="whitespace-normal" onClick={reviewConversation}>
                 <Eye aria-hidden />{t('chat.summary.reviewConversation')}
               </VeduteButton>
@@ -360,7 +353,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
               ) : null}
               {report}
               {summaryReady ? (
-                <VeduteButton asChild variant="primary" className="w-full">
+                <VeduteButton asChild variant="primary" className="w-full lg:w-auto">
                   <Link to="/conversations">{t('chat.summary.backToConversations')}<ArrowRight aria-hidden /></Link>
                 </VeduteButton>
               ) : null}

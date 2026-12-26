@@ -1,12 +1,6 @@
-//! 這個檔案只能有一個測試：tracing 的全域訂閱者整個程序只能設定一次（做法同 `log_hygiene.rs`）。
+use crate::{common, logs};
 
-use crate::common;
-
-use std::{
-    io,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use axum::{
     body::Body,
@@ -16,40 +10,17 @@ use common::*;
 use serde_json::Value;
 use socrates_chat_backend::{config::Config, observability::logging, observability::telemetry};
 use sqlx::postgres::PgPoolOptions;
-use tracing_subscriber::fmt::MakeWriter;
 
 const METRICS_SECRET: &str = "synthetic-metrics-bearer-token-9876543210";
 const UNTRUSTED_ORIGIN: &str = "https://evil-secret-origin-12345.example";
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
-
 #[tokio::test]
 async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
-    let logs = Captured::default();
-    logging::json_subscriber()
-        .with_writer(logs.clone())
-        .with_env_filter(logging::env_filter(Some("info")))
-        .init();
+    let (logs, _guard) = logs::capture(|writer| {
+        logging::json_subscriber()
+            .with_writer(writer)
+            .with_env_filter(logging::env_filter(Some("info")))
+    });
 
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
@@ -124,7 +95,7 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     .await;
     assert_eq!(ready_res.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output = logs.text();
     assert!(!output.contains("alice@example.com"));
     assert!(!output.contains(UNTRUSTED_ORIGIN));
     assert!(!output.contains(METRICS_SECRET));
@@ -177,7 +148,7 @@ async fn structured_logs_record_trace_tree_levels_and_never_leak_secrets() {
     });
     assert!(panicked.is_err());
 
-    let output_after_panic = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output_after_panic = logs.text();
     assert!(!output_after_panic.contains(PANIC_SECRET));
     let panic_entries: Vec<Value> = output_after_panic
         .lines()

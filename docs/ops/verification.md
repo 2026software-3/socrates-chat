@@ -49,6 +49,16 @@ GitHub 的 secret scanning（含 push protection）與 Dependabot 警示也已�
 | 請在 `Scene::id`／`Scene::body` 補上 | 填入 A 班的資源或合法本文；題庫、書庫這類全域資源改加進 `SHARED_PREFIXES` |
 | OpenAPI 沒有記載的狀態碼 | 在 `#[utoipa::path]` 補上，並更新契約快照 |
 
+## 稽核決定
+
+[`backend/tests/g2/audit_coverage.rs`](../../backend/tests/g2/audit_coverage.rs) 要求每個寫入端點都決定要不要寫稽核。測試失敗時：
+
+| 訊息 | 處理 |
+| --- | --- |
+| 還沒決定要不要稽核 | 在 `DECISIONS` 填 `Audited`（並補整合測試斷言確實寫入）或 `Exempt` 與理由 |
+| 資料庫不接受這些動作 | 新增 migration 擴充 `audit_logs_action_check` |
+| 請改用 audit::record | 稽核一律經過 `backend/src/audit.rs`，並與業務變更放在同一個交易 |
+
 ## 真後端 e2e
 
 除了流程本身，每個測試都會檢查瀏覽器收到的 API 回應是否符合 OpenAPI；`contract.spec.ts` 另外以三種身分讀取全部 GET 端點。執行方式見 [`frontend/README.md`](../../frontend/README.md)。

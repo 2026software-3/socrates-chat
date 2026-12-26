@@ -30,6 +30,8 @@ async fn purchase_endpoints_document_auth_and_errors() {
     let props = &doc["components"]["schemas"]["PartView"]["properties"];
     for field in [
         "id",
+        "category",
+        "sort_order",
         "name_zh_tw",
         "name_en",
         "name_es",

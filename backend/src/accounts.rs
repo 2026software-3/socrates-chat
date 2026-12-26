@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
+    audit::{self, AuditAction, AuditEntry},
     auth::{RequireAdmin, RequireTeacher},
     classrooms::roster::{is_staff_email, normalize_email},
     classrooms::roster_store::{self, StudentRow},
@@ -191,50 +192,18 @@ pub(crate) async fn correct_student_number(
         }
         return Err(error.into());
     }
-    audit(
-        &mut *tx,
-        cu.user.id,
-        "student_number_corrected",
-        &id.to_string(),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::StudentNumberCorrected,
+            &id.to_string(),
+        ),
     )
     .await?;
     crate::student_notifications::record_student_number_correction(&mut tx, id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub(crate) async fn audit(
-    conn: impl sqlx::PgExecutor<'_>,
-    actor: Uuid,
-    action: &str,
-    target: &str,
-    reason: Option<&str>,
-) -> Result<(), sqlx::Error> {
-    audit_counted(conn, actor, action, target, reason, None).await
-}
-
-pub(crate) async fn audit_counted(
-    conn: impl sqlx::PgExecutor<'_>,
-    actor: Uuid,
-    action: &str,
-    target: &str,
-    reason: Option<&str>,
-    item_count: Option<i64>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO audit_logs (actor_id, action, target_email, reason, item_count) VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(actor)
-    .bind(action)
-    .bind(target)
-    .bind(reason)
-    .bind(item_count.map(|n| n as i32))
-    .execute(conn)
-    .await?;
-    // 結構化稽核日誌：只記操作者 UUID、固定動作代碼與數量，絕不記 target（可能含電子郵件）或 reason（S-02.2）
-    tracing::info!(actor_id = %actor, action, item_count, "audit event recorded");
-    Ok(())
 }
 
 pub(crate) fn confirmation<T>(
@@ -260,7 +229,7 @@ pub(crate) struct DeleteSpec {
     pub lock: &'static str,
     pub count_conversations: &'static str,
     pub delete: &'static str,
-    pub action: &'static str,
+    pub action: AuditAction,
 }
 
 pub(crate) async fn delete_with_audit(
@@ -284,13 +253,11 @@ pub(crate) async fn delete_with_audit(
         .fetch_one(&mut *tx)
         .await?;
     sqlx::query(spec.delete).bind(id).execute(&mut *tx).await?;
-    audit_counted(
-        &mut *tx,
-        actor,
-        spec.action,
-        target,
-        clean_reason(reason).as_deref(),
-        Some(conversations),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(actor, spec.action, target)
+            .reason(clean_reason(reason).as_deref())
+            .item_count(conversations),
     )
     .await?;
     tx.commit().await?;
@@ -371,16 +338,18 @@ pub(crate) async fn set_status(
             .execute(&mut *tx)
             .await?;
     }
-    audit(
-        &mut *tx,
-        cu.user.id,
-        if body.disabled {
-            "account_disabled"
-        } else {
-            "account_enabled"
-        },
-        email.as_deref().unwrap_or(&id.to_string()),
-        reason.as_deref(),
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            if body.disabled {
+                AuditAction::AccountDisabled
+            } else {
+                AuditAction::AccountEnabled
+            },
+            email.as_deref().unwrap_or(&id.to_string()),
+        )
+        .reason(reason.as_deref()),
     )
     .await?;
     tx.commit().await?;
@@ -457,12 +426,13 @@ pub(crate) async fn delete_student(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    audit(
-        &mut *tx,
-        cu.user.id,
-        "student_deleted",
-        email.as_deref().unwrap_or(&user_id.to_string()),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::StudentDeleted,
+            email.as_deref().unwrap_or(&user_id.to_string()),
+        ),
     )
     .await?;
     tx.commit().await?;

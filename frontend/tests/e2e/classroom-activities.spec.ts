@@ -113,10 +113,10 @@ test('E31 shows the activity states, opaque pagination and reachable controls', 
     expect(createPosition!.y).toBeGreaterThanOrEqual(archivePosition!.y + archivePosition!.height)
   }
   await expect(draft.getByText('尚未發布', { exact: true })).toBeVisible()
-  // Figma E31：參與比例長條 96×8，草稿顯示「—」
+  // Figma E31：參與比例長條 96×8；草稿不顯示
   await expect(published.getByText('22／28', { exact: true })).toBeVisible()
   await expect(closed.getByText('26／28', { exact: true })).toBeVisible()
-  await expect(draft.getByText('—', { exact: true })).toBeVisible()
+  await expect(draft.getByRole('img', { name: /位已參與$/ })).toHaveCount(0)
   const bar = await published.getByRole('img', { name: '28 位學生中有 22 位已參與' }).boundingBox()
   expect([bar!.width, bar!.height]).toEqual([96, 8])
   const more = button(panel(page), '載入更多')

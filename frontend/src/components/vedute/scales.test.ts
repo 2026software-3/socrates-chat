@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { ratioPercent, stackBarProportions, stageForRound, toRoman } from './scales'
+import { ratioPercent, stackBarProportions, toRoman } from './scales'
 
 const ROMAN_VALUES: Record<string, number> = {
   I: 1,
@@ -21,36 +21,6 @@ function fromRoman(roman: string): number {
   }
   return total
 }
-
-describe('stageForRound', () => {
-  it('maps boundary rounds according to DESIGN.md (<=0..5 clarify, 6..12 argue, >=13 challenge)', () => {
-    expect(stageForRound(-5)).toBe(1)
-    expect(stageForRound(0)).toBe(1)
-    expect(stageForRound(1)).toBe(1)
-    expect(stageForRound(5)).toBe(1)
-    expect(stageForRound(6)).toBe(2)
-    expect(stageForRound(12)).toBe(2)
-    expect(stageForRound(13)).toBe(3)
-    expect(stageForRound(25)).toBe(3)
-    expect(stageForRound(Number.NaN)).toBe(1)
-    expect(stageForRound(Number.NEGATIVE_INFINITY)).toBe(1)
-    expect(stageForRound(Number.POSITIVE_INFINITY)).toBe(3)
-  })
-
-  it('always returns a valid stage and is monotonically non-decreasing', () => {
-    fc.assert(
-      fc.property(fc.integer({ min: -100, max: 200 }), fc.integer({ min: -100, max: 200 }), (a, b) => {
-        const low = Math.min(a, b)
-        const high = Math.max(a, b)
-        const sLow = stageForRound(low)
-        const sHigh = stageForRound(high)
-        expect([1, 2, 3]).toContain(sLow)
-        expect([1, 2, 3]).toContain(sHigh)
-        expect(sLow).toBeLessThanOrEqual(sHigh)
-      }),
-    )
-  })
-})
 
 describe('stackBarProportions', () => {
   it('returns all zeros for empty, non-positive, or non-finite inputs', () => {

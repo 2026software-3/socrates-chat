@@ -24,7 +24,7 @@ uuid = { version = "1.26.1", features = ["v4", "serde"] }
 futures-util = "0.3.34"
 tokio-stream = "0.1.19"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
-tower-http = { version = "0.7.1", features = ["fs"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "fs"] }
 tower = { version = "0.5.3", features = ["util"] }
 argon2 = "0.6.0"
 utoipa = { version = "6.0.0", features = ["uuid", "chrono"] }
