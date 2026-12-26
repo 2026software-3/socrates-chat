@@ -40,8 +40,8 @@ async fn nothing_changes_when_the_audit_entry_cannot_be_written(pool: PgPool) {
     ));
     let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
     let a = seed_actors(&app).await;
-    let old_password = "Synthetic-old-1";
-    let hash = password::hash(old_password).unwrap();
+    let old_password = format!("Old-{}", uuid::Uuid::new_v4());
+    let hash = password::hash(&old_password).unwrap();
     sqlx::query(
         "UPDATE users SET password_hash = $1, email = 'linked@example.com', google_sub = 'sub-linked'
          WHERE student_id IS NOT NULL",
@@ -69,7 +69,7 @@ async fn nothing_changes_when_the_audit_entry_cannot_be_written(pool: PgPool) {
     let before = snapshot(&pool).await;
     let notice_path = format!("/api/admin/announcements/{notice_id}");
     let key_path = format!("/api/admin/system-ai/keys/{key_id}");
-    let new_password = json!({"current_password": old_password, "new_password": "Synthetic-new-2"});
+    let new_password = json!({"current_password": old_password, "new_password": format!("New-{}", uuid::Uuid::new_v4())});
     let sign_in = json!({"account": "linked@example.com", "password": old_password});
     for (method, path, cookie, body) in [
         (
