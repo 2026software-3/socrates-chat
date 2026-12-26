@@ -157,7 +157,7 @@ impl Modify for SessionCookie {
         crate::books::recommendations::read, crate::books::recommendations::retry,
         dashboard::personal, dashboard::class, claims::regroup,
         voice::transcribe, voice::speech, cascade::socket,
-        points::mine, demo::accounts, crate::ready,
+        points::mine, points::history, points::daily, demo::accounts, crate::ready,
         tasks::list, tasks::claim, tasks::admin_list, tasks::update,
         purchase::list, purchase::buy, purchase::admin_list, purchase::update,
         admin::list, admin::create, admin::update,

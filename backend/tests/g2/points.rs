@@ -334,3 +334,306 @@ async fn migrations_can_run_again_on_a_migrated_database(pool: PgPool) {
     sqlx::migrate!().run(&pool).await.unwrap();
     sqlx::migrate!().run(&pool).await.unwrap();
 }
+
+/// 直接寫入指定時間的帳本紀錄；`at` 是 SQL 時間運算式，只用測試內的常數。
+async fn insert_at(pool: &PgPool, user_id: Uuid, source: (&str, &str), delta: i32, at: &str) {
+    let unit_price = (source.0 == "purchase").then_some(-delta);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price, created_at)
+         VALUES ($1, $2, 'secret-reason', $3, $4, $5, {at})"
+    )))
+    .bind(user_id)
+    .bind(delta)
+    .bind(source.0)
+    .bind(source.1)
+    .bind(unit_price)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_history(pool: &PgPool, student: Uuid) {
+    for (source, delta, at) in [
+        (("conversation", "c1"), 100, "'2026-11-20T01:00:00Z'"),
+        (
+            ("task", "weekly_dialogue:2026-11-16"),
+            20,
+            "'2026-11-20T02:00:00Z'",
+        ),
+        (("purchase", "part-hat"), -30, "'2026-11-20T03:00:00Z'"),
+        (
+            ("task", "daily_dialogue:2026-11-21"),
+            5,
+            "'2026-11-21T01:00:00Z'",
+        ),
+        (("admin_adjustment", "adj-1"), -3, "'2026-11-21T02:00:00Z'"),
+        (("achievement", "first:1"), 10, "'2026-11-21T03:00:00Z'"),
+    ] {
+        insert_at(pool, student, source, delta, at).await;
+    }
+}
+
+fn summarize(items: &Value) -> Vec<(String, i64, i64)> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["source"].as_str().unwrap().to_owned(),
+                i["delta"].as_i64().unwrap(),
+                i["balance_after"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn expected(rows: &[(&str, i64, i64)]) -> Vec<(String, i64, i64)> {
+    rows.iter()
+        .map(|(s, d, b)| ((*s).to_owned(), *d, *b))
+        .collect()
+}
+
+#[sqlx::test]
+async fn history_lists_own_entries_newest_first_with_running_balance(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    add_student(&app, &a, "sub-other", "other@example.com").await;
+    let other = user_id(&pool, "other@example.com").await;
+    seed_history(&pool, student).await;
+    insert_at(
+        &pool,
+        other,
+        ("conversation", "theirs"),
+        500,
+        "'2026-11-20T01:30:00Z'",
+    )
+    .await;
+
+    let items = all_items(&app, "/api/points/history", &a.student).await;
+    assert_eq!(
+        summarize(&items),
+        expected(&[
+            ("achievement", 10, 102),
+            ("admin_adjustment", -3, 92),
+            ("task", 5, 95),
+            ("purchase", -30, 90),
+            ("task", 20, 120),
+            ("conversation", 100, 100),
+        ])
+    );
+    assert_eq!(items[0]["created_at"], "2026-11-21T03:00:00Z");
+    assert_eq!(items[2]["task_period"], "daily");
+    assert_eq!(items[4]["task_period"], "weekly");
+    assert_eq!(items[5]["task_period"], Value::Null);
+}
+
+#[sqlx::test]
+async fn history_never_returns_ledger_ids_or_reasons(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    seed_history(&pool, student).await;
+
+    let body = json_body(send(&app, get("/api/points/history", Some(&a.student))).await).await;
+    for item in body["items"].as_array().unwrap() {
+        let mut keys: Vec<_> = item.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "balance_after",
+                "created_at",
+                "delta",
+                "source",
+                "task_period"
+            ]
+        );
+    }
+    assert!(!body.to_string().contains("secret-reason"));
+}
+
+#[sqlx::test]
+async fn history_pages_keep_order_and_balance_even_with_equal_timestamps(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    for i in 0..5 {
+        insert_at(
+            &pool,
+            student,
+            ("conversation", &format!("c{i}")),
+            10,
+            "'2026-11-20T01:00:00Z'",
+        )
+        .await;
+    }
+
+    let pages = all_pages(&app, "/api/points/history?limit=2", &a.student).await;
+    assert_eq!(pages.len(), 3);
+    let balances: Vec<_> = summarize(&items_of(&pages))
+        .into_iter()
+        .map(|(_, _, b)| b)
+        .collect();
+    assert_eq!(balances, [50, 40, 30, 20, 10]);
+}
+
+#[sqlx::test]
+async fn history_filters_by_direction_and_keeps_the_real_balance(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    seed_history(&pool, student).await;
+    // 免費部件的點數沒有變動，不是獲得也不是花費
+    insert_at(
+        &pool,
+        student,
+        ("purchase", "free-part"),
+        0,
+        "'2026-11-22T01:00:00Z'",
+    )
+    .await;
+
+    let spent = all_items(
+        &app,
+        "/api/points/history?direction=spent&limit=1",
+        &a.student,
+    )
+    .await;
+    assert_eq!(
+        summarize(&spent),
+        expected(&[("admin_adjustment", -3, 92), ("purchase", -30, 90)])
+    );
+    let earned = all_items(&app, "/api/points/history?direction=earned", &a.student).await;
+    assert_eq!(
+        summarize(&earned),
+        expected(&[
+            ("achievement", 10, 102),
+            ("task", 5, 95),
+            ("task", 20, 120),
+            ("conversation", 100, 100),
+        ])
+    );
+    let all = all_items(&app, "/api/points/history", &a.student).await;
+    assert_eq!(all.as_array().unwrap().len(), 6);
+}
+
+#[sqlx::test]
+async fn history_rejects_bad_filters_and_cursors(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    seed_history(&pool, student).await;
+
+    for (query, code) in [
+        ("direction=all", "invalid_filter"),
+        ("direction=", "invalid_filter"),
+        ("limit=0", "invalid_limit"),
+        ("cursor=nope", "invalid_cursor"),
+    ] {
+        let res = send(
+            &app,
+            get(&format!("/api/points/history?{query}"), Some(&a.student)),
+        )
+        .await;
+        assert_json_error(res, StatusCode::BAD_REQUEST, code).await;
+    }
+
+    let first = json_body(
+        send(
+            &app,
+            get(
+                "/api/points/history?direction=earned&limit=1",
+                Some(&a.student),
+            ),
+        )
+        .await,
+    )
+    .await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let res = send(
+        &app,
+        get(
+            &format!("/api/points/history?direction=spent&cursor={cursor}"),
+            Some(&a.student),
+        ),
+    )
+    .await;
+    assert_json_error(res, StatusCode::BAD_REQUEST, "invalid_cursor").await;
+}
+
+#[sqlx::test]
+async fn daily_totals_cover_the_last_seven_taipei_days(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    let midnight = |days_ago: i32| {
+        format!(
+            "((now() AT TIME ZONE 'Asia/Taipei')::date - {days_ago})::timestamp AT TIME ZONE 'Asia/Taipei'"
+        )
+    };
+    for (id, source, delta, at) in [
+        ("today", "conversation", 10, midnight(0)),
+        // 台北午夜前一秒算前一天
+        (
+            "yesterday",
+            "conversation",
+            20,
+            format!("{} - interval '1 second'", midnight(0)),
+        ),
+        ("part", "purchase", -7, midnight(1)),
+        ("adjustment", "admin_adjustment", -2, midnight(1)),
+        ("oldest", "conversation", 40, midnight(6)),
+        (
+            "too-old",
+            "conversation",
+            80,
+            format!("{} - interval '1 second'", midnight(6)),
+        ),
+    ] {
+        insert_at(&pool, student, (source, id), delta, &at).await;
+    }
+    let dates: Vec<String> = sqlx::query_scalar(
+        "SELECT ((now() AT TIME ZONE 'Asia/Taipei')::date - n)::text FROM generate_series(6, 0, -1) n",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+
+    let res = send(&app, get("/api/points/daily", Some(&a.student))).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let totals = [(40, 0), (0, 0), (0, 0), (0, 0), (0, 0), (20, 9), (10, 0)];
+    let want: Vec<_> = dates
+        .iter()
+        .zip(totals)
+        .map(|(date, (earned, spent))| json!({"date": date, "earned": earned, "spent": spent}))
+        .collect();
+    assert_eq!(json_body(res).await, Value::from(want));
+}
+
+#[sqlx::test]
+async fn new_student_has_empty_history_and_zero_daily_totals(pool: PgPool) {
+    let (app, a, _) = seeded(&pool).await;
+    add_student(&app, &a, "sub-other", "other@example.com").await;
+    let other = user_id(&pool, "other@example.com").await;
+    insert_at(&pool, other, ("conversation", "theirs"), 10, "now()").await;
+
+    let history = json_body(send(&app, get("/api/points/history", Some(&a.student))).await).await;
+    assert_eq!(history, json!({"items": [], "next_cursor": null}));
+    let daily = json_body(send(&app, get("/api/points/daily", Some(&a.student))).await).await;
+    let days = daily.as_array().unwrap();
+    assert_eq!(days.len(), 7);
+    assert!(days.iter().all(|d| d["earned"] == 0 && d["spent"] == 0));
+}
+
+#[sqlx::test]
+async fn history_is_only_readable_by_enrolled_students(pool: PgPool) {
+    let (app, a, student) = seeded(&pool).await;
+    seed_history(&pool, student).await;
+
+    for path in ["/api/points/history", "/api/points/daily"] {
+        let res = send(&app, get(path, None)).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        for (cookie, code) in [
+            (&a.teacher, "forbidden"),
+            (&a.admin, "forbidden"),
+            (&a.outsider, "not_enrolled"),
+        ] {
+            assert_json_error(
+                send(&app, get(path, Some(cookie))).await,
+                StatusCode::FORBIDDEN,
+                code,
+            )
+            .await;
+        }
+    }
+}
