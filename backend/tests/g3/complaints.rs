@@ -83,6 +83,12 @@ impl Mail {
     }
 }
 
+#[derive(Default)]
+struct SmtpGate {
+    received: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
 struct FakeSmtp {
     port: u16,
     mails: Arc<Mutex<Vec<Mail>>>,
@@ -90,10 +96,10 @@ struct FakeSmtp {
 
 impl FakeSmtp {
     async fn start(reject_rcpt: bool) -> Self {
-        Self::start_slow(reject_rcpt, Duration::ZERO).await
+        Self::with_gate(reject_rcpt, None).await
     }
 
-    async fn start_slow(reject_rcpt: bool, delay: Duration) -> Self {
+    async fn with_gate(reject_rcpt: bool, gate: Option<Arc<SmtpGate>>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let mails = Arc::new(Mutex::new(Vec::new()));
@@ -104,6 +110,7 @@ impl FakeSmtp {
                     return;
                 };
                 let store = store.clone();
+                let gate = gate.clone();
                 tokio::spawn(async move {
                     let (r, mut w) = stream.into_split();
                     let mut r = BufReader::new(r);
@@ -138,7 +145,10 @@ impl FakeSmtp {
                                 }
                                 data.push_str(&line);
                             }
-                            tokio::time::sleep(delay).await;
+                            if let Some(gate) = &gate {
+                                gate.received.notify_one();
+                                gate.release.notified().await;
+                            }
                             store.lock().unwrap().push(Mail {
                                 recipients: std::mem::take(&mut recipients),
                                 data,
@@ -712,7 +722,8 @@ async fn two_concurrent_resends_send_exactly_one_mail(pool: PgPool) {
     let id = only_complaint_id(&app, &a.admin).await;
     assert_eq!(settled(&app, &a.admin, &id).await["mail_status"], "skipped");
 
-    let smtp = FakeSmtp::start_slow(false, Duration::from_millis(500)).await;
+    let gate = Arc::new(SmtpGate::default());
+    let smtp = FakeSmtp::with_gate(false, Some(gate.clone())).await;
     let fixed = app_with_smtp(pool.clone(), Some(smtp.config()));
     let admin = login_as(&fixed, "sub-admin", "admin@example.com").await;
     let path = format!("{ADMIN_LIST}/{id}/resend");
@@ -722,9 +733,39 @@ async fn two_concurrent_resends_send_exactly_one_mail(pool: PgPool) {
     );
     assert_eq!(first.0, StatusCode::NO_CONTENT);
     assert_eq!(second.0, StatusCode::NO_CONTENT);
+    gate.release.notify_one();
     assert_eq!(settled(&fixed, &admin, &id).await["mail_status"], "sent");
     wait_until_background_idle().await;
     assert_eq!(smtp.mails().len(), 1);
+}
+
+#[sqlx::test]
+async fn late_smtp_completion_cannot_overwrite_a_newer_attempt(pool: PgPool) {
+    let gate = Arc::new(SmtpGate::default());
+    let smtp = FakeSmtp::with_gate(false, Some(gate.clone())).await;
+    let app = app_with_smtp(pool.clone(), Some(smtp.config()));
+    let a = seed_actors(&app).await;
+    assert_eq!(
+        submit(&app, &a.student, complaint("延遲回報")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    tokio::time::timeout(Duration::from_secs(15), gate.received.notified())
+        .await
+        .unwrap();
+    // The original SMTP response is held while a second attempt owns the row.
+    sqlx::query(
+        "UPDATE complaints SET mail_send_started_at = mail_send_started_at + interval '6 minutes'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    gate.release.notify_one();
+    wait_until_background_idle().await;
+    let status: String = sqlx::query_scalar("SELECT mail_status FROM complaints")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending");
 }
 
 #[sqlx::test]
@@ -759,8 +800,6 @@ async fn startup_requeues_only_stale_pending_complaints(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let _ = &a;
-
     let n = socrates_chat_backend::complaints::requeue_stale(&state).await;
     assert_eq!(n, 2);
     let mut statuses = Vec::new();
@@ -785,6 +824,25 @@ async fn startup_requeues_only_stale_pending_complaints(pool: PgPool) {
         assert_eq!(s, expected, "{d}");
     }
     assert_eq!(smtp.mails().len(), 2);
+
+    // A restart before the lease expired must not leave the remaining job stuck.
+    sqlx::query("UPDATE complaints SET mail_send_started_at = now() - interval '6 minutes' WHERE description = '剛開始寄的'")
+        .execute(&pool).await.unwrap();
+    assert_eq!(
+        socrates_chat_backend::complaints::requeue_stale(&state).await,
+        1
+    );
+    assert_eq!(
+        socrates_chat_backend::complaints::requeue_stale(&state).await,
+        0
+    );
+    let id: String =
+        sqlx::query_scalar("SELECT id::text FROM complaints WHERE description = '剛開始寄的'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(settled(&app, &a.admin, &id).await["mail_status"], "sent");
+    assert_eq!(smtp.mails().len(), 3);
 }
 
 #[sqlx::test]
