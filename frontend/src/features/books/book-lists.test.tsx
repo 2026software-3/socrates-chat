@@ -130,3 +130,23 @@ it('keeps a successfully created work selected when the library refresh fails', 
  expect(screen.queryByRole('button', { name: '儲存書目' })).not.toBeInTheDocument()
  expect(writes).toBe(1)
 })
+
+it('restores a removed work in its original position before saving', async () => {
+  mockMe(teacher)
+  const works = [book('first'), book('second')]
+  let saved: unknown
+  server.use(
+    http.get('/api/topics/t1/books', () => HttpResponse.json(works)),
+    http.get('/api/book-works', () => HttpResponse.json(works)),
+    http.put('/api/topics/t1/books', async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(works)
+    }),
+  )
+  renderApp(<BookListEditor path="/api/topics/t1/books" />)
+  await userEvent.click(await screen.findByRole('button', { name: '將「Book first」移出書單' }))
+  await userEvent.click(screen.getByRole('button', { name: '復原移出「Book first」' }))
+  await userEvent.click(screen.getByRole('button', { name: '儲存書單' }))
+  await screen.findByText('書單已儲存。')
+  expect(saved).toEqual({ work_ids: ['first', 'second'] })
+})

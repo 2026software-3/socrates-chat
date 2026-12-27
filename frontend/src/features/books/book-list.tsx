@@ -33,17 +33,20 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
   const [creating, setCreating] = useState(false)
   const chosen = selected ?? list.data ?? []
   const baseline = savedList ?? list.data ?? []
-  const added = chosen.filter((book) => !baseline.some((old) => old.id === book.id)).length
-  const removed = baseline.filter((book) => !chosen.some((next) => next.id === book.id)).length
+  const savedIds = new Set(baseline.map((work) => work.id))
+  const selectedIds = new Set(chosen.map((work) => work.id))
+  const additions = chosen.filter((work) => !savedIds.has(work.id))
+  const retained = baseline.filter((work) => selectedIds.has(work.id))
+  const removed = baseline.length - retained.length
   const available =
     library.data &&
     filterWorks(
       library.data.filter(
-        (book) =>
-          book.is_active &&
-          book.editions.some((edition) => edition.is_active) &&
-          !chosen.some((selected) => selected.id === book.id) &&
-          !baseline.some((old) => old.id === book.id),
+        (work) =>
+          work.is_active &&
+          work.editions.some((edition) => edition.is_active) &&
+          !selectedIds.has(work.id) &&
+          !savedIds.has(work.id),
       ),
       query,
       language,
@@ -54,7 +57,9 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
     setError(undefined)
     setNotice(false)
     try {
-      const saved = await api.put<BookWork[]>(path, { work_ids: chosen.map((b) => b.id) })
+      const saved = await api.put<BookWork[]>(path, {
+        work_ids: [...retained, ...additions].map((work) => work.id),
+      })
       setSelected(saved)
       setSavedList(saved)
       setNotice(true)
@@ -88,8 +93,8 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
     setSelected(include ? [...chosen, work] : chosen.filter((item) => item.id !== work.id))
   }
   function row(work: BookWork, available = false) {
-    const included = chosen.some((item) => item.id === work.id)
-    const saved = baseline.some((item) => item.id === work.id)
+    const included = selectedIds.has(work.id)
+    const saved = savedIds.has(work.id)
     const changed = included !== saved
     const Icon = available ? Plus : !included ? RotateCcw : saved ? UserMinus : X
     const author = work.editions.find((edition) => edition.authors)?.authors
@@ -152,12 +157,12 @@ export function BookListEditor({ path, readOnly = false }: { path: string; readO
         <h3 className="type-h3">{t('books.selectedCount', { count: chosen.length })}</h3>
         {!readOnly && (
           <p role="status" className="type-note text-ochra">
-            {t('books.pendingChanges', { added, removed })}
+            {t('books.pendingChanges', { added: additions.length, removed })}
           </p>
         )}
         {!chosen.length && !removed && <EmptyBlock>{t('books.listEmpty')}</EmptyBlock>}
         {baseline.map((work) => row(work))}
-        {chosen.filter((work) => !baseline.some((old) => old.id === work.id)).map((work) => row(work))}
+        {additions.map((work) => row(work))}
       </section>
       {!readOnly && (
         <>
@@ -211,7 +216,7 @@ export function TopicBooksDialog({ topic, close }: { topic: Topic; close: () => 
   const t = useT()
   return (
     <BookDialog
-      close={() => close()}
+      close={close}
       title={t('books.listFor', { title: topic.title })}
       description={t('books.topicHint')}
     >
@@ -263,7 +268,7 @@ function ActivityBooksDialog({
   const current = activity.topic_ids.includes(selectedTopic) ? selectedTopic : activity.topic_ids[0]
   return (
     <BookDialog
-      close={() => close()}
+      close={close}
       title={t('books.listFor', { title: activity.title })}
       description={t('books.activityHint')}
     >

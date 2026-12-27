@@ -370,3 +370,22 @@ it('collapses and reopens the editions of a work with the keyboard', async () =>
   await userEvent.keyboard('{Enter}')
   expect(screen.getByRole('button', { name: '查看「Book own」' })).toBeInTheDocument()
 })
+
+it('keeps a catalog skeleton visible until the initial request settles', async () => {
+  mockMe(teacher)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  server.use(http.get('/api/book-works', async () => {
+    await gate
+    return HttpResponse.json([])
+  }))
+  renderApp(null, { route: '/teacher/books' })
+  try {
+    const panel = await screen.findByRole('tabpanel')
+    expect(panel.querySelector('[aria-busy="true"] .vedute-skeleton')).toBeInTheDocument()
+    expect(within(panel).queryByText('共用書庫尚無書目。')).not.toBeInTheDocument()
+  } finally {
+    release()
+  }
+  expect(await screen.findByText('共用書庫尚無書目。')).toBeInTheDocument()
+})
