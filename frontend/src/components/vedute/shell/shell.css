@@ -91,7 +91,7 @@
 
 /*
  * 頂欄銘文：大寫字的墨跡中心對齊紅圈中心（手機沒有紅圈，對齊頂欄中心）。行框置中時大寫字偏上，
- * 偏多少取決於 Chrome 把基線對到整數像素的結果，不是固定的 em 比例，所以三種字級各給一個位移，
+ * 偏多少取決於 Chrome 把基線對到整數像素的結果，不是固定的 em 比例，所以兩種字級各給一個位移，
  * 由 tests/e2e/shell.spec.ts「topbar location optical alignment」量墨跡驗證。
  */
 .vedute-inscription-topbar {
@@ -121,14 +121,6 @@
 }
 
 @media (width < 64rem) {
-  .vedute-inscription-topbar {
-    --vedute-insc-tracking: 0.2em;
-    font-size: 17px;
-    translate: 0 1.5px;
-  }
-}
-
-@media (width < 48rem) {
   .vedute-inscription-topbar {
     --vedute-insc-tracking: 0.16em;
     font-size: 15px;
