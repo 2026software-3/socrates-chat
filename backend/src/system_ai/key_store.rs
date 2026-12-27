@@ -71,7 +71,7 @@ pub async fn add_in(
         return Err(AddError::Duplicate);
     }
     let sealed = cipher.encrypt(key);
-    sqlx::query_as(concat!(
+    Ok(sqlx::query_as(concat!(
         "INSERT INTO system_api_keys (provider, ciphertext, encryption_key_id, mask, fingerprint, created_by)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING ",
         columns!()
@@ -83,16 +83,7 @@ pub async fn add_in(
     .bind(fp)
     .bind(actor)
     .fetch_one(conn)
-    .await
-    .map_err(|e| {
-        if e.as_database_error().is_some_and(|d| {
-            d.is_unique_violation() && d.constraint() == Some("system_api_keys_fingerprint_key")
-        }) {
-            AddError::Duplicate
-        } else {
-            AddError::Db(e)
-        }
-    })
+    .await?)
 }
 
 pub async fn list(pool: &PgPool) -> Result<Vec<SystemKey>, sqlx::Error> {
