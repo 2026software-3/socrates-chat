@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react'
+import { RotateCw, Wrench } from 'lucide-react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
 import { AuthActions, AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
@@ -21,7 +21,7 @@ export function MaintenancePage() {
     <AuthFrame>
       {data ? <AnnouncementBanners items={data.announcements} dismissible={false} /> : null}
       <AuthCard aria-labelledby="maintenance-title">
-        <AuthHeading id="maintenance-title" title={t('maintenance.title')}>{t('maintenance.body')}</AuthHeading>
+        <AuthHeading id="maintenance-title" icon={Wrench} gesture="rock" title={t('maintenance.title')}>{t('maintenance.body')}</AuthHeading>
         <AuthActions>
           <Button onClick={() => void auth.refresh()}>
             {t('maintenance.recheck')}

@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react'
+import { Hourglass, RotateCw } from 'lucide-react'
 import { useAuth, useMe } from '@/auth/auth-context'
 import { AuthActions, AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Button } from '@/components/vedute/button'
@@ -11,7 +11,7 @@ export function PendingPage() {
   return (
     <AuthFrame>
       <AuthCard role="alertdialog" aria-labelledby="pending-title">
-        <AuthHeading id="pending-title" title={t('pending.title')}>{t('pending.body')}</AuthHeading>
+        <AuthHeading id="pending-title" icon={Hourglass} gesture="turn" title={t('pending.title')}>{t('pending.body')}</AuthHeading>
         <p className="type-note text-ink-soft wrap-anywhere">{t('pending.email', { email: me.email ?? '' })}</p>
         <AuthActions>
           <Button onClick={() => void refresh()}>

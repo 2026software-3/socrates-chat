@@ -1,9 +1,11 @@
 import type { ComponentProps, ReactNode } from 'react'
-import agora from '@/assets/entry/agora.webp'
+import type { LucideIcon } from 'lucide-react'
 import { LangSwitcher } from '@/components/lang-switcher'
+import { AgoraBackdrop } from '@/components/vedute/entry/agora-backdrop'
 import { useT } from '@/i18n'
+import './auth-frame.css'
 
-/** 登入後還不能進系統時的外框：和入口靜態版同一張版畫，面板放在左上的天空。 */
+/** 登入後還不能進系統時的外框：和入口同一座阿哥拉，面板放在左上的天空；手機下方留出蘇格拉底的高度，表單再長也不蓋住他。 */
 export function AuthFrame({ children }: { children: ReactNode }) {
   const t = useT()
   return (
@@ -12,8 +14,8 @@ export function AuthFrame({ children }: { children: ReactNode }) {
         <span className="type-h3 whitespace-nowrap">{t('entry.brand')}</span>
         <LangSwitcher />
       </header>
-      <main className="relative flex flex-1 flex-col items-center px-7 py-7 md:items-start md:p-10">
-        <img src={agora} alt="" className="absolute inset-0 size-full object-cover object-bottom" />
+      <main className="relative flex flex-1 flex-col items-center px-7 pt-7 pb-56 md:items-start md:p-10">
+        <AgoraBackdrop />
         <div aria-hidden="true" className="pointer-events-none absolute inset-3.5 border border-ink-faint" />
         <div className="relative flex w-full max-w-105 flex-col gap-4">{children}</div>
       </main>
@@ -29,10 +31,28 @@ export function AuthCard({ children, ...props }: { children: ReactNode } & Compo
   )
 }
 
-export function AuthHeading({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+type AuthHeadingProps = {
+  id: string
+  title: string
+  icon: LucideIcon
+  /** 圖示刻好後再動一下：turn 翻半圈、rock 來回扳 */
+  gesture?: 'turn' | 'rock'
+  children: ReactNode
+}
+
+/** 每一筆都算成同樣長，刻的時候才會一起畫完 */
+function evenStrokes(icon: SVGSVGElement | null) {
+  for (const stroke of icon?.children ?? []) stroke.setAttribute('pathLength', '1')
+}
+
+/** 標題前的圖示在進頁時一筆刻出來，只播一次；減少動態時直接出現。 */
+export function AuthHeading({ id, title, icon: Icon, gesture, children }: AuthHeadingProps) {
   return (
     <div className="flex flex-col gap-3">
-      <h1 id={id} className="type-h1">{title}</h1>
+      <div className="flex items-start gap-3">
+        <Icon ref={evenStrokes} aria-hidden="true" strokeWidth={1.5} data-gesture={gesture} className="auth-icon mt-0.5 size-8 shrink-0" />
+        <h1 id={id} className="type-h1 min-w-0">{title}</h1>
+      </div>
       <p className="type-body text-pretty">{children}</p>
     </div>
   )

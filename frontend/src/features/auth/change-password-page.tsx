@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Check } from 'lucide-react'
+import { Check, KeyRound } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Alert } from '@/components/vedute/alert'
@@ -36,7 +36,7 @@ export function ChangePasswordPage() {
   return (
     <AuthFrame>
       <AuthCard aria-labelledby="pw-title">
-        <AuthHeading id="pw-title" title={t('password.title')}>{t('password.intro')}</AuthHeading>
+        <AuthHeading id="pw-title" icon={KeyRound} gesture="rock" title={t('password.title')}>{t('password.intro')}</AuthHeading>
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
           {mismatch || error ? (
             <Alert kind="error" id="pw-error">{mismatch ? t('password.mismatch') : errorText(t, error)}</Alert>
