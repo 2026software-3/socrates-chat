@@ -1,8 +1,14 @@
+import { useRef, useState, type CSSProperties } from 'react'
 import { CircleCheck, Trophy } from 'lucide-react'
+import { useInView } from '@/lib/use-in-view'
+import { usePlayback } from '@/lib/use-playback'
 import { Skeleton } from './skeleton'
 import './achievement-card.css'
 
 type Badge = { src?: string }
+
+/** The badge changes in 0.6 s; the gleam has passed by the end. */
+const UNLOCK_MS = 1300
 
 type AchievementCardProps = {
   /** Decorative; the name, level and state are always written out. */
@@ -16,6 +22,8 @@ type AchievementCardProps = {
   progress?: string
   /** Leave out for an achievement with a single level. */
   levels?: { badge: Badge; label: string; statusLabel: string }[]
+  /** Changes the badge from this one, once, when the card comes into view. */
+  unlock?: { from: Badge; fromLocked: boolean; delayMs: number }
 }
 
 /** An achievement without artwork (added by an administrator) shows a trophy. */
@@ -25,10 +33,26 @@ function BadgePicture({ src }: Badge) {
     : <span className="vedute-achievement-badge" data-fallback="" aria-hidden="true"><Trophy /></span>
 }
 
-export function AchievementCard({ badge, title, description, reward, unlocked, statusLabel, progress, levels }: AchievementCardProps) {
+export function AchievementCard({ badge, title, description, reward, unlocked, statusLabel, progress, levels, unlock }: AchievementCardProps) {
+  const picture = useRef<HTMLSpanElement>(null)
+  const [done, setDone] = useState(false)
+  const changing = unlock && !done ? unlock : undefined
+  const playing = useInView(picture, changing !== undefined) && changing !== undefined
+  usePlayback(playing, () => setDone(true), UNLOCK_MS + (unlock?.delayMs ?? 0))
+
   return (
-    <article className="vedute-achievement-card" data-unlocked={unlocked ? '' : undefined}>
-      <BadgePicture {...badge} />
+    <article className="vedute-achievement-card" data-unlocked={unlocked ? '' : undefined}
+      data-unlocking={changing && (playing ? 'playing' : 'waiting')}
+      data-from-locked={changing?.fromLocked ? '' : undefined}
+      style={changing && { '--delay': `${changing.delayMs}ms` } as CSSProperties}>
+      {changing ? (
+        <span ref={picture} className="vedute-achievement-badge vedute-achievement-change"
+          data-gleam={badge.src ? '' : undefined}
+          style={badge.src ? { '--badge': `url("${badge.src}")` } as CSSProperties : undefined}>
+          <BadgePicture {...changing.from} />
+          <BadgePicture {...badge} />
+        </span>
+      ) : <BadgePicture {...badge} />}
       <h3 className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <p className="type-note text-ochra">{reward}</p>
       <p className="type-note text-balance text-ink-soft">{description}</p>

@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import silverRoad from '@/assets/achievement-badges/dialogue_path-2.svg?no-inline'
 import lockedOwl from '@/assets/achievement-badges/locked/sharp_reasoner-1.svg?no-inline'
 import type { Lang } from '@/i18n/define'
@@ -23,11 +23,15 @@ const picture = (element: HTMLElement) => element.querySelector(':scope > img')
 
 describe('achievements', () => {
   beforeEach(() => {
+    // The unlock effect has its own tests; here the result shows directly.
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
     server.use(
       http.get('/api/tasks', () => HttpResponse.json([])),
       http.get('/api/points', () => HttpResponse.json({ balance: 128 })),
     )
   })
+
+  afterEach(() => { vi.unstubAllGlobals() })
 
   it('shows every achievement and counts the unlocked badges', async () => {
     serve(ACHIEVEMENTS)

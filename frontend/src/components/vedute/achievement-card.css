@@ -42,3 +42,48 @@
 .vedute-achievement-levels .vedute-achievement-badge {
   @apply mb-0 size-10;
 }
+
+/* A newly unlocked badge takes on its colours once, then a gleam passes over it. */
+.vedute-achievement-change {
+  @apply relative;
+}
+
+.vedute-achievement-change > .vedute-achievement-badge {
+  @apply absolute inset-0 mb-0;
+  animation: vedute-achievement-fade 0.6s var(--delay) ease-in-out both;
+}
+
+.vedute-achievement-change > .vedute-achievement-badge:first-child {
+  animation-direction: reverse;
+}
+
+.vedute-achievement-change[data-gleam]::after {
+  content: "";
+  @apply absolute inset-0;
+  mask: var(--badge) center / contain no-repeat;
+  background: linear-gradient(115deg, transparent 40%, var(--color-surface) 50%, transparent 60%) no-repeat 100% 0 / 300% 100%;
+  animation: vedute-achievement-gleam 0.8s calc(var(--delay) + 0.5s) ease-in-out both;
+}
+
+.vedute-achievement-card[data-from-locked] {
+  animation: vedute-achievement-unlock 0.6s var(--delay) ease-in-out both;
+}
+
+.vedute-achievement-card[data-unlocking="waiting"],
+.vedute-achievement-card[data-unlocking="waiting"] .vedute-achievement-badge,
+.vedute-achievement-card[data-unlocking="waiting"] .vedute-achievement-change::after {
+  animation-play-state: paused;
+}
+
+@keyframes vedute-achievement-fade {
+  from { opacity: 0; }
+}
+
+@keyframes vedute-achievement-gleam {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+@keyframes vedute-achievement-unlock {
+  from { border-color: var(--color-ink-faint); background-color: var(--color-paper); }
+}

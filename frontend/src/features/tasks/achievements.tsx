@@ -1,10 +1,13 @@
 import { useId } from 'react'
+import { useMe } from '@/auth/auth-context'
 import { AchievementCard, AchievementCardSkeleton } from '@/components/vedute/achievement-card'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { TaskProgress } from '@/components/vedute/task-card'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n, type MessageKey } from '@/i18n'
 import type { LocalizedText } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
+import { useLastSeen } from '@/lib/use-last-seen'
 import { achievementBadge } from './achievement-badge'
 import { LoadError } from './load-error'
 
@@ -36,12 +39,15 @@ const levelNames: Partial<Record<number, MessageKey>> = {
 }
 const grid = 'grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4'
 
+const unlockTime = ({ unlocked_at }: Level) => unlocked_at ? Date.parse(unlocked_at) : 0
+
 /** A disabled achievement lists only its unlocked levels, so one level alone does not mean it has no others. */
 function hasLevels({ id, levels }: Achievement) {
   return levels.length > 1 || levels.some(({ level }) => level > 1) || achievementBadge(id, 2, true) !== undefined
 }
 
-function AchievementItem({ achievement }: { achievement: Achievement }) {
+/** `seen` is the unlock time the student had seen before; `delayMs` is when a new badge starts to change. */
+function AchievementItem({ achievement, seen, delayMs }: { achievement: Achievement; seen: number; delayMs: number }) {
   const { t, lang } = useI18n()
   const { id, levels } = achievement
   const numbers = new Intl.NumberFormat(lang)
@@ -58,6 +64,13 @@ function AchievementItem({ achievement }: { achievement: Achievement }) {
   const described = next ?? levels.at(-1)
   const pictured = top ?? levels[0]
   if (!described || !pictured) return null
+
+  const before = levels.findLast((level) => level.unlocked_at && unlockTime(level) <= seen)
+  const unlock = top && unlockTime(top) > seen ? {
+    from: { src: before ? achievementBadge(id, before.level, true) : achievementBadge(id, top.level, false) },
+    fromLocked: before === undefined,
+    delayMs,
+  } : undefined
 
   const tiered = hasLevels(achievement)
   const unit = units[achievement.condition_type]
@@ -81,6 +94,7 @@ function AchievementItem({ achievement }: { achievement: Achievement }) {
         label: `${levelName(level)} ${numbers.format(level.threshold)}`,
         statusLabel: status(level),
       })) : undefined}
+      unlock={unlock}
     />
   )
 }
@@ -92,6 +106,9 @@ export function Achievements() {
   const numbers = new Intl.NumberFormat(lang)
   const levels = data?.flatMap((achievement) => achievement.levels) ?? []
   const unlocked = levels.filter((level) => level.unlocked_at).length
+  // The API does not tell new unlocks apart, so this browser remembers the latest one each student has seen.
+  const lastSeen = useLastSeen(`achievements-seen:${useMe().id}`, Math.max(0, ...levels.map(unlockTime)))
+  const still = useMediaQuery('(prefers-reduced-motion: reduce)')
 
   return (
     <section aria-labelledby={titleId} className="space-y-4">
@@ -114,7 +131,10 @@ export function Achievements() {
             <span className="type-note shrink-0 text-ink-soft">{numbers.format(unlocked)}/{numbers.format(levels.length)}</span>
           </div>
           <div className={grid}>
-            {data.map((achievement) => <AchievementItem key={achievement.id} achievement={achievement} />)}
+            {data.map((achievement, index) => (
+              <AchievementItem key={achievement.id} achievement={achievement}
+                seen={still ? Infinity : lastSeen} delayMs={300 + (index % 4) * 120} />
+            ))}
           </div>
         </>
       )}
