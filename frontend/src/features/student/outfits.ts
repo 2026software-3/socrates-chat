@@ -2,16 +2,18 @@ import { isPart, slots, type Outfit } from '@/components/vedute/companion/parts-
 import type { PartView } from '@/components/vedute/companion/part'
 import { useFetch } from '@/lib/use-fetch'
 
-export type OutfitView = Outfit & { number: number }
+export type OutfitView = Outfit & { number: number; active: boolean }
 
 export const outfitNumbers = [1, 2, 3]
 export const bare: Outfit = { clothes: null, shoes: null, accessory: null, hat: null }
 
-/** `?look=2` in the address, so 編輯 and 退出 stay on the same outfit. */
-export function lookFrom(params: URLSearchParams) {
+/** `?look=2` in the address, so 編輯 and 退出 stay on the same outfit; without it, the outfit in use. */
+export function lookFrom(params: URLSearchParams, active: number) {
   const look = Number(params.get('look'))
-  return outfitNumbers.includes(look) ? look : 1
+  return outfitNumbers.includes(look) ? look : active
 }
+
+export const activeNumber = (outfits: OutfitView[]) => outfits.find(({ active }) => active)?.number ?? 1
 
 export const sameOutfit = (a: Outfit, b: Outfit) => slots.every((slot) => a[slot] === b[slot])
 

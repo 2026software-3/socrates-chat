@@ -34,6 +34,9 @@ export const companionMessages = defineMessages({
     'companion.leaveTitle': '不儲存就退出？',
     'companion.leaveBody': '{looks}的變更還沒儲存，退出後不會保留。',
     'companion.leave': '不儲存',
+    'companion.active': '使用中',
+    'companion.activate': '設為使用中',
+    'companion.activated': '造型 {number} 已設為使用中。',
   },
   en: {
     'companion.looks': 'My outfits',
@@ -68,6 +71,9 @@ export const companionMessages = defineMessages({
     'companion.leaveTitle': 'Leave without saving?',
     'companion.leaveBody': 'The changes to {looks} are not saved and will be lost.',
     'companion.leave': 'Do not save',
+    'companion.active': 'In use',
+    'companion.activate': 'Use this outfit',
+    'companion.activated': 'Outfit {number} is now in use.',
   },
   es: {
     'companion.looks': 'Mis atuendos',
@@ -102,5 +108,8 @@ export const companionMessages = defineMessages({
     'companion.leaveTitle': '¿Salir sin guardar?',
     'companion.leaveBody': 'Los cambios de {looks} no se han guardado y se perderán.',
     'companion.leave': 'No guardar',
+    'companion.active': 'En uso',
+    'companion.activate': 'Usar atuendo',
+    'companion.activated': 'El atuendo {number} está en uso.',
   },
 })

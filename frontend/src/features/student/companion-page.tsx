@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
-import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
+import { Check, CircleCheck, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
@@ -9,16 +9,25 @@ import { partImage } from '@/components/vedute/companion/part-images'
 import { slots, type Outfit, type Slot } from '@/components/vedute/companion/parts-index'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
+import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
-import { errorText, useI18n } from '@/i18n'
+import { errorText, useI18n, type TFunction } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
-import { bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
+import { activeNumber, bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
 import './companion.css'
 
 const frame = 'border border-ink-faint bg-paper'
 const figure = 'h-80 w-full md:h-96 lg:h-120'
+
+function failureText(t: TFunction, error: unknown) {
+  const message = errorText(t, error)
+  // The student can act on a refusal; only faults need a code to report.
+  return isApiError(error) && error.requestId && error.status >= 500
+    ? `${message} ${t('common.requestId', { id: error.requestId })}`
+    : message
+}
 
 export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
   const { t } = useI18n()
@@ -47,9 +56,11 @@ export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
 }
 
 /** The outfit tabs with the page's actions beside them; everything about the chosen outfit is in the one panel. */
-function LookTabs({ ref, look, onLook, actions, children }: {
+function LookTabs({ ref, look, active, onLook, actions, children }: {
   ref?: Ref<HTMLDivElement>
   look: number
+  /** The outfit to mark as in use, where the page shows it. */
+  active?: number
   onLook: (look: number) => void
   actions: ReactNode
   children: ReactNode
@@ -60,7 +71,12 @@ function LookTabs({ ref, look, onLook, actions, children }: {
       <div className="flex flex-col items-center gap-3 md:flex-row md:flex-wrap md:justify-between">
         <TabsList aria-label={t('companion.looks')}>
           {outfitNumbers.map((number) => (
-            <TabsTrigger key={number} value={String(number)}>{t('companion.look', { number })}</TabsTrigger>
+            // On a phone the mark goes under the name, so three long names still fit beside each other.
+            <TabsTrigger key={number} value={String(number)} 
+              className={active === undefined ? undefined : 'flex-col justify-start gap-1 self-stretch md:flex-row md:justify-center md:gap-1.5'}>
+              {t('companion.look', { number })}
+              {number === active && <>{' '}<StatusChip tone="active">{t('companion.active')}</StatusChip></>}
+            </TabsTrigger>
           ))}
         </TabsList>
         <div className="flex flex-wrap justify-center gap-2 md:ml-auto">{actions}</div>
@@ -73,12 +89,39 @@ function LookTabs({ ref, look, onLook, actions, children }: {
 function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] }) {
   const { t, lang } = useI18n()
   const [params, setParams] = useSearchParams()
-  const look = lookFrom(params)
+  /** The outfit put in use here, until the page is opened again. */
+  const [chosen, setChosen] = useState<number>()
+  const active = chosen ?? activeNumber(outfits)
+  const look = lookFrom(params, active)
   const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
+  const [activating, setActivating] = useState(false)
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const ids = useRef(0)
+
+  async function activate() {
+    setActivating(true)
+    setNotification(null)
+    try {
+      await api.put(`/api/outfits/${look}/active`)
+      setChosen(look)
+      setNotification({ id: ++ids.current, kind: 'success', message: t('companion.activated', { number: look }) })
+    } catch (error) {
+      setNotification({ id: ++ids.current, kind: 'error', message: failureText(t, error) })
+    } finally {
+      setActivating(false)
+    }
+  }
 
   return (
-    <LookTabs look={look} onLook={(next) => setParams({ look: String(next) }, { replace: true })}
-      actions={<Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>}>
+    <LookTabs look={look} active={active} onLook={(next) => setParams({ look: String(next) }, { replace: true })}
+      actions={(
+        <>
+          <Button variant="quiet" disabled={activating || look === active} onClick={() => void activate()}>
+            <CircleCheck aria-hidden="true" />{t('companion.activate')}
+          </Button>
+          <Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>
+        </>
+      )}>
       <Companion outfit={outfit} className={figure} />
       <ul aria-label={t('companion.worn')} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {slots.map((slot) => {
@@ -100,6 +143,8 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
           )
         })}
       </ul>
+      <Toast notification={notification} dismissLabel={t('companion.dismiss')}
+        onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </LookTabs>
   )
 }
@@ -108,7 +153,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
   const { t, lang } = useI18n()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const look = lookFrom(params)
+  const look = lookFrom(params, activeNumber(outfits))
   /** Changes not saved yet, per outfit, so looking at another one loses nothing. */
   const [drafts, setDrafts] = useState<Partial<Record<number, Outfit>>>({})
   /** What the server answered to a save, until the page is opened again. */
@@ -160,10 +205,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
       setEffect({ id: ++ids.current, kind: 'saved' })
       setNotification({ id: ++ids.current, kind: 'success', message: t('companion.saved', { number: look }) })
     } catch (error) {
-      let message = errorText(t, error)
-      // The student can act on a refusal; only faults need a code to report.
-      if (isApiError(error) && error.requestId && error.status >= 500) message += ` ${t('common.requestId', { id: error.requestId })}`
-      setNotification({ id: ++ids.current, kind: 'error', message })
+      setNotification({ id: ++ids.current, kind: 'error', message: failureText(t, error) })
       reloadParts()
     } finally {
       setSaving(false)
