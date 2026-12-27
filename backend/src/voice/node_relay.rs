@@ -223,6 +223,16 @@ struct Relay {
     pending: Vec<String>,
 }
 
+// S-21 permits repeated playback updates even after reply.done. Once the next
+// reply starts, recording progress by conversation would modify the wrong turn.
+fn apply_heard(latest: Option<u32>, reply: u32, chars: usize, unheard: &mut bool) -> bool {
+    if latest != Some(reply) {
+        return false;
+    }
+    *unheard = chars == 0;
+    true
+}
+
 impl Relay {
     async fn browser(&mut self, value: Value) -> bool {
         send_json(&mut self.to_client, value).await.is_ok()
@@ -280,8 +290,15 @@ impl Relay {
 
     /// 學生聽到的字數：記進對話，並決定下一句是否要併進上一則。
     async fn heard(&mut self, reply_id: u32, chars: usize) -> bool {
+        if !apply_heard(
+            self.last_node_reply,
+            reply_id,
+            chars,
+            &mut self.last_reply_unheard,
+        ) {
+            return true;
+        }
         record_heard(&self.state, self.conv_id, chars).await;
-        self.last_reply_unheard = chars == 0;
         let finishing = self
             .active
             .as_ref()
@@ -859,6 +876,21 @@ mod tests {
         voice::service_nodes::Kind,
     };
     use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn heard_reports_follow_the_latest_reply_even_after_playback_ends() {
+        let mut unheard = false;
+        assert!(apply_heard(Some(1), 1, 0, &mut unheard));
+        assert!(unheard);
+        assert!(apply_heard(Some(1), 1, 8, &mut unheard));
+        assert!(!unheard);
+        assert!(!apply_heard(Some(2), 1, 0, &mut unheard));
+        assert!(!unheard);
+        assert!(!apply_heard(None, 1, 0, &mut unheard));
+        assert!(!apply_heard(Some(2), 3, 0, &mut unheard));
+        assert!(apply_heard(Some(2), 2, 0, &mut unheard));
+        assert!(unheard);
+    }
 
     #[test]
     fn the_node_events_that_count_toward_the_funnel_map_to_their_stages() {
