@@ -4,8 +4,9 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
-import { makeDetail, makeMessage } from '@/features/chat/test-data'
+import { makeDetail, makeMessage, makeSummary } from '@/features/chat/test-data'
 import { createRealtimeSession, type RealtimeCallbacks } from '@/features/chat/voice/realtime/realtime-session'
+import { api } from '@/lib/api'
 import { AI_USAGE_STALE_EVENT } from '@/lib/ai-usage-events'
 import type { ConversationDetail } from '@/lib/types'
 import { useI18n } from '@/i18n'
@@ -48,6 +49,25 @@ async function startLive() {
   renderPage(makeDetail({ voice_realtime: true }))
   await user.click(await startButton())
   return { user, cb: callbacks() }
+}
+
+// 只延遲這一次補讀；後續回合、手動結束與最終詳情照常走 MSW。
+function delayVoiceRefresh(cb: RealtimeCallbacks) {
+  let resolve!: (detail: ConversationDetail) => void
+  const pending = new Promise<ConversationDetail>((done) => { resolve = done })
+  const get = vi.spyOn(api, 'get').mockReturnValueOnce(pending)
+  try {
+    act(() => cb.onSettled())
+    expect(get.mock.calls[0]?.[0]).toBe('/api/conversations/c1')
+  } finally {
+    get.mockRestore()
+  }
+  return async () => {
+    await act(async () => {
+      resolve(makeDetail({ voice_realtime: true, status: 'active', suggest_end: false }))
+      await pending
+    })
+  }
 }
 
 describe('server voice conversation', () => {
@@ -216,8 +236,39 @@ describe('server voice conversation', () => {
     server.use(http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ status: 'ended', voice_realtime: true }))))
     server.use(http.get('/api/conversations/c1/summary', () => HttpResponse.json({ status: 'generating', translation_pending: false })))
     act(() => cb.onSettled())
-    await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument())
+    expect(await screen.findByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
     expect(session.close).toHaveBeenCalled()
+  })
+
+  it('keeps the discussion read-only when a voice refresh arrives after manual completion', async () => {
+    const { user, cb } = await startLive()
+    const finishRefresh = delayVoiceRefresh(cb)
+    await user.click(screen.getByRole('button', { name: '切換到文字' }))
+    const pending = makeSummary({ status: 'pending', stance: null, reasons: null, completed_at: null })
+    server.use(
+      http.post('/api/conversations/c1/end', () => HttpResponse.json(pending, { status: 202 })),
+      http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ status: 'ended', voice_realtime: true }))),
+      http.get('/api/conversations/c1/summary', () => HttpResponse.json(pending)),
+    )
+    await user.click(screen.getByRole('button', { name: '結束討論' }))
+    await user.click(await screen.findByRole('button', { name: '結束並產生總結' }))
+    await user.click(await screen.findByRole('button', { name: '回顧對話' }))
+    expect(await screen.findByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
+
+    await finishRefresh()
+    expect(screen.getByText('這場對話已結束，只能閱讀。')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: '訊息輸入' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the newer voice turn suggestion when refreshes finish out of order', async () => {
+    const { cb } = await startLive()
+    const finishFirst = delayVoiceRefresh(cb)
+    server.use(http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ voice_realtime: true, suggest_end: true }))))
+    act(() => cb.onSettled())
+    expect(await screen.findByTestId('suggest-end')).toBeInTheDocument()
+
+    await finishFirst()
+    expect(screen.getByTestId('suggest-end')).toBeInTheDocument()
   })
 
   it('refreshes the usage meter after a turn', async () => {
