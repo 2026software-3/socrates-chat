@@ -28,13 +28,13 @@
 
 ```powershell
 $env:EXPLORATION_PARAMETERS_JSON = Get-Content .\eval\dialogue_scoring\local-research-parameters.json -Raw
-$env:EXPLORATION_MODE = 'local-active'
+$env:EXPLORATION_MODE = 'dynamic-experiment'
 $env:EXPLORATION_STRATEGY_MODE = 'semantic'
 $env:EXPLORATION_STRATEGY_MAX_CANDIDATES = '6'
 cargo run --bin socrates-chat-backend
 ```
 
-新場版本 addc-local-v0.3.0-phase-a。原有v0.2.x場保留原快照。Q模式不接受啟用；非local-active環境不能啟用語意策略。
+新場版本 addc-local-v0.3.0-phase-a。原有v0.2.x場保留原快照。Q模式不接受啟用；非dynamic-experiment環境不能啟用語意策略。
 聊天室網址加 ?addcDebug=1，展開「探索策略（Phase A；Q未啟用）」。候選數值是模型估計，不是Q值，也不是已校準教學評分。
 
 日文真模型試跑使用本地 EXPLORATION_STRATEGY_TEST_LANGUAGE=ja，僅覆寫該新場的AI回覆語言並保存於策略政策；沒有新增正式帳號、資料庫或UI的日文支援。中文／英文試跑亦使用獨立快照覆寫，結束後回到一般對話語言。

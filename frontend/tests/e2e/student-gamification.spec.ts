@@ -67,6 +67,20 @@ test('renders the responsive tasks screen and claims a reward with the keyboard'
   }
 })
 
+test('plays the claim effect without blocking the page and skips it on the next press', async ({ page, loginAs }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await loginAs('student')
+  await openArea(page, testInfo.project.name, '點數與任務')
+  await page.getByRole('region', { name: '每日任務' }).getByRole('button', { name: '領取獎勵', exact: true }).first().click()
+  await expect(page.locator('.vedute-claim-effect')).toBeAttached()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+
+  const history = page.getByRole('tab', { name: '紀錄' })
+  await history.click()
+  await expect(history).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.vedute-claim-effect')).toHaveCount(0)
+})
+
 test('shows the read error and recovers to the empty state via retry', async ({ page, loginAs }, testInfo) => {
   await loginAs('student')
   await openArea(page, testInfo.project.name, '點數與任務', 'error')
@@ -125,12 +139,4 @@ test('recovers the points history from an error to its empty state', async ({ pa
   await page.mouse.move(0, 0)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-points-history-empty.png')
-})
-
-test('opens the shop directly while the companion screens are hidden', async ({ page, loginAs }, testInfo) => {
-  await loginAs('student')
-  await openArea(page, testInfo.project.name, '我的蘇格拉底')
-  await expect(page).toHaveURL(/\/parts$/)
-  await expect(page.getByRole('tab')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: '換裝' })).toHaveCount(0)
 })

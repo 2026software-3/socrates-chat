@@ -12,6 +12,8 @@ import { isPart, slots, type Outfit } from './parts-index'
 import type { View } from './view'
 
 const TURN_MS = 1200
+const HOP_MS = 1100
+const standing = { frame: 0, lift: 0, lean: 0 }
 
 /** A newer backend may offer parts this version cannot draw yet; leave those slots empty. */
 function drawable(outfit: Outfit): Outfit {
@@ -36,15 +38,22 @@ export function CompanionStill({ alt, className }: { alt: string; className?: st
  * The 3D Socrates in front of the engraved forum. Set the height with `className` (`h-100` unless given); the page owns the outfit.
  * `turnOnChange` shows new parts from every side by turning once around and ending at the front;
  * any input stops it, and reduced motion faces the front at once.
+ * `celebration` makes the figure hop twice on the spot each time the number changes; `undefined` and 0 do nothing.
  * Without WebGL 2 it shows a still picture and a note, so pages must also state in text what is worn.
  */
-export function Companion({ outfit, turnOnChange = false, className }: { outfit: Outfit; turnOnChange?: boolean; className?: string }) {
+export function Companion({ outfit, turnOnChange = false, celebration = 0, className }: {
+  outfit: Outfit
+  turnOnChange?: boolean
+  celebration?: number
+  className?: string
+}) {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<View | null>(null)
   const drag = useRef<{ pointerId: number; x: number; angle: number } | null>(null)
   /** The extra angle of the turn; kept out of `angle` so assistive technology is not told about every frame. */
   const turn = useRef({ frame: 0, extra: 0 })
+  const hop = useRef(standing)
   const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
   const [angle, setAngle] = useState(0)
   /** Redraws even when an input ends the turn at the angle it already had. */
@@ -57,7 +66,10 @@ export function Companion({ outfit, turnOnChange = false, className }: { outfit:
     const width = Math.round(canvas.clientWidth * scale)
     const height = Math.round(canvas.clientHeight * scale)
     // A page can hide the figure, for example in an inactive tab.
-    if (width && height) viewRef.current.draw(width, height, angle + turn.current.extra)
+    if (width && height) {
+      const { lift, lean } = hop.current
+      viewRef.current.draw(width, height, angle + turn.current.extra, { lift, lean })
+    }
   })
   const dress = useEffectEvent(() => viewRef.current?.equip(drawable(outfit)))
 
@@ -132,8 +144,31 @@ export function Companion({ outfit, turnOnChange = false, className }: { outfit:
     return () => cancelAnimationFrame(turn.current.frame)
   }, [turnOnChange, worn, state])
 
+  function stopHop() {
+    cancelAnimationFrame(hop.current.frame)
+    hop.current = standing
+  }
+  useEffect(() => {
+    if (!celebration || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    let start: number | undefined
+    const step = (now: number) => {
+      start ??= now
+      const progress = Math.min((now - start) / HOP_MS, 1)
+      const settling = 1 - progress
+      hop.current = progress < 1 ? {
+        frame: requestAnimationFrame(step),
+        lift: Math.abs(Math.sin(progress * 2 * Math.PI)) * 0.3 * settling,
+        lean: Math.sin(progress * 4 * Math.PI) * 0.08 * settling,
+      } : standing
+      draw()
+    }
+    hop.current = { ...standing, frame: requestAnimationFrame(step) }
+    return stopHop
+  }, [celebration])
+
   function turnTo(degrees: number) {
     stopTurn()
+    stopHop()
     setInputs((count) => count + 1)
     setAngle(((Math.round(degrees) % 360) + 360) % 360)
   }

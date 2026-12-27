@@ -5,18 +5,31 @@
   grid-template-rows: auto 1fr auto;
 }
 
+.vedute-task-card[data-icon] {
+  @apply text-center;
+  grid-template: auto auto 1fr auto / 1fr;
+}
+
+.vedute-task-card[data-icon]:not([data-row]) > div:not([data-skeleton-action]) {
+  @apply flex-col-reverse;
+}
+
+.vedute-task-card-icon {
+  @apply size-18 justify-self-center;
+}
+
 .vedute-task-card[data-state="claimed"],
 .vedute-task-card[data-state="ready"] {
   @apply border-aerugo bg-aerugo-wash;
 }
 
 .vedute-task-card[data-skeleton] {
-  @apply border-transparent bg-transparent;
+  @apply border-transparent bg-transparent justify-items-center;
 }
 
 .vedute-task-card-action.vedute-button,
 .vedute-task-card-claimed {
-  @apply w-full self-end md:w-auto md:justify-self-end lg:justify-self-center;
+  @apply w-full self-end md:w-auto md:justify-self-center;
 }
 
 .vedute-task-card-action.vedute-button {
@@ -38,6 +51,23 @@
 
 .vedute-task-card[data-row] > :is(.vedute-task-card-action, .vedute-task-card-claimed, [data-skeleton-action]) {
   @apply col-start-2 row-span-2 row-start-1 w-auto self-center;
+}
+
+.vedute-task-card[data-row][data-icon] {
+  @apply text-left;
+  grid-template: auto auto / auto 1fr auto;
+}
+
+.vedute-task-card[data-row][data-icon] > .vedute-task-card-icon {
+  @apply row-span-2 size-14 self-center;
+}
+
+.vedute-task-card[data-row][data-icon] > div:not([data-skeleton-action]) {
+  @apply col-span-1 col-start-2;
+}
+
+.vedute-task-card[data-row][data-icon] > :is(.vedute-task-card-action, .vedute-task-card-claimed, [data-skeleton-action]) {
+  @apply col-span-1 col-start-3;
 }
 
 .vedute-task-progress {

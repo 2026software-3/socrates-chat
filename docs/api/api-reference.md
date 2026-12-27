@@ -131,7 +131,7 @@
 - 訊息 `source`：`text`、`speech-browser`、`speech-openai`（後兩者代表語音輸入的逐字稿，S-05.4）。長度上限 4000 字元（`invalid_message`）。
 - **送出訊息即串流回覆（S-08.4）**：`POST …/messages` 回 `200 text/event-stream`，事件依序為：
   1. `message`：保存好的學生訊息，另有 `auto_ended`。
-  2. `delta` `{text}`（多次），再 `done` `{message_id, question_type, stage, suggest_end}`；失敗則 `error` `{code}`（`ai_unavailable`＝顯示「AI 暫時無法回覆」與重試按鈕）。
+  2. `delta` `{text}`（多次），再 `done` `{message_id, question_type, suggest_end}`；失敗則 `error` `{code}`（`ai_unavailable`＝顯示「AI 暫時無法回覆」與重試按鈕）。
   - `auto_ended` 為 `true`（達回合上限，對話已自動結束、總結產生中）時只有 `message` 事件，沒有 AI 回覆。
   - 保存前的失敗（`invalid_message`、`conversation_ended`、`reply_in_progress`…）是一般 JSON 錯誤，不是串流。
 - **重試**：`GET …/stream`（SSE）只用於「最後一則是學生訊息、還沒有 AI 回覆」（上次串流失敗或斷線）；事件只有 `delta`／`done`／`error`，不會再保存學生訊息。已有回覆回 `409 nothing_to_reply`。
@@ -254,7 +254,7 @@
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
 | F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
-| F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
+| F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/purchase`、`GET /api/outfits`、`PUT /api/outfits/{number}` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |
 | F-12 | 邏輯樹 | `GET /api/conversations/{id}/logic-tree` | S-04.4 未定 |
@@ -357,7 +357,7 @@ POST 無需傳送對話內容。200 為已成功，202 為背景產生中，之�
 
 ### 本地 ADDC 自主收尾除錯（2026-12-02）
 
-`EXPLORATION_MODE=local-active` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
+`EXPLORATION_MODE=dynamic-experiment` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
 規則見 [本地自主收尾決策](../specs/ADDC-v0.2-local-autonomy.md)。正式環境預設不變。
 
 `GET /api/conversations/{id}/exploration/debug`：僅啟用本地功能、且為該本地對話的學生擁有者可讀。

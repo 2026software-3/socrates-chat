@@ -2,5 +2,5 @@
 export const openScreens: Record<'achievements' | 'pointsHistory' | 'companion', boolean> = {
   achievements: false, // #94（API：#1000）
   pointsHistory: true,
-  companion: false, // #92
+  companion: true,
 }

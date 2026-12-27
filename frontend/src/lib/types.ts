@@ -93,7 +93,6 @@ export type Conversation = {
   description: string
   language: string
   status: ConversationStatus
-  stage: 1 | 2 | 3
   turn_count: number
   converge_ready: boolean
   created_at: string
@@ -296,7 +295,6 @@ export type PersonalDashboard = {
     title: string
     title_pending?: boolean
     ended_at: string | null
-    stage: 1 | 2 | 3
     turn_count: number
     stance: string | null
     claim: string | null

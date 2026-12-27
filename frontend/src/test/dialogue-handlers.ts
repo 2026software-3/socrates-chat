@@ -20,7 +20,15 @@ const endedElsewhere = [
   makeMessage({ id: 'elsewhere-2', role: 'ai', content: '謝謝你的思考，討論到此結束。', question_type: 'wrap_up' }),
 ]
 const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es', 'dialogue-legacy', 'dialogue-partial']
-const endPreviews = ['dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', ...resultPreviews]
+const endPreviews = ['dialogue-alignment', 'dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', ...resultPreviews]
+const reference = 'https://example.org/' + 'artwork'.repeat(14)
+const alignmentMessages = [
+  makeMessage({ id: 'a1', role: 'ai', content: '你同意嗎？' }),
+  makeMessage({ id: 's1', content: '我同意。' }),
+  makeMessage({ id: 'a2', role: 'ai', content: `為什麼？\n假設兩個人使用相同的工具，他們創作的作品會完全相同嗎？你會如何判斷？\n\n請參考這個例子：\n${reference}` }),
+  makeMessage({ id: 's2', content: `我同意。\n但如果創作者只選擇了題目，其他決定都交給工具，還能算是他的作品嗎？\n\n這是我想到的另一個例子：\n${reference}` }),
+  makeMessage({ id: 'a3', role: 'ai', content: '哪個決定最重要？' }),
+]
 const treeRoot: ArgumentNode = {
   id: 'preview-root', kind: 'claim', label: '盡量減少傷害', source_round: 1,
   evidence: '應考量不同選擇可能造成的傷害。', parent: null, relation: null, origin: 'user',
@@ -60,7 +68,7 @@ function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof 
         if (scenario === 'error') emit('error', { code: 'ai_unavailable' })
         else {
           emit('delta', { text: second })
-          emit('done', { message_id: 'preview-reply', question_type: 'clarify', stage: 1, suggest_end: false })
+          emit('done', { message_id: 'preview-reply', question_type: 'clarify', suggest_end: false })
         }
         controller.close()
         cancel()
@@ -96,7 +104,8 @@ export const dialogueHandlers = [
     const language = scenario === 'es' ? 'es' : scenario === 'en' ? 'en' : 'zh-TW'
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
-    const messages = scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+    const messages = scenario === 'alignment' ? alignmentMessages
+      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
       : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
     const ended = scenario === 'shift' || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
@@ -114,7 +123,7 @@ export const dialogueHandlers = [
       ...(ended ? { status: 'ended', ended_at: '2026-03-05T09:00:00Z' } : {}),
       turn_count: scenario === 'wrap' ? 15 : messages.filter((part) => part.role === 'student').length,
       ...(showResults ? { classroom_name: '合成 A 班', conversation_number: 3 } : {}),
-      stage: scenario === 'wrap' ? 3 : showResults ? 2 : 1, converge_ready: scenario === 'wrap',
+      converge_ready: scenario === 'wrap',
     }, messages))
   }),
   ...endPreviews.flatMap((id) => {

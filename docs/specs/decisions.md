@@ -1014,6 +1014,13 @@ Given / When / Then：
 
 **2026-12-11 需求方決定：正式環境全面採用動態維度。** 所有新建立的對話（教室內與個人練習）都走動態維度模式，不再只限本機或指定教室：設定 `EXPLORATION_DYNAMIC_ALL=true`，回覆沿用結構化串流（`reply` 排第一、邊收邊顯示）。既有對話不變。此項取代 2026-12-09 的「正式部署不切換」，在正式環境設定。`EXPLORATION_ACTIVE_CLASSROOMS` 仍可用，效果同樣只限列出的教室。語意策略（Phase A）與除錯端點仍只限 local-active，正式環境不設定。研究參數（`EXPLORATION_PARAMETERS_JSON`）在此開關下同樣允許，與 2026-12-09 的規則一致。`EXPLORATION_DYNAMIC_ALL` 與 `EXPLORATION_MODE=shadow` 不能同時設，啟動時拒絕。此決定由需求方在 2026-12-11 指示，待需求方確認後以本 PR 合併。
 
+**2026-12-27 `local_active` 改名（需求方指示改名；新名稱由開發者提出，待需求方確認）。** 舊名來自只限本機的實驗，現在正式與 staging 的新對話都走動態維度。
+
+- 對話模式（`exploration_states.mode`）：`local_active` 改為 `dynamic`，既有資料由 migration 一起改，對話行為不變。
+- 環境設定：`EXPLORATION_MODE=local-active` 改為 `EXPLORATION_MODE=dynamic-experiment`。它除了讓新對話走動態維度，還開放語意策略與除錯端點，所以不和對話模式同名；正式環境只要動態維度，仍用 `EXPLORATION_DYNAMIC_ALL`。舊值暫時仍接受，啟動時記一筆警告。
+- 不改：提示與規則的版本字串（`addc-local-*`）與狀態 JSON 的 `local_autonomy`，已存的對話靠它們辨識。
+- 本文件 2026-12-27 以前的紀錄保留當時的名稱。
+
 **2026-12-20 動態維度的提問方式改成開放式（已確認）。** 全面採用動態維度後，所有新對話的 AI 回覆都由動態維度提示產生；原提示要求「先簡短承接學生立場再問一個問題」，staging 對話因此每回合以「你認為……」複述開場，且多為是非題或二選一。新對話改用 `addc-local-v0.2.11`：比照維度對話 v23／v24（S-03.2），不先複述，第一句就是開放式問題，不問是非題與二選一，每回合挑最值得檢驗的一點，學生說出疑慮或前後矛盾時就追那一點，反例從學生自己的原則推出；不提問的收尾回覆照收尾規則。語意策略組升為 `addc-local-v0.3.2-phase-a`，基底同樣是 v0.2.11，兩組仍只差策略層。帳本、評分、待收尾、結束規則與研究參數都不變。之前建立的對話照原版本（`addc-local-v0.2.10`、`addc-local-v0.3.1-phase-a`、`addc-local-v0.3.0-phase-a`），提示逐字不變。
 
 **2026-12-20 動態維度提示重寫為 `addc-socratic-v1`（已確認）。** v0.2.11 只改了提問句型，staging 對話仍被外部評審評為不像蘇格拉底（5/10）：一路追問政策與具體做法、放過學生的前後矛盾、在對話未結束時給出沒有問題的回覆讓學生卡住。原因是提示由十幾段補丁疊成，提問方法只佔一兩句，伺服器另外附加的防繞圈段還允許「不提問的回應」。新對話改用重寫的 `addc-socratic-v1`（語意策略組為 `addc-socratic-v1-phase-a`，兩組仍只差策略層），整份提示分成四段：
@@ -1053,7 +1060,7 @@ v2 以前建立的對話照原文字。雷達評分（`radar-scoring-v2`／`rada
 - 這回合所有進展（含新核心主張、解決矛盾、改寫立場、結清債務）對 H 的作用再乘上 e^(−W/novelty_tau)。
 - 學生照樣可以開新的維度，線、事件、P、D 與雷達圖都照算；只是越後面開的新線越不會把 H 拉回去。
 - 收斂保證：有進展的回合一定新增權重至少 min(event_weights) 的事件，折扣單調趨近 0；折扣低於 1 − stagnation_threshold 之後 H 等比收斂到門檻以上，伺服器一定會判定可收尾（不設固定回合上限）。被拒收的回合不更新 H，照舊。
-- 沒設定時停用，序列化不變；和其他研究參數一樣只能在 local-active 或指定教室使用。參數只套用在設定後新建立的對話。建議值見 `backend/eval/dialogue_scoring/local-research-parameters-novelty.json`：`novelty_tau=150`，並把收尾門檻提高到 `ready_threshold=0.85`、`stagnation_threshold=0.9`，讓收尾落在約 15 回合（外部盲評 26 場顯示 13～18 回合品質最好，12 回合以下多被評為太短、24 回合以上多被評為太長）。τ=150 這組尚未以模擬驗證；鄰近的 τ=200 實測收尾平均 16.3 回合（8 場）。
+- 沒設定時停用，序列化不變；和其他研究參數一樣只能在 dynamic-experiment 或指定教室使用。參數只套用在設定後新建立的對話。建議值見 `backend/eval/dialogue_scoring/local-research-parameters-novelty.json`：`novelty_tau=150`，並把收尾門檻提高到 `ready_threshold=0.85`、`stagnation_threshold=0.9`，讓收尾落在約 15 回合（外部盲評 26 場顯示 13～18 回合品質最好，12 回合以下多被評為太短、24 回合以上多被評為太長）。τ=150 這組尚未以模擬驗證；鄰近的 τ=200 實測收尾平均 16.3 回合（8 場）。
 - 同時發現但未採用：AI 剛問的那一題綁著的債務在學生回答前就計入 D，只要 AI 有在提問 F 就被壓著。讓它寬限一回合會使所有對話提早到第 5～7 回合就可收尾，要搭配重新校準收尾門檻，留待之後討論。
 
 ## ADDC v0.3 Phase A 本地探索策略（2026-12-03）
@@ -1062,7 +1069,7 @@ v2 以前建立的對話照原文字。雷達評分（`radar-scoring-v2`／`rada
 
 **2026-12-11 staging 實驗：語意策略開／關 A/B（#801，正式環境不使用）。** 需求方決定正式版全面採用動態維度、但不開語意策略，因為 staging 的數據分不出策略的效果：35 場動態對話有 34 場開著策略，沒有對照組；期間換過 6 個參數版本；開策略的回合較慢（回覆中位數約 10.9 對 8.1 秒、輸出約 1732 對 1124 token），但兩組版本不同，有混雜因素。為了在同一版本下乾淨比較，staging 新增分組模式：
 
-- 設定：`EXPLORATION_STRATEGY_MODE=ab`，只能搭配 `EXPLORATION_MODE=local-active`（否則啟動失敗）；`EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT`（1–99，預設 50）是開策略的比例，只能和 `ab` 一起設。
+- 設定：`EXPLORATION_STRATEGY_MODE=ab`，只能搭配 `EXPLORATION_MODE=dynamic-experiment`（否則啟動失敗）；`EXPLORATION_STRATEGY_AB_SEMANTIC_PERCENT`（1–99，預設 50）是開策略的比例，只能和 `ab` 一起設。
 - 分組：每場新對話在建立時依對話 ID 分組（ID 由資料庫隨機產生，整數值除以 100 的餘數小於比例就開策略），之後的回合不換組。不需要共享計數，同時開的一批合成對話互不影響，也不受開場順序影響；分組寫在 `exploration_states.state` 的 `strategy_ab`（`arm`：`semantic`／`control`，`semantic_percent`），事後查得到，也能由 ID 重算。不新增 migration；只開 `semantic` 的對話不記分組，既有對話不受影響。
 - 兩組一致：同一組研究參數（建立時的參數快照）。策略組的提示詞升為 `addc-local-v0.3.1-phase-a`：對照組 `addc-local-v0.2.10` 的完整提示詞逐字不變（含 2026-12-11 的結束規則、同一份帳本、同樣的對話歷史），後面接上有頭尾標記（`SEMANTIC_STRATEGY_LAYER`）的策略層；兩組的差別只剩策略層與它要求的輸出欄位。舊版 `addc-local-v0.3.0-phase-a` 的策略對話維持原本的提示詞（帳本重新排序、截斷對話歷史、沒有結束規則），照樣可以繼續聊。評分規則版本不變。
 - 判斷依據（`scripts/strategy-ab/analyze.py`，唯讀、只輸出統計）：只納入同參數版本、上述兩個提示詞版本、A/B 開始後建立且記有分組的對話；依組別比較自然結束率（伺服器判定收尾而結束）、結束理由分布、到自然結束的回合數、每回合回覆延遲（p50／p90）、輸出 token、重試與最後失敗、探索資料被拒率，以及策略組的策略驗證錯誤與衝突。

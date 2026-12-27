@@ -161,6 +161,7 @@ impl Modify for SessionCookie {
         points::mine, points::history, points::daily, demo::accounts, crate::ready,
         tasks::list, tasks::claim, tasks::admin_list, tasks::update,
         purchase::list, purchase::buy, purchase::admin_list, purchase::update,
+        crate::outfits::list, crate::outfits::save,
         admin::list, admin::create, admin::update,
         crate::achievements::list,
         announcements::public_list, announcements::list, announcements::create, announcements::update, announcements::retranslate,

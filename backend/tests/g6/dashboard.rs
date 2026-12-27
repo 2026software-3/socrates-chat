@@ -400,6 +400,12 @@ async fn personal_dashboard_counts_only_my_own_conversations(pool: PgPool) {
     assert!(d.get("radar").is_none() && d.get("frameworks").is_none());
     let recent = d["recent"].as_array().unwrap();
     assert_eq!(recent.len(), 3);
+    assert!(
+        recent.iter().all(|row| row.get("stage").is_none()),
+        "{recent:?}"
+    );
+    let recent = d["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 3);
     assert!(recent[0]["title"].is_string());
     assert!(recent[0]["stance"].is_string());
     for r in recent {

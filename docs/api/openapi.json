@@ -11919,7 +11919,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -12033,7 +12033,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -13687,6 +13687,173 @@
           },
           "404": {
             "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/outfits": {
+      "get": {
+        "tags": [
+          "parts"
+        ],
+        "summary": "我的三套造型",
+        "description": "固定回三套，依編號排列。還沒儲存過的是預設造型（古典長袍與涼鞋）；已儲存的部件後來不能用時，該類為 `null`。",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OutfitView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "系統錯誤（`internal`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/outfits/{number}": {
+      "put": {
+        "tags": [
+          "parts"
+        ],
+        "summary": "儲存一套造型",
+        "description": "整套取代，只能穿戴已擁有的部件。被拒絕時原造型不變。",
+        "operationId": "save",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "description": "第幾套造型（1 到 3）",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutfitUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutfitView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_part：部件不存在或類別不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登入（`unauthorized`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "角色不符、名單外、帳號停用、須先改密碼或 CSRF（`forbidden`／`not_enrolled`／`account_disabled`／`password_change_required`／`csrf`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "資源不存在或不屬於你（`not_found`）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "part_not_owned：尚未擁有部件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "invalid_body：四類都要提供，不穿戴的給 null",
             "content": {
               "application/json": {
                 "schema": {
@@ -18721,7 +18888,6 @@
           "description",
           "language",
           "status",
-          "stage",
           "turn_count",
           "converge_ready",
           "created_at",
@@ -18795,10 +18961,6 @@
           },
           "language": {
             "type": "string"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "status": {
             "type": "string"
@@ -21090,6 +21252,87 @@
           }
         }
       },
+      "OutfitUpdate": {
+        "type": "object",
+        "description": "四類都必填，不穿戴要明確給 `null`：少一類不能被當成卸下。",
+        "required": [
+          "clothes",
+          "shoes",
+          "accessory",
+          "hat"
+        ],
+        "properties": {
+          "accessory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clothes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shoes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OutfitView": {
+        "type": "object",
+        "required": [
+          "number",
+          "clothes",
+          "shoes",
+          "accessory",
+          "hat"
+        ],
+        "properties": {
+          "accessory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clothes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "衣服的部件識別碼；`null` 是不穿戴，以下相同"
+          },
+          "hat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "第幾套造型",
+            "maximum": 3,
+            "minimum": 1
+          },
+          "shoes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Overall": {
         "type": "string",
         "enum": [
@@ -21956,7 +22199,6 @@
           "conversation_id",
           "title",
           "title_pending",
-          "stage",
           "turn_count"
         ],
         "properties": {
@@ -21977,10 +22219,6 @@
               "null"
             ],
             "format": "date-time"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "stance": {
             "type": [
