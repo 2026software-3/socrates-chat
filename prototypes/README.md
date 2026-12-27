@@ -11,6 +11,7 @@ Vedute（廣場版畫）視覺方向的 HTML 原型，給前端實作時參考�
 | [e-entry/](e-entry/README.md) | **入口重新設計提案**（#837）：共十一個登入前頁面，從 `e-entry/index.html` 切換。提案十一（雅典）2026-12-25 定案，正式程式在 `frontend/src/components/vedute/entry/`；其他提案只留作紀錄。 |
 | [d-companion-3d/](d-companion-3d/PROPOSAL.md) | **3D 蘇格拉底換裝**：可旋轉、可換衣服、鞋子與配件。正式畫風是「銅版淡彩」。需要先 `npm ci`，啟動方式見 [PROPOSAL.md](d-companion-3d/PROPOSAL.md)。 |
 | [e-argument-tree/](e-argument-tree/PROPOSAL.md) | **邏輯樹**：定案是 D 橄欖樹，放不下時點了才往上長、鏡頭帶過去。可以切換寬度、狀態與內容，其他方案留作紀錄。啟動方式與實作規劃見 [PROPOSAL.md](e-argument-tree/PROPOSAL.md)。 |
+| [f-onboarding/](f-onboarding/README.md) | **首次使用指引**（#737，2026-12-28 定案）：遮罩＋三步字卡，可切換寬度、情境、語言與減少動態。給 #738 實作時參考。 |
 
 其他入口提案（`a-plaza/`、`b-roman-forum/` 的 sticker-v1、moneta、salve）沒有採用，只留作紀錄，不再維護。
 
