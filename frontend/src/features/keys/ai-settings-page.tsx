@@ -116,6 +116,10 @@ function SettingsForm({
   const filled = chosen.every((m) => m.provider && m.model.trim())
   const missingKey = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !haveKey.has(p)))]
   const needConfirm = [...new Set(chosen.map((m) => m.provider).filter((p) => p && !settings.confirmed_providers.includes(p)))]
+  const gatewayText = (ids: string[]) => {
+    const gateways = providers.filter((p) => p.gateway && ids.includes(p.id))
+    return gateways.length > 0 ? ` ${t('aiSettings.confirmGateway', { providers: gateways.map((p) => p.name).join('、') })}` : ''
+  }
   const canSave = !archived && !saving && filled && missingKey.length === 0 && (needConfirm.length === 0 || confirmed)
 
   async function onSubmit(e: FormEvent) {
@@ -194,10 +198,16 @@ function SettingsForm({
       {needConfirm.length > 0 ? (
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={confirmed} disabled={archived} onChange={(e) => setConfirmed(e.target.checked)} />
-          <span>{t('aiSettings.confirm', { providers: needConfirm.map(nameOf).join('、') })}</span>
+          <span>
+            {t('aiSettings.confirm', { providers: needConfirm.map(nameOf).join('、') })}
+            {gatewayText(needConfirm)}
+          </span>
         </label>
       ) : settings.confirmed_providers.length > 0 ? (
-        <p className="text-muted-foreground text-xs">{t('aiSettings.confirmed', { providers: settings.confirmed_providers.map(nameOf).join('、') })}</p>
+        <p className="text-muted-foreground text-xs">
+          {t('aiSettings.confirmed', { providers: settings.confirmed_providers.map(nameOf).join('、') })}
+          {gatewayText(settings.confirmed_providers)}
+        </p>
       ) : null}
 
       <p className="text-muted-foreground text-xs">{t('aiSettings.verifyNotice')}</p>
@@ -338,13 +348,15 @@ export function ModelFields({
   const listUnavailable = Boolean(value.provider) && list.data?.provider === value.provider && list.data.status === 'unavailable'
   const listId = `${idPrefix}-model-list`
   const noteId = `${idPrefix}-model-note`
+  const gateway = providers.find((p) => p.id === value.provider && p.gateway)
+  const gatewayId = `${idPrefix}-gateway-note`
   return (
     <fieldset className="space-y-3" disabled={disabled}>
       {legend ? <legend className="text-base font-medium">{legend}</legend> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-provider`}>{t('aiSettings.provider')}</Label>
-          <select id={`${idPrefix}-provider`} className={nativeSelectClass} value={value.provider} onChange={(e) => onChange({ provider: e.target.value })}>
+          <select id={`${idPrefix}-provider`} className={nativeSelectClass} value={value.provider} aria-describedby={gateway ? gatewayId : undefined} onChange={(e) => onChange({ provider: e.target.value })}>
             <option value="">{t('aiSettings.providerPlaceholder')}</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -352,6 +364,11 @@ export function ModelFields({
               </option>
             ))}
           </select>
+          {gateway ? (
+            <p id={gatewayId} className="text-muted-foreground text-xs">
+              {t('aiSettings.gatewayNote', { provider: gateway.name })}
+            </p>
+          ) : null}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-model`}>{t('aiSettings.model')}</Label>

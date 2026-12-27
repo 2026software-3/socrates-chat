@@ -579,11 +579,20 @@ async fn students_see_only_the_provider_name(pool: PgPool) {
     .await;
     let (s, v) = call(&w.app, "GET", &student_path, Some(&w.a.student), None).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v, json!({"provider": {"id": "openai", "name": "OpenAI"}}));
+    assert_eq!(
+        v,
+        json!({"provider": {"id": "openai", "name": "OpenAI", "gateway": false}})
+    );
     let text = v.to_string();
     for hidden in ["secret-model-id", "fb-model", "sk-synthetic", "anthropic"] {
         assert!(!text.contains(hidden), "{hidden}");
     }
+    sqlx::query("UPDATE classroom_ai_models SET provider = 'openrouter'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, v) = call(&w.app, "GET", &student_path, Some(&w.a.student), None).await;
+    assert_eq!(v["provider"]["gateway"], json!(true));
     sqlx::query("UPDATE classrooms SET ai_transitional = true")
         .execute(&pool)
         .await

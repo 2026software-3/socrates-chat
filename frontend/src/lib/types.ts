@@ -364,7 +364,12 @@ export type AiUsage = {
 
 export type KeyStatus = 'ok' | 'invalid' | 'rate_limited' | 'quota_exhausted'
 
-export type AiProvider = { id: string; name: string }
+export type AiProvider = {
+  id: string
+  name: string
+  /** 轉接供應商：對話會再轉給實際執行模型的其他公司 */
+  gateway: boolean
+}
 
 export type ModelList = { provider: string; status: 'ok' | 'no_key' | 'unavailable'; models: string[] }
 

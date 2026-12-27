@@ -9,8 +9,8 @@ import { server } from '@/test/server'
 
 const SECRET = 'sk-synthetic-FRONT-1111-2222-3333-aaaa'
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
 ]
 const key = (over: Partial<TeacherKey> = {}): TeacherKey => ({
   id: 'k-1',
