@@ -1,35 +1,44 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
+import agora from '@/assets/entry/agora.webp'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { useT } from '@/i18n'
 
+/** 登入後還不能進系統時的外框：和入口靜態版同一張版畫，面板放在左上的天空。 */
 export function AuthFrame({ children }: { children: ReactNode }) {
   const t = useT()
   return (
-    <div className="flex min-h-svh flex-col">
-      <header className="flex h-[52px] items-center justify-between border-b px-6">
-        <span className="text-lg font-medium">{t('app.brand')}</span>
+    <div className="flex min-h-svh flex-col bg-paper text-ink">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b-2 border-ink px-6 md:px-10">
+        <span className="type-h3 whitespace-nowrap">{t('entry.brand')}</span>
         <LangSwitcher />
       </header>
-      <main className="flex flex-1 items-center justify-center px-4 py-10">{children}</main>
+      <main className="relative flex flex-1 flex-col items-center px-7 py-7 md:items-start md:p-10">
+        <img src={agora} alt="" className="absolute inset-0 size-full object-cover object-bottom" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-3.5 border border-ink-faint" />
+        <div className="relative flex w-full max-w-105 flex-col gap-4">{children}</div>
+      </main>
     </div>
   )
 }
 
-export function AuthCard({ children, ...props }: { children: ReactNode } & React.ComponentProps<'section'>) {
+export function AuthCard({ children, ...props }: { children: ReactNode } & ComponentProps<'section'>) {
   return (
-    <section className="bg-background flex w-full max-w-[400px] flex-col gap-6 rounded-xl border p-8" {...props}>
+    <section className="flex flex-col gap-5 bg-paper px-6 pt-5.5 pb-5" {...props}>
       {children}
     </section>
   )
 }
 
-export function AuthHeading({ id, title, description }: { id?: string; title: string; description?: ReactNode }) {
+export function AuthHeading({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
-      <h1 id={id} className="text-2xl font-medium">
-        {title}
-      </h1>
-      {description ? <p className="text-muted-foreground text-sm">{description}</p> : null}
+    <div className="flex flex-col gap-3">
+      <h1 id={id} className="type-h1">{title}</h1>
+      <p className="type-body text-pretty">{children}</p>
     </div>
   )
+}
+
+/** 面板的動作列：主要按鈕與次要連結並排，放不下時換行；西文按鈕太長時文字在按鈕內折行。 */
+export function AuthActions({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-x-4.5 gap-y-2.5 *:max-w-full *:whitespace-normal">{children}</div>
 }
