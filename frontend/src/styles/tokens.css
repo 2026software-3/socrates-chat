@@ -1,6 +1,7 @@
 @theme {
   --color-paper: #E8E1CF;
   --color-paper-deep: #DDD4BE;
+  --color-paper-lit: #F3EEE1;
   --color-surface: #FFFFFF;
   --color-ink: #1F1A16;
   --color-ink-soft: #4A4038;
@@ -11,6 +12,7 @@
   --color-chalk: #A9442B;
   --color-chalk-deep: #8A3520;
   --color-chalk-wash: #F1DED6;
+  --color-chalk-lit: #DD7355;
 
   --color-aerugo: #3B6455;
   --color-aerugo-wash: #DCE6E0;
@@ -25,6 +27,7 @@
   --font-serif: 'Noto Serif TC Variable', 'Songti TC', serif;
   --font-latin: 'IM FELL English SC', 'Times New Roman', serif;
   --font-chalk: 'IM FELL English', 'Times New Roman', serif;
+  --font-greek: 'GFS Didot', 'Times New Roman', serif;
 
   --container-toast: 22.5rem;
 
