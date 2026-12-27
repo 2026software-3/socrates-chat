@@ -1156,7 +1156,7 @@ async fn a_session_node_needs_https_outside_loopback_and_the_tailnet(pool: PgPoo
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(url.0, "http://100.64.0.5:8300");
+    assert_eq!(url.0, node["url"]);
 }
 
 #[sqlx::test]
