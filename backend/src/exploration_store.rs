@@ -30,6 +30,8 @@ pub const LOCAL_RULE_VERSION: &str = "addc-local-v0.2.3";
 pub const LEGACY_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.3";
 /// 新建立的動態維度對話用的提示（`exploration_socratic`，2026-12-20 重寫；v3 把每回合的狀態移出系統提示）。
 pub const LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::PROMPT_VERSION;
+/// `addc-socratic-v3` 建立的對話照 v3 文字。
+pub const SOCRATIC_V3_LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::V3_PROMPT_VERSION;
 /// `addc-socratic-v2` 建立的對話照 v2 文字。
 pub const SOCRATIC_V2_LOCAL_PROMPT_VERSION: &str = crate::exploration_socratic::V2_PROMPT_VERSION;
 /// `addc-socratic-v1` 建立的對話照 v1 文字。
@@ -49,6 +51,7 @@ fn uses_local_references(context: &Context) -> bool {
             OPEN_QUESTION_LOCAL_PROMPT_VERSION,
             SOCRATIC_V1_LOCAL_PROMPT_VERSION,
             SOCRATIC_V2_LOCAL_PROMPT_VERSION,
+            SOCRATIC_V3_LOCAL_PROMPT_VERSION,
             LOCAL_PROMPT_VERSION,
         ]
         .contains(&context.prompt_version.as_str())
@@ -152,12 +155,14 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
                 OPEN_QUESTION_LOCAL_PROMPT_VERSION,
                 SOCRATIC_V1_LOCAL_PROMPT_VERSION,
                 SOCRATIC_V2_LOCAL_PROMPT_VERSION,
+                SOCRATIC_V3_LOCAL_PROMPT_VERSION,
                 LOCAL_PROMPT_VERSION,
                 crate::exploration_strategy::LEGACY_PROMPT_VERSION,
                 crate::exploration_strategy::ACKNOWLEDGING_PROMPT_VERSION,
                 crate::exploration_strategy::OPEN_QUESTION_PROMPT_VERSION,
                 crate::exploration_strategy::SOCRATIC_V1_PROMPT_VERSION,
                 crate::exploration_strategy::SOCRATIC_V2_PROMPT_VERSION,
+                crate::exploration_strategy::SOCRATIC_V3_PROMPT_VERSION,
                 crate::exploration_strategy::PROMPT_VERSION,
             ]
             .contains(&prompt_version.as_str()))
@@ -535,7 +540,13 @@ pub fn context_complete(r: &Registry) -> bool {
 /// 這個提示版本把每回合變動的狀態放在最後一則學生訊息後的提醒，系統提示整場不變（`addc-socratic-v3` 起）。
 /// 這些版本的上一題 ID 也由伺服器綁定，兩組對話同一套規則。
 fn separates_turn_state(version: &str) -> bool {
-    version == LOCAL_PROMPT_VERSION || version == crate::exploration_strategy::PROMPT_VERSION
+    [
+        LOCAL_PROMPT_VERSION,
+        SOCRATIC_V3_LOCAL_PROMPT_VERSION,
+        crate::exploration_strategy::PROMPT_VERSION,
+        crate::exploration_strategy::SOCRATIC_V3_PROMPT_VERSION,
+    ]
+    .contains(&version)
 }
 
 /// 一回合的提示：`system` 是系統提示；`turn_state` 是要附在最後一則學生訊息後的內容（見 [`attach_turn_state`]），
@@ -555,6 +566,11 @@ pub fn local_prompt_parts(context: &Context, title: &str, language: &str) -> Loc
     }
     let mut base = context.clone();
     base.registry.strategy = None;
+    if let Some(control) =
+        crate::exploration_strategy::control_prompt_version(&context.prompt_version)
+    {
+        base.prompt_version = control.into();
+    }
     let strategy = context.registry.strategy.as_ref();
     let language = strategy
         .and_then(|s| s.policy.test_response_language.as_deref())

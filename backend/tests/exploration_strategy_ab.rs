@@ -214,10 +214,14 @@ const OPEN_QUESTION_RULES: [&str; 4] = [
     "Build counterexamples and hypotheticals out of the student's own principle",
 ];
 const ACKNOWLEDGE_OPENER: &str = "briefly acknowledge the student's actual position";
-/// 新版蘇格拉底提示（`addc-socratic-v1`）才有的段落。
-const SOCRATIC_SECTIONS: [&str; 5] = [
-    "HOW TO CHOOSE THIS TURN'S QUESTION",
+/// 蘇格拉底提示 v1～v3 選問題的規則：依序取第一個符合的做法、矛盾解決前不換話題。v4 改寫了這兩段。
+const FIRST_MOVE_RULES: [&str; 2] = [
     "take the FIRST move below that applies",
+    "never change the subject while it is open",
+];
+/// 新版蘇格拉底提示（`addc-socratic-v1` 起）才有的段落。
+const SOCRATIC_SECTIONS: [&str; 4] = [
+    "HOW TO CHOOSE THIS TURN'S QUESTION",
     "Never ask the student to design policies, procedures or concrete measures",
     "THIS TURN (decided by the server)",
     "RECORDING THE STUDENT'S REASONING",
@@ -226,8 +230,8 @@ const SOCRATIC_SECTIONS: [&str; 5] = [
 /// 新對話（對照組與策略組、三種語言）都用新版蘇格拉底提示，不再有承接開場。
 #[test]
 fn new_conversations_use_the_socratic_prompt() {
-    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v3");
-    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v3-phase-a");
+    assert_eq!(store::LOCAL_PROMPT_VERSION, "addc-socratic-v4");
+    assert_eq!(strategy::PROMPT_VERSION, "addc-socratic-v4-phase-a");
     let registry = two_line_registry();
     let control = context(registry.clone(), store::LOCAL_PROMPT_VERSION);
     let mut semantic_registry = registry;
@@ -248,6 +252,12 @@ fn new_conversations_use_the_socratic_prompt() {
             }
             assert!(!prompt.contains(ACKNOWLEDGE_OPENER), "{language}");
             assert!(!prompt.contains("Acknowledge the student's proposed reason"));
+            for rule in FIRST_MOVE_RULES {
+                assert!(
+                    !prompt.contains(rule),
+                    "{language}: {rule:?} leaked into v4"
+                );
+            }
         }
         assert_eq!(
             without_layer(&s),
@@ -287,7 +297,7 @@ fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
                 a,
                 "{language}: v1-phase-a still wraps v1"
             );
-            for section in SOCRATIC_SECTIONS {
+            for section in SOCRATIC_SECTIONS.iter().chain(&FIRST_MOVE_RULES) {
                 assert!(a.contains(section), "{language}: v1 misses {section:?}");
             }
             let mut expected = a.replacen("addc-socratic-v1\n", "addc-socratic-v2\n", 1);
@@ -312,6 +322,66 @@ fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
                 b, expected,
                 "{language} {candidate:?}: v2 is v1 plus V2_EDITS"
             );
+        }
+    }
+}
+
+/// v4 只換「怎麼選問題」與「怎麼寫回覆」兩段，其餘（角色、帳本協定、這回合的指示、輸出格式）和 v3 逐字相同；
+/// v3 建立的對話（含策略組）照 v3 文字。
+#[test]
+fn socratic_v4_only_rewrites_the_question_and_reply_rules_and_v3_conversations_keep_v3_text() {
+    use socrates_chat_backend::argument_registry::Candidate;
+    const RULES_START: &str = "HOW TO CHOOSE THIS TURN'S QUESTION\n";
+    const RULES_END: &str = "\n\nTHIS TURN AND THE LEDGER\n";
+    let split = |prompt: &str| {
+        let (head, rest) = prompt.split_once(RULES_START).expect("rules start");
+        let (rules, tail) = rest.split_once(RULES_END).expect("rules end");
+        (head.to_owned(), rules.to_owned(), tail.to_owned())
+    };
+    assert_eq!(store::SOCRATIC_V3_LOCAL_PROMPT_VERSION, "addc-socratic-v3");
+    assert_eq!(
+        strategy::SOCRATIC_V3_PROMPT_VERSION,
+        "addc-socratic-v3-phase-a"
+    );
+    for candidate in [Candidate::Exploring, Candidate::ConvergeReady] {
+        let mut registry = two_line_registry();
+        registry.candidate = candidate;
+        let mut semantic_registry = registry.clone();
+        semantic_registry.strategy = Some(strategy::State::new(Policy::default()));
+        let v3 = context(registry.clone(), store::SOCRATIC_V3_LOCAL_PROMPT_VERSION);
+        let v4 = context(registry, store::LOCAL_PROMPT_VERSION);
+        let v3_semantic = context(semantic_registry, strategy::SOCRATIC_V3_PROMPT_VERSION);
+        for language in ["zh-TW", "en", "es"] {
+            let old = store::local_prompt(&v3, "Synthetic topic", language);
+            let new = store::local_prompt(&v4, "Synthetic topic", language);
+            let old_semantic = store::local_prompt(&v3_semantic, "Synthetic topic", language);
+            assert!(old.starts_with("addc-socratic-v3\n"), "{old}");
+            assert!(new.starts_with("addc-socratic-v4\n"), "{new}");
+            assert_eq!(
+                without_layer(&old_semantic),
+                old,
+                "{language}: v3-phase-a still wraps v3"
+            );
+            let (old_head, old_rules, old_tail) = split(&old);
+            let (new_head, new_rules, new_tail) = split(&new);
+            assert_eq!(
+                old_head.replacen("addc-socratic-v3", "addc-socratic-v4", 1),
+                new_head
+            );
+            assert_eq!(old_tail, new_tail, "{language} {candidate:?}");
+            for rule in FIRST_MOVE_RULES {
+                assert!(old_rules.contains(rule), "{language}: v3 misses {rule:?}");
+            }
+            // 安全優先；矛盾仍然必問，但同一處最多兩次；學生沒話說時告訴他可以結束
+            for rule in [
+                "HOW TO WRITE THE REPLY\n",
+                "Safety comes before every other rule",
+                "always use move 1",
+                "Ask about the same point at most twice",
+                "the end button named in THIS TURN",
+            ] {
+                assert!(new_rules.contains(rule), "{language}: v4 misses {rule:?}");
+            }
         }
     }
 }
@@ -448,7 +518,15 @@ fn v3_binds_the_pending_question_in_both_arms() {
         bound(store::LOCAL_PROMPT_VERSION, false),
         Some(pending.clone())
     );
-    assert_eq!(bound(strategy::PROMPT_VERSION, true), Some(pending));
+    assert_eq!(bound(strategy::PROMPT_VERSION, true), Some(pending.clone()));
+    assert_eq!(
+        bound(store::SOCRATIC_V3_LOCAL_PROMPT_VERSION, false),
+        Some(pending.clone())
+    );
+    assert_eq!(
+        bound(strategy::SOCRATIC_V3_PROMPT_VERSION, true),
+        Some(pending)
+    );
     assert_eq!(bound(store::SOCRATIC_V2_LOCAL_PROMPT_VERSION, false), None);
 }
 
@@ -513,7 +591,7 @@ fn existing_conversations_keep_their_original_prompts() {
         }
         assert!(!o.contains(ACKNOWLEDGE_OPENER), "{language}");
         for prompt in [&a, &o, &a_s, &o_s, &l_s] {
-            for section in SOCRATIC_SECTIONS {
+            for section in SOCRATIC_SECTIONS.iter().chain(&FIRST_MOVE_RULES) {
                 assert!(!prompt.contains(section), "{language}: {section:?} leaked");
             }
         }
@@ -567,10 +645,12 @@ async fn existing_conversations_still_load(pool: PgPool) {
         (false, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
         (false, store::SOCRATIC_V1_LOCAL_PROMPT_VERSION),
         (false, store::SOCRATIC_V2_LOCAL_PROMPT_VERSION),
+        (false, store::SOCRATIC_V3_LOCAL_PROMPT_VERSION),
         (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
         (true, strategy::OPEN_QUESTION_PROMPT_VERSION),
         (true, strategy::SOCRATIC_V1_PROMPT_VERSION),
         (true, strategy::SOCRATIC_V2_PROMPT_VERSION),
+        (true, strategy::SOCRATIC_V3_PROMPT_VERSION),
     ] {
         let mut config = ab_config();
         config.exploration_strategy_ab = None;
