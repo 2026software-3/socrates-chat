@@ -1,10 +1,16 @@
 import unittest
 
 from assess import summarize, title_key
-from run import cases, schedule
+from run import HERE, ROOT, cases, schedule
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_production_matches_arm_b(self):
+        prompt = (ROOT / "backend/src/books/recommendations/selection_prompt.txt").read_text()
+        focus = (HERE / "focus.txt").read_text()
+        self.assertTrue(prompt.endswith("\n" + focus), "missing B selection policy")
+        self.assertEqual(prompt.count(focus), 1)
+
     def test_design(self):
         data = cases()
         self.assertEqual(len({d["topic"] for d in data}), 5)

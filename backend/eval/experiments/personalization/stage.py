@@ -16,6 +16,14 @@ def patch(file, old, new):
     path.write_text(text.replace(old, new))
 
 
+# Production now uses B. Restore the old base before injecting the experiment
+# switch so that A stays on v30 and B/C receive the instructions exactly once.
+prompt = root / "selection_prompt.txt"
+suffix = "\n" + (root / "focus.txt").read_text()
+original = prompt.read_text()
+if not original.endswith(suffix):
+    raise ValueError("B selection policy changed")
+prompt.write_text(original.removesuffix(suffix))
 patch(
     "selection.rs",
     "system: PROMPT.replace(",
