@@ -122,6 +122,7 @@ POST /api/conversations/{id}/messages/{message_id}/edit	-	yes	-	-
 GET /api/conversations/{id}/radar	-	yes	-	-
 POST /api/conversations/{id}/radar/retry	-	yes	-	-
 GET /api/conversations/{id}/recommendations	-	yes	-	-
+POST /api/conversations/{id}/recommendations	-	yes	-	-
 POST /api/conversations/{id}/recommendations/retry	-	yes	-	-
 GET /api/conversations/{id}/stream	-	yes	-	-
 GET /api/conversations/{id}/summary	-	yes	-	-
@@ -137,6 +138,8 @@ DELETE /api/me/google-link	-	yes	-	-
 GET /api/me/usage	yes	yes	yes	yes
 GET /api/notifications	-	yes	yes	-
 POST /api/notifications/{id}/read	-	yes	yes	-
+GET /api/outfits	-	yes	-	-
+PUT /api/outfits/{number}	-	yes	-	-
 GET /api/parts	-	yes	-	-
 POST /api/parts/{id}/purchase	-	yes	-	-
 GET /api/points	-	yes	-	-

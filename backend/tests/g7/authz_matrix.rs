@@ -34,11 +34,13 @@ const PUBLIC: [&str; 7] = [
 ];
 
 /// 路徑帶 id，但不屬於某位教師或學生的資源（題庫、書庫、商店、任務為全域，S-14）。
+/// 造型路徑的編號是自己的第幾套，指不到別人的造型。
 /// 管理端點由角色矩陣保證只有管理者能用。
-const SHARED_PREFIXES: [&str; 6] = [
+const SHARED_PREFIXES: [&str; 7] = [
     "/api/admin/",
     "/api/book-works/",
     "/api/books/",
+    "/api/outfits/",
     "/api/parts/",
     "/api/tasks/",
     "/api/topics/",

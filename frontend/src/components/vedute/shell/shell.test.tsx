@@ -85,7 +85,7 @@ describe('shell area definitions and route resolution', () => {
       ['II', 'vesta', '/practice'],
       ['III', 'rostra', '/conversations'],
       ['IV', 'saturn', '/tasks'],
-      ['V', 'castor', '/parts'],
+      ['V', 'castor', '/companion'],
       ['VI', 'tabularium', '/account'],
     ])
     expect(AREAS_BY_ROLE.teacher.map((a) => [a.numeral, a.building, a.to])).toEqual([
@@ -435,7 +435,6 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
           description: '',
           language: 'zh-TW',
           status: 'active',
-          stage: 1,
           turn_count: 1,
           converge_ready: false,
           created_at: '2026-11-01T00:00:00Z',

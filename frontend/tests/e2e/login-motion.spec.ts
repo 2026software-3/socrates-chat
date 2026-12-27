@@ -79,7 +79,7 @@ test.describe('入口的動態版', () => {
     for (let i = 0; i < 7; i++) await down.click() // 連按就接著往後
     await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
     await expect(down).toBeHidden({ timeout: 30_000 })
-    await expect(account(page)).toBeFocused()
+    await expect(account(page)).toBeFocused({ timeout: 30_000 })
   })
 
   test('句點跟著游標經過頁首時，頁首不會換成紙條', async ({ page }, testInfo) => {

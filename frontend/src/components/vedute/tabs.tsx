@@ -15,8 +15,15 @@ export function TabsList({ className, ...props }: Omit<ComponentProps<typeof Sha
   return <ShadcnTabsList {...props} variant="line" className={cn('vedute-tabs-list', className)} />
 }
 
-export function TabsTrigger({ className, ...props }: Omit<ComponentProps<typeof ShadcnTabsTrigger>, 'asChild'>) {
-  return <ShadcnTabsTrigger {...props} className={cn('vedute-tab', className)} />
+/** A row too narrow for its tabs scrolls; the chosen tab comes fully into view. Arrow keys already do this by moving focus. */
+export function TabsTrigger({ className, onClick, ...props }: Omit<ComponentProps<typeof ShadcnTabsTrigger>, 'asChild'>) {
+  return (
+    <ShadcnTabsTrigger {...props} className={cn('vedute-tab', className)}
+      onClick={(event) => {
+        event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        onClick?.(event)
+      }} />
+  )
 }
 
 export function TabsContent({ className, ...props }: Omit<ComponentProps<typeof ShadcnTabsContent>, 'asChild'>) {

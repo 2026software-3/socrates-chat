@@ -67,7 +67,7 @@ jobs:
           docker logs pg; exit 1
       # 接續前一晚找到的輸入，而不是每晚從種子重來
       - name: Restore the corpus
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: backend/fuzz/corpus
           key: fuzz-corpus-${{ github.run_id }}
@@ -76,7 +76,7 @@ jobs:
         run: ./run.sh "$SECONDS_PER_TARGET"
       - name: Save the corpus
         if: always() && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: backend/fuzz/corpus
           key: fuzz-corpus-${{ github.run_id }}
@@ -89,7 +89,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload crash inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashes
           path: backend/fuzz/artifacts/
@@ -110,7 +110,7 @@ jobs:
         with:
           persist-credentials: false
       # 編譯失敗時沒有 artifact，仍要開 issue
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: fuzz-crashes

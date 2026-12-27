@@ -9,9 +9,10 @@ import { server } from '@/test/server'
 const CID = '11111111-1111-4111-8111-111111111111'
 const ROUTE = `/teacher/classrooms/${CID}/ai`
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
-  { id: 'deepseek', name: 'DeepSeek' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
+  { id: 'deepseek', name: 'DeepSeek', gateway: false },
+  { id: 'openrouter', name: 'OpenRouter', gateway: true },
 ]
 const classroom = (over: Partial<Classroom> = {}): Classroom => ({
   id: CID,
@@ -193,6 +194,19 @@ describe('ClassroomAiSettingsPage', () => {
     await userEvent.type(screen.getByLabelText('模型 ID', { selector: '#fallback-2-model' }), 'ds-chat')
     expect(screen.getByRole('button', { name: '驗證並儲存' })).toBeDisabled()
     expect(screen.getByRole('checkbox', { name: /送往 DeepSeek/ })).toBeInTheDocument()
+  })
+
+  it('says that a gateway passes conversations on to other companies before the teacher confirms', async () => {
+    mockSettings(transitional, { keys: ['openai', 'openrouter'] })
+    await open()
+    const provider = await screen.findByLabelText('供應商')
+    await userEvent.selectOptions(provider, 'openai')
+    expect(screen.queryByText(/實際執行模型的其他公司/)).not.toBeInTheDocument()
+    await userEvent.selectOptions(provider, 'openrouter')
+    expect(provider).toHaveAccessibleDescription(/OpenRouter 會把對話再轉給實際執行模型的其他公司。只能用支援 JSON schema/)
+    expect(
+      screen.getByRole('checkbox', { name: /送往 OpenRouter，我已確認.*OpenRouter 會再把對話轉給實際執行模型的其他公司/ }),
+    ).toBeInTheDocument()
   })
 
   it('adds, orders and removes at most three fallbacks', async () => {

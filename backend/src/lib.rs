@@ -68,6 +68,7 @@ pub mod mail;
 pub(crate) mod mutex;
 pub mod off_topic;
 pub mod openapi;
+pub mod outfits;
 pub mod pagination;
 pub mod points;
 pub mod purchase;
@@ -295,6 +296,9 @@ impl AppState {
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
         books::verifications::spawn_cleanup(self.pool.clone());
+        if let Some(service) = &self.config.book_digests {
+            service.spawn_recovery(&self.pool);
+        }
         observability::diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),
@@ -484,7 +488,7 @@ mod timeout_observability_tests {
             .unwrap();
         let config = Config {
             exploration_shadow: false,
-            exploration_local_active: false,
+            exploration_dynamic_experiment: false,
             exploration_view_enabled: false,
             exploration_parameters: Default::default(),
             exploration_strategy: None,
@@ -1152,6 +1156,7 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .merge(points::routes())
         .merge(tasks::routes())
         .merge(purchase::routes())
+        .merge(outfits::routes())
         .merge(achievements::admin::routes())
         .merge(achievements::routes())
         .merge(complaints::routes())
