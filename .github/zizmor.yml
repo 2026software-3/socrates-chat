@@ -5,6 +5,7 @@ rules:
       policies:
         # GitHub 官方 action 用主版號；第三方一律釘 commit hash
         "actions/*": ref-pin
+        "github/*": ref-pin
         "*": hash-pin
   dangerous-triggers:
     ignore:
