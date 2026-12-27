@@ -20,6 +20,7 @@ import { Textarea } from '@/components/vedute/textarea'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { LIMITS, overLimit } from '@/lib/limits'
 import type { Activity, ActivityStatus, Classroom, ListedActivity, Topic } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 import { TopicListField } from './topic-list-field'
@@ -95,7 +96,9 @@ function ActivityForm({
     const topicMissing = values.topicIds.length === 0
     setTitleError(titleMissing)
     setTopicError(topicMissing)
-    if (titleMissing || topicMissing) return
+    if (titleMissing || topicMissing ||
+        overLimit(values.title, LIMITS.title, initial.title) ||
+        overLimit(values.description, LIMITS.description, initial.description)) return
     const now = nowLocal()
     if ((values.opensAt !== initial.opensAt && values.opensAt && values.opensAt < now) ||
         (values.closesAt !== initial.closesAt && values.closesAt && values.closesAt < now)) {
@@ -132,6 +135,8 @@ function ActivityForm({
           label={t('teacher.activities.titleLabel')}
           id={`${idPrefix}-title`}
           value={values.title}
+          limit={LIMITS.title}
+          savedValue={initial.title}
           aria-invalid={titleError}
           aria-describedby={titleError ? `${idPrefix}-title-error` : undefined}
           onChange={(e) => setValues({ ...values, title: e.target.value })}
@@ -147,6 +152,8 @@ function ActivityForm({
         rows={2}
         label={t('teacher.activities.descriptionLabel')}
         value={values.description}
+        limit={LIMITS.description}
+        savedValue={initial.description}
         onChange={(e) => setValues({ ...values, description: e.target.value })}
       />
       <TopicListField

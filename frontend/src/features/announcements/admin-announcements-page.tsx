@@ -16,8 +16,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useI18n, useT, type MessageKey } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS, overLimit } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 
 type Announcement = {
@@ -31,8 +33,6 @@ type Announcement = {
   ends_at: string | null
   enabled: boolean
 }
-
-const MAX_TEXT = 1000
 
 const shorten = (text: string) => (text.length > 30 ? `${text.slice(0, 30)}…` : text)
 
@@ -139,7 +139,7 @@ export function AdminAnnouncementsPage() {
 
   async function publish(e: FormEvent) {
     e.preventDefault()
-    if (publishing || !text.trim()) return
+    if (publishing || !text.trim() || overLimit(text, LIMITS.announcement)) return
     setPublishing(true)
     setActionError(undefined)
     try {
@@ -188,6 +188,7 @@ export function AdminAnnouncementsPage() {
 
   async function saveEdit() {
     if (!editing || saving || !editing.text.trim()) return
+    if (overLimit(editing.text, LIMITS.announcement, data?.find((a) => a.id === editing.id)?.text_zh_tw)) return
     setSaving(true)
     if (await patch(editing.id, { text_zh_tw: editing.text.trim() })) setEditing(undefined)
     setSaving(false)
@@ -223,7 +224,8 @@ export function AdminAnnouncementsPage() {
         <form onSubmit={(e) => void publish(e)} className="space-y-3" noValidate>
           <div className="space-y-1.5">
             <Label htmlFor="announcement-text">{t('admin.announcements.text')}</Label>
-            <Textarea id="announcement-text" rows={3} maxLength={MAX_TEXT} value={text} onChange={(e) => setText(e.target.value)} />
+            <Textarea id="announcement-text" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+            <LengthNote value={text} limit={LIMITS.announcement} />
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
@@ -280,10 +282,10 @@ export function AdminAnnouncementsPage() {
                           <Textarea
                             aria-label={t('admin.announcements.editText')}
                             rows={3}
-                            maxLength={MAX_TEXT}
                             value={editing.text}
                             onChange={(e) => setEditing({ id: a.id, text: e.target.value })}
                           />
+                          <LengthNote value={editing.text} limit={LIMITS.announcement} saved={a.text_zh_tw} />
                           <p className="text-muted-foreground text-xs">{t('admin.announcements.editNote')}</p>
                           <div className="flex gap-2">
                             <Button size="sm" disabled={saving || !editing.text.trim()} onClick={() => void saveEdit()}>

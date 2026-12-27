@@ -35,6 +35,7 @@ const MAX_NAME_CHARS: usize = 100;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 const MAX_THRESHOLD: i64 = 100_000;
 const MAX_POINTS: i64 = 100_000;
+const MAX_LEVELS: usize = 10;
 const DEFAULT_POINTS: i64 = 10;
 const TRANSLATION_PROMPT_VERSION: &str = "achievement-translation-v1";
 
@@ -138,6 +139,7 @@ pub(crate) struct NewAchievement {
     /// 解鎖點數，預設 10
     points: Option<i64>,
     /// 各級門檻與點數；不可與單級 threshold、points 一起使用
+    #[schema(max_items = 10)]
     levels: Option<Vec<NewLevel>>,
     /// 單語輸入時指定 zh-TW、en 或 es
     source_language: Option<String>,
@@ -332,7 +334,7 @@ pub(crate) async fn list(
     request_body = NewAchievement,
     responses(
         (status = 201, description = "已建立；已達成條件的學生立即解鎖並入帳", body = AchievementResult),
-        (status = 400, description = "invalid_request、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description", body = crate::error::ErrorBody),
+        (status = 400, description = "invalid_request、too_many_levels、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description", body = crate::error::ErrorBody),
         (status = 409, description = "achievement_exists", body = crate::error::ErrorBody),
     )
 )]
@@ -359,6 +361,12 @@ pub(crate) async fn create(
             return Err(ApiError::bad_request(
                 "invalid_request",
                 "等級不可為空，也不可與單級欄位同時提供",
+            ));
+        }
+        if levels.len() > MAX_LEVELS {
+            return Err(ApiError::bad_request(
+                "too_many_levels",
+                "一個成就最多 10 級",
             ));
         }
         levels

@@ -64,6 +64,7 @@ pub mod dashboard;
 pub mod demo;
 pub mod error;
 pub mod healthcheck;
+pub mod input_text;
 pub mod mail;
 pub(crate) mod mutex;
 pub mod off_topic;

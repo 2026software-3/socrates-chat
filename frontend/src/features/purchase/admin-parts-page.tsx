@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useI18n } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import { partName, type Part } from '@/components/vedute/companion/part'
 
@@ -25,7 +26,7 @@ function PartForm({ part, reload }: { part: Part; reload: () => void }) {
   return <form onSubmit={(event) => void save(event)} className="space-y-3 rounded-md border p-4">
     <h2 className="font-medium">{partName(part, lang)}</h2>
     <Label htmlFor={`${part.id}-price`}>{t('parts.priceLabel')}</Label>
-    <Input id={`${part.id}-price`} type="number" min="0" step="1" required value={price} onChange={(e) => setPrice(e.target.value)} />
+    <Input id={`${part.id}-price`} type="number" min="0" max={Math.max(LIMITS.partPrice, part.price)} step="1" required value={price} onChange={(e) => setPrice(e.target.value)} />
     <label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{t('parts.enabled')}</label>
     <Button disabled={busy}>{t('common.save')}</Button>
     {saved ? <p role="status">{t('parts.saved')}</p> : null}

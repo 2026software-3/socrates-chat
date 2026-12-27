@@ -15,7 +15,7 @@ export function DialogueBubble({ speaker, label, currentLabel, children }: {
     )} data-speaker={speaker} data-current={currentLabel ? '' : undefined}>
       <div className={cn('type-note flex flex-wrap items-baseline gap-x-2', student ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
         {student && <span className="font-latin" aria-hidden="true">DISC.</span>}
-        <span>{label}</span>
+        <span className={cn('min-w-0 wrap-anywhere', student && 'text-right')}>{label}</span>
         {!student && <span className="font-latin" aria-hidden="true">INTER.</span>}
         {currentLabel && <span className="text-chalk">{currentLabel}</span>}
       </div>

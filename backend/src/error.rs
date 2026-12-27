@@ -72,7 +72,7 @@ impl ApiError {
     }
 
     pub const fn invalid_title() -> Self {
-        Self::bad_request("invalid_title", "標題不可為空")
+        Self::bad_request("invalid_title", "標題不可為空，且最多 100 個字元")
     }
 
     pub const fn invalid_cursor() -> Self {

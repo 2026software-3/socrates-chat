@@ -143,18 +143,18 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     expect(within(staffCard()).getByText('尚未設定顯示名稱')).toBeInTheDocument()
   })
 
-  it('counts Unicode characters like the backend and applies the 30-character limit to staff', async () => {
+  it('counts Unicode characters like the backend and applies the 50-character limit to staff', async () => {
     const patches = mockStaffProfileApi({ teacher: true }, null)
     renderApp(null, { route: '/account' })
     const card = await screen.findByRole('region', { name: '帳號' })
     await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
     const input = within(card).getByLabelText('顯示名稱')
-    await userEvent.type(input, '😀'.repeat(30))
-    expect(within(card).queryByText(/最多 30 個字元/)).not.toBeInTheDocument()
+    await userEvent.type(input, '😀'.repeat(50))
+    expect(within(card).queryByText(/最多 50 個字元/)).not.toBeInTheDocument()
 
     await userEvent.type(input, '😀')
-    expect((input as HTMLInputElement).value).toBe('😀'.repeat(31))
-    expect(within(card).getByText('顯示名稱最多 30 個字元，請縮短後再儲存。')).toBeInTheDocument()
+    expect((input as HTMLInputElement).value).toBe('😀'.repeat(51))
+    expect(within(card).getByText('顯示名稱最多 50 個字元，請縮短後再儲存。')).toBeInTheDocument()
     await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
     expect(patches).toEqual([])
   })
