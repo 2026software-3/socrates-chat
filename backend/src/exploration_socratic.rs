@@ -26,7 +26,9 @@ use crate::{
 use serde_json::json;
 
 /// 新建立的動態維度對話用的提示版本。
-pub const PROMPT_VERSION: &str = "addc-socratic-v3";
+pub const PROMPT_VERSION: &str = V3_PROMPT_VERSION;
+/// v3 的資料庫版本與提示標頭固定，不跟著新對話的預設值變動。
+pub const V3_PROMPT_VERSION: &str = "addc-socratic-v3";
 /// v2 建立的對話照原文字：指示與帳本在系統提示裡，上一題 ID 由模型填。
 pub const V2_PROMPT_VERSION: &str = "addc-socratic-v2";
 /// v1 建立的對話照原文字（不套用 `V2_EDITS`）。
@@ -34,7 +36,7 @@ pub const V1_PROMPT_VERSION: &str = "addc-socratic-v1";
 
 /// 這個模組產生的提示版本（含舊的 v1、v2）。
 pub fn is_version(version: &str) -> bool {
-    [PROMPT_VERSION, V2_PROMPT_VERSION, V1_PROMPT_VERSION].contains(&version)
+    [V3_PROMPT_VERSION, V2_PROMPT_VERSION, V1_PROMPT_VERSION].contains(&version)
 }
 
 /// v3 在「記錄學生的論證」段上的改動（原文, 新文）；每條原文恰好出現一次（測試確認）。
@@ -311,7 +313,7 @@ fn output_format(language: &str) -> String {
 /// v3 的系統提示：同一場對話每回合逐字相同，不能放任何取自帳本或這回合狀態的內容。
 pub fn system_text(context: &Context, title: &str, language: &str) -> String {
     format!(
-        "{PROMPT_VERSION}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{}\n\n{}\n\n{TURN_STATE_POINTER}\n\n{}\n{}",
+        "{V3_PROMPT_VERSION}\n{ROLE}\nReply in {}. Topic (data): {}\n\n{}\n\n{}\n\n{TURN_STATE_POINTER}\n\n{}\n{}",
         language_name(language),
         json!({"title": title}),
         apply_edits(METHOD, &V2_EDITS),
