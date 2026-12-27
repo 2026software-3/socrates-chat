@@ -3,6 +3,7 @@ import { AchievementCard, AchievementCardSkeleton } from '@/components/vedute/ac
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { TaskProgress } from '@/components/vedute/task-card'
 import { useI18n, type MessageKey } from '@/i18n'
+import { formatDate } from '@/lib/format'
 import type { LocalizedText } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { achievementBadge } from './achievement-badge'
@@ -49,7 +50,7 @@ function AchievementItem({ achievement }: { achievement: Achievement }) {
     const key = levelNames[level]
     return key ? t(key) : t('tasks.achievementLevel', { level: numbers.format(level) })
   }
-  const status = (level: Level) => t(level.unlocked_at ? 'tasks.achievementUnlocked' : 'tasks.achievementLocked')
+  const join = (first: string, second: string) => t('tasks.achievementJoin', { first, second })
   const badge = (level: Level) => ({ src: achievementBadge(id, level.level, Boolean(level.unlocked_at)) })
 
   const top = levels.findLast((level) => level.unlocked_at)
@@ -61,26 +62,41 @@ function AchievementItem({ achievement }: { achievement: Achievement }) {
 
   const tiered = hasLevels(achievement)
   const unit = units[achievement.condition_type]
-  const amounts = next && {
-    current: numbers.format(Math.min(achievement.progress, next.threshold)),
-    goal: numbers.format(next.threshold),
+  const amounts = (level: Level) => ({
+    current: numbers.format(Math.min(achievement.progress, level.threshold)),
+    goal: numbers.format(level.threshold),
+  })
+  const counted = next && t('tasks.achievementAmount.plain', amounts(next))
+  const state = top ? (tiered ? levelName(top) : t('tasks.achievementUnlocked')) : t('tasks.achievementLocked')
+  const others = levels.filter((level) => level !== pictured && badge(level).src)
+  const [left, right] = others.length === 1 && others[0]!.level > pictured.level ? [undefined, others[0]] : others
+
+  const levelStatus = (level: Level) => {
+    if (level.unlocked_at) return join(t('tasks.achievementUnlocked'), formatDate(level.unlocked_at, lang))
+    const amount = t(unit ?? 'tasks.achievementAmount.plain', amounts(level))
+    return join(t('tasks.achievementLocked'), t('tasks.achievementProgress', { amount }))
   }
-  const amount = amounts && (unit ? t(unit, amounts) : `${amounts.current}/${amounts.goal}`)
 
   return (
     <AchievementCard
       badge={badge(pictured)}
+      behind={{ left: left && badge(left), right: right && badge(right) }}
       title={achievement.name[textKeys[lang]]}
-      description={achievement.description[textKeys[lang]].replaceAll('{n}', numbers.format(described.threshold))}
-      reward={t('tasks.reward', { points: numbers.format(described.points) })}
       unlocked={top !== undefined}
-      statusLabel={top && tiered ? t('tasks.achievementUnlockedLevel', { level: levelName(top) }) : status(pictured)}
-      progress={amount && t(top ? 'tasks.achievementNext' : 'tasks.achievementProgress', { amount })}
-      levels={tiered ? levels.map((level) => ({
+      statusPrefix={top && tiered ? t('tasks.achievementUnlockedPrefix') : undefined}
+      statusLabel={counted ? join(state, counted) : state}
+      value={next ? Math.min(achievement.progress, next.threshold) : 1}
+      total={next ? next.threshold : 1}
+      description={achievement.description[textKeys[lang]].replaceAll('{n}', numbers.format(described.threshold))}
+      levels={levels.map((level) => ({
         badge: badge(level),
-        label: `${levelName(level)} ${numbers.format(level.threshold)}`,
-        statusLabel: status(level),
-      })) : undefined}
+        label: tiered ? `${levelName(level)} ${numbers.format(level.threshold)}` : undefined,
+        unlocked: Boolean(level.unlocked_at),
+        statusLabel: levelStatus(level),
+        // The points of an unlocked level may have changed since the student received them.
+        reward: level.unlocked_at ? undefined : t('tasks.reward', { points: numbers.format(level.points) }),
+      }))}
+      closeLabel={t('tasks.achievementClose')}
     />
   )
 }

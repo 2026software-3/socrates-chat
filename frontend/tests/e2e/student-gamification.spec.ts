@@ -149,14 +149,24 @@ test('shows the unlocked and locked achievements with their levels', async ({ pa
   await expect(panel.getByRole('article')).toHaveCount(12)
   await expect(panel.getByRole('progressbar', { name: '已解鎖徽章' })).toHaveAttribute('value', '10')
   const path = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: '思辨之路' }) })
-  await expect(path.getByText('已解鎖・銀')).toBeVisible()
-  await expect(path.getByText('下一級 23/50 場')).toBeVisible()
+  await expect(path.getByText('銀・23/50')).toBeVisible()
   await expect.poll(() => panel.locator('img').evaluateAll((images) =>
     images.every((image) => (image as HTMLImageElement).naturalWidth > 0))).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   await page.mouse.move(0, 0)
   await expectNoA11yViolations(page)
   await expectScreenshot(page, 'student-achievements.png')
+
+  await path.click()
+  const details = page.getByRole('dialog', { name: '思辨之路' })
+  await expect(details.getByRole('listitem')).toHaveCount(3)
+  await expect(details.getByText('未解鎖・進度 23/50 場')).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'student-achievement-details.png')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  await expect(path.getByRole('button', { name: '思辨之路' })).toBeFocused()
 })
 
 test('recovers the achievements from an error to their empty state', async ({ page, loginAs }, testInfo) => {

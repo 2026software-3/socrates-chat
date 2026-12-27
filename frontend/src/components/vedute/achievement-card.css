@@ -1,7 +1,9 @@
 @reference "../../index.css";
 
+/* The rows come from the grid around the cards, so names, states and bars line up across a row
+   even when one name needs two lines. */
 .vedute-achievement-card {
-  @apply flex min-h-60 min-w-0 flex-col items-center gap-1 border border-ink-faint bg-paper p-3 text-center lg:p-4;
+  @apply relative row-span-4 grid min-w-0 grid-rows-subgrid justify-items-center gap-y-1.5 border border-ink-faint bg-paper p-3 text-center lg:p-4;
 }
 
 .vedute-achievement-card[data-unlocked] {
@@ -9,11 +11,61 @@
 }
 
 .vedute-achievement-card[data-skeleton] {
-  @apply gap-2 border-transparent bg-transparent;
+  @apply border-transparent bg-transparent;
+}
+
+.vedute-achievement-card > h3 {
+  @apply self-center;
+}
+
+/* The whole card opens the details. */
+.vedute-achievement-open {
+  @apply cursor-pointer outline-none after:absolute after:inset-0 after:z-1;
+}
+
+.vedute-achievement-open:focus-visible::after {
+  @apply outline-2 outline-offset-2 outline-chalk;
+}
+
+.vedute-achievement-badges {
+  @apply relative isolate mb-1 size-24 shrink-0;
 }
 
 .vedute-achievement-badge {
-  @apply mb-1 size-24 shrink-0;
+  @apply size-12 shrink-0;
+}
+
+.vedute-achievement-badge[data-place] {
+  @apply absolute bottom-2.5 size-14;
+}
+
+.vedute-achievement-badge[data-place="front"] {
+  @apply inset-0 z-1 size-24;
+}
+
+.vedute-achievement-badge[data-place="left"] {
+  @apply -left-5;
+}
+
+.vedute-achievement-badge[data-place="right"] {
+  @apply -right-5;
+}
+
+/* The badges behind step out once under the pointer. It is only an extra: the dialog shows them all. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .vedute-achievement-badge[data-place] {
+    transition: translate 0.32s cubic-bezier(0.2, 0.7, 0.2, 1), rotate 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .vedute-achievement-card:hover .vedute-achievement-badge[data-place="left"] {
+    translate: -10px 0;
+    rotate: -6deg;
+  }
+
+  .vedute-achievement-card:hover .vedute-achievement-badge[data-place="right"] {
+    translate: 10px 0;
+    rotate: 6deg;
+  }
 }
 
 .vedute-achievement-badge[data-fallback] {
@@ -25,20 +77,22 @@
   stroke-width: 1.25;
 }
 
-.vedute-achievement-card[data-unlocked] > .vedute-achievement-badge[data-fallback] {
+.vedute-achievement-card[data-unlocked] .vedute-achievement-badge[data-fallback] {
   @apply text-ochra;
 }
 
-.vedute-achievement-levels {
-  @apply mt-1 grid justify-center gap-x-2 gap-y-1;
-  /* Three in a row at every width; a long level name wraps under its badge. */
-  grid-template-columns: repeat(3, minmax(0, auto));
+.vedute-achievement-progress {
+  @apply h-1.5 w-full appearance-none self-end overflow-hidden rounded-full bg-ink-faint;
 }
 
-.vedute-achievement-levels > li {
-  @apply grid min-w-10 content-start justify-items-center;
+.vedute-achievement-progress::-webkit-progress-bar {
+  @apply rounded-full bg-transparent;
 }
 
-.vedute-achievement-levels .vedute-achievement-badge {
-  @apply mb-0 size-10;
+.vedute-achievement-progress::-webkit-progress-value {
+  @apply rounded-full bg-ochra-graphic;
+}
+
+.vedute-achievement-progress::-moz-progress-bar {
+  @apply rounded-full bg-ochra-graphic;
 }
