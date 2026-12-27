@@ -18,6 +18,7 @@ describe('other edition suggestions', () => {
     server.use(http.get('/api/book-works', () => HttpResponse.json([work])), http.post('/api/books', () => HttpResponse.json(edition, { status: 201 })), http.get('/api/books/one/editions', () => { lookups++; return HttpResponse.json([candidate]) }), http.post('/api/book-works/one/editions', async ({ request }) => { saved = await request.json(); return HttpResponse.json(work) }))
     renderApp(null, { route: '/teacher/books' })
     await userEvent.click(await screen.findByRole('button', { name: '新增書目' }))
+    await userEvent.click(await screen.findByRole('button', { name: '手動填寫' }))
     const form = await screen.findByRole('dialog')
     await userEvent.type(within(form).getByLabelText('書名（必填）'), '合成作品')
     await userEvent.click(within(form).getByRole('button', { name: '儲存書目' }))
