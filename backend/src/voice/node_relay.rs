@@ -70,13 +70,13 @@ fn funnel_stage_for(event_type: &str) -> Option<&'static str> {
 }
 
 /// 連 `wss://` 節點用的 TLS 設定。相依樹同時啟用 rustls 的 ring 與 aws-lc-rs，沒有唯一的預設
-/// provider（讓套件自己挑會 panic），所以明指 ring；信任的根憑證與健康探測（reqwest）一致。
+/// provider（讓套件自己挑會 panic），所以明指 aws-lc-rs；信任的根憑證與健康探測（reqwest）一致。
 fn tls_connector() -> Option<Connector> {
     static CONFIG: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let builder = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .ok()?;
