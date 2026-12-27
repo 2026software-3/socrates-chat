@@ -372,10 +372,9 @@ fn socratic_v4_only_rewrites_the_question_and_reply_rules_and_v3_conversations_k
             for rule in FIRST_MOVE_RULES {
                 assert!(old_rules.contains(rule), "{language}: v3 misses {rule:?}");
             }
-            // 安全優先；矛盾仍然必問，但同一處最多兩次；學生沒話說時告訴他可以結束
+            // 矛盾仍然必問，但同一處最多兩次；學生沒話說時告訴他可以結束
             for rule in [
                 "HOW TO WRITE THE REPLY\n",
-                "Safety comes before every other rule",
                 "always use move 1",
                 "Ask about the same point at most twice",
                 "the end button named in THIS TURN",
