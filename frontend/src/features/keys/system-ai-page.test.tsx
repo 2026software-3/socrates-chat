@@ -7,8 +7,8 @@ import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
 import { server } from '@/test/server'
 
 const providers = [
-  { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
+  { id: 'openai', name: 'OpenAI', gateway: false },
+  { id: 'anthropic', name: 'Anthropic', gateway: false },
 ]
 const overview = (over: Partial<SystemAiOverview> = {}): SystemAiOverview => ({
   source: 'host_file',

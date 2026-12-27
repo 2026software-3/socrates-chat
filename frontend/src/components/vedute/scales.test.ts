@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { ratioPercent, stackBarProportions, toRoman } from './scales'
 
@@ -29,8 +29,8 @@ describe('stackBarProportions', () => {
     expect(stackBarProportions([-5, Number.NaN, Number.POSITIVE_INFINITY])).toEqual([0, 0, 0])
   })
 
-  it('produces valid percentages summing to 100 whenever any segment is positive', () => {
-    fc.assert(
+  it('produces valid percentages summing to 100 whenever any segment is positive', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }), { maxLength: 12 }),
         (values) => {
@@ -56,8 +56,8 @@ describe('stackBarProportions', () => {
     )
   })
 
-  it('preserves ordering and is invariant under positive scaling', () => {
-    fc.assert(
+  it('preserves ordering and is invariant under positive scaling', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 0, max: 500 }), { minLength: 1, maxLength: 8 }),
         fc.integer({ min: 1, max: 100 }),
@@ -79,13 +79,13 @@ describe('stackBarProportions', () => {
 })
 
 describe('ratioPercent', () => {
-  it('stays within [0, 100] and is monotonic in part for positive totals', () => {
+  it('stays within [0, 100] and is monotonic in part for positive totals', async () => {
     expect(ratioPercent(22, 28)).toBeCloseTo((22 / 28) * 100, 6)
     expect(ratioPercent(0, 0)).toBe(0)
     expect(ratioPercent(5, 0)).toBe(0)
     expect(ratioPercent(Number.NaN, 10)).toBe(0)
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }),
@@ -114,7 +114,7 @@ describe('ratioPercent', () => {
 })
 
 describe('toRoman', () => {
-  it('formats standard numerals and round-trips across 1..3999', () => {
+  it('formats standard numerals and round-trips across 1..3999', async () => {
     expect(toRoman(1)).toBe('I')
     expect(toRoman(4)).toBe('IV')
     expect(toRoman(9)).toBe('IX')
@@ -122,7 +122,7 @@ describe('toRoman', () => {
     expect(toRoman(42)).toBe('XLII')
     expect(toRoman(2026)).toBe('MMXXVI')
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 1, max: 3999 }), (n) => {
         const roman = toRoman(n)
         expect(roman).toMatch(/^[IVXLCDM]+$/)
