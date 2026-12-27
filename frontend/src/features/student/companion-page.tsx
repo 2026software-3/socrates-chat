@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
-import { Link, useBeforeUnload, useBlocker, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -14,6 +14,7 @@ import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
 import { bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
 import './companion.css'
 
@@ -123,17 +124,8 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
   const shownOutfit = (number: number) => wearable(drafts[number] ?? savedOutfit(number), parts)
   const outfit = shownOutfit(look)
   const unsaved = outfitNumbers.filter((number) => !sameOutfit(shownOutfit(number), savedOutfit(number)))
-  const hasUnsaved = unsaved.length > 0
-  // Every way out within the app comes through here; switching outfits stays on the same path.
-  const leaving = useBlocker(({ currentLocation, nextLocation }) => hasUnsaved && nextLocation.pathname !== currentLocation.pathname)
+  const leaving = useUnsavedGuard(unsaved.length > 0)
   const worn = slots.flatMap((slot) => parts.find(({ id }) => id === outfit[slot]) ?? [])
-
-  useBeforeUnload((event) => { if (hasUnsaved) event.preventDefault() })
-
-  useEffect(() => {
-    // A save that was under way finished while the question was open: nothing is left to lose.
-    if (leaving.state === 'blocked' && !hasUnsaved) leaving.proceed()
-  }, [leaving, hasUnsaved])
 
   function wear(slot: Slot, id: string | null) {
     setDrafts((current) => ({ ...current, [look]: { ...outfit, [slot]: id } }))
