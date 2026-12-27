@@ -1,4 +1,5 @@
 import { http, HttpResponse } from 'msw'
+import { ACHIEVEMENTS } from './student-achievements-data'
 
 export const STUDENT_TASK_SCENARIO = 'socrates:e2e-student-tasks'
 const CLAIMED = 'socrates:e2e-task-claimed'
@@ -76,6 +77,12 @@ export const studentTaskHandlers = [
     return HttpResponse.json(params.get('cursor')
       ? { items: HISTORY.slice(6), next_cursor: null }
       : { items: HISTORY.slice(0, 6), next_cursor: 'e2e-next' })
+  }),
+  http.get('/api/achievements', () => {
+    const current = scenario()
+    if (!current) return
+    if (current === 'achievements-error') return failure('e2e-achievements')
+    return HttpResponse.json(current === 'empty' ? [] : ACHIEVEMENTS)
   }),
   http.get('/api/parts', () => {
     if (scenario()) return HttpResponse.json([])

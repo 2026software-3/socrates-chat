@@ -13,12 +13,12 @@ import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
+import { Achievements } from './achievements'
 import { ClaimEffect } from './claim-effect'
 import { planClaimFlight, type ClaimFlight } from './claim-flight'
 import { PointsHistory } from './points-history'
 import { taskIcon } from './task-icon'
 import { taskNameKey } from './task-name'
-import { AchievementsPreview } from './task-previews'
 
 type TaskCondition = 'conversations' | 'practices' | 'active_days' | 'topics' | 'daily_task_claims'
 export type Task = { id: string; period: 'daily' | 'weekly'; condition: TaskCondition; goal: number; reward: number }
@@ -53,12 +53,13 @@ function TasksPanel({ className, children }: { className: string; children: Reac
     : <div className={className}>{children}</div>
 }
 
-function TaskGroup({ period, tasks, busy, claimDisabled, stampedId, onClaim }: {
+function TaskGroup({ period, tasks, busy, claimDisabled, stampedId, celebrate, onClaim }: {
   period: Task['period']
   tasks: TaskView[]
   busy: string | undefined
   claimDisabled: boolean
   stampedId: string | undefined
+  celebrate: boolean
   onClaim: (task: TaskView, button: HTMLButtonElement) => void
 }) {
   const { t, lang } = useI18n()
@@ -80,7 +81,7 @@ function TaskGroup({ period, tasks, busy, claimDisabled, stampedId, onClaim }: {
         </div>
       </div>
       <div className={asRows ? taskList : taskGrid}>
-        {tasks.map((task) => (
+        {tasks.map((task, index) => (
           <TaskCard key={task.id}
             row={asRows}
             icon={taskIcon(task.id)}
@@ -92,6 +93,7 @@ function TaskGroup({ period, tasks, busy, claimDisabled, stampedId, onClaim }: {
             actionLabel={t(busy === task.id ? 'tasks.claiming' : 'tasks.claim')}
             disabled={claimDisabled}
             stamped={stampedId === task.id}
+            celebrateStep={celebrate ? index : undefined}
             onClaim={(button) => onClaim(task, button)}
           />
         ))}
@@ -107,7 +109,7 @@ export function TasksPage() {
   const [busy, setBusy] = useState<string>()
   const [activeTab, setActiveTab] = useState('tasks')
   const [notification, setNotification] = useState<ToastNotification | null>(null)
-  const [effect, setEffect] = useState<{ id: number; taskId: string; flight: ClaimFlight }>()
+  const [effect, setEffect] = useState<{ id: number; taskId: string; celebrate: boolean; flight: ClaimFlight }>()
   const still = useMediaQuery('(prefers-reduced-motion: reduce)')
   const inFlight = useRef(false)
   const nextNotificationId = useRef(0)
@@ -125,7 +127,7 @@ export function TasksPage() {
       const dayDone = task.period === 'daily' && daily.length > 1
         && daily.every((other) => other.claimed || other.id === task.id)
       const id = ++nextNotificationId.current
-      if (!still && button.isConnected) setEffect({ id, taskId: task.id, flight: planClaimFlight(button) })
+      if (!still && button.isConnected) setEffect({ id, taskId: task.id, celebrate: dayDone, flight: planClaimFlight(button) })
       setNotification({
         id,
         kind: 'success',
@@ -193,14 +195,15 @@ export function TasksPage() {
             const tasks = data?.filter((task) => task.period === period) ?? []
             return tasks.length > 0 && (
               <TaskGroup key={period} period={period} tasks={tasks} busy={busy} claimDisabled={claimDisabled}
-                stampedId={effect?.taskId} onClaim={(task, button) => void claim(task, button)} />
+                stampedId={effect?.taskId} celebrate={period === 'daily' && effect?.celebrate === true}
+                onClaim={(task, button) => void claim(task, button)} />
             )
           })}
         </TasksPanel>
-        {openScreens.achievements && <TabsContent value="achievements"><AchievementsPreview /></TabsContent>}
+        {openScreens.achievements && <TabsContent value="achievements"><Achievements /></TabsContent>}
         {openScreens.pointsHistory && <TabsContent value="history"><PointsHistory balance={balance} /></TabsContent>}
       </Tabs>
-      {effect && <ClaimEffect key={effect.id} flight={effect.flight} onDone={() => setEffect(undefined)} />}
+      {effect && <ClaimEffect key={effect.id} flight={effect.flight} celebrate={effect.celebrate} onDone={() => setEffect(undefined)} />}
       <Toast notification={notification} dismissLabel={t('tasks.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)
       }} />
