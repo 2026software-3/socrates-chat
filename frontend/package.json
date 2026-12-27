@@ -11,6 +11,7 @@
     "lint": "oxlint && npm run lint:design",
     "lint:design": "node scripts/design-lint.ts",
     "companion:images": "node scripts/companion-images.ts",
+    "plates:images": "node scripts/header-plates.ts",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "vitest run",
@@ -22,8 +23,8 @@
   "dependencies": {
     "@assistant-ui/react": "^0.16.0",
     "@fontsource-variable/noto-serif-tc": "^5.3.1",
+    "@fontsource/gfs-didot": "^6.0.0",
     "@fontsource/im-fell-english": "^6.0.0",
-    "@fontsource/im-fell-english-sc": "^6.0.0",
     "@tailwindcss/vite": "^4.3.3",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

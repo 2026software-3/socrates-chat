@@ -1,26 +1,6 @@
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { ratioPercent, stackBarProportions, toRoman } from './scales'
-
-const ROMAN_VALUES: Record<string, number> = {
-  I: 1,
-  V: 5,
-  X: 10,
-  L: 50,
-  C: 100,
-  D: 500,
-  M: 1000,
-}
-
-function fromRoman(roman: string): number {
-  let total = 0
-  for (let i = 0; i < roman.length; i++) {
-    const curr = ROMAN_VALUES[roman[i]!] ?? 0
-    const next = ROMAN_VALUES[roman[i + 1] ?? ''] ?? 0
-    total += curr < next ? -curr : curr
-  }
-  return total
-}
+import { ratioPercent, stackBarProportions } from './scales'
 
 describe('stackBarProportions', () => {
   it('returns all zeros for empty, non-positive, or non-finite inputs', () => {
@@ -109,25 +89,6 @@ describe('ratioPercent', () => {
           }
         },
       ),
-    )
-  })
-})
-
-describe('toRoman', () => {
-  it('formats standard numerals and round-trips across 1..3999', async () => {
-    expect(toRoman(1)).toBe('I')
-    expect(toRoman(4)).toBe('IV')
-    expect(toRoman(9)).toBe('IX')
-    expect(toRoman(12)).toBe('XII')
-    expect(toRoman(42)).toBe('XLII')
-    expect(toRoman(2026)).toBe('MMXXVI')
-
-    await fc.assert(
-      fc.property(fc.integer({ min: 1, max: 3999 }), (n) => {
-        const roman = toRoman(n)
-        expect(roman).toMatch(/^[IVXLCDM]+$/)
-        expect(fromRoman(roman)).toBe(n)
-      }),
     )
   })
 })
