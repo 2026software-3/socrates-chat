@@ -42,8 +42,8 @@ mod classroom {
         );
 
         let request_schema = &document["components"]["schemas"]["NewClassroom"]["properties"];
-        assert_eq!(request_schema["name"]["maxLength"], 255);
-        assert_eq!(request_schema["year_label"]["maxLength"], 100);
+        assert_eq!(request_schema["name"]["maxLength"], 100);
+        assert_eq!(request_schema["year_label"]["maxLength"], 30);
         assert_eq!(request_schema["description"]["maxLength"], 2000);
         assert!(
             create["responses"]["400"]["description"]
