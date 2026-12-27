@@ -40,6 +40,8 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
+  const ended = status === 'ended'
+  const [voiceRefresh, setVoiceRefresh] = useState(0)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState<unknown>()
@@ -48,9 +50,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
   const [keptLastId, setKeptLastId] = useState<string>()
   const [hasClosingRemark, setHasClosingRemark] = useState(detail.messages.at(-1)?.question_type === 'wrap_up')
   // 後端沒算回合的學生訊息（被打斷、沒聽到回覆的接話）：標題列的回合數要扣掉它們
-  const [uncounted, setUncounted] = useState(() =>
-    Math.max(0, detail.messages.filter((m) => m.role === 'student').length - detail.turn_count),
-  )
+  const [uncounted, setUncounted] = useState(() => uncountedMessages(detail))
 
   const messageSource = useMessageSource()
   const { lang } = useI18n()
@@ -109,24 +109,30 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       },
       onSettled() {
         markAiUsageStale()
-        api
-          .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
-          .then((d) => {
-            setSuggestEnd(d.suggest_end)
-            setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
-            setStatus(d.status)
-            const shown = runtime.thread.getState().messages
-            // 語音對話送出的訊息沒有經過 adapter 拿到後端 ID；順序對得上時補上，之後才能編輯
-            if (shown.length === d.messages.length && shown.every((m, i) => (m.role === 'user') === (d.messages[i]?.role === 'student'))) {
-              adapter.adoptServerIds(shown.map((m, i) => [m.id, d.messages[i]!.id] as const))
-            }
-            const students = shown.filter((m) => m.role === 'user').length
-            setUncounted(Math.max(0, students - d.turn_count))
-          })
-          .catch((e: unknown) => console.warn('[voice] could not refresh the conversation:', e))
+        setVoiceRefresh((n) => n + 1)
       },
     }
-  }, [loaded, lang, runtime, voiceTurns, adapter])
+  }, [loaded, lang, runtime, voiceTurns])
+
+  // 新一輪補讀、結束討論或離開對話時，useServerResource 會取消上一份語音詳情。
+  const refreshVoiceDetail = useCallback(async (_key: string, signal: AbortSignal) => {
+    try {
+      const d = await api.get<ConversationDetail>(`/api/conversations/${loaded.id}`, signal)
+      if (signal.aborted) return
+      setSuggestEnd(d.suggest_end)
+      setHasClosingRemark(d.status === 'ended' && d.messages.at(-1)?.question_type === 'wrap_up')
+      if (d.status === 'ended') setStatus('ended')
+      const shown = runtime.thread.getState().messages
+      // 語音對話送出的訊息沒有經過 adapter 拿到後端 ID；順序對得上時補上，之後才能編輯
+      if (shown.length === d.messages.length && shown.every((m, i) => (m.role === 'user') === (d.messages[i]?.role === 'student'))) {
+        adapter.adoptServerIds(shown.map((m, i) => [m.id, d.messages[i]!.id] as const))
+      }
+      setUncounted(uncountedMessages(d))
+    } catch (e) {
+      if (!signal.aborted) console.warn('[voice] could not refresh the conversation:', e)
+    }
+  }, [loaded.id, runtime, adapter])
+  useServerResource(ended || voiceRefresh === 0 ? null : String(voiceRefresh), refreshVoiceDetail)
 
   // 編輯會刪掉之後的訊息，其中可能有沒算回合的接話：照後端改寫後的回合數重算要扣掉幾則
   const recountRounds = useCallback(() => {
@@ -138,11 +144,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     })
     api
       .get<ConversationDetail>(`/api/conversations/${loaded.id}`)
-      .then((d) => {
-        // 學生訊息數與回合數都取自同一份回應：等待期間又送出的訊息不會被當成沒算回合的接話
-        const students = d.messages.filter((m) => m.role === 'student').length
-        setUncounted(Math.max(0, students - d.turn_count))
-      })
+      .then((d) => setUncounted(uncountedMessages(d)))
       .catch((e: unknown) => console.warn('[edit] could not refresh the round count:', e))
   }, [loaded.id, runtime])
 
@@ -155,7 +157,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
     return latest
   }, [runtime, adapter])
 
-  const ended = status === 'ended'
   // 同頁結束時才補讀最終詳情，並讓對話串與後端一致（可能在另一個分頁聊完）。失敗時可單獨重試，不影響總結。
   const needsFinalDetail = ended && loaded.status !== 'ended'
   const finalDetail = useServerResource(
@@ -366,6 +367,12 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       </MessageEditProvider>
     </AssistantRuntimeProvider>
   )
+}
+
+/** 只比較同一份詳情，避免把補讀期間新送出的訊息當成沒算回合的接話。 */
+function uncountedMessages(detail: ConversationDetail) {
+  const students = detail.messages.filter((m) => m.role === 'student').length
+  return Math.max(0, students - detail.turn_count)
 }
 
 /** 回合數扣掉後端沒計入的接話，並跟著對話串即時更新。 */

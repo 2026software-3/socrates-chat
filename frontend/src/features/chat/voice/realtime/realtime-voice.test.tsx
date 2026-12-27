@@ -64,7 +64,7 @@ function delayVoiceRefresh(cb: RealtimeCallbacks) {
   }
   return async () => {
     await act(async () => {
-      resolve(makeDetail({ voice_realtime: true, status: 'active', suggest_end: false }))
+      resolve(makeDetail({ voice_realtime: true, turn_count: 1, status: 'active', suggest_end: false }))
       await pending
     })
   }
@@ -225,9 +225,29 @@ describe('server voice conversation', () => {
     })
     expect(await screen.findByText('回合：3')).toBeInTheDocument()
 
-    server.use(http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ voice_realtime: true, turn_count: 2 }))))
+    const saved = makeDetail({ voice_realtime: true, turn_count: 2 }, [
+      ...makeDetail().messages,
+      makeMessage({ id: 'v1', content: '甲', source: 'speech-cascade' }),
+      makeMessage({ id: 'v2', role: 'ai', content: '回' }),
+      makeMessage({ id: 'v3', content: '乙', source: 'speech-cascade' }),
+    ])
+    server.use(http.get('/api/conversations/c1', () => HttpResponse.json(saved)))
     act(() => cb.onSettled())
     expect(await screen.findByText('回合：2')).toBeInTheDocument()
+    act(() => cb.onReplyEnd())
+  })
+
+  it('does not subtract a new utterance that arrived while the previous voice turn was refreshing', async () => {
+    const { cb } = await startLive()
+    const finishRefresh = delayVoiceRefresh(cb)
+    act(() => {
+      cb.onPhase('listening')
+      cb.onTranscript('下一輪的發言')
+    })
+    expect(await screen.findByText('回合：2')).toBeInTheDocument()
+
+    await finishRefresh()
+    expect(screen.getByText('回合：2')).toBeInTheDocument()
     act(() => cb.onReplyEnd())
   })
 
