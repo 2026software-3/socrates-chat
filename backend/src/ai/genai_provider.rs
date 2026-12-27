@@ -333,6 +333,7 @@ fn classify(error: &genai::Error) -> AiError {
         | genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
         | genai::Error::StreamParse { .. }
+        | genai::Error::StreamResponseNotSse { .. }
         | genai::Error::JsonValueExt(_)
         | genai::Error::SerdeJson(_) => Failure::InvalidOutput,
         _ => Failure::ServiceError,
