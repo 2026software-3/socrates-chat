@@ -31,7 +31,7 @@ function OpsCard({ icon: Icon, numeral, to, title, desc, action, count }: Props)
             </span>
             <span className="type-body-strong text-ink">{t(title)}</span>
           </div>
-          <span aria-hidden="true" className="type-latin-label text-ink-soft">
+          <span aria-hidden="true" className="type-greek-label text-ink-soft">
             {numeral}
           </span>
         </div>
@@ -64,7 +64,7 @@ export function AdminHome() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <OpsCard
           icon={Users}
-          numeral="II"
+          numeral="Β"
           to="/admin/roster"
           title="admin.home.roster"
           desc="admin.home.rosterDesc"
@@ -73,7 +73,7 @@ export function AdminHome() {
         />
         <OpsCard
           icon={GraduationCap}
-          numeral="III"
+          numeral="Γ"
           to="/admin/teachers"
           title="admin.home.teachers"
           desc="admin.home.teachersDesc"
@@ -82,7 +82,7 @@ export function AdminHome() {
         />
         <OpsCard
           icon={BookMarked}
-          numeral="V"
+          numeral="Ε"
           to="/admin/topics"
           title="admin.home.topics"
           desc="admin.home.topicsDesc"

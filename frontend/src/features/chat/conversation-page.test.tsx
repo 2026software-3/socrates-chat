@@ -1171,7 +1171,7 @@ describe('ConversationPage: summary states', () => {
     const journey = await screen.findByRole('list', { name: 'Your thinking journey' })
     expect(within(journey).getByText('你說的「應該」是依據什麼原則呢？')).toBeVisible()
     expect(screen.getByText('責任會改變嗎？')).toBeVisible()
-    expect(screen.getByRole('img', { name: 'TAV. 49' })).toHaveTextContent('XLIX')
+    expect(screen.getByRole('img', { name: 'ΠΙΝ. 49' })).toHaveTextContent('49')
   })
 
   it('shows the saved stance and reasons in the student account language', async () => {

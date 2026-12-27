@@ -23,7 +23,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
       const sidebar = page.getByRole('navigation', { name: '主導覽' })
       await expect(sidebar).toBeVisible()
       await expect(sidebar.getByRole('link', { name: /我的教室/ })).toHaveAttribute('aria-current', 'page')
-      await expect(page.getByRole('banner').getByText('Schola Socratica')).toBeVisible()
+      await expect(page.getByRole('banner').getByText('ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ')).toBeVisible()
       await expect(page.getByRole('button', { name: '開啟導覽' })).toBeHidden()
       await expect(page.getByRole('navigation', { name: '主要區域' })).toBeHidden()
     } else if (project === 'tablet') {
@@ -49,7 +49,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
 
       const plazaBtn = tabBar.getByRole('button', { name: /廣場/ })
       await plazaBtn.click()
-      const sheet = page.getByRole('dialog', { name: /Pianta del Foro/i })
+      const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
       await expect(sheet).toBeVisible()
       await page.mouse.move(0, 0)
       await expectNoA11yViolations(page)
@@ -65,7 +65,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
       await sheet.getByRole('link', { name: /點數與任務/ }).click()
       await expect(page).toHaveURL(/\/tasks$/)
       await expect(sheet).toBeHidden()
-      await expect(tabBar.getByRole('button', { name: /IV・點數/ })).toHaveAttribute('aria-current', 'page')
+      await expect(tabBar.getByRole('button', { name: '點數', exact: true })).toHaveAttribute('aria-current', 'page')
       await page.goto('/')
     }
 
@@ -155,7 +155,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     const header = page.getByRole('banner')
     await expect(header.getByRole('link', { name: /返回我的對話/ })).toBeVisible()
     await expect(header.getByText('對話', { exact: true })).toBeVisible()
-    await expect(header.getByText('講壇', { exact: true })).toBeVisible()
+    await expect(header.getByText('宙斯柱廊', { exact: true })).toBeVisible()
     await expect(page.getByText('回合：1', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { level: 1, name: '正義是強者的利益嗎？' })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主導覽' })).toBeHidden()
@@ -190,7 +190,7 @@ test.describe('Vedute work shell across roles and viewports', () => {
     } else {
       const tabBar = page.getByRole('navigation', { name: '主要區域' })
       await tabBar.getByRole('button', { name: /廣場/ }).click()
-      const sheet = page.getByRole('dialog', { name: /Pianta del Foro/i })
+      const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
       await expect(sheet).toHaveClass(/is-open/)
       const duration = await sheet.evaluate((el) => getComputedStyle(el).transitionDuration)
       expect(duration).toBe('0.32s')
@@ -204,6 +204,36 @@ test.describe('Vedute work shell across roles and viewports', () => {
       expect(focusedInsideSheet).toBe(false)
     }
   })
+})
+
+test('the centred location never overlaps the brand or the account menu', async ({ page, loginAs }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'sets its own viewport widths')
+  await loginAs('admin')
+  const bar = page.getByRole('banner')
+  // 總覽在王者柱廊，銘文最長
+  await expect(bar.locator('.vedute-pin')).toHaveText('Α')
+  for (const [lang, languageLabel] of [['zh-TW', '語言'], ['es', '語言'], ['en', 'Idioma']] as const) {
+    if (lang !== 'zh-TW') {
+      await bar.getByRole('button', { name: '合成管理者' }).click()
+      await page.getByLabel(languageLabel, { exact: true }).selectOption(lang)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    }
+    for (const width of [768, 1024, 1279, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      const gaps = await bar.evaluate((el) => {
+        const boxes = (selector: string) => [...el.querySelectorAll(selector)]
+          .map((node) => node.getBoundingClientRect()).filter((r) => r.width > 0)
+        const place = boxes('.vedute-pin, .vedute-inscription-topbar, .vedute-topbar-area-label')
+        return {
+          brand: Math.min(...place.map((r) => r.left)) - Math.max(...boxes('a[href], a[href] *').map((r) => r.right)),
+          account: boxes('button').at(-1)!.left - Math.max(...place.map((r) => r.right)),
+        }
+      })
+      expect(gaps.brand, `brand gap, ${lang} at ${width}`).toBeGreaterThanOrEqual(8)
+      expect(gaps.account, `account gap, ${lang} at ${width}`).toBeGreaterThanOrEqual(8)
+    }
+  }
 })
 
 // 頂欄中央的對齊以「墨跡」量，不看行框：
