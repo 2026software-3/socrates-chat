@@ -1,6 +1,8 @@
 import { http, HttpResponse } from 'msw'
+import { onboardingHandlers } from '@/test/onboarding-handlers'
 
 export const defaultHandlers = [
+  ...onboardingHandlers,
   http.get('/api/conversations/:id/recommendations', () => HttpResponse.json({ status: 'no_results', recommendations: [], teacher_reference_list: [], error_code: null, retry_at: null, can_retry: false })),
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),
