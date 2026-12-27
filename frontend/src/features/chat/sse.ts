@@ -100,8 +100,7 @@ function parseJson(data: string): unknown {
 
 function isStreamDone(p: unknown): p is StreamDone {
   if (typeof p !== 'object' || p === null) return false
-  const d = p as Record<string, unknown>
-  return (d.stage === 1 || d.stage === 2 || d.stage === 3) && typeof d.suggest_end === 'boolean'
+  return typeof (p as Record<string, unknown>).suggest_end === 'boolean'
 }
 
 function isSentMessage(p: unknown): p is SentMessage {

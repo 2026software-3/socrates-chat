@@ -234,7 +234,9 @@
 
 ## 點數（只有修課名單內的學生）
 
-- `GET /api/points` 只回自己的餘額（帳本 `delta` 加總），不提供帳本明細，也沒有查詢他人點數的路徑；教師（含助教）與管理者 `403`（S-07.2 2.5）。
+- `GET /api/points` 只回自己的餘額（帳本 `delta` 加總）。三個端點都沒有查詢他人點數的路徑；教師（含助教）與管理者 `403`（S-07.2 2.5）。
+- `GET /api/points/history` 由新到舊列出自己的點數紀錄：時間、來源類型、增減與該筆之後的餘額；任務另帶 `task_period`（`daily`／`weekly`）。不回傳帳本 ID、來源 ID 與 `reason`。`direction=earned` 或 `spent` 只列獲得或花費，`balance_after` 仍是當時的真實餘額；換篩選要從第一頁開始。點數沒有變動的紀錄（免費部件）不列出。
+- `GET /api/points/daily` 固定回近七天、每天一筆的獲得與花費合計（`spent` 為正數），由舊到新，日期以 Asia/Taipei 計；沒有紀錄的日子為 0。
 - 沒有寫入點數的 API：發點、任務領取與購買扣點都在後端事件內完成（F-19.2–19.4），同一事件只入帳一次（帳本 UNIQUE 約束）。
 
 ## 成就（只有修課名單內的學生）
@@ -252,7 +254,7 @@
 | Issue | 功能 | 建議路由 | 備註 |
 | --- | --- | --- | --- |
 | F-19.3、S-07.4 | 任務與領取 | `GET /api/tasks`（含進度、週期與條件型別 `condition`）、`POST /api/tasks/{id}/claim` | 領取冪等：重複領取要明確回 409，與規格「重複遭拒絕」一致 |
-| F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/unlock`、`GET·PUT /api/me/avatar` | 與兌換合併成同一購買流程（S-07 §1） |
+| F-17.1–17.3 | 部件、購買、外觀 | `GET /api/parts`、`POST /api/parts/{id}/purchase`、`GET /api/outfits`、`PUT /api/outfits/{number}` | 與兌換合併成同一購買流程（S-07 §1） |
 | F-19.4 | 管理員定價 | `PATCH /api/admin/parts/{id}`、`PATCH /api/admin/tasks/{id}` | 須寫稽核日誌 |
 | F-20 / S-07.6 | 成果分享 | `POST /api/shares`、`GET /api/shares/{token}` | 預設隱藏個資；格式未定 |
 | F-12 | 邏輯樹 | `GET /api/conversations/{id}/logic-tree` | S-04.4 未定 |

@@ -314,7 +314,7 @@ it.each([
   expect(screen.queryByRole('button', { name: '開始討論' })).not.toBeInTheDocument()
 })
 
-it('uses only matching conversation stages and supports local IME search', async () => {
+it('shows matching rounds without stages and supports local IME search', async () => {
   const item = activity('勇氣是什麼？')
   item.topics[0]!.conversation_id = 'c1'
   item.topics[0]!.conversation_status = 'active'
@@ -322,8 +322,8 @@ it('uses only matching conversation stages and supports local IME search', async
     items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id, stage: 2 })], next_cursor: null,
   })))
   setup([item, activity('自由是什麼？')])
-  const stage = await screen.findByRole('list', { name: '追問階段' })
-  expect(within(stage).getByText('論證').closest('li')).toHaveAttribute('aria-current', 'step')
+  await screen.findByText(/^第 \d+ 回合$/)
+  expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
   const input = screen.getByRole('searchbox')
   input.focus()
   fireEvent.compositionStart(input)

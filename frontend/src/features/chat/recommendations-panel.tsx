@@ -1,19 +1,20 @@
 import { useId } from 'react'
-import { Calendar, FileText, Languages, User } from 'lucide-react'
+import { BookOpen, Calendar, CircleAlert, FileText, Languages, User } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import { Alert } from '@/components/vedute/alert'
-import { BookCover } from '@/components/vedute/book-cover'
+import { BookCover, BookCoverSkeleton } from '@/components/vedute/book-cover'
 import { Button } from '@/components/vedute/button'
 import { Meta } from '@/components/vedute/meta'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { useRecommendations, type RecommendationTiming } from '@/features/chat/use-recommendations'
 import { recommendationCoverUrl } from '@/features/chat/recommendation-cover'
-import { errorText, useT } from '@/i18n'
+import { errorText, useI18n, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
 import type { BookRecommendation, RecommendationReference } from '@/lib/types'
 
 type Props = { conversationId: string } & RecommendationTiming
+const bookGrid = 'grid grid-cols-1 gap-4 @2xl:grid-cols-2'
 
 export function RecommendationsPanel(props: Props) {
   const auth = useAuth()
@@ -29,15 +30,22 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
   const error = state.error ?? (isApiError(retryError) && [401, 403, 404].includes(retryError.status) ? retryError : undefined)
   const data = error ? undefined : state.data
   const failed = data?.status === 'failed' || data?.status === 'interrupted'
+  const showBooks = !state.timedOut && data?.status === 'ready' && data.recommendations.length > 0
   return (
-    <section aria-labelledby={titleId} className="space-y-4 rounded-sm border border-ink-faint bg-surface p-4">
-      <h2 id={titleId} className="type-h2 text-ink">{t('chat.recommendations.title')}</h2>
+    <section aria-labelledby={titleId} className="@container min-w-0 space-y-6">
+      <h2 id={titleId} className="type-body-strong text-ink">
+        {t('chat.recommendations.title')}
+      </h2>
       <div aria-live="polite" className="space-y-4">
         {error !== undefined ? (
-          <Alert kind="error">
+          <Alert kind="error" className="space-y-2">
+            <p className="type-body-strong flex items-center gap-2">
+              <CircleAlert aria-hidden className="size-4 shrink-0" />
+              {t('chat.recommendations.readFailed')}
+            </p>
             <p>{errorText(t, error)}</p>
             {isApiError(error) && error.requestId ? <p>{t('common.requestId', { id: error.requestId })}</p> : null}
-            <Button variant="quiet" onClick={check}>{t('chat.recommendations.check')}</Button>
+            <Button onClick={check}>{t('chat.recommendations.check')}</Button>
           </Alert>
         ) : state.timedOut ? (
           <Alert>
@@ -45,28 +53,59 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
             <Button variant="quiet" onClick={check}>{t('chat.recommendations.check')}</Button>
           </Alert>
         ) : !data || data.status === 'pending' || data.status === 'waiting_for_summary' ? (
-          <SkeletonRegion loadingLabel={t('chat.recommendations.pending')} className="space-y-3">
-            <p className="type-body text-ink-soft">{t('chat.recommendations.pending')}</p>
-            <Skeleton className="h-6 w-2/3" /><Skeleton className="h-20 w-full" />
+          <SkeletonRegion loadingLabel={t('chat.recommendations.pending')} className={bookGrid}>
+            {[0, 1].map((card) => (
+              <div key={card} className="min-w-0 space-y-3 border border-ink-faint bg-surface p-4">
+                <div className="flex items-start gap-3.5">
+                  <BookCoverSkeleton size="md" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-5 w-4/5" />
+                    <Skeleton className="h-4 w-3/5" />
+                  </div>
+                </div>
+                <Skeleton className="h-4 w-3/5" />
+              </div>
+            ))}
           </SkeletonRegion>
         ) : (
           <>
             {data.error_code === 'book_source_unavailable' && !failed ? <Alert><p>{t('chat.recommendations.sourceUnavailable')}</p></Alert> : null}
-            {data.status === 'no_results' ? <p role="status" className="type-body">{t('chat.recommendations.empty')}</p> : null}
+            {data.status === 'no_results' && (
+              <div role="status" className="space-y-2 border border-ink-faint bg-surface p-4">
+                <p className="type-body-strong flex items-center gap-2 text-ink">
+                  <BookOpen aria-hidden className="size-4 shrink-0" />
+                  {t('chat.recommendations.empty')}
+                </p>
+                <p className="type-note text-ink-soft">{t('chat.recommendations.emptyNote')}</p>
+              </div>
+            )}
             {failed ? (
-              <Alert kind="error">
+              <Alert kind="error" className="space-y-2">
                 <p>{t(data.status === 'interrupted' ? 'chat.recommendations.interrupted' : data.error_code === 'book_source_unavailable' ? 'chat.recommendations.sourceUnavailable' : 'chat.recommendations.failed')}</p>
                 {retryError ? <><p>{errorText(t, retryError)}</p>{isApiError(retryError) && retryError.requestId ? <p>{t('common.requestId', { id: retryError.requestId })}</p> : null}</> : null}
                 {data.can_retry ? <Button variant="quiet" disabled={retrying || coolingDown} onClick={() => void retry()}>{t(retrying ? 'chat.recommendations.retrying' : 'chat.recommendations.retry')}</Button> : null}
                 {data.can_retry && coolingDown && !(isApiError(retryError) && retryError.code === 'recommendation_retry_cooldown') ? <p className="type-note">{t('chat.recommendations.cooldown')}</p> : null}
               </Alert>
             ) : null}
-            {data.status === 'ready' ? data.recommendations.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />) : null}
+            {showBooks && (
+              <>
+                <ul role="list" aria-labelledby={titleId} className={bookGrid}>
+                  {data.recommendations.map((book, index) => (
+                    <li key={book.work_id ?? index} className="flex min-w-0 flex-col">
+                      <RecommendationBook book={book} />
+                    </li>
+                  ))}
+                </ul>
+                <p className="type-note text-ink-soft">{t('chat.recommendations.purpose')}</p>
+              </>
+            )}
             {data.teacher_reference_list.length ? (
               <section aria-labelledby={referenceId} className="space-y-3 border-t border-ink-faint pt-4">
                 <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
                 <p className="type-note text-ink-soft">{t('chat.recommendations.referenceNote')}</p>
-                {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
+                <div className={bookGrid}>
+                  {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
+                </div>
               </section>
             ) : null}
           </>
@@ -84,36 +123,53 @@ function safeSourceUrl(value: string | null): string | undefined {
   } catch { return undefined }
 }
 
+/** Catalogs store language codes; show an unrecognized value as it is. */
+function languageName(lang: string, code: string | null) {
+  try {
+    return code && new Intl.DisplayNames([lang], { type: 'language' }).of(code)
+  } catch {
+    return code
+  }
+}
+
 export function RecommendationBook({ book }: { book: RecommendationReference | BookRecommendation }) {
-  const t = useT()
+  const { t, lang } = useI18n()
   return (
-    <article className="space-y-3 rounded-sm border border-ink-faint p-4">
-      <Meta icon={FileText} variant="bibliographic" value={t(`chat.recommendations.source.${book.source}`)} />
-      {'teacher_recommended' in book && book.teacher_recommended ? <StatusChip tone="draft">{t('chat.recommendations.teacherRecommended')}</StatusChip> : null}
+    <article className="min-w-0 flex-1 space-y-3 border border-ink bg-surface p-4 wrap-anywhere">
       {book.editions.map((edition, index) => {
         const Title = index === 0 ? 'h3' : 'h4'
         const url = safeSourceUrl(edition.source_url)
         return (
           <div key={edition.book_id ?? `${edition.isbn ?? edition.title}:${index}`} className="space-y-2">
-            <div className="flex items-start gap-3">
+            <div className="flex items-start gap-3.5">
               <BookCover size="md" src={recommendationCoverUrl(edition)} alt={edition.title} />
               <div className="min-w-0 space-y-1">
-                <Title className="type-h3 wrap-break-word text-ink">{edition.title}</Title>
+                <Title className="type-body-strong wrap-break-word text-ink">{edition.title}</Title>
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   <Meta icon={User} variant="bibliographic" value={edition.authors || t('chat.recommendations.authorMissing')} />
                   <Meta icon={Calendar} variant="bibliographic" value={edition.publication_year || t('chat.recommendations.yearMissing')} />
-                  <Meta icon={Languages} variant="bibliographic" value={edition.language || t('chat.recommendations.languageMissing')} />
+                  <Meta icon={Languages} variant="bibliographic" value={languageName(lang, edition.language) || t('chat.recommendations.languageMissing')} />
                 </div>
                 {edition.isbn ? <p className="type-note wrap-break-word text-ink-soft">ISBN: {edition.isbn}</p> : null}
               </div>
             </div>
-            {url ? <Button variant="link" className="h-auto max-w-full justify-start whitespace-normal text-left wrap-break-word" asChild><a href={url} target="_blank" rel="noopener noreferrer">{t('chat.recommendations.sourceLink', { title: edition.title })}</a></Button> : null}
+            {url ? <Button variant="link" className="h-auto max-w-full -ml-4 justify-start whitespace-normal text-left wrap-anywhere focus-visible:outline-solid" asChild><a href={url} target="_blank" rel="noopener noreferrer">{t('chat.recommendations.sourceLink', { title: edition.title })}</a></Button> : null}
           </div>
         )
       })}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Meta icon={FileText} variant="bibliographic" value={t(`chat.recommendations.source.${book.source}`)} />
+        {'teacher_recommended' in book && book.teacher_recommended ? <StatusChip tone="draft">{t('chat.recommendations.teacherRecommended')}</StatusChip> : null}
+      </div>
       {'reason' in book ? (
-        <dl className="space-y-3 border-l-2 border-caeruleum pl-3">
-          <div><dt className="type-body-strong">{t('chat.recommendations.reason')}</dt><dd className="type-body whitespace-pre-wrap wrap-break-word">{book.reason}</dd></div>
+        <dl className="space-y-3 border-l-3 border-caeruleum pl-3">
+          <div>
+            <dt>
+              <span className="sr-only">{t('chat.recommendations.reason')}</span>
+              <span aria-hidden="true" className="type-stamp-label-sm text-caeruleum">SOCRATES</span>
+            </dt>
+            <dd className="type-note whitespace-pre-wrap wrap-break-word">{book.reason}</dd>
+          </div>
           <div><dt className="type-body-strong">{t('chat.recommendations.question')}</dt><dd className="type-body whitespace-pre-wrap wrap-break-word">{book.question}</dd></div>
         </dl>
       ) : null}
