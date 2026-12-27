@@ -377,7 +377,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
+                ($3 AND s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          LEFT JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
@@ -385,6 +385,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
     )
         .bind(id)
         .bind(language)
+        .bind(state.config.summary_translation_retry_secs.is_some())
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(ApiError::not_found)

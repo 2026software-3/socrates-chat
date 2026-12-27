@@ -83,7 +83,7 @@ async fn process_next(state: &AppState, retry_delay: Duration) -> Result<bool, s
              LIMIT 1 FOR UPDATE OF t SKIP LOCKED
          )
          UPDATE summary_translations t
-         SET attempt_token = $1, available_at = clock_timestamp() + make_interval(secs => $2)
+         SET attempt_token = $1, started_at = clock_timestamp(), available_at = clock_timestamp() + make_interval(secs => $2)
          FROM next_job j
          WHERE t.conversation_id = j.conversation_id AND t.language = j.language
          RETURNING j.conversation_id, j.source_language, j.language, j.stance, j.reasons",

@@ -31,6 +31,8 @@ pub struct Config {
     pub google_client_secret: String,
     pub google_redirect_url: String,
     pub google_translation_api_key: Option<String>,
+    /// 未設定時不啟動學生總結補譯，也不要求學生端輪詢。
+    pub summary_translation_retry_secs: Option<std::num::NonZeroU32>,
     pub google_books_api_key: Option<String>,
     /// Opt-in recommendation name verification; enabled only with the explicit switch.
     pub brave_book_search_key: Option<String>,
@@ -626,6 +628,9 @@ impl Config {
                 env::var("GOOGLE_BOOKS_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
             ),
+            summary_translation_retry_secs: optional_env("SUMMARY_TRANSLATION_RETRY_SECS", |v| {
+                v.trim().parse().ok()
+            })?,
             google_translation_api_key: resolve_google_api_key(
                 env::var("GOOGLE_TRANSLATION_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
