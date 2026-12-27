@@ -157,6 +157,91 @@ async fn long_running_pending_work_stays_listed_but_a_stale_reply_marker_does_no
 }
 
 #[sqlx::test]
+async fn translation_progress_matches_summary_through_queue_retry_and_completion(pool: PgPool) {
+    let (app, a, conv) = fixture(&pool).await;
+    exec(
+        &pool,
+        "INSERT INTO summaries (conversation_id, status, stance, reasons, completed_at)
+         VALUES ($1, 'ready', 's', 'r', now() - interval '1 hour')",
+        conv,
+    )
+    .await;
+    // 原語言不需要翻譯，且總結本身已超出最近完成的時間窗。
+    assert!(ids(&active(&app, Some(&a.student)).await.1).is_empty());
+    sqlx::query("UPDATE users SET language = 'en' WHERE email = 'student@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id = format!("summary_translation:{conv}");
+    for sql in [
+        "INSERT INTO summary_translations (conversation_id, language) VALUES ($1, 'en')",
+        "UPDATE summary_translations SET attempt_token = gen_random_uuid() WHERE conversation_id = $1",
+        "UPDATE summary_translations SET attempt_token = NULL, available_at = now() + interval '1 hour'
+         WHERE conversation_id = $1",
+    ] {
+        exec(&pool, sql, conv).await;
+        let summary = settled_summary(&app, &a.student, &conv.to_string()).await;
+        assert_eq!(summary["translation_pending"], true);
+        let (_, body) = active(&app, Some(&a.student)).await;
+        assert_eq!(ids(&body), vec![id.clone()]);
+        assert_eq!(body["jobs"][0]["status"], "pending");
+        assert!(body["jobs"][0]["finished_at"].is_null());
+    }
+
+    // 讓 worker 實際完成英文補譯，其他語言已完成，不消耗測試回覆。
+    exec(
+        &pool,
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
+         VALUES ($1, 'es', 's', 'r')",
+        conv,
+    )
+    .await;
+    exec(
+        &pool,
+        "UPDATE summary_translations SET available_at = now() WHERE conversation_id = $1",
+        conv,
+    )
+    .await;
+    let state = socrates_chat_backend::AppState::new(
+        pool.clone(),
+        test_config(),
+        std::sync::Arc::new(FakeIdentity),
+        FakeAi::with(vec![Script::Reply(vec![
+            r#"{"stance":"Pull the lever","reasons":"Save more people"}"#,
+        ])]),
+    );
+    socrates_chat_backend::summary::translation::process_batch(
+        &state,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .unwrap();
+    let summary = settled_summary(&app, &a.student, &conv.to_string()).await;
+    assert_eq!(summary["translation_pending"], false);
+    let (_, body) = active(&app, Some(&a.student)).await;
+    assert_eq!(ids(&body), vec![id]);
+    assert_eq!(body["jobs"][0]["status"], "ready");
+    assert!(body["jobs"][0]["finished_at"].is_string());
+    exec(
+        &pool,
+        "UPDATE summary_translations SET completed_at = now() - interval '11 minutes'
+         WHERE conversation_id = $1 AND language = 'en'",
+        conv,
+    )
+    .await;
+    assert!(ids(&active(&app, Some(&a.student)).await.1).is_empty());
+
+    // 舊版已完成的西文譯文沒有完成時間，不應重新排隊或發出新通知。
+    sqlx::query("UPDATE users SET language = 'es' WHERE email = 'student@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let summary = settled_summary(&app, &a.student, &conv.to_string()).await;
+    assert_eq!(summary["translation_pending"], false);
+    assert!(ids(&active(&app, Some(&a.student)).await.1).is_empty());
+}
+
+#[sqlx::test]
 async fn includes_radar_argument_tree_and_pending_translation(pool: PgPool) {
     let (app, a, conv) = fixture(&pool).await;
     sqlx::query("UPDATE users SET language = 'en' WHERE email = 'student@example.com'")

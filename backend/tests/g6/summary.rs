@@ -457,6 +457,17 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     assert_eq!(list[0]["translation_pending"], false);
     assert_eq!(list[0]["stance"], "會拉桿");
 
+    // 教師按需補譯也會填入學生共用的譯文，完成時間供全域進度通知使用。
+    let completed: bool = sqlx::query_scalar(
+        "SELECT completed_at IS NOT NULL FROM summary_translations
+         WHERE conversation_id = $1 AND language = 'en'",
+    )
+    .bind(uuid::Uuid::parse_str(&conv).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(completed);
+
     let admin = all_items(&app, "/api/summaries", &a.admin).await;
     assert!(admin[0]["translation"].is_null());
     assert_eq!(admin[0]["stance"], "message");

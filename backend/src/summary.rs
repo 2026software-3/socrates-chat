@@ -715,11 +715,12 @@ async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(
         translation
     };
     sqlx::query(
-        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
-         SELECT conversation_id, $2, $3, $4 FROM summaries
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons, completed_at)
+         SELECT conversation_id, $2, $3, $4, clock_timestamp() FROM summaries
          WHERE conversation_id = $1 AND status = 'ready'
          ON CONFLICT (conversation_id, language) DO UPDATE
-         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
+         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL,
+             completed_at = EXCLUDED.completed_at
          WHERE summary_translations.stance IS NULL",
     )
     .bind(task.conversation)
