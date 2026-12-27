@@ -13,12 +13,12 @@ import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { openScreens } from '@/lib/open-screens'
 import { useFetch } from '@/lib/use-fetch'
+import { Achievements } from './achievements'
 import { ClaimEffect } from './claim-effect'
 import { planClaimFlight, type ClaimFlight } from './claim-flight'
 import { PointsHistory } from './points-history'
 import { taskIcon } from './task-icon'
 import { taskNameKey } from './task-name'
-import { AchievementsPreview } from './task-previews'
 
 type TaskCondition = 'conversations' | 'practices' | 'active_days' | 'topics' | 'daily_task_claims'
 export type Task = { id: string; period: 'daily' | 'weekly'; condition: TaskCondition; goal: number; reward: number }
@@ -200,7 +200,7 @@ export function TasksPage() {
             )
           })}
         </TasksPanel>
-        {openScreens.achievements && <TabsContent value="achievements"><AchievementsPreview /></TabsContent>}
+        {openScreens.achievements && <TabsContent value="achievements"><Achievements /></TabsContent>}
         {openScreens.pointsHistory && <TabsContent value="history"><PointsHistory balance={balance} /></TabsContent>}
       </Tabs>
       {effect && <ClaimEffect key={effect.id} flight={effect.flight} celebrate={effect.celebrate} onDone={() => setEffect(undefined)} />}

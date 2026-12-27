@@ -181,9 +181,9 @@ export const pages = [
       {
         name: 'S06 成就圖鑑',
         match: /^S06 /,
-        route: null,
-        feature: null,
-        tests: [],
+        route: '/tasks',
+        feature: 'features/tasks/achievements.tsx',
+        tests: ['features/tasks/achievements.test.tsx'],
         issue: 94,
       },
       {
