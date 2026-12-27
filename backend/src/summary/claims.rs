@@ -282,7 +282,11 @@ struct RegroupTask {
 async fn run_regroup(state: AppState, task: RegroupTask) {
     crate::observability::telemetry::in_component_span("background_job", "claims_regroup", async {
         let job_metric = state.metrics.track_background_job("claims_regroup");
-        let _ = job_store::mark_running(&state.pool, task.job).await;
+        if !job_store::try_start(&state.pool, task.job).await {
+            state.refund_ai(task.user, task.usage_slot);
+            job_metric.finish("failed");
+            return;
+        }
         let outcome = regroup_groups(&state, &task).await;
         let status = if outcome.is_ok() { "ok" } else { "failed" };
         let finished = match &outcome {
