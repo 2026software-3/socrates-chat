@@ -5,10 +5,11 @@ mod debts;
 mod events;
 mod questions;
 mod scoring;
+mod strategy;
 
 use crate::{
     dialogue_scoring::{Parameters, Progress, Scores},
-    exploration_events::*,
+    exploration_events::{Batch, DebtType, EventType, Relation, SCHEMA_VERSION},
 };
 use scoring::line_saturation;
 use serde::{Deserialize, Serialize};
@@ -230,11 +231,7 @@ impl Registry {
         Ok(evaluation)
     }
 
-    fn apply_inner(
-        &mut self,
-        b: &Batch,
-        turn: TurnEvidence<'_>,
-    ) -> Result<Evaluation, &'static str> {
+    fn validate_batch(&self, b: &Batch, turn: &TurnEvidence<'_>) -> Result<(), &'static str> {
         // Conservative punctuation check: a rejected shadow batch cannot erase visible questions.
         if self.strategy.is_none()
             && b.next_question.is_none()
@@ -257,27 +254,15 @@ impl Registry {
                 "context_incomplete_or_unrelated"
             });
         }
-        if self.strategy.is_some()
-            && let Some(analysis) = &b.strategy
-        {
-            use crate::exploration_strategy::{ContradictionKind, InputClass};
-            if analysis.input_class == InputClass::AiRepetition
-                && (!b.events.is_empty()
-                    || !b.branch_operations.is_empty()
-                    || !b.debt_operations.is_empty())
-            {
-                return Err("strategy_repetition_with_new_operations");
-            }
-            for c in &analysis.contradictions {
-                if matches!(c.kind,ContradictionKind::PossibleConflict|ContradictionKind::AiMisinterpretation)
-                    && let Some(prior)=self.events.iter().find(|e|e.id==c.prior_event)
-                    && b.branch_operations.iter().any(|op|matches!(op,BranchOperation::Update{branch,proposition,..}
-                        if *branch==prior.branch && self.branches.iter().any(|b|b.id==*branch&&key(&b.proposition)!=key(proposition)))) {
-                    return Err("strategy_unconfirmed_claim_overwrite");
-                }
-            }
-        }
-        let previous = self.pending_question.clone();
+        self.check_strategy_operations(b)
+    }
+
+    fn apply_inner(
+        &mut self,
+        b: &Batch,
+        turn: TurnEvidence<'_>,
+    ) -> Result<Evaluation, &'static str> {
+        self.validate_batch(b, &turn)?;
         let previously_ready = self.candidate != Candidate::Exploring;
         let changes = self.apply_branches(&b.branch_operations, &turn)?;
         let mut evidence = self.apply_events(&b.events, &turn, &changes)?;
@@ -290,30 +275,8 @@ impl Registry {
         {
             return Err("unsupported_progress");
         }
-        // A supported event determines gain. An empty contradictory proposal is not
-        // evidence of stagnation: keep H unobserved and forbid autonomous termination.
-        let strategy_analysis = if self.strategy.is_some() {
-            Some(
-                b.strategy
-                    .as_ref()
-                    .ok_or(if b.strategy_error.is_some() {
-                        "invalid_strategy_schema"
-                    } else {
-                        "missing_strategy_analysis"
-                    })
-                    .and_then(|a| a.validate_turn(self, &turn, &changes.refs)),
-            )
-        } else {
-            None
-        };
-        let repeated_completed_goal = progress == Progress::NoProgress
-            && strategy_analysis.as_ref().is_some_and(|a| {
-                a.as_ref().is_ok_and(|a| {
-                    a.repeats_completed_goal(
-                        self.strategy.as_ref().and_then(|s| s.analysis.as_ref()),
-                    )
-                })
-            });
+        // 先用已驗證的帳本檢查策略。策略無效時仍保留本回合可計分的證據。
+        let strategy_analysis = self.analyze_strategy(b, &turn, &changes.refs);
         let progress_observed =
             self.update_scores(b, &turn, &changes, &debts, &evidence, progress_mismatch)?;
         self.revision += 1;
@@ -329,6 +292,11 @@ impl Registry {
                 new_critical: debts.new_critical,
             },
         );
+        let repeated_question = progress == Progress::NoProgress
+            && b.next_question
+                .as_ref()
+                .zip(self.pending_question.as_ref())
+                .is_some_and(|(new, old)| key(&new.text) == key(&old.text));
         let question_error = match self.resolve_next_question(b, &turn, &changes.refs) {
             Ok(question) => {
                 if previously_ready
@@ -360,16 +328,10 @@ impl Registry {
         self.last_evaluated_student_message_id = Some(turn.student_id);
         self.partial = !progress_observed;
         self.reason = reason.into();
-        let mut reason_codes = if progress == Progress::NoProgress
-            && b.next_question
-                .as_ref()
-                .zip(previous.as_ref())
-                .is_some_and(|(new, old)| key(&new.text) == key(&old.text))
-        {
-            vec!["AI_REPEATED_QUESTION".into()]
-        } else {
-            vec![]
-        };
+        let mut reason_codes = Vec::new();
+        if repeated_question {
+            reason_codes.push("AI_REPEATED_QUESTION".into());
+        }
         if progress_mismatch {
             reason_codes.push("DECLARED_PROGRESS_EXCEEDS_EVIDENCE".into());
         }
@@ -379,87 +341,19 @@ impl Registry {
         if let Some(error) = question_error {
             reason_codes.push(error.into());
         }
-        if let Some(state) = &mut self.strategy {
-            use crate::exploration_strategy::{InputClass, Strategy};
-            state.conflicts.clear();
-            state.normalizations.clear();
-            match strategy_analysis {
-                Some(Ok(analysis)) => {
-                    if repeated_completed_goal {
-                        state.conflicts.push("REPEATED_COMPLETED_OBJECTIVE".into());
-                    }
-                    if let Some(target) = analysis.selected_target() {
-                        if self.pending_question.is_none() {
-                            state
-                                .conflicts
-                                .push("SELECTED_TARGET_WITHOUT_QUESTION".into());
-                        } else if target.axis_id.is_some()
-                            && self
-                                .pending_question
-                                .as_ref()
-                                .and_then(|q| q.branch.as_ref())
-                                != target.axis_id.as_ref()
-                        {
-                            state
-                                .conflicts
-                                .push("QUESTION_AXIS_DIFFERS_FROM_SELECTED_TARGET".into());
-                        }
-                    }
-                    if b.strategy.as_ref().is_some_and(|raw| {
-                        raw.candidates.iter().any(|t| {
-                            analysis.candidates.iter().any(|a| {
-                                a.target_id == t.target_id
-                                    && (a.debt_weight - t.debt_weight).abs() > 1e-9
-                            })
-                        })
-                    }) {
-                        state
-                            .normalizations
-                            .push("DEBT_WEIGHT_FROM_VERIFIED_LEDGER".into());
-                    }
-                    if analysis.input_class == InputClass::AiRepetition {
-                        reason_codes.push("AI_CAUSED_STAGNATION".into());
-                    }
-                    if analysis.candidates.is_empty() && !ready {
-                        state
-                            .conflicts
-                            .push("NO_VALID_TARGET_BELOW_GLOBAL_THRESHOLD".into());
-                    }
-                    if analysis.decision.strategy == Some(Strategy::Conclude)
-                        && self.candidate != Candidate::WrappingUp
-                    {
-                        state
-                            .conflicts
-                            .push("CONCLUDE_NOT_AUTHORIZED_BY_FRESH_STATE".into());
-                    }
-                    if previously_ready
-                        && ready
-                        && analysis.decision.strategy == Some(Strategy::Transition)
-                    {
-                        state.conflicts.push("PENDING_CLOSURE_NEW_TARGET".into());
-                    }
-                    state.analysis = Some(analysis);
-                    state.validation_error = None;
-                }
-                Some(Err(error)) => {
-                    state.analysis = None;
-                    state.validation_error = Some(error.into());
-                    state.conflicts.push("STRATEGY_ANALYSIS_UNAVAILABLE".into());
-                }
-                None => {}
-            }
-            state.last_reply = turn.reply_text.chars().take(1500).collect();
-            if let Some(error) = question_error {
-                state.validation_error = Some(error.into());
-                state
-                    .conflicts
-                    .push("DELIVERED_QUESTION_UNCLASSIFIED".into());
-            }
-            state.q_enabled = false;
-            state.global_thresholds_met = ready;
-            state.global_observed = progress_observed;
-            state.closure_pending = self.candidate == Candidate::ConvergeReady;
-        }
+        self.record_strategy_diagnostics(
+            b,
+            &turn,
+            &mut reason_codes,
+            strategy::Diagnostics {
+                strategy_analysis,
+                progress,
+                ready,
+                previously_ready,
+                progress_observed,
+                question_error,
+            },
+        );
         Ok(Evaluation {
             scores: self.scores,
             candidate: self.candidate,
