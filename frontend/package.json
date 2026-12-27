@@ -20,7 +20,7 @@
     "test:e2e:fullstack": "playwright test -c playwright.fullstack.config.ts"
   },
   "dependencies": {
-    "@assistant-ui/react": "^0.15.23",
+    "@assistant-ui/react": "^0.16.0",
     "@fontsource-variable/noto-serif-tc": "^5.3.1",
     "@fontsource/im-fell-english": "^6.0.0",
     "@fontsource/im-fell-english-sc": "^6.0.0",
