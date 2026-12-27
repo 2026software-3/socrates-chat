@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    accounts::audit,
+    audit::{self, AuditAction, AuditEntry},
     auth::store::{SESSION_ABSOLUTE_TTL, SessionUser, display_name_sql},
     catalog::nullable,
     client_ip,
@@ -556,27 +556,34 @@ async fn finish_link(state: &AppState, headers: &HeaderMap, p: CallbackParams) -
     if !identity.email_verified {
         return fail("email_not_verified");
     }
-    match store::link_google(
-        &state.pool,
-        current.user.id,
-        &identity.sub,
-        &identity.email,
-        &state.config.admin_emails,
-    )
-    .await
-    {
-        Ok(store::LinkOutcome::Linked) => {
+    let linked = async {
+        let mut tx = state.pool.begin().await?;
+        let outcome = store::link_google(
+            &mut tx,
+            current.user.id,
+            &identity.sub,
+            &identity.email,
+            &state.config.admin_emails,
+        )
+        .await?;
+        if matches!(outcome, store::LinkOutcome::Linked) {
             // 稽核只記帳號 ID，不記信箱
-            let _ = audit(
-                &state.pool,
-                current.user.id,
-                "link_google",
-                &current.user.id.to_string(),
-                None,
+            audit::record(
+                &mut tx,
+                AuditEntry::new(
+                    current.user.id,
+                    AuditAction::LinkGoogle,
+                    &current.user.id.to_string(),
+                ),
             )
-            .await;
-            link_redirect(state, "link=ok")
+            .await?;
         }
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(outcome)
+    }
+    .await;
+    match linked {
+        Ok(store::LinkOutcome::Linked) => link_redirect(state, "link=ok"),
         Ok(store::LinkOutcome::InUse) => fail("email_in_use"),
         Ok(store::LinkOutcome::NotStudent) => fail("link_failed"),
         Err(_) => fail("link_failed"),
@@ -597,17 +604,16 @@ pub(crate) async fn unlink_google(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
 ) -> Result<StatusCode, ApiError> {
-    if !store::unlink_google(&state.pool, user.id).await? {
+    let mut tx = state.pool.begin().await?;
+    if !store::unlink_google(&mut *tx, user.id).await? {
         return Err(ApiError::no_permission());
     }
-    let _ = audit(
-        &state.pool,
-        user.id,
-        "unlink_google",
-        &user.id.to_string(),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(user.id, AuditAction::UnlinkGoogle, &user.id.to_string()),
     )
-    .await;
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -690,18 +696,21 @@ async fn finish_login(
         .map_err(|_| "login_failed")?;
     // 登入一律建立新 session（防止 session fixation）
     let token = new_token();
-    store::create_session(&state.pool, user.id, &hash_token(&token))
+    let mut tx = state.pool.begin().await.map_err(|_| "login_failed")?;
+    store::create_session(&mut *tx, user.id, &hash_token(&token))
         .await
         .map_err(|_| "login_failed")?;
-    audit(
-        &state.pool,
-        user.id,
-        "login",
-        user.email.as_deref().unwrap_or(""),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            user.id,
+            AuditAction::Login,
+            user.email.as_deref().unwrap_or(""),
+        ),
     )
     .await
     .map_err(|_| "login_failed")?;
+    tx.commit().await.map_err(|_| "login_failed")?;
     Ok((token, user.id))
 }
 
@@ -988,14 +997,19 @@ pub(crate) async fn password_login(
     store::initialize_language(&state.pool, account.id, preferred_language(&headers)).await?;
     // 登入一律建立新 session（防止 session fixation）
     let token = new_token();
-    let session =
-        store::create_password_session(&state.pool, account.id, &hash_token(&token)).await?;
+    let mut tx = state.pool.begin().await?;
+    let session = store::create_password_session(&mut *tx, account.id, &hash_token(&token)).await?;
     // 稽核對象沒有電子郵件時（只用學號的學生）以帳號 UUID 識別，不記學號
     let target = account
         .email
         .clone()
         .unwrap_or_else(|| account.id.to_string());
-    audit(&state.pool, account.id, "login", &target, None).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(account.id, AuditAction::Login, &target),
+    )
+    .await?;
+    tx.commit().await?;
     diagnostics::login_success(&state, "password_login", account.id);
     Ok((
         [(
@@ -1066,18 +1080,21 @@ pub(crate) async fn change_password(
     }
     let new_hash = hash_blocking(body.new_password).await?;
     // 同時清除這個使用者的失敗計數（含更改密碼的計數）
-    store::set_password(&state.pool, cu.user.id, &new_hash, false).await?;
+    let mut tx = state.pool.begin().await?;
+    store::set_password_in(&mut tx, cu.user.id, &new_hash, false).await?;
     let keep = token_from_headers(&headers).map(hash_token);
-    store::delete_sessions_except(&state.pool, cu.user.id, keep.as_ref().map(|h| &h[..])).await?;
+    store::delete_sessions_except(&mut *tx, cu.user.id, keep.as_ref().map(|h| &h[..])).await?;
     // 稽核只記帳號 ID，不記任何密碼內容（S-18）
-    let _ = audit(
-        &state.pool,
-        cu.user.id,
-        "change_password",
-        &cu.user.id.to_string(),
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::ChangePassword,
+            &cu.user.id.to_string(),
+        ),
     )
-    .await;
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1186,7 +1203,11 @@ pub(crate) async fn reset_password(
             (email, audit_target)
         }
     };
-    audit(&mut *tx, cu.user.id, "password_reset", &audit_target, None).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::PasswordReset, &audit_target),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(ResetResponse {
         email,

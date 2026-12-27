@@ -1,5 +1,6 @@
 //! Bibliographic lookup. Credentials stay server-side; provider failures never trigger fallback.
 mod cache;
+use super::search_keys;
 use crate::observability::diagnostics::Failure;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -116,6 +117,13 @@ pub trait BookSource: Send + Sync {
         self.search_recommendations(BookProvider::GoogleBooks, query)
             .await
             .map(GoogleBatch::complete)
+    }
+    async fn first_google_for_author(
+        &self,
+        query: &str,
+        _author: &str,
+    ) -> Result<GoogleBatch, BookSourceError> {
+        self.first_google_batch(query).await
     }
     async fn remaining_google_details(
         &self,
@@ -244,6 +252,25 @@ impl HttpBookSource {
         self
     }
 
+    async fn google_json(
+        &self,
+        request: reqwest::RequestBuilder,
+        operation: &'static str,
+    ) -> Result<Value, BookSourceError> {
+        search_keys::lookup(
+            request.timeout(self.provider_timeout),
+            search_keys::GOOGLE,
+            operation,
+            self.key.as_deref(),
+            None,
+        )
+        .await
+        .map_err(|(status, class)| match status {
+            Some(code) => BookSourceError::http(BookProvider::GoogleBooks, code, class),
+            None => BookSourceError::new(BookProvider::GoogleBooks, class),
+        })
+    }
+
     async fn json(
         &self,
         request: reqwest::RequestBuilder,
@@ -256,6 +283,17 @@ impl HttpBookSource {
             }
             *last = Some(tokio::time::Instant::now());
         }
+        let timer = super::recommendations::trace::Timer::request("open_library", "lookup");
+        let result = self.read_json(request, provider).await;
+        timer.finish(result.is_ok());
+        result
+    }
+
+    async fn read_json(
+        &self,
+        request: reqwest::RequestBuilder,
+        provider: BookProvider,
+    ) -> Result<Value, BookSourceError> {
         let mut response = request
             .timeout(self.provider_timeout)
             .send()
@@ -273,17 +311,7 @@ impl HttpBookSource {
         let status = response.status();
         if !status.is_success() {
             let code = status.as_u16();
-            let class = if provider == BookProvider::GoogleBooks && matches!(code, 400 | 401 | 403)
-            {
-                let mut bytes = Vec::new();
-                while let Ok(Some(chunk)) = response.chunk().await {
-                    if bytes.len() + chunk.len() > 64 * 1024 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                classify_google_error(code, &bytes)
-            } else if code == 429 {
+            let class = if code == 429 {
                 Failure::RateLimited
             } else {
                 Failure::ServiceError
@@ -310,7 +338,7 @@ impl HttpBookSource {
             .map_err(|_| BookSourceError::new(provider, Failure::InvalidOutput))
     }
     async fn lookup(&self, query: &str) -> Result<Vec<BookCandidate>, BookSourceError> {
-        if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+        if !self.google_available() {
             return Ok(self
                 .openlibrary_with_budget(query, false)
                 .await?
@@ -320,7 +348,7 @@ impl HttpBookSource {
         }
 
         let found: Vec<_> = self
-            .google_batch(query, 5, 1)
+            .google_batch(query, 5, 1, None)
             .await?
             .books
             .into_iter()
@@ -340,20 +368,14 @@ impl HttpBookSource {
     }
 
     async fn google_search(&self, query: &str) -> Result<Vec<Value>, BookSourceError> {
-        let key = self
-            .key
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                BookSourceError::new(BookProvider::GoogleBooks, Failure::InvalidOutput)
-            })?;
         let payload = self
-            .json(
-                self.client
-                    .get(&self.google)
-                    .header("X-Goog-Api-Key", key)
-                    .query(&[("q", query), ("maxResults", "5"), ("printType", "books")]),
-                BookProvider::GoogleBooks,
+            .google_json(
+                self.client.get(&self.google).query(&[
+                    ("q", query),
+                    ("maxResults", "5"),
+                    ("printType", "books"),
+                ]),
+                "search",
             )
             .await?;
         // A malformed response is a failure, not a reason to switch providers.
@@ -383,8 +405,10 @@ impl HttpBookSource {
         &self,
         query: &str,
         isbn: Option<&String>,
+        author: Option<&str>,
+        key: &str,
     ) -> Result<Vec<String>, BookSourceError> {
-        let lookup = cache::Lookup::new("search", &search_key(query));
+        let lookup = cache::Lookup::new("search", &format!("v30:{key}"));
         if let Some(cache) = &lookup
             && let Some(ids) = cache.read::<Vec<String>>().await
             && ids.len() <= 5
@@ -405,6 +429,7 @@ impl HttpBookSource {
         };
         let mut seen = std::collections::HashSet::new();
         let mut ids = Vec::new();
+        let mut uncertain = Vec::new();
         let mut valid = true;
         for item in items {
             let Some(id) = google_id(&item) else {
@@ -415,22 +440,40 @@ impl HttpBookSource {
                 continue;
             }
             if let Some(title) = title
-                && let Some(actual) = item.get("volumeInfo").and_then(|v| text(v, "title"))
-                && !super::recommendations::possible_search_title(title, &actual)
+                && let Some(info) = item.get("volumeInfo")
+                && let Some(mut actual) = text(info, "title")
             {
-                crate::books::recommendations::trace::record(
-                    "google_title_skipped",
-                    serde_json::json!({}),
-                );
+                if let Some(subtitle) = text(info, "subtitle") {
+                    actual.push_str(": ");
+                    actual.push_str(&subtitle);
+                }
+                if !super::recommendations::possible_search_title(title, &actual) {
+                    crate::books::recommendations::trace::record(
+                        "google_title_skipped",
+                        serde_json::json!({}),
+                    );
+                    continue;
+                }
+            }
+            if !seen.insert(id.clone()) {
                 continue;
             }
-            if seen.insert(id.clone()) {
-                ids.push(id);
+            match author.and_then(|wanted| search_author(wanted, &item)) {
+                Some(false) => {
+                    super::recommendations::trace::record(
+                        "google_author_skipped",
+                        serde_json::json!({}),
+                    );
+                    continue;
+                }
+                Some(true) => ids.push(id),
+                None => uncertain.push(id),
             }
-            if ids.len() == 5 {
+            if ids.len() + uncertain.len() == 5 {
                 break;
             }
         }
+        ids.extend(uncertain);
         // An empty list is a normal short-lived miss. Do not remember errors.
         if valid && let Some(cache) = lookup {
             cache.save(&ids).await;
@@ -443,15 +486,29 @@ impl HttpBookSource {
         query: &str,
         limit: usize,
         concurrency: usize,
+        expected_author: Option<&str>,
     ) -> Result<GoogleBatch, BookSourceError> {
         let isbn = isbn13(query);
         let isbn_query = isbn.as_ref().map(|s| format!("isbn:{s}"));
         let started = tokio::time::Instant::now();
         tokio::time::timeout(self.provider_timeout, async {
             let query = isbn_query.as_deref().unwrap_or(query);
-            let cell = search_cell(query);
+            // A bare title can serve several proposals. Isolate filtered ID lists
+            // by author, but keep volume responses shared across all variants.
+            let author = expected_author.filter(|_| isbn.is_none()).map(|fallback| {
+                query
+                    .split('"')
+                    .nth(3)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fallback)
+            });
+            let key = match author {
+                Some(a) => format!("{}|author:{}", search_key(query), search_key(a)),
+                None => search_key(query),
+            };
+            let cell = search_cell(&key);
             let mut ids = cell
-                .get_or_try_init(|| self.google_ids(query, isbn.as_ref()))
+                .get_or_try_init(|| self.google_ids(query, isbn.as_ref(), author, &key))
                 .await?
                 .clone();
             let rest = (ids.len() > limit).then(|| ids.split_off(limit));
@@ -521,20 +578,7 @@ impl HttpBookSource {
                     .push(&id);
                 url.set_query(None);
                 url.set_fragment(None);
-                let detail = self
-                    .json(
-                        self.client.get(url).header(
-                            "X-Goog-Api-Key",
-                            self.key.as_deref().ok_or_else(|| {
-                                BookSourceError::new(
-                                    BookProvider::GoogleBooks,
-                                    Failure::InvalidOutput,
-                                )
-                            })?,
-                        ),
-                        BookProvider::GoogleBooks,
-                    )
-                    .await?;
+                let detail = self.google_json(self.client.get(url), "detail").await?;
                 if !detail.is_object() || detail.get("error").is_some() {
                     return Err(BookSourceError::new(
                         BookProvider::GoogleBooks,
@@ -794,7 +838,7 @@ struct GoogleErrorDetail {
     #[serde(default)]
     reason: String,
 }
-fn classify_google_error(status: u16, body: &[u8]) -> Failure {
+pub(super) fn classify_google_error(status: u16, body: &[u8]) -> Failure {
     const QUOTA_REASONS: [&str; 3] = [
         "dailyLimitExceeded",
         "userRateLimitExceeded",
@@ -835,9 +879,11 @@ fn classify_google_error(status: u16, body: &[u8]) -> Failure {
 #[async_trait]
 impl BookSource for HttpBookSource {
     fn google_available(&self) -> bool {
-        self.key
-            .as_deref()
-            .is_some_and(|key| !key.trim().is_empty())
+        search_keys::available(search_keys::GOOGLE)
+            || self
+                .key
+                .as_deref()
+                .is_some_and(|key| !key.trim().is_empty())
     }
     async fn related(
         &self,
@@ -860,7 +906,15 @@ impl BookSource for HttpBookSource {
         result
     }
     async fn first_google_batch(&self, query: &str) -> Result<GoogleBatch, BookSourceError> {
-        self.google_batch(query, 2, DETAIL_CONCURRENCY).await
+        self.google_batch(query, 2, DETAIL_CONCURRENCY, None).await
+    }
+    async fn first_google_for_author(
+        &self,
+        query: &str,
+        author: &str,
+    ) -> Result<GoogleBatch, BookSourceError> {
+        self.google_batch(query, 2, DETAIL_CONCURRENCY, Some(author))
+            .await
     }
     async fn remaining_google_details(
         &self,
@@ -880,13 +934,51 @@ impl BookSource for HttpBookSource {
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
         match source {
             RecommendationSource::GoogleBooks => self
-                .google_batch(query, 5, DETAIL_CONCURRENCY)
+                .google_batch(query, 5, DETAIL_CONCURRENCY, None)
                 .await
                 .map(|batch| batch.books),
             RecommendationSource::OpenLibrary => self.openlibrary_with_budget(query, true).await,
         }
     }
 }
+// Search credits only determine detail priority. Drop a result only when
+// both sides are unambiguous full names in the same script with no overlap.
+// Missing, translated, abbreviated and multi-author credits still get details.
+fn search_author(wanted: &str, item: &Value) -> Option<bool> {
+    let names = item["volumeInfo"]["authors"].as_array()?;
+    let wanted = hanconv::t2s(search_key(wanted));
+    if names
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|name| hanconv::t2s(search_key(name)) == wanted)
+    {
+        return Some(true);
+    }
+    let [single] = names.as_slice() else {
+        return None;
+    };
+    let actual = hanconv::t2s(search_key(single.as_str()?));
+    let latin = |s: &str| {
+        s.split_whitespace().count() >= 2
+            && s.split_whitespace()
+                .all(|w| w.len() >= 2 && w.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    let han = |s: &str| {
+        (3..=4).contains(&s.chars().count())
+            && s.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+    };
+    if (latin(&wanted)
+        && latin(&actual)
+        && !wanted
+            .split_whitespace()
+            .any(|w| actual.split_whitespace().any(|a| a == w)))
+        || (han(&wanted) && han(&actual) && !wanted.chars().any(|c| actual.contains(c)))
+    {
+        return Some(false);
+    }
+    None
+}
+
 fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key)?
         .as_str()

@@ -14,6 +14,7 @@ use socrates_chat_backend::{
     },
     app,
     off_topic::Method,
+    system_ai::key_store,
     teacher_keys::crypto::KeyCipher,
 };
 use sqlx::PgPool;
@@ -21,6 +22,7 @@ use sqlx::PgPool;
 const ENC: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 const KEY_A: &str = "sk-synthetic-AAAA-1111-2222-3333-aaaa";
 const KEY_B: &str = "sk-synthetic-BBBB-1111-2222-3333-bbbb";
+const KEY_NEW: &str = "sk-synthetic-NNNN-1111-2222-3333-nnnn";
 const TEACHER_KEY: &str = "sk-synthetic-TTTT-1111-2222-3333-tttt";
 
 #[derive(Default)]
@@ -288,6 +290,37 @@ async fn validation_and_duplicates_cover_teacher_keys_too(pool: PgPool) {
             StatusCode::NOT_FOUND
         );
     }
+}
+
+/// 兩個請求同時把不同項目換成同一把 key：先查重複時看不到對方未提交的更新，由資料庫的唯一限制擋下。
+#[sqlx::test]
+async fn replacing_with_a_key_another_request_is_saving_is_a_conflict(pool: PgPool) {
+    let app = build(pool.clone(), true, Arc::new(Fake::default()));
+    let a = seed_actors(&app).await;
+    let (_, first) = add(&app, &a.admin, "openai", KEY_A).await;
+    let (_, second) = add(&app, &a.admin, "openai", KEY_B).await;
+    let id = |item: &Value| item["id"].as_str().unwrap().to_owned();
+    let cipher = KeyCipher::parse(ENC).unwrap();
+    let mut other = pool.begin().await.unwrap();
+    key_store::replace(&mut other, &cipher, id(&first).parse().unwrap(), KEY_NEW)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let path = format!("{BASE}/keys/{}", id(&second));
+    let request = call(
+        &app,
+        "PUT",
+        &path,
+        Some(&a.admin),
+        Some(json!({"key": KEY_NEW})),
+    );
+    let release = async {
+        wait_until_blocked_on_lock(&pool).await;
+        other.commit().await.unwrap();
+    };
+    let ((s, e), ()) = tokio::join!(request, release);
+    assert_eq!((s, code(&e)), (StatusCode::CONFLICT, "key_already_exists"));
 }
 
 #[sqlx::test]
@@ -884,4 +917,54 @@ async fn off_topic_fallbacks_are_verified_ordered_and_replaced_as_a_whole(pool: 
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[sqlx::test]
+async fn search_keys_are_masked_role_scoped_and_not_chat_providers(pool: PgPool) {
+    let app = build(pool.clone(), true, Arc::new(Fake::default()));
+    let a = seed_actors(&app).await;
+    let (s, system) = add(&app, &a.admin, "brave_search", KEY_A).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(system["provider_name"], "Brave Search");
+    let body = json!({"provider":"google_books","key":TEACHER_KEY});
+    for cookie in [None, Some(a.student.as_str()), Some(a.outsider.as_str())] {
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/teacher/keys",
+            cookie,
+            Some(body.clone()),
+        )
+        .await;
+        assert!(matches!(
+            s,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ));
+    }
+    let (s, teacher) = call(
+        &app,
+        "POST",
+        "/api/teacher/keys",
+        Some(&a.teacher),
+        Some(body),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, mine) = call(&app, "GET", "/api/teacher/keys", Some(&a.teacher), None).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["provider"], "google_books");
+    assert!(!format!("{teacher}{mine}").contains(TEACHER_KEY));
+    assert!(!system.to_string().contains(KEY_A));
+    let (s, _) = call(
+        &app,
+        "GET",
+        "/api/teacher/keys/models?provider=google_books",
+        Some(&a.teacher),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let path = format!("/api/teacher/keys/{}/test", system["id"].as_str().unwrap());
+    let (s, _) = call(&app, "POST", &path, Some(&a.teacher), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }

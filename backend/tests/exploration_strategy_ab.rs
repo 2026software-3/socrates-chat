@@ -15,7 +15,7 @@ use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
 #[test]
-fn ab_mode_is_only_accepted_with_local_active_and_a_valid_share() {
+fn ab_mode_is_only_accepted_with_the_dynamic_experiment_and_a_valid_share() {
     assert_eq!(
         strategy_mode(None, None, false).unwrap(),
         StrategyMode::Disabled
@@ -43,7 +43,7 @@ fn ab_mode_is_only_accepted_with_local_active_and_a_valid_share() {
     );
     let error = strategy_mode(Some("ab"), None, false).unwrap_err().0;
     assert!(
-        error.contains("EXPLORATION_STRATEGY_MODE=ab") && error.contains("local-active"),
+        error.contains("EXPLORATION_STRATEGY_MODE=ab") && error.contains("dynamic-experiment"),
         "{error}"
     );
     assert!(strategy_mode(Some("semantic"), None, false).is_err());
@@ -597,7 +597,7 @@ async fn existing_conversations_still_load(pool: PgPool) {
 
 fn ab_config() -> socrates_chat_backend::config::Config {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());

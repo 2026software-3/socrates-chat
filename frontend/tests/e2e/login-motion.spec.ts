@@ -51,11 +51,48 @@ test.describe('入口的動態版', () => {
     await account(page).fill('student@example.com')
     await expect(account(page)).toHaveValue('student@example.com')
 
+    // 右上角的「返回」退回上一段，再捲到底，填好的內容還在
+    await page.getByRole('button', { name: '返回剛才的畫面' }).click()
+    await expect(entry(page)).toHaveAttribute('data-phase', 'story', { timeout: 30_000 })
+    await expect(page.locator('.entry-full')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(page.getByRole('button', { name: '前往登入' })).toBeFocused()
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 60_000 })
+    await expect(account(page)).toHaveValue('student@example.com')
+
     // 用到一半才開啟減少動態：換成靜態版，填好的內容還在
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await expect(entry(page)).toHaveAttribute('data-motion', 'still')
     await expect(account(page)).toHaveValue('student@example.com')
     await expect(account(page)).toBeInViewport()
+  })
+
+  test('按箭頭一段一段往下，最後停在登入表單', async ({ page }) => {
+    const down = page.getByRole('button', { name: '往下看下一段' })
+    const lines = page.locator('.entry-say')
+    await down.click()
+    await expect(lines.nth(0)).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await down.click()
+    await expect(lines.nth(1)).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await expect(lines.nth(0)).toHaveCSS('opacity', '0')
+
+    for (let i = 0; i < 7; i++) await down.click() // 連按就接著往後
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
+    await expect(down).toBeHidden({ timeout: 30_000 })
+    await expect(account(page)).toBeFocused({ timeout: 30_000 })
+  })
+
+  test('句點跟著游標經過頁首時，頁首不會換成紙條', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', '手機與平板沒有游標')
+    await page.evaluate(() => {
+      const root = document.querySelector('.entry')!
+      new MutationObserver(() => root.setAttribute('data-stripped', '')).observe(root, { attributeFilter: ['data-strip'] })
+    })
+    for (let i = 0; i < 30; i++) { // 等開場寫完問號，句點再慢慢跟上游標
+      await page.mouse.move(360 + (i % 2), 90)
+      await page.clock.runFor(200)
+    }
+    await expect(entry(page)).not.toHaveAttribute('data-stripped')
   })
 
   test('填到一半往回捲：表單收起時焦點跟著離開，填好的內容還在', async ({ page }) => {

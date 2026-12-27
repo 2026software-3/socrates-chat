@@ -1,36 +1,6 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { ratioPercent, stackBarProportions, stageForRound } from './scales'
-
-describe('stageForRound', () => {
-  it('maps boundary rounds according to DESIGN.md (<=0..5 clarify, 6..12 argue, >=13 challenge)', () => {
-    expect(stageForRound(-5)).toBe(1)
-    expect(stageForRound(0)).toBe(1)
-    expect(stageForRound(1)).toBe(1)
-    expect(stageForRound(5)).toBe(1)
-    expect(stageForRound(6)).toBe(2)
-    expect(stageForRound(12)).toBe(2)
-    expect(stageForRound(13)).toBe(3)
-    expect(stageForRound(25)).toBe(3)
-    expect(stageForRound(Number.NaN)).toBe(1)
-    expect(stageForRound(Number.NEGATIVE_INFINITY)).toBe(1)
-    expect(stageForRound(Number.POSITIVE_INFINITY)).toBe(3)
-  })
-
-  it('always returns a valid stage and is monotonically non-decreasing', () => {
-    fc.assert(
-      fc.property(fc.integer({ min: -100, max: 200 }), fc.integer({ min: -100, max: 200 }), (a, b) => {
-        const low = Math.min(a, b)
-        const high = Math.max(a, b)
-        const sLow = stageForRound(low)
-        const sHigh = stageForRound(high)
-        expect([1, 2, 3]).toContain(sLow)
-        expect([1, 2, 3]).toContain(sHigh)
-        expect(sLow).toBeLessThanOrEqual(sHigh)
-      }),
-    )
-  })
-})
 
 describe('stackBarProportions', () => {
   it('returns all zeros for empty, non-positive, or non-finite inputs', () => {
@@ -39,8 +9,8 @@ describe('stackBarProportions', () => {
     expect(stackBarProportions([-5, Number.NaN, Number.POSITIVE_INFINITY])).toEqual([0, 0, 0])
   })
 
-  it('produces valid percentages summing to 100 whenever any segment is positive', () => {
-    fc.assert(
+  it('produces valid percentages summing to 100 whenever any segment is positive', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }), { maxLength: 12 }),
         (values) => {
@@ -66,8 +36,8 @@ describe('stackBarProportions', () => {
     )
   })
 
-  it('preserves ordering and is invariant under positive scaling', () => {
-    fc.assert(
+  it('preserves ordering and is invariant under positive scaling', async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 0, max: 500 }), { minLength: 1, maxLength: 8 }),
         fc.integer({ min: 1, max: 100 }),
@@ -89,13 +59,13 @@ describe('stackBarProportions', () => {
 })
 
 describe('ratioPercent', () => {
-  it('stays within [0, 100] and is monotonic in part for positive totals', () => {
+  it('stays within [0, 100] and is monotonic in part for positive totals', async () => {
     expect(ratioPercent(22, 28)).toBeCloseTo((22 / 28) * 100, 6)
     expect(ratioPercent(0, 0)).toBe(0)
     expect(ratioPercent(5, 0)).toBe(0)
     expect(ratioPercent(Number.NaN, 10)).toBe(0)
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }),

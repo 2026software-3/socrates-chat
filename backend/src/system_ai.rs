@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    AppState, accounts,
+    AppState,
     ai::providers::{self, KeyCheck},
     ai::usage_api::{self, RangeQuery, UsageReport},
+    audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     classrooms::ai_settings::{Entry, FALLBACK_TARGETS, check_error, entry},
     error::ApiError,
@@ -122,7 +123,7 @@ pub(crate) struct Overview {
 }
 
 fn provider_name(id: &str) -> String {
-    providers::find(id).map_or_else(|| id.to_owned(), |p| p.name.to_owned())
+    crate::books::search_keys::name(id).unwrap_or(id).to_owned()
 }
 
 fn off_topic_model(choices: Vec<off_topic::ModelChoice>) -> Option<OffTopicModel> {
@@ -181,10 +182,7 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
         providers: providers::providers()
             .iter()
-            .map(|p| teacher_keys::ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(teacher_keys::ProviderItem::from)
             .collect(),
     })
 }
@@ -392,12 +390,13 @@ pub(crate) async fn set_model(
     let mut tx = state.pool.begin().await?;
     store::set_setting(&mut *tx, cu.user.id, primary.provider.id, &primary.model).await?;
     store::set_fallbacks(&mut tx, &fallbacks).await?;
-    accounts::audit(
-        &mut *tx,
-        cu.user.id,
-        "system_ai_model_set",
-        primary.provider.id,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::SystemAiModelSet,
+            primary.provider.id,
+        ),
     )
     .await?;
     tx.commit().await?;
@@ -422,12 +421,9 @@ pub(crate) async fn clear_model(
         let target = previous.map_or("system", |s| {
             providers::find(&s.provider).map_or("system", |p| p.id)
         });
-        accounts::audit(
-            &mut *tx,
-            cu.user.id,
-            "system_ai_model_cleared",
-            target,
-            None,
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, AuditAction::SystemAiModelCleared, target),
         )
         .await?;
     }
@@ -475,12 +471,9 @@ pub(crate) async fn set_off_topic_model(
     let primary = &choices[0];
     let mut tx = state.pool.begin().await?;
     off_topic::set_model_choices(&mut tx, cu.user.id, primary, &choices[1..]).await?;
-    accounts::audit(
-        &mut *tx,
-        cu.user.id,
-        "off_topic_model_set",
-        &primary.provider,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::OffTopicModelSet, &primary.provider),
     )
     .await?;
     tx.commit().await?;
@@ -501,12 +494,9 @@ pub(crate) async fn clear_off_topic_model(
 ) -> Result<Json<Overview>, ApiError> {
     let mut tx = state.pool.begin().await?;
     if let Some(provider) = off_topic::clear_model_choices(&mut tx).await? {
-        accounts::audit(
-            &mut *tx,
-            cu.user.id,
-            "off_topic_model_cleared",
-            &provider,
-            None,
+        audit::record(
+            &mut tx,
+            AuditEntry::new(cu.user.id, AuditAction::OffTopicModelCleared, &provider),
         )
         .await?;
     }
@@ -532,23 +522,25 @@ pub(crate) async fn add_key(
     State(state): State<AppState>,
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<SystemKeyItem>), ApiError> {
-    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
+    let provider = body.provider.as_str();
+    if crate::books::search_keys::name(provider).is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_provider",
+            "不支援這個供應商",
+        ));
+    }
     let key = teacher_keys::clean_key(&body.key)?;
     let cipher = teacher_keys::cipher(&state)?;
-    let added = store::add(&state.pool, cipher, cu.user.id, provider.id, key)
+    let mut tx = state.pool.begin().await?;
+    let added = store::add_in(&mut tx, cipher, cu.user.id, provider, key)
         .await
         .map_err(teacher_keys::add_error)?;
-    accounts::audit(
-        &state.pool,
-        cu.user.id,
-        "system_key_added",
-        provider.id,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::SystemKeyAdded, provider),
     )
     .await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(item(added, &[]))))
 }
 
@@ -570,18 +562,21 @@ pub(crate) async fn replace_key(
     let id = teacher_keys::parse_id(&raw_id)?;
     let key = teacher_keys::clean_key(&body.key)?;
     let cipher = teacher_keys::cipher(&state)?;
-    let replaced = store::replace(&state.pool, cipher, id, key)
+    let mut tx = state.pool.begin().await?;
+    let replaced = store::replace(&mut tx, cipher, id, key)
         .await
         .map_err(teacher_keys::add_error)?
         .ok_or_else(ApiError::not_found)?;
-    accounts::audit(
-        &state.pool,
-        cu.user.id,
-        "system_key_replaced",
-        &replaced.provider,
-        None,
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::SystemKeyReplaced,
+            &replaced.provider,
+        ),
     )
     .await?;
+    tx.commit().await?;
     let usage = store::usage_by_key(&state.pool, USAGE_DAYS).await?;
     Ok(Json(item(replaced, &usage)))
 }
@@ -605,7 +600,11 @@ pub(crate) async fn delete_key(
     let provider = store::delete(&mut *tx, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    accounts::audit(&mut *tx, cu.user.id, "system_key_deleted", &provider, None).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(cu.user.id, AuditAction::SystemKeyDeleted, &provider),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -635,7 +634,6 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -643,7 +641,7 @@ pub(crate) async fn test_key(
             "測試太頻繁，請稍後再試",
         ));
     }
-    let result = match state.key_verifier.verify_key(provider, key.secret()).await {
+    let result = match crate::books::search_keys::check(&state, false, &provider_id, &key).await? {
         KeyCheck::Usable => {
             store::set_status_after(&state.pool, &key, KeyStatus::Ok, None).await?;
             "usable"

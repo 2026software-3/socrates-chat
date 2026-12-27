@@ -4,6 +4,7 @@
 .entry {
   --entry-gutter: clamp(20px, 3.4vw, 56px);
   --entry-ease: cubic-bezier(.2, .7, .1, 1);
+  --entry-invert: color(from var(--color-paper-lit) srgb 1 calc(g + .045) calc(b + .04)); /* 反色會減掉墨色，先補回來，看起來才是紙色 */
   position: relative;
   min-height: 100svh;
   overflow-x: clip;
@@ -31,7 +32,7 @@
   height: 56px;
   padding-inline: max(34px, var(--entry-gutter));
   pointer-events: none;
-  transition: color .5s, height .3s;
+  transition: height .3s;
 }
 .entry-top > * { pointer-events: auto; }
 .entry-top::before {
@@ -43,12 +44,22 @@
   border-bottom: 2px solid var(--color-ink);
   transition: opacity .25s;
 }
-.entry-brand { display: flex; align-items: center; gap: 12px; font-weight: 900; font-size: 17px; letter-spacing: .06em; white-space: nowrap; }
+.entry-brand { display: flex; align-items: baseline; gap: 12px; font-weight: 900; font-size: 17px; letter-spacing: .06em; white-space: nowrap; }
 .entry-brand .entry-greek { font-size: 13px; }
+.entry:lang(zh) .entry-brand .entry-greek { translate: 0 1.5px; } /* 中文字的下緣比基線低一點，希臘文跟著往下對齊 */
 .entry-actions { display: flex; align-items: center; gap: 12px; }
 .entry-actions label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .entry-actions select { height: 44px; padding-inline: 6px; border: 0; background: transparent; color: inherit; font-size: 15px; }
 .entry-actions option { background: var(--color-surface); color: var(--color-ink); }
+.entry :is(.entry-toggle, .entry-cue, .entry-actions select) { cursor: pointer; }
+.entry-lang { position: relative; }
+.entry-lang > svg { display: none; }
+/* 手機：語言選單收成地球圖示，點了還是同一份選單；西文的名稱與按鈕才放得下 */
+@media (max-width: 699px) {
+  .entry-actions { gap: 0; }
+  .entry-actions select { width: 44px; padding: 0; appearance: none; color: transparent; }
+  .entry-lang > svg { position: absolute; inset: 0; display: block; width: 20px; height: 20px; margin: auto; pointer-events: none; }
+}
 .entry-toggle {
   position: relative;
   min-width: 64px;
@@ -92,39 +103,65 @@
 .entry-who { display: block; font-size: 15px; font-weight: 400; line-height: 1.5; letter-spacing: .04em; }
 .entry-who .entry-greek { margin-right: .6em; font-size: 13px; }
 
+html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { background: var(--color-ink); }
+
 /* ==== 動態版：一張固定的畫面，由捲動推進 ==== */
 .entry[data-motion='moving'] {
   color: var(--color-paper-lit);
 
   &:is([data-lit], [data-phase='login']:not([data-ready])) { color: var(--color-ink); }
-  .entry-stage { position: fixed; inset: 0; overflow: clip; background: var(--color-ink); touch-action: pan-y; } /* 左右拖是帶著句點走，上下滑還是捲動 */
+  /* 手機網址列收合時畫面會晚一步變高，所以一開始就鋪到最高，後面的底色也一致 */
+  .entry-stage { position: fixed; inset: 0 0 auto; height: 100lvh; overflow: clip; background: var(--color-ink); touch-action: pan-y; } /* 左右拖是帶著句點走，上下滑還是捲動 */
+  &:not([data-lit], [data-phase='login']:not([data-ready])) { background: var(--color-ink); }
   &:is([data-lit], [data-phase='login']:not([data-ready])) .entry-stage { background: var(--color-paper); }
+  --entry-bar: calc(100lvh - 100svh); /* 網址列的高 */
   .entry-track { height: 1050vh; }
-  .entry-view { position: absolute; inset: 0 0 auto; height: 100lvh; opacity: 0; transition: opacity .5s; } /* 手機網址列收合時，畫面不伸縮 */
+  .entry-view { position: absolute; inset: 0 0 auto; height: 100%; opacity: 0; transition: opacity .5s; }
   .entry-view canvas { display: block; width: 100%; height: 100%; }
   &[data-drawn] .entry-view { opacity: 1; }
   &[data-phase='login']:not([data-ready]) .entry-story { visibility: hidden; }
 
-  .entry-plate { position: fixed; z-index: 8; inset: 14px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); pointer-events: none; transition: border-color .4s; }
+  /* 高度照網址列收起後算，不跟著可視範圍跳；網址列收起時下緣自然露出來 */
+  .entry-plate { --edge: 14px; position: fixed; z-index: 8; inset: var(--edge) var(--edge) auto; height: calc(100lvh - 2 * var(--edge)); border: 1px solid color-mix(in srgb, currentColor 28%, transparent); pointer-events: none; transition: border-color .4s; }
 
   .entry-top { height: 72px; margin-top: 12px; }
   .entry-top::before { opacity: 0; }
   &[data-strip] .entry-top { height: 56px; margin-top: 0; }
   &[data-strip] .entry-top::before { opacity: 1; }
-  &:not([data-lit]) .entry-actions { background: var(--color-ink); } /* 圓點張開經過時，按鈕仍看得清楚 */
-  &[data-phase='end'] .entry-toggle { visibility: hidden; }
+  /* 銅版上頁首不加底：句點經過時，字自動反成墨色 */
+  &:not([data-lit], [data-phase='login']:not([data-ready])) .entry-top {
+    mix-blend-mode: difference;
+    color: var(--entry-invert);
+    :is(.entry-toggle, .entry-actions select):focus-visible { outline-color: var(--entry-invert); }
+  }
 
   .entry-beat { position: absolute; opacity: 0; }
   .entry-hero, .entry-cue { opacity: 1; }
+  .entry-hero { mix-blend-mode: difference; color: var(--entry-invert); } /* 和頁首一樣，句點經過時字反成墨色 */
   .entry-hero > * { animation: entry-rise 1.1s var(--entry-ease) both; }
   .entry-hero > p { animation-delay: .16s; }
-  .entry-hero, .entry-say { left: max(34px, var(--entry-gutter)); top: 50%; width: min(600px, 44vw); translate: 0 -50%; }
+  .entry-hero, .entry-say { left: max(34px, var(--entry-gutter)); top: 50svh; width: min(600px, 44vw); translate: 0 -50%; }
   .entry-hero h2 { font-size: var(--entry-title); line-height: 1.3; }
   .entry-hero p { max-width: 25em; margin-top: 16px; font-size: clamp(16px, 1.25vw, 19px); }
   .entry-say { font-size: var(--entry-line); }
   .entry-say[data-who='socrates'] { color: var(--color-chalk-lit); }
-  .entry-cue, .entry-sample { left: max(34px, var(--entry-gutter)); bottom: 40px; font-size: 15px; }
-  :is(.entry-cue span, .entry-sample) { padding: 2px 8px; margin-left: -8px; background: var(--color-ink); color: var(--color-paper); }
+  /* 一顆小句點，裡面的箭頭重複往下走；按了就捲到下一段 */
+  .entry-cue {
+    left: max(34px, var(--entry-gutter));
+    bottom: calc(var(--entry-bar) + 40px);
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    overflow: clip;
+    border: 1px solid var(--color-ink);
+    border-radius: 50%;
+    background: var(--color-paper-lit);
+    color: var(--color-ink);
+  }
+  .entry-cue svg { width: 22px; height: 22px; animation: entry-down 1.8s ease-in-out infinite; }
+  .entry-cue:hover { background: var(--color-paper); }
+  .entry-cue:focus-visible { outline: 2px solid var(--color-chalk-lit); outline-offset: 3px; }
   .entry-full { inset: 12vh 0 auto; display: grid; justify-items: center; padding-inline: var(--entry-gutter); color: var(--color-ink); }
   .entry-full h2 { padding: 14px 34px 18px; border: 1px solid var(--color-ink); background: var(--color-paper-lit); font-size: clamp(28px, 3.1vw, 50px); line-height: 1.45; text-align: center; }
   .entry-full br { display: none; }
@@ -186,10 +223,10 @@
     .entry-top { height: 56px; margin-top: 8px; padding-inline: max(28px, env(safe-area-inset-left)) max(28px, env(safe-area-inset-right)); }
     &[data-strip] .entry-top { height: 48px; margin-top: 0; }
     .entry-brand .entry-greek { display: none; }
-    .entry-plate { inset: 8px; }
+    .entry-plate { --edge: 8px; }
     .entry-hero, .entry-say { left: max(28px, env(safe-area-inset-left)); width: 40vw; }
     .entry-hero p { max-width: 22em; margin-top: 8px; font-size: 15px; line-height: 1.6; }
-    .entry-cue, .entry-sample { left: max(28px, env(safe-area-inset-left)); bottom: 18px; }
+    .entry-cue { left: max(28px, env(safe-area-inset-left)); bottom: calc(var(--entry-bar) + 18px); width: 44px; height: 44px; }
     .entry-full { top: 60px; }
     .entry-full h2 { padding: 6px 22px 8px; font-size: 22px; }
     .entry-login { width: 53vw; padding: 52px max(28px, env(safe-area-inset-right)) 16px 0; }
@@ -212,20 +249,17 @@
     --entry-title: clamp(33px, 11.2vw, 54px);
     --entry-line: clamp(27px, 7.8vw, 38px);
     &:not(:lang(zh)) {
-      --entry-title: clamp(23px, 6.9vw, 44px);
+      --entry-title: clamp(21px, 6.5vw, 44px);
       --entry-line: clamp(23px, 6.4vw, 32px);
     }
-    .entry-top { padding-inline: 24px; }
-    &:not(:lang(zh)) :is(.entry-brand, .entry-toggle, .entry-actions select) { font-size: 15px; }
-    .entry-top { gap: 8px; }
-    .entry-actions { gap: 6px; }
-    .entry-actions select { padding-inline: 0; }
+    .entry-top { gap: var(--entry-gap, 8px); padding-inline: var(--entry-side, 24px); }
+    &:not(:lang(zh)) :is(.entry-brand, .entry-toggle) { font-size: 15px; }
     .entry-brand .entry-greek { display: none; }
     .entry-hero { inset: 92px 24px auto; width: auto; }
     .entry-hero h2 { line-height: 1.28; }
     .entry-hero p { margin-top: 10px; font-size: 16px; }
     .entry-say { left: 24px; right: 24px; width: auto; }
-    .entry-cue, .entry-sample { left: 24px; bottom: 30px; }
+    .entry-cue { left: 24px; bottom: calc(var(--entry-bar) + max(30px, env(safe-area-inset-bottom))); }
     .entry-full { top: 84px; }
     .entry-full h2 { padding-inline: 24px; font-size: var(--entry-line); }
     .entry-full br { display: inline; }
@@ -245,7 +279,19 @@
     }
   }
 }
+/* 最窄的手機（320px）：讓出兩側與間距 */
+@media (max-width: 349px) {
+  .entry { --entry-gap: 0px; --entry-side: 20px; }
+  .entry .entry-toggle { min-width: 44px; padding-inline: 0; }
+  .entry-toggle::after { inset-inline: 0; }
+}
 @keyframes entry-rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes entry-down {
+  0%, 60% { transform: none; }
+  78% { transform: translateY(36px); animation-timing-function: step-end; }
+  79% { transform: translateY(-36px); }
+  100% { transform: none; }
+}
 
 /* 登入畫面指到建築時的小牌 */
 .entry-tag {
@@ -274,8 +320,7 @@
   .entry-hero p { max-width: 34em; margin: 16px auto 0; font-size: clamp(16px, 1.25vw, 19px); }
   :is(.entry-cue, .entry-view, .entry-plate, .entry-tag, .entry-track, .entry-hero br, .entry-say br, .entry-full br) { display: none; }
   .entry-talk, .entry-full, .entry-places { max-width: 760px; margin: 72px auto 0; padding-inline: var(--entry-gutter); }
-  .entry-sample { font-size: 14px; color: var(--color-ink-soft); }
-  .entry-talk ol { display: grid; gap: 20px; margin-top: 12px; }
+  .entry-talk ol { display: grid; gap: 20px; }
   .entry-say { max-width: 80%; font-size: 22px; }
   .entry-say[data-who='socrates'] { padding-left: 12px; border-left: 1.5px solid var(--color-chalk); color: var(--color-chalk-deep); }
   .entry-say[data-who='you'] { justify-self: end; padding-right: 12px; border-right: 1.5px solid var(--color-ink); text-align: right; }
@@ -286,15 +331,12 @@
   .entry-login { display: grid; place-items: center; margin-top: 72px; padding: 80px var(--entry-gutter); border-top: 1px solid var(--color-ink); scroll-margin-top: 54px; }
 
   @media (max-width: 759px) {
-    .entry-top { padding-inline: 24px; }
+    .entry-top { gap: var(--entry-gap, 8px); padding-inline: var(--entry-side, 24px); }
     .entry-brand .entry-greek { display: none; }
     .entry-hero { padding: 84px 24px 0; }
     .entry-hero h2 { font-size: clamp(31px, 9.4vw, 54px); }
     &:not(:lang(zh)) .entry-hero h2 { font-size: clamp(23px, 6.9vw, 44px); }
-    &:not(:lang(zh)) :is(.entry-brand, .entry-toggle, .entry-actions select) { font-size: 15px; }
-    .entry-top { gap: 8px; }
-    .entry-actions { gap: 6px; }
-    .entry-actions select { padding-inline: 0; }
+    &:not(:lang(zh)) :is(.entry-brand, .entry-toggle) { font-size: 15px; }
     .entry-hero h2 br { display: inline; }
     &:lang(zh) .entry-say br { display: inline; }
     .entry-login { padding-block: 48px; }

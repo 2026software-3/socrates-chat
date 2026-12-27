@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/logs.rs"]
+mod logs;
 
 mod accounts;
 mod activity_inactive_topic;

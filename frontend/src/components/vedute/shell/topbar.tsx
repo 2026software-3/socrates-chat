@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, Menu } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
+import { PointsBalance } from '@/components/vedute/points-balance'
 import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 import type { Me } from '@/lib/types'
@@ -108,7 +109,7 @@ export function Topbar({
         {role === 'student' && points !== undefined && points !== null && (
           <div className="hidden items-baseline gap-1.5 whitespace-nowrap md:inline-flex">
             <span className="type-note text-ink-soft">{t('shell.points.label')}</span>
-            <span className="type-body-strong text-ochra tabular-nums">{points.toLocaleString(lang)}</span>
+            <span className="type-body-strong text-ochra tabular-nums"><PointsBalance value={points} format={(value) => value.toLocaleString(lang)} /></span>
           </div>
         )}
 

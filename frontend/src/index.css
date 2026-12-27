@@ -3,6 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/noto-serif-tc";
 @import "@fontsource/gfs-didot/greek-400.css";
+@import "./styles/ui-font.css";
 @import "@fontsource/im-fell-english-sc/400.css";
 @import "@fontsource/im-fell-english/400-italic.css";
 @import "./styles/tokens.css";

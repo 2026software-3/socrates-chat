@@ -3,6 +3,7 @@ import { buildAgora, building } from './agora'
 import { places, road, sites } from './plan'
 import { modeOf } from './layout'
 import { rail } from './camera'
+import { framing } from './framing'
 
 const triangles = (geometry: BufferGeometry) => geometry.getAttribute('position').count / 3
 
@@ -53,6 +54,21 @@ it.each([
   [844, 390, 'low'], [667, 375, 'low'],
 ])('lays out %i × %i as %s', (width, height, mode) => {
   expect(modeOf(width, height)).toBe(mode)
+})
+
+it.each([
+  ['Galaxy S23', 360, 725, 669], ['Galaxy Tab S9', 800, 1186, 1106], ['Galaxy Tab S9 landscape', 1280, 706, 626],
+  ['small phone', 320, 640, 560], ['iPhone landscape', 844, 390, 340], ['desktop', 1440, 900, 900],
+])('keeps the lowest building in view while the address bar is showing: %s', (_name, width, height, visible) => {
+  const { south } = buildAgora()
+  south.computeBoundingBox()
+  const z = south.boundingBox!.max.z
+  const { map, unit } = framing({ width, height, visible, mode: modeOf(width, visible), formTop: visible / 2 })
+  // 地面上離鏡頭中心 z 的一點，落在畫面上多高
+  const distance = Math.hypot(map.py, map.pz - map.tz), sin = map.py / distance, cos = (map.pz - map.tz) / distance
+  const bottom = height * (0.5 - map.oy) + (unit * z * sin * distance) / (distance - z * cos)
+  expect(bottom).toBeLessThan(visible - 12)
+  expect(bottom).toBeGreaterThan(visible * 0.85)
 })
 
 it('moves the camera through every stop without overshooting', () => {

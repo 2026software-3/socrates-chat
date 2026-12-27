@@ -6,7 +6,7 @@
 
 ## 本地新模式
 
-- 本地使用 `EXPLORATION_MODE=local-active`，直接啟用自主收尾，無須先開 shadow。
+- 本地使用 `EXPLORATION_MODE=dynamic-experiment`（2026-12-27 前叫 `local-active`），直接啟用自主收尾，無須先開 shadow。
   預設仍為 legacy；既有 shadow 是相容模式，不是此次本地測試前置。
 - 僅對啟用後新建的對話保存本地規則／prompt／參數快照；不轉換舊題目、對話、刻度或評分結果。
   舊對話維持原模式。本地版本 `addc-local-v0.2.3` 與原 shadow 分開保存。

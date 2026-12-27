@@ -14,6 +14,7 @@ use crate::{
     AppState, achievements,
     ai::job_store,
     ai::{AiError, AiRequest, ChatRole, ChatTurn, collect_background},
+    audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     error::ApiError,
     observability::diagnostics::AiActivity,
@@ -304,30 +305,6 @@ fn checked_points(value: i64) -> Result<i32, ApiError> {
     Ok(value as i32)
 }
 
-async fn audit(
-    tx: &mut Transaction<'_, Postgres>,
-    actor: Uuid,
-    action: &str,
-    id: &str,
-    old: Option<&AchievementView>,
-    new: &AchievementView,
-    unlocked: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO audit_logs (actor_id, action, target_email, item_count, old_value, new_value)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(actor)
-    .bind(action)
-    .bind(id)
-    .bind(unlocked as i32)
-    .bind(old.map(|v| serde_json::to_value(v).expect("view serializes")))
-    .bind(serde_json::to_value(new).expect("view serializes"))
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 /// 管理者查看所有成就（含停用者）。
 #[utoipa::path(
     get,
@@ -533,14 +510,11 @@ pub(crate) async fn create(
     let view = load(&mut tx, &b.id, false)
         .await?
         .ok_or(ApiError::internal())?;
-    audit(
+    audit::record(
         &mut tx,
-        cu.user.id,
-        "achievement_created",
-        &b.id,
-        None,
-        &view,
-        unlocked,
+        AuditEntry::new(cu.user.id, AuditAction::AchievementCreated, &b.id)
+            .item_count(unlocked)
+            .values(None, &view),
     )
     .await?;
     tx.commit().await?;
@@ -925,14 +899,11 @@ pub(crate) async fn update(
     } else {
         0
     };
-    audit(
+    audit::record(
         &mut tx,
-        cu.user.id,
-        "achievement_updated",
-        &id,
-        Some(&before),
-        &after,
-        unlocked,
+        AuditEntry::new(cu.user.id, AuditAction::AchievementUpdated, &id)
+            .item_count(unlocked)
+            .values(Some(&before), &after),
     )
     .await?;
     tx.commit().await?;

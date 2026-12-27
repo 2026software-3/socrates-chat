@@ -1,4 +1,4 @@
-:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast, .vedute-stage-scale) {
+:where(.vedute-button, .vedute-switch, .vedute-input, .vedute-tab, .vedute-toast) {
   --vedute-motion: 320ms cubic-bezier(.2, .7, .2, 1);
   --vedute-fade: 250ms ease;
 }
@@ -249,21 +249,22 @@ textarea.vedute-input {
   @apply field-sizing-fixed resize-y;
 }
 
-/* Dialogue widths and side rules follow the Dialogue specification. */
+/* Dialogue widths and side rules follow the Dialogue specification; the speaker line sits outside the tint. */
 .vedute-dialogue-bubble {
   max-width: min(84%, --spacing(140));
 }
 
-.vedute-dialogue-bubble[data-speaker="student"] {
+.vedute-dialogue-bubble[data-speaker="student"] > .vedute-dialogue-text {
   border-inline-end: var(--stroke-emphasis) solid var(--color-ink-faint);
+  background: color-mix(in srgb, var(--color-paper-deep) 25%, var(--color-surface));
 }
 
-.vedute-dialogue-bubble[data-speaker="socrates"] {
+.vedute-dialogue-bubble[data-speaker="socrates"] > .vedute-dialogue-text {
   border-inline-start: --spacing(0.75) solid var(--color-caeruleum);
   background: color-mix(in srgb, var(--color-caeruleum-wash) 50%, var(--color-surface));
 }
 
-.vedute-dialogue-bubble[data-current] {
+.vedute-dialogue-bubble[data-current] > .vedute-dialogue-text {
   border-inline-start-color: var(--color-chalk);
   background: var(--color-caeruleum-wash);
 }
@@ -483,38 +484,6 @@ textarea.vedute-dialogue-input {
   @apply type-body;
 }
 
-.vedute-stage-scale {
-  @apply m-0 flex list-none items-start p-0;
-}
-
-/* 段落之間的空隙算在各段的內距裡，滑過時不會落在縫隙、來回收放。 */
-.vedute-stage-step {
-  @apply flex w-6.5 flex-col gap-1 overflow-hidden pr-1.5;
-  transition: width var(--vedute-motion);
-}
-
-.vedute-stage-step:last-child {
-  @apply w-5 pr-0;
-}
-
-.vedute-stage-step-label {
-  @apply whitespace-nowrap opacity-0;
-  transition: opacity var(--vedute-fade);
-}
-
-.vedute-stage-scale:not(:has(> :hover)) > [data-state="current"],
-.vedute-stage-step:hover {
-  @apply w-19.5;
-
-  &:last-child {
-    @apply w-18;
-  }
-
-  & > .vedute-stage-step-label {
-    @apply opacity-100;
-  }
-}
-
 .vedute-status-chip {
   @apply type-note h-auto rounded-sm px-2 py-0;
 }
@@ -616,8 +585,6 @@ textarea.vedute-dialogue-input {
   .vedute-input,
   .vedute-tab,
   .vedute-tab::after,
-  .vedute-stage-step,
-  .vedute-stage-step-label,
   .vedute-select-chevron,
   .vedute-select-item::before {
     transition: none;

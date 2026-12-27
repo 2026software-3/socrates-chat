@@ -14,7 +14,7 @@ const openEntry = async (route = '/login', lang?: 'en' | 'es') => {
 it('introduces the product before the login form', async () => {
   expect(await openEntry()).toHaveTextContent('問題是他的，句點由你落下')
   const talk = screen.getByRole('region', { name: '示意對話' })
-  expect(within(talk).getByText('示意對話')).toBeInTheDocument()
+  expect(within(talk).queryByText('示意對話')).not.toBeInTheDocument()
   expect(within(talk).getAllByRole('listitem').map((line) => line.textContent)).toEqual([
     expect.stringMatching(/你.*勇敢就是不怕。/),
     expect.stringMatching(/蘇格拉底.*不知道危險的人，也算勇敢嗎？/),

@@ -9,11 +9,11 @@ use axum::{
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    AppState, accounts,
+    AppState,
+    audit::{self, AuditAction, AuditEntry},
     auth::RequireAdmin,
     error::{ApiError, ErrorBody},
     voice::admin_nodes::is_internal_host,
@@ -198,6 +198,7 @@ fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
     ))
 }
 
+/// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 fn clean_url(raw: &str) -> Result<String, ApiError> {
     let url = raw.trim();
     let parsed = Url::parse(url)
@@ -217,7 +218,7 @@ fn clean_url(raw: &str) -> Result<String, ApiError> {
             "節點網址必須是內網位址或內部主機名稱",
         ));
     }
-    Ok(url.to_string())
+    Ok(parsed.into())
 }
 
 /// 語音節點（session）的明文 `http://` 只限本機與 tailnet 位址。
@@ -249,14 +250,8 @@ fn name_taken(e: sqlx::Error) -> ApiError {
 }
 
 /// 稽核的對象：節點 `id` 與名稱（不含網址）。
-async fn audit(
-    conn: &mut PgConnection,
-    actor: Uuid,
-    action: &str,
-    id: Uuid,
-    name: &str,
-) -> Result<(), sqlx::Error> {
-    accounts::audit(conn, actor, action, &format!("{id} {name}"), None).await
+fn audit_target(id: Uuid, name: &str) -> String {
+    format!("{id} {name}")
 }
 
 #[utoipa::path(
@@ -310,12 +305,13 @@ pub(crate) async fn create(
     .fetch_one(&mut *tx)
     .await
     .map_err(name_taken)?;
-    audit(
+    audit::record(
         &mut tx,
-        cu.user.id,
-        "voice_service_node_create",
-        row.0,
-        &name,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::VoiceServiceNodeCreate,
+            &audit_target(row.0, &name),
+        ),
     )
     .await?;
     tx.commit().await?;
@@ -432,7 +428,15 @@ pub(crate) async fn update(
     .await
     .map_err(name_taken)?;
     let row = row.ok_or_else(ApiError::not_found)?;
-    audit(&mut tx, cu.user.id, "voice_service_node_update", id, &row.1).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::VoiceServiceNodeUpdate,
+            &audit_target(id, &row.1),
+        ),
+    )
+    .await?;
     tx.commit().await?;
     let (node, token_set) = node_of(row).ok_or_else(ApiError::not_found)?;
     // 網址或密鑰改了：忘掉舊的連線狀態（例如因密鑰被拒而標記的不健康）
@@ -471,7 +475,15 @@ pub(crate) async fn remove(
             .fetch_optional(&mut *tx)
             .await?;
     let (name, kind) = row.ok_or_else(ApiError::not_found)?;
-    audit(&mut tx, cu.user.id, "voice_service_node_delete", id, &name).await?;
+    audit::record(
+        &mut tx,
+        AuditEntry::new(
+            cu.user.id,
+            AuditAction::VoiceServiceNodeDelete,
+            &audit_target(id, &name),
+        ),
+    )
+    .await?;
     tx.commit().await?;
     if let Some(kind) = Kind::parse(&kind) {
         state.voice_service_nodes.forget((kind, NodeId::Db(id)));

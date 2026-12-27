@@ -173,7 +173,7 @@ pub async fn upsert_user(
 }
 
 pub async fn create_session(
-    pool: &PgPool,
+    conn: impl sqlx::PgExecutor<'_>,
     user_id: Uuid,
     token_hash: &[u8],
 ) -> Result<Session, sqlx::Error> {
@@ -183,7 +183,7 @@ pub async fn create_session(
     )
     .bind(user_id)
     .bind(token_hash)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
 }
 
@@ -352,7 +352,7 @@ pub enum LinkOutcome {
 /// 信箱已屬於別的帳號、是教師名單或 `ADMIN_EMAILS` 的信箱時一律拒絕：
 /// 否則之後用 Google 登入會讓學號帳號多出教師或管理者權限，或搶走別人的帳號。
 pub async fn link_google(
-    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
     user_id: Uuid,
     google_sub: &str,
     email: &str,
@@ -362,11 +362,10 @@ pub async fn link_google(
     if admin_emails.contains(&email) {
         return Ok(LinkOutcome::InUse);
     }
-    let mut tx = pool.begin().await?;
     let is_student: Option<bool> =
         sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
             .bind(user_id)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
     if is_student != Some(true) {
         return Ok(LinkOutcome::NotStudent);
@@ -378,7 +377,7 @@ pub async fn link_google(
     .bind(user_id)
     .bind(&email)
     .bind(google_sub)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
     if taken {
         return Ok(LinkOutcome::InUse);
@@ -387,20 +386,22 @@ pub async fn link_google(
         .bind(user_id)
         .bind(&email)
         .bind(google_sub)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    tx.commit().await?;
     Ok(LinkOutcome::Linked)
 }
 
 /// 取消連結：清除信箱與 Google 帳號，學號與密碼照舊可登入。回傳是否為學號帳號。
-pub async fn unlink_google(pool: &PgPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
+pub async fn unlink_google(
+    conn: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "UPDATE users SET email = NULL, google_sub = NULL, updated_at = now()
          WHERE id = $1 AND student_id IS NOT NULL",
     )
     .bind(user_id)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(r.rows_affected() == 1)
 }
@@ -695,6 +696,18 @@ pub async fn set_password(
     password_hash: &str,
     must_change: bool,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    set_password_in(&mut tx, user_id, password_hash, must_change).await?;
+    tx.commit().await
+}
+
+/// 同 [`set_password`]，用呼叫端的交易，讓稽核紀錄一起提交。
+pub async fn set_password_in(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    password_hash: &str,
+    must_change: bool,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE users SET password_hash = $2, must_change_password = $3, updated_at = now()
          WHERE id = $1",
@@ -702,17 +715,15 @@ pub async fn set_password(
     .bind(user_id)
     .bind(password_hash)
     .bind(must_change)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     if !must_change {
         sqlx::query("UPDATE sessions SET must_change_password = false WHERE user_id = $1")
             .bind(user_id)
-            .execute(pool)
+            .execute(&mut *conn)
             .await?;
     }
-    let mut conn = pool.acquire().await?;
-    clear_login_failures_of_user(&mut conn, user_id).await?;
-    Ok(())
+    clear_login_failures_of_user(&mut *conn, user_id).await
 }
 
 /// 刪除使用者的 session；`keep` 指定要保留的那一個（改密碼時保留目前登入）。
@@ -808,7 +819,7 @@ pub async fn bootstrap_admins(
 }
 
 pub async fn create_password_session(
-    pool: &PgPool,
+    conn: impl sqlx::PgExecutor<'_>,
     user_id: Uuid,
     token_hash: &[u8],
 ) -> Result<Session, sqlx::Error> {
@@ -819,7 +830,7 @@ pub async fn create_password_session(
     )
     .bind(user_id)
     .bind(token_hash)
-    .fetch_one(pool)
+    .fetch_one(conn)
     .await
 }
 

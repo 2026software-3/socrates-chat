@@ -269,7 +269,7 @@
 .vedute-area-tab {
   position: relative;
 }
-.vedute-area-tab[aria-current="page"]::after {
+.vedute-area-tab::after {
   content: '';
   position: absolute;
   left: 0;
@@ -277,9 +277,18 @@
   bottom: -1px;
   height: 2px;
   background-color: var(--color-chalk);
+  transform-origin: left;
+  scale: 0 1;
+  transition: scale 0.32s var(--vedute-ease);
+}
+.vedute-area-tab[aria-current="page"]::after {
+  scale: 1 1;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .vedute-area-tab::after {
+    transition: none;
+  }
   .vedute-inscription [data-glyph] {
     animation: none;
   }

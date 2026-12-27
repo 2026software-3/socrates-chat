@@ -696,7 +696,7 @@ async fn end_conversation_as(
             .unwrap();
     assert_eq!(
         mode.as_deref(),
-        dynamic.then_some("local_active"),
+        dynamic.then_some("dynamic"),
         "對話的維度模式與測試設定不符"
     );
     seed_student_message(pool, &conv, "我的想法").await;

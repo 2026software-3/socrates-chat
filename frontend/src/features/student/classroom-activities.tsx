@@ -9,7 +9,6 @@ import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/director
 import { Field } from '@/components/vedute/field'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Meta } from '@/components/vedute/meta'
-import { StageScale } from '@/components/vedute/stage-scale'
 import { Stamp } from '@/components/vedute/stamp'
 import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
@@ -39,7 +38,7 @@ export function ClassroomActivities({
   )
   const classroom = activities[0]
   const hasConversations = activities.some((activity) => activity.topics.some((topic) => topic.conversation_id))
-  // 只用本人對話的第一頁補足確實配對到的階段。缺資料的題目仍以 Catalog 進度呈現。
+  // 只用本人對話的第一頁補足確實配對到的回合數。缺資料的題目仍以 Catalog 進度呈現。
   const { data: progress } = useFetch<Page<Conversation>>(hasConversations ? `/api/conversations?language=${lang}` : null)
   useEffect(() => {
     if (startError) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
@@ -119,10 +118,6 @@ export function ClassroomActivityList({
     return progress?.activity_id === activity.id && progress.topic_id === topic.topic_id ? progress : undefined
   }
 
-  function stageScale(progress: Conversation) {
-    return <StageScale stage={progress.stage} labels={[t('chat.stage.1'), t('chat.stage.2'), t('chat.stage.3')]} ariaLabel={t('chat.stage.label')} />
-  }
-
   function dateLabel(status: StudentActivityStatus, date: string) {
     const short = formatShortDate(date, lang, now)
     if (status === 'upcoming') return t('student.activities.opensAt', { date: short })
@@ -166,7 +161,6 @@ export function ClassroomActivityList({
                     {progress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: progress.turn_count })} />}
                   </>
                 }
-                trailing={progress && active ? stageScale(progress) : null}
                 actions={mainTopic ? (
                   <TopicButton activity={activity} topic={mainTopic} mode={mode} {...commands} />
                 ) : upcoming ? <Button variant="quiet" disabled><Lock aria-hidden />{label}</Button> : null}
@@ -184,7 +178,6 @@ export function ClassroomActivityList({
                         {topic.title_pending && <InfoHint kind="warn" label={t('common.hint.warn')}>{t('admin.dimensions.translationPending')}</InfoHint>}
                         {topicProgress && <Meta variant="bibliographic" icon={MessageSquare} value={t('student.activities.round', { count: topicProgress.turn_count })} />}
                       </div>
-                      {active && topicProgress ? stageScale(topicProgress) : null}
                       {!upcoming && <TopicButton activity={activity} topic={topic} mode={mode} {...commands} />}
                     </li>
                     )

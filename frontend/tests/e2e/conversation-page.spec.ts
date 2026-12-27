@@ -18,21 +18,90 @@ async function sendWithKeyboard(page: Page, text: string) {
 
 test.beforeEach(async ({ loginAs }) => loginAs('student'))
 
-test('normal conversation shows the responsive workspace and keyboard controls', async ({ page }, testInfo) => {
+for (const ended of [false, true]) {
+  test(`dialogue keeps short and multiline messages on their side with left-aligned text (${ended ? 'review' : 'active'})`, async ({ page }) => {
+    if (ended) await page.evaluate(() => sessionStorage.setItem('dialogue-alignment', 'ended'))
+    await page.goto('/conversations/dialogue-alignment')
+    const log = page.getByRole('log')
+    await expect(log.getByText(/但如果創作者/)).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '訊息輸入' })).toHaveCount(ended ? 0 : 1)
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const speaker of ['socrates', 'student']) {
+      const student = speaker === 'student'
+      const messages = log.locator(`[data-role] [data-speaker="${speaker}"]`)
+      const short = messages.first()
+      const long = messages.nth(1)
+      for (const bubble of [short, long]) {
+        const box = await bubble.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          const row = el.closest('[data-role]')!
+          const bounds = row.getBoundingClientRect()
+          const button = row.querySelector('button')?.getBoundingClientRect()
+          return {
+            left: rect.left - bounds.left, right: bounds.right - rect.right,
+            width: rect.width, limit: Math.min(bounds.width * 0.84, 560),
+            align: getComputedStyle(el.querySelector('p')!).textAlign,
+            fits: el.scrollWidth <= el.clientWidth && row.scrollWidth <= row.clientWidth,
+            clear: !button || button.right <= rect.left || button.left >= rect.right,
+          }
+        })
+        expect(student ? box.right : box.left).toBeCloseTo(0, 0)
+        expect.soft(box.width).toBeLessThanOrEqual(box.limit + 1)
+        expect(box.fits).toBe(true)
+        expect(box.clear).toBe(true)
+        expect.soft(box.align).toMatch(/^(left|start)$/)
+      }
+      expect((await short.boundingBox())!.width).toBeLessThan((await long.boundingBox())!.width)
+      const lines = await long.locator('p').evaluate(p => {
+        const range = document.createRange()
+        range.selectNodeContents(p)
+        return [...range.getClientRects()].filter(r => r.width > 0).map(r => r.left)
+      })
+      expect(lines.length).toBeGreaterThan(4)
+      expect.soft(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1)
+      // 說話者那行在底色區塊外的上方，底色與側線只包住正文
+      const tint = long.locator('.vedute-dialogue-text')
+      await expect(long).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(tint).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const speakerLine = await long.getByText(student ? 'DISC.' : 'INTER.', { exact: true }).boundingBox()
+      expect(speakerLine!.y + speakerLine!.height).toBeLessThanOrEqual((await tint.boundingBox())!.y)
+      if (student) {
+        const label = long.getByText('DISC.', { exact: true })
+        expect(await label.evaluate(el => {
+          const row = el.parentElement!
+          return row.getBoundingClientRect().right - row.lastElementChild!.getBoundingClientRect().right
+        })).toBeCloseTo(0, 0)
+      }
+    }
+    // 寬度只受欄寬上限限制：放得進上限的短句與標記不提早折行
+    for (const bubble of await log.locator('[data-role] [data-speaker]').all()) {
+      const size = await bubble.evaluate((el: HTMLElement) => {
+        const limit = Math.min(el.closest('[data-role]')!.getBoundingClientRect().width * 0.84, 560)
+        const width = el.getBoundingClientRect().width
+        el.style.cssText = 'width: max-content; max-width: none; flex-shrink: 0'
+        const natural = el.getBoundingClientRect().width
+        el.style.cssText = ''
+        return { width, expected: Math.min(natural, limit) }
+      })
+      expect.soft(Math.abs(size.width - size.expected)).toBeLessThan(2)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await log.locator('[data-speaker="student"]').last().scrollIntoViewIfNeeded()
+    await expectNoA11yViolations(page)
+    await expectScreenshot(page, ended ? 'dialogue-alignment-review.png' : 'dialogue-alignment-active.png')
+  })
+}
+
+test('normal conversation shows the responsive workspace and keyboard controls', async ({ page }) => {
   await page.goto('/conversations/dialogue-normal')
   const log = page.getByRole('log')
   await expect(log).toHaveCSS('scrollbar-width', 'none')
   await expect(page.getByRole('banner').getByText('對話', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '電車難題' })).toHaveCount(1)
   await expect(log.getByText('待回答')).toHaveCount(1)
-  const desktop = testInfo.project.name === 'desktop'
-  const scale = page.locator(`[data-vedute-stage-scale][data-variant="${desktop ? 'full' : 'compact'}"]`)
-  await expect(scale).toBeVisible()
-  if (!desktop) {
-    const round = (await page.getByText(/^回合：/).boundingBox())!
-    const stage = (await scale.getByText('釐清').boundingBox())!
-    expect(Math.abs(round.y + round.height / 2 - stage.y - stage.height / 2)).toBeLessThanOrEqual(0.5)
-  }
+  await expect(page.locator('[data-vedute-stage-scale]')).toHaveCount(0)
+  await expect(page.getByText(/^回合：/)).toBeVisible()
   await expect(page.getByRole('button', { name: '搜尋', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /思考脈絡/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '結束討論' })).toBeVisible()
@@ -196,6 +265,7 @@ test('waiting, incremental reply and completion keep the input and live region i
   await expect(input).toBeDisabled()
   await advance(page, 'first')
   await expect(answer).toContainText(replyStart)
+  await expect(answer.locator('[data-speaker="socrates"] p')).toHaveCSS('text-align', 'left')
   await expect(answer).toHaveAttribute('data-message-id', id ?? '')
   await expect(answer).toHaveAttribute('aria-busy', 'true')
   await expect(answer.locator('.dialogue-caret')).toBeVisible()
@@ -226,10 +296,10 @@ test('normal motion uses the sweep, ink fade and blinking caret', async ({ page 
   await expect(input).toBeEnabled()
 })
 
-test('the fifteenth turn shows the saved challenge stage and wrap-up action', async ({ page }) => {
+test('the fifteenth turn shows the wrap-up action without stages', async ({ page }) => {
   await page.goto('/conversations/dialogue-wrap')
   await expect(page.getByText('回合：15', { exact: true })).toBeVisible()
-  await expect(page.locator('[data-vedute-stage-scale][data-stage="3"]').filter({ visible: true })).toBeVisible()
+  await expect(page.locator('[data-vedute-stage-scale]')).toHaveCount(0)
   await page.getByRole('button', { name: '結束討論' }).click()
   await expect(page.getByRole('alertdialog')).toBeVisible()
   await page.keyboard.press('Escape')

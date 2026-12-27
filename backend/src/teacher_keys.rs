@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck, Provider},
     auth::{CurrentUser, RequireTeacher},
     error::ApiError,
     teacher_keys::crypto::KeyCipher,
@@ -101,6 +101,18 @@ pub(crate) struct ProviderItem {
     pub(crate) id: &'static str,
     #[schema(example = "OpenAI")]
     pub(crate) name: &'static str,
+    /// 轉接供應商：對話會再轉給實際執行模型的其他公司
+    pub(crate) gateway: bool,
+}
+
+impl From<&Provider> for ProviderItem {
+    fn from(p: &Provider) -> Self {
+        Self {
+            id: p.id,
+            name: p.name,
+            gateway: p.is_gateway(),
+        }
+    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -134,6 +146,7 @@ impl From<TeacherKey> for KeyItem {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewKey {
+    /// 對話供應商 ID，或僅供書目搜尋的 google_books、brave_search。
     #[schema(example = "openai")]
     pub(crate) provider: String,
     #[schema(max_length = 512)]
@@ -150,7 +163,7 @@ pub(crate) struct ReplaceKey {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct KeyTestResult {
-    /// `usable` 或 `connection_failed`；額度不足仍算可用，key 無效或已撤銷算連線失敗
+    /// `usable` 或 `connection_failed`。搜尋測試必須成功，AI 金鑰僅驗證認證。
     pub(crate) result: &'static str,
 }
 
@@ -169,10 +182,7 @@ pub(crate) async fn list_providers(
     Ok(Json(
         providers::providers()
             .iter()
-            .map(|p| ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(ProviderItem::from)
             .collect(),
     ))
 }
@@ -215,12 +225,15 @@ pub(crate) async fn add_key(
     Json(body): Json<NewKey>,
 ) -> Result<(StatusCode, Json<KeyItem>), ApiError> {
     teacher_only(&cu)?;
-    let provider = providers::find(&body.provider).ok_or(ApiError::bad_request(
-        "invalid_provider",
-        "不支援這個供應商",
-    ))?;
+    let provider = body.provider.as_str();
+    if crate::books::search_keys::name(provider).is_none() {
+        return Err(ApiError::bad_request(
+            "invalid_provider",
+            "不支援這個供應商",
+        ));
+    }
     let key = clean_key(&body.key)?;
-    let created = store::add(&state.pool, cipher(&state)?, cu.user.id, provider.id, key)
+    let created = store::add(&state.pool, cipher(&state)?, cu.user.id, provider, key)
         .await
         .map_err(add_error)?;
     Ok((StatusCode::CREATED, Json(created.into())))
@@ -284,7 +297,7 @@ pub(crate) async fn delete_key(
     }
 }
 
-/// 測試自己的一把 key 是否可用：只呼叫供應商的模型清單端點，不送對話內容；可能產生 API 請求與費用。
+/// AI 金鑰查模型清單，搜尋金鑰查固定公開 ISBN。只用指定金鑰，可能消耗額度。
 #[utoipa::path(
     post,
     path = "/api/teacher/keys/{id}/test",
@@ -316,7 +329,6 @@ pub(crate) async fn test_key(
             Err(ApiError::not_found())
         };
     };
-    let provider = providers::find(&provider_id).ok_or_else(ApiError::not_found)?;
     if state.key_test_limit.try_acquire(cu.user.id).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -324,7 +336,7 @@ pub(crate) async fn test_key(
             "測試太頻繁，請稍後再試",
         ));
     }
-    let result = match state.key_verifier.verify_key(provider, key.secret()).await {
+    let result = match crate::books::search_keys::check(&state, true, &provider_id, &key).await? {
         KeyCheck::Usable => {
             store::set_status_for(&state.pool, &key, store::KeyStatus::Ok).await?;
             "usable"
@@ -391,7 +403,7 @@ pub(crate) async fn list_models(
 
 pub(crate) async fn model_list_for(
     state: &AppState,
-    provider: &'static providers::Provider,
+    provider: &'static Provider,
     keys: &[store::UsableKey],
 ) -> ModelList {
     let respond = |status, models| ModelList {
