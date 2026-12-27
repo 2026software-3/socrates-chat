@@ -18,8 +18,8 @@ describe('ConversationListPage', () => {
   it('keeps the student number when recent updates reorder conversations', async () => {
     setup([makeConversation({ conversation_number: 49 }), makeConversation({ id: 'c2', conversation_number: 3 })])
     renderApp(null, { route: '/conversations' })
-    const stamps = await screen.findAllByText('TAV.')
-    expect(stamps.map(stamp => stamp.nextElementSibling?.textContent)).toEqual(['XLIX', 'III'])
+    const stamps = await screen.findAllByText('ΠΙΝ.')
+    expect(stamps.map(stamp => stamp.nextElementSibling?.textContent)).toEqual(['49', '3'])
   })
 
   it('shows no stage indicator and gates deletion behind edit mode', async () => {
@@ -290,7 +290,7 @@ describe('ConversationListPage', () => {
     await screen.findByRole('link', { name: '繼續對話：First page' })
     await userEvent.click(screen.getByRole('button', { name: '下一頁' }))
     await screen.findByRole('link', { name: '繼續對話：Second page' })
-    expect(screen.getByText('XIV')).toBeInTheDocument()
+    expect(screen.getByText('14')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '下一頁' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '上一頁' }))
     await screen.findByRole('link', { name: '繼續對話：First page' })

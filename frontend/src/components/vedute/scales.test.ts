@@ -1,6 +1,6 @@
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { ratioPercent, stackBarProportions, stageForRound } from './scales'
+import { ratioPercent, stackBarProportions } from './scales'
 
 describe('stackBarProportions', () => {
   it('returns all zeros for empty, non-positive, or non-finite inputs', () => {

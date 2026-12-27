@@ -25,7 +25,6 @@
 
   --font-sans: 'Noto Serif TC Variable', 'Songti TC', serif;
   --font-serif: 'Noto Serif TC Variable', 'Songti TC', serif;
-  --font-latin: 'IM FELL English SC', 'Times New Roman', serif;
   --font-chalk: 'IM FELL English', 'Times New Roman', serif;
   --font-greek: 'GFS Didot', 'Noto Serif TC Variable', serif;
 
@@ -161,14 +160,6 @@
 }
 @utility type-greek-small {
   font-family: var(--font-greek);
-  font-size: 12px;
-  line-height: 1.2;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-}
-/* 只剩對話原文頁（features/classrooms/transcript-page.tsx）的發言標記在用，改完就可以和 --font-latin 一起刪 */
-@utility type-latin-small {
-  font-family: var(--font-latin);
   font-size: 12px;
   line-height: 1.2;
   font-weight: 400;

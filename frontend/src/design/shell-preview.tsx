@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
+import { sites } from '@/components/vedute/entry/plan'
 import { Select } from '@/components/vedute/select'
 import {
   AREAS_BY_ROLE, ROLE_HOME, AreaSubTabs, BackHeader, Colophon, PageHeader, PageTitle, PlanSheet,
@@ -77,7 +78,8 @@ function ShellExample({ role }: { role: ShellRole }) {
           <TabBar {...navigation} sheetOpen={sheetOpen} onOpenSheet={openSheet} />
         </div>
       </div>
-      <BackHeader backTo={area.to} backLabel="返回清單" title="自由與責任" numeral="I" latin="Basilica Ivlia" />
+      <BackHeader backTo={area.to} backLabel="返回清單" title="自由與責任"
+        numeral={area.numeral} inscription={sites[area.building].la} />
       <SidebarDrawer {...navigation} open={drawerOpen} onClose={() => setDrawerOpen(false)} returnFocusTo={menu} />
       <PlanSheet {...navigation} open={sheetOpen} onClose={() => setSheetOpen(false)} returnFocusTo={trigger} />
     </>

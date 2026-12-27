@@ -49,8 +49,8 @@ const sizeStyles: Record<
   },
 }
 
-/** ΠΙΝ. 對話（πίναξ，圖版）、ΖΗΤ. 題目（ζήτημα）、ΠΡΑΞ. 活動（πρᾶξις）。QVAEST. 只剩 features/classrooms 在用，顯示成 ΖΗΤ. */
-export type StampPrefix = 'ΠΙΝ.' | 'ΖΗΤ.' | 'ΠΡΑΞ.' | 'QVAEST.'
+/** ΠΙΝ. 對話（πίναξ，圖版）、ΖΗΤ. 題目（ζήτημα）、ΠΡΑΞ. 活動（πρᾶξις）、ΤΑΞΙΣ 教室（τάξις）。QVAEST. 只剩 features/classrooms 在用，顯示成 ΖΗΤ. */
+export type StampPrefix = 'ΠΙΝ.' | 'ΖΗΤ.' | 'ΠΡΑΞ.' | 'ΤΑΞΙΣ' | 'QVAEST.'
 
 export type StampProps = {
   prefix: StampPrefix

@@ -328,7 +328,7 @@ export function DesignOverview() {
             }
           />
           <DirectoryRow variant="topic" tone="inactive" title="已停用的題目"
-            stamp={<Stamp prefix="QVAEST." numeral={2} tone="paper" />}
+            stamp={<Stamp prefix="ΖΗΤ." numeral={2} tone="paper" />}
             actions={<Button disabled>暫停練習</Button>} />
           <SkeletonRegion loadingLabel="正在載入目錄列" className="grid gap-3">
             <DirectoryRowSkeleton variant="status" />
