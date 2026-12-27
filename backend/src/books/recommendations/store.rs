@@ -25,7 +25,6 @@ pub(super) struct Source {
 macro_rules! eligible_sql {
     () => { "
     c.status = 'ended'
-    AND NOT EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id = c.id AND x.mode = 'local_active')
     AND u.disabled_at IS NULL AND NOT u.is_admin
     AND NOT EXISTS (SELECT 1 FROM teachers t WHERE t.email = u.email)
     AND (c.classroom_id IS NULL OR (

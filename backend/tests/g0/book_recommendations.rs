@@ -290,7 +290,7 @@ async fn fixture(
 
 async fn fixture_with_config(
     pool: &PgPool,
-    ai: Arc<ScriptedAi>,
+    ai: Arc<dyn AiProvider>,
     sources: Arc<dyn BookSource>,
     config: socrates_chat_backend::config::Config,
 ) -> (Router, Actors, String) {
@@ -309,7 +309,7 @@ async fn fixture_with_config(
     (app, actors, conversation)
 }
 
-async fn finish_dialogue(app: &Router, actors: &Actors, conversation: &str) {
+async fn end_with_summary(app: &Router, actors: &Actors, conversation: &str) {
     let res = send(
         app,
         json_req(
@@ -325,6 +325,10 @@ async fn finish_dialogue(app: &Router, actors: &Actors, conversation: &str) {
         settled_summary(app, &actors.student, conversation).await["status"],
         "ready"
     );
+}
+
+async fn finish_dialogue(app: &Router, actors: &Actors, conversation: &str) {
+    end_with_summary(app, actors, conversation).await;
     assert_eq!(
         start_books(app, conversation, Some(&actors.student)).await,
         StatusCode::ACCEPTED
@@ -4201,4 +4205,40 @@ async fn unverified_teacher_translation_never_becomes_a_lookup_alias(pool: PgPoo
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[sqlx::test]
+async fn dynamic_conversations_can_request_recommendations(pool: PgPool) {
+    let ai = Arc::new(ScriptedAi {
+        choices: Mutex::new([COVERED].into()),
+        ..ScriptedAi::default()
+    });
+    let mut config = scripted_config();
+    config.exploration_dynamic_all = true;
+    let (app, actors, conv) =
+        fixture_with_config(&pool, ai, Arc::new(Sources::default()), config).await;
+    let dynamic: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM exploration_states
+         WHERE conversation_id = $1::uuid AND mode <> 'shadow')",
+    )
+    .bind(&conv)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(dynamic);
+    seed_book(&pool, None, "正義與選擇", Some("zh")).await;
+    let student = Some(actors.student.as_str());
+    end_with_summary(&app, &actors, &conv).await;
+    let (_, view) = recommendation(&app, "GET", &conv, student).await;
+    assert_eq!(view["status"], "not_started");
+    assert_eq!(
+        start_books(&app, &conv, student).await,
+        StatusCode::ACCEPTED
+    );
+    let result = settled(&app, &actors, &conv).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(
+        result["recommendations"][0]["editions"][0]["title"],
+        "正義與選擇"
+    );
 }
