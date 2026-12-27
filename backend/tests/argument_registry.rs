@@ -1463,3 +1463,88 @@ fn the_suggested_novelty_parameters_are_valid() {
     assert!(parameters.ready_threshold > base.ready_threshold);
     assert!(parameters.stagnation_threshold > base.stagnation_threshold);
 }
+
+#[test]
+fn merged_line_carries_its_question_and_debt_until_the_answer_allows_convergence() {
+    let mut r = eighty_point_prefix();
+    add_independent_topic(&mut r, "family");
+    let kept = r.branches[0].id.clone();
+    let later = r.branches[1].id.clone();
+    let debt = r.debts[1].id.clone();
+    let mut merge = empty();
+    merge["branch_operations"] =
+        json!([{"op":"MERGE","branch":later,"into":kept,"evidence":"prefer"}]);
+    merge["next_question"] =
+        json!({"text":"Why?","branch":later,"debt":debt,"opens_topic":false,"pending_label":null});
+    apply(&mut r, merge, Uuid::new_v4(), true).unwrap();
+
+    let pending = r.pending_question.as_ref().unwrap();
+    assert_eq!(pending.branch.as_ref(), Some(&kept));
+    assert_eq!(pending.debt.as_ref(), Some(&debt));
+    assert_eq!(r.debts[1].branch, kept);
+    assert_eq!((r.scores.p, r.scores.d), (85., 10.));
+    assert_eq!(r.candidate, Candidate::ConvergeReady);
+    let mut replay = r.clone();
+    replay.recompute().unwrap();
+    assert_eq!(r.branches, replay.branches);
+    assert_eq!(r.scores, replay.scores);
+
+    let mut answer = reason_on(&kept, "Family is part of my preference");
+    answer["debt_operations"] = json!([{"op":"RESOLVE","debt":debt,"evidence":"because"}]);
+    answer["current_topic_status"] = json!("clarified");
+    apply(&mut r, answer, Uuid::new_v4(), true).unwrap();
+    assert_eq!((r.scores.p, r.scores.d), (95., 0.));
+    assert_eq!(r.candidate, Candidate::WrappingUp);
+    assert_eq!(r.reason, "NATURAL_CONVERGENCE");
+}
+
+#[test]
+fn binding_a_withdrawn_debt_rolls_back_supersession_and_allows_a_corrected_retry() {
+    let mut r = ready_registry();
+    let before = r.clone();
+    let student = Uuid::new_v4();
+    let mut b = supersede(&r.branches[0].id);
+    b["next_question"]["debt"] = json!(r.debts[0].id);
+    assert_eq!(
+        apply(&mut r, b.clone(), student, true),
+        Err("unknown_target_debt")
+    );
+    assert_eq!(r, before);
+
+    b["next_question"]["debt"] = json!(null);
+    apply(&mut r, b, student, true).unwrap();
+    assert_eq!(r.debts[0].status, "withdrawn");
+    assert_eq!((r.scores.p, r.scores.d), (20., 0.));
+    assert_eq!(r.candidate, Candidate::Exploring);
+    assert_eq!(
+        r.pending_question.unwrap().branch.as_ref(),
+        Some(&r.branches[1].id)
+    );
+}
+
+#[test]
+fn replacing_a_resolved_debt_with_a_critical_question_uses_the_operation_index() {
+    let mut r = ready_registry();
+    let branch = r.branches[0].id.clone();
+    let mut b = reason_on(&branch, "Preference explains the choice");
+    b["debt_operations"] = json!([
+        {"op":"RESOLVE","debt":r.debts[0].id,"evidence":"because"},
+        {"op":"OPEN","branch":branch,"kind":"BOUNDARY_UNCLEAR","question":"Where does this reason stop applying?","evidence":"because","source_event":"event:0","critical":true}
+    ]);
+    b["next_question"] = json!({"text":"Why?","branch":branch,"debt":"debt:1","opens_topic":false,"pending_label":null});
+    apply(&mut r, b, Uuid::new_v4(), true).unwrap();
+
+    assert_eq!(r.debts[0].status, "resolved");
+    assert_eq!(r.debts[1].status, "open");
+    assert_eq!(
+        r.pending_question.unwrap().debt.as_ref(),
+        Some(&r.debts[1].id)
+    );
+    assert_eq!(r.scores.p, 25.);
+    assert_eq!(
+        r.scores.d,
+        r.parameters.debt_weights[DebtType::BoundaryUnclear.index()]
+    );
+    assert_eq!(r.candidate, Candidate::Exploring);
+    assert!(r.ready_since_turn.is_none());
+}
