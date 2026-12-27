@@ -206,6 +206,36 @@ test.describe('Vedute work shell across roles and viewports', () => {
   })
 })
 
+test('the centred location never overlaps the brand or the account menu', async ({ page, loginAs }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'sets its own viewport widths')
+  await loginAs('admin')
+  const bar = page.getByRole('banner')
+  // 總覽在王者柱廊，銘文最長
+  await expect(bar.locator('.vedute-pin')).toHaveText('Α')
+  for (const [lang, languageLabel] of [['zh-TW', '語言'], ['es', '語言'], ['en', 'Idioma']] as const) {
+    if (lang !== 'zh-TW') {
+      await bar.getByRole('button', { name: '合成管理者' }).click()
+      await page.getByLabel(languageLabel, { exact: true }).selectOption(lang)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    }
+    for (const width of [768, 1024, 1279, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 })
+      const gaps = await bar.evaluate((el) => {
+        const boxes = (selector: string) => [...el.querySelectorAll(selector)]
+          .map((node) => node.getBoundingClientRect()).filter((r) => r.width > 0)
+        const place = boxes('.vedute-pin, .vedute-inscription-topbar, .vedute-topbar-area-label')
+        return {
+          brand: Math.min(...place.map((r) => r.left)) - Math.max(...boxes('a[href], a[href] *').map((r) => r.right)),
+          account: boxes('button').at(-1)!.left - Math.max(...place.map((r) => r.right)),
+        }
+      })
+      expect(gaps.brand, `brand gap, ${lang} at ${width}`).toBeGreaterThanOrEqual(8)
+      expect(gaps.account, `account gap, ${lang} at ${width}`).toBeGreaterThanOrEqual(8)
+    }
+  }
+})
+
 // 頂欄中央的對齊以「墨跡」量，不看行框：
 // 銘文大寫字的中心對齊紅圈中心（手機沒有紅圈，對齊頂欄中心）、紅圈數字在圈內置中、中文區名的字底對齊銘文的字底。
 // 文字會對齊整數像素，所以容差 0.5px。

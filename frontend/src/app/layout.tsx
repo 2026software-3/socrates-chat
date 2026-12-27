@@ -221,7 +221,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
           <div className="flex min-h-0 flex-1">
             <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
-              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-y-auto">
+              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-x-hidden overflow-y-auto">
                 <Sidebar
                   role={role}
                   areas={areas}

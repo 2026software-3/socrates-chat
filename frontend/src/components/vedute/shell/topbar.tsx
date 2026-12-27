@@ -70,7 +70,7 @@ export function Topbar({
           className="hidden items-baseline gap-2.5 text-ink no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk md:inline-flex"
         >
           <span className="type-h3 whitespace-nowrap">{t('shell.brand')}</span>
-          <span aria-hidden="true" className="vedute-brand-greek hidden text-ink-soft lg:inline">
+          <span aria-hidden="true" className="vedute-brand-greek hidden text-ink-soft xl:inline">
             {SCHOOL}
           </span>
         </Link>
