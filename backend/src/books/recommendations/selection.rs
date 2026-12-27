@@ -722,7 +722,78 @@ fn lookup_queries(
     Ok(queries)
 }
 
+/// Why a public book name may not be sent to a book source.
+fn outbound_issue(value: &str, limit: usize) -> Option<&'static str> {
+    if value.trim().is_empty() {
+        Some("empty")
+    } else if value.chars().count() > limit {
+        Some("too_long")
+    } else if value.chars().any(char::is_control) {
+        Some("control")
+    } else if value.contains("://") {
+        Some("url")
+    } else if value.contains('@') {
+        Some("at_sign")
+    } else if value.contains(['[', ']']) {
+        Some("brackets")
+    } else if value.contains(['/', '\\']) {
+        Some("slash")
+    } else if crate::ai::pii::mask(value.to_owned()) != value {
+        Some("pii")
+    } else {
+        None
+    }
+}
+
+/// Proposals that may be looked up, and why any nomination was lost.
+#[derive(Default)]
+struct Nominations {
+    proposals: Vec<Proposal>,
+    error: Option<&'static str>,
+}
+
+impl Nominations {
+    fn failed(error: &'static str) -> Self {
+        Self {
+            proposals: Vec::new(),
+            error: Some(error),
+        }
+    }
+
+    /// Skip a proposal whose title or author may not leave for a book source.
+    fn check(proposals: Vec<Proposal>) -> Self {
+        if proposals.len() > MAX_RECOMMENDATIONS {
+            return Self::failed(INVALID_OUTPUT);
+        }
+        let mut checked = Self::default();
+        for mut proposal in proposals {
+            proposal.drop_unusable_original();
+            match proposal.query() {
+                Ok(_) => checked.proposals.push(proposal),
+                Err(code) => checked.error = Some(code),
+            }
+        }
+        checked
+    }
+}
+
 impl Proposal {
+    /// The original names are optional hints, so a bad one counts as unknown.
+    fn drop_unusable_original(&mut self) {
+        for (field, value, limit) in [
+            ("original_title", &mut self.original_title, 240),
+            ("original_author", &mut self.original_author, 120),
+        ] {
+            if let Some(reason) = value.as_deref().and_then(|v| outbound_issue(v, limit)) {
+                trace::record(
+                    "original_name_dropped",
+                    json!({"field":field,"reason":reason}),
+                );
+                *value = None;
+            }
+        }
+    }
+
     pub(super) fn original_work(&self) -> Option<Self> {
         Some(Self {
             title: self.original_title.clone()?,
@@ -738,27 +809,9 @@ impl Proposal {
             ("original_title", self.original_title.as_ref(), 240),
             ("original_author", self.original_author.as_ref(), 120),
         ] {
-            let Some(value) = value else { continue };
-            let reason = if value.trim().is_empty() {
-                "empty"
-            } else if value.chars().count() > limit {
-                "too_long"
-            } else if value.chars().any(char::is_control) {
-                "control"
-            } else if value.contains("://") {
-                "url"
-            } else if value.contains('@') {
-                "at_sign"
-            } else if value.contains(['[', ']']) {
-                "brackets"
-            } else if value.contains(['/', '\\']) {
-                "slash"
-            } else if crate::ai::pii::mask(value.clone()) != *value {
-                "pii"
-            } else {
-                continue;
-            };
-            return Some((field, reason));
+            if let Some(reason) = value.and_then(|v| outbound_issue(v, limit)) {
+                return Some((field, reason));
+            }
         }
         None
     }
@@ -943,7 +996,7 @@ fn make_request(
 fn materialize(
     choices: Choices,
     candidates: &[Candidate],
-) -> Result<(Vec<Recommendation>, Vec<Proposal>), &'static str> {
+) -> Result<(Vec<Recommendation>, Nominations), &'static str> {
     if choices.content_requests.len() > MAX_RECOMMENDATIONS {
         return Err(INVALID_OUTPUT);
     }
@@ -994,13 +1047,7 @@ fn materialize(
         return Err(INVALID_OUTPUT);
     }
     results.retain(|book| book.score >= 60);
-    if choices.proposals.len() > MAX_RECOMMENDATIONS {
-        return Err(INVALID_OUTPUT);
-    }
-    for proposal in &choices.proposals {
-        proposal.query()?;
-    }
-    Ok((results, choices.proposals))
+    Ok((results, Nominations::check(choices.proposals)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1315,7 +1362,7 @@ async fn choose(
     turns: &[ChatTurn],
     candidates: &[Candidate],
     external: bool,
-) -> Result<(Vec<Recommendation>, Vec<Proposal>, Vec<usize>), &'static str> {
+) -> Result<(Vec<Recommendation>, Nominations, Vec<usize>), &'static str> {
     let mut candidates = candidates.to_vec();
     super::content::load(&state.pool, &source.language, &mut candidates).await;
     if let Some(digests) = &state.config.book_digests {
@@ -1418,7 +1465,7 @@ async fn choose(
     if trace::enabled() {
         trace::record(
             "ai_selection",
-            json!({"verified_ids":verified,"picked_ids":picked_ids,"raw_pick_count":raw_pick_count,"accepted_count":result.0.len(),"proposals":result.1,"books":trace::books(&result.0)}),
+            json!({"verified_ids":verified,"picked_ids":picked_ids,"raw_pick_count":raw_pick_count,"accepted_count":result.0.len(),"proposals":result.1.proposals,"books":trace::books(&result.0)}),
         );
     }
     Ok((result.0, result.1, verified))
@@ -1597,18 +1644,25 @@ async fn independent_proposals(
     state: &AppState,
     source: &Source,
     turns: &[ChatTurn],
-) -> Result<Vec<Proposal>, &'static str> {
+) -> Nominations {
     let _timer = trace::stage("independent_nomination");
-    let extra = complete_choices(state, source, turns, &mut [], Phase::Proposals, true).await?;
-    if !extra.content_requests.is_empty()
-        || !extra.picks.is_empty()
-        || !extra.verified_ids.is_empty()
-    {
-        return Err(INVALID_OUTPUT);
-    }
-    let proposals = materialize(extra, &[])?.1;
-    trace::record("independent_proposals", json!({"proposals":proposals}));
-    Ok(proposals)
+    let nominations =
+        match complete_choices(state, source, turns, &mut [], Phase::Proposals, true).await {
+            Ok(extra)
+                if extra.content_requests.is_empty()
+                    && extra.picks.is_empty()
+                    && extra.verified_ids.is_empty() =>
+            {
+                Nominations::check(extra.proposals)
+            }
+            Ok(_) => Nominations::failed(INVALID_OUTPUT),
+            Err(code) => Nominations::failed(code),
+        };
+    trace::record(
+        "independent_proposals",
+        json!({"proposals":nominations.proposals,"error":nominations.error}),
+    );
+    nominations
 }
 
 async fn external_books(
@@ -1616,12 +1670,13 @@ async fn external_books(
     source: &Source,
     turns: &[ChatTurn],
     local: &[Candidate],
-    proposals: Vec<Proposal>,
-) -> Result<(Vec<Recommendation>, bool), &'static str> {
+    nominations: Nominations,
+) -> Result<(Vec<Recommendation>, Option<&'static str>), &'static str> {
     let lookup = state.config.book_lookup_mode;
     let external_lookup = trace::stage("external_lookup");
     let mut searched = HashSet::new();
-    let mut proposals: Vec<_> = proposals
+    let mut proposals: Vec<_> = nominations
+        .proposals
         .into_iter()
         .filter(|proposal| {
             searched.insert(hanconv::t2s(search_key(
@@ -2048,7 +2103,7 @@ async fn external_books(
         let (additional, unexpected, verified) =
             choose(state, source, turns, &candidates, true).await?;
         drop(evaluation);
-        if !unexpected.is_empty() {
+        if unexpected.error.is_some() || !unexpected.proposals.is_empty() {
             return Err(INVALID_OUTPUT);
         }
         for selected in verified {
@@ -2114,7 +2169,9 @@ async fn external_books(
     external_results.sort_by_key(|(index, _)| *index);
     Ok((
         external_results.into_iter().map(|(_, book)| book).collect(),
-        !failed_sources.is_empty(),
+        nominations
+            .error
+            .or((!failed_sources.is_empty()).then_some(SOURCE_FAILED)),
     ))
 }
 
@@ -2134,27 +2191,31 @@ pub(super) async fn generate(
         let _catalog = trace::stage("catalog_selection");
         choose(state, source, turns, local, false).await
     };
+    // A failed nomination or lookup only matters when no book was selected at all.
     // Keep both futures in this task so cancellation, usage tracking and
     // provider caches stay scoped to the same generation.
-    let (mut results, (external, failed)) = if mode == ProposalMode::Parallel {
+    let (mut results, (external, failure)) = if mode == ProposalMode::Parallel {
         let lookup = async {
-            let proposals = independent_proposals(state, source, turns).await?;
-            external_books(state, source, turns, local, proposals).await
+            let nominations = independent_proposals(state, source, turns).await;
+            external_books(state, source, turns, local, nominations).await
         };
         let ((books, _, _), external) = tokio::try_join!(catalog, lookup)?;
         (books, external)
     } else {
-        let (books, mut proposals, _) = catalog.await?;
+        let (books, mut nominations, _) = catalog.await?;
         if mode.separate() {
-            proposals = independent_proposals(state, source, turns).await?;
+            nominations = independent_proposals(state, source, turns).await;
         }
         (
             books,
-            external_books(state, source, turns, local, proposals).await?,
+            external_books(state, source, turns, local, nominations).await?,
         )
     };
-    if failed && results.is_empty() && external.is_empty() {
-        return Err(SOURCE_FAILED);
+    if results.is_empty()
+        && external.is_empty()
+        && let Some(code) = failure
+    {
+        return Err(code);
     }
     results.extend(external);
     let mut books = finalize(results, &source.language);

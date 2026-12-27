@@ -4242,3 +4242,201 @@ async fn dynamic_conversations_can_request_recommendations(pool: PgPool) {
         "正義與選擇"
     );
 }
+
+/// Answers by phase, because parallel selection has no fixed request order.
+/// `None` stands for a failed AI call.
+struct PhaseAi {
+    catalog: &'static str,
+    nomination: Option<&'static str>,
+    requests: Mutex<Vec<Value>>,
+}
+
+impl Default for PhaseAi {
+    fn default() -> Self {
+        Self {
+            catalog: COVERED,
+            nomination: None,
+            requests: Mutex::default(),
+        }
+    }
+}
+
+#[async_trait]
+impl AiProvider for PhaseAi {
+    async fn stream_chat(&self, req: AiRequest) -> Result<AiStream, AiError> {
+        ScriptedAi::default().stream_chat(req).await
+    }
+
+    async fn complete_json(&self, req: StructuredRequest) -> Result<StructuredCompletion, AiError> {
+        if req.name == "book_recommendation_reasons" {
+            return ScriptedAi::default().complete_json(req).await;
+        }
+        assert_eq!(req.name, "book_recommendations");
+        let content = match req.input["phase"].as_str().unwrap() {
+            "catalog" => Some(self.catalog),
+            "proposals" => self.nomination,
+            _ => Some(COVERED),
+        };
+        self.requests.lock().unwrap().push(req.input);
+        Ok(StructuredCompletion {
+            content: content.ok_or_else(AiError::unclassified)?.into(),
+            model: "synthetic".into(),
+        })
+    }
+}
+
+fn titles(result: &Value) -> Vec<&str> {
+    result["recommendations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|book| book["editions"][0]["title"].as_str().unwrap())
+        .collect()
+}
+
+/// One catalog book, one Google Books edition of 正義與社會, and the given nomination.
+async fn nominate(pool: &PgPool, ai: PhaseAi, mode: ProposalMode) -> (Value, Vec<Value>, String) {
+    let ai = Arc::new(ai);
+    let sources = Arc::new(Sources {
+        google: Some(vec![external("Google Books", "正義與社會", "zh")]),
+        ol: Some(vec![]),
+        ..Sources::default()
+    });
+    let mut config = test_config();
+    config.book_proposal_mode = mode;
+    let (app, actors, conv) = fixture_with_config(pool, ai.clone(), sources.clone(), config).await;
+    seed_book(pool, None, "正義與選擇", Some("zh")).await;
+    finish_dialogue(&app, &actors, &conv).await;
+    let result = settled(&app, &actors, &conv).await;
+    let queries = format!("{:?}", sources.calls.lock().unwrap());
+    let requests = ai.requests.lock().unwrap().clone();
+    (result, requests, queries)
+}
+
+async fn assert_catalog_survives(pool: &PgPool, nomination: Option<&'static str>) {
+    let ai = PhaseAi {
+        nomination,
+        ..PhaseAi::default()
+    };
+    let (result, _, queries) = nominate(pool, ai, ProposalMode::Parallel).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(titles(&result), ["正義與選擇"]);
+    assert_eq!(queries, "[]");
+}
+
+#[sqlx::test]
+async fn catalog_picks_survive_a_failed_nomination_call(pool: PgPool) {
+    assert_catalog_survives(&pool, None).await;
+}
+
+#[sqlx::test]
+async fn catalog_picks_survive_a_malformed_nomination(pool: PgPool) {
+    assert_catalog_survives(&pool, Some("not json")).await;
+}
+
+#[sqlx::test]
+async fn catalog_picks_survive_an_unsafe_nomination(pool: PgPool) {
+    assert_catalog_survives(
+        &pool,
+        Some(r#"{"picks":[],"proposals":[{"title":"synth-person@example.test","author":"合成作者"}]}"#),
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn catalog_picks_survive_an_unsafe_proposal_in_the_same_response(pool: PgPool) {
+    let ai = PhaseAi {
+        catalog: r#"{"picks":[{"id":"0","score":80}],"proposals":[{"title":"synth-person@example.test","author":"合成作者"}]}"#,
+        ..PhaseAi::default()
+    };
+    let (result, _, queries) = nominate(&pool, ai, ProposalMode::Active).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(titles(&result), ["正義與選擇"]);
+    assert_eq!(queries, "[]");
+}
+
+async fn assert_nomination_kept(pool: &PgPool, nomination: &'static str, dropped: &str) {
+    let ai = PhaseAi {
+        nomination: Some(nomination),
+        ..PhaseAi::default()
+    };
+    let (result, requests, queries) = nominate(pool, ai, ProposalMode::Parallel).await;
+    assert_eq!(result["status"], "ready", "{result}");
+    assert_eq!(titles(&result), ["正義與選擇", "正義與社會"]);
+    assert!(queries.contains("正義與社會"));
+    assert!(!queries.contains(dropped), "{queries}");
+    let external = requests.iter().find(|r| r["phase"] == "external").unwrap();
+    assert!(!external["candidates"].to_string().contains(dropped));
+}
+
+#[sqlx::test]
+async fn unusable_original_title_does_not_drop_the_proposal(pool: PgPool) {
+    assert_nomination_kept(
+        &pool,
+        r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者","original_title":"Either/Or","original_author":"Synthetic Author"}]}"#,
+        "Either/Or",
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn empty_original_names_count_as_unknown(pool: PgPool) {
+    assert_nomination_kept(
+        &pool,
+        r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者","original_title":"","original_author":" "}]}"#,
+        "original_",
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn personal_information_in_original_names_never_leaves(pool: PgPool) {
+    assert_nomination_kept(
+        &pool,
+        r#"{"picks":[],"proposals":[{"title":"正義與社會","author":"合成作者","original_title":"Synthetic","original_author":"synth-person@example.test"}]}"#,
+        "synth-person",
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn one_unsafe_proposal_does_not_drop_the_others(pool: PgPool) {
+    assert_nomination_kept(
+        &pool,
+        r#"{"picks":[],"proposals":[{"title":"synth-person@example.test","author":"合成作者"},{"title":"正義與社會","author":"合成作者"}]}"#,
+        "synth-person",
+    )
+    .await;
+}
+
+async fn assert_nothing_usable_can_be_retried(
+    pool: &PgPool,
+    nomination: Option<&'static str>,
+    code: &str,
+) {
+    let ai = PhaseAi {
+        catalog: REJECT_ALL,
+        nomination,
+        ..PhaseAi::default()
+    };
+    let (result, _, _) = nominate(pool, ai, ProposalMode::Parallel).await;
+    assert_eq!(result["status"], "failed", "{result}");
+    assert_eq!(result["error_code"], code);
+    assert_eq!(result["can_retry"], true);
+}
+
+#[sqlx::test]
+async fn failed_nomination_without_catalog_picks_can_be_retried(pool: PgPool) {
+    assert_nothing_usable_can_be_retried(&pool, None, "recommendation_ai_failed").await;
+}
+
+#[sqlx::test]
+async fn unusable_nominations_without_catalog_picks_can_be_retried(pool: PgPool) {
+    // The safe proposal is looked up, but no source has it.
+    assert_nothing_usable_can_be_retried(
+        &pool,
+        Some(r#"{"picks":[],"proposals":[{"title":"synth-person@example.test","author":"合成作者"},{"title":"查無此書","author":"另一作者"}]}"#),
+        "recommendation_invalid_output",
+    )
+    .await;
+}

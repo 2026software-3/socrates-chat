@@ -417,7 +417,14 @@ async fn live_book_recommendation_evaluation() {
             continue;
         };
         let content_requests = choices.content_requests.clone();
-        let Ok((picks, proposals)) = materialize(choices, &case.candidates) else {
+        let Ok((
+            picks,
+            Nominations {
+                proposals,
+                error: None,
+            },
+        )) = materialize(choices, &case.candidates)
+        else {
             println!(
                 "{}",
                 json!({"case":case.name,"language":case.language,"status":"invalid_ids"})
