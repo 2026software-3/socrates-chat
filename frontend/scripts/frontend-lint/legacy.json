@@ -22,7 +22,7 @@
   "src/features/auth/change-password-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1},
   "src/features/auth/demo-accounts.tsx": {"src/components/ui/button": 1, "useEffect-import": 1, "useEffect-use": 1},
   "src/features/auth/disabled-page.tsx": {"src/components/ui/button": 1},
-  "src/features/auth/login-page.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/features/announcements/announcement-banner": 1, "src/features/announcements/use-announcements": 1},
+  "src/features/auth/login-page.tsx": {"src/features/announcements/announcement-banner": 1, "src/features/announcements/use-announcements": 1},
   "src/features/auth/pending-page.tsx": {"src/components/ui/button": 1},
   "src/features/books/book-filters.tsx": {"src/components/ui/label": 1},
   "src/features/books/book-form.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1, "src/components/ui/input": 1, "src/components/ui/label": 1, "src/components/ui/textarea": 1},

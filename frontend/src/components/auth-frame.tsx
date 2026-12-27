@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { LangSwitcher } from '@/components/lang-switcher'
 import { useT } from '@/i18n'
 
-export function AuthFrame({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
+export function AuthFrame({ children }: { children: ReactNode }) {
   const t = useT()
   return (
     <div className="flex min-h-svh flex-col">
@@ -11,7 +11,6 @@ export function AuthFrame({ children, footer }: { children: ReactNode; footer?: 
         <LangSwitcher />
       </header>
       <main className="flex flex-1 items-center justify-center px-4 py-10">{children}</main>
-      {footer ? <footer className="text-muted-foreground border-t px-6 py-4 text-center text-xs">{footer}</footer> : null}
     </div>
   )
 }
