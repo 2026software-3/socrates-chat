@@ -16,7 +16,7 @@ static ENV: LazyLock<Env> = LazyLock::new(|| Env::new("http_json_body"));
 
 type Route = (&'static str, &'static str, &'static str, &'static str);
 
-const ROUTES: [Route; 51] = [
+const ROUTES: [Route; 52] = [
     ("classroom-create", "teacher", "POST", "/api/classrooms"),
     (
         "classroom-update",
@@ -150,6 +150,7 @@ const ROUTES: [Route; 51] = [
         "POST",
         "/api/parts/{part}/purchase",
     ),
+    ("outfit-save", "student", "PUT", "/api/outfits/1"),
     (
         "task-claim",
         "student",
