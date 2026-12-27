@@ -4,7 +4,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 export type Rule = 'raw-color' | 'arbitrary-font-size' | 'opacity-disabled' | 'spinner'
 
@@ -192,9 +193,11 @@ function underDisabledCondition(node: ts.Node, sf: ts.SourceFile) {
   return false
 }
 
+const typescript = new API()
+
 function lintTs(file: string, source: string): Violation[] {
-  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind)
+  using parsed = typescript.createSourceFile(file, source)
+  const sf = parsed.sourceFile
   const out: Violation[] = []
   const report = (pos: number, rule: Rule, message: string) => {
     const { line, character } = sf.getLineAndCharacterOfPosition(pos)
@@ -223,7 +226,7 @@ function lintTs(file: string, source: string): Violation[] {
       const name = (ts.isImportSpecifier(node) ? (node.propertyName ?? node.name) : node.name)?.text
       if (name && SPINNER_NAME.test(name)) report(node.getStart(sf), 'spinner', spinnerMessage(name))
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(sf)
   return out
