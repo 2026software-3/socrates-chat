@@ -5,7 +5,7 @@ import type { ExplorationView } from '@/lib/types'
 let failedOnce = false
 
 export const explorationHandlers = [
-  http.get('/api/conversations/explore-:count', ({ params }) => HttpResponse.json(makeDetail({ id: `explore-${String(params.count)}`, title: '合成探索討論', status: 'ended', stage: 3, ended_at: '2026-03-05T09:00:00Z' }, [makeMessage({ content: '我有自己的理由。' }), makeMessage({ id: 'm2', role: 'ai', content: '謝謝你的思考。' })]))),
+  http.get('/api/conversations/explore-:count', ({ params }) => HttpResponse.json(makeDetail({ id: `explore-${String(params.count)}`, title: '合成探索討論', status: 'ended', ended_at: '2026-03-05T09:00:00Z' }, [makeMessage({ content: '我有自己的理由。' }), makeMessage({ id: 'm2', role: 'ai', content: '謝謝你的思考。' })]))),
   http.get('/api/conversations/explore-:count/summary', () => HttpResponse.json(makeSummary())),
   http.get('/api/conversations/explore-:count/radar', ({ params }) => {
     if (params.count === 'error' && !failedOnce) {

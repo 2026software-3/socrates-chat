@@ -210,7 +210,7 @@ const e2eHandlers = [
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => {
     const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
-      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice', stage: 2 })] : []
+      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice' })] : []
     if (items.length && sessionStorage.getItem(S02_STARTED)) items.unshift(makeConversation(S02_CONVERSATION))
     return HttpResponse.json({ items, next_cursor: null })
   }),
@@ -237,7 +237,6 @@ const e2eHandlers = [
       description: '',
       language: 'zh-TW',
       status: 'active',
-      stage: 1,
       turn_count: 1,
       converge_ready: false,
       created_at: CREATED,
@@ -299,7 +298,6 @@ const e2eHandlers = [
           conversation_id: 'e2e-conv-1',
           title: '正義是強者的利益嗎？',
           title_pending: false,
-          stage: 3,
           turn_count: 6,
           claim: '正義不只是強者的利益，而應顧及城邦全體的福祉。',
           stance: '反對色拉敘馬霍斯',
@@ -670,7 +668,6 @@ export function startWorker() {
           description: '',
           language: 'zh-TW',
           status: 'ended',
-          stage: 3,
           turn_count: 6,
           converge_ready: true,
           created_at: CREATED,

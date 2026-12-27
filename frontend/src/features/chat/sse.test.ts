@@ -222,7 +222,7 @@ describe('reply streams: AI usage refresh', () => {
       new HttpResponse(streamOf(f.map((x) => enc.encode(x))), { headers: { 'Content-Type': 'text/event-stream' } })
     server.use(
       http.get('/api/conversations/ok/stream', () =>
-        frames('event: delta\ndata: {"text":"x"}\n\n', 'event: done\ndata: {"message_id":"m","question_type":"q","stage":1,"suggest_end":false}\n\n'),
+        frames('event: delta\ndata: {"text":"x"}\n\n', 'event: done\ndata: {"message_id":"m","question_type":"q","suggest_end":false}\n\n'),
       ),
       http.get('/api/conversations/over/stream', () => frames('event: error\ndata: {"code":"ai_usage_exceeded"}\n\n')),
     )

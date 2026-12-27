@@ -175,7 +175,7 @@ describe('ConversationPage: loading', () => {
   })
 
   it('shows the round without any stage indicator', async () => {
-    mockDetail(makeDetail({ stage: 2, turn_count: 1 }))
+    mockDetail(makeDetail({ turn_count: 1 }))
     const { container } = renderPage()
     await screen.findByRole('heading', { name: '合成題目：電車難題' })
     expect(screen.getByText('回合：1')).toBeVisible()
@@ -218,7 +218,7 @@ describe('ConversationPage: loading', () => {
   })
 
   it('shows the topic, status and the loaded history', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+    mockDetail(makeDetail())
     renderPage()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
     expect(screen.queryByText('合成描述：該不該扳動拉桿？')).not.toBeInTheDocument()
@@ -314,14 +314,14 @@ describe('ConversationPage: loading', () => {
   })
 
   it('renders the chat labels in Spanish', async () => {
-    mockDetail(makeDetail({ stage: 1 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'es' })
     expect(await screen.findByRole('textbox', { name: 'Escribir mensaje' })).toBeInTheDocument()
     expect(screen.queryByText('Aclarar')).not.toBeInTheDocument()
   })
 
   it('translates the labels to the active language', async () => {
-    mockDetail(makeDetail({ stage: 3 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'en' })
     expect(await screen.findByText('In progress')).toBeInTheDocument()
     expect(screen.queryByText('Challenge')).not.toBeInTheDocument()
@@ -459,7 +459,7 @@ describe('ConversationPage: sending', () => {
   })
 
   it('ignores a malformed done frame: the reply stays complete', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+    mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () => postSse(delta('完整回覆'), 'event: done\ndata: oops\n\n')),
     )
@@ -678,7 +678,7 @@ describe('ConversationPage: coming back mid-reply', () => {
         return HttpResponse.json(
           details === 1
             ? makeDetail({ generating: true }, unanswered)
-            : makeDetail({ stage: 2 }, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
+            : makeDetail({}, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
         )
       }),
       http.get('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
@@ -744,12 +744,12 @@ describe('ConversationPage: ending', () => {
     let left = failures
     server.use(
       http.get('/api/conversations/c1', () => {
-        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1, stage: 1 }, [
+        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1 }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
         ]))
         if (left-- > 0) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, stage: 3, ended_at: endedAt }, [
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, ended_at: endedAt }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
           makeMessage({ id: 'm3', content: '另一個分頁的最後想法' }),
@@ -836,7 +836,7 @@ describe('ConversationPage: ending', () => {
       http.get('/api/conversations/c1', () => {
         if (!ended) return HttpResponse.json(makeDetail({ turn_count: 3 }))
         if (++refreshes === 1) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt, stage: 2 }))
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt }))
       }),
       http.post('/api/conversations/c1/messages', () => {
         ended = true
@@ -861,8 +861,8 @@ describe('ConversationPage: ending', () => {
     expect(summaries.count).toBe(1)
   })
 
-  it.each([1, 2, 3] as const)('omits the saved stage %i in the reopened summary', async (stage) => {
-    mockDetail(makeDetail({ status: 'ended', stage }))
+  it('shows no stage indicator in the reopened summary', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
     mockSummaries(makeSummary())
     renderPage()
     const summary = await screen.findByRole('region', { name: 'AI 學習總結' })
