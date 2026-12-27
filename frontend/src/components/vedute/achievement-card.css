@@ -1,0 +1,98 @@
+@reference "../../index.css";
+
+/* The rows come from the grid around the cards, so names, states and bars line up across a row
+   even when one name needs two lines. */
+.vedute-achievement-card {
+  @apply relative row-span-4 grid min-w-0 grid-rows-subgrid justify-items-center gap-y-1.5 border border-ink-faint bg-paper p-3 text-center lg:p-4;
+}
+
+.vedute-achievement-card[data-unlocked] {
+  @apply border-ochra-graphic bg-ochra-wash;
+}
+
+.vedute-achievement-card[data-skeleton] {
+  @apply border-transparent bg-transparent;
+}
+
+.vedute-achievement-card > h3 {
+  @apply self-center;
+}
+
+/* The whole card opens the details. */
+.vedute-achievement-open {
+  @apply cursor-pointer outline-none after:absolute after:inset-0 after:z-1;
+}
+
+.vedute-achievement-open:focus-visible::after {
+  @apply outline-2 outline-offset-2 outline-chalk;
+}
+
+.vedute-achievement-badges {
+  @apply relative isolate mb-1 size-24 shrink-0;
+}
+
+.vedute-achievement-badge {
+  @apply size-12 shrink-0;
+}
+
+.vedute-achievement-badge[data-place] {
+  @apply absolute bottom-2.5 size-14;
+}
+
+.vedute-achievement-badge[data-place="front"] {
+  @apply inset-0 z-1 size-24;
+}
+
+.vedute-achievement-badge[data-place="left"] {
+  @apply -left-5;
+}
+
+.vedute-achievement-badge[data-place="right"] {
+  @apply -right-5;
+}
+
+/* The badges behind step out once under the pointer. It is only an extra: the dialog shows them all. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .vedute-achievement-badge[data-place] {
+    transition: translate 0.32s cubic-bezier(0.2, 0.7, 0.2, 1), rotate 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .vedute-achievement-card:hover .vedute-achievement-badge[data-place="left"] {
+    translate: -10px 0;
+    rotate: -6deg;
+  }
+
+  .vedute-achievement-card:hover .vedute-achievement-badge[data-place="right"] {
+    translate: 10px 0;
+    rotate: 6deg;
+  }
+}
+
+.vedute-achievement-badge[data-fallback] {
+  @apply grid place-items-center text-ink-soft;
+}
+
+.vedute-achievement-badge[data-fallback] svg {
+  @apply size-1/2;
+  stroke-width: 1.25;
+}
+
+.vedute-achievement-card[data-unlocked] .vedute-achievement-badge[data-fallback] {
+  @apply text-ochra;
+}
+
+.vedute-achievement-progress {
+  @apply h-1.5 w-full appearance-none self-end overflow-hidden rounded-full bg-ink-faint;
+}
+
+.vedute-achievement-progress::-webkit-progress-bar {
+  @apply rounded-full bg-transparent;
+}
+
+.vedute-achievement-progress::-webkit-progress-value {
+  @apply rounded-full bg-ochra-graphic;
+}
+
+.vedute-achievement-progress::-moz-progress-bar {
+  @apply rounded-full bg-ochra-graphic;
+}
