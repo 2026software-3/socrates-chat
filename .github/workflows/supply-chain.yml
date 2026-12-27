@@ -77,7 +77,7 @@ jobs:
           report "npm audit（scripts/demo）" npm audit --prefix scripts/demo --package-lock-only --audit-level=high
           if [ -f findings.md ]; then cat findings.md >> "$GITHUB_STEP_SUMMARY"; fi
           exit "$status"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: advisories
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: advisories
