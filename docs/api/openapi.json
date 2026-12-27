@@ -11919,7 +11919,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -12033,7 +12033,7 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}",
+            "description": "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -18773,7 +18773,6 @@
           "description",
           "language",
           "status",
-          "stage",
           "turn_count",
           "converge_ready",
           "created_at",
@@ -18847,10 +18846,6 @@
           },
           "language": {
             "type": "string"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "status": {
             "type": "string"
@@ -22089,7 +22084,6 @@
           "conversation_id",
           "title",
           "title_pending",
-          "stage",
           "turn_count"
         ],
         "properties": {
@@ -22110,10 +22104,6 @@
               "null"
             ],
             "format": "date-time"
-          },
-          "stage": {
-            "type": "integer",
-            "format": "int32"
           },
           "stance": {
             "type": [

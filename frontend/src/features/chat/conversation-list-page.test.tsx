@@ -22,8 +22,8 @@ describe('ConversationListPage', () => {
     expect(stamps.map(stamp => stamp.nextElementSibling?.textContent)).toEqual(['XLIX', 'III'])
   })
 
-  it('omits the saved stage and gates deletion behind edit mode', async () => {
-    setup([makeConversation({ stage: 2 })])
+  it('shows no stage indicator and gates deletion behind edit mode', async () => {
+    setup([makeConversation()])
     renderApp(null, { route: '/conversations' })
     await screen.findByRole('link', { name: /繼續對話/ })
     expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()

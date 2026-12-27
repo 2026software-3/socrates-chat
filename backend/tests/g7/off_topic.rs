@@ -155,7 +155,7 @@ async fn an_off_topic_message_gets_the_fixed_reply_without_a_teaching_call(pool:
     let (name, done) = events.last().unwrap();
     assert_eq!(name, "done");
     assert_eq!(done["ended"], false);
-    assert_eq!(done["stage"], 1);
+    assert!(done.get("stage").is_none(), "{done}");
     assert_eq!(w.calls(), [true]);
     assert_eq!(w.checks().await, ["off_topic"]);
     // 不算回合，也不佔住回覆

@@ -11,7 +11,7 @@ import { server } from '@/test/server'
 
 const enc = new TextEncoder()
 const frame = (event: string, data: unknown) => enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
-const done = { message_id: 'ai-new', question_type: 'clarify', stage: 1, suggest_end: false }
+const done = { message_id: 'ai-new', question_type: 'clarify', suggest_end: false }
 
 function SwitchToEnglish() {
   const { setLang } = useI18n()
