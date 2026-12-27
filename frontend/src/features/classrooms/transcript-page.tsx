@@ -2,6 +2,7 @@ import { CircleCheck, Clock, LockKeyhole } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
+import { DialogueBubble } from '@/components/vedute/dialogue'
 import { Meta } from '@/components/vedute/meta'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { useFocusHeader } from '@/components/vedute/shell'
@@ -13,7 +14,7 @@ import type { Message, Transcript } from '@/lib/types'
 import { useFetch } from '@/lib/use-fetch'
 import { cn } from '@/lib/utils'
 
-/** Figma E23：每則訊息上方一行「序號／來源」（發話者已寫在訊息框內，不重複），AI 滿寬龐貝藍薄染＋左線，學生靠右、右側墨線。 */
+/** E23 的序號與來源保留在共用訊息區塊上方。 */
 function Entry({ message, index, studentName }: { message: Message; index: number; studentName: string }) {
   const t = useT()
   const fromStudent = message.role === 'student'
@@ -23,17 +24,12 @@ function Entry({ message, index, studentName }: { message: Message; index: numbe
       <p className="type-note text-ink-soft">
         {index} ／ {source}
       </p>
-      <div className={cn(
-        'min-w-0 space-y-1 px-4 py-3 wrap-anywhere',
-        fromStudent ? 'max-w-5/6 border-r border-ink text-right' : 'border-l-3 border-caeruleum bg-caeruleum-wash/50',
-      )}>
-        <p className={cn('type-note flex flex-wrap items-baseline gap-x-2', fromStudent ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
-          {fromStudent ? <span aria-hidden="true" className="type-latin-small">DISC.</span> : null}
-          <span className="min-w-0">{fromStudent ? studentName : t('teacher.transcript.ai')}</span>
-          {fromStudent ? null : <span aria-hidden="true" className="type-latin-small">INTER.</span>}
-        </p>
-        <p className={cn('whitespace-pre-wrap text-ink', fromStudent ? 'type-body' : 'type-body-strong')}>{message.content}</p>
-      </div>
+      <DialogueBubble
+        speaker={fromStudent ? 'student' : 'socrates'}
+        label={fromStudent ? studentName : t('teacher.transcript.ai')}
+      >
+        <p className="whitespace-pre-wrap">{message.content}</p>
+      </DialogueBubble>
     </li>
   )
 }
