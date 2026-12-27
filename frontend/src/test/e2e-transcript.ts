@@ -25,9 +25,12 @@ const summary: TeacherSummary = {
 export function mockTranscript(worker: SetupWorker, scenario: string, admin: boolean) {
   mockClassroomRoster(worker, 'roster')
   const { conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name } = summary
+  const messages = scenario === 'alignment'
+    ? ['你同意嗎？', '我同意。', '為什麼？', '我同意。\n但理由不同。\n\nhttps://example.org/' + 'reason'.repeat(35)]
+    : TRANSCRIPT_MESSAGES
   const transcript: Transcript = {
     conversation_id, classroom_id, title, language, ended_at, student_user_id, student_name,
-    messages: scenario === 'empty' ? [] : TRANSCRIPT_MESSAGES.map((content, index) => ({
+    messages: scenario === 'empty' ? [] : messages.map((content, index) => ({
       id: `00000000-0000-4000-8000-00000000025${index}`,
       role: index % 2 ? 'student' : 'ai',
       content: admin ? 'message' : content,

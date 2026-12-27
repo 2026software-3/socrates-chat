@@ -151,6 +151,7 @@ impl Modify for SessionCookie {
         crate::observability::audit::list,
         crate::observability::metrics::scrape,
         summary::end, summary::get_summary, summary::retry, summary::list, summary::transcript, summary::translate,
+        summary::teacher_insights,
         crate::radar::read, crate::radar::retry,
         crate::exploration::read,
         crate::exploration_debug::read,
