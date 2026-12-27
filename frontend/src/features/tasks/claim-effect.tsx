@@ -6,12 +6,13 @@ import './task-effects.css'
 
 const COINS = 7
 const DURATION_MS = 1500
+const CELEBRATION_MS = 2000
 
 const vars = (values: Record<`--${string}`, string | number>) => values as CSSProperties
 
-export function ClaimEffect({ flight, onDone }: { flight: ClaimFlight; onDone: () => void }) {
+export function ClaimEffect({ flight, celebrate, onDone }: { flight: ClaimFlight; celebrate: boolean; onDone: () => void }) {
   const { coinsFrom, coinsTo } = flight
-  usePlayback(true, onDone, DURATION_MS)
+  usePlayback(true, onDone, celebrate ? CELEBRATION_MS : DURATION_MS)
 
   return createPortal(
     <div className="vedute-claim-effect" aria-hidden="true">
