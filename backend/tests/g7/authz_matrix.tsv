@@ -148,6 +148,7 @@ GET /api/points/history	-	yes	-	-
 DELETE /api/students/{email}	-	-	yes	yes
 PUT /api/students/{id}/student-number	-	-	yes	yes
 GET /api/summaries	-	-	yes	yes
+GET /api/summaries/{id}/insights	-	-	yes	yes
 GET /api/summaries/{id}/messages	-	-	yes	yes
 POST /api/summaries/{id}/translation	-	-	yes	-
 GET /api/tasks	-	yes	-	-
