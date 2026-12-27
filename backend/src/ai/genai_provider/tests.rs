@@ -899,7 +899,7 @@ async fn local_request_trace_gets_provider_usage_without_reading_shared_last_usa
 }
 
 #[tokio::test]
-async fn selection_effort_is_low_only_for_luna_initial_selection() {
+async fn luna_uses_low_effort_for_initial_selection_proposals_and_verification() {
     let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
     let client = GenaiClient::new().unwrap();
     let name = "book_recommendations";
@@ -910,7 +910,10 @@ async fn selection_effort_is_low_only_for_luna_initial_selection() {
         (luna, name, "external", false, Some("low")),
         (luna, name, "external", true, None),
         (MODEL, name, "external", false, None),
-        (luna, name, "proposals", false, None),
+        (luna, name, "proposals", false, Some("low")),
+        (MODEL, name, "proposals", false, None),
+        (luna, "book_verification", "", false, Some("low")),
+        (MODEL, "book_verification", "", false, None),
         (luna, "book_recommendation_reasons", "writing", false, None),
         (luna, "unrelated", "catalog", false, None),
         (MODEL, name, "catalog", false, None),

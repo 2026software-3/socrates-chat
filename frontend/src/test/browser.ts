@@ -210,7 +210,7 @@ const e2eHandlers = [
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/conversations', () => {
     const items = sessionStorage.getItem(S02_SCENARIO) === 'list' && location.pathname.startsWith('/classrooms/')
-      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice', stage: 2 })] : []
+      ? [makeConversation({ id: 'e2e-conv-1', activity_id: 'act-1', topic_id: 'topic-justice' })] : []
     if (items.length && sessionStorage.getItem(S02_STARTED)) items.unshift(makeConversation(S02_CONVERSATION))
     return HttpResponse.json({ items, next_cursor: null })
   }),
@@ -237,7 +237,6 @@ const e2eHandlers = [
       description: '',
       language: 'zh-TW',
       status: 'active',
-      stage: 1,
       turn_count: 1,
       converge_ready: false,
       created_at: CREATED,
@@ -299,7 +298,6 @@ const e2eHandlers = [
           conversation_id: 'e2e-conv-1',
           title: '正義是強者的利益嗎？',
           title_pending: false,
-          stage: 3,
           turn_count: 6,
           claim: '正義不只是強者的利益，而應顧及城邦全體的福祉。',
           stance: '反對色拉敘馬霍斯',
@@ -636,11 +634,18 @@ export function startWorker() {
         ],
       }
       const empty = { ...recommendationReady, recommendations: [] }
+      let requested = false
       let readFailed = false
       let retried = false
       worker.use(
         http.get('/api/conversations/e2e-summary-conv/radar', () => HttpResponse.json(makeRadar())),
         http.get(path, () => {
+          if (books === 'on-demand' && !requested) {
+            return HttpResponse.json({
+              ...empty, status: 'not_started',
+              teacher_reference_list: [{ work_id: '00000000-0000-4000-8000-000000000001', source: 'teacher_list', editions: [edition] }],
+            })
+          }
           if (books === 'error' && !readFailed) {
             readFailed = true
             return apiError(500, 'internal')
@@ -651,6 +656,10 @@ export function startWorker() {
             return HttpResponse.json({ ...empty, status: 'failed', error_code: 'recommendation_ai_failed', can_retry: true })
           }
           return HttpResponse.json(ready)
+        }),
+        http.post(path, () => {
+          requested = true
+          return HttpResponse.json({ ...empty, status: 'pending' }, { status: 202 })
         }),
         http.post(`${path}/retry`, () => {
           retried = true
@@ -670,7 +679,6 @@ export function startWorker() {
           description: '',
           language: 'zh-TW',
           status: 'ended',
-          stage: 3,
           turn_count: 6,
           converge_ready: true,
           created_at: CREATED,

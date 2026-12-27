@@ -319,7 +319,7 @@ it('shows matching rounds without stages and supports local IME search', async (
   item.topics[0]!.conversation_id = 'c1'
   item.topics[0]!.conversation_status = 'active'
   server.use(http.get('/api/conversations', () => HttpResponse.json({
-    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id, stage: 2 })], next_cursor: null,
+    items: [makeConversation({ id: 'c1', activity_id: item.id, topic_id: item.topics[0]!.topic_id })], next_cursor: null,
   })))
   setup([item, activity('自由是什麼？')])
   await screen.findByText(/^第 \d+ 回合$/)

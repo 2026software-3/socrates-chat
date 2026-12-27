@@ -285,13 +285,9 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             .await?
             .rows_affected();
             let mut radar = None;
-            let mut recommend = false;
             if updated > 0 {
                 on_conversation_completed(&mut tx, id, owner).await?;
                 if local_context.is_none() {
-                    recommend =
-                        crate::books::recommendations::claim_after_summary(&mut tx, id, &language)
-                            .await;
                     radar = crate::radar::claim_after_summary_best_effort(
                         &mut tx,
                         id,
@@ -303,9 +299,6 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
             tx.commit().await?;
             if updated > 0 {
                 state.summary_translation_wake.notify_one();
-            }
-            if recommend {
-                crate::books::recommendations::spawn(state.clone(), id, 1);
             }
             // 計算在背景進行，失敗不影響總結
             if let Some(claimed) = radar {

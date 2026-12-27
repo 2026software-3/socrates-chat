@@ -68,7 +68,7 @@ function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof 
         if (scenario === 'error') emit('error', { code: 'ai_unavailable' })
         else {
           emit('delta', { text: second })
-          emit('done', { message_id: 'preview-reply', question_type: 'clarify', stage: 1, suggest_end: false })
+          emit('done', { message_id: 'preview-reply', question_type: 'clarify', suggest_end: false })
         }
         controller.close()
         cancel()
@@ -123,7 +123,7 @@ export const dialogueHandlers = [
       ...(ended ? { status: 'ended', ended_at: '2026-03-05T09:00:00Z' } : {}),
       turn_count: scenario === 'wrap' ? 15 : messages.filter((part) => part.role === 'student').length,
       ...(showResults ? { classroom_name: '合成 A 班', conversation_number: 3 } : {}),
-      stage: scenario === 'wrap' ? 3 : showResults ? 2 : 1, converge_ready: scenario === 'wrap',
+      converge_ready: scenario === 'wrap',
     }, messages))
   }),
   ...endPreviews.flatMap((id) => {
