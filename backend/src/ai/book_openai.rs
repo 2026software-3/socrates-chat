@@ -1,7 +1,7 @@
 //! Fixed OpenAI endpoints for the shared catalog and transient query vectors.
 //! Resolve keys for every request, including each batch of a long-running backfill.
 use crate::{
-    ai::route::is_eligible,
+    ai::{is_quota_error, key_pool::parse_retry_after, read_bounded_body, route::is_eligible},
     system_ai::key_store,
     teacher_keys::{crypto::KeyCipher, store::KeyStatus, usage},
 };
@@ -69,7 +69,7 @@ impl BookOpenAi {
                 // A restricted key may still work for other system operations.
                 403 => continue,
                 402 => KeyStatus::QuotaExhausted,
-                429 if super::genai_provider::is_quota_value(&value) => KeyStatus::QuotaExhausted,
+                429 if is_quota_error(&value) => KeyStatus::QuotaExhausted,
                 429 => KeyStatus::RateLimited,
                 _ => return Err(()),
             };
@@ -86,7 +86,7 @@ impl BookOpenAi {
     }
 
     async fn send(&self, key: &str, body: &Value) -> Result<(u16, Option<Duration>, Value), ()> {
-        let mut response = self
+        let response = self
             .client
             .post(&self.url)
             .bearer_auth(key)
@@ -95,19 +95,8 @@ impl BookOpenAi {
             .await
             .map_err(|_| ())?;
         let status = response.status().as_u16();
-        let retry = response
-            .headers()
-            .get("retry-after")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.parse().ok())
-            .map(Duration::from_secs);
-        let mut bytes = Vec::new();
-        while let Some(part) = response.chunk().await.map_err(|_| ())? {
-            if bytes.len() + part.len() > 2_000_000 {
-                return Err(());
-            }
-            bytes.extend_from_slice(&part);
-        }
+        let retry = parse_retry_after(response.headers());
+        let bytes = read_bounded_body(response, 2_000_000).await.ok_or(())?;
         Ok((
             status,
             retry,
