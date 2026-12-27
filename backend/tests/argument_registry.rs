@@ -623,6 +623,39 @@ fn newly_opened_debt_can_bind_the_visible_next_question_in_the_same_response() {
     assert_eq!(empty, before);
 }
 
+#[test]
+fn a_duplicate_open_binds_the_question_to_the_retained_debt() {
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    let mut b = first();
+    let mut duplicate = b["debt_operations"][0].clone();
+    duplicate["question"] = json!("WHY  is this relevant?");
+    b["debt_operations"].as_array_mut().unwrap().push(duplicate);
+    b["next_question"]["debt"] = json!("debt:1");
+
+    apply(&mut r, b, Uuid::new_v4(), true).unwrap();
+
+    assert_eq!(r.debts.len(), 1);
+    assert_eq!(
+        r.pending_question.unwrap().debt.as_ref(),
+        Some(&r.debts[0].id)
+    );
+}
+
+#[test]
+fn a_mismatched_question_rejects_the_entire_turn_before_resolving_references() {
+    let mut r = Registry::new(Parameters::default()).unwrap();
+    let before = r.clone();
+    let mut b = first();
+    b["next_question"]["text"] = json!("What else?");
+    b["next_question"]["branch"] = json!("unknown");
+
+    assert_eq!(
+        apply(&mut r, b, Uuid::new_v4(), true),
+        Err("question_reply_mismatch")
+    );
+    assert_eq!(r, before);
+}
+
 fn eighty_point_prefix() -> Registry {
     let mut r = ready_registry();
     r.debts[0].status = "resolved".into();
