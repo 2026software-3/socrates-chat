@@ -22,7 +22,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -37,29 +37,32 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v23";
+const RULES_VERSION: &str = "book-recommendations-v30";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
-// B was evaluated only on Luna. Check the actual target on every attempt,
-// including model failover, without changing conversation-wide settings.
+// Decide per target, including failover. Leave final writing and other models alone.
 pub(crate) fn low_selection_effort(req: &crate::ai::StructuredRequest, model: &str) -> bool {
-    model == "gpt-6-luna"
-        && req.name == "book_recommendations"
-        && matches!(
-            req.input.get("phase").and_then(serde_json::Value::as_str),
-            Some("catalog" | "external")
-        )
-        && req
-            .input
-            .get("content_search_complete")
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
+    if model != "gpt-6-luna" {
+        return false;
+    }
+    match req.name.as_str() {
+        "book_verification" => true,
+        "book_recommendations" => match req.input["phase"].as_str() {
+            Some("proposals") => true,
+            Some("catalog" | "external") => req.input["content_search_complete"] == false,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/conversations/{id}/recommendations", get(read))
+        .route(
+            "/api/conversations/{id}/recommendations",
+            get(read).post(start),
+        )
         .route("/api/conversations/{id}/recommendations/retry", post(retry))
 }
 
@@ -68,6 +71,8 @@ pub(crate) fn routes() -> Router<AppState> {
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 enum RecommendationStatus {
     WaitingForSummary,
+    NotStarted,
+    Unavailable,
     Pending,
     Ready,
     NoResults,
@@ -154,6 +159,10 @@ struct Recommendation {
     // Only used while merging the independent selection batches.
     #[serde(skip)]
     score: u8,
+    // Ranking only. The teacher chose a different edition.
+    #[serde(skip)]
+    #[schema(ignore)]
+    translation_bonus: bool,
     #[serde(skip)]
     #[schema(ignore)]
     web_content: Vec<crate::books::web_search::WebBookPage>,
@@ -251,6 +260,11 @@ pub(crate) async fn read(
         view.recommendations = snapshot.0.recommendations;
         view.teacher_reference_list = snapshot.0.reference_list;
     }
+    if view.status == RecommendationStatus::NotStarted
+        && !store::eligible(&mut *state.pool.acquire().await?, id).await?
+    {
+        view.status = RecommendationStatus::Unavailable;
+    }
     if matches!(
         view.status,
         RecommendationStatus::Failed | RecommendationStatus::Interrupted
@@ -260,6 +274,14 @@ pub(crate) async fn read(
         if view.status == RecommendationStatus::Interrupted {
             view.error_code = Some(INTERRUPTED.into());
         }
+    }
+    if matches!(
+        view.status,
+        RecommendationStatus::NotStarted
+            | RecommendationStatus::Pending
+            | RecommendationStatus::Failed
+            | RecommendationStatus::Interrupted
+    ) {
         view.teacher_reference_list = reference_list(
             store::references(&state.pool, conversation.activity_id, conversation.topic_id).await?,
         );
@@ -325,21 +347,51 @@ pub(crate) async fn retry(
     ))
 }
 
-pub(crate) async fn claim_after_summary(
-    tx: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-    language: &str,
-) -> bool {
-    match store::claim_automatic(tx, id, language).await {
-        Ok(claimed) => claimed,
-        Err(error) => {
-            tracing::error!(class = %db_error_class(&error), "recommendation claim failed");
-            false
-        }
+#[utoipa::path(
+    post, path = "/api/conversations/{id}/recommendations", tag = "conversations",
+    summary = "Request the first personalized reading list after a successful summary",
+    params(("id" = Uuid, Path)),
+    responses((status = 202, body = RecommendationView),
+        (status = 409, description = "recommendation_not_startable", body = crate::error::ErrorBody),
+        crate::error::CommonErrors)
+)]
+pub(crate) async fn start(
+    RequireStudent(user): RequireStudent,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<RecommendationView>,
+    ),
+    ApiError,
+> {
+    if user.roles.can_teach() {
+        return Err(ApiError::forbidden("forbidden", "只提供給學生本人"));
     }
+    let conversation = owned_conversation(&state, user.user.id, id).await?;
+    let mut tx = state.pool.begin().await?;
+    if !store::eligible(&mut tx, id).await?
+        || !store::claim_initial(&mut tx, id, &conversation.language).await?
+    {
+        return Err(ApiError::conflict(
+            "recommendation_not_startable",
+            "目前無法開始推薦",
+        ));
+    }
+    tx.commit().await?;
+    spawn(state, id, 1);
+    Ok((
+        StatusCode::ACCEPTED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(RecommendationView::with_status(
+            RecommendationStatus::Pending,
+        )),
+    ))
 }
 
-pub(crate) fn spawn(state: AppState, id: Uuid, attempt: i64) {
+fn spawn(state: AppState, id: Uuid, attempt: i64) {
     use tracing::Instrument;
     tokio::spawn(diagnostics::inherit_request(
         async move {
@@ -377,6 +429,7 @@ pub async fn recover_orphaned(pool: &PgPool) -> Result<u64, sqlx::Error> {
 }
 
 async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error> {
+    let prepare = trace::stage("prepare");
     let Some(source) = store::source(&state.pool, id).await? else {
         return Ok(());
     };
@@ -410,9 +463,13 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
     candidates.sort_by_key(|candidate| candidate.priority(&source.language));
 
     let turns = crate::summary::load_messages_for(state, id).await?;
+    drop(prepare);
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut generation = std::pin::pin!(async {
+        let filter = trace::stage("embedding_filter");
         embedding::filter(state, &source, &turns, &mut candidates).await;
+        drop(filter);
+        let routing = trace::stage("search_key_routing");
         let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
         let mut scoped = state.clone();
         if scoped.book_web_search.is_none()
@@ -421,6 +478,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
             scoped.book_web_search = Some(search);
             scoped.book_web_fallback = fallback;
         }
+        drop(routing);
         plan.run(super::sources::with_volume_cache(
             Some(&state.pool),
             selection::generate(&scoped, &source, &turns, &candidates),
@@ -438,6 +496,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
             result = &mut generation => break result,
         }
     };
+    let _persist = trace::stage("persist");
     let mut tx = state.pool.begin().await?;
     if !store::eligible(&mut tx, id).await? {
         store::finish(

@@ -150,7 +150,7 @@ export type BookRecommendation = RecommendationReference & {
   question: string
 }
 export type RecommendationView = {
-  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  status: 'waiting_for_summary' | 'not_started' | 'unavailable' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
   recommendations: BookRecommendation[]
   teacher_reference_list: RecommendationReference[]
   error_code: string | null

@@ -634,11 +634,18 @@ export function startWorker() {
         ],
       }
       const empty = { ...recommendationReady, recommendations: [] }
+      let requested = false
       let readFailed = false
       let retried = false
       worker.use(
         http.get('/api/conversations/e2e-summary-conv/radar', () => HttpResponse.json(makeRadar())),
         http.get(path, () => {
+          if (books === 'on-demand' && !requested) {
+            return HttpResponse.json({
+              ...empty, status: 'not_started',
+              teacher_reference_list: [{ work_id: '00000000-0000-4000-8000-000000000001', source: 'teacher_list', editions: [edition] }],
+            })
+          }
           if (books === 'error' && !readFailed) {
             readFailed = true
             return apiError(500, 'internal')
@@ -649,6 +656,10 @@ export function startWorker() {
             return HttpResponse.json({ ...empty, status: 'failed', error_code: 'recommendation_ai_failed', can_retry: true })
           }
           return HttpResponse.json(ready)
+        }),
+        http.post(path, () => {
+          requested = true
+          return HttpResponse.json({ ...empty, status: 'pending' }, { status: 202 })
         }),
         http.post(`${path}/retry`, () => {
           retried = true

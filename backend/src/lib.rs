@@ -296,6 +296,9 @@ impl AppState {
     /// 啟動每日清理與請求統計的每分鐘寫入。
     pub fn spawn_housekeeping(&self) {
         books::verifications::spawn_cleanup(self.pool.clone());
+        if let Some(service) = &self.config.book_digests {
+            service.spawn_recovery(&self.pool);
+        }
         observability::diagnostics::spawn_retention_with_metrics(
             self.pool.clone(),
             self.last_cleanup.clone(),

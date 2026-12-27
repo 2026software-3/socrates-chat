@@ -1,12 +1,13 @@
-//! Opt-in variants for comparing external proposals and identity verification.
+//! Modes for external proposals and identity verification.
 use std::str::FromStr;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProposalMode {
     Conditional,
-    #[default]
     Active,
     Independent,
+    #[default]
+    Parallel,
     Perspectives,
 }
 impl FromStr for ProposalMode {
@@ -15,6 +16,7 @@ impl FromStr for ProposalMode {
         match value {
             "conditional" => Ok(Self::Conditional),
             "active" => Ok(Self::Active),
+            "parallel" => Ok(Self::Parallel),
             "independent" => Ok(Self::Independent),
             "perspectives" => Ok(Self::Perspectives),
             _ => Err("unknown book proposal mode"),
@@ -23,7 +25,10 @@ impl FromStr for ProposalMode {
 }
 impl ProposalMode {
     pub(super) fn separate(self) -> bool {
-        matches!(self, Self::Independent | Self::Perspectives)
+        matches!(
+            self,
+            Self::Independent | Self::Parallel | Self::Perspectives
+        )
     }
     pub(super) fn instruction(self, separate_call: bool) -> &'static str {
         match (self, separate_call) {
@@ -36,7 +41,7 @@ impl ProposalMode {
             (_, false) => {
                 "Select catalog books only. Return proposals=[]. A separate step handles external proposals."
             }
-            (Self::Independent, true) => {
+            (Self::Independent | Self::Parallel, true) => {
                 "Independently propose 3–5 relevant published works with title and one author when reliable. Return picks=[] and content_requests=[]. Prefer fewer to guessing."
             }
             (Self::Perspectives, true) => {
