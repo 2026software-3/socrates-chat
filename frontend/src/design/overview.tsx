@@ -41,7 +41,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/ta
 import { Textarea } from '@/components/vedute/textarea'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { WorkRow, WorkRowSkeleton } from '@/components/vedute/work-row'
-import cover from '@/assets/plate-2-sm.webp'
+import cover from '@/assets/plates/south-sm.webp'
 import { ActivityExamples, OverlayExamples } from './examples'
 import { ShellPreview } from './shell-preview'
 
