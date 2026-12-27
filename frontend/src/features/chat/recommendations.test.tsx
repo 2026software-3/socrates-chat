@@ -182,7 +182,7 @@ describe('學生推薦書單線稿', () => {
     expect(await screen.findByText('合成繁中版本')).toBeInTheDocument()
     expect(screen.getByText('Synthetic English edition')).toBeInTheDocument()
     expect(screen.getByText('語言未提供')).toBeInTheDocument()
-    expect(screen.getByText('en')).toBeInTheDocument()
+    expect(screen.getByText('英文')).toBeInTheDocument()
     expect(screen.getByText('1999')).toBeInTheDocument()
     expect(screen.getAllByText(book.reason)).toHaveLength(1)
     expect(screen.getByText('教師書單')).toBeInTheDocument()

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   ArrowRight,
@@ -21,12 +21,9 @@ import { Meta } from './meta'
 import { PlateCard, PlateCardSkeleton } from './plate-card'
 import { SkeletonRegion } from './skeleton'
 import { StackBar, StackBarSkeleton } from './stack-bar'
-import { StageScale, StageScaleSkeleton } from './stage-scale'
 import { Stamp, StampSkeleton } from './stamp'
 import { StatusChip } from './status-chip'
 import { WorkRow, WorkRowSkeleton } from './work-row'
-
-const STAGES = ['釐清', '論證', '挑戰'] as const
 
 describe('Stamp', () => {
   it('renders prefix and numeral (string or integer) across tones and marks decorative by default', () => {
@@ -80,7 +77,7 @@ describe('DirectoryRow', () => {
               <Meta icon={Clock} label="時間" value="今天 14:20" />
             </>
           }
-          trailing={<StageScale round={8} roundLabel="8 回合" labels={STAGES} ariaLabel="追問階段" />}
+          trailing={<span>8 回合</span>}
           actions={
             <Button onClick={onContinue}>
               繼續對話
@@ -126,7 +123,7 @@ describe('DirectoryRow', () => {
     const { container } = render(
       <>
         <SkeletonRegion loadingLabel="正在載入對話列表">
-          <DirectoryRowSkeleton variant="status" showStage />
+          <DirectoryRowSkeleton variant="status" />
           <DirectoryRowSkeleton variant="topic" />
         </SkeletonRegion>
         <button>Next</button>
@@ -207,43 +204,6 @@ describe('PlateCard', () => {
 
     rerender(<PlateCardSkeleton metaCount={0} />)
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3)
-  })
-})
-
-describe('StageScale', () => {
-  it('derives stage from round (including round 0) and highlights current stage in full mode', () => {
-    const { rerender } = render(<StageScale round={0} labels={STAGES} ariaLabel="追問階段" />)
-    const list = screen.getByRole('list', { name: '追問階段' })
-    const items = within(list).getAllByRole('listitem')
-    expect(items).toHaveLength(3)
-    expect(items[0]).toHaveAttribute('aria-current', 'step')
-    expect(items[1]).not.toHaveAttribute('aria-current')
-
-    rerender(<StageScale round={8} roundLabel="8 回合" labels={STAGES} ariaLabel="追問階段" />)
-    expect(screen.getByText('8 回合')).toBeVisible()
-    const updated = within(screen.getByRole('list', { name: '追問階段' })).getAllByRole('listitem')
-    expect(updated[1]).toHaveAttribute('aria-current', 'step')
-    expect(updated[0]).toHaveAttribute('data-state', 'done')
-    expect(updated[1]).toHaveAttribute('data-state', 'current')
-    expect(updated[2]).toHaveAttribute('data-state', 'upcoming')
-  })
-
-  it('renders compact single-line variant with only the current stage label', () => {
-    render(<StageScale variant="compact" round={3} roundLabel="回合 3" labels={STAGES} ariaLabel="追問階段" />)
-    expect(screen.getByText('回合 3')).toBeVisible()
-    expect(screen.getByText('釐清')).toBeVisible()
-    expect(screen.queryByText('論證')).not.toBeInTheDocument()
-    expect(screen.queryByText('挑戰')).not.toBeInTheDocument()
-  })
-
-  it('renders StageScaleSkeleton for full and compact variants', () => {
-    const { container } = render(
-      <>
-        <StageScaleSkeleton variant="full" showRound />
-        <StageScaleSkeleton variant="compact" showRound />
-      </>,
-    )
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(5)
   })
 })
 

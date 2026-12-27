@@ -20,7 +20,7 @@ function sse(...frames: string[]) {
   return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } })
 }
 
-const done: StreamDone = { message_id: 'ai-1', question_type: 'clarify', stage: 2, suggest_end: true }
+const done: StreamDone = { message_id: 'ai-1', question_type: 'clarify', suggest_end: true }
 const doneFrame = `event: done\ndata: ${JSON.stringify(done)}\n\n`
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
 

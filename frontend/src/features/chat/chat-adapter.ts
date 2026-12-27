@@ -152,6 +152,6 @@ async function savedReply(
   if (last?.role !== 'ai') return undefined
   return {
     text: last.content,
-    done: { message_id: last.id, question_type: last.question_type, stage: d.stage, suggest_end: d.suggest_end },
+    done: { message_id: last.id, question_type: last.question_type, suggest_end: d.suggest_end },
   }
 }
