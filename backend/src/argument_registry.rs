@@ -3,14 +3,15 @@ mod branches;
 mod debts;
 mod events;
 mod questions;
+mod scoring;
 
 use crate::{
-    dialogue_scoring::{Parameters, Progress, Scores, saturation_factor},
+    dialogue_scoring::{Parameters, Progress, Scores},
     exploration_events::*,
 };
+use scoring::line_saturation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,17 +180,6 @@ fn is_zero_f64(x: &f64) -> bool {
     *x == 0.
 }
 
-/// 這回合在這條線上的新內容還算多少進展。這回合改寫了立場的線重新起算，不打折。
-fn line_saturation(branches: &[Branch], revised: &BTreeSet<String>, branch: &str) -> f64 {
-    if revised.contains(branch) {
-        return 1.;
-    }
-    branches
-        .iter()
-        .find(|b| b.id == branch)
-        .map_or(1., |b| saturation_factor(b.score, b.revised_at))
-}
-
 impl Registry {
     pub fn new(parameters: Parameters) -> Result<Self, &'static str> {
         parameters.validate().map_err(|_| "invalid_parameters")?;
@@ -290,23 +280,9 @@ impl Registry {
         let previously_ready = self.candidate != Candidate::Exploring;
         let changes = self.apply_branches(&b.branch_operations, &turn)?;
         let mut evidence = self.apply_events(&b.events, &turn, &changes)?;
-        let debts::DebtChanges {
-            new_critical,
-            settled_branch,
-        } = self.apply_debts(b, &turn, &changes, &mut evidence)?;
+        let debts = self.apply_debts(b, &turn, &changes, &mut evidence)?;
         self.check_new_claims(turn.student_id)?;
-        let events::EvidenceProgress {
-            progress,
-            gain,
-            breakthrough,
-            ..
-        } = evidence;
-        let branches::BranchChanges {
-            refs,
-            revised,
-            superseded,
-            changed_direction,
-        } = changes;
+        let progress = evidence.progress;
         // Never let an unsubstantiated progress label lower H.
         let progress_mismatch = b.progress_class.gain() > progress.gain();
         if progress_mismatch && !(self.local_autonomy && self.parameters.validated_evidence_updates)
@@ -324,7 +300,7 @@ impl Registry {
                     } else {
                         "missing_strategy_analysis"
                     })
-                    .and_then(|a| a.validate_turn(self, &turn, &refs)),
+                    .and_then(|a| a.validate_turn(self, &turn, &changes.refs)),
             )
         } else {
             None
@@ -337,101 +313,17 @@ impl Registry {
                     )
                 })
             });
-        // Supported current-turn progress does not depend on a future plan.
-        // Without progress, retain the existing current-input classification and
-        // evidence checks; absent input is not evidence of zero progress.
-        let ambiguous_streak =
-            if b.strategy.as_ref().is_some_and(|a| {
-                a.input_class == crate::exploration_strategy::InputClass::Ambiguous
-            }) {
-                self.ambiguous_streak.saturating_add(1)
-            } else {
-                0
-            };
-        // 回答的題目所在的線，最近 drill_limit+1 題裡已有 drill_limit 題，或連續第 ambiguous_limit 次語意不明：
-        // 算作停滯（H 以無進展計），持續打轉的對話幾回合內就會到 stagnation_threshold 而收斂；
-        // 這一回合有轉折（改寫立場、新核心主張、解決矛盾）時不算
-        let forced_stagnation = !breakthrough
-            && (self.drilling_past_limit()
-                || self
-                    .parameters
-                    .ambiguous_limit
-                    .is_some_and(|limit| ambiguous_streak >= limit));
-        let progress_observed = forced_stagnation
-            || ((!progress_mismatch || progress != Progress::NoProgress)
-                && (self.strategy.is_none()
-                    || progress != Progress::NoProgress
-                    || b.strategy.as_ref().is_some_and(|a| {
-                        a.input_class
-                            == crate::exploration_strategy::InputClass::StableAfterExploration
-                            && proof(turn.student_text, &a.evidence).is_ok()
-                    })));
-        let mut affected = BTreeSet::new();
-        let mut include = |reference: &String| {
-            affected.insert(reference.clone());
-            if let Some(resolved) = refs.get(reference) {
-                affected.insert(resolved.clone());
-            }
-        };
-        for operation in &b.branch_operations {
-            match operation {
-                BranchOperation::Add {
-                    reference,
-                    supersedes,
-                    ..
-                } => {
-                    include(reference);
-                    if let Some(old) = supersedes {
-                        include(old);
-                    }
-                }
-                BranchOperation::Update { branch, .. }
-                | BranchOperation::Revise { branch, .. }
-                | BranchOperation::Retract { branch, .. } => include(branch),
-                BranchOperation::Merge { branch, into, .. } => {
-                    include(branch);
-                    include(into);
-                }
-            }
-        }
-        for event in &b.events {
-            include(&event.branch);
-        }
-        if let Some(branch) = &settled_branch {
-            include(branch);
-        }
-        for operation in &b.debt_operations {
-            match operation {
-                DebtOperation::Open { branch, .. } => include(branch),
-                DebtOperation::Resolve { debt, .. } | DebtOperation::Withdraw { debt, .. } => {
-                    if let Some(debt) = self.debts.iter().find(|d| d.id == *debt) {
-                        include(&debt.branch);
-                    }
-                }
-            }
-        }
-        self.recompute_affected(&affected)?;
-        for branch in self.branches.iter_mut().filter(|b| revised.contains(&b.id)) {
-            branch.revised_at = branch.score;
-        }
         let was_wrapping = self.candidate == Candidate::WrappingUp;
-        if progress_observed
-            && (self.local_autonomy || !was_wrapping || progress != Progress::NoProgress)
-        {
-            let gain = if forced_stagnation { 0. } else { gain };
-            self.scores.h = self
-                .parameters
-                .next_h_with_gain(self.scores.h, gain)
-                .map_err(|_| "invalid_scores")?;
-        }
-        self.scores = Scores::calculate(
-            self.scores.p,
-            self.scores.d,
-            self.scores.h,
-            &self.parameters,
-        )
-        .map_err(|_| "invalid_scores")?;
+        let progress_observed =
+            self.update_scores(b, &turn, &changes, &debts, &evidence, progress_mismatch)?;
         self.revision += 1;
+        let branches::BranchChanges {
+            refs,
+            revised,
+            superseded,
+            changed_direction,
+        } = changes;
+        let new_critical = debts.new_critical;
         let new_cores: Vec<_> = self
             .events
             .iter()
@@ -634,7 +526,6 @@ impl Registry {
             Err(error) => return Err(error),
         };
         self.record_question_line(b.next_question.as_ref(), &refs, &revised, &superseded);
-        self.ambiguous_streak = ambiguous_streak;
         self.last_evaluated_student_message_id = Some(turn.student_id);
         self.partial = !progress_observed;
         self.reason = reason.into();
@@ -746,78 +637,5 @@ impl Registry {
             progress_observed,
             reason_codes,
         })
-    }
-
-    /// Recompute from the effective ledger, including after merge/retraction; never subtract capped P.
-    /// Observation only: active unique event weights before per-axis decision caps.
-    /// Retractions and merged duplicate facts never become new earned evidence.
-    pub fn raw_axis_scores(&self) -> BTreeMap<String, f64> {
-        self.branches
-            .iter()
-            .filter(|b| b.status == "active" || b.status == SUPERSEDED)
-            .map(|branch| {
-                let mut seen = BTreeSet::new();
-                let raw = self
-                    .events
-                    .iter()
-                    .filter(|e| e.active && e.branch == branch.id)
-                    .filter(|e| seen.insert(key(&e.proposition)))
-                    .map(|e| self.parameters.event_weights[e.kind.index()])
-                    .sum();
-                (branch.id.clone(), raw)
-            })
-            .collect()
-    }
-
-    pub fn recompute(&mut self) -> Result<(), &'static str> {
-        let all = self.branches.iter().map(|b| b.id.clone()).collect();
-        self.recompute_affected(&all)
-    }
-
-    fn recompute_affected(&mut self, affected: &BTreeSet<String>) -> Result<(), &'static str> {
-        self.parameters
-            .validate()
-            .map_err(|_| "invalid_parameters")?;
-        let mut total_p = 0.;
-        let mut total_d = 0.;
-        for branch in &mut self.branches {
-            if !affected.contains(&branch.id) {
-                total_p += branch.score;
-                total_d += branch.debt;
-                continue;
-            }
-            let mut seen = BTreeSet::new();
-            let p: f64 = self
-                .events
-                .iter()
-                .filter(|e| e.active && e.branch == branch.id)
-                .filter(|e| seen.insert(key(&e.proposition)))
-                .map(|e| self.parameters.event_weights[e.kind.index()])
-                .sum();
-            let mut debts = BTreeSet::new();
-            let d: f64 = self
-                .debts
-                .iter()
-                .filter(|d| d.status == "open" && d.branch == branch.id)
-                .filter(|d| debts.insert(key(&d.question)))
-                .map(|d| self.parameters.debt_weights[d.kind.index()])
-                .sum();
-            // 已修正的線保留作紀錄，探索成果照算；待答問題已撤回
-            branch.score = if branch.status == "active" || branch.status == SUPERSEDED {
-                if self.parameters.uncapped_axes {
-                    p
-                } else {
-                    p.min(self.parameters.branch_max)
-                }
-            } else {
-                0.
-            };
-            branch.debt = if branch.status == "active" { d } else { 0. };
-            total_p += branch.score;
-            total_d += branch.debt;
-        }
-        self.scores = Scores::calculate(total_p, total_d, self.scores.h, &self.parameters)
-            .map_err(|_| "invalid_scores")?;
-        Ok(())
     }
 }
