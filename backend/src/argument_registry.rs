@@ -1,9 +1,10 @@
 //! Deterministic ADDC ledger replay and reversible candidate state. No AI or database calls.
 mod branches;
+mod events;
 mod questions;
 
 use crate::{
-    dialogue_scoring::{Parameters, Progress, Scores, novelty_factor, saturation_factor},
+    dialogue_scoring::{Parameters, Progress, Scores, saturation_factor},
     exploration_events::*,
 };
 use serde::{Deserialize, Serialize};
@@ -299,90 +300,20 @@ impl Registry {
         }
         let previous = self.pending_question.clone();
         let previously_ready = self.candidate != Candidate::Exploring;
+        let changes = self.apply_branches(&b.branch_operations, &turn)?;
+        let events::EvidenceProgress {
+            mut progress,
+            mut gain,
+            novelty,
+            breakthrough,
+        } = self.apply_events(&b.events, &turn, &changes)?;
         let branches::BranchChanges {
             refs,
             revised,
             superseded,
             mut changed_direction,
-        } = self.apply_branches(&b.branch_operations, &turn)?;
+        } = changes;
         let mut new_critical = false;
-        let mut progress = Progress::NoProgress;
-        // H 用的進展：同一條線挖得越深，新內容打越多折（新主張、解決矛盾、改寫立場不打折）；
-        // 設了 novelty_tau 時，所有進展再乘上全場新意折扣（越後面的新線越不會把 H 拉回去）
-        let mut gain: f64 = 0.;
-        let novelty = novelty_factor(self.earned_weight, self.parameters.novelty_tau);
-        // 改寫立場、改採新立場（取代舊線）、新核心主張、解決矛盾是真正的轉折：這一回合不算防繞圈的強制停滯
-        let mut breakthrough = !revised.is_empty() || !superseded.is_empty();
-        let mut evidence_used = BTreeSet::new();
-        for (index, event) in b.events.iter().enumerate() {
-            proof(turn.student_text, &event.evidence)?;
-            if !evidence_used.insert(key(&event.evidence)) {
-                return Err("duplicate_evidence");
-            }
-            if !bounded(&event.proposition) {
-                return Err("invalid_proposition");
-            }
-            let bid = self.branch(&event.branch, &refs)?;
-            if matches!(
-                event.kind,
-                EventType::CounterexampleAnswered | EventType::BoundaryConfirmed
-            ) {
-                if event.previous_question_id.as_deref() != previous.as_ref().map(|p| p.id.as_str())
-                    || previous.is_none()
-                {
-                    return Err("unasked_question");
-                }
-                if self.strategy.is_some()
-                    && previous
-                        .as_ref()
-                        .and_then(|q| q.branch.as_ref())
-                        .is_some_and(|branch| branch != &bid)
-                {
-                    return Err("question_branch_mismatch");
-                }
-            } else if event.previous_question_id.is_some()
-                && event.previous_question_id.as_deref() != previous.as_ref().map(|p| p.id.as_str())
-            {
-                return Err("unknown_question");
-            }
-            // A semantic fact has only one scoring category; synonyms must share a canonical proposition.
-            if self.events.iter().any(|x| {
-                x.active && x.branch == bid && key(&x.proposition) == key(&event.proposition)
-            }) {
-                continue;
-            }
-            if event.kind.progress().gain() > progress.gain() {
-                progress = event.kind.progress();
-            }
-            let factor = if matches!(
-                event.kind,
-                EventType::CoreClaim | EventType::ContradictionResolved
-            ) {
-                breakthrough = true;
-                1.
-            } else {
-                line_saturation(&self.branches, &revised, &bid)
-            };
-            gain = gain.max(event.kind.progress().gain() * factor * novelty);
-            if self.parameters.novelty_tau.is_some() {
-                self.earned_weight += self.parameters.event_weights[event.kind.index()];
-            }
-            if let Some(branch) = self.branches.iter_mut().find(|branch| branch.id == bid)
-                && !branch.evidence_refs.contains(&turn.student_id)
-            {
-                branch.evidence_refs.push(turn.student_id);
-            }
-            self.events.push(LedgerEvent {
-                id: id(turn.student_id, "event", index),
-                student_message_id: turn.student_id,
-                branch: bid,
-                kind: event.kind,
-                proposition: event.proposition.clone(),
-                evidence: event.evidence.clone(),
-                question_id: event.previous_question_id.clone(),
-                active: true,
-            });
-        }
         for (index, operation) in b.debt_operations.iter().enumerate() {
             match operation {
                 DebtOperation::Open {
@@ -551,17 +482,7 @@ impl Registry {
             debt.evidence = answer;
             settled_branch = Some(branch);
         }
-        for branch in self.branches.iter().filter(|branch| {
-            branch.status == "active" && branch.evidence_refs.first() == Some(&turn.student_id)
-        }) {
-            if !self
-                .events
-                .iter()
-                .any(|e| e.active && e.branch == branch.id && e.kind == EventType::CoreClaim)
-            {
-                return Err("branch_without_student_claim");
-            }
-        }
+        self.check_new_claims(turn.student_id)?;
         // Never let an unsubstantiated progress label lower H.
         let progress_mismatch = b.progress_class.gain() > progress.gain();
         if progress_mismatch && !(self.local_autonomy && self.parameters.validated_evidence_updates)
