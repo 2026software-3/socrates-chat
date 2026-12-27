@@ -8,7 +8,7 @@
 
 ## 納入哪些對話
 
-同時符合以下條件的動態維度（`local_active`）對話：
+同時符合以下條件的動態維度（`dynamic`）對話：
 
 1. 參數版本等於 `--parameter-version`（建立時的參數快照）。
 2. 對照組的提示詞版本是 `--control-prompt`（預設 `addc-local-v0.2.10`），策略組是 `--strategy-prompt`（預設 `addc-local-v0.3.1-phase-a`）。這兩個版本的基底提示詞相同。2026-12-20 起新對話改用開放式提問的 `addc-local-v0.2.11`／`addc-local-v0.3.2-phase-a`（基底同樣相同），分析這批要加 `--control-prompt addc-local-v0.2.11 --strategy-prompt addc-local-v0.3.2-phase-a`，`--since` 用部署時間，不和舊批混算。同日稍後重寫的 `addc-socratic-v1`／`addc-socratic-v1-phase-a` 上線後，再改用 `--control-prompt addc-socratic-v1 --strategy-prompt addc-socratic-v1-phase-a`，`--since` 用該次部署時間。之後的 `addc-socratic-v2`／`addc-socratic-v2-phase-a` 同理，各版本分開分析。
@@ -44,7 +44,7 @@ ssh msi_cubi 'docker exec -i socrates-staging-staging-db-1 psql -U socrates -d s
 參數版本可以這樣查（也是唯讀）：
 
 ```bash
-printf "BEGIN READ ONLY;\nSELECT parameter_version, prompt_version, count(*) FROM exploration_states WHERE mode='local_active' GROUP BY 1,2 ORDER BY 1,2;\nROLLBACK;\n" \
+printf "BEGIN READ ONLY;\nSELECT parameter_version, prompt_version, count(*) FROM exploration_states WHERE mode='dynamic' GROUP BY 1,2 ORDER BY 1,2;\nROLLBACK;\n" \
   | ssh msi_cubi 'docker exec -i socrates-staging-staging-db-1 psql -U socrates -d socrates -At'
 ```
 

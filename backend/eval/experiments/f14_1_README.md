@@ -1,8 +1,8 @@
 # F-14.1 推薦品質評估
 
-對應 #81、#907 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v23/<對話語言>`，評估程式版本為 `f14.1-eval-v7`。
+對應 #81、#907 與 S-06.3。合成情境位於 `f14_1_cases.json`。推薦規則版本為 `book-recommendations-v30/<對話語言>`，評估程式版本為 `f14.1-eval-v8`。
 
-繁體中文、英文和西班牙文各有十四個情境，涵蓋公平與責任、立場歸屬、簡短同意與明確反對假設、短對話、外部查詢門檻、空書庫提出具體書籍、導讀／原書辨識、搜尋後書名備援、內容不足先請求補查、教師推薦說明、保存書介重用、明確改變觀點，以及完整長對話。每個情境用正式流程的提示與 JSON 契約。評分檢查相關性、忠於學生表達與可得書目資料、思考題是否開放、語言是否一致、語氣是否直接且沒有防禦性聲明，以及該情境特有的要求。六項都通過才算該情境通過，評分不依賴固定措辭。
+繁體中文、英文和西班牙文各有十五個情境，涵蓋公平與責任、立場歸屬、簡短同意與明確反對假設、短對話、外部查詢門檻、空書庫提出具體書籍、導讀／原書辨識、搜尋後書名備援、內容不足先請求補查、已有具體書介時略過補查、教師推薦說明、保存書介重用、明確改變觀點，以及完整長對話。每個情境用正式流程的提示與 JSON 契約。評分檢查相關性、忠於學生表達與可得書目資料、思考題是否開放、語言是否一致、語氣是否直接且沒有防禦性聲明，以及該情境特有的要求。六項都通過才算該情境通過，評分不依賴固定措辭。
 
 在 `backend/` 執行。
 
@@ -11,7 +11,7 @@ cargo test --lib evaluation_cases_build_production_requests_in_each_language
 cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 ```
 
-第一個指令驗證 42 組正式格式的輸入及長對話完整保留的路徑。第二個指令使用已設定的 `OPENAI_MODEL`、不同的 `EVAL_JUDGE_MODEL` 與現有本機評估憑證。兩個模型都會使用 API 額度。輸出包含情境、版本與各項評分；可加 `CASE=title_only` 只評估該情境的三個語言版本。離線輸入驗證與假 AI 整合測試不代表真實模型的語氣或推薦品質已通過。
+第一個指令驗證 45 組正式格式的輸入及長對話完整保留的路徑。第二個指令使用已設定的 `OPENAI_MODEL`、不同的 `EVAL_JUDGE_MODEL` 與現有本機評估憑證。兩個模型都會使用 API 額度。輸出包含情境、版本與各項評分；可加 `CASE=title_only` 只評估該情境的三個語言版本。離線輸入驗證與假 AI 整合測試不代表真實模型的語氣或推薦品質已通過。
 
 ## 外部書籍實驗（#907）
 
@@ -20,11 +20,12 @@ cargo test --lib live_book_recommendation_evaluation -- --ignored --nocapture
 | 組別 | BOOK_RECOMMENDATION_PROPOSALS | 提議方式 |
 | --- | --- | --- |
 | A | conditional | 共用書庫無法涵蓋主要問題時才提議 |
-| B | active（預設） | 同一次選書呼叫主動提議其他作品 |
+| B | active | 同一次選書呼叫主動提議其他作品 |
 | C | independent | 另一次呼叫只看對話情境，不看書庫 |
 | D | perspectives | 獨立提議支持、挑戰或延伸學生想法的作品，不強制分配 |
+| E | parallel（預設） | 書庫初選和獨立提名平行執行，提名完成即查核 |
 
-B–D 目標三至五本，證據不足可少提或不提。C、D 最多增加一次模型呼叫。教師書目已滿仍核對外部候選。v14 各批使用同一相關性量尺，門檻 60，後端依教師、共用、外部分別加 5、2、0 分再取前五。
+B–E 目標三至五本，證據不足可少提或不提。C、D、E 最多增加一次模型呼叫。教師書目已滿仍核對外部候選。v14 各批使用同一相關性量尺，門檻 60，後端依教師、共用、外部分別加 5、2、0 分再取前五。
 
 | 組別 | BOOK_RECOMMENDATION_LOOKUP | 身分查核 |
 | --- | --- | --- |
@@ -65,7 +66,7 @@ B–D 目標三至五本，證據不足可少提或不提。C、D 最多增加�
 
 新表沒有 TTL／到期清理，不受 `BOOK_RECOMMENDATION_SHARED_VERIFICATION` 或 `BOOK_VERIFICATION_CACHE_TTL_SECS` 控制，已有內容在關閉搜尋後仍可讀取。教師原有欄位不改寫，個人化理由／思考題仍逐場生成；同書並行成功補查以資料庫鎖共用一次搜尋。正常查無及搜尋失敗不保存成內容，下一場仍可再查；資料庫讀寫失敗保留當次可用結果。
 
-補查在排序完成後進行，不再重選。搜尋未啟用、查無或失敗可使用書名備援，推薦理由不提推測來源、缺資料或 AI 免責。書目 API／最終 AI 失敗維持原有規則。預設合併提名，最多一次書庫選書、兩批 Google、一次 Open Library、一次網頁身分核對與一次最終撰寫，不含技術失敗重試。
+補查在排序完成後進行，不再重選。搜尋未啟用、查無或失敗可使用書名備援，推薦理由不提推測來源、缺資料或 AI 免責。書目 API／最終 AI 失敗維持原有規則。預設平行提名，最多一次獨立提名、一次書庫選書、兩批 Google、一次 Open Library、一次網頁身分核對與一次最終撰寫，不含技術失敗重試。
 
 ## 系統共用書目查核紀錄
 
@@ -86,13 +87,37 @@ FROM book_verifications ORDER BY checked_at DESC LIMIT 20;
 
 後端啟動前明確載入根目錄 `.env`。設定 `BOOK_RECOMMENDATION_WEB_VERIFICATION=true` 並提供 `BRAVE_SEARCH_API_KEY` 可開啟前置核對，預設關閉；沒有管理介面開關，修改環境設定後於下次啟動生效。開關開啟但 key 未設定、空值或僅空白時，自動停用 Brave，不阻止啟動。教室 AI 設定仍須可用；設定 Google API key 時以 Google Books 優先，未設定則依主線規則直接使用 Open Library。
 
-每本提議只向 Brave 發一次公開書名＋作者查詢，最多五筆搜尋摘錄。多本集中交給原教室設定的供應商、模型及金鑰核對，提示版本為 `book-verification-v2`。核對輸入只含公開書目和搜尋資料，上限 48,000 bytes。模型回傳來源索引、正式書名、作者和可選 ISBN。後端直接核對同筆標題與摘錄，不要求模型複製引文。缺乏證據的 ISBN 必須移除，書名與作者仍須獨立核實。沒有頁面時略過核對 AI。
+每本提議只向 Brave 發一次公開書名＋作者查詢，最多五筆搜尋摘錄。多本集中交給原教室設定的供應商、模型及金鑰核對，提示版本為 `book-verification-v4`。核對輸入只含公開書目和搜尋資料，上限 48,000 bytes。模型回傳來源索引、正式書名、作者和可選 ISBN。後端直接核對同筆標題與摘錄，不要求模型複製引文。缺乏證據的 ISBN 必須移除，書名與作者仍須獨立核實。沒有頁面時略過核對 AI。
 
-已核實 ISBN 與書目詳情相符時，API 缺作者可取該筆網頁核實的作者。完整候選仍連同原提議及來源證據交給 AI 判斷作品及相關性。含最終撰寫，預設合併提名未啟用 Brave 最多五次邏輯 AI 呼叫，啟用時最多六次，均不含供應商失敗重試。已有足夠內容的合適教師書單且無額外提議時不呼叫外部搜尋。Brave HTTP 錯誤（含 402／429）、連線／逾時及前置核對 AI／輸出處理技術失敗時，以原始書名／作者繼續書目 API 查核，不使用未核實的修正或 ISBN，也不追加提議 AI 呼叫。正常查無、未確認、作者衝突或來源不支持仍略過；正式書目 API／最終 AI 失敗沿用原規則。回退不會記為 Brave 已核實的共用對應，也不會關閉下一場的 Brave；本機沒有月額度／扣款控制。
+已核實 ISBN 與書目詳情相符時，API 缺作者可取該筆網頁核實的作者。完整候選仍連同原提議及來源證據交給 AI 判斷作品及相關性。含最終撰寫，預設平行提名未啟用 Brave 最多六次邏輯 AI 呼叫，啟用時最多七次，均不含供應商失敗重試。已有足夠內容的合適教師書單且無額外提議時不呼叫外部搜尋。Brave HTTP 錯誤（含 402／429）、連線／逾時及前置核對 AI／輸出處理技術失敗時，以原始書名／作者繼續書目 API 查核，不使用未核實的修正或 ISBN，也不追加提議 AI 呼叫。正常查無、未確認、作者衝突或來源不支持仍略過；正式書目 API／最終 AI 失敗沿用原規則。回退不會記為 Brave 已核實的共用對應，也不會關閉下一場的 Brave；本機沒有月額度／扣款控制。
 
 字串證據與 ISBN 校驗碼不能證明來源權威性或作品等價。真實模型遵循來源類型規則、修正準確率及更多真實書目的覆蓋率仍需後續評估。Google Books 持久保存的相容性仍待確認。
 
 ## 本機推薦診斷
+
+v30 比較 `BOOK_RECOMMENDATION_PROPOSALS=active` 與 `parallel`。以 run_end 的 elapsed_ms 計算時間，並列總 token、提名、入選、Google 搜尋與詳情次數、Brave 次數及 `google_author_skipped`。平行分支的 catalog_selection、independent_nomination 和 external_lookup 會重疊，不能直接加總。用量依每次回應記錄，並行時不要以請求發出順序配對回應。
+
+v29 以 `translation_lookup` 確認是否補提名，`teacher_translation` 確認是否已有可加分的譯本。兩者分開統計。用同題不同立場的合成對話比較推薦，逐項核對理由是否抓住學生的論點、是否誤歸蘇格拉底的舉例、是否保留書介的限定條件、追問是否延續該學生的判斷。跨語言與調整排名後仍須保持每本書與證據的關聯。長書介採段前後的輸入測試涵蓋繁中、英文和西文。
+
+v28 評選時，外部書介達 1,000 bytes 且能分成多段時，約每 320 bytes 在句末或換行分段，編號須符合既有輸入預算。以 `passage_input`、`writing_passages` 及 writing 階段的 `candidate_size` 驗證。比較前後用量時，應另列背景補建成本、可用整理版數量、提名與入選差異，不能把跨場差異全歸因於段落選取。
+
+v27 用 `google_usage_by_proposal.detail_requests` 對照提議順序和 `provider_request.proposal_index`，用 `candidate_size` 與 `external_digests` 比較首次及重複評選的書介用量。背景整理的 token 需另看 `book_digest`。啟用整理後可在 backend 執行 `cargo run --locked --example index_book_embeddings` 補建，會使用系統金鑰額度。
+
+v26 的 `candidate_rejected` 可用同一批 `ai_request` 的候選 ID 對照。每批 ID 從零起算。只在開啟診斷時要求模型一起分類，可能增加少量輸出 token。分類不改動選書。未收到可用分類時，已確認身分只標 `not_selected`，其餘標 `identity_unconfirmed`。模型未看到的候選需查 `source_result` 的語言與身分預篩旗標。可用以下指令檢視。
+
+```bash
+jq -c 'select(.event == "candidate_rejected") | .data' <run.jsonl
+```
+
+v25 會以 `open_library_skipped` 記錄因 Google 候選已確認身分但未入選而略過備援的提議索引。
+
+v24 起可用下列指令只看時間與服務狀態。將檔名換成該場的 JSONL。
+
+```bash
+jq -r 'select(.event == "stage" or .event == "provider_request" or .event == "run_end") | [.elapsed_ms, .event, (.data.name // .data.provider), .data.operation, .data.outcome, .data.duration_ms] | @tsv' <run.jsonl
+```
+
+第一欄是事件完成時距開始的毫秒數，最後一欄是該項耗時。以 `run_end` 的第一欄看整場耗時。`external_lookup` 包含書目查詢、網頁核對及外部評選，不能與子項目加總。同一批平行查詢的耗時也可能重疊。金鑰輪替的每次外部請求分開記錄，取消的請求會標示 `cancelled`。計時不能推算實際計費。
 
 需要追查實際測試時，在啟動後端前設定 `export BOOK_RECOMMENDATION_DIAGNOSTICS=true`，再使用原有啟動指令；預設為關閉。既有已完成的推薦不會因此重跑，過去未記錄的細節也無法補回。不增加 AI 呼叫、不改模型、不改推薦結果。
 

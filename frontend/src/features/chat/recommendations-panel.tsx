@@ -26,7 +26,7 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
   const t = useT()
   const titleId = useId()
   const referenceId = useId()
-  const { state, check, retry, retrying, retryError, coolingDown } = useRecommendations(conversationId, timing)
+  const { state, check, request, retrying, retryError, coolingDown } = useRecommendations(conversationId, timing)
   const error = state.error ?? (isApiError(retryError) && [401, 403, 404].includes(retryError.status) ? retryError : undefined)
   const data = error ? undefined : state.data
   const failed = data?.status === 'failed' || data?.status === 'interrupted'
@@ -52,6 +52,14 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
             <p>{t('chat.recommendations.slow')}</p>
             <Button variant="quiet" onClick={check}>{t('chat.recommendations.check')}</Button>
           </Alert>
+        ) : data?.status === 'not_started' ? (
+          <div className="space-y-3">
+            <p className="type-body">{t('chat.recommendations.intro')}</p>
+            <Button disabled={retrying} onClick={() => void request()}>{t('chat.recommendations.generate')}</Button>
+            {retryError ? <Alert kind="error">{errorText(t, retryError)}</Alert> : null}
+          </div>
+        ) : data?.status === 'unavailable' ? (
+          <p className="type-note text-ink-soft">{t('chat.recommendations.unavailable')}</p>
         ) : !data || data.status === 'pending' || data.status === 'waiting_for_summary' ? (
           <SkeletonRegion loadingLabel={t('chat.recommendations.pending')} className={bookGrid}>
             {[0, 1].map((card) => (
@@ -83,7 +91,7 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
               <Alert kind="error" className="space-y-2">
                 <p>{t(data.status === 'interrupted' ? 'chat.recommendations.interrupted' : data.error_code === 'book_source_unavailable' ? 'chat.recommendations.sourceUnavailable' : 'chat.recommendations.failed')}</p>
                 {retryError ? <><p>{errorText(t, retryError)}</p>{isApiError(retryError) && retryError.requestId ? <p>{t('common.requestId', { id: retryError.requestId })}</p> : null}</> : null}
-                {data.can_retry ? <Button variant="quiet" disabled={retrying || coolingDown} onClick={() => void retry()}>{t(retrying ? 'chat.recommendations.retrying' : 'chat.recommendations.retry')}</Button> : null}
+                {data.can_retry ? <Button variant="quiet" disabled={retrying || coolingDown} onClick={() => void request()}>{t(retrying ? 'chat.recommendations.retrying' : 'chat.recommendations.retry')}</Button> : null}
                 {data.can_retry && coolingDown && !(isApiError(retryError) && retryError.code === 'recommendation_retry_cooldown') ? <p className="type-note">{t('chat.recommendations.cooldown')}</p> : null}
               </Alert>
             ) : null}
@@ -99,17 +107,18 @@ function StudentRecommendations({ conversationId, ...timing }: Props) {
                 <p className="type-note text-ink-soft">{t('chat.recommendations.purpose')}</p>
               </>
             )}
-            {data.teacher_reference_list.length ? (
-              <section aria-labelledby={referenceId} className="space-y-3 border-t border-ink-faint pt-4">
-                <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
-                <p className="type-note text-ink-soft">{t('chat.recommendations.referenceNote')}</p>
-                <div className={bookGrid}>
-                  {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
-                </div>
-              </section>
-            ) : null}
           </>
         )}
+        {data?.status === 'pending' && !state.timedOut ? <p className="type-note text-ink-soft">{t('chat.recommendations.background')}</p> : null}
+        {data?.teacher_reference_list.length ? (
+          <section aria-labelledby={referenceId} className="space-y-3 border-t border-ink-faint pt-4">
+            <h3 id={referenceId} className="type-h3">{t('chat.recommendations.references')}</h3>
+            <p className="type-note text-ink-soft">{t('chat.recommendations.referenceNote')}</p>
+            <div className={bookGrid}>
+              {data.teacher_reference_list.map((book, index) => <RecommendationBook key={book.work_id ?? index} book={book} />)}
+            </div>
+          </section>
+        ) : null}
       </div>
     </section>
   )

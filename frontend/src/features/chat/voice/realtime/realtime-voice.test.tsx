@@ -211,7 +211,7 @@ describe('server voice conversation', () => {
     act(() => cb.onReplyEnd())
   })
 
-  it('takes stage and ending from the server after a turn', async () => {
+  it('takes the ending from the server after a turn', async () => {
     const { cb } = await startLive()
     server.use(http.get('/api/conversations/c1', () => HttpResponse.json(makeDetail({ status: 'ended', voice_realtime: true }))))
     server.use(http.get('/api/conversations/c1/summary', () => HttpResponse.json({ status: 'generating', translation_pending: false })))

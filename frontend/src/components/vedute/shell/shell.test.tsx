@@ -435,7 +435,6 @@ describe('drawer, plan sheet, focus management, and reduced motion', () => {
           description: '',
           language: 'zh-TW',
           status: 'active',
-          stage: 1,
           turn_count: 1,
           converge_ready: false,
           created_at: '2026-11-01T00:00:00Z',

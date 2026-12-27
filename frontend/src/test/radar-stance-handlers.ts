@@ -3,7 +3,7 @@ import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat
 
 export const stanceRadarHandlers = [
   http.get('/api/conversations/stance-:scenario', ({ params }) => HttpResponse.json(makeDetail({
-    id: `stance-${String(params.scenario)}`, title: '合成立場討論', status: 'ended', stage: 3,
+    id: `stance-${String(params.scenario)}`, title: '合成立場討論', status: 'ended',
     ended_at: '2026-03-05T09:00:00Z', converge_ready: true,
   }, [makeMessage({ content: '我反對第一點，但不在乎第二點。' }), makeMessage({ id: 'm2', role: 'ai', content: '謝謝你的思考，討論到此結束。' })]))),
   http.get('/api/conversations/stance-:scenario/summary', () => HttpResponse.json(makeSummary())),

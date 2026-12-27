@@ -14,7 +14,7 @@ async fn seed_local_actors(pool: &PgPool) -> Actors {
 
 fn config() -> socrates_chat_backend::config::Config {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters = Parameters {
         theta_p: 0.,
