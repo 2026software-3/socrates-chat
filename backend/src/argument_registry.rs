@@ -1,5 +1,6 @@
 //! Deterministic ADDC ledger replay and reversible candidate state. No AI or database calls.
 mod branches;
+mod debts;
 mod events;
 mod questions;
 
@@ -170,19 +171,6 @@ pub(crate) fn id(student: Uuid, kind: &str, index: usize) -> String {
     Uuid::from_bytes(bytes).to_string()
 }
 
-fn supports_debt(debt: DebtType, event: EventType) -> bool {
-    match debt {
-        DebtType::NewTopicUnclarified => {
-            matches!(event, EventType::CoreClaim | EventType::NewReason)
-        }
-        DebtType::ReasonMissing => event == EventType::NewReason,
-        DebtType::PremiseUnconfirmed => event == EventType::PremiseClarified,
-        DebtType::CounterexampleUnanswered => event == EventType::CounterexampleAnswered,
-        DebtType::CoreContradiction => event == EventType::ContradictionResolved,
-        DebtType::BoundaryUnclear => event == EventType::BoundaryConfirmed,
-    }
-}
-
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -301,188 +289,24 @@ impl Registry {
         let previous = self.pending_question.clone();
         let previously_ready = self.candidate != Candidate::Exploring;
         let changes = self.apply_branches(&b.branch_operations, &turn)?;
+        let mut evidence = self.apply_events(&b.events, &turn, &changes)?;
+        let debts::DebtChanges {
+            new_critical,
+            settled_branch,
+        } = self.apply_debts(b, &turn, &changes, &mut evidence)?;
+        self.check_new_claims(turn.student_id)?;
         let events::EvidenceProgress {
-            mut progress,
-            mut gain,
-            novelty,
+            progress,
+            gain,
             breakthrough,
-        } = self.apply_events(&b.events, &turn, &changes)?;
+            ..
+        } = evidence;
         let branches::BranchChanges {
             refs,
             revised,
             superseded,
-            mut changed_direction,
+            changed_direction,
         } = changes;
-        let mut new_critical = false;
-        for (index, operation) in b.debt_operations.iter().enumerate() {
-            match operation {
-                DebtOperation::Open {
-                    branch,
-                    kind,
-                    question,
-                    evidence,
-                    source_event,
-                    critical,
-                } => {
-                    proof(turn.student_text, evidence)?;
-                    let bid = self.branch(branch, &refs)?;
-                    if !bounded(question) {
-                        return Err("invalid_question");
-                    }
-                    // Source may be this turn's zero-based event ref, or an existing ledger UUID.
-                    let source = source_event
-                        .strip_prefix("event:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .map(|i| id(turn.student_id, "event", i))
-                        .unwrap_or_else(|| source_event.clone());
-                    if !self
-                        .events
-                        .iter()
-                        .any(|e| e.id == source && e.active && e.branch == bid)
-                    {
-                        return Err("unknown_source_event");
-                    }
-                    if let Some(existing) = self.debts.iter_mut().find(|d| {
-                        d.branch == bid && d.status == "open" && key(&d.question) == key(question)
-                    }) {
-                        let upgrade = !existing.critical
-                            && (*critical || *kind == DebtType::CoreContradiction);
-                        existing.critical |= *critical || *kind == DebtType::CoreContradiction;
-                        new_critical |= upgrade;
-                        changed_direction |= upgrade;
-                        continue;
-                    }
-                    self.debts.push(Debt {
-                        id: id(turn.student_id, "debt", index),
-                        branch: bid,
-                        kind: *kind,
-                        question: question.clone(),
-                        source_event_id: source,
-                        status: "open".into(),
-                        evidence: evidence.clone(),
-                        critical: *critical || *kind == DebtType::CoreContradiction,
-                        weight_version: self.parameters.version.clone(),
-                    });
-                    if *critical || *kind == DebtType::CoreContradiction {
-                        changed_direction = true;
-                        new_critical = true;
-                    }
-                }
-                DebtOperation::Resolve { debt, evidence, .. }
-                | DebtOperation::Withdraw { debt, evidence } => {
-                    proof(turn.student_text, evidence)?;
-                    if b.engagement == Engagement::Refusal {
-                        return Err("refusal_cannot_clear_debt");
-                    }
-                    let debt = self
-                        .debts
-                        .iter_mut()
-                        .find(|d| d.id == *debt && d.status == "open")
-                        .ok_or("unknown_debt")?;
-                    let explicit_link = if let DebtOperation::Resolve {
-                        supporting_event: Some(reference),
-                        resolution_reason,
-                        ..
-                    } = operation
-                    {
-                        if !self.parameters.validated_evidence_updates || !self.local_autonomy {
-                            return Err("unsupported_evidence_link");
-                        }
-                        if !resolution_reason.as_ref().is_some_and(|s| bounded(s)) {
-                            return Err("missing_resolution_reason");
-                        }
-                        let source = reference
-                            .strip_prefix("event:")
-                            .and_then(|s| s.parse::<usize>().ok())
-                            .map(|i| id(turn.student_id, "event", i))
-                            .unwrap_or_else(|| reference.clone());
-                        if !self.events.iter().any(|e| {
-                            e.id == source
-                                && e.active
-                                && e.student_message_id == turn.student_id
-                                && e.branch == debt.branch
-                                && supports_debt(debt.kind, e.kind)
-                        }) {
-                            return Err("unsupported_debt_resolution");
-                        }
-                        true
-                    } else {
-                        false
-                    };
-                    if matches!(operation, DebtOperation::Resolve { .. })
-                        && matches!(
-                            debt.kind,
-                            DebtType::CounterexampleUnanswered | DebtType::BoundaryUnclear
-                        )
-                        && previous.as_ref().and_then(|q| q.debt.as_deref())
-                            != Some(debt.id.as_str())
-                        && !explicit_link
-                    {
-                        return Err("debt_question_mismatch");
-                    }
-                    if matches!(operation, DebtOperation::Resolve { .. })
-                        && !self.events.iter().any(|e| {
-                            e.active
-                                && e.student_message_id == turn.student_id
-                                && e.branch == debt.branch
-                                && supports_debt(debt.kind, e.kind)
-                        })
-                    {
-                        return Err("unsupported_debt_resolution");
-                    }
-                    debt.status = if matches!(operation, DebtOperation::Resolve { .. }) {
-                        "resolved"
-                    } else {
-                        "withdrawn"
-                    }
-                    .into();
-                    debt.evidence = evidence.clone();
-                    if progress.gain() < Progress::MinorClarification.gain() {
-                        progress = Progress::MinorClarification;
-                    }
-                    gain = gain.max(
-                        Progress::MinorClarification.gain()
-                            * line_saturation(&self.branches, &revised, &debt.branch)
-                            * novelty,
-                    );
-                }
-            }
-        }
-        // 研究參數 settle_answered：學生實質回答了上一題綁定的債務（同一條線上有這回合驗證過的事件），
-        // 伺服器直接結清。模型常只記釐清事件而不送 RESOLVE，債務留著，AI 就會回頭重問已答過的題目。
-        let mut settled_branch = None;
-        if self.parameters.settle_answered
-            && b.engagement == Engagement::Answer
-            && b.strategy.as_ref().is_none_or(|a| {
-                use crate::exploration_strategy::InputClass;
-                matches!(
-                    a.input_class,
-                    InputClass::NewInformation
-                        | InputClass::StableAfterExploration
-                        | InputClass::LocalComplete
-                )
-            })
-            && let Some(target) = previous.as_ref().and_then(|q| q.debt.as_deref())
-            && let Some(branch) = self
-                .debts
-                .iter()
-                .find(|d| d.id == target && d.status == "open")
-                .map(|d| d.branch.clone())
-            && let Some(answer) = b
-                .events
-                .iter()
-                .find(|e| self.branch(&e.branch, &refs).is_ok_and(|bid| bid == branch))
-                .map(|e| e.evidence.clone())
-            && let Some(debt) = self
-                .debts
-                .iter_mut()
-                .find(|d| d.id == target && d.status == "open")
-        {
-            debt.status = "resolved".into();
-            debt.evidence = answer;
-            settled_branch = Some(branch);
-        }
-        self.check_new_claims(turn.student_id)?;
         // Never let an unsubstantiated progress label lower H.
         let progress_mismatch = b.progress_class.gain() > progress.gain();
         if progress_mismatch && !(self.local_autonomy && self.parameters.validated_evidence_updates)
