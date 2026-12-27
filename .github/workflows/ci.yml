@@ -159,7 +159,7 @@ jobs:
             cargo llvm-cov report --summary-only
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: backend-lcov
           path: backend/lcov.info
@@ -214,7 +214,7 @@ jobs:
         run: npm run test:e2e:linux -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload Playwright report, traces and screenshot diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ matrix.shard }}
           path: |
@@ -260,7 +260,7 @@ jobs:
       - run: npm ci
         working-directory: frontend
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
@@ -279,7 +279,7 @@ jobs:
         run: npm run test:e2e:fullstack
       - name: Upload Playwright report and traces
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-fullstack
           path: |
