@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type CSSProperties } from 'react'
 import { CircleCheck, Trophy } from 'lucide-react'
 import { Button } from './button'
 import { Skeleton } from './skeleton'
@@ -17,14 +17,18 @@ type TaskCardProps = {
   disabled: boolean
   /** Plays the stamp on a card whose reward was just claimed. */
   stamped?: boolean
+  /** Place of the card in the ring that runs through its group; leave out when none plays. */
+  celebrateStep?: number
   onClaim: (button: HTMLButtonElement) => void
 }
 
-export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, stamped = false, onClaim }: TaskCardProps) {
+export function TaskCard({ row = false, icon, title, progress, reward, state, statusLabel, actionLabel, disabled, stamped = false, celebrateStep, onClaim }: TaskCardProps) {
   const titleId = useId()
   return (
     <article className="vedute-task-card" data-state={state} data-row={row || undefined} data-icon={icon ? '' : undefined}
-      data-stamped={stamped && state === 'claimed' ? '' : undefined}>
+      data-stamped={stamped && state === 'claimed' ? '' : undefined}
+      data-celebrate={celebrateStep === undefined ? undefined : ''}
+      style={celebrateStep === undefined ? undefined : { '--step': celebrateStep } as CSSProperties}>
       {icon && <img src={icon} alt="" className="vedute-task-card-icon" />}
       <h3 id={titleId} className="type-body-strong wrap-break-word lg:type-h3">{title}</h3>
       <div className="type-note flex flex-wrap gap-x-2 text-ink-soft lg:flex-col-reverse">

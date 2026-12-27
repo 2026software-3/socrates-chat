@@ -2,7 +2,9 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import bronzeRoad from '@/assets/achievement-badges/dialogue_path-1.svg?no-inline'
 import silverRoad from '@/assets/achievement-badges/dialogue_path-2.svg?no-inline'
+import lockedGoldRoad from '@/assets/achievement-badges/locked/dialogue_path-3.svg?no-inline'
 import lockedOwl from '@/assets/achievement-badges/locked/sharp_reasoner-1.svg?no-inline'
 import type { Lang } from '@/i18n/define'
 import { makeMe, mockMe, renderApp } from '@/test/render'
@@ -19,7 +21,11 @@ async function openAchievements(lang: Lang = 'zh-TW', tab = '成就') {
   return screen.getByRole('tabpanel')
 }
 const card = async (name: string) => (await screen.findByRole('heading', { name })).closest('article')!
-const picture = (element: HTMLElement) => element.querySelector(':scope > img')
+const pictures = (element: HTMLElement) => [...element.querySelectorAll('img')].map((image) => image.getAttribute('src'))
+async function openDetails(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name }))
+  return screen.findByRole('dialog', { name })
+}
 
 describe('achievements', () => {
   beforeEach(() => {
@@ -49,40 +55,65 @@ describe('achievements', () => {
     await openAchievements()
 
     const unlocked = await card('初試問答')
-    expect(unlocked).toHaveTextContent('完成你的第一場對話')
-    expect(unlocked).toHaveTextContent('+ 10 點數')
     expect(within(unlocked).getByText('已解鎖')).toBeInTheDocument()
-    expect(unlocked).not.toHaveTextContent('進度')
+    expect(unlocked).not.toHaveTextContent('/')
 
     const locked = await card('思辨高手')
-    expect(within(locked).getByText('未解鎖')).toBeInTheDocument()
-    expect(locked).toHaveTextContent('進度 4/5 分')
-    expect(picture(locked)).toHaveAttribute('src', lockedOwl)
-    expect(picture(locked)).toHaveAttribute('alt', '')
+    expect(within(locked).getByText('未解鎖・4/5')).toBeInTheDocument()
+    expect(pictures(locked)).toEqual([lockedOwl])
+    expect(locked.querySelector('img')).toHaveAttribute('alt', '')
   })
 
-  it('shows the levels, the highest unlocked badge and what the next level needs', async () => {
+  it('puts the highest unlocked badge in front of the other levels', async () => {
     serve(ACHIEVEMENTS)
     await openAchievements()
 
     const path = await card('思辨之路')
-    expect(picture(path)).toHaveAttribute('src', silverRoad)
-    expect(within(path).getByText('已解鎖・銀')).toBeInTheDocument()
-    expect(path).toHaveTextContent('累積完成 50 場對話')
-    expect(path).toHaveTextContent('下一級 23/50 場')
-    expect(within(path).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['銅 5已解鎖', '銀 20已解鎖', '金 50未解鎖'])
+    expect(path.querySelector('[data-place="front"]')).toHaveAttribute('src', silverRoad)
+    expect(path.querySelector('[data-place="left"]')).toHaveAttribute('src', bronzeRoad)
+    expect(path.querySelector('[data-place="right"]')).toHaveAttribute('src', lockedGoldRoad)
+    expect(path).toHaveTextContent('已解鎖：銀・23/50')
 
-    const complete = await card('任務達人')
-    expect(within(complete).getByText('已解鎖・金')).toBeInTheDocument()
-    expect(complete).not.toHaveTextContent('下一級')
-    expect(await card('造型收藏家')).toHaveTextContent('進度 1/3 件')
+    expect(await card('任務達人')).toHaveTextContent('已解鎖：金')
+    expect(await card('任務達人')).not.toHaveTextContent('/')
+    expect(await card('造型收藏家')).toHaveTextContent('未解鎖・1/3')
+  })
+
+  it('opens the condition and every level, with points only for what can still be earned', async () => {
+    serve(ACHIEVEMENTS)
+    await openAchievements()
+
+    const dialog = await openDetails('思辨之路')
+    expect(dialog).toHaveTextContent('累積完成 50 場對話')
+    const [bronze, silver, gold] = within(dialog).getAllByRole('listitem')
+    expect(bronze).toHaveTextContent('銅 5已解鎖・2026 年 11 月 1 日')
+    expect(silver).toHaveTextContent('銀 20已解鎖・2026 年 11 月 1 日')
+    expect(silver).not.toHaveTextContent('點數')
+    expect(gold).toHaveTextContent('金 50未解鎖・進度 23/50 場+ 10 點數')
+
+    await userEvent.click(within(dialog).getByRole('button', { name: '關閉' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '思辨之路' })).toHaveFocus()
+  })
+
+  it('opens with the keyboard and closes with Escape', async () => {
+    serve(ACHIEVEMENTS)
+    await openAchievements()
+
+    ;(await screen.findByRole('button', { name: '思辨高手' })).focus()
+    await userEvent.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog', { name: '思辨高手' })
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(1)
+    expect(dialog).toHaveTextContent('未解鎖・進度 4/5 分')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('never shows more progress than the threshold of a level that is still locked', async () => {
     serve([{ ...ACHIEVEMENTS[7]!, progress: 140 }])
     await openAchievements()
 
-    expect(await card('百場思辨')).toHaveTextContent('進度 100/100 場')
+    expect(await card('百場思辨')).toHaveTextContent('未解鎖・100/100')
   })
 
   it('shows only the unlocked level of a disabled achievement', async () => {
@@ -91,10 +122,11 @@ describe('achievements', () => {
     const panel = await openAchievements()
 
     const disabled = await card('思辨之路')
-    expect(within(disabled).getByText('已解鎖・銅')).toBeInTheDocument()
-    expect(within(disabled).getAllByRole('listitem')).toHaveLength(1)
-    expect(disabled).not.toHaveTextContent('下一級')
+    expect(disabled).toHaveTextContent('已解鎖：銅')
+    expect(disabled).not.toHaveTextContent('/')
+    expect(pictures(disabled)).toHaveLength(1)
     expect(within(panel).getByText('1/1')).toBeInTheDocument()
+    expect(within(await openDetails('思辨之路')).getAllByRole('listitem')).toHaveLength(1)
   })
 
   it('falls back to a trophy for an achievement and a condition it does not know', async () => {
@@ -108,9 +140,10 @@ describe('achievements', () => {
     await openAchievements()
 
     const unknown = await card('新的洞見')
-    expect(unknown.querySelector('img')).not.toBeInTheDocument()
-    expect(unknown).toHaveTextContent('進度 2/3')
-    expect(within(unknown).getAllByRole('listitem').at(-1)).toHaveTextContent('第 4 級 12')
+    expect(pictures(unknown)).toEqual([])
+    expect(unknown).toHaveTextContent('未解鎖・2/3')
+    const dialog = await openDetails('新的洞見')
+    expect(within(dialog).getAllByRole('listitem').at(-1)).toHaveTextContent('第 4 級 12')
   })
 
   it('follows the language of the student', async () => {
@@ -118,9 +151,10 @@ describe('achievements', () => {
     await openAchievements('en', 'Achievements')
 
     const path = await card('Path of Inquiry')
-    expect(path).toHaveTextContent('Complete 50 dialogues in total')
-    expect(path).toHaveTextContent('Unlocked · Silver')
-    expect(path).toHaveTextContent('Next level 23/50 dialogues')
+    expect(path).toHaveTextContent('Unlocked: Silver · 23/50')
+    const dialog = await openDetails('Path of Inquiry')
+    expect(dialog).toHaveTextContent('Complete 50 dialogues in total')
+    expect(dialog).toHaveTextContent('Locked · Progress 23/50 dialogues')
   })
 
   it('announces loading, then recovers from an error to the empty state', async () => {

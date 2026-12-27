@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    ai::providers::{self, KeyCheck},
+    ai::providers::{self, KeyCheck, Provider},
     auth::{CurrentUser, RequireTeacher},
     error::ApiError,
     teacher_keys::crypto::KeyCipher,
@@ -101,6 +101,18 @@ pub(crate) struct ProviderItem {
     pub(crate) id: &'static str,
     #[schema(example = "OpenAI")]
     pub(crate) name: &'static str,
+    /// 轉接供應商：對話會再轉給實際執行模型的其他公司
+    pub(crate) gateway: bool,
+}
+
+impl From<&Provider> for ProviderItem {
+    fn from(p: &Provider) -> Self {
+        Self {
+            id: p.id,
+            name: p.name,
+            gateway: p.is_gateway(),
+        }
+    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -170,10 +182,7 @@ pub(crate) async fn list_providers(
     Ok(Json(
         providers::providers()
             .iter()
-            .map(|p| ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(ProviderItem::from)
             .collect(),
     ))
 }
@@ -394,7 +403,7 @@ pub(crate) async fn list_models(
 
 pub(crate) async fn model_list_for(
     state: &AppState,
-    provider: &'static providers::Provider,
+    provider: &'static Provider,
     keys: &[store::UsableKey],
 ) -> ModelList {
     let respond = |status, models| ModelList {

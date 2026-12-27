@@ -182,10 +182,7 @@ async fn overview_of(state: &AppState) -> Result<Overview, ApiError> {
         keys: keys.into_iter().map(|k| item(k, &usage)).collect(),
         providers: providers::providers()
             .iter()
-            .map(|p| teacher_keys::ProviderItem {
-                id: p.id,
-                name: p.name,
-            })
+            .map(teacher_keys::ProviderItem::from)
             .collect(),
     })
 }

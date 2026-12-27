@@ -24,6 +24,27 @@
   animation: vedute-task-seal 0.9s 0.25s ease-out both;
 }
 
+/* All daily tasks are done: as the coins land, one ring runs through the cards in order.
+   It moves by scale and opacity only, so it stays smooth, and it replaces the seal of the claimed card. */
+.vedute-task-card[data-celebrate] {
+  @apply relative;
+  animation: none;
+}
+
+.vedute-task-card[data-celebrate]::after {
+  --grow: 1.06;
+
+  @apply pointer-events-none absolute -inset-px z-1 border-4 border-aerugo;
+  content: "";
+  opacity: 0;
+  animation: vedute-task-ring-grow 0.9s cubic-bezier(0.2, 0.6, 0.35, 1) both, vedute-task-ring-fade 0.9s linear both;
+  animation-delay: calc(0.8s + var(--step) * 0.15s);
+}
+
+.vedute-task-card[data-celebrate][data-row]::after {
+  --grow: 1.02;
+}
+
 .vedute-task-card[data-stamped] .vedute-task-card-claimed {
   animation: vedute-task-stamp 0.4s cubic-bezier(0.5, 0, 0.8, 0.4) both;
 }
@@ -50,4 +71,14 @@
   from { box-shadow: 0 0 0 0 var(--color-aerugo); }
   40% { box-shadow: 0 0 0 4px var(--color-aerugo); }
   to { box-shadow: 0 0 0 12px transparent; }
+}
+
+@keyframes vedute-task-ring-grow {
+  from { scale: 1; }
+  to { scale: var(--grow); }
+}
+
+@keyframes vedute-task-ring-fade {
+  from, to { opacity: 0; }
+  20% { opacity: 0.9; }
 }

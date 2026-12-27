@@ -395,6 +395,8 @@ async fn apply_verified(
 pub(crate) struct ProviderName {
     id: &'static str,
     name: &'static str,
+    /// 轉接供應商：對話會再轉給實際執行模型的其他公司
+    gateway: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -403,7 +405,7 @@ pub(crate) struct ClassroomProvider {
     provider: Option<ProviderName>,
 }
 
-/// 教室成員看到的供應商名稱（「本教室的 AI 由 {供應商} 提供」）；看不到模型、備援或 key。
+/// 教室成員看到的供應商名稱（「本教室的 AI 由 {供應商} 提供」）與是否會再轉給其他公司；看不到模型、備援或 key。
 #[utoipa::path(
     get,
     path = "/api/classrooms/{id}/ai-provider",
@@ -437,6 +439,7 @@ pub(crate) async fn get_provider(
             .map(|p| ProviderName {
                 id: p.id,
                 name: p.name,
+                gateway: p.is_gateway(),
             })
     };
     Ok(Json(ClassroomProvider { provider }))

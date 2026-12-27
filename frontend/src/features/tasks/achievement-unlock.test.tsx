@@ -117,6 +117,15 @@ describe('achievement unlock effect', () => {
     expect(faces()).toEqual([])
   })
 
+  it('still opens the details of a card that is pressed while it plays', async () => {
+    serve(ACHIEVEMENTS)
+    await visit()
+    expect(unlocking()).toContain('思辨之路')
+    await userEvent.click(screen.getByRole('button', { name: '思辨之路' }))
+    expect(await screen.findByRole('dialog', { name: '思辨之路' })).toBeInTheDocument()
+    expect(unlocking()).toEqual([])
+  })
+
   it('waits for a badge outside the screen until it is scrolled into view', async () => {
     const shown = observeScreen(false)
     serve(ACHIEVEMENTS)
