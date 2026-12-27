@@ -1,9 +1,11 @@
 use axum::{
     Json,
+    extract::rejection::JsonRejection,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use serde_json::json;
+use uuid::Uuid;
 
 tokio::task_local! {
     pub static REQUEST_ID: String;
@@ -95,6 +97,10 @@ impl ApiError {
         Self::bad_request("invalid_email", "電子郵件格式不正確")
     }
 
+    pub fn invalid_request_body(_: JsonRejection) -> Self {
+        Self::bad_request("invalid_request", "請求格式不正確")
+    }
+
     pub const fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -102,6 +108,19 @@ impl ApiError {
             "系統發生錯誤，請稍後再試",
         )
     }
+}
+
+/// 解析路徑參數中的 UUID；格式不合法時回 `404 not_found`，避免洩漏資源是否存在。
+pub fn parse_uuid_or_not_found(raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
+}
+
+/// 判斷是否為 PostgreSQL 唯一約束衝突（SQLSTATE 23505），可選擇性比對約束名稱。
+pub fn is_unique_violation(e: &sqlx::Error, constraint: Option<&str>) -> bool {
+    e.as_database_error().is_some_and(|d| {
+        d.code().as_deref() == Some("23505")
+            && constraint.is_none_or(|name| d.constraint() == Some(name))
+    })
 }
 
 /// 資料庫錯誤的安全摘要：只含 SQLSTATE，不含錯誤訊息。
