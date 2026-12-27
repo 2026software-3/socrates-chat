@@ -1,0 +1,44 @@
+@reference "../../index.css";
+
+.vedute-achievement-card {
+  @apply flex min-h-60 min-w-0 flex-col items-center gap-1 border border-ink-faint bg-paper p-3 text-center lg:p-4;
+}
+
+.vedute-achievement-card[data-unlocked] {
+  @apply border-ochra-graphic bg-ochra-wash;
+}
+
+.vedute-achievement-card[data-skeleton] {
+  @apply gap-2 border-transparent bg-transparent;
+}
+
+.vedute-achievement-badge {
+  @apply mb-1 size-24 shrink-0;
+}
+
+.vedute-achievement-badge[data-fallback] {
+  @apply grid place-items-center text-ink-soft;
+}
+
+.vedute-achievement-badge[data-fallback] svg {
+  @apply size-1/2;
+  stroke-width: 1.25;
+}
+
+.vedute-achievement-card[data-unlocked] > .vedute-achievement-badge[data-fallback] {
+  @apply text-ochra;
+}
+
+.vedute-achievement-levels {
+  @apply mt-1 grid justify-center gap-x-2 gap-y-1;
+  /* Three in a row at every width; a long level name wraps under its badge. */
+  grid-template-columns: repeat(3, minmax(0, auto));
+}
+
+.vedute-achievement-levels > li {
+  @apply grid min-w-10 content-start justify-items-center;
+}
+
+.vedute-achievement-levels .vedute-achievement-badge {
+  @apply mb-0 size-10;
+}

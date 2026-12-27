@@ -154,7 +154,7 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S03 個人練習 | `/practice` | `student/practice-page.tsx` | `student/practice-page.test.tsx` | #681 | 已重畫 |
 | S04 我的對話 | `/conversations` | `chat/conversation-list-page.tsx` | `chat/conversation-list-page.test.tsx` | #681 | 已重畫 |
 | S05 點數與任務 | `/tasks` | `tasks` | `tasks/tasks.test.tsx` | #682 | 已重畫 |
-| S06 成就圖鑑 | 尚無路由 | — | — | #94 | 已重畫 |
+| S06 成就圖鑑 | `/tasks` | `tasks/achievements.tsx` | `tasks/achievements.test.tsx` | #94 | 已重畫 |
 | S07 點數紀錄 | `/tasks` | `tasks/points-history.tsx` | `tasks/points-history.test.tsx` | #999 | 已重畫 |
 | S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
 | S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
