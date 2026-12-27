@@ -99,15 +99,6 @@ test('opens the roster with the keyboard and fits long student data at every wid
   ]) await expect44(target)
   await expect(dialog.getByLabel('名單（姓名,學號）')).toBeEditable()
   await expectNoA11yViolations(page)
-  // 手機上彈窗置中後落在半個像素，字往左或往右取整會隨環境差 1px；截圖前對齊整數像素
-  const offset = () => dialog.evaluate((element) => {
-    const { left, top } = element.getBoundingClientRect()
-    return { x: Math.round(left) - left, y: Math.round(top) - top }
-  })
-  const { x, y } = await offset()
-  await dialog.evaluate((element, by) => { element.style.margin = `${by.y}px 0 0 ${by.x}px` }, { x, y })
-  const left = await offset()
-  expect(Math.abs(left.x) + Math.abs(left.y)).toBeLessThan(0.01)
   await expectScreenshot(page, 'classroom-roster-import.png')
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
