@@ -131,6 +131,7 @@ components:
 
 - 入口：[`prototypes/e-entry/11-agora/`](prototypes/e-entry/11-agora/index.html)（提案十一，2026-12-25 定案，取代原本的 `b-roman-forum/vedute.html`）。已經實作在 `frontend/src/components/vedute/entry/`，之後以程式為準；規則見「入口：雅典的阿哥拉」。
 - 內頁：[`prototypes/c-interior/index.html`](prototypes/c-interior/index.html)（標題刻字、平面圖位置描線、抽屜與手機面板、對話的思考中與逐字產出、頁首版畫）。原型的頁面內容只是示意，以 Figma 為準。
+- 首次使用指引：[`prototypes/f-onboarding/`](prototypes/f-onboarding/README.md)（遮罩、紅粉筆框、字卡位置、鍵盤與焦點）。
 - 例外：載入狀態一律用 skeleton（見「載入中」），原型或 Figma 畫成別的樣式都不照做。
 - 幾份之間不一致時回報 @whyhugo，先修本文件或原型，不要各自決定。
 
@@ -512,6 +513,16 @@ components:
 - 需要決定或要保留的資訊（刪除確認、臨時密碼、購買成功）仍用對話框；欄位錯誤仍在欄位下方。
 - 怎麼選：操作造成、一次性的結果用 Toast（例如語音辨識失敗、儲存成功）；會持續存在的頁面狀態用 Alert（例如讀取失敗、麥克風權限被拒）；跟某一則內容綁在一起的錯誤就地顯示（例如回覆失敗的那則訊息）。
 - Figma：`Feedback/Toast`（[00] 03 的 3.5），畫面上加在最上層並設為固定位置。
+
+### 首次使用指引（2026-12-28 定案，#737）
+- 規則（給誰看、何時出現、怎麼記）見 `docs/specs/decisions.md`「首次使用指引」；畫面見 Figma [03]「[首次使用指引](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20115)」與元件 `Guide/Step Card`；文案、動畫與行為照 [`prototypes/f-onboarding/`](prototypes/f-onboarding/README.md)。
+- **遮罩**：墨色 48%，同確認對話框。目標處挖洞，洞裡的按鈕與輸入框是真的可以按；點暗處沒有反應，焦點不跑掉。
+- **亮起來的範圍**：目標外擴 6px，2px 紅粉筆框。第 3 步同時亮出開場提問，只有輸入列有框。
+- **字卡**：沿用 Toast 的紙底、1.5px 墨框、內側淡墨版痕線與 2px 圓角，不用投影。寬 360，手機左右各留 16。由上到下是進度（13px 文字「第 1 步，共 3 步」＋三段刻線，走過的刻深）、Title/H3、Text/Body、動作列；「略過」在左，「上一步／下一步／完成」在右。
+- **位置**：平板與桌機依序試目標的右、下、上、左，間距 14；手機貼底，目標在下半部時放目標上方。手機橫放時靠左或靠右，讓開主要按鈕。先捲動頁面，讓主要按鈕露出來。
+- **動態**：遮罩與字卡淡入 250 ms，紅粉筆框 0.7 秒畫一圈，換位置 320 ms。減少動態時直接到位。
+- **鍵盤與報讀**：字卡是 `role="dialog"`，不設 `aria-modal`（目標在字卡外也要能操作）；出現時焦點移到字卡，Tab 只在字卡按鈕與目標之間循環，其餘殼層設 `inert`；刻線 `aria-hidden`。Esc 在第 1、2 步是略過，在第 3 步是完成。「完成」後焦點進輸入框；略過後焦點回到剛才亮著的按鈕，並以 Info Toast 說明從哪裡重看。
+- 載入中（skeleton）與讀取失敗時不出現。
 
 ### 載入中（Skeleton，2026-11-23 定案）
 - **所有載入中狀態一律用 skeleton**，即使 Figma 某些畫面畫的是載入圈、「載入中…」文字或其他樣式，也以這條為準；不使用旋轉載入圈、進度圈或整頁遮罩。
