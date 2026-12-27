@@ -126,12 +126,12 @@ pub(crate) async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    if !state.config.exploration_local_active {
+    if !state.config.exploration_dynamic_experiment {
         return Err(ApiError::not_found());
     }
     let conversation = owned_conversation(&state, cu.user.id, id).await?;
     let snapshot: Option<(DbJson<Registry>,String,String)> = sqlx::query_as(
-        "SELECT state,prompt_version,rule_version FROM exploration_states WHERE conversation_id=$1 AND mode='local_active'",
+        "SELECT state,prompt_version,rule_version FROM exploration_states WHERE conversation_id=$1 AND mode='dynamic'",
     )
     .bind(id)
     .fetch_optional(&state.pool)
@@ -153,7 +153,7 @@ pub(crate) async fn read(
     } else {
         Value::Null
     };
-    let mut response=Json(json!({"conversation_status":conversation.status,"actual_termination_reason":actual_reason,"mode":"local_active","prompt_version":prompt_version,"rule_version":rule_version,"unscored_turns":unscored_turns,"score_series":score_series,"mathematics":mathematics(&snapshot),"strategy":snapshot.strategy,"snapshot":snapshot,"evaluations":evaluations,"calls":calls,"token_note":"Provider-reported values only. Missing usage remains null; retries with unreported usage are not zero. Chat and summary calls are separate; semantic analysis shares the chat call, not a separately measured call."})).into_response();
+    let mut response=Json(json!({"conversation_status":conversation.status,"actual_termination_reason":actual_reason,"mode":"dynamic","prompt_version":prompt_version,"rule_version":rule_version,"unscored_turns":unscored_turns,"score_series":score_series,"mathematics":mathematics(&snapshot),"strategy":snapshot.strategy,"snapshot":snapshot,"evaluations":evaluations,"calls":calls,"token_note":"Provider-reported values only. Missing usage remains null; retries with unreported usage are not zero. Chat and summary calls are separate; semantic analysis shares the chat call, not a separately measured call."})).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

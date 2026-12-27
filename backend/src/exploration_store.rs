@@ -101,7 +101,7 @@ pub async fn initialize_assigned(
     state.strategy = strategy.map(crate::exploration_strategy::State::new);
     state.strategy_ab = assignment;
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(id).bind(if local {"local_active"} else {"shadow"})
+        .bind(id).bind(if local {"dynamic"} else {"shadow"})
         .bind(if local {local_rule_version(&state)} else {RULE_VERSION}).bind(&parameters.version)
         .bind(if state.strategy.is_some() {crate::exploration_strategy::PROMPT_VERSION} else if local {LOCAL_PROMPT_VERSION} else {PROMPT_VERSION}).bind(Json(state)).execute(&mut **tx).await?;
     Ok(())
@@ -123,7 +123,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
             s.prompt_version, s.rule_version
          FROM exploration_states s JOIN LATERAL
             (SELECT id, content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1) m ON true
-         WHERE s.conversation_id=$1 AND ((s.mode='shadow' AND s.rule_version=$2 AND s.prompt_version=$3) OR s.mode='local_active')")
+         WHERE s.conversation_id=$1 AND ((s.mode='shadow' AND s.rule_version=$2 AND s.prompt_version=$3) OR s.mode='dynamic')")
         .bind(id).bind(RULE_VERSION).bind(PROMPT_VERSION).fetch_optional(pool).await?;
     let Some((
         Json(registry),
