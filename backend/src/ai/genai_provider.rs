@@ -354,6 +354,7 @@ fn classify(error: &genai::Error) -> AiError {
         genai::Error::NoChatResponse { .. } => (Failure::InvalidOutput, ErrorKind::NoResponse),
         genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
+        | genai::Error::StreamResponseNotSse { .. }
         | genai::Error::JsonValueExt(_)
         | genai::Error::SerdeJson(_) => (Failure::InvalidOutput, ErrorKind::ResponseFormat),
         _ => (Failure::ServiceError, ErrorKind::Other),

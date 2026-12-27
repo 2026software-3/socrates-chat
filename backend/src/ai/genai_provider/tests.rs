@@ -522,6 +522,20 @@ async fn a_successful_reply_without_usable_text_is_invalid_output() {
     }
 }
 
+/// 閘道對串流請求回 200 但內容不是 SSE（例如錯誤頁）：是失敗，不是沒有內容的成功。
+#[tokio::test]
+async fn a_stream_answered_with_something_other_than_sse_is_invalid_output() {
+    for family in FAMILIES {
+        let body = json!({"unexpected": PROVIDER_BODY}).to_string();
+        let (endpoint, _) = spawn(Reply::json(body)).await;
+        let (text, error) = drain(&provider(family, &endpoint)).await;
+        assert_eq!(text, "", "{family:?}");
+        let error = error.unwrap_or_else(|| panic!("{family:?}: looked like an empty reply"));
+        assert_eq!(error.class, Failure::InvalidOutput, "{family:?}");
+        assert_clean(&error, &format!("{family:?}"));
+    }
+}
+
 struct FailureCase {
     status: u16,
     headers: Vec<(&'static str, &'static str)>,
