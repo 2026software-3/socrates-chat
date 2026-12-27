@@ -27,8 +27,25 @@ async fn own(pool: &PgPool, part: &str) {
         .bind(part).execute(pool).await.unwrap();
 }
 
+async fn activate(app: &Router, cookie: Option<&str>, number: &str) -> axum::response::Response {
+    let path = format!("/api/outfits/{number}/active");
+    send(app, json_req("PUT", &path, cookie, None)).await
+}
+
+/// 三套造型各自是不是使用中。
+async fn active(app: &Router, cookie: &str) -> Vec<bool> {
+    let outfits = outfits(app, cookie).await;
+    outfits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|outfit| outfit["active"].as_bool().unwrap())
+        .collect()
+}
+
+/// 從沒選過的學生，使用中的是造型 1。
 fn default_outfit(number: i32) -> Value {
-    json!({"number": number, "clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": null})
+    json!({"number": number, "active": number == 1, "clothes": "robe_classic", "shoes": "sandals", "accessory": null, "hat": null})
 }
 
 fn all_defaults() -> Value {
@@ -57,7 +74,7 @@ async fn saved_outfit_is_kept_and_the_others_do_not_change(pool: PgPool) {
 
     let body =
         json!({"clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
-    let saved = json!({"number": 2, "clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
+    let saved = json!({"number": 2, "active": false, "clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
     let res = save(&app, Some(&a.student), "2", body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await, saved);
@@ -68,8 +85,7 @@ async fn saved_outfit_is_kept_and_the_others_do_not_change(pool: PgPool) {
 
     // 再存一次就取代；四類都可以空著
     let body = json!({"clothes": null, "shoes": null, "accessory": null, "hat": null});
-    let empty =
-        json!({"number": 2, "clothes": null, "shoes": null, "accessory": null, "hat": null});
+    let empty = json!({"number": 2, "active": false, "clothes": null, "shoes": null, "accessory": null, "hat": null});
     let res = save(&app, Some(&a.student), "2", body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(outfits(&app, &a.student).await[1], empty);
@@ -175,9 +191,11 @@ async fn saved_parts_that_became_unusable_are_left_empty(pool: PgPool) {
     let mut outfit = outfits(&app, &a.student).await[0].clone();
     assert_eq!(
         outfit,
-        json!({"number": 1, "clothes": "robe_classic", "shoes": null, "accessory": null, "hat": null})
+        json!({"number": 1, "active": true, "clothes": "robe_classic", "shoes": null, "accessory": null, "hat": null})
     );
-    outfit.as_object_mut().unwrap().remove("number");
+    let fields = outfit.as_object_mut().unwrap();
+    fields.remove("number");
+    fields.remove("active");
     let res = save(&app, Some(&a.student), "1", outfit).await;
     assert_eq!(res.status(), StatusCode::OK);
 }
@@ -198,11 +216,63 @@ async fn only_enrolled_students_reach_their_own_outfits(pool: PgPool) {
         assert_json_error(res, status, code).await;
         let res = save(&app, cookie, "1", body.clone()).await;
         assert_json_error(res, status, code).await;
+        let res = activate(&app, cookie, "2").await;
+        assert_json_error(res, status, code).await;
     }
 
     let other = add_student(&app, &a, "other-student", "other@example.com").await;
     let res = save(&app, Some(&other), "1", body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(outfits(&app, &other).await[0]["accessory"], "round");
+    let res = activate(&app, Some(&other), "3").await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(active(&app, &other).await, [false, false, true]);
     assert_eq!(outfits(&app, &a.student).await, all_defaults());
+}
+
+#[sqlx::test]
+async fn chosen_outfit_replaces_the_active_one_and_stays_after_signing_in_again(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    assert_eq!(active(&app, &a.student).await, [true, false, false]);
+
+    // 還沒儲存過的造型也可以選；重複選同一套結果不變
+    for _ in 0..2 {
+        let res = activate(&app, Some(&a.student), "2").await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(active(&app, &a.student).await, [false, true, false]);
+    }
+
+    let again = login_as(&app, "sub-student", "student@example.com").await;
+    assert_eq!(active(&app, &again).await, [false, true, false]);
+}
+
+#[sqlx::test]
+async fn saving_the_active_outfit_changes_its_parts_and_keeps_it_active(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let res = activate(&app, Some(&a.student), "2").await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let body = json!({"clothes": null, "shoes": "sandals", "accessory": "round", "hat": null});
+    let saved = json!({"number": 2, "active": true, "clothes": null, "shoes": "sandals", "accessory": "round", "hat": null});
+    let res = save(&app, Some(&a.student), "2", body.clone()).await;
+    assert_eq!(json_body(res).await, saved);
+    assert_eq!(outfits(&app, &a.student).await[1], saved);
+
+    // 儲存別套不會改變使用中的
+    let res = save(&app, Some(&a.student), "3", body).await;
+    assert_eq!(json_body(res).await["active"], false);
+    assert_eq!(active(&app, &a.student).await, [false, true, false]);
+}
+
+#[sqlx::test]
+async fn unknown_outfit_numbers_cannot_be_active(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    for number in ["0", "4", "-1"] {
+        let res = activate(&app, Some(&a.student), number).await;
+        assert_json_error(res, StatusCode::NOT_FOUND, "not_found").await;
+    }
+    assert_eq!(active(&app, &a.student).await, [true, false, false]);
 }

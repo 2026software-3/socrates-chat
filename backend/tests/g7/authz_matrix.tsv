@@ -140,6 +140,7 @@ GET /api/notifications	-	yes	yes	-
 POST /api/notifications/{id}/read	-	yes	yes	-
 GET /api/outfits	-	yes	-	-
 PUT /api/outfits/{number}	-	yes	-	-
+PUT /api/outfits/{number}/active	-	yes	-	-
 GET /api/parts	-	yes	-	-
 POST /api/parts/{id}/purchase	-	yes	-	-
 GET /api/points	-	yes	-	-
