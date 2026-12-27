@@ -357,7 +357,7 @@ POST 無需傳送對話內容。200 為已成功，202 為背景產生中，之�
 
 ### 本地 ADDC 自主收尾除錯（2026-12-02）
 
-`EXPLORATION_MODE=local-active` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
+`EXPLORATION_MODE=dynamic-experiment` 僅 debug／loopback／localhost 可用，對新建對話固定版本。
 規則見 [本地自主收尾決策](../specs/ADDC-v0.2-local-autonomy.md)。正式環境預設不變。
 
 `GET /api/conversations/{id}/exploration/debug`：僅啟用本地功能、且為該本地對話的學生擁有者可讀。
