@@ -169,6 +169,23 @@ test('shows the unlocked and locked achievements with their levels', async ({ pa
   await expect(path.getByRole('button', { name: '思辨之路' })).toBeFocused()
 })
 
+test('colours newly unlocked badges once without blocking the page', async ({ page, loginAs }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await loginAs('student')
+  await openArea(page, testInfo.project.name, '點數與任務')
+  const achievements = page.getByRole('tab', { name: '成就' })
+  await achievements.click()
+  const panel = page.getByRole('tabpanel')
+  await expect(panel.locator('[data-unlocking="playing"]').first()).toBeAttached()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+
+  await page.getByRole('tab', { name: '任務' }).click()
+  await expect(panel.getByRole('region', { name: '每日任務' })).toBeVisible()
+  await achievements.click()
+  await expect(panel.getByRole('article')).toHaveCount(12)
+  await expect(panel.locator('[data-unlocking]')).toHaveCount(0)
+})
+
 test('recovers the achievements from an error to their empty state', async ({ page, loginAs }, testInfo) => {
   await loginAs('student')
   await openArea(page, testInfo.project.name, '點數與任務', 'achievements-error')
