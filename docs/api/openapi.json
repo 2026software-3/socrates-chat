@@ -21982,9 +21982,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "gateway"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean",
+            "description": "轉接供應商：對話會再轉給實際執行模型的其他公司"
+          },
           "id": {
             "type": "string",
             "example": "openai"
@@ -21999,9 +22004,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "gateway"
         ],
         "properties": {
+          "gateway": {
+            "type": "boolean",
+            "description": "轉接供應商：對話會再轉給實際執行模型的其他公司"
+          },
           "id": {
             "type": "string"
           },

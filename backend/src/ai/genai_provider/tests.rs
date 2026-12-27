@@ -437,8 +437,12 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{family:?}"
         );
     }
-    // xAI 與 Mistral 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
-    for adapter in [AdapterKind::Xai, AdapterKind::Mistral] {
+    // xAI、Mistral 與 OpenRouter 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
+    for adapter in [
+        AdapterKind::Xai,
+        AdapterKind::Mistral,
+        AdapterKind::OpenRouter,
+    ] {
         let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
         let p = GenaiClient::new()
             .unwrap()
@@ -461,15 +465,127 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{adapter:?}: {body}"
         );
     }
-    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks（文件沒說明串流）
+    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks、Nebius（文件沒說明串流）
     // 維持分隔標記格式
     for adapter in [
         AdapterKind::Groq,
         AdapterKind::DeepSeek,
         AdapterKind::Together,
         AdapterKind::Fireworks,
+        AdapterKind::Nebius,
     ] {
         assert!(!adapter_supports_structured_chat(adapter), "{adapter:?}");
+    }
+}
+
+fn openai_compatible(adapter: AdapterKind, endpoint: &str, model: &str) -> GenaiProvider {
+    GenaiClient::new()
+        .unwrap()
+        .provider(AiTarget::new(adapter, endpoint, model, KEY))
+}
+
+/// 沒有 schema 的串流、有 schema 的串流與 JSON 請求，都只轉給支援所有參數且不收集資料的公司。
+#[tokio::test]
+async fn every_openrouter_request_limits_who_the_conversation_is_passed_on_to() {
+    let limits = json!({"require_parameters": true, "data_collection": "deny"});
+    let sent =
+        |seen: &Requests| -> Value { serde_json::from_str(&seen.lock().unwrap()[0].body).unwrap() };
+    let stream = || Reply::stream(Family::OpenAi.stream_body(false));
+
+    let (endpoint, seen) = spawn(stream()).await;
+    drain(&openai_compatible(
+        AdapterKind::OpenRouter,
+        &endpoint,
+        MODEL,
+    ))
+    .await;
+    assert_eq!(sent(&seen)["provider"], limits);
+
+    let (endpoint, seen) = spawn(stream()).await;
+    let p = openai_compatible(AdapterKind::OpenRouter, &endpoint, MODEL);
+    let _: Vec<_> = p
+        .stream_chat_structured(chat_request(), reply_schema())
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(sent(&seen)["provider"], limits);
+    assert_eq!(sent(&seen)["response_format"]["type"], "json_schema");
+
+    let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
+    openai_compatible(AdapterKind::OpenRouter, &endpoint, MODEL)
+        .complete_json(json_request())
+        .await
+        .unwrap();
+    assert_eq!(sent(&seen)["provider"], limits);
+
+    for adapter in [AdapterKind::OpenAI, AdapterKind::Nebius] {
+        let (endpoint, seen) = spawn(stream()).await;
+        drain(&openai_compatible(adapter, &endpoint, MODEL)).await;
+        assert!(sent(&seen).get("provider").is_none(), "{adapter:?}");
+    }
+}
+
+#[tokio::test]
+async fn model_ids_ending_like_a_reasoning_effort_are_sent_unchanged() {
+    for adapter in [AdapterKind::OpenRouter, AdapterKind::Nebius] {
+        for model in ["qwen/qwen3-max", "openai/o4-mini-high"] {
+            let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
+            drain(&openai_compatible(adapter, &endpoint, model)).await;
+            let body: Value = serde_json::from_str(&seen.lock().unwrap()[0].body).unwrap();
+            assert_eq!(body["model"], model, "{adapter:?}");
+            assert!(
+                body.get("reasoning_effort").is_none(),
+                "{adapter:?}: {body}"
+            );
+        }
+    }
+}
+
+/// OpenRouter 的 403 是這一則內容被擋，不是 key 失效：不能讓一位學生的訊息停用整間教室的 key。
+#[tokio::test]
+async fn an_openrouter_403_does_not_count_as_an_invalid_key() {
+    let failed = async |adapter, status| {
+        let (endpoint, _) = spawn(Reply::failure(status, vec![], "{}".into())).await;
+        let (_, error) = drain(&openai_compatible(adapter, &endpoint, MODEL)).await;
+        error.unwrap().class
+    };
+    assert_eq!(
+        failed(AdapterKind::OpenRouter, 403).await,
+        Failure::ServiceError
+    );
+    assert_eq!(
+        failed(AdapterKind::OpenRouter, 401).await,
+        Failure::InvalidKey
+    );
+    assert_eq!(failed(AdapterKind::OpenAI, 403).await, Failure::InvalidKey);
+}
+
+/// OpenRouter 開始產生後才出錯時是 HTTP 200，狀態碼在事件裡。
+#[tokio::test]
+async fn openrouter_errors_inside_a_stream_keep_their_status() {
+    for (code, class) in [
+        (429, Failure::RateLimited),
+        (402, Failure::QuotaExceeded),
+        (403, Failure::ServiceError),
+        (502, Failure::ServiceError),
+    ] {
+        let event = sse(
+            None,
+            json!({"id":"c","error":{"code":code,"message":PROVIDER_BODY},
+                "choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}),
+        );
+        let (endpoint, _) = spawn(Reply::stream(event)).await;
+        let (_, error) = drain(&openai_compatible(
+            AdapterKind::OpenRouter,
+            &endpoint,
+            MODEL,
+        ))
+        .await;
+        let error = error.unwrap();
+        assert_eq!(error.class, class, "{code}");
+        assert_eq!(error.http_status(), Some(code), "{code}");
+        assert_clean(&error, &code.to_string());
     }
 }
 
