@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeConversation } from '@/features/chat/test-data'
 import type { Me } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
+import { onboardingHandlers } from '@/test/onboarding-handlers'
 import { server } from '@/test/server'
 
 const SCENARIO = 'socrates:e2e-onboarding'
@@ -17,6 +18,7 @@ const student = makeMe({ student: true })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-02T01:00:00Z') })
   sessionStorage.setItem(SCENARIO, 'first')
+  server.use(...onboardingHandlers)
 })
 afterEach(() => { vi.useRealTimers() })
 

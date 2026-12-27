@@ -1,10 +1,12 @@
 import { http, HttpResponse } from 'msw'
 import { makeConversation, makeDetail } from '@/features/chat/test-data'
-import type { Available, StudentActivity, StudentCatalogTopic } from '@/lib/types'
+import { isLang } from '@/i18n/define'
+import type { Available, Me, StudentActivity, StudentCatalogTopic } from '@/lib/types'
 
 /** e2e 用：設了這個 sessionStorage 鍵，合成學生才是「首次使用」；沒設時一律當作已有對話，不觸發指引。 */
 const SCENARIO = 'socrates:e2e-onboarding'
 const STARTED = 'socrates:e2e-onboarding-started'
+const LANGUAGE = 'socrates:e2e-onboarding-language'
 const CONVERSATION_ID = 'e2e-onboarding-conversation'
 
 function topic(id: string, title: string): StudentCatalogTopic {
@@ -50,31 +52,42 @@ function catalog(scenario: string): Available {
   }
 }
 
+/** 條件不符就當作沒有命中。命中卻不回應的 handler 會被 MSW 放行到真的網路，不會報「未處理的請求」。 */
+const matches = (method: string, pathname: string, when: (query: URLSearchParams) => boolean) => ({ request }: { request: Request }) => {
+  const url = new URL(request.url)
+  return request.method === method && url.pathname === pathname && when(url.searchParams)
+}
+const inScenario = () => sessionStorage.getItem(SCENARIO) !== null
+const startedTopic = () => TOPICS.find((item) => item.id === sessionStorage.getItem(STARTED))
+
 export const onboardingHandlers = [
-  http.get('/api/conversations', ({ request }) => {
-    const query = new URL(request.url).searchParams
-    if (query.get('limit') !== '1' || query.has('activity_id')) return
-    const first = sessionStorage.getItem(SCENARIO) !== null && sessionStorage.getItem(STARTED) === null
+  http.get(matches('GET', '/api/me', () => isLang(sessionStorage.getItem(LANGUAGE))), () => {
+    const language = sessionStorage.getItem(LANGUAGE)
+    return HttpResponse.json({
+      id: '00000000-0000-4000-8000-000000000001', email: 'student@example.com', display_name: '合成學生', language: isLang(language) ? language : 'zh-TW',
+      is_admin: false, must_change_password: false, can_change_password: true,
+      roles: { student: true, teacher: false, admin: false }, classrooms: [],
+    } satisfies Me)
+  }),
+  http.get(matches('GET', '/api/conversations', (query) => query.get('limit') === '1' && !query.has('activity_id')), () => {
+    const first = inScenario() && sessionStorage.getItem(STARTED) === null
     return HttpResponse.json({ items: first ? [] : [makeConversation()], next_cursor: null })
   }),
-  http.get('/api/catalog', () => {
-    const scenario = sessionStorage.getItem(SCENARIO)
-    if (scenario === null) return
+  http.get(matches('GET', '/api/catalog', inScenario), () => {
+    const scenario = sessionStorage.getItem(SCENARIO) ?? ''
     if (scenario === 'error') return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e' } }, { status: 500 })
     return HttpResponse.json(catalog(scenario))
   }),
-  http.post('/api/conversations', async ({ request }) => {
-    if (sessionStorage.getItem(SCENARIO) === null) return
+  http.post(matches('POST', '/api/conversations', inScenario), async ({ request }) => {
     const source = await request.json() as { topic_id?: string }
     sessionStorage.setItem(STARTED, source.topic_id ?? '')
     const found = TOPICS.find((item) => item.id === source.topic_id)
     return HttpResponse.json(makeConversation({ id: CONVERSATION_ID, topic_id: found?.id, title: found?.title, turn_count: 0 }), { status: 201 })
   }),
-  http.get(`/api/conversations/${CONVERSATION_ID}`, () => {
-    const found = TOPICS.find((item) => item.id === sessionStorage.getItem(STARTED))
-    if (!found) return
+  http.get(matches('GET', `/api/conversations/${CONVERSATION_ID}`, () => startedTopic() !== undefined), () => {
+    const found = startedTopic()
     return HttpResponse.json(makeDetail({
-      id: CONVERSATION_ID, topic_id: found.id, title: found.title, turn_count: 0, guiding_questions: found.guiding_questions,
+      id: CONVERSATION_ID, topic_id: found?.id, title: found?.title, turn_count: 0, guiding_questions: found?.guiding_questions,
     }, []))
   }),
 ]

@@ -1,8 +1,9 @@
 import { http, HttpResponse } from 'msw'
-import { onboardingHandlers } from '@/test/onboarding-handlers'
+import { makeConversation } from '@/features/chat/test-data'
 
 export const defaultHandlers = [
-  ...onboardingHandlers,
+  // 學生首頁用它判斷首次使用；預設已有對話，指引不出現
+  http.get('/api/conversations', () => HttpResponse.json({ items: [makeConversation()], next_cursor: null })),
   http.get('/api/conversations/:id/recommendations', () => HttpResponse.json({ status: 'no_results', recommendations: [], teacher_reference_list: [], error_code: null, retry_at: null, can_retry: false })),
   http.get('/api/books/:id/editions', () => HttpResponse.json([])),
   http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [] })),

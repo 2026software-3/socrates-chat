@@ -87,13 +87,14 @@ export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () =>
   if (lookup.data === true && !started) setStarted(true)
   if (phase === 'idle' && eligible && atHome && !lookup.loading && !lookup.error && lookup.data === false) setPhase('running')
   if (phase === 'armed' && atHome) setPhase('running')
-  if (phase === 'running' && !ran) setRan(true)
   if (phase === 'running' && talking) setPhase('talking')
   // 離開對話就結束：對話已經建立，不再從第 1 步開始
   if (phase === 'talking' && !talking) setPhase('idle')
 
   const active = isStudentShell && (phase === 'running' || phase === 'talking')
   const name = useSyncExternalStore(active ? watchPage : watchNothing, useCallback(() => (active ? visibleStep() : null), [active]))
+
+  if (name && !ran) setRan(true)
 
   function replay() {
     setNotice(false)

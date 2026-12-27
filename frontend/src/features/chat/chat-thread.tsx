@@ -94,8 +94,8 @@ export function ChatThread({
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
         <div className="dialogue-thread-messages flex flex-col gap-4">
-          <div data-testid="opening" data-guide="opening" className="flex flex-col items-start">
-            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+          <div data-testid="opening" className="flex flex-col items-start">
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} guide="opening">
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
