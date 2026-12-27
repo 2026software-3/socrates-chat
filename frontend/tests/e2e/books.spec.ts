@@ -68,7 +68,12 @@ for (const activity of [false, true])
     if (activity) {
       await page.evaluate((key) => sessionStorage.setItem(key, 'management'), DISTRIBUTION_SCENARIO)
       await open(page, `/teacher/classrooms/${ACTIVITY_ROOM}/activities/${DISTRIBUTION_ACTIVITY}`)
-      await button(page, '本題書單').click()
+      const trigger = button(page, '本題書單')
+      await trigger.waitFor()
+      const size = await trigger.boundingBox()
+      expect(size?.width).toBeGreaterThanOrEqual(44)
+      expect(size?.height).toBeGreaterThanOrEqual(44)
+      await trigger.click()
     } else {
       await open(page, '/teacher/topics')
       await button(page, '「公平的選擇」的更多操作').click()
