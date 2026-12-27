@@ -96,8 +96,14 @@ if __name__ == "__main__":
     conf = args.parse_args()
     os.umask(0o077)
     tasks = list(schedule())[: conf.limit]
+    previous = {p for p in OUT.glob("*/status") if p.read_text() == "failed"}
     for i in range(0, len(tasks), 12):
         with ThreadPoolExecutor(conf.workers) as pool:
             list(pool.map(run, tasks[i : i + 12]))
-        if len([f for f in OUT.glob("*/status") if f.read_text() == "failed"]) >= 3:
+        if (
+            len(
+                [f for f in OUT.glob("*/status") if f not in previous and f.read_text() == "failed"]
+            )
+            >= 3
+        ):
             raise SystemExit("multiple incomplete runs, inspect diagnostics before continuing")

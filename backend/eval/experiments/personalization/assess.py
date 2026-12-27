@@ -9,7 +9,7 @@ import random
 import re
 import unicodedata
 import urllib.request
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import combinations
 from statistics import mean
 
@@ -48,9 +48,14 @@ def read():
         tokens = Counter()
         sources = Counter()
         issues = Counter()
+        teacher = None
         for event in logs:
             data = event["data"]
             kind = event["event"]
+            if kind == "sim_catalog":
+                teacher = data["teacher"]
+            if kind == "source_http_error" and data.get("http_status") == 429:
+                sources["limit_" + data["provider"]] += 1
             if kind in ("ai_usage", "embedding_usage", "provider_request"):
                 calls.append(
                     dict(
@@ -85,6 +90,8 @@ def read():
                 reader=(int(idx) - 1) % 4,
                 rep=int(rep),
                 arm=arm,
+                teacher=teacher,
+                google429=sources["limit_google_books"],
                 ok=valid,
                 seconds=logs[-1]["elapsed_ms"] / 1000 if logs else None,
                 books=len(books),
@@ -122,7 +129,31 @@ def rate(topic, books, live):
                 dict(role="system", content=PROMPT),
                 dict(role="user", content=json.dumps(data, ensure_ascii=False)),
             ],
-            response_format={"type": "json_object"},
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "fit",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["ratings"],
+                        "properties": {
+                            "ratings": {
+                                "type": "array",
+                                "minItems": len(batch),
+                                "maxItems": len(batch),
+                                "items": {
+                                    "type": "array",
+                                    "minItems": 4,
+                                    "maxItems": 4,
+                                    "items": {"type": "integer", "enum": [0, 1, 2, 3]},
+                                },
+                            }
+                        },
+                    },
+                },
+            },
         )
         raw = json.dumps(body).encode()
         cache = REPORT / ("judge-" + hashlib.sha256(raw).hexdigest() + ".json")
@@ -203,6 +234,9 @@ def summarize(items, score):
         google=col("google"),
         brave=col("brave"),
         open_library=col("library"),
+        failed=sum(not x["ok"] for x in items),
+        limited=sum(bool(x.get("google429")) for x in items),
+        unique=avg([len({title_key(t) for t, _ in x["titles"]}) for x in items]),
         affected=sum(bool(x["errors"]) for x in items),
     )
 
@@ -216,6 +250,56 @@ def analyze(items, live):
         "ratings.csv",
         [dict(topic=t + 1, title=b[0], authors=b[1], scores=s) for (t, b), s in scores.items()],
     )
+    pairs = []
+    for key in sorted({x["id"][:-1] for x in items}):
+        group = {x["arm"]: x for x in items if x["id"][:-1] == key}
+        if len(group) != 3:
+            continue
+        candidate_sets = {}
+        for arm, x in group.items():
+            f = OUT / x["id"] / "candidates.json"
+            if f.exists():
+                candidate_sets[arm] = set(json.loads(f.read_text()))
+        if len(candidate_sets) != 3:
+            continue
+        paired = {
+            "case": key[:-1],
+            "healthy": all(x["ok"] and not x["errors"] for x in group.values()),
+        }
+        for arm, x in group.items():
+            v = summarize([x], scores)
+            paired[arm + "_candidates_vs_A"] = round(
+                overlap(candidate_sets[arm], candidate_sets["A"]), 4
+            )
+            for field in ["advantage", "own", "first", "books"]:
+                paired[arm + "_" + field] = v[field]
+        pairs.append(paired)
+    write("pairs.csv", pairs)
+    matched = [r for r in pairs if all(r[arm + "_advantage"] is not None for arm in "ABC")]
+    comparisons = []
+    for a, b in ["BA", "CA", "CB"]:
+        per_reader = defaultdict(list)
+        for row in matched:
+            per_reader[row["case"].split("-")[0]].append(
+                row[a + "_advantage"] - row[b + "_advantage"]
+            )
+        effects = [mean(vals) for vals in per_reader.values()]
+        if not effects:
+            continue
+        rng = random.Random(50)
+        means = sorted(mean(rng.choices(effects, k=len(effects))) for _ in range(3000))
+        comparisons.append(
+            dict(
+                comparison=a + "-" + b,
+                students=len(effects),
+                delta=mean(effects),
+                p025=means[75],
+                p975=means[2924],
+                wins=sum(v > 0.0001 for v in effects),
+                losses=sum(v < -0.0001 for v in effects),
+            )
+        )
+    write("comparisons.csv", comparisons)
     rows = []
     for t in [None, *range(5)]:
         for arm in "ABC":
@@ -225,12 +309,22 @@ def analyze(items, live):
             )
     write("summary.csv", rows)
     clean = Counter(x["id"][:-1] for x in items if x["ok"] and not x["errors"])
+    success = Counter(x["id"][:-1] for x in items if x["ok"])
+    nonempty = Counter(x["id"][:-1] for x in items if x["books"])
     checks = []
     for arm in "ABC":
         group = [x for x in items if x["arm"] == arm]
-        for rule in ["dedupe", "clean_matched"]:
+        for rule in ["dedupe", "clean_matched", "success_matched", "nonempty_matched"]:
             adjusted = []
             for x in group:
+                if rule == "nonempty_matched":
+                    if nonempty[x["id"][:-1]] == 3:
+                        adjusted.append(x)
+                    continue
+                if rule == "success_matched":
+                    if success[x["id"][:-1]] == 3:
+                        adjusted.append(x)
+                    continue
                 if rule == "clean_matched":
                     if clean[x["id"][:-1]] == 3:
                         adjusted.append(x)
