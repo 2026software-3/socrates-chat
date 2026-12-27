@@ -32,7 +32,7 @@ function activity(id: string, room: [string, string], source: StudentCatalogTopi
 }
 
 const ROOM_A: [string, string] = ['guide-room-a', '哲學入門 A 班']
-const ROOM_B: [string, string] = ['guide-room-b', '倫理學討論課']
+const ROOM_B: [string, string] = ['guide-room-b', '哲學入門 B 班']
 
 function catalog(scenario: string): Available {
   if (scenario === 'bare') return { activities: [], topics: [] }

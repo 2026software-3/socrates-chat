@@ -94,7 +94,7 @@ export function ChatThread({
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
         <div className="dialogue-thread-messages flex flex-col gap-4">
-          <div data-testid="opening" className="flex flex-col items-start">
+          <div data-testid="opening" data-guide="opening" className="flex flex-col items-start">
             <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
@@ -273,7 +273,7 @@ function ChatComposer({
     maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
   }
   return (
-    <ComposerPrimitive.Root className="flex flex-col gap-2">
+    <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">
       {lastFailed ? (
         <p role="status" className="text-muted-foreground w-full text-sm">
           {t('chat.thread.retryFirst')}

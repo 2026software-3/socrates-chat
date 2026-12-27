@@ -214,7 +214,7 @@ describe('walking through the guide', () => {
     await userEvent.click(within(await card(STEP_1)).getByRole('button', { name: '下一步' }))
     await card(STEP_2)
     await userEvent.click(within(screen.getByRole('region', { name: '下一步' })).getByRole('button'))
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(await screen.findByText('系統發生錯誤，請稍後再試。')).toBeInTheDocument()
     noCard()
     expect(document.querySelector('[inert][data-guide-shell]')).toBeNull()
   })
