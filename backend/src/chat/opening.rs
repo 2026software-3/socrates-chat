@@ -5,10 +5,10 @@
 use uuid::Uuid;
 
 /// 這段說明的版本，附在 AI 訊息的 `rules_version` 後面；改了文字就要升版。
-pub const VERSION: &str = "opening-question-v2";
+pub const VERSION: &str = "opening-question-v3";
 
 /// 只在第一回合附在學生訊息後面的提醒（系統提示裡的 [`note`] 離學生的回答太遠）。
-pub const FIRST_ANSWER_REMINDER: &str = "- Opening answer: the student's message above is their first, and it replies to the OPENING QUESTION. If it is short, take it as a clear answer to what that question finally asks, not as a comment on its premise. Do not ask what it means, what it refers to or whether you read it correctly; ask for the reason behind that position.";
+pub const FIRST_ANSWER_REMINDER: &str = "- Opening answer: the student's message above is their first, and it replies to the OPENING QUESTION. If it is short, take it as a clear answer to what that question finally asks, not as a comment on its premise. Do not ask what it means, what it refers to or whether you read it correctly. A bare \"why?\" or \"what makes you think so?\" gives them nothing to work with, so for this reply only, replace the usual one-question form and the rule against restating with three short sentences: (1) one sentence that picks up their answer as a position on the opening question, in plain words and with no reason, condition or certainty they did not give; (2) one concrete everyday situation in which that question arises, with a person doing something specific; (3) exactly one open question about what makes their position hold in that situation. Example, for the opening question \"If a promise was made under pressure, do we still have to keep it?\" and the answer \"no\": \"So for you, a promise made under pressure need not be kept. Suppose a student is pushed by older classmates into promising to do their homework, and the next day does not do it. What is it about that promise that means it need not be kept?\" Write your own situation from this topic. Keep the premise of the opening question true in it and leave out details that decide the matter. Do not suggest a reason, comment on or praise the answer, or offer a choice between two answers. next_question.text is only the question sentence.";
 
 /// 這場對話的開場白是哪一個引導問題。
 ///
