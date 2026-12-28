@@ -17,6 +17,7 @@ pub mod argument_registry;
 pub mod audit;
 pub mod auth;
 pub mod books;
+mod care;
 pub mod catalog;
 pub mod chat;
 pub mod classrooms;

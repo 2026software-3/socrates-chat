@@ -117,13 +117,15 @@ pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
 
 /// 啟用帳本修復的對話：第一個欄位先判斷這則訊息是不是在談這場討論。
 pub(crate) fn ask_subject_first(schema: &mut Value) {
-    use crate::ai::json_reply::{OFF_TOPIC, SUBJECT};
+    use crate::ai::json_reply::{SUBJECT, Subject};
     let mut properties = json!({ SUBJECT: {
         "type":"string",
-        "enum":["discussion", OFF_TOPIC],
-        "description":"Decide this before writing the reply, from the student's latest message only. \
+        "enum":Subject::ALL.map(Subject::name),
+        "description":"Decide this before writing the reply, from what the student's latest message means after your previous message, never from single words. Take the first that fits. \
+    own_safety: the student says or hints that they themselves want to die or hurt themselves, or are in danger, even in passing or together with another request. \
+    unclear_safety: it brings up suicide or self-harm so abruptly, often as a bare word that answers nothing you asked, that it could be the subject or could be about themselves. \
     something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
-    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, and any sign of distress or danger."
+    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, other distress, and suicide, death or euthanasia as a subject, in an argument or about a person in an example."
     }});
     if let (Some(first), Some(rest)) = (
         properties.as_object_mut(),
