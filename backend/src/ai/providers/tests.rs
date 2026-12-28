@@ -278,7 +278,7 @@ async fn verify_key_counts_quota_and_rate_limit_as_usable() {
 }
 
 /// 一定連不上的端點。socket 綁定但不 listen，呼叫端持有到測試結束：連線一律被拒，
-/// 平行的測試也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 平行的測試也拿不到這個埠。
 fn refused_endpoint() -> (tokio::net::TcpSocket, String) {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();

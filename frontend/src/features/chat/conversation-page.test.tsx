@@ -60,7 +60,7 @@ function SwitchToEnglish() {
   return <button type="button" onClick={() => setLang('en')}>switch-en</button>
 }
 
-function renderPage(opts: { lang?: Lang } = {}) {
+function renderPage(opts: { lang?: Lang; route?: string } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
     <>
@@ -69,7 +69,7 @@ function renderPage(opts: { lang?: Lang } = {}) {
         <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
       </Routes>
     </>,
-    { route: '/conversations/c1', lang: opts.lang },
+    { route: opts.route ?? '/conversations/c1', lang: opts.lang },
   )
 }
 
@@ -142,6 +142,18 @@ describe('pickGuidingQuestion', () => {
     const picked = new Set(Array.from({ length: 40 }, (_, i) => pickGuidingQuestion(`conv-${i}`, qs)))
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
+  })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
   })
 })
 
@@ -347,6 +359,24 @@ describe('ConversationPage: sending', () => {
     expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
+  })
+
+  it('keeps a message over 4000 characters and does not send it, by button or Enter', async () => {
+    mockDetail(makeDetail())
+    const posts: unknown[] = []
+    server.use(http.post('/api/conversations/c1/messages', async ({ request }) => {
+      posts.push(await request.json())
+      return postSse(delta('為什麼？'), doneFrame())
+    }))
+    renderPage()
+    const input = await screen.findByRole('textbox', { name: '訊息輸入' })
+    await userEvent.click(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(await screen.findByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.keyboard('{Enter}')
+    expect(posts).toEqual([])
+    expect((input as HTMLTextAreaElement).value.trim()).toBe('字'.repeat(4001))
   })
 
   it('does not send an empty message', async () => {
@@ -1091,8 +1121,21 @@ describe('ConversationPage: ending', () => {
     expect(radar).toAppearBefore(books)
     expect(summaries.count).toBe(1)
     expect(requests).toEqual({ radar: 1, books: 1, tree: 0 })
-    await userEvent.click(within(results).getByRole('button', { name: '查看邏輯樹' }))
-    await waitFor(() => expect(requests.tree).toBe(1))
+    expect(within(results).getByRole('link', { name: '查看邏輯樹' })).toHaveAttribute('href', '/conversations/c1/argument-tree')
+  })
+
+  it('lands on the learning summary when the student comes back from the argument tree', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    mockSummaries(makeSummary())
+    renderPage({ route: '/conversations/c1#summary' })
+    await waitFor(() => expect(screen.getByRole('region', { name: '查看摘要' })).toHaveFocus())
+  })
+
+  it('does not offer the argument tree during an active conversation', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    await screen.findByRole('textbox', { name: '訊息輸入' })
+    expect(screen.queryByRole('link', { name: '查看邏輯樹' })).not.toBeInTheDocument()
   })
 
   it.each([

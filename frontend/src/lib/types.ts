@@ -341,6 +341,8 @@ export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 export type RosterImportResult = {
   added: number
   existing: number
+  /** 格式錯誤的總筆數；`invalid` 只列前 20 筆 */
+  errors: number
   invalid: { line: number; reason: ImportErrorReason }[]
   credentials?: { student_number: string; temporary_password: string }[]
 }

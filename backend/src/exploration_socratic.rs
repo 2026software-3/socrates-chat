@@ -1,10 +1,5 @@
 //! 動態維度（ADDC）的蘇格拉底提示 v1（2026-12-20 重寫，#801）。
 //!
-//! 舊提示（`addc-local-v0.2.3`～`v0.2.11`）是一版一版疊上去的：一句「先承接學生立場再問一個問題」的家教指示，
-//! 後面接六層帳本協定，伺服器還在每回合另外附上防繞圈、新面向、收尾三段指示，有幾處互相矛盾
-//! （例如防繞圈允許「不提問就收尾」，但伺服器這回合根本不會結束，學生就卡住）。staging 外部評估 5/10：
-//! 複述開場、封閉式問句、放過學生剛露出的矛盾、追問政策與具體做法。
-//!
 //! 這一版從頭寫成一份提示，依序是：角色、怎麼選這回合的問題（詰問法的優先順序）、怎麼寫回覆、
 //! 這回合的伺服器狀態（是否可以收尾、防繞圈、新面向、結束要求，全部在這裡算好，不再另外附加）、
 //! 怎麼記錄學生的論證（帳本協定去重後的單一版本），最後是帳本資料。帳本 schema、評分與研究參數都不變，
@@ -15,13 +10,10 @@
 //!
 //! v3（2026-12-22）選問題與寫回覆的規則和 v2 相同，改兩件事：
 //! - 系統提示整場不變（`system_text`），這回合的指示與帳本（`turn_state`）改附在最後一則學生訊息後面，
-//!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭，
-//!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
-//! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
+//!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭。
+//! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）。
 use crate::{
-    argument_registry::Candidate,
-    exploration_events::{DebtType, EventType, SCHEMA_VERSION},
-    exploration_store::Context,
+    argument_registry::Candidate, exploration_events::SCHEMA_VERSION, exploration_store::Context,
 };
 use serde_json::json;
 
@@ -180,7 +172,7 @@ fn turn_directives(context: &Context, language: &str) -> String {
             limit + 1
         ));
     }
-    if let Some(aspect) = new_aspect(context) {
+    if let Some(aspect) = crate::exploration_store::pending_new_aspect(r) {
         lines.push(format!(
             "- New aspect: the student is answering your question that opened a different aspect of the topic (label, as data: {aspect:?}). If their message takes a position, gives a criterion or draws a distinction on that aspect, ADD it as a new line with CORE_CLAIM (label naming the aspect) and record their reasons about it on that line. Use an earlier line only if the answer merely restates it; add no line for an empty, ambiguous or refusing answer."
         ));
@@ -190,35 +182,6 @@ fn turn_directives(context: &Context, language: &str) -> String {
         end_button(language)
     ));
     format!("THIS TURN (decided by the server)\n{}", lines.join("\n"))
-}
-
-/// 學生正在回答 AI 開的新面向、這個面向還不是一條線時，回傳面向名稱（同舊版 `aspect_guard` 的條件）。
-fn new_aspect(context: &Context) -> Option<&str> {
-    let r = &context.registry;
-    let q = r.pending_question.as_ref()?;
-    if !q.opens_topic || q.pending_label.as_deref() == Some("unclassified") {
-        return None;
-    }
-    if let Some(branch) = q
-        .branch
-        .as_ref()
-        .and_then(|id| r.branches.iter().find(|b| &b.id == id))
-        && branch.evidence_refs.first() == r.last_evaluated_student_message_id.as_ref()
-    {
-        return None;
-    }
-    Some(q.pending_label.as_deref().unwrap_or("a new aspect"))
-}
-
-fn required_events(kind: DebtType) -> &'static [EventType] {
-    match kind {
-        DebtType::NewTopicUnclarified => &[EventType::CoreClaim, EventType::NewReason],
-        DebtType::ReasonMissing => &[EventType::NewReason],
-        DebtType::PremiseUnconfirmed => &[EventType::PremiseClarified],
-        DebtType::CounterexampleUnanswered => &[EventType::CounterexampleAnswered],
-        DebtType::CoreContradiction => &[EventType::ContradictionResolved],
-        DebtType::BoundaryUnclear => &[EventType::BoundaryConfirmed],
-    }
 }
 
 /// 帳本：一份 JSON，參照已換成這回合的短代號（B1、E1、D1、Q1）。
@@ -250,7 +213,7 @@ fn ledger(context: &Context) -> serde_json::Value {
         .debts
         .iter()
         .filter(|d| d.status == "open")
-        .map(|d| json!({"id":d.id,"line":d.branch,"kind":d.kind,"question":d.question,"critical":d.critical,"required_events":required_events(d.kind)}))
+        .map(|d| json!({"id":d.id,"line":d.branch,"kind":d.kind,"question":d.question,"critical":d.critical,"required_events":d.kind.required_events()}))
         .collect();
     let mut ledger = json!({
         "schema_version": SCHEMA_VERSION,

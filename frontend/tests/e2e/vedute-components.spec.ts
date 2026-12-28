@@ -181,7 +181,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.getByRole('button', { name: '顯示儲存失敗' }).click()
   const notice = page.locator('.vedute-toast')
   await expect(notice).toHaveCSS('animation-name', 'vedute-toast-enter')
-  // 取代與關閉的離場動畫只有 150–250ms，不在 e2e 取樣中間狀態（機器忙時會錯過）；這裡只驗證結果。
+  // 這裡只驗證結果。
   await page.getByRole('button', { name: '重試' }).click()
   await expect(notice).toHaveCount(1)
   await expect(notice).toContainText('討論活動已儲存。')
@@ -222,8 +222,7 @@ test('Vedute select distinguishes the current value from keyboard focus', async 
   await expect(next).toBeFocused()
   await page.mouse.move(0, 0)
   await expect(menu).toBeVisible()
-  await page.evaluate(() => document.fonts.ready)
-  await expect(menu).toHaveScreenshot('vedute-select.png')
+  await expectScreenshot(menu, 'vedute-select.png')
   await page.keyboard.press('Escape')
   await expect(trigger).toHaveText('倫理學討論室')
   await expect(trigger).toBeFocused()
@@ -379,4 +378,46 @@ test('Vedute shell navigation stays inside the role preview', async ({ page }) =
   await page.getByRole('option', { name: '管理者' }).click()
   await expect(shell.locator('[data-vedute-page-header]')).toContainText('總覽')
   await expect(page).toHaveURL(/\/__design$/)
+})
+
+test('Vedute icon buttons show their name on hover and keyboard focus', async ({ page }) => {
+  await openGallery(page)
+  const tooltip = page.locator('[data-vedute-icon-tooltip]')
+  const edit = page.getByRole('button', { name: '編輯', exact: true })
+
+  await edit.hover()
+  await expect(tooltip).toHaveText('編輯')
+  // 滑鼠移到提示上時不會消失
+  const box = (await tooltip.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 8 })
+  await expect(tooltip).toHaveCSS('pointer-events', 'auto')
+  expect(await tooltip.evaluate((el) => el.matches(':hover'))).toBe(true)
+  await page.mouse.move(0, 0)
+  await expect(tooltip).toHaveCount(0)
+
+  // 從前一個按鈕按 Tab 過來
+  await page.getByRole('link', { name: '操作通知說明' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(edit).toBeFocused()
+  await expect(tooltip).toHaveText('編輯')
+  await expect(edit).not.toHaveAttribute('aria-describedby')
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page.getByRole('region', { name: '按鈕' }), 'vedute-icon-tooltip.png')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toHaveCount(0)
+  await expect(edit).toBeFocused()
+})
+
+test.describe('touch', () => {
+  test.use({ hasTouch: true })
+
+  test('Vedute icon buttons do not show a name tooltip on touch', async ({ page }) => {
+    await openGallery(page)
+    const next = page.getByRole('navigation', { name: '教室頁碼' }).getByRole('button', { name: '下一頁' })
+    await next.tap()
+    await expect(page.getByRole('button', { name: '第 2 頁' })).toHaveAttribute('aria-current', 'page')
+    // 超過停留時間（0.4 秒）仍不出現
+    await page.waitForTimeout(600)
+    await expect(page.locator('[data-vedute-icon-tooltip]')).toHaveCount(0)
+  })
 })

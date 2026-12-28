@@ -3,7 +3,7 @@ import { expect, expectNoA11yViolations, FIXED_NOW, test } from './fixtures'
 
 const account = (page: Page) => page.getByLabel('學號或電子郵件')
 
-// 動態版由捲動推進，畫面每一格都在變，不做截圖比對；這裡檢查操作的結果
+// 這裡檢查操作的結果
 test.use({ reducedMotion: 'no-preference', launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
 
 test.describe('入口的動態版', () => {
@@ -80,6 +80,18 @@ test.describe('入口的動態版', () => {
     await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
     await expect(down).toBeHidden({ timeout: 30_000 })
     await expect(account(page)).toBeFocused({ timeout: 30_000 })
+  })
+
+  test('裝置掉格、最後一段一格就捲到底時，焦點仍停在登入表單', async ({ page }) => {
+    const down = page.getByRole('button', { name: '往下看下一段' })
+    for (let i = 0; i < 8; i++) await down.click()
+    await expect(page.locator('.entry-full')).toHaveCSS('opacity', '1', { timeout: 30_000 })
+    await page.clock.fastForward(5_000) // 先停在倒數第二段
+
+    await down.click()
+    await page.clock.fastForward(5_000)
+    await expect(entry(page)).toHaveAttribute('data-phase', 'end', { timeout: 30_000 })
+    await expect(account(page)).toBeFocused()
   })
 
   test('句點跟著游標經過頁首時，頁首不會換成紙條', async ({ page }, testInfo) => {

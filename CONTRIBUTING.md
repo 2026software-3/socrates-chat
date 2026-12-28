@@ -281,6 +281,7 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
 
      | 改到 | 執行的檢查 |
      | --- | --- |
+     | 每個 PR | `Pattern lint`（被糾正過的寫法） |
      | `backend/` | fmt、clippy、`cargo audit`、測試與覆蓋率報告 |
      | `frontend/` | lint、typecheck、Vitest、建置、Playwright（點擊、截圖、axe） |
      | `docs/api/openapi.json` | 上面兩組都跑 |
@@ -300,7 +301,7 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
      | `security` | `Security` |
 
    - PR 的 label 依對應 Issue 的面向套用；有多個 label 時，任一個對應 team 的成員都可以核准。沒有上述 label 的 PR（例如只改文件）需由維護者核准。
-   - 核准者的資格由 `Reviewer approval`（`.github/workflows/approval.yml`）檢查；加上或移除 label、新的 review 都會重新檢查。它目前不是 ruleset 的必要檢查，不會擋下合併，合併前請自行確認它已通過。
+   - 核准者的資格由 `Reviewer approval`（`.github/workflows/approval.yml`）檢查；加上或移除 label、新的 review 都會重新檢查。等待核准時顯示黃燈（pending），核准後轉為綠燈；紅燈代表檢查本身出錯。它目前不是 ruleset 的必要檢查，不會擋下合併，合併前請自行確認它是綠燈。
    - 改到 `.github/` 或 `commitlint.config.mjs`（CI 與核准規則本身）時，一律需要維護者核准，由 `.github/CODEOWNERS` 強制執行，開 PR 時也會自動請維護者 review。
    - GitHub 不允許核准自己的 PR，需由另一位符合資格的成員核准。
    - 有新的 push 後，之前的 approve 會失效，需要重新 review。
@@ -454,7 +455,8 @@ NTNU 試用環境自 **2026-11-07** 起視為正式環境，裡面的資料要�
 2. **TDD：先寫會失敗的測試**，再做最小實作，最後在本 Issue 範圍內整理程式。
 3. **AI 功能**：以固定情境與行為評分準則驗收，不要求生成文字逐字相同，並記錄提示／規則版本。
 4. **測試不能靠時間**：後端測試（整合與單元）不要「睡一段時間再斷言」、不要用耗時當斷言、不要數連線池取用次數，也不要用不到 1 秒的逾時等預期成功的結果；機器一慢就會偶發失敗。改成等明確的事件或輪詢實際結果（`backend/tests/common/mod.rs` 有 `wait_until_ai_called`、`wait_until_background_idle`、`wait_until_blocked_on_lock`）。CI 的 `Test flake lint` 會擋，規則與 `flaky-ok` 的用法見 [`scripts/test-flake-lint/README.md`](scripts/test-flake-lint/README.md)。
-5. **完成條件**：
+5. **被糾正過的寫法由 lint 擋**：審查或事後修正指出過的錯誤寫法，能從程式碼看出來的都寫成規則，CI 的 `Pattern lint` 與前端 lint 會擋。規則、例外與新增方式見 [`scripts/pattern-lint/README.md`](scripts/pattern-lint/README.md)。
+6. **完成條件**：
    - 規格、測試與實作一致，新增測試通過
    - 權限與個資條件有測試證據
    - 必要文件已同步更新

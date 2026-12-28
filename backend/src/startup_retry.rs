@@ -1,7 +1,7 @@
 //! 啟動時對外部依賴（資料庫）的有上限重試。
 //!
 //! 主機重開機時網路與 DNS 可能還沒就緒，第一次連線失敗不代表之後也會失敗。這裡以指數退避重試，
-//! 每次失敗記一筆 WARN（只帶分類，不帶錯誤內容，避免連線字串進日誌）；從第一次嘗試起算的真實時間
+//! 每次失敗記一筆 WARN（只帶分類，不帶錯誤內容）；從第一次嘗試起算的真實時間
 //! 超過預算就放棄，由呼叫端以錯誤結束程序，交給容器的重啟策略處理。
 //! 不可能靠重試解決的錯誤（例如 migration 的 SQL 錯誤、版本不符）會立即失敗。
 
@@ -17,7 +17,7 @@ pub struct RetryPolicy {
     /// 第一次失敗後等待的時間，之後每次加倍，直到 `max_backoff`。
     pub initial_backoff: Duration,
     pub max_backoff: Duration,
-    /// 單次嘗試的逾時。`None` 表示不逾時（migration 可能合法地跑很久，不能中途截斷）。
+    /// 單次嘗試的逾時。`None` 表示不逾時。
     pub attempt_timeout: Option<Duration>,
     /// 從第一次嘗試起算的總時間上限，超過後不再開始新的嘗試。
     /// 有逾時的嘗試會截在這個時間內；沒有逾時的嘗試只受「不再開始新嘗試」的限制。
@@ -43,7 +43,7 @@ pub const MIGRATIONS: RetryPolicy = RetryPolicy {
 /// 依 `policy` 重試 `attempt`，直到成功、遇到不可重試的錯誤，或超過總時間預算。
 ///
 /// `classify` 與 `retryable` 只看錯誤，失敗時回傳最後一次失敗的分類（逾時為 `timeout`），
-/// 不回傳錯誤本身，讓呼叫端不會把上游的訊息（可能含連線字串）帶進日誌。
+/// 不回傳錯誤本身。
 pub async fn retry_with_backoff<T, E, F, Fut>(
     policy: RetryPolicy,
     label: &'static str,
@@ -94,7 +94,7 @@ where
     }
 }
 
-/// 連線類錯誤：連不上、連線被切斷、連線池逾時。SQL 錯誤與認證錯誤不算，重試不會改變結果。
+/// 連線類錯誤：連不上、連線被切斷、連線池逾時。SQL 錯誤與認證錯誤不算。
 pub fn is_connection_error(error: &sqlx::Error) -> bool {
     matches!(
         error,

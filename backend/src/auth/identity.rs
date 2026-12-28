@@ -102,7 +102,6 @@ impl GoogleIdentity {
         client_secret: &str,
         redirect_url: &str,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        // 不跟隨轉址，避免 SSRF
         let http = reqwest::ClientBuilder::new()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
@@ -270,12 +269,9 @@ impl IdentityProvider for GoogleIdentity {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io,
-        sync::{
-            Arc, Mutex,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-        },
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
     use axum::{
@@ -288,28 +284,9 @@ mod tests {
     use openidconnect::{JsonWebKeyId, PrivateSigningKey};
     use serde_json::{Value, json};
     use tracing::Instrument;
-    use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Sink;
-        fn make_writer(&'a self) -> Sink {
-            Sink(self.0.clone())
-        }
-    }
+    use crate::observability::logging::Captured;
 
     #[tokio::test]
     async fn finish_runs_in_auth_component_span_and_never_logs_oauth_secrets() {
@@ -470,7 +447,7 @@ mod tests {
 
         server.abort();
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         for (label, value) in [
             ("authorization code", auth_code.as_str()),
             ("nonce", nonce.as_str()),

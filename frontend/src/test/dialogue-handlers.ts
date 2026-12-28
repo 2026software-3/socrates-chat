@@ -1,6 +1,6 @@
 import { delay, http, HttpResponse } from 'msw'
 import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat/test-data'
-import type { ArgumentNode } from '@/features/chat/argument-tree-panel'
+import type { ArgumentNode } from '@/features/chat/argument-tree'
 import { recommendationReady } from './recommendations-data'
 
 const encoder = new TextEncoder()
@@ -36,9 +36,9 @@ const treeRoot: ArgumentNode = {
     id: 'preview-reason', kind: 'premise', label: '責任也會影響判斷', source_round: 2,
     evidence: '我也會考慮是誰做出了選擇。', parent: 'preview-root', relation: 'support', origin: 'user', children: [],
   }, {
-    id: 'preview-counterexample', kind: 'rebuttal', label: '親手改變方向', source_round: 2,
+    id: 'preview-counterexample', kind: 'opposing_proposition', label: '親手改變方向', source_round: 2,
     evidence: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？', parent: 'preview-root',
-    relation: 'attack', origin: 'assistant_question_scenario', children: [],
+    relation: 'context_only', origin: 'assistant_question_scenario', children: [],
   }],
 }
 
@@ -49,10 +49,25 @@ const shiftMessages = [
   makeMessage({ id: 'shift-q2', role: 'ai', content: '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？' }),
   makeMessage({ id: 'shift-2', content: shiftQuote }),
 ]
+const thought = (kind: ArgumentNode['kind'], relation: ArgumentNode['relation'], label: string, round: number, evidence: string, children: ArgumentNode[] = []): ArgumentNode => ({
+  id: `TREE-${label}`, kind, label, source_round: round, evidence, parent: 'TREE-parent', relation,
+  origin: kind === 'opposing_proposition' ? 'assistant_question_scenario' : 'user', children,
+})
 const shiftedTree = {
-  topic_id: 'TREE', title: '電車難題', node_count: 2, review_status: 'unreviewed',
-  original_root: { ...treeRoot, id: 'TREE-H0', label: '原本主張拉桿', evidence: '我會拉桿。', children: [] },
-  root: { ...treeRoot, id: 'TREE-C0', label: '目前主張不拉桿', source_round: 2, evidence: shiftQuote, children: [] },
+  topic_id: 'TREE', title: '電車難題', node_count: 9, review_status: 'unreviewed',
+  original_root: { ...treeRoot, id: 'TREE-H0', label: '原本主張拉桿', evidence: '我會拉桿。', children: [
+    thought('premise', 'support', '救下的人比較多', 1, '拉桿可以救下更多人。', [
+      thought('rebuttal', 'attack', '人數不能決定一切', 2, '可是人數多，不代表我就可以犧牲另一個人。'),
+    ]),
+  ] },
+  root: { ...treeRoot, id: 'TREE-C0', label: '目前主張不拉桿', source_round: 2, evidence: shiftQuote, children: [
+    thought('premise', 'support', '主動改變方向，責任就在我身上', 2, '如果是我拉的，那個人就是因為我才受傷。', [
+      thought('precision', 'precision', '袖手旁觀和親手造成不一樣', 2, '沒有動手和親手造成，我覺得不一樣。'),
+    ]),
+    thought('boundary', 'qualify', '如果沒有人會因此受傷，就可以拉', 2, '除非拉了以後沒有人會受傷。'),
+    thought('opposing_proposition', 'context_only', '必須親手改變方向時，怎麼解釋責任', 2, '如果你必須親手改變電車的方向，你會怎樣解釋自己的責任？'),
+    thought('independent_judgment', 'reflect', '不行動算不算一種選擇', 2, '我還沒想好，什麼都不做算不算也是選擇。'),
+  ] },
   views: [{ status: 'original', root_id: 'TREE-H0' }, { status: 'current', root_id: 'TREE-C0' }],
   transitions: [{ from_root: 'TREE-H0', to_root: 'TREE-C0', source_round: 2, evidence: shiftQuote, label: '從拉桿改為不拉桿' }],
 }
@@ -105,10 +120,10 @@ export const dialogueHandlers = [
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
     const messages = scenario === 'alignment' ? alignmentMessages
-      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'tree-empty' ? initialMessages.slice(0, 1) : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
       : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
-    const ended = scenario === 'shift' || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
+    const ended = scenario === 'shift' || scenario.startsWith('tree-') || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
     if (ended && scenario === 'detail-retry' && !sessionStorage.getItem('detail-failed')) {
       sessionStorage.setItem('detail-failed', '1')
       return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
@@ -125,6 +140,16 @@ export const dialogueHandlers = [
       ...(showResults ? { classroom_name: '合成 A 班', conversation_number: 3 } : {}),
       converge_ready: scenario === 'wrap',
     }, messages))
+  }),
+  http.get('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => HttpResponse.json({
+    status: params.state === 'single' ? 'ready' : params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
+    tree: params.state === 'single' ? { topic_id: 'TREE', title: '電車難題', node_count: 1, review_status: 'unreviewed', root: { ...treeRoot, children: [] } } : null,
+    prompt_version: null, completed_at: null,
+  })),
+  http.post('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => {
+    if (params.state === 'quota') return HttpResponse.json({ error: { code: 'ai_usage_exceeded', request_id: 'dialogue-e2e' } }, { status: 429 })
+    sessionStorage.setItem('tree-retried', '1')
+    return HttpResponse.json({ status: 'pending', tree: null, prompt_version: null, completed_at: null }, { status: 202 })
   }),
   ...endPreviews.flatMap((id) => {
     const path = `/api/conversations/${id}`

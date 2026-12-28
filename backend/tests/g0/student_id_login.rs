@@ -220,7 +220,7 @@ async fn failure_records_never_hold_the_student_id_or_email(pool: PgPool) {
 async fn changing_the_password_clears_the_lock_on_both_the_student_id_and_the_email(pool: PgPool) {
     let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
-    // 每次執行產生新的密碼，不在原始碼寫死密碼值（CodeQL 的 hard-coded cryptographic value）
+    // 每次執行產生新的密碼
     let known = format!("Known-{}", uuid::Uuid::new_v4());
     let user_id: uuid::Uuid =
         sqlx::query_scalar("SELECT id FROM users WHERE student_id = '10000000A'")

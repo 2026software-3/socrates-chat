@@ -343,30 +343,9 @@ mod tests {
 
     #[tokio::test]
     async fn translate_endpoint_emits_component_span_metrics_and_pii_free_logs() {
-        use std::{io, sync::Mutex};
         use tracing::Instrument;
-        use tracing_subscriber::fmt::MakeWriter;
 
-        #[derive(Clone, Default)]
-        struct Captured(Arc<Mutex<Vec<u8>>>);
-        struct Sink(Arc<Mutex<Vec<u8>>>);
-        impl io::Write for Sink {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        impl<'a> MakeWriter<'a> for Captured {
-            type Writer = Sink;
-            fn make_writer(&'a self) -> Sink {
-                Sink(self.0.clone())
-            }
-        }
-
-        let captured = Captured::default();
+        let captured = crate::observability::logging::Captured::default();
         let subscriber = crate::observability::logging::json_subscriber()
             .with_env_filter(crate::observability::logging::env_filter(Some("info")))
             .with_writer(captured.clone())
@@ -474,7 +453,7 @@ mod tests {
             prom.contains("socrates_translation_duration_seconds_count{provider=\"google\"} 3")
         );
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         assert!(!out.contains(SECRET_API_KEY));
         assert!(!out.contains(SECRET_EMAIL));
         assert!(!out.contains(SECRET_UPSTREAM_BODY));

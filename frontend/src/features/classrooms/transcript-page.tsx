@@ -1,4 +1,4 @@
-import { CircleCheck, Clock, FileText, Flag, LockKeyhole, MessageSquare, type LucideIcon } from 'lucide-react'
+import { CircleCheck, Clock, FileText, Flag, ListChecks, LockKeyhole, MessageSquare, type LucideIcon } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -47,7 +47,7 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
 
   return (
     <div className="space-y-4">
-      <section aria-labelledby="insights-heading" className="space-y-3.5 border border-ink bg-surface p-5">
+      <section aria-labelledby="insights-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
         <h2 id="insights-heading" className="type-h2 text-ink">{t('teacher.transcript.summary')}</h2>
         {loading ? (
           <SkeletonRegion loadingLabel={t('common.loading')} className="space-y-3">
@@ -76,11 +76,9 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
         )}
       </section>
       {!loading && !error && ready && data.reasons?.trim() ? (
-        <section aria-labelledby="reasoning-heading" className="space-y-2 border border-ink bg-surface p-4">
+        <section aria-labelledby="reasoning-heading" className="space-y-4 border border-ink bg-surface p-3 sm:p-4">
           <h2 id="reasoning-heading" className="type-h2 text-ink">{t('teacher.transcript.reasoning')}</h2>
-          <p className="type-body whitespace-pre-wrap text-ink">
-            <strong className="type-body-strong">{t('teacher.summaries.reasons')}</strong> <span>{data.reasons}</span>
-          </p>
+          <SummaryField icon={ListChecks} label={t('teacher.summaries.reasons')} text={data.reasons} />
         </section>
       ) : null}
     </div>

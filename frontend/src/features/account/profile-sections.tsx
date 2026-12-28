@@ -6,12 +6,8 @@ import type { ToastNotification } from '@/components/vedute/toast'
 import { usePasswordChange } from '@/features/dashboard/use-password-change'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { charCount, LIMITS } from '@/lib/limits'
 import type { Me, Roles } from '@/lib/types'
-
-const DISPLAY_NAME_MAX = 30
-
-/** 與後端一樣以 Unicode 字元計（emoji 算 1），去頭尾空白後再算。 */
-const nameLength = (value: string) => Array.from(value.trim()).length
 
 export type ShowToast = (kind: ToastNotification['kind'], message: string) => void
 
@@ -103,13 +99,13 @@ function DisplayNameRow({
   const [value, setValue] = useState('')
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
-  const length = nameLength(value)
+  const length = charCount(value)
   const error = !touched
     ? undefined
     : length === 0
       ? t('account.profile.nameRequired')
-      : length > DISPLAY_NAME_MAX
-        ? t('profile.tooLong', { max: DISPLAY_NAME_MAX })
+      : length > LIMITS.personName
+        ? t('profile.tooLong', { max: LIMITS.personName })
         : undefined
 
   function startEditing() {
@@ -121,7 +117,7 @@ function DisplayNameRow({
   async function save(e: FormEvent) {
     e.preventDefault()
     setTouched(true)
-    if (length === 0 || length > DISPLAY_NAME_MAX || saving) return
+    if (length === 0 || length > LIMITS.personName || saving) return
     setSaving(true)
     try {
       const updated = await api.patch<Me>('/api/me', { display_name: value.trim() })

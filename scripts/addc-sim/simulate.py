@@ -79,7 +79,7 @@ def openai_request(key, model, messages, schema, name):
 
 
 def gemini_request(key, model, messages, schema):
-    """Gemini 原生端點：OpenAI 相容端點不回報快取 token。"""
+    """Gemini 原生端點。"""
     body = {
         "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
         "contents": [
@@ -143,7 +143,7 @@ def call_model(key, model, messages, schema=None, name="reply"):
                     spent = {k: sum(u[k] for u in USAGE) for k in usage if k != "seconds"}
                     print(f"{len(USAGE)} calls: {json.dumps(spent)}", file=sys.stderr, flush=True)
             return text, usage
-        except Exception as e:  # 網路或限流時重試；花費上限用完時重試也沒用
+        except Exception as e:  # 網路或限流時重試
             detail = e.read().decode() if isinstance(e, urllib.error.HTTPError) else ""
             if "spending cap" in detail:
                 raise RuntimeError("monthly spending cap reached") from e
@@ -383,7 +383,7 @@ def summarize(dialogues):
         row["closing_misses_main_line_of_closings"] = sum(
             m["closing_misses_main_line"] for m in closings
         ) / max(len(closings), 1)
-        # 第一回合沒有可重用的前文，命中率只看第二回合起
+        # 命中率只看第二回合起
         later = [t["usage"] for d in ds for t in d["turns"][1:]]
         prompt = sum(u["prompt_tokens"] for u in later)
         row["mean_turns"] = len(turns) / len(ds)

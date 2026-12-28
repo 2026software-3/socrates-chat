@@ -1,6 +1,5 @@
-//! 名單寫死在程式裡，不跟著 genai 升級增加，也不開放自訂 base URL：每家只用「單一 API key＋固定 https 端點」。
-//! 排除 ollama 與 ollama_cloud、omlx（本機端點，SSRF）、vertex、bedrock、github_copilot、opencode_go（不是單一 key），
-//! `openai_resp` 併入 OpenAI（名單只用 Chat Completions）。cohere 走自己的協定，這一版不納入。
+//! 名單寫死在程式裡，每家只用「單一 API key＋固定 https 端點」。
+//! `openai_resp` 併入 OpenAI（名單只用 Chat Completions）。
 //!
 //! 兩種探測都有逾時，也不記錄 key 或回應內容：`verify_key` 只呼叫不產生費用的查詢端點、不送對話內容；
 //! `verify_model` 送一次最小的串流與一次 JSON 結構化輸出請求，轉接供應商再加一次照 JSON schema 回覆的串流
@@ -214,19 +213,15 @@ async fn verify_key_at(
     key: &str,
     timeout: Duration,
 ) -> KeyCheck {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    else {
+    let Ok(client) = crate::ai::http_client() else {
         return KeyCheck::ConnectionFailed;
     };
-    // OpenRouter 的文件示範不帶 key 就能列模型，列得出來不代表 key 有效
     let path = match adapter {
         AdapterKind::OpenRouter => "key",
         _ => "models",
     };
-    let request = authenticated(client.get(format!("{endpoint}{path}")), adapter, key);
+    let request =
+        authenticated(client.get(format!("{endpoint}{path}")), adapter, key).timeout(timeout);
     match request.send().await {
         Ok(response) => {
             let status = response.status();
@@ -295,11 +290,7 @@ async fn list_models_at(
     key: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, ListUnavailable> {
-    let client = reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| ListUnavailable)?;
+    let client = crate::ai::http_client().map_err(|_| ListUnavailable)?;
     // 各家預設只回一小頁，要求一次拿到最多
     let query: &[(&str, &str)] = match adapter {
         AdapterKind::Anthropic => &[("limit", "1000")],
@@ -312,18 +303,16 @@ async fn list_models_at(
     };
     let response = authenticated(client.get(format!("{endpoint}models")), adapter, key)
         .query(query)
+        .timeout(timeout)
         .send()
         .await
         .map_err(|_| ListUnavailable)?;
-    if !response.status().is_success()
-        || response.content_length() > Some(MODEL_LIST_MAX_BYTES as u64)
-    {
+    if !response.status().is_success() {
         return Err(ListUnavailable);
     }
-    let bytes = response.bytes().await.map_err(|_| ListUnavailable)?;
-    if bytes.len() > MODEL_LIST_MAX_BYTES {
-        return Err(ListUnavailable);
-    }
+    let bytes = crate::ai::read_bounded_body(response, MODEL_LIST_MAX_BYTES)
+        .await
+        .ok_or(ListUnavailable)?;
     let body: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| ListUnavailable)?;
     Ok(parse_models(adapter, &body))
 }
@@ -332,7 +321,7 @@ async fn list_models_at(
 const STRUCTURED_OUTPUTS: &str = "structured_outputs";
 
 /// 供應商清單裡明顯不是文字對話的模型名稱片段（嵌入、語音、即時／音訊、圖片、影片、審核、重排，
-/// 以及舊的補全模型）。教師 key 只用在文字對話，所以不列出這些；只是建議用的過濾，
+/// 以及舊的補全模型）。只是建議用的過濾，
 /// 漏掉或多列都不影響儲存時的驗證（仍可手動輸入）。
 const NON_CHAT_MARKERS: [&str; 23] = [
     "embed",
@@ -508,6 +497,21 @@ where
     }
 }
 
+fn map_probe_error(
+    e: &AiError,
+    unsupported: ModelCheckError,
+    bad_request: Option<ModelCheckError>,
+) -> ProbeFailure {
+    let reason = match (e.class, e.http_status, bad_request) {
+        (Failure::InvalidKey, _, _) => ModelCheckError::AuthFailed,
+        (_, Some(404), _) => ModelCheckError::ModelNotFound,
+        (_, Some(400), Some(reason)) => reason,
+        (Failure::InvalidOutput, _, _) => unsupported,
+        _ => ModelCheckError::Other,
+    };
+    ProbeFailure::from_ai_error(e, reason)
+}
+
 async fn probe_stream(
     provider: &GenaiProvider,
     gateway: bool,
@@ -526,18 +530,13 @@ async fn probe_stream(
         Ok(Ok(_)) => Err(ProbeFailure::definitive(
             ModelCheckError::StreamingUnsupported,
         )),
-        Ok(Err(e)) => {
-            let reason = match (e.class, e.http_status) {
-                (Failure::InvalidKey, _) => ModelCheckError::AuthFailed,
-                (_, Some(404)) => ModelCheckError::ModelNotFound,
-                // OpenRouter 對不存在的模型 ID 回 400（`… is not a valid model ID`）
-                (_, Some(400)) if gateway => ModelCheckError::ModelNotFound,
-                // 供應商回 200 卻不是事件串流
-                (Failure::InvalidOutput, _) => ModelCheckError::StreamingUnsupported,
-                _ => ModelCheckError::Other,
-            };
-            Err(ProbeFailure::from_ai_error(&e, reason))
-        }
+        // OpenRouter 對不存在的模型 ID 回 400（`… is not a valid model ID`）；
+        // 供應商回 200 卻不是事件串流 → StreamingUnsupported
+        Ok(Err(e)) => Err(map_probe_error(
+            &e,
+            ModelCheckError::StreamingUnsupported,
+            gateway.then_some(ModelCheckError::ModelNotFound),
+        )),
     }
 }
 
@@ -623,18 +622,12 @@ async fn probe_json(provider: &GenaiProvider, step_timeout: Duration) -> Result<
                 ))
             }
         }
-        Ok(Err(e)) => {
-            let reason = match (e.class, e.http_status) {
-                (Failure::InvalidKey, _) => ModelCheckError::AuthFailed,
-                (_, Some(404)) => ModelCheckError::ModelNotFound,
-                // 400 多半是參數不被接受（例如 response_format）
-                (_, Some(400)) | (Failure::InvalidOutput, _) => {
-                    ModelCheckError::StructuredOutputUnsupported
-                }
-                _ => ModelCheckError::Other,
-            };
-            Err(ProbeFailure::from_ai_error(&e, reason))
-        }
+        // 400 多半是參數不被接受（例如 response_format）
+        Ok(Err(e)) => Err(map_probe_error(
+            &e,
+            ModelCheckError::StructuredOutputUnsupported,
+            Some(ModelCheckError::StructuredOutputUnsupported),
+        )),
     }
 }
 

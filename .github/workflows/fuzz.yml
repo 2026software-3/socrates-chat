@@ -65,7 +65,7 @@ jobs:
         run: |
           for _ in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
           docker logs pg; exit 1
-      # 接續前一晚找到的輸入，而不是每晚從種子重來
+      # 接續前一晚找到的輸入
       - name: Restore the corpus
         uses: actions/cache/restore@v6
         with:

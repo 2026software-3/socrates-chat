@@ -120,7 +120,7 @@ describe('Teacher insights', () => {
     const summary = screen.getByRole('region', { name: '對話摘要' })
     expect(summary).toHaveTextContent('主要立場我傾向拉桿')
     expect(summary).toHaveTextContent('最終主張我仍有保留')
-    expect(reasons).toHaveTextContent('核心理由 先減少傷亡')
+    expect(reasons).toHaveTextContent('核心理由先減少傷亡')
     expect(screen.getByRole('list', { name: '對話原文' }).compareDocumentPosition(summary))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByText(/目前停在|尚未回答|釐清|論證|挑戰/u)).not.toBeInTheDocument()

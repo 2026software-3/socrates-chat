@@ -147,25 +147,13 @@ fn parse_traceparent(raw: &str) -> Option<ParsedTraceparent> {
 }
 
 #[inline]
-fn encode_hex_u128(value: u128) -> String {
-    let bytes = value.to_be_bytes();
-    let mut out = [0u8; 32];
-    for (i, &b) in bytes.iter().enumerate() {
-        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_LOWER[(b >> 4) as usize]);
+        out.push(HEX_LOWER[(b & 0x0f) as usize]);
     }
-    String::from_utf8(out.to_vec()).unwrap_or_default()
-}
-
-#[inline]
-fn encode_hex_u64(value: u64) -> String {
-    let bytes = value.to_be_bytes();
-    let mut out = [0u8; 16];
-    for (i, &b) in bytes.iter().enumerate() {
-        out[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        out[i * 2 + 1] = HEX_LOWER[(b & 0x0f) as usize];
-    }
-    String::from_utf8(out.to_vec()).unwrap_or_default()
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// 透過執行緒本地 ChaCha12 CSPRNG 產生 UUIDv4，避免每個 HTTP 請求呼叫 OS `getrandom`。
@@ -187,7 +175,7 @@ fn generate_trace_id() -> String {
     loop {
         let value: u128 = rng.random();
         if value != 0 {
-            return encode_hex_u128(value);
+            return encode_hex(&value.to_be_bytes());
         }
     }
 }
@@ -197,7 +185,7 @@ fn generate_span_id() -> String {
     loop {
         let value: u64 = rng.random();
         if value != 0 {
-            return encode_hex_u64(value);
+            return encode_hex(&value.to_be_bytes());
         }
     }
 }
@@ -294,37 +282,10 @@ pub fn in_component_span_with_target<'a, F: Future>(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
     use serde_json::Value;
-    use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    struct Sink(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Sink {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> MakeWriter<'a> for Captured {
-        type Writer = Sink;
-        fn make_writer(&'a self) -> Sink {
-            Sink(self.0.clone())
-        }
-    }
+    use crate::observability::logging::Captured;
 
     #[test]
     fn parses_valid_w3c_traceparent_and_creates_child_span() {
@@ -451,7 +412,7 @@ mod tests {
             )
             .await;
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         let entry: Value = serde_json::from_str(out.lines().next().expect("log line")).unwrap();
         assert_eq!(entry["fields"]["message"], "nested span event");
         assert_eq!(entry["span"]["component"], "ai");
@@ -556,7 +517,7 @@ mod tests {
             )
             .await;
 
-        let out = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let out = captured.text();
         let entry: Value = serde_json::from_str(out.lines().next().expect("log line")).unwrap();
         assert_eq!(entry["span"]["component"], "service_probe");
         assert_eq!(entry["span"]["operation"], "health_check");

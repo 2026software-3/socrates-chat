@@ -67,9 +67,13 @@ pub(crate) struct PartView {
     pub(crate) owned: bool,
 }
 
+/// 部件價格上限（點）。
+const MAX_PART_PRICE: i32 = 10_000;
+
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PartUpdate {
+    #[schema(minimum = 0, maximum = 10000)]
     price: i32,
     enabled: bool,
 }
@@ -107,8 +111,7 @@ pub(crate) async fn list(
     Ok(Json(rows))
 }
 
-/// 只有本文是空的才算沒有確認價格。不用 `Option<Json<_>>`：
-/// 它在缺少 Content-Type 時會略過本文，照新價格扣點。
+/// 只有本文是空的才算沒有確認價格。
 fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
     if body.is_empty() {
         return Ok(None);
@@ -203,15 +206,18 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     Json(body): Json<PartUpdate>,
 ) -> Result<Json<Part>, ApiError> {
-    if body.price < 0 {
-        return Err(ApiError::bad_request("invalid_request", "價格不可為負"));
-    }
     let mut tx = state.pool.begin().await?;
     let old: Part = sqlx::query_as("SELECT * FROM store_parts WHERE id=$1 FOR UPDATE")
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    if body.price != old.price && !(0..=MAX_PART_PRICE).contains(&body.price) {
+        return Err(ApiError::bad_request(
+            "invalid_part_price",
+            "價格必須介於 0 到 10,000",
+        ));
+    }
     let new: Part =
         sqlx::query_as("UPDATE store_parts SET price=$2, enabled=$3 WHERE id=$1 RETURNING *")
             .bind(&id)

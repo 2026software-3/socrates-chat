@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -203,6 +203,46 @@ describe('RosterPage', () => {
     await openImport()
     await userEvent.upload(screen.getByLabelText('從 .csv 或 .txt 檔載入'), file)
     await waitFor(() => expect(screen.getByLabelText('名單（姓名,學號）')).toHaveValue('email\ndan@example.com\n'))
+  })
+
+  it('refuses a file that is not UTF-8 and keeps the current text', async () => {
+    mockRoster()
+    setup()
+    await screen.findByText('alice@example.com')
+    await openImport()
+    // 「王小明」的 Big5 位元組
+    const big5 = new Uint8Array([0xa4, 0xfd, 0xa4, 0x70, 0xa9, 0xfa])
+    await userEvent.upload(screen.getByLabelText('從 .csv 或 .txt 檔載入'), new File([big5, ',12345678A'], 'big5.csv', { type: 'text/csv' }))
+    expect(await screen.findByText(/請在 Excel 另存為「CSV UTF-8/)).toBeInTheDocument()
+    expect(screen.getByLabelText('名單（姓名,學號）')).toHaveValue('')
+  })
+
+  it('refuses more than 500 students before sending', async () => {
+    mockRoster()
+    let count = 0
+    server.use(http.post('/api/classrooms/:id/roster/import', () => { count += 1; return HttpResponse.json({}) }))
+    setup()
+    await screen.findByText('alice@example.com')
+    await openImport()
+    fireEvent.change(screen.getByLabelText('名單（姓名,學號）'), { target: { value: '甲,12345678A\n'.repeat(501) } })
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    expect(await screen.findByText('一次最多匯入 500 位學生，請分批匯入。')).toBeInTheDocument()
+    expect(count).toBe(0)
+  })
+
+  it('says how many invalid lines are not listed', async () => {
+    mockRoster()
+    server.use(http.post('/api/classrooms/:id/roster/import', () => HttpResponse.json({
+      added: 0, existing: 0, errors: 45, credentials: [],
+      invalid: Array.from({ length: 20 }, (_, i) => ({ line: i + 1, reason: 'invalid_format' })),
+    })))
+    setup()
+    await screen.findByText('alice@example.com')
+    await openImport()
+    await userEvent.type(screen.getByLabelText('名單（姓名,學號）'), '甲')
+    await userEvent.click(screen.getByRole('button', { name: '匯入' }))
+    expect(await screen.findByText('格式不正確的行數：45')).toBeInTheDocument()
+    expect(screen.getByText('另有 25 行格式不正確。')).toBeInTheDocument()
   })
 
   // #794：原生檔案欄的文字跟著瀏覽器語言，改用自訂按鈕＋檔名提示，三語都經 i18n

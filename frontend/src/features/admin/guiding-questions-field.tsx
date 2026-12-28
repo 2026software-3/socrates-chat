@@ -2,10 +2,11 @@ import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { LengthNote } from '@/components/vedute/length-note'
 import { useT } from '@/i18n'
+import { charCount, LIMITS, overLimit } from '@/lib/limits'
 
 export const MAX_GUIDING_QUESTIONS = 5
-export const MAX_GUIDING_QUESTION_LENGTH = 200
 
 export function GuidingQuestionsField({
   idPrefix,
@@ -30,7 +31,7 @@ export function GuidingQuestionsField({
   }
 
   return (
-    <fieldset className="space-y-2">
+    <fieldset className="min-w-0 space-y-2">
       <legend className="flex w-full items-center justify-between text-sm font-medium">
         <span>{t('admin.topics.guiding.legend')}</span>
         <span className="text-muted-foreground font-normal">{`${value.length} / ${MAX_GUIDING_QUESTIONS}`}</span>
@@ -45,7 +46,7 @@ export function GuidingQuestionsField({
             <Textarea
               id={`${idPrefix}-gq-${i}`}
               rows={2}
-              maxLength={MAX_GUIDING_QUESTION_LENGTH}
+              aria-invalid={overLimit(q, LIMITS.guidingQuestion) || undefined}
               value={q}
               onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
             />
@@ -59,7 +60,9 @@ export function GuidingQuestionsField({
               <X aria-hidden />
             </Button>
           </div>
-          <p className="text-muted-foreground text-right text-xs">{`${[...q].length} / ${MAX_GUIDING_QUESTION_LENGTH}`}</p>
+          {overLimit(q, LIMITS.guidingQuestion)
+            ? <LengthNote value={q} limit={LIMITS.guidingQuestion} />
+            : <p className="text-muted-foreground text-right text-xs">{`${charCount(q)} / ${LIMITS.guidingQuestion}`}</p>}
         </div>
       ))}
       <Button type="button" variant="outline" disabled={full} onClick={() => onChange([...value, ''])}>

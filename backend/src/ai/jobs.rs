@@ -164,12 +164,12 @@ pub(crate) async fn active(
              WHERE c.user_id = $1
                AND c.generating_since > now() - make_interval(secs => $4)
             UNION ALL
-            SELECT 'summary_translation', 'pending', c.id,
-                   s.completed_at, NULL, false, s.completed_at
+            SELECT 'summary_translation', CASE WHEN t.stance IS NULL THEN 'pending' ELSE 'ready' END,
+                   c.id, COALESCE(t.started_at, t.completed_at), t.completed_at, false, t.completed_at
               FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+              JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
              WHERE c.user_id = $1 AND s.status = 'ready' AND c.language <> $2
-               AND NOT EXISTS (SELECT 1 FROM summary_translations t
-                                WHERE t.conversation_id = s.conversation_id AND t.language = $2)
+               AND (t.stance IS NOT NULL OR ($6 AND t.started_at IS NOT NULL))
          ) j
          WHERE status = 'pending' OR touched > now() - make_interval(secs => $3)
          ORDER BY started_at DESC, kind, conversation_id
@@ -180,10 +180,12 @@ pub(crate) async fn active(
     .bind(RECENT_SECS as f64)
     .bind(REPLY_STALE_SECS as f64)
     .bind(LIMIT)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_all(&state.pool)
     .await?;
     let background: Vec<BackgroundRow> = sqlx::query_as(
-        "SELECT id, kind, status, scope, created_at, finished_at, error_code
+        "SELECT id, kind, status, scope, created_at, finished_at, error_code,
+                NULL::text AS error_target
            FROM ai_jobs
           WHERE owner_user_id = $1
             AND (status IN ('pending', 'running')
@@ -197,7 +199,7 @@ pub(crate) async fn active(
     .fetch_all(&state.pool)
     .await?;
     let mut jobs: Vec<AiJob> = rows.into_iter().map(AiJob::from).collect();
-    jobs.extend(background.into_iter().map(|r| background_job(r).0));
+    jobs.extend(background.into_iter().map(|r| background_job(r).job));
     jobs.sort_by_key(|j| std::cmp::Reverse(j.started_at));
     jobs.truncate(LIMIT as usize);
     Ok(Json(ActiveJobs { jobs }))
@@ -212,16 +214,17 @@ struct BackgroundRow {
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
     error_code: Option<String>,
+    error_target: Option<String>,
 }
 
-fn background_job(r: BackgroundRow) -> (AiJob, Option<String>) {
+fn background_job(r: BackgroundRow) -> AiJobDetail {
     let status = if r.status == "running" {
         "pending".to_string()
     } else {
         r.status
     };
-    (
-        AiJob {
+    AiJobDetail {
+        job: AiJob {
             id: r.id.to_string(),
             label_key: format!("jobs.{}", r.kind),
             kind: r.kind,
@@ -231,8 +234,9 @@ fn background_job(r: BackgroundRow) -> (AiJob, Option<String>) {
             started_at: r.created_at,
             finished_at: r.finished_at,
         },
-        r.error_code,
-    )
+        error_code: r.error_code,
+        error_target: r.error_target,
+    }
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -261,7 +265,8 @@ pub(crate) async fn get_job(
     Path(id): Path<Uuid>,
 ) -> Result<Json<AiJobDetail>, ApiError> {
     let row: BackgroundRow = sqlx::query_as(
-        "SELECT id, kind, status, scope, created_at, finished_at, error_code
+        "SELECT id, kind, status, scope, created_at, finished_at, error_code,
+                result ->> 'target' AS error_target
            FROM ai_jobs WHERE id = $1 AND owner_user_id = $2",
     )
     .bind(id)
@@ -269,17 +274,7 @@ pub(crate) async fn get_job(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    let error_target: Option<String> =
-        sqlx::query_scalar("SELECT result ->> 'target' FROM ai_jobs WHERE id = $1")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
-    let (job, error_code) = background_job(row);
-    Ok(Json(AiJobDetail {
-        job,
-        error_code,
-        error_target,
-    }))
+    Ok(Json(background_job(row)))
 }
 
 #[derive(Deserialize)]
