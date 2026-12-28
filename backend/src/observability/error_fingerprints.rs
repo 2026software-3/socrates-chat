@@ -6,6 +6,9 @@
 //! 以及白名單欄位 `class` 與 `error_code`（且必須是簡短的識別字）。
 //! 只收錄本專案的事件（`target` 以 `socrates_chat_backend` 開頭），第三方套件的事件不收。
 
+#[doc(hidden)]
+pub type PendingEntrySnapshot = (&'static str, u32, i64, Option<String>, Option<String>);
+
 use std::{
     collections::HashMap,
     sync::{
@@ -179,6 +182,22 @@ impl ErrorFingerprints {
     /// 把暫存的計數寫進資料庫；寫入失敗的留在記憶體，下次再寫。全部成功回 `true`。
     pub async fn flush(&self, pool: &PgPool) -> bool {
         self.flush_with_metrics(pool, None).await
+    }
+
+    #[doc(hidden)]
+    pub fn pending_snapshot(&self) -> Vec<PendingEntrySnapshot> {
+        lock(&self.pending)
+            .iter()
+            .map(|((key, _), entry)| {
+                (
+                    key.level,
+                    key.line,
+                    entry.count,
+                    entry.class.clone(),
+                    entry.error_code.clone(),
+                )
+            })
+            .collect()
     }
 
     pub(crate) async fn flush_with_metrics(
@@ -526,143 +545,23 @@ pub(crate) async fn list(
     }))
 }
 
-#[cfg(test)]
-mod tests {
-    use chrono::TimeDelta;
-    use tracing_subscriber::layer::SubscriberExt;
-
-    use super::*;
-
-    fn with_layer<T>(fingerprints: &Arc<ErrorFingerprints>, run: impl FnOnce() -> T) -> T {
-        // 在單元測試安裝無輸出的全域訂閱者，避免 callsite 的 interest 被快取成 never（見 logging.rs）。
-        let _ = crate::observability::logging::json_subscriber();
-        let subscriber =
-            tracing_subscriber::registry().with(FingerprintLayer::new(fingerprints.clone()));
-        tracing::subscriber::with_default(subscriber, run)
-    }
-
-    fn snapshot(
-        fingerprints: &ErrorFingerprints,
-    ) -> Vec<(Key, i64, Option<String>, Option<String>)> {
-        lock(&fingerprints.pending)
-            .iter()
-            .map(|((key, _), entry)| {
-                (
-                    *key,
-                    entry.count,
-                    entry.class.clone(),
-                    entry.error_code.clone(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn same_location_is_one_fingerprint_with_a_count() {
-        let fingerprints = Arc::new(ErrorFingerprints::default());
-        with_layer(&fingerprints, || {
-            for _ in 0..1000 {
-                tracing::error!(class = "timeout", error_code = "ai_unavailable", "boom");
-            }
-        });
-        let rows = snapshot(&fingerprints);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1, 1000);
-        assert_eq!(rows[0].2.as_deref(), Some("timeout"));
-        assert_eq!(rows[0].3.as_deref(), Some("ai_unavailable"));
-        assert_eq!(rows[0].0.level, "error");
-    }
-
-    #[test]
-    fn only_warn_and_error_events_from_this_crate_are_counted() {
-        let fingerprints = Arc::new(ErrorFingerprints::default());
-        with_layer(&fingerprints, || {
-            tracing::info!("not counted");
-            tracing::debug!("not counted");
-            tracing::warn!(target: "hyper::proto", "third party");
-            tracing::warn!("counted");
-        });
-        let rows = snapshot(&fingerprints);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0.level, "warn");
-    }
-
-    #[test]
-    fn free_text_never_becomes_a_label() {
-        let fingerprints = Arc::new(ErrorFingerprints::default());
-        with_layer(&fingerprints, || {
-            tracing::warn!(class = "student@example.com", error_code = "has space", "x");
-            tracing::warn!(class = %"timeout", "y");
-        });
-        let mut rows = snapshot(&fingerprints);
-        rows.sort_by_key(|row| row.0.line);
-        assert_eq!(rows[0].2, None, "含 @ 的值不是識別字");
-        assert_eq!(rows[0].3, None, "含空白的值不是識別字");
-        assert_eq!(
-            rows[1].2.as_deref(),
-            Some("timeout"),
-            "Display 寫法也要認得"
-        );
-    }
-
-    #[test]
-    fn fingerprint_is_stable_and_distinguishes_location_and_level() {
-        let key = Key {
-            level: "error",
-            target: "socrates_chat_backend::x",
-            file: "src/x.rs",
-            line: 10,
-        };
-        assert_eq!(key.fingerprint(), key.fingerprint());
-        assert_eq!(key.fingerprint().len(), 16);
-        for other in [
-            Key { line: 11, ..key },
-            Key {
-                level: "warn",
-                ..key
-            },
-            Key {
-                file: "src/y.rs",
-                ..key
-            },
-        ] {
-            assert_ne!(key.fingerprint(), other.fingerprint());
-        }
-    }
-
-    #[tokio::test]
-    async fn an_event_inside_a_request_marks_the_trace_for_keeping() {
-        let fingerprints = Arc::new(ErrorFingerprints::default());
-        let collector = Arc::new(crate::observability::trace_spans::Collector::default());
-        let seen = collector.clone();
-        crate::observability::trace_spans::scope(collector, async {
-            with_layer(&fingerprints, || tracing::warn!("slow dependency"));
+#[doc(hidden)]
+pub fn zero_fill_trend_for_test(
+    sparse: &[(&str, DateTime<Utc>, i64)],
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+    daily: bool,
+) -> Vec<(DateTime<Utc>, i64)> {
+    let rows: Vec<TrendRow> = sparse
+        .iter()
+        .map(|&(fingerprint, bucket, count)| TrendRow {
+            fingerprint: fingerprint.to_owned(),
+            bucket,
+            count,
         })
-        .await;
-        assert!(seen.failure_seen());
-    }
-
-    #[test]
-    fn zero_fill_trend_produces_dense_hourly_and_daily_buckets() {
-        let now = DateTime::parse_from_rfc3339("2026-12-06T12:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        let from_24h = now - TimeDelta::hours(24);
-        let sparse = vec![TrendRow {
-            fingerprint: "fp".into(),
-            bucket: DateTime::parse_from_rfc3339("2026-12-05T12:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
-            count: 5,
-        }];
-        let hourly = zero_fill_trend(&sparse, from_24h, now, false);
-        assert_eq!(hourly.len(), 25);
-        assert_eq!(hourly[0].count, 5);
-        assert!(hourly[1..].iter().all(|p| p.count == 0));
-
-        let from_30d = now - TimeDelta::hours(720);
-        let daily = zero_fill_trend(&sparse, from_30d, now, true);
-        assert_eq!(daily.len(), 31);
-        assert_eq!(daily.iter().map(|p| p.count).sum::<i64>(), 5);
-    }
+        .collect();
+    zero_fill_trend(&rows, from, now, daily)
+        .into_iter()
+        .map(|point| (point.bucket, point.count))
+        .collect()
 }

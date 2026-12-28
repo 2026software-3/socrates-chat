@@ -378,3 +378,78 @@ async fn sse_stream_error_and_background_ai_task_keep_trace_spans(pool: PgPool) 
         "SSE 內的背景 AI 工作應附上 component span：{detail}"
     );
 }
+
+#[test]
+fn collector_keeps_at_most_the_limit_including_the_request_root() {
+    use chrono::Utc;
+    use socrates_chat_backend::observability::{
+        telemetry::TraceContext,
+        trace_spans::{Collector, MAX_SPANS_PER_TRACE, SpanRecord, rows_for},
+    };
+
+    let collector = Collector::default();
+    for n in 0..150 {
+        collector.push(SpanRecord {
+            span_id: format!("{n:016x}"),
+            parent_span_id: None,
+            component: "ai",
+            operation: "reply",
+            target: None,
+            started_at: Utc::now(),
+            duration_ms: 1,
+            failure: None,
+        });
+    }
+    assert_eq!(collector.spans_len(), MAX_SPANS_PER_TRACE - 1);
+    assert!(collector.is_truncated());
+    let trace = TraceContext::new_root();
+    let rows = rows_for(
+        &collector,
+        &trace,
+        "/api/x",
+        200,
+        false,
+        Duration::from_millis(5),
+        Utc::now(),
+    );
+    assert_eq!(rows.len(), MAX_SPANS_PER_TRACE);
+    assert!(rows[0].truncated);
+    assert_eq!(rows[0].span_count, Some(MAX_SPANS_PER_TRACE as i32));
+}
+
+#[test]
+fn keep_rules_match_the_spec() {
+    use socrates_chat_backend::observability::trace_spans::should_keep;
+
+    let config = CaptureConfig {
+        slow_threshold: Duration::from_millis(2000),
+        sample_percent: 1,
+    };
+    let fast = Duration::from_millis(30);
+    assert!(!should_keep(&config, 200, false, fast, 50));
+    assert!(should_keep(&config, 500, false, fast, 50), "5xx");
+    assert!(should_keep(&config, 200, true, fast, 50), "診斷失敗事件");
+    assert!(
+        should_keep(&config, 200, false, Duration::from_millis(2000), 50),
+        "慢請求"
+    );
+    assert!(!should_keep(
+        &config,
+        200,
+        false,
+        Duration::from_millis(1999),
+        50
+    ));
+    assert!(should_keep(&config, 200, false, fast, 0), "隨機 1%");
+    assert!(!should_keep(&config, 200, false, fast, 1));
+}
+
+#[test]
+fn hourly_cap_resets_each_hour() {
+    use socrates_chat_backend::observability::trace_spans::HourlyCap;
+
+    let cap = HourlyCap::new();
+    assert!((0..3).all(|_| cap.take(10, 3)));
+    assert!(!cap.take(10, 3));
+    assert!(cap.take(11, 3));
+}

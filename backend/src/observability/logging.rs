@@ -187,6 +187,9 @@ fn targets_genai(directive: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) use test_capture::Captured;
+
+#[cfg(test)]
 pub(crate) mod test_capture {
     use std::{
         io,
@@ -224,93 +227,5 @@ pub(crate) mod test_capture {
         fn make_writer(&'a self) -> Sink {
             Sink(self.0.clone())
         }
-    }
-}
-
-#[cfg(test)]
-pub(crate) use test_capture::Captured;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn genai_events_are_dropped_even_when_rust_log_asks_for_them() {
-        for (spec, app_visible) in [
-            (None, true),
-            (Some("trace"), true),
-            (Some("debug,genai=debug"), true),
-            (Some("trace,not valid[[="), true),
-            (Some("genai=trace"), false),
-            (Some("genai::adapter::gemini=trace"), false),
-        ] {
-            let captured = Captured::default();
-            let subscriber = json_subscriber()
-                .with_env_filter(env_filter(spec))
-                .with_writer(captured.clone())
-                .finish();
-            tracing::subscriber::with_default(subscriber, || {
-                tracing::error!(target: "genai::adapter::gemini", "GENAI-LEAK-SENTINEL");
-                tracing::error!(target: "socrates_chat_backend::chat::reply", "APP-EVENT-SENTINEL");
-            });
-            let out = captured.text();
-            assert_eq!(
-                out.contains("APP-EVENT-SENTINEL"),
-                app_visible,
-                "app events: {spec:?}"
-            );
-            assert!(
-                !out.contains("GENAI-LEAK-SENTINEL"),
-                "genai logs leak: {spec:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn log_format_and_span_events_parse_valid_and_reject_invalid_values() {
-        assert_eq!(LogFormat::parse(None).unwrap(), LogFormat::Json);
-        assert_eq!(LogFormat::parse(Some("")).unwrap(), LogFormat::Json);
-        assert_eq!(LogFormat::parse(Some(" JSON ")).unwrap(), LogFormat::Json);
-        assert_eq!(
-            LogFormat::parse(Some("compact")).unwrap(),
-            LogFormat::Compact
-        );
-        assert_eq!(LogFormat::parse(Some("PRETTY")).unwrap(), LogFormat::Pretty);
-        assert!(LogFormat::parse(Some("xml")).is_err());
-
-        for valid in [
-            None,
-            Some(""),
-            Some("none"),
-            Some("new"),
-            Some("CLOSE"),
-            Some("active"),
-            Some("full"),
-        ] {
-            assert!(parse_span_events(valid).is_ok(), "{valid:?}");
-        }
-        assert!(parse_span_events(Some("invalid")).is_err());
-    }
-
-    #[test]
-    fn span_close_events_emit_busy_and_idle_timing_for_bottleneck_analysis() {
-        let captured = Captured::default();
-        let subscriber = json_subscriber()
-            .with_span_events(parse_span_events(Some("close")).unwrap())
-            .with_env_filter(env_filter(Some("info")))
-            .with_writer(captured.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
-            let span = tracing::info_span!("component", component = "ai", operation = "chat_reply");
-            let _enter = span.enter();
-        });
-        let out = captured.text();
-        let entry: serde_json::Value =
-            serde_json::from_str(out.lines().next().expect("span close log")).unwrap();
-        assert_eq!(entry["fields"]["message"], "close");
-        assert!(entry["fields"]["time.busy"].is_string());
-        assert!(entry["fields"]["time.idle"].is_string());
-        assert_eq!(entry["span"]["component"], "ai");
-        assert_eq!(entry["span"]["operation"], "chat_reply");
     }
 }
