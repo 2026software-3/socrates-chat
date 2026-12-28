@@ -1,4 +1,4 @@
-//! R3.12. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.13. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.12";
+pub(crate) const LEDGER_VERSION: &str = "R3.13";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -49,6 +49,7 @@ pub(crate) fn normalize(raw: &Value, c: &Context) -> Normalized {
     );
     exact_evidence(&mut out, c);
     let merged = one_event_per_quote(&mut out);
+    lines_repeating_an_event(&mut out);
     invalidated_events(&mut out, &ledger);
     question_on_closed_debt(&mut out);
     source_events(&mut out, &ledger);
@@ -421,6 +422,103 @@ pub(super) fn without_question(b: &Value) -> Option<Value> {
     }
     b["next_question"] = Value::Null;
     Some(b)
+}
+
+/// A reason also added as a line of its own, with the same words and the same quote and nothing
+/// recorded on it. The event already holds the fact, and an empty line would cost the turn.
+fn lines_repeating_an_event(out: &mut Normalized) {
+    let mut original = 0;
+    let mut i = 0;
+    while let Some(op) = list(&out.value, "branch_operations").get(i) {
+        let b = &out.value;
+        let line = &op["reference"];
+        let same = |e: &Value, field: &str| {
+            matches!((e[field].as_str(), op[field].as_str()),
+                (Some(a), Some(b)) if key(a) == key(b))
+        };
+        let events = list(b, "events");
+        let used = events
+            .iter()
+            .chain(list(b, "debt_operations"))
+            .chain([&b["next_question"]])
+            .any(|v| v["branch"] == *line)
+            || list(b, "branch_operations")
+                .iter()
+                .any(|other| other["branch"] == *line || other["into"] == *line);
+        let repeats = op["op"] == "ADD"
+            && line.is_string()
+            && op["supersedes"].is_null()
+            && !used
+            && events
+                .iter()
+                .any(|e| same(e, "proposition") && same(e, "evidence"));
+        if repeats {
+            if let Some(ops) = out.value["branch_operations"].as_array_mut() {
+                ops.remove(i);
+            }
+            out.note(
+                "line_repeats_event",
+                format!("/branch_operations/{original}"),
+            );
+        } else {
+            i += 1;
+        }
+        original += 1;
+    }
+}
+
+/// "可以", "不行。", "對阿": an answer that says nothing without its question. Only the form is
+/// checked; what the student said yes or no to is for the model to write out.
+pub(super) fn is_bare_answer(proposition: &str) -> bool {
+    const ANSWERS: [&str; 44] = [
+        "會",
+        "不會",
+        "会",
+        "不会",
+        "可以",
+        "不可以",
+        "行",
+        "不行",
+        "對",
+        "不對",
+        "对",
+        "不对",
+        "是",
+        "不是",
+        "好",
+        "不好",
+        "要",
+        "不要",
+        "應該",
+        "不應該",
+        "应该",
+        "不应该",
+        "能",
+        "不能",
+        "有",
+        "沒有",
+        "没有",
+        "同意",
+        "不同意",
+        "前者",
+        "後者",
+        "后者",
+        "第一個",
+        "第二個",
+        "yes",
+        "no",
+        "yeah",
+        "maybe",
+        "the former",
+        "the latter",
+        "sí",
+        "si",
+        "嗯",
+        "不",
+    ];
+    let folded = core(proposition).to_lowercase();
+    let answer = folded.trim_end_matches(['啊', '阿', '呀', '吧', '喔', '哦', '啦', '的', '了']);
+    ANSWERS.contains(&answer)
 }
 
 /// The next question cannot wait on a debt that this same turn closes. If one debt was opened
@@ -1067,6 +1165,116 @@ mod tests {
             validate(&c, &n.value, "朋友呢？").unwrap_err(),
             "unasked_question"
         );
+    }
+
+    #[test]
+    fn a_line_that_only_repeats_a_reason_does_not_cost_the_turn() {
+        let c = context("說謊就是不對，因為會破壞信任");
+        let mut b = claim("說謊就是不對");
+        b["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"branch":"NEW1","kind":"NEW_REASON",
+            "proposition":"會破壞信任","evidence":"因為會破壞信任","previous_question_id":null}));
+        b["branch_operations"].as_array_mut().unwrap().push(json!({"op":"ADD","reference":"NEW2",
+            "proposition":"會破壞信任","label":"理由","evidence":"因為會破壞信任","supersedes":null}));
+        assert_eq!(
+            validate(&c, &b, "好。"),
+            Err("branch_without_student_claim")
+        );
+        let n = normalize(&b, &c);
+        assert_eq!(rules(&n), ["line_repeats_event"]);
+        let r = validate(&c, &n.value, "好。").unwrap();
+        assert_eq!((r.branches.len(), r.events.len()), (1, 2));
+        // It says something of its own, or something else refers to it: not decided here.
+        let mut own = b.clone();
+        own["branch_operations"][1]["proposition"] = json!("信任最重要");
+        assert!(normalize(&own, &c).changes.is_empty());
+        b["next_question"] = json!({"text":"為什麼？","branch":"NEW2","debt":null});
+        assert!(normalize(&b, &c).changes.is_empty());
+    }
+
+    /// The student only adds an exception. Whatever operation the live reply picks, nothing the
+    /// ledger already holds may change before the turn is recorded with the claims in view.
+    #[test]
+    fn no_operation_retires_a_claim_unseen() {
+        use super::super::{Origin, apply};
+        let mut c = context("說謊不對，信任最重要");
+        let mut b = claim("說謊不對");
+        b["branch_operations"][0]["proposition"] = json!("說謊不對");
+        b["events"][0]["proposition"] = json!("說謊不對");
+        let mut second = b.clone();
+        for group in ["branch_operations", "events"] {
+            let mut item = second[group][0].take();
+            item["proposition"] = json!("信任最重要");
+            item["evidence"] = json!("信任最重要");
+            let line = if group == "events" {
+                "branch"
+            } else {
+                "reference"
+            };
+            item[line] = json!("NEW2");
+            b[group].as_array_mut().unwrap().push(item);
+        }
+        c.registry = validate(&c, &b, "好。").unwrap();
+        c.student_id = Uuid::new_v4();
+        let quote = "善意的謊言沒關係";
+        c.student_text = quote.into();
+        let mut turn = reason(quote);
+        turn["events"][0]["proposition"] = json!(quote);
+        let ops = [
+            json!({"op":"UPDATE","branch":"B1","proposition":quote,"label":"例外","evidence":quote}),
+            json!({"op":"REVISE","branch":"B1","proposition":quote,"label":"例外","evidence":quote,"invalidate_events":[]}),
+            json!({"op":"REVISE","branch":"B1","proposition":"說謊不對","label":"例外","evidence":quote,"invalidate_events":["E1"]}),
+            json!({"op":"ADD","reference":"NEW1","proposition":quote,"label":"例外","evidence":quote,"supersedes":"B1"}),
+            json!({"op":"RETRACT","branch":"B1","evidence":quote}),
+            json!({"op":"MERGE","branch":"B1","into":"B2","evidence":quote}),
+        ];
+        for op in ops {
+            let mut b = turn.clone();
+            if op["op"] == "ADD" {
+                b["events"][0]["branch"] = json!("NEW1");
+                b["events"][0]["kind"] = json!("CORE_CLAIM");
+            } else if op["op"] == "RETRACT" {
+                b["events"][0]["branch"] = json!("B2");
+            }
+            b["branch_operations"] = json!([op]);
+            let b = normalize(&b, &c).value;
+            assert!(
+                validate(&c, &b, "好。").is_ok(),
+                "the plain rules allow {op}"
+            );
+            for origin in [Origin::Live, Origin::Patched] {
+                let mut r = c.registry.clone();
+                let batch = parse_batch(&c, &b).unwrap();
+                let turn = TurnEvidence {
+                    student_id: c.student_id,
+                    student_text: &c.student_text,
+                    reply_text: "好。",
+                    previous_question_heard: true,
+                };
+                let result = apply(&mut r, &batch, turn, origin, true);
+                assert_eq!(result.unwrap_err(), "claim_changed_without_view", "{op}");
+                assert_eq!(r, c.registry);
+            }
+        }
+    }
+
+    #[test]
+    fn a_bare_answer_is_told_from_a_short_statement() {
+        for bare in ["可以", "不行。", "對阿", "不會吧", "後者", "No.", "Yes"] {
+            assert!(is_bare_answer(bare), "{bare}");
+        }
+        for full in [
+            "會檢舉",
+            "不能說謊",
+            "看規則",
+            "公平",
+            "No lies",
+            "對朋友也會",
+        ] {
+            assert!(!is_bare_answer(full), "{full}");
+        }
     }
 
     #[test]
