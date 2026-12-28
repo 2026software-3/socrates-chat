@@ -1,5 +1,6 @@
 //! R3.9.2. Only an explicit, whole-message command gets a local response.
 //! The model chooses the dialogue move on every other managed turn.
+use crate::exploration_socratic::prompts::{File, Prompts};
 pub(crate) const UNSCORED: &str = "r35_control_unscored";
 const STOP: &str = "R392_DIRECT_STOP";
 const AI_STOP: &str = "R392_AI_STOP";
@@ -91,32 +92,14 @@ pub(crate) fn decide<'a>(turns: impl IntoIterator<Item = (&'a str, &'a str)>) ->
     }
 }
 
-pub(crate) fn instruction(language: &str, ready: bool, circling: bool) -> String {
+/// 每回合的指示（`prompts/turn.txt`），模型回覆前最後讀到的規則。
+pub(crate) fn instruction(prompts: &Prompts, language: &str, shown: &[&str]) -> String {
     let button = match language {
         "en" => "End discussion",
         "es" => "Terminar discusión",
         _ => "「結束討論」",
     };
-    let mut note = format!(
-        r#"THIS TURN (R3.9.2)
-Read the student's latest message in context, even after a prior stop, and follow the first line that fits.
-- They clearly ask to end the whole conversation (such as "I want to stop"), even alongside an answer: acknowledge briefly and point once to the {button} button. No question, feedback request or final check (engagement end, question_type wrap_up, wrapup_intent closing, next_question null). Ignore quoted, negated or hypothetical exits. Confirm only a genuinely unclear exit cue.
-- They only ask for a summary: summarize now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
-- They say they already answered, complain about repetition, or refuse a question without giving a judgment: that closes the question, never the discussion. Do not mention ending. Say in a word or two that you are moving on, then tell a new story about a side of the topic not discussed yet.
-- They ask for something outside the topic (code, homework, other subjects, you): do not do it, offer it, ask about it or let them choose. Answer in one short friendly sentence, then ask your last unanswered question again in fewer words, in the same reply.
-- They did not understand: do not ask what they mean. Tell the same story again with fewer, easier words, then the question after a blank line.
-- Otherwise: a judgment about the case is an answer, even if blunt or one word. Tone alone never signals an exit.
-Except when ending or summarizing, always finish with one useful, answerable question about the topic. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary rules above."#
-    );
-    if ready {
-        note.push_str("\nThe score is advisory. A request to continue takes priority.");
-    }
-    if circling {
-        note.push_str(
-            "\nLeave the repeated issue. Explore a different unresolved reason or tradeoff.",
-        );
-    }
-    note
+    prompts.render(File::Turn, shown, &[("button", button)])
 }
 
 #[cfg(test)]
@@ -149,7 +132,7 @@ mod tests {
     #[test]
     fn a_closed_question_or_an_off_topic_request_returns_to_the_topic() {
         for language in ["zh-TW", "en", "es"] {
-            let note = instruction(language, false, false);
+            let note = instruction(&Prompts::built_in(), language, &[]);
             for rule in [
                 "that closes the question, never the discussion",
                 "tell a new story about a side of the topic not discussed yet",
@@ -193,8 +176,8 @@ mod tests {
     }
     #[test]
     fn score_does_not_force_a_question() {
-        for ready in [true, false] {
-            let note = instruction("zh-TW", ready, true);
+        for shown in [&["ready", "circling"][..], &["circling"]] {
+            let note = instruction(&Prompts::built_in(), "zh-TW", shown);
             assert!(note.contains("at any score") && note.contains("結束討論"));
             assert!(!note.contains("exactly one question"));
             assert_eq!(note.matches("結束討論").count(), 1);

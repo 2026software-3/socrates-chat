@@ -179,6 +179,7 @@ async fn historical_read_only() {
             student_id: row.student_message_id,
             student_text: row.student.clone(),
             previous_question_heard: row.heard,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
         };
         assert!(eligible(&c));
         let (original, ok, reason) = run(&c, row, row.batch.as_ref().map(|v| &v.0), row.historical);
@@ -474,6 +475,7 @@ fn compare(
             student_id: row.student_message_id,
             student_text: row.student.clone(),
             previous_question_heard: row.heard,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
         };
         let saved = row.batch.as_ref().map(|v| &v.0);
         let (next, ok, reason) = run(&c, row, saved, row.historical);

@@ -8,13 +8,7 @@ use uuid::Uuid;
 pub const VERSION: &str = "opening-question-v9";
 
 /// 只在第一回合附在學生訊息後面的提醒（系統提示裡的 [`note`] 離學生的回答太遠）。
-pub const FIRST_ANSWER_REMINDER: &str = "- Opening answer: the student's message above is their first, and it answers the OPENING QUESTION. However short, it is a clear answer to what that question finally asks: 會, 可以, 要, yes, sí mean they would do it or it holds; 不會, 不行, 不用, no mean they would not or it does not hold. Never ask what it means.
-If it already gives a reason or a condition, tell a story about that idea, as in the rules above.
-If it gives neither, tell no story yet. Write two very short paragraphs, at most about 40 Chinese characters (25 words) in all:
-1. Quote their own words and say you want to hear how they see it first. Do not rephrase their answer.
-2. Then, after a blank line, one short question that invites them to tell you their own reason. It cannot be answered with yes or no. Suggest no reason, not even one other people give, and do not ask only \"why?\".
-Example of form and tone, from another topic. Student 「不用」: 你說「不用」。我想先聽聽你怎麼想的。\n\n你心裡最先想到的是什麼？
-next_question.text is only the question in the last paragraph.";
+pub const FIRST_ANSWER_REMINDER: &str = include_str!("../prompts/first_answer.txt").trim_ascii();
 
 /// 這場對話的開場白是哪一個引導問題。
 ///

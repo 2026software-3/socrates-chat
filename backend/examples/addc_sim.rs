@@ -40,6 +40,7 @@ struct Session {
 fn context(s: &Session) -> Result<Context, String> {
     let (student_id, student_text) = s.student.clone().ok_or("no pending student message")?;
     Ok(Context {
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
         prompt_version: s.version.clone(),
         registry: s.registry.clone(),
         student_id,

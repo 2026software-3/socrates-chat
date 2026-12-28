@@ -18,8 +18,11 @@
 //!   由 `exploration_store::attach_turn_state` 包進系統提醒標籤。供應商的提示快取只認相同的開頭，
 //!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
 //! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
+pub mod prompts;
 mod reply_shape;
 pub(crate) use reply_shape::{asked_before, dialogue_policy, first_answer_reminder};
+
+use prompts::File;
 
 use crate::{
     argument_registry::Candidate,
@@ -290,69 +293,23 @@ pub(crate) fn recording(context: &Context) -> String {
     text
 }
 
-/// R3.10 的記帳說明：伺服器算得出來的欄位不再請模型填（`repair::normalize` 補上）。
-const MANAGED_RECORDING_EDITS: [(&str, &str); 6] = [
-    (
-        "{branch, kind, proposition, evidence, previous_question_id}",
-        "{branch, kind, proposition, evidence}",
-    ),
-    (
-        "previous_question_id is always null: the server links events to the pending question itself. ",
-        "The server links events to the pending question itself. ",
-    ),
-    ("schema_version is the value below; relation", "relation"),
-    (
-        "; major_change only for a new direction, a revised position or a critical contradiction (an ordinary answer is not major); context_incomplete.",
-        "; context_incomplete.",
-    ),
-    (
-        "when they restate the same line in corrected or narrowed form.",
-        "only when they say the recorded position itself was wrong. A condition, an exception or an answer about one case is an event on the line, with no branch operation: the position still holds.",
-    ),
-    (
-        "UPDATE {branch, proposition, label, evidence} only to clarify the same position, never to replace it with another criterion.",
-        "Do not use UPDATE.",
-    ),
-];
-const PROGRESS_START: &str = "progress_class is the highest class";
-const PROGRESS_END: &str = "when events is empty; ";
-
-/// 學生只回「前者」「可以」時，命題要寫出選中或同意的內容；沒選的選項不是學生的想法。
-const SHORT_ANSWERS: &str = "When the student only points at an option you offered (\"the former\", \"the second one\", 「前者」), the proposition states the chosen option in full and the evidence stays the student's own words. An option they did not choose is never their view. If it is unclear which one they chose, record no event. The same holds for a bare yes or no (「可以」, 「不行」, 「對」): the proposition says what they accept or reject, including the case you asked about (「為了自己省麻煩而說謊，不可以」), never just the bare word.";
-
-fn managed(recording: &str, evidence_links: bool) -> String {
-    let mut text = apply_edits(
-        &apply_edits(recording, &V3_RECORDING_EDITS),
-        &MANAGED_RECORDING_EDITS,
-    );
-    if let Some(start) = text.find(PROGRESS_START)
-        && let Some(end) = text[start..].find(PROGRESS_END)
-    {
-        text.replace_range(start..start + end + PROGRESS_END.len(), "");
+/// 啟用帳本修復的對話用的記帳說明（`prompts/recording.txt`）：伺服器算得出來的欄位不請模型填
+/// （`repair::normalize` 補上）。背景重記附開債務的範例。
+fn managed(context: &Context, block: &str) -> String {
+    let mut shown = vec![block];
+    if context.registry.parameters.validated_evidence_updates {
+        shown.push("evidence_links");
     }
-    if !evidence_links {
-        text = text
-            .replace(
-                "RESOLVE {debt, evidence, supporting_event, resolution_reason}",
-                "RESOLVE {debt, evidence}",
-            )
-            .replace(
-                "; supporting_event and resolution_reason are null unless the evidence-update rule below applies",
-                "",
-            );
-    }
-    text.push('\n');
-    text.push_str(SHORT_ANSWERS);
-    text
+    let example = without_server_fields(open_and_bind_example());
+    let fields = [("example", example.as_str())];
+    context.prompts.render(File::Recording, &shown, &fields)
 }
 
-/// 背景重建帳本用的記帳說明，含開債務的範例。
-pub(crate) fn managed_recording(context: &Context) -> String {
-    let links = context.registry.parameters.validated_evidence_updates;
-    managed(&recording(context), links).replace(
-        &open_and_bind_example(),
-        &without_server_fields(open_and_bind_example()),
-    )
+/// 背景重建帳本的整份說明。
+pub(crate) fn repair_system(context: &Context, schema: &str) -> String {
+    let recording = managed(context, "background");
+    let fields = [("recording", recording.as_str()), ("schema", schema)];
+    context.prompts.render(File::Repair, &[], &fields)
 }
 
 /// 範例 JSON 拿掉同一批由伺服器補上的欄位。
@@ -472,31 +429,15 @@ pub fn replace_format_block(prompt: &str) -> String {
 
 // R3.4 keeps the original protocol and scoring. Only repair-enabled v3 uses this policy.
 pub(crate) fn dialogue_system(c: &Context, title: &str, language: &str) -> String {
-    let mut rules = RECORDING
-        .split("Shape-only example")
-        .next()
-        .unwrap_or(RECORDING)
-        .to_owned();
-    if c.registry.parameters.validated_evidence_updates {
-        rules.push_str(EVIDENCE_UPDATES);
-    }
-    let recording = managed(&rules, c.registry.parameters.validated_evidence_updates).replace(
-        "a contradiction question (move 1)",
-        "a contradiction question",
-    );
     format!(
-        r#"{}
-RECORD ONLY AFTER THE VISIBLE REPLY
-The LEDGER is a reference index for metadata only. Never select a question from it. A stored excerpt can omit context. An open item does not prove the student failed to answer. Use the transcript for meaning. Preserve negation, uncertainty and who said what. Use verbatim propositions where possible. Never encode your own challenge as a student claim. Do not manufacture a premise or a conflict to match your question. If an event resolves a conflict, do not use that same event to reopen it. For recording only: without a visible question use next_question=null and never OPEN a debt. Without a pending Q1 never record COUNTEREXAMPLE_ANSWERED or BOUNDARY_CONFIRMED. Each OPEN needs a real same-line source. No events means no event:N references. If a link is uncertain, omit the unsupported operation.
-Unless LEDGER_DELAYED, interpret short replies against the preceding question. A clear on-topic answer is related with context_incomplete=false even when it adds no progress. Reserve context_incomplete for missing context needed to interpret the turn. For every evidence field copy only exact text from this student message, never expand a short answer with words from the question and never quote an earlier message, even for a fact missing from the ledger. When the student only agrees with your summary, leave events empty. If no new fact is supported, omit it and leave events empty.
-{}
-{}"#,
+        "{}\n{}\n{}",
         reply_shape::opening_section(
+            &c.prompts,
             language,
             language_name(language),
             &json!({"title":title}).to_string()
         ),
-        recording,
+        managed(c, "live"),
         output_format_with(&without_server_fields(output_example(language)))
     )
 }
@@ -506,21 +447,18 @@ mod managed_tests {
     use super::*;
 
     #[test]
-    fn every_edit_applies_once_and_server_fields_are_not_requested() {
-        let v3 = apply_edits(RECORDING, &V3_RECORDING_EDITS);
-        for (old, _) in MANAGED_RECORDING_EDITS {
-            assert_eq!(v3.matches(old).count(), 1, "{old}");
-        }
+    fn server_fields_are_not_requested() {
         let mut c = Context {
             prompt_version: PROMPT_VERSION.into(),
             registry: crate::argument_registry::Registry::new(Default::default()).unwrap(),
             student_id: uuid::Uuid::new_v4(),
             student_text: String::new(),
             previous_question_heard: true,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
         };
         for links in [false, true] {
             c.registry.parameters.validated_evidence_updates = links;
-            for text in [dialogue_system(&c, "T", "zh-TW"), managed_recording(&c)] {
+            for text in [dialogue_system(&c, "T", "zh-TW"), repair_system(&c, "{}")] {
                 for field in [
                     "schema_version",
                     "progress_class",
@@ -531,7 +469,7 @@ mod managed_tests {
                 }
                 assert_eq!(text.contains("supporting_event"), links);
                 assert!(text.contains("engagement answer, refusal"));
-                assert_eq!(text.matches(SHORT_ANSWERS).count(), 1);
+                assert_eq!(text.matches("points at an option you offered").count(), 1);
             }
         }
         // 沒有開啟背景修復的對話，提示逐字不變。

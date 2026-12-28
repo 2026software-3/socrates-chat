@@ -1438,3 +1438,40 @@ async fn a_new_reason_takes_nothing_back(pool: PgPool) {
     assert_eq!(r.branches[0].proposition, "Prefer pulling");
     assert!(r.events[0].active);
 }
+
+/// The texts a reply was written with are recorded next to its evaluation.
+#[sqlx::test]
+async fn every_evaluation_names_the_prompt_files_it_used(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", rebuilt("no")),
+            Script::Reply(vec![fixed(rebuilt("no"))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("no").await;
+    assert!(f.tick().await);
+    let rows: Vec<Value> =
+        sqlx::query_scalar("SELECT debug FROM exploration_evaluations ORDER BY revision")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 6);
+    assert_eq!(rows[0]["prompt_files"], rows[1]["repair_prompt_files"]);
+    assert!(
+        !rows[0]["dialogue_policy"]
+            .as_str()
+            .unwrap()
+            .starts_with("trial")
+    );
+    let version: String =
+        sqlx::query_scalar("SELECT rules_version FROM messages WHERE role='ai' LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!version.contains("prompts-"), "built-in texts need no mark");
+}
