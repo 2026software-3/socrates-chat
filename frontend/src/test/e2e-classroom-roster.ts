@@ -9,8 +9,8 @@ import {
 
 const createdAt = '2026-09-01T00:00:00Z'
 const rooms: Classroom[] = [
-  { id: ROSTER_ROOM, name: ROSTER_TITLE, year_label: null, description: null, is_archived: false, created_at: createdAt, updated_at: createdAt },
-  { id: ARCHIVED_ROSTER_ROOM, name: ARCHIVED_ROSTER_TITLE, year_label: null, description: null, is_archived: true, created_at: createdAt, updated_at: createdAt },
+  { id: ROSTER_ROOM, name: ROSTER_TITLE, year_label: null, description: null, is_archived: false, created_at: createdAt, updated_at: createdAt, ai_model_missing: false, student_count: 3, active_activity_count: 1, next_closes_at: null },
+  { id: ARCHIVED_ROSTER_ROOM, name: ARCHIVED_ROSTER_TITLE, year_label: null, description: null, is_archived: true, created_at: createdAt, updated_at: createdAt, ai_model_missing: false, student_count: 1, active_activity_count: 0, next_closes_at: null },
 ]
 
 const firstStudent: StudentRow = {

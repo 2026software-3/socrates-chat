@@ -17,7 +17,7 @@ export function mockStudentAccounts(worker: SetupWorker, scenario: string) {
   const rooms = [
     { id: ACTIVE_ROOM, name: '合成開放教室', is_archived: false },
     { id: ARCHIVED_ROOM, name: '合成封存教室', is_archived: true },
-  ].map((room) => ({ ...room, year_label: null, description: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }))
+  ].map((room) => ({ ...room, year_label: null, description: null, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ai_model_missing: false, student_count: 0, active_activity_count: 0, next_closes_at: null }))
   const failure = (status: number, code: string) => HttpResponse.json({ error: { code, request_id: 'e2e-834' } }, { status })
   const firstRead = scenario === 'error'
     ? new Promise<void>((resolve) => window.addEventListener(ACCOUNTS_RELEASE, () => resolve(), { once: true }))

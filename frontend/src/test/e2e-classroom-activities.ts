@@ -14,6 +14,7 @@ const topics: Topic[] = ['電車難題', '自由意志與責任', '分配正義'
 const rooms: Classroom[] = [ACTIVITY_ROOM, ARCHIVED_ACTIVITY_ROOM].map((id, index) => ({
   id, name: index ? '合成封存活動班' : '合成討論活動班', year_label: null, description: null,
   is_archived: Boolean(index), created_at: created, updated_at: created,
+  ai_model_missing: false, student_count: 28, active_activity_count: index ? 0 : 1, next_closes_at: null,
 }))
 const states = ['draft', 'published', 'closed', 'archived', 'long'] as const
 const PARTICIPATING = { draft: 0, published: 22, closed: 26, archived: 0, long: 0 } as const

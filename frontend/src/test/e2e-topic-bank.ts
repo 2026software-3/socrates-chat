@@ -11,6 +11,8 @@ export function mockTopicBank(worker: SetupWorker, scenario: string) {
     description: '',
     guiding_questions: index === 1 ? ['公平的選擇需要什麼條件？'] : [],
     is_active: index !== 1 && index !== 8,
+    title_pending: false,
+    pending_questions: [],
   }))
   const firstRead = scenario === 'retry'
     ? new Promise<void>((resolve) => window.addEventListener(RELEASE_TOPIC_BANK_READ, () => resolve(), { once: true }))
