@@ -85,13 +85,11 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
   )
 }
 
-/** 只有語音輸入的訊息標「語音轉文字」，提醒教師內容可能有辨識錯誤。 */
 function Entry({ message, studentName }: { message: Message; studentName: string }) {
   const t = useT()
   const fromStudent = message.role === 'student'
   return (
-    <li className={cn('flex min-w-0 flex-col gap-1', fromStudent ? 'items-end' : 'items-stretch')}>
-      {message.source !== 'text' && <p className="type-note text-ink-soft">{t('teacher.transcript.voice')}</p>}
+    <li className={cn('flex min-w-0 flex-col', fromStudent ? 'items-end' : 'items-stretch')}>
       <DialogueBubble
         speaker={fromStudent ? 'student' : 'socrates'}
         label={fromStudent ? studentName : t('teacher.transcript.ai')}

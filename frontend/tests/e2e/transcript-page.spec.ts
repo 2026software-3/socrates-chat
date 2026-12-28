@@ -111,9 +111,7 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   for (let index = 0; index < TRANSCRIPT_MESSAGES.length; index += 1) {
     await expect(entries.nth(index).getByText(index % 2 ? LONG_NAME : '蘇格拉底', { exact: true })).toBeVisible()
   }
-  await expect(entries.last().getByText('語音轉文字', { exact: true })).toBeVisible()
-  await expect(list.getByText('語音轉文字', { exact: true })).toHaveCount(1)
-  await expect(list.getByText(/／|^文字$/u)).toHaveCount(0)
+  await expect(list.getByText(/／|^文字$|語音轉文字/u)).toHaveCount(0)
   const ai = await entries.first().locator(':scope > div').boundingBox()
   const studentMessage = await entries.nth(1).locator(':scope > div').boundingBox()
   const row = await entries.first().boundingBox()
