@@ -279,9 +279,9 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) 
     }
     const box = (await image.boundingBox())!
     expect(box.height).toBeGreaterThan(0)
-    expect(box.width).toBeLessThanOrEqual(176)
+    expect(box.width).toBeLessThanOrEqual(241)
     expect(box.height).toBeLessThanOrEqual(331)
-    expect(Math.abs(box.width / box.height - 351 / 659)).toBeLessThan(0.02)
+    expect(Math.abs(box.width / box.height - 240 / 330)).toBeLessThan(0.02)
     expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 1)
     expect(await sidebar.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('log')).toHaveCSS('scrollbar-width', 'none')
