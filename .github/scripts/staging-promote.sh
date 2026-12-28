@@ -178,8 +178,7 @@ title="chore(release): 正式環境更新到 staging 版本（$commit_count 個�
   echo "- 關閉此 PR 並重新開一張新的：\`@${BOT_SLUG} recreate\`"
 } >"$WORK/body.md"
 
-# Push only when the result differs from what the remote branch already holds (a merge commit's hash changes
-# on every run, so compare the tree and both parents instead).
+# Push only when the result differs from what the remote branch already holds: compare the tree and both parents.
 remote_ref="refs/remotes/origin/$PROMOTE_BRANCH"
 if [[ "$RECREATE_PR" != true ]] &&
   git rev-parse -q --verify "$remote_ref" >/dev/null &&

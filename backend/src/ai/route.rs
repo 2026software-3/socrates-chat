@@ -40,7 +40,7 @@ use crate::{
 pub const COOLDOWN_RATE_LIMITED: Duration = Duration::from_secs(60);
 pub const COOLDOWN_QUOTA: Duration = Duration::from_secs(600);
 pub const COOLDOWN_INVALID: Duration = Duration::from_secs(600);
-/// 對話換用備援後，後續回合留在備援多久才重新試主模型（同場不來回換模型，也不每回合都先打一次剛失敗的主模型）。
+/// 對話換用備援後，後續回合留在備援多久才重新試主模型。
 pub const FALLBACK_STICKY: Duration = COOLDOWN_QUOTA;
 /// 供應商的 `Retry-After` 最多採信這麼久，避免一個異常值讓 key 長期停用。
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
@@ -429,8 +429,7 @@ impl AppState {
 
 /// 離題檢查依序要試的模型（見 `AppState::off_topic_route`）。
 ///
-/// 與教學對話的路由不同：逾時與任何錯誤都換下一個，而且不改動 key 的狀態，
-/// 判斷模型被限流或沒有權限時，同一把 key 仍可用在教學對話。
+/// 與教學對話的路由不同：逾時與任何錯誤都換下一個，而且不改動 key 的狀態。
 pub(crate) struct OffTopicRoute {
     routed: Routed,
     /// 與 `routed.targets` 一一對應
@@ -818,7 +817,7 @@ impl AiProvider for Routed {
         self.route_stream(req, None).await
     }
 
-    /// 備援模型也算：只要有一個目標不支援，就整條路由都用分隔標記格式，不在換模型時才改格式。
+    /// 備援模型也算：只要有一個目標不支援，就整條路由都用分隔標記格式。
     fn supports_structured_chat(&self) -> bool {
         !self.targets.is_empty()
             && self

@@ -13,3 +13,7 @@ export const E2E_SESSION_KEY = 'e2e-session-role'
 
 /** localStorage 有這個 key 時，登入中的帳號要先改密碼；值是目前的臨時密碼，改成功後移除。 */
 export const E2E_TEMP_PASSWORD_KEY = 'e2e-temp-password'
+
+/** localStorage 有這個 key 時，登入中的帳號進不了系統；值是原因，移除後恢復正常。 */
+export const E2E_ACCOUNT_BLOCK_KEY = 'e2e-account-block'
+export type E2eAccountBlock = 'pending' | 'disabled' | 'maintenance'

@@ -69,7 +69,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: zap-reports
-          # 不含 zap-*.conf 與 openapi-*.json：那是掃描的輸入，內含登入 cookie
           path: |
             zap-work/findings.md
             zap-work/zap-*.html

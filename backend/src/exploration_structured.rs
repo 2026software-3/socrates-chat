@@ -102,7 +102,7 @@ pub const STREAM_SCHEMA_NAME: &str = "addc_turn_stream_v2";
 
 /// 動態維度對話的結構化串流回覆：扁平物件，`reply` 排第一，學生邊收邊看到文字（與維度對話的結構化輸出同一套串流解析）；
 /// 其餘欄位整段收完後交給 META 解析，exploration 再由登錄表驗證。
-/// 不放永遠為 false 的 `advance`（解析時預設 false）；`strategy` 只在策略模式才放。
+/// `strategy` 只在策略模式才放。
 /// 事件的上一題 ID 可為字串：非策略模式由模型引用題目，策略模式由伺服器覆寫。
 pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
     crate::ai::ReplySchema {

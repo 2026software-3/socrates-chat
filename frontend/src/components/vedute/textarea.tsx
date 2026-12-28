@@ -6,10 +6,11 @@ import { FieldLayout, type FieldLabels } from './field-layout'
 type TextareaProps = FieldLabels & ComponentProps<typeof ShadcnTextarea>
 
 export function Textarea({
-  id, label, description, error, className, 'aria-describedby': describedBy, ...props
+  id, label, description, error, limit, savedValue, className, 'aria-describedby': describedBy, ...props
 }: TextareaProps) {
   return (
-    <FieldLayout id={id} label={label} description={description} error={error} describedBy={describedBy}>
+    <FieldLayout id={id} label={label} description={description} error={error}
+      limit={limit} savedValue={savedValue} value={props.value} describedBy={describedBy}>
       {(attributes) => (
         <ShadcnTextarea
           rows={3}

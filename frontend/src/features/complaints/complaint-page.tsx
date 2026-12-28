@@ -5,12 +5,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { charCount, LIMITS, overLimit } from '@/lib/limits'
 
 export const CATEGORIES = ['connection', 'voice', 'content', 'other'] as const
 export type Category = (typeof CATEGORIES)[number]
-export const MAX_DESCRIPTION = 2000
 
 export function ComplaintPage() {
   const t = useT()
@@ -22,9 +23,11 @@ export function ComplaintPage() {
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string>()
 
+  const tooLong = overLimit(description, LIMITS.complaint)
+
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (busy || tooLong) return
     const text = description.trim()
     setSent(false)
     if (!text) {
@@ -68,13 +71,15 @@ export function ComplaintPage() {
           <Textarea
             id="complaint-description"
             value={description}
-            maxLength={MAX_DESCRIPTION}
+            aria-invalid={tooLong || undefined}
             rows={6}
             onChange={(e) => setDescription(e.target.value)}
           />
-          <p className="text-muted-foreground text-right text-xs">
-            {t('complaints.counter', { count: [...description].length, max: MAX_DESCRIPTION })}
-          </p>
+          {tooLong ? <LengthNote value={description} limit={LIMITS.complaint} /> : (
+            <p className="text-muted-foreground text-right text-xs">
+              {t('complaints.counter', { count: charCount(description), max: LIMITS.complaint })}
+            </p>
+          )}
         </div>
         {conversationId ? <p className="text-muted-foreground text-sm">{t('complaints.attached')}</p> : null}
         {error ? (

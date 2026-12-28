@@ -191,9 +191,9 @@ async fn classroom_fields_with_invalid_or_excessive_lengths_are_rejected(pool: P
     let (teacher, _) = teacher_and_admin(&app).await;
 
     for (body, expected_code) in [
-        (json!({"name": "x".repeat(256)}), "invalid_classroom_name"),
+        (json!({"name": "x".repeat(101)}), "invalid_classroom_name"),
         (
-            json!({"name": "Room", "year_label": "y".repeat(101)}),
+            json!({"name": "Room", "year_label": "y".repeat(31)}),
             "invalid_classroom_year_label",
         ),
         (
@@ -219,8 +219,8 @@ async fn classroom_fields_at_the_length_limits_are_accepted_and_counted_in_chara
     let (teacher, _) = teacher_and_admin(&app).await;
 
     for (name, year_label, description) in [
-        ("x".repeat(255), "y".repeat(100), "d".repeat(2000)),
-        ("名".repeat(255), "年".repeat(100), "說".repeat(2000)),
+        ("x".repeat(100), "y".repeat(30), "d".repeat(2000)),
+        ("名".repeat(100), "年".repeat(30), "說".repeat(2000)),
     ] {
         let response = send(
             &app,
@@ -255,7 +255,7 @@ async fn excessively_long_renamed_classroom_is_rejected(pool: PgPool) {
             "PATCH",
             &format!("/api/classrooms/{}", classroom["id"].as_str().unwrap()),
             Some(&teacher),
-            Some(json!({"name": "x".repeat(256)})),
+            Some(json!({"name": "x".repeat(101)})),
         ),
     )
     .await;

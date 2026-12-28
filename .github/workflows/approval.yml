@@ -1,6 +1,6 @@
 name: Approval
 
-# CODEOWNERS cannot express label-based owners, so this check is a required status check in the "Protect main" ruleset.
+# This check is a required status check in the "Protect main" ruleset.
 on:
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
@@ -18,7 +18,7 @@ jobs:
       - name: Check approvals
         env:
           GH_TOKEN: ${{ github.token }}
-          # GITHUB_TOKEN cannot read org team membership; this token needs the org "Members: read" permission.
+          # This token needs the org "Members: read" permission.
           TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
           ORG: ${{ github.repository_owner }}
           REPO: ${{ github.repository }}

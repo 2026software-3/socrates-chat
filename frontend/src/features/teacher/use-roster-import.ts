@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import type { RosterImportResult } from '@/lib/types'
 
 export type RosterImportOptions = {
@@ -12,11 +13,14 @@ export type RosterImportOptions = {
   onCredentials: () => void
 }
 
+/** 檔案不是 UTF-8（例如 Excel 存的 Big5）時，讀不懂的字會變成這個字元。 */
+const GARBLED = '\uFFFD'
+
 type Draft = {
   text: string
   fileName?: string
   reading?: boolean
-  readFailed?: boolean
+  fileError?: 'teacher.roster.fileFailed' | 'teacher.roster.notUtf8'
 }
 
 export function useRosterImport({ classroomId, readOnly, onImported, onPendingChange, onCredentials }: RosterImportOptions) {
@@ -41,9 +45,12 @@ export function useRosterImport({ classroomId, readOnly, onImported, onPendingCh
     setError(undefined)
     try {
       const text = await file.text()
-      setDraft((current) => current === reading ? { text, fileName: file.name } : current)
+      const loaded: Draft = text.includes(GARBLED)
+        ? { text: reading.text, fileError: 'teacher.roster.notUtf8' }
+        : { text, fileName: file.name }
+      setDraft((current) => current === reading ? loaded : current)
     } catch {
-      setDraft((current) => current === reading ? { text: reading.text, readFailed: true } : current)
+      setDraft((current) => current === reading ? { text: reading.text, fileError: 'teacher.roster.fileFailed' } : current)
     }
   }
 
@@ -52,6 +59,14 @@ export function useRosterImport({ classroomId, readOnly, onImported, onPendingCh
     if (busy.current || readOnly || draft.reading) return
     if (!draft.text.trim()) {
       setError(t('teacher.roster.textRequired'))
+      return
+    }
+    if (draft.text.includes(GARBLED)) {
+      setError(t('teacher.roster.notUtf8'))
+      return
+    }
+    if (draft.text.split('\n').filter((line) => line.trim()).length > LIMITS.importStudents) {
+      setError(t('error.roster_too_large'))
       return
     }
     busy.current = true
@@ -87,7 +102,7 @@ export function useRosterImport({ classroomId, readOnly, onImported, onPendingCh
     readFile,
     submit,
     pending,
-    error: error ?? (draft.readFailed ? t('teacher.roster.fileFailed') : undefined),
+    error: error ?? (draft.fileError ? t(draft.fileError) : undefined),
     result,
     credentials,
   }

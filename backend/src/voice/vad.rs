@@ -508,7 +508,7 @@ impl Default for TurnDetectorConfig {
             vad_neg_threshold: 0.35,
             pre_speech_chunks: 6,
             // 約 96 ms：短答（「對」「嗯」）也要送辨識，沒有內容的雜音由辨識的空結果擋掉
-            // （瀏覽器會收到 `socrates.turn.discarded`），不在這裡先丟掉學生真正說的話。
+            // （瀏覽器會收到 `socrates.turn.discarded`）。
             min_speech_chunks: 3,
             smart_turn_threshold: 0.7,
             smart_check_chunks: 31,   // ~1000 ms
