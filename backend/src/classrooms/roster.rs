@@ -217,7 +217,7 @@ pub(crate) async fn add_admin(
     let hash = hash_blocking(temporary_password.clone()).await?;
     let mut tx = state.pool.begin().await?;
     let existing: Option<ExistingUser> = sqlx::query_as(
-        "SELECT id, is_admin, student_id IS NOT NULL AS is_student FROM users WHERE email = $1 FOR UPDATE",
+        "SELECT id, is_admin, student_id IS NOT NULL AS is_student FROM users WHERE email = $1 FOR NO KEY UPDATE",
     )
     .bind(&email)
     .fetch_optional(&mut *tx)

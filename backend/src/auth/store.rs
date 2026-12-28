@@ -363,6 +363,7 @@ pub async fn link_google(
         return Ok(LinkOutcome::InUse);
     }
     let is_student: Option<bool> =
+        // pattern-ok(user-row-lock): 接著會改 email 與 google_sub
         sqlx::query_scalar("SELECT student_id IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
             .bind(user_id)
             .fetch_optional(&mut *conn)
