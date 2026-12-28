@@ -12,14 +12,22 @@ import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
-import { errorText, useI18n } from '@/i18n'
+import { errorText, useI18n, type TFunction } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
-import { bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
+import { activeNumber, bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
 import './companion.css'
 
 const frame = 'border border-ink-faint bg-paper'
 const figure = 'h-80 w-full md:h-96 lg:h-120'
+
+function failureText(t: TFunction, error: unknown) {
+  const message = errorText(t, error)
+  // Only faults need a code to report.
+  return isApiError(error) && error.requestId && error.status >= 500
+    ? `${message} ${t('common.requestId', { id: error.requestId })}`
+    : message
+}
 
 export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
   const { t } = useI18n()
@@ -71,14 +79,41 @@ function LookTabs({ ref, look, onLook, actions, children }: {
   )
 }
 
+/** Choosing an outfit is wearing it, so the chosen tab is always the one shown elsewhere. */
 function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] }) {
   const { t, lang } = useI18n()
-  const [params, setParams] = useSearchParams()
-  const look = lookFrom(params)
+  const [look, setLook] = useState(() => activeNumber(outfits))
   const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
+  const [notification, setNotification] = useState<ToastNotification | null>(null)
+  const ids = useRef(0)
+  /** Quick choices go out one at a time and only the last counts, so an earlier answer cannot win. */
+  const wearing = useRef({ worn: look, wanted: look, sending: false })
+
+  async function wear(next: number) {
+    const state = wearing.current
+    state.wanted = next
+    setLook(next)
+    setNotification(null)
+    if (state.sending) return
+    state.sending = true
+    try {
+      while (state.worn !== state.wanted) {
+        const number = state.wanted
+        await api.put(`/api/outfits/${number}/active`)
+        state.worn = number
+      }
+      setNotification({ id: ++ids.current, kind: 'success', message: t('companion.changed', { number: state.worn }) })
+    } catch (error) {
+      state.wanted = state.worn
+      setLook(state.worn)
+      setNotification({ id: ++ids.current, kind: 'error', message: failureText(t, error) })
+    } finally {
+      state.sending = false
+    }
+  }
 
   return (
-    <LookTabs look={look} onLook={(next) => setParams({ look: String(next) }, { replace: true })}
+    <LookTabs look={look} onLook={(next) => void wear(next)}
       actions={<Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>}>
       <Companion outfit={outfit} className={figure} />
       <ul aria-label={t('companion.worn')} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
@@ -101,6 +136,8 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
           )
         })}
       </ul>
+      <Toast notification={notification} dismissLabel={t('companion.dismiss')}
+        onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </LookTabs>
   )
 }
@@ -108,7 +145,7 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
 function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; parts: PartView[]; reloadParts: () => void }) {
   const { t, lang } = useI18n()
   const [params, setParams] = useSearchParams()
-  const look = lookFrom(params)
+  const look = lookFrom(params, activeNumber(outfits))
   /** Changes not saved yet, per outfit, so looking at another one loses nothing. */
   const [drafts, setDrafts] = useState<Partial<Record<number, Outfit>>>({})
   /** What the server answered to a save, until the page is opened again. */
@@ -160,10 +197,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
       setEffect({ id: ++ids.current, kind: 'saved' })
       setNotification({ id: ++ids.current, kind: 'success', message: t('companion.saved', { number: look }) })
     } catch (error) {
-      let message = errorText(t, error)
-      // Only faults need a code to report.
-      if (isApiError(error) && error.requestId && error.status >= 500) message += ` ${t('common.requestId', { id: error.requestId })}`
-      setNotification({ id: ++ids.current, kind: 'error', message })
+      setNotification({ id: ++ids.current, kind: 'error', message: failureText(t, error) })
       reloadParts()
     } finally {
       setSaving(false)
@@ -181,7 +215,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
         actions={(
           <>
             <Button variant="quiet" asChild>
-              <Link to={`/companion?look=${look}`}><LogOut aria-hidden="true" />{t('companion.exit')}</Link>
+              <Link to="/companion"><LogOut aria-hidden="true" />{t('companion.exit')}</Link>
             </Button>
             <Button variant="quiet" disabled={!worn.length || saving} onClick={clear}><X aria-hidden="true" />{t('companion.clear')}</Button>
             <Button disabled={saving || !unsaved.includes(look)} onClick={() => void save()}>

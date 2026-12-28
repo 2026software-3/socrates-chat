@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog, TemporaryPasswordDialog } from '@/features/admin/reset-password-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import type { AdminList } from '@/lib/types'
 
@@ -71,6 +72,7 @@ export function AdminsPage() {
             ref={emailField}
             id="admin-email"
             type="email"
+            maxLength={LIMITS.email}
             autoComplete="off"
             value={email}
             placeholder={t('admin.admins.emailPlaceholder')}

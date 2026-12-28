@@ -23,7 +23,7 @@ const parts = [
   part('straw_hat', 'hat', '草帽', false),
 ]
 const outfits = (changes: Partial<Record<1 | 2 | 3, Partial<Worn>>> = {}) =>
-  ([1, 2, 3] as const).map((number) => ({ number, ...plain, ...changes[number] }))
+  ([1, 2, 3] as const).map((number) => ({ number, active: number === 1, ...plain, ...changes[number] }))
 
 /** 後端：讀取回傳目前儲存的造型，儲存就取代那一套。 */
 function backend(changes?: Parameters<typeof outfits>[0]) {
@@ -36,8 +36,13 @@ function backend(changes?: Parameters<typeof outfits>[0]) {
       const number = Number(params.number)
       const body = await request.json() as Worn
       requests.push({ number, body })
-      saved[number - 1] = { number, ...body } as (typeof saved)[number]
+      for (const outfit of saved) outfit.active = outfit.number === number
+      saved[number - 1] = { ...saved[number - 1], ...body } as (typeof saved)[number]
       return HttpResponse.json(saved[number - 1])
+    }),
+    http.put('/api/outfits/:number/active', ({ params }) => {
+      for (const outfit of saved) outfit.active = outfit.number === Number(params.number)
+      return new HttpResponse(null, { status: 204 })
     }),
   )
   return requests
@@ -85,7 +90,90 @@ describe('my outfits', () => {
     expect(alert).toHaveTextContent('req-outfits')
     await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
     expect(await screen.findByRole('list', { name: '目前穿戴' })).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/req-outfits/)).not.toBeInTheDocument()
+  })
+})
+
+describe('the outfit in use', () => {
+  const chosen = () => within(screen.getByRole('tablist', { name: '我的造型' })).getByRole('tab', { selected: true }).textContent
+
+  it('starts with outfit 1 and puts on the one the student chooses', async () => {
+    backend()
+    const { unmount } = renderApp(null, { route: '/companion' })
+    expect(await screen.findByRole('tab', { name: '造型 1' })).toHaveAttribute('aria-selected', 'true')
+
+    await tab('造型 2')
+    await waitFor(() => expect(toast()).toContain('已換上造型 2。'))
+    expect(chosen()).toBe('造型 2')
+
+    unmount()
+    renderApp(null, { route: '/companion' })
+    expect(await screen.findByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('opens first in the dressing room unless the address names another outfit', async () => {
+    backend()
+    const { unmount } = renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 3' }))
+    await waitFor(() => expect(toast()).toContain('已換上造型 3。'))
+    await userEvent.click(screen.getByRole('link', { name: '換裝' }))
+    await screen.findByRole('button', { name: '儲存' })
+    expect(chosen()).toBe('造型 3')
+
+    unmount()
+    renderApp(null, { route: '/companion/dress?look=2' })
+    await screen.findByRole('button', { name: '儲存' })
+    expect(chosen()).toBe('造型 2')
+  })
+
+  it('puts on an outfit when it is saved, but not when it is only looked at while dressing', async () => {
+    backend()
+    renderApp(null, { route: '/companion/dress' })
+    await screen.findByRole('region', { name: '古典長袍' })
+    await tab('造型 3')
+    await userEvent.click(screen.getByRole('link', { name: '退出' }))
+    await screen.findByRole('list', { name: '目前穿戴' })
+    expect(chosen()).toBe('造型 1')
+
+    await userEvent.click(screen.getByRole('link', { name: '換裝' }))
+    await screen.findByRole('region', { name: '古典長袍' })
+    await tab('造型 2')
+    await press('古典長袍', '卸下')
+    await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+    await waitFor(() => expect(toast()).toContain('造型 2 已儲存並換上。'))
+    await userEvent.click(screen.getByRole('link', { name: '我的造型' }))
+    await waitFor(() => expect(within(screen.getByRole('list', { name: '目前穿戴' })).getAllByRole('listitem')[0]).toHaveTextContent('衣服未穿戴'))
+    expect(chosen()).toBe('造型 2')
+  })
+
+  it('sends quick choices one at a time and ends on the last one', async () => {
+    backend()
+    const sent: number[] = []
+    let answer = () => {}
+    server.use(http.put('/api/outfits/:number/active', async ({ params }) => {
+      sent.push(Number(params.number))
+      if (sent.length === 1) await new Promise<void>((resolve) => { answer = resolve })
+      return new HttpResponse(null, { status: 204 })
+    }))
+    renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 2' }))
+    await waitFor(() => expect(sent).toEqual([2]))
+    await tab('造型 1')
+    await tab('造型 3')
+    expect(sent).toEqual([2])
+    answer()
+    await waitFor(() => expect(toast()).toContain('已換上造型 3。'))
+    expect(sent).toEqual([2, 3])
+    expect(chosen()).toBe('造型 3')
+  })
+
+  it('goes back to the outfit still in use and shows the report code when the change fails', async () => {
+    backend()
+    server.use(http.put('/api/outfits/2/active', () => apiError(500, 'internal', 'req-active')))
+    renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 2' }))
+    await waitFor(() => expect(toast()).toContain('req-active'))
+    expect(chosen()).toBe('造型 1')
   })
 })
 
@@ -105,7 +193,7 @@ describe('dressing', () => {
     await waitFor(() => expect(lastWorn()).toEqual({ ...plain, accessory: 'hoop' }))
 
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(toast()).toContain('造型 1 已儲存。'))
+    await waitFor(() => expect(toast()).toContain('造型 1 已儲存並換上。'))
     expect(requests).toEqual([{ number: 1, body: { ...plain, accessory: 'hoop' } }])
     expect(screen.getByRole('button', { name: '儲存' })).toBeDisabled()
     expect(screen.queryByText('尚未儲存')).not.toBeInTheDocument()
@@ -246,7 +334,7 @@ describe('dressing', () => {
       await press('古典長袍', '卸下')
       expect(unloadAsks()).toBe(true)
       await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-      await waitFor(() => expect(toast()).toContain('造型 1 已儲存。'))
+      await waitFor(() => expect(toast()).toContain('造型 1 已儲存並換上。'))
       expect(unloadAsks()).toBe(false)
 
       await userEvent.click(screen.getByRole('link', { name: '商店' }))
@@ -269,7 +357,7 @@ describe('dressing', () => {
       let answer = () => {}
       server.use(http.put('/api/outfits/1', async () => {
         await new Promise<void>((resolve) => { answer = resolve })
-        return HttpResponse.json({ number: 1, ...plain, clothes: null })
+        return HttpResponse.json({ number: 1, active: true, ...plain, clothes: null })
       }))
       await userEvent.click(screen.getByRole('button', { name: '儲存' }))
       await userEvent.click(screen.getByRole('link', { name: '商店' }))

@@ -3,10 +3,27 @@ use std::collections::BTreeMap;
 use crate::{
     AppState,
     ai::{AiRequest, ChatRole, ChatTurn, collect_background},
+    catalog::MAX_GUIDING_QUESTION_CHARS,
     error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, TRANSLATION_FACTOR, clean},
 };
 
 pub type Translations = BTreeMap<String, BTreeMap<String, String>>;
+
+/// 譯文上限：原文上限的 `TRANSLATION_FACTOR` 倍，人工與機器譯文共用。
+/// 上限訂定之前建立的長原文以實際長度計算，否則它的譯文永遠過不了、背景會一直重試。
+fn translation_limit(key: &str, source: &str) -> usize {
+    let source_max = match key {
+        "title" => MAX_TITLE_CHARS,
+        "description" => MAX_DESCRIPTION_CHARS,
+        _ => MAX_GUIDING_QUESTION_CHARS,
+    };
+    source_max.max(source.chars().count()) * TRANSLATION_FACTOR
+}
+
+fn checked_translation(key: &str, source: &str, value: &str) -> Option<String> {
+    clean(value, translation_limit(key, source), Lines::Multi)
+}
 
 async fn translate(
     state: &AppState,
@@ -77,7 +94,9 @@ pub async fn prepare(
     if supplied.iter().any(|(language, values)| {
         !matches!(language.as_str(), "en" | "es")
             || values.iter().any(|(key, value)| {
-                value.trim().is_empty() || !fields.iter().any(|(k, _, _)| k == key)
+                !fields.iter().any(|(k, source, _)| {
+                    k == key && checked_translation(key, source, value).is_some()
+                })
             })
     }) {
         return Err(ApiError::bad_request(
@@ -117,7 +136,9 @@ async fn complete_fields(
                 values.insert(key.clone(), value.clone());
             } else {
                 jobs.push(async move {
-                    let value = translate(state, language, source, content).await;
+                    let value = translate(state, language, source, content)
+                        .await
+                        .and_then(|value| checked_translation(key, source, &value));
                     (language, key, value)
                 });
             }
