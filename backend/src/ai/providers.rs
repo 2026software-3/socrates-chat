@@ -1,6 +1,5 @@
-//! 名單寫死在程式裡，不跟著 genai 升級增加，也不開放自訂 base URL：每家只用「單一 API key＋固定 https 端點」。
-//! 排除 ollama 與 ollama_cloud、omlx（本機端點，SSRF）、vertex、bedrock、github_copilot、opencode_go（不是單一 key），
-//! `openai_resp` 併入 OpenAI（名單只用 Chat Completions）。cohere 走自己的協定，這一版不納入。
+//! 名單寫死在程式裡，每家只用「單一 API key＋固定 https 端點」。
+//! `openai_resp` 併入 OpenAI（名單只用 Chat Completions）。
 //!
 //! 兩種探測都有逾時，也不記錄 key 或回應內容：`verify_key` 只呼叫不產生費用的查詢端點、不送對話內容；
 //! `verify_model` 送一次最小的串流與一次 JSON 結構化輸出請求，轉接供應商再加一次照 JSON schema 回覆的串流
@@ -221,7 +220,6 @@ async fn verify_key_at(
     else {
         return KeyCheck::ConnectionFailed;
     };
-    // OpenRouter 的文件示範不帶 key 就能列模型，列得出來不代表 key 有效
     let path = match adapter {
         AdapterKind::OpenRouter => "key",
         _ => "models",
@@ -332,7 +330,7 @@ async fn list_models_at(
 const STRUCTURED_OUTPUTS: &str = "structured_outputs";
 
 /// 供應商清單裡明顯不是文字對話的模型名稱片段（嵌入、語音、即時／音訊、圖片、影片、審核、重排，
-/// 以及舊的補全模型）。教師 key 只用在文字對話，所以不列出這些；只是建議用的過濾，
+/// 以及舊的補全模型）。只是建議用的過濾，
 /// 漏掉或多列都不影響儲存時的驗證（仍可手動輸入）。
 const NON_CHAT_MARKERS: [&str; 23] = [
     "embed",

@@ -181,7 +181,7 @@ test('Vedute interaction motion and disabled options', async ({ page }) => {
   await page.getByRole('button', { name: '顯示儲存失敗' }).click()
   const notice = page.locator('.vedute-toast')
   await expect(notice).toHaveCSS('animation-name', 'vedute-toast-enter')
-  // 取代與關閉的離場動畫只有 150–250ms，不在 e2e 取樣中間狀態（機器忙時會錯過）；這裡只驗證結果。
+  // 這裡只驗證結果。
   await page.getByRole('button', { name: '重試' }).click()
   await expect(notice).toHaveCount(1)
   await expect(notice).toContainText('討論活動已儲存。')

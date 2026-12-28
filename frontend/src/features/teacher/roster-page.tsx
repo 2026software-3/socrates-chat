@@ -354,7 +354,7 @@ export function ClassroomRoster({ classroom, classroomDetail = false, classroomP
   const [confirmText, setConfirmText] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string>()
-  // 換教室時清掉上一間的搜尋與錯誤；不用 key 重建整塊，教室下拉才留得住鍵盤焦點。
+  // 換教室時清掉上一間的搜尋與錯誤。
   const [shownId, setShownId] = useState(classroom.id)
   if (shownId !== classroom.id) {
     setShownId(classroom.id)

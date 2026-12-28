@@ -147,7 +147,7 @@ Figma 頁面：[21:240](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 
 ## [03] 學生
 
-Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=21-241)。所有畫面都在區塊「正式稿｜跨區連線前版本」（2599:13542）裡。
+Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=21-241)。畫面在區塊「正式稿｜跨區連線前版本」（2599:13542）裡；首次使用指引在自己的區塊（3765:20115）。
 
 | 畫面 | 路由 | 功能目錄 | 既有測試 | Issue | 狀態 |
 | --- | --- | --- | --- | --- | --- |
@@ -161,6 +161,10 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
 | S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
 | S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | #1004 | 已重畫 |
+| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
 
@@ -253,6 +257,40 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S10 · 購買成功 | [2599:17229](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-17229) | [2599:20476](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-20476) | [2599:23163](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-23163) | 已重畫 |
 | S10 · 商品詳情・低點數測試 | [2599:17442](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-17442) | [2599:20714](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-20714) | [2599:23409](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-23409) | 已重畫 |
 | S10 · 點數不足 | [2599:17655](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-17655) | [2599:20595](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-20595) | [2599:23286](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2599-23286) | 已重畫 |
+
+#### G01 首次使用指引 · 選教室
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G01 首次使用指引 · 選教室 | [3765:20205](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20205) | [3765:21157](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21157) | [3765:21757](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21757) | 已重畫 |
+| G01 首次使用指引 · 沒有可選的教室 | [3765:20453](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20453) | [3765:21313](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21313) | [3765:21929](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21929) | 已重畫 |
+
+#### G02 首次使用指引 · 選題
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G02 首次使用指引 · 選題 | [3765:20632](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20632) | [3765:21408](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21408) | [3765:22040](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22040) | 已重畫 |
+| G02 首次使用指引 · 教室裡沒有開放的題目 | [3765:20893](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-20893) | [3765:21580](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-21580) | [3765:22228](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22228) | 已重畫 |
+
+#### G03 首次使用指引 · 說第一個想法
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G03 首次使用指引 · 說第一個想法 | [3765:26587](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26587) | [3765:26709](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26709) | [3765:26815](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-26815) | 已重畫 |
+
+#### G04 首次使用指引 · 略過後
+
+規則見 `docs/specs/decisions.md`「首次使用指引」，動畫與行為看 `prototypes/f-onboarding/`；底下的頁面以各自的正式稿為準。
+
+| 狀態 | 1440 | 768 | 375 | 狀態 |
+| --- | --- | --- | --- | --- |
+| G04 首次使用指引 · 略過後 | [3765:22501](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22501) | [3765:22599](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22599) | [3765:22700](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=3765-22700) | 已重畫 |
 
 ## [04] 成果
 

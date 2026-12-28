@@ -64,10 +64,10 @@ for (const ended of [false, true]) {
       const tint = long.locator('.vedute-dialogue-text')
       await expect(long).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(tint).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      const speakerLine = await long.getByText(student ? 'DISC.' : 'INTER.', { exact: true }).boundingBox()
+      const speakerLine = await long.getByText(student ? 'ΜΑΘΗΤΗΣ' : 'ΣΩΚΡΑΤΗΣ', { exact: true }).boundingBox()
       expect(speakerLine!.y + speakerLine!.height).toBeLessThanOrEqual((await tint.boundingBox())!.y)
       if (student) {
-        const label = long.getByText('DISC.', { exact: true })
+        const label = long.getByText('ΜΑΘΗΤΗΣ', { exact: true })
         expect(await label.evaluate(el => {
           const row = el.parentElement!
           return row.getBoundingClientRect().right - row.lastElementChild!.getBoundingClientRect().right

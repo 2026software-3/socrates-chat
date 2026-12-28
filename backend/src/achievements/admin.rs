@@ -597,7 +597,10 @@ async fn run_translation(state: AppState, admin: Uuid, job: Uuid, task: Translat
             let job_metric = state
                 .metrics
                 .track_background_job("achievement_translation");
-            let _ = job_store::mark_running(&state.pool, job).await;
+            if !job_store::try_start(&state.pool, job).await {
+                job_metric.finish("failed");
+                return;
+            }
             let results = futures_util::future::join_all(task.languages.iter().map(|language| {
                 let state = &state;
                 let task = &task;

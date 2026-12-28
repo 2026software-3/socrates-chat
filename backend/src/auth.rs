@@ -439,7 +439,7 @@ async fn callback_response(
         Some(s) => store::peek_link_user(&state.pool, s).await.unwrap_or(None),
         None => None,
     };
-    // 連結流程不看綁定 cookie：它已要求目前的 session 就是發起連結的人。
+    // 連結流程不看綁定 cookie。
     if link.is_some() {
         return finish_link(state, headers, p).await;
     }
@@ -456,8 +456,7 @@ async fn callback_response(
                 .into_response()
         }
         Err(error) => {
-            // 只記錄有明確分類的拒絕（停用帳號）。使用者取消授權、state 過期、驗證信箱未通過或
-            // 暫時性錯誤不是憑證錯誤，記進 invalid_credentials 會灌水統計、也讓暴力破解排查失準。
+            // 只記錄有明確分類的拒絕（停用帳號）。
             if error.code == "account_disabled" {
                 diagnostics::login_failure(
                     state,
@@ -755,7 +754,7 @@ pub(crate) struct MeResponse {
     classrooms: Vec<store::EnrolledClassroom>,
 }
 
-/// 示範模式下的示範帳號不能改密碼：密碼是公開的固定值，被改掉其他人就登不進去（S-18）。
+/// 示範模式下的示範帳號不能改密碼（S-18）。
 fn is_locked_demo_account(state: &AppState, user: &store::User) -> bool {
     state.config.demo_mode
         && crate::demo::is_demo_account(user.email.as_deref(), user.student_number.as_deref())
@@ -945,7 +944,7 @@ pub(crate) async fn password_login(
         headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
         &state.config.trusted_proxies,
     );
-    // 已鎖定時的嘗試不寫診斷事件：鎖定只限制猜密碼的次數，不該讓資料列數量跟著無限成長
+    // 已鎖定時的嘗試不寫診斷事件
     if store::is_locked(&state.pool, &login_account, &ip_key, now).await? {
         return Err(login_rate_limit::TOO_MANY_ATTEMPTS);
     }
@@ -964,7 +963,7 @@ pub(crate) async fn password_login(
             INVALID_CREDENTIALS.status,
             INVALID_CREDENTIALS.code,
         );
-        // 只有帳號層級的鎖定才記 account_lock；只觸發 IP 層級鎖定的不算針對帳號
+        // 只有帳號層級的鎖定才記 account_lock
         if locks.account {
             diagnostics::account_lock(
                 &state,

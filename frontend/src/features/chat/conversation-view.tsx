@@ -37,7 +37,6 @@ export type SummaryTiming = { pollMs?: number; maxPollMs?: number }
 
 export function ConversationView({ detail, pollMs, maxPollMs }: { detail: ConversationDetail } & SummaryTiming) {
   const t = useT()
-  // 切換介面語言會重新載入詳情；用新的詳情重建對話串會打斷進行中的回覆，assistant-ui 也找不到原本的訊息而丟錯
   const [loaded] = useState(detail)
   const [status, setStatus] = useState<ConversationStatus>(detail.status)
   const [suggestEnd, setSuggestEnd] = useState(detail.suggest_end)
@@ -261,7 +260,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
-        <header className="dialogue-topic min-w-0">
+        <header data-guide-shell="" className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
           <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -272,7 +271,6 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
           </div>
           {!ended && <div className="dialogue-end">{!desktop || !activeFocusActions ? endControl : null}</div>}
           <div className="dialogue-aside hidden min-h-0 flex-1 flex-col gap-4 lg:flex">
-            {/* 進行中對話的思考脈絡（#77）與名詞查詢（#64）還沒有資料，完成後再放回入口 */}
             {ended && (
               <aside aria-label={t('chat.design.overview')} className="dialogue-map-summary flex flex-col gap-3 border border-ink-faint p-4">
                 <div className="flex items-baseline justify-between gap-2">

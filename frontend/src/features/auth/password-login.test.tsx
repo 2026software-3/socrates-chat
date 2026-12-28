@@ -76,6 +76,18 @@ describe('forced password change', () => {
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
   })
 
+  it('keeps password-manager hints, length limits and the rule text on the fields', async () => {
+    mockMe(tempMe())
+    renderApp(null, { route: '/' })
+    expect(await screen.findByLabelText('目前密碼')).toHaveAttribute('autocomplete', 'current-password')
+    const next = screen.getByLabelText('新密碼')
+    expect(next).toHaveAttribute('autocomplete', 'new-password')
+    expect(next).toHaveAttribute('minlength', '8')
+    expect(next).toHaveAttribute('maxlength', '128')
+    expect(next).toHaveAccessibleDescription('長度 8 到 128 個字元。')
+    expect(screen.getByLabelText('確認新密碼')).toHaveAttribute('autocomplete', 'new-password')
+  })
+
   it('rejects mismatched confirmation without calling the API', async () => {
     mockMe(tempMe())
     renderApp(null, { route: '/' })
@@ -84,6 +96,8 @@ describe('forced password change', () => {
     await userEvent.type(screen.getByLabelText('確認新密碼'), 'new-password-2')
     await userEvent.click(screen.getByRole('button', { name: '更改密碼' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('兩次輸入的新密碼不一致。')
+    expect(screen.getByLabelText('確認新密碼')).toBeInvalid()
+    expect(screen.getByLabelText('確認新密碼')).toHaveAccessibleDescription('兩次輸入的新密碼不一致。')
   })
 
   it('changes the password then releases the account into the app', async () => {

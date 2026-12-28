@@ -13,11 +13,10 @@ const REPLY_TIMEOUT_MS = 10_000
 const SPEAKING_REPLY_TIMEOUT_MS = 90_000
 /**
  * 連上之前失敗（被拒絕、升級失敗、剛好撞上上一場還沒釋放）就換一個新的 socket 再試，麥克風不放掉。
- * 瀏覽器讀不到 WebSocket 升級被拒絕的原因（例如 409 上一場還在收尾），重試比一次失敗就停用即時語音更合理。
  */
 const CONNECT_RETRY_DELAYS_MS = [1000, 2000]
 /**
- * 連上之後才斷線（網路抖動、換 Wi-Fi、行動網路切換）：同樣換新的 socket 重連，麥克風不放掉，而不是結束整場語音。
+ * 連上之後才斷線（網路抖動、換 Wi-Fi、行動網路切換）：同樣換新的 socket 重連，麥克風不放掉。
  * 伺服器一位學生同時只許一場；對方沒正常關閉時要等後端的存活偵測（20 秒）才釋放，期間重連會被拒絕（409），
  * 所以間隔拉長、總長度（約 23 秒）要蓋過它。
  */
@@ -211,12 +210,12 @@ export function createRealtimeSession(
 
   /**
    * 只放棄這一輪、會話照舊：這一輪標成可重試、停掉播放、回到聆聽，並提醒學生。
-   * 學生的話已經存在對話裡，伺服器下一句會併進同一回合，所以不必關麥克風或重連。
+   * 學生的話已經存在對話裡，伺服器下一句會併進同一回合。
    */
   const abandonTurn = (notice: RealtimeTurnNotice) => {
     clearReplyWatchdog()
     ignoreReply = true
-    // 已經有字出現在畫面上就不標成失敗（伺服器已保存完整回覆，重新載入後會一致）
+    // 已經有字出現在畫面上就不標成失敗
     if (!reply?.hasOutput) cb.onReplyFailed()
     if (reply) endText(reply)
     reply = undefined

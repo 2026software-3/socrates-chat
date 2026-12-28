@@ -1,15 +1,13 @@
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 test.describe('student AI learning summary (Vedute)', () => {
-  test('keeps a long Roman number inside the summary stamp', async ({ page, loginAs }) => {
+  test('keeps a long number inside the summary stamp', async ({ page, loginAs }) => {
     await loginAs('student')
-    for (const [number, numeral] of [
-      [30, 'XXX'], [1287, 'MCCLXXXVII'], [3000, 'MMM'], [3888, 'MMMDCCCLXXXVIII'], [2147483647, '2147483647'],
-    ] as const) {
+    for (const number of [30, 888, 1287, 2147483647]) {
       await page.evaluate(n => sessionStorage.setItem('e2e-summary-scenario', `number-${n}`), number)
       await page.goto('/conversations/e2e-summary-conv')
-      const stamp = page.getByRole('img', { name: `TAV. ${number}`, exact: true })
-      await expect(stamp).toContainText(numeral)
+      const stamp = page.getByRole('img', { name: `ΠΙΝ. ${number}`, exact: true })
+      await expect(stamp).toContainText(String(number))
       await page.evaluate(() => document.fonts.ready)
       expect(await stamp.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
     }
@@ -22,8 +20,8 @@ test.describe('student AI learning summary (Vedute)', () => {
 
     const region = page.getByRole('region', { name: 'AI 學習總結' })
     await expect(region).toBeVisible({ timeout: 15_000 })
-    await expect(region.getByText('TAV.')).toHaveCount(1)
-    await expect(region.getByText('III', { exact: true })).toBeVisible()
+    await expect(region.getByText('ΠΙΝ.')).toHaveCount(1)
+    await expect(region.getByText('3', { exact: true })).toBeVisible()
     await expect(region.getByText('合成主張：正義應兼顧社群全體福祉，而非僅服務掌權者')).toBeVisible()
     await expect(region.getByText('合成立場：反對色拉敘馬霍斯的強權即正義論')).toBeVisible()
     await expect(region.getByText('這份總結由 AI 產生，你無法編輯。')).toBeVisible()
@@ -94,8 +92,8 @@ for (const [scenario, label, review] of [
     await page.goto(`/conversations/${id}`)
     const results = page.getByRole('region', { name: label, exact: true })
     await expect(results.getByRole('button', { name: review })).toBeVisible()
-    const stamp = results.getByRole('img', { name: 'TAV. 3' })
-    await expect(stamp).toContainText('III')
+    const stamp = results.getByRole('img', { name: 'ΠΙΝ. 3' })
+    await expect(stamp).toContainText('3')
     await expect(stamp).toHaveCSS('width', page.viewportSize()!.width < 768 ? '48px' : '64px')
     const journey = results.getByRole('list', { name: /你的思考軌跡|Your thinking journey|Tu recorrido de pensamiento/ })
     await expect(journey.getByRole('listitem')).toHaveCount(3)

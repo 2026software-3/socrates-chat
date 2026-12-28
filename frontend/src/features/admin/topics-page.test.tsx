@@ -65,7 +65,7 @@ async function selectStatus(name: string) {
 const numberedTopics = (count: number) => Array.from({ length: count }, (_, i) => topic(String(i + 1)))
 
 describe('E41 Vedute topic list', () => {
-  it('renders topic directory rows with a QVAEST. stamp and the actual topic status', async () => {
+  it('renders topic directory rows with a ΖΗΤ. stamp and the actual topic status', async () => {
     mockTopics([topic('1'), topic('2', { is_active: false })])
     render()
     const active = await screen.findByText('Topic 1')
@@ -77,7 +77,7 @@ describe('E41 Vedute topic list', () => {
       const row = title.closest<HTMLElement>('[data-vedute-directory-row]')
       expect(row).toHaveAttribute('data-variant', 'topic')
       expect(row).toHaveAttribute('data-tone', tone)
-      expect(row?.querySelector('[data-vedute-stamp]')).toHaveTextContent('QVAEST.')
+      expect(row?.querySelector('[data-vedute-stamp]')).toHaveTextContent('ΖΗΤ.')
       expect(within(row!).getByText(label)).toHaveClass('vedute-status-chip')
     }
   })
@@ -380,7 +380,7 @@ describe('TopicsPage', () => {
     await userEvent.type(await screen.findByRole('searchbox', { name: '搜尋題目' }), 'Courage')
     const rows = within(screen.getByRole('list', { name: '題目清單' })).getAllByRole('listitem')
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveTextContent(/QVAEST\.\s*III/)
+    expect(rows[0]).toHaveTextContent(/ΖΗΤ\.\s*3/)
   })
 
   for (const [status, shown] of [[500, true], [400, false]] as const) {

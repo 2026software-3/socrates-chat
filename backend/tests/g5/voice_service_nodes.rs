@@ -548,7 +548,7 @@ async fn a_busy_node_is_skipped_for_an_idle_one(pool: PgPool) {
 }
 
 /// 連不上的網址。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
-/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 也拿不到這個埠。
 struct DeadUrl {
     _reserved: tokio::net::TcpSocket,
     url: String,

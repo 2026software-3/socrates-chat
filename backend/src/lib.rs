@@ -85,8 +85,7 @@ pub mod voice;
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// 改用 `Config::long_request_timeout` 的路由。SSE 路由不在此列：AI 回覆在背景工作產生，
-/// 標頭之前只有讀取 JSON body 與資料庫查詢，標頭送出後串流不受逾時影響。
+/// 改用 `Config::long_request_timeout` 的路由。SSE 路由不在此列。
 pub const LONG_RUNNING_ROUTES: [&str; 14] = [
     "/api/books/search",
     "/api/books/{id}/editions",
@@ -1174,11 +1173,11 @@ fn public_routes(state: &AppState) -> Router<AppState> {
         .route("/api/docs", get(redoc_html))
 }
 
-/// 比一個 TCP 封包還小的回應，壓縮省不到往返。
+/// 小於這個大小的回應不壓縮。
 const COMPRESS_MIN_BYTES: u64 = 1024;
 
-/// 只壓縮列出的文字類型：SSE 壓縮後會被緩衝，逐字輸出就不即時。
-/// `no-store` 的回應可能含一次性密碼等機密，不壓縮，避免由壓縮後的長度推測內容（BREACH）。
+/// 只壓縮列出的文字類型。
+/// `no-store` 的回應不壓縮。
 fn is_compressible(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
     let is_text = headers.get(header::CONTENT_TYPE).is_some_and(|value| {
         ["application/json", "text/html", "text/javascript"]
@@ -1306,8 +1305,7 @@ fn database_unavailable() -> Response {
     .into_response()
 }
 
-/// `/assets/` 底下是檔名帶內容雜湊的建置產物：可以長期快取，找不到就是 404（重新部署後舊分頁要的 chunk
-/// 已不存在，不能拿 `index.html` 充數）。其餘（`index.html`、前端路由）每次重新驗證，部署後才拿得到新的檔名。
+/// `/assets/` 底下是檔名帶內容雜湊的建置產物：可以長期快取，找不到就是 404。其餘（`index.html`、前端路由）每次重新驗證，部署後才拿得到新的檔名。
 async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path();
     let is_api = is_api_path(path);
@@ -1737,7 +1735,7 @@ form-action 'self'";
 const PERMISSIONS_POLICY: &str = "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), \
 serial=(), hid=(), midi=(), display-capture=(), accelerometer=(), gyroscope=(), magnetometer=()";
 
-/// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
+/// HSTS 一年。
 const HSTS: &str = "max-age=31536000";
 
 pub mod argument_registry;

@@ -6,9 +6,12 @@ export const places = ['south', 'tholos', 'zeus', 'heroes', 'hephaistos', 'metro
 export type Place = (typeof places)[number]
 export type Point = readonly [x: number, y: number]
 
+/** 品牌的希臘文副標：蘇格拉底的談話 */
+export const SCHOOL = 'ΣΩΚΡΑΤΟΥΣ ΔΙΑΤΡΙΒΗ'
+
 export const PLAN = { width: 220, height: 150 }
 
-/** pin：建築的中心；la：希臘文地名 */
+/** pin：建築的中心；la：希臘文地名。內頁的平面圖與銘文也用這份 */
 export const sites: Record<Place, { pin: Point; la: string }> = {
   south: { pin: [118, 132], la: 'ΝΟΤΙΑ ΣΤΟΑ' },
   tholos: { pin: [58, 111], la: 'ΘΟΛΟΣ' },
@@ -33,16 +36,16 @@ export const road: readonly Point[] = [
 export const avenue: readonly [Point, Point] = [[106, 34], [190, 122]]
 
 // 淡色的部分：街區、彩繪柱廊、十二神祭壇
-const BLOCKS = [
+export const BLOCKS = [
   'M0 0h50v7H26v14H0z', 'M106 2.5h36v9h-36z', 'M152 0h68v8h-68z', 'M212 40h8v78h-8z',
   'M94 27h9v9h-9z', 'M0 96h32v28H0z', 'M60 144h120v6H60z',
 ]
-const AVENUE = 'M84 0 C 96 20, 112 40, 150 78 S 186 118, 202 138'
-const HILL = [
+export const AVENUE = 'M84 0 C 96 20, 112 40, 150 78 S 186 118, 202 138'
+export const HILL = [
   'M25 41C39 41 47 50 47 60S39 80 25 80S3 71 3 60S11 41 25 41z',
   'M25 45C36 45 43.5 52 43.5 60S36 76 25 76S6.5 69 6.5 60S14 45 25 45z',
 ]
-const LABELS = [
+export const LABELS = [
   { text: 'ΑΓΟΡΑ', x: 97, y: 112, size: 8, gap: 2, turn: 0 },
   { text: 'ΔΡΟΜΟΣ', x: 165, y: 82, size: 6, gap: 1.4, turn: 47 },
 ]

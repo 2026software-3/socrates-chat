@@ -505,8 +505,7 @@ pub(crate) async fn import_roster(
         .execute(&mut *tx)
         .await?;
     for row in &parsed.students {
-        // 電子郵件不經匯入：Google 登入靠電子郵件比對帳號，匯入若能設定信箱，
-        // 知道學號的人就能接管別人的帳號，所以信箱只由學生自己填寫。
+        // 電子郵件不經匯入，只由學生自己填寫。
         let user_id = if let Some(id) =
             roster_store::find_import_account(&mut tx, &row.student_number).await?
         {

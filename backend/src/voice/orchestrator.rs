@@ -55,10 +55,9 @@ const MAX_CONSECUTIVE_VAD_FAILURES: u32 = 3;
 /// 語音端點錯誤；只帶內部狀態類別，不含原文或 URL。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceBackendError {
-    /// 這個請求本身被拒或回應不能用（4xx、格式不符）：換節點也沒用，不影響節點的健康判斷
+    /// 這個請求本身被拒或回應不能用（4xx、格式不符）：不影響節點的健康判斷
     Failed,
     /// 節點出錯或逾時（5xx、逾時、其他傳輸錯誤）：可換節點重試，但不計入健康判斷
-    /// （學生的輸入可能造成，只有背景探測能降級節點）
     ServerError,
     /// 連不上節點（連線被拒、DNS 失敗）：與輸入無關，計入連續失敗
     Unreachable,
@@ -858,7 +857,7 @@ pub async fn run_session(
                             continue;
                         }
                         // AI 或語音合成這一輪失敗：學生訊息已保存，會話還能用，請他再說一次（或按重試）。
-                        // 其餘原因（教室 AI 不可用等）再說一次也不會好，仍結束會話。
+                        // 其餘原因（教室 AI 不可用等）仍結束會話。
                         let recoverable = matches!(code, AI_FAILED | TTS_FAILED);
                         if let Some(reply) = ctx.active_reply.take() {
                             // 沒說完的回覆照取消處理：記下聽到多少、退回沒用到的額度，下一句併進同一回合
@@ -898,8 +897,7 @@ pub async fn run_session(
 }
 
 /// 對話最後一則是還沒有回覆的學生訊息（上一輪 AI 失敗、或連線在回覆前中斷）。
-/// 查不到就當作沒有：多一次併句嘗試不會壞事，少一次才會被 `unanswered_message` 擋下，
-/// 但查詢本身失敗時不該讓會話開不起來。
+/// 查不到就當作沒有。
 pub(crate) async fn ends_with_unanswered_student(pool: &PgPool, conv_id: Uuid) -> bool {
     sqlx::query_scalar::<_, String>(
         "SELECT role FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1",
