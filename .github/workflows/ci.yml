@@ -312,6 +312,7 @@ jobs:
       - run: .github/scripts/maintainers.test.sh
       - run: .github/scripts/report-nightly.test.sh
       - run: .github/scripts/codeql-scan-needed.test.sh
+      - run: .github/scripts/approval.test.sh
       - run: bash scripts/db-access/test-db-access.sh
       - run: python3 -m unittest discover -s scripts/security-scan
 
