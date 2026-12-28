@@ -317,3 +317,19 @@ async fn equivalent_language_codes_do_not_block_csv_supplementation(pool: PgPool
     assert_eq!(books[0].language.as_deref(), Some("en"));
     assert!(books[0].authors.is_some());
 }
+
+#[test]
+fn csv_accepts_bom_quotes_and_multiline_description() {
+    let rows = socrates_chat_backend::books::import::parse_csv(
+        "\u{feff}title,description\r\n\"Synthetic, book\",\"line one\nline \"\"two\"\"\"\r\n",
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].line, 2);
+    assert_eq!(
+        rows[1].fields,
+        Ok(vec![
+            "Synthetic, book".into(),
+            "line one\nline \"two\"".into()
+        ])
+    );
+}

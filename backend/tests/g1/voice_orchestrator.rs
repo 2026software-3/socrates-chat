@@ -2057,3 +2057,100 @@ async fn an_oversized_pending_utterance_is_not_saved(pool: PgPool) {
 
     assert!(student_messages(&pool, &conv).await.is_empty());
 }
+
+#[tokio::test]
+async fn from_config_returns_none_when_unset_and_errors_on_urls_without_a_vad_model() {
+    use socrates_chat_backend::voice::{
+        orchestrator::DirectVoiceConfig, service_nodes::VoiceServiceNodes,
+    };
+
+    let nodes = Arc::new(VoiceServiceNodes::default());
+    let pool = PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap();
+    assert!(
+        VoiceEngine::from_config(&DirectVoiceConfig::default(), &pool, &nodes)
+            .unwrap()
+            .is_none()
+    );
+    for cfg in [
+        DirectVoiceConfig {
+            asr_url: Some("http://127.0.0.1:8101/v1".into()),
+            ..DirectVoiceConfig::default()
+        },
+        DirectVoiceConfig {
+            tts_url: Some("http://127.0.0.1:8100/v1".into()),
+            ..DirectVoiceConfig::default()
+        },
+    ] {
+        let err = VoiceEngine::from_config(&cfg, &pool, &nodes).err().unwrap();
+        assert!(err.0.contains("VOICE_VAD_MODEL"), "{}", err.0);
+    }
+}
+
+/// 依序回傳預先排好的結果的辨識，並記下被呼叫幾次。
+struct SequenceAsr {
+    results: Mutex<VecDeque<Result<String, VoiceBackendError>>>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl SequenceAsr {
+    fn new(results: Vec<Result<String, VoiceBackendError>>) -> Self {
+        Self {
+            results: Mutex::new(results.into()),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl RealtimeAsr for SequenceAsr {
+    async fn transcribe(&self, _wav: Vec<u8>, _lang: &str) -> Result<String, VoiceBackendError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.results
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Err(VoiceBackendError::ServerError))
+    }
+}
+
+#[tokio::test]
+async fn transcribe_retries_transient_errors_until_one_succeeds() {
+    use socrates_chat_backend::voice::orchestrator::transcribe_with_retry;
+
+    let asr = SequenceAsr::new(vec![
+        Err(VoiceBackendError::ServerError),
+        Err(VoiceBackendError::Unreachable),
+        Ok("好了".into()),
+    ]);
+    let text = transcribe_with_retry(&asr, vec![0], "zh").await;
+    assert_eq!(text, Ok("好了".to_string()));
+    assert_eq!(asr.calls(), 3);
+}
+
+#[tokio::test]
+async fn transcribe_gives_up_after_the_retries_and_reports_the_last_error() {
+    use socrates_chat_backend::voice::orchestrator::{ASR_RETRY_DELAYS, transcribe_with_retry};
+
+    let asr = SequenceAsr::new(vec![
+        Err(VoiceBackendError::ServerError),
+        Err(VoiceBackendError::ServerError),
+        Err(VoiceBackendError::Unreachable),
+    ]);
+    let result = transcribe_with_retry(&asr, vec![0], "zh").await;
+    assert_eq!(result, Err(VoiceBackendError::Unreachable));
+    assert_eq!(asr.calls(), 1 + ASR_RETRY_DELAYS.len());
+}
+
+#[tokio::test]
+async fn transcribe_does_not_retry_a_request_the_asr_rejected() {
+    use socrates_chat_backend::voice::orchestrator::transcribe_with_retry;
+
+    let asr = SequenceAsr::new(vec![Err(VoiceBackendError::Failed), Ok("不該用到".into())]);
+    let result = transcribe_with_retry(&asr, vec![0], "zh").await;
+    assert_eq!(result, Err(VoiceBackendError::Failed));
+    assert_eq!(asr.calls(), 1);
+}

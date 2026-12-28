@@ -448,3 +448,307 @@ async fn abandoned_login_states_are_purged_on_next_login(pool: PgPool) {
         .unwrap();
     assert_eq!(n, 1, "只剩剛建立的那一筆");
 }
+
+fn pick_preferred_language(value: &str) -> &'static str {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(header::ACCEPT_LANGUAGE, value.parse().unwrap());
+    socrates_chat_backend::auth::preferred_language(&headers)
+}
+
+#[test]
+fn accept_language_picks_the_highest_q_supported_language() {
+    assert_eq!(pick_preferred_language("en, es"), "en");
+    assert_eq!(
+        pick_preferred_language("fr-FR, es-MX;q=0.9, en;q=0.8"),
+        "es"
+    );
+    assert_eq!(pick_preferred_language("en;q=0.1, es;q=0.9"), "es");
+    assert_eq!(pick_preferred_language("en; q=0.2, zh-TW; q=0.7"), "zh-TW");
+    assert_eq!(pick_preferred_language("zh-TW"), "zh-TW");
+}
+
+#[test]
+fn accept_language_ignores_languages_the_browser_refuses() {
+    assert_eq!(pick_preferred_language("es;q=0, en"), "en");
+    assert_eq!(pick_preferred_language("en;q=0.000, es;q=0.1"), "es");
+    assert_eq!(pick_preferred_language("es;q=0"), "zh-TW");
+    assert_eq!(pick_preferred_language("fr, *;q=0.5"), "zh-TW");
+}
+
+mod google_oidc_discovery_and_jwks {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    use axum::{
+        Json, Router,
+        http::StatusCode,
+        routing::{get, post},
+    };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use openidconnect::core::{CoreJwsSigningAlgorithm, CoreRsaPrivateSigningKey};
+    use openidconnect::{JsonWebKeyId, PrivateSigningKey};
+    use serde_json::json;
+    use socrates_chat_backend::auth::identity::{
+        DISCOVERY_COOLDOWN, GoogleIdentity, Identity, IdentityError, IdentityProvider,
+    };
+
+    fn new_key(kid: &str) -> (String, Arc<CoreRsaPrivateSigningKey>) {
+        use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
+
+        let pem = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
+            .unwrap()
+            .to_pkcs1_pem(LineEnding::LF)
+            .unwrap();
+        let key =
+            CoreRsaPrivateSigningKey::from_pem(&pem, Some(JsonWebKeyId::new(kid.to_string())))
+                .unwrap();
+        (kid.to_string(), Arc::new(key))
+    }
+
+    type Key = Arc<Mutex<Option<(String, Arc<CoreRsaPrivateSigningKey>)>>>;
+
+    /// 本機假 issuer：`up` 為 false 時 discovery 回 503；`hits`、`token_hits` 記錄被打幾次。
+    /// JWKS 公開 `published`，token 端點用 `signer` 簽 ID token。
+    struct Issuer {
+        url: String,
+        /// 假 ID token 帶的 nonce；登入時要用同一個值。
+        nonce: String,
+        up: Arc<AtomicBool>,
+        hits: Arc<AtomicUsize>,
+        token_hits: Arc<AtomicUsize>,
+        published: Key,
+        signer: Key,
+    }
+
+    impl Issuer {
+        fn rotate_to(&self, kid: &str) {
+            let key = new_key(kid);
+            *self.published.lock().unwrap() = Some(key.clone());
+            *self.signer.lock().unwrap() = Some(key);
+        }
+
+        fn sign_with_unpublished(&self, kid: &str) {
+            *self.signer.lock().unwrap() = Some(new_key(kid));
+        }
+    }
+
+    fn id_token(issuer: &str, nonce: &str, kid: &str, key: &CoreRsaPrivateSigningKey) -> String {
+        let header = json!({"alg": "RS256", "kid": kid}).to_string();
+        let claims = json!({
+            "iss": issuer,
+            "sub": "synthetic-subject",
+            "aud": "synthetic-client-id",
+            "exp": 9_999_999_999u64,
+            "iat": 1_700_000_000u64,
+            "nonce": nonce,
+            "email": "rotation@example.com",
+            "email_verified": true
+        })
+        .to_string();
+        let message = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header),
+            URL_SAFE_NO_PAD.encode(claims)
+        );
+        let signature = key
+            .sign(
+                &CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256,
+                message.as_bytes(),
+            )
+            .unwrap();
+        format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    async fn fake_issuer(up: bool) -> Issuer {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let up = Arc::new(AtomicBool::new(up));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let metadata = json!({
+            "issuer": url,
+            "authorization_endpoint": format!("{url}/auth"),
+            "token_endpoint": format!("{url}/token"),
+            "jwks_uri": format!("{url}/jwks"),
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"]
+        });
+        let (is_up, count) = (up.clone(), hits.clone());
+        let token_hits = Arc::new(AtomicUsize::new(0));
+        let published = Key::default();
+        let signer = Key::default();
+        let (jwks_key, token_key) = (published.clone(), signer.clone());
+        let (token_count, token_issuer) = (token_hits.clone(), url.clone());
+        let nonce = format!("synthetic-nonce-{}", uuid::Uuid::new_v4());
+        let token_nonce = nonce.clone();
+        let app = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let ok = is_up.load(Ordering::SeqCst);
+                    let metadata = metadata.clone();
+                    async move {
+                        if ok {
+                            Ok(Json(metadata))
+                        } else {
+                            Err(StatusCode::SERVICE_UNAVAILABLE)
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                get(move || {
+                    let keys: Vec<_> = jwks_key
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(_, key)| key.as_verification_key())
+                        .collect();
+                    async move { Json(json!({"keys": keys})) }
+                }),
+            )
+            .route(
+                "/token",
+                post(move || {
+                    token_count.fetch_add(1, Ordering::SeqCst);
+                    let (kid, key) = token_key.lock().unwrap().clone().unwrap();
+                    let id_token = id_token(&token_issuer, &token_nonce, &kid, &key);
+                    async move {
+                        Json(json!({
+                            "access_token": "synthetic-access-token",
+                            "token_type": "Bearer",
+                            "id_token": id_token
+                        }))
+                    }
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Issuer {
+            url,
+            nonce,
+            up,
+            hits,
+            token_hits,
+            published,
+            signer,
+        }
+    }
+
+    fn provider(issuer: &Issuer, cooldown: Duration) -> GoogleIdentity {
+        GoogleIdentity::new(
+            "synthetic-client-id",
+            "synthetic-client-secret",
+            "https://app.test/api/auth/google/callback",
+        )
+        .unwrap()
+        .with_test_issuer(&issuer.url, cooldown)
+        .unwrap()
+    }
+
+    async fn finish(google: &GoogleIdentity, issuer: &Issuer) -> Result<Identity, IdentityError> {
+        google
+            .finish("synthetic-code", &issuer.nonce, "verifier")
+            .await
+    }
+
+    #[tokio::test]
+    async fn discovery_is_not_attempted_until_first_use_and_is_then_cached() {
+        let issuer = fake_issuer(true).await;
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 0);
+
+        let first = google.start().await.unwrap();
+        assert!(first.url.starts_with(&format!("{}/auth?", issuer.url)));
+        google.start().await.unwrap();
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn discovery_failure_is_retried_once_the_issuer_recovers() {
+        let issuer = fake_issuer(false).await;
+        let google = provider(&issuer, Duration::ZERO);
+        assert!(google.start().await.is_err());
+        assert!(finish(&google, &issuer).await.is_err());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(google.start().await.is_ok());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn logins_during_the_cooldown_fail_without_calling_the_issuer_again() {
+        let issuer = fake_issuer(false).await;
+        let google = provider(&issuer, Duration::from_secs(3600));
+        let (a, b, c) = tokio::join!(google.start(), google.start(), google.start());
+        assert!(a.is_err() && b.is_err() && c.is_err());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(google.start().await.is_err());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn rotated_signing_keys_are_refetched_without_exchanging_the_code_again() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        let identity = finish(&google, &issuer).await.unwrap();
+        assert_eq!(identity.sub, "synthetic-subject");
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_logins_after_a_rotation_refetch_once() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        let (a, b, c) = tokio::join!(
+            finish(&google, &issuer),
+            finish(&google, &issuer),
+            finish(&google, &issuer)
+        );
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_signature_no_published_key_matches_is_rejected_after_one_refetch() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, DISCOVERY_COOLDOWN);
+        google.start().await.unwrap();
+
+        issuer.sign_with_unpublished("key-x");
+        assert!(finish(&google, &issuer).await.is_err());
+        assert_eq!(issuer.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(issuer.token_hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_refetch_keeps_the_cached_keys_and_is_retried_later() {
+        let issuer = fake_issuer(true).await;
+        issuer.rotate_to("key-a");
+        let google = provider(&issuer, Duration::ZERO);
+        finish(&google, &issuer).await.unwrap();
+
+        issuer.rotate_to("key-b");
+        issuer.up.store(false, Ordering::SeqCst);
+        assert!(finish(&google, &issuer).await.is_err());
+        assert!(google.start().await.is_ok());
+
+        issuer.up.store(true, Ordering::SeqCst);
+        assert!(finish(&google, &issuer).await.is_ok());
+    }
+}

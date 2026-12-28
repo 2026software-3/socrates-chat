@@ -1,8 +1,6 @@
 //! 稽核日誌只記操作者、動作與公告編號，不記公告內文。
 
 mod maintenance;
-#[cfg(test)]
-mod tests;
 mod translation;
 
 use axum::{
@@ -29,6 +27,8 @@ pub(crate) use maintenance::{
     __path_get_maintenance, __path_set_maintenance, blocks_login, get_maintenance, set_maintenance,
 };
 pub use maintenance::{MAINTENANCE_ERROR, MaintenanceFlag};
+#[doc(hidden)]
+pub use translation::RetryGuard;
 pub use translation::{
     RetryJobs, resume_pending_translations, retry_pending_translation, schedule_retry,
 };

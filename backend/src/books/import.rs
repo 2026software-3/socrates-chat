@@ -357,23 +357,3 @@ pub async fn import_csv(
     job.rollback().await?;
     Ok(report)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn csv_accepts_bom_quotes_and_multiline_description() {
-        let rows = parse_csv(
-            "\u{feff}title,description\r\n\"Synthetic, book\",\"line one\nline \"\"two\"\"\"\r\n",
-        );
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].line, 2);
-        assert_eq!(
-            rows[1].fields,
-            Ok(vec![
-                "Synthetic, book".into(),
-                "line one\nline \"two\"".into()
-            ])
-        );
-    }
-}
