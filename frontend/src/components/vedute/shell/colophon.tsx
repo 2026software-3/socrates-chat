@@ -7,13 +7,15 @@ import { SCHOOL } from '../entry/plan'
 
 export type ColophonProps = {
   showReportLink?: boolean
+  /** 重播首次使用指引；沒有指引的角色不給，「使用說明」就不顯示。 */
+  onOpenGuide?: () => void
   className?: string
 }
 
 const COLOPHON_ACTION_CLASS =
   'type-note inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-ink no-underline hover:text-chalk hover:underline hover:decoration-chalk hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk'
 
-export function Colophon({ showReportLink = false, className }: ColophonProps) {
+export function Colophon({ showReportLink = false, onOpenGuide, className }: ColophonProps) {
   const { lang, t } = useI18n()
 
   function handleComingSoon() {
@@ -22,6 +24,7 @@ export function Colophon({ showReportLink = false, className }: ColophonProps) {
 
   return (
     <footer
+      data-guide-shell=""
       className={cn(
         'vedute-colophon mt-auto flex flex-col gap-3.5 bg-paper px-4 pt-5 pb-7 lg:px-10',
         className,
@@ -35,9 +38,11 @@ export function Colophon({ showReportLink = false, className }: ColophonProps) {
         </p>
 
         <nav aria-label={t('shell.colophon.nav')} className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <button type="button" onClick={handleComingSoon} className={COLOPHON_ACTION_CLASS}>
-            {t('shell.colophon.guide')}
-          </button>
+          {onOpenGuide && (
+            <button type="button" onClick={onOpenGuide} className={COLOPHON_ACTION_CLASS}>
+              {t('shell.colophon.guide')}
+            </button>
+          )}
           <button type="button" onClick={handleComingSoon} className={COLOPHON_ACTION_CLASS}>
             {t('shell.colophon.privacy')}
           </button>

@@ -35,6 +35,7 @@ export function TabBar({ role, areas, currentArea, sheetOpen, onOpenSheet }: Tab
 
   return (
     <nav
+      data-guide-shell="bottom"
       aria-label={t('shell.nav.tabBar')}
       className="vedute-double-rule-t vedute-tabbar fixed inset-x-0 bottom-0 z-25 grid grid-cols-4 bg-paper md:hidden"
     >
