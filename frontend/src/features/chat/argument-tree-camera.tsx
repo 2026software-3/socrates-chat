@@ -7,14 +7,13 @@ import { CardFace, Quote, RelationText } from '@/features/chat/argument-tree-car
 import { cardClass, thoughtOf, turnThought, type Thought } from '@/features/chat/argument-tree-thought'
 import { OliveTree } from '@/features/chat/olive-tree'
 import { buildScene, pathTo, planCards, TURN, type Scene } from '@/features/chat/olive-scene'
-import { dragToPan, nearestCard, useTreeCamera, type CameraPosition } from '@/features/chat/use-tree-camera'
+import { dragToPan, moveByArrow, useTreeCamera, type CameraPosition } from '@/features/chat/use-tree-camera'
 import { useMeasured } from '@/hooks/use-measured'
 import { useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 
 /** 畫面矮於這個高度時，原句先顯示兩行，留位置給下一層。 */
 const SHORT_VIEW = 560
-const ARROWS: Partial<Record<string, readonly [number, number]>> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }
 
 const matchesBelow = (node: KeyedNode, lens: Lens): number =>
   node.children.reduce((sum, child) => sum + Number(inLens(child, lens)) + matchesBelow(child, lens), 0)
@@ -75,13 +74,7 @@ export function ArgumentTreeCamera({ tree, labelLang, lens, stops, position, onM
       event.preventDefault()
       return
     }
-    const step = ARROWS[event.key]
-    const from = (event.target as HTMLElement).closest<HTMLElement>('[data-card]')
-    if (!step || !from) return
-    event.preventDefault()
-    const next = nearestCard(from, step)
-    next?.focus({ preventScroll: true })
-    next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    moveByArrow(event)
   }
 
   const at = stops.indexOf(focus)
@@ -121,7 +114,7 @@ export function ArgumentTreeCamera({ tree, labelLang, lens, stops, position, onM
 
   return (
     <div className="-mx-4 flex flex-col border-y border-ink md:mx-0" onKeyDown={onKeyDown}>
-      <div ref={view} role="group" aria-label={t('chat.tree.camera')} data-testid="tree-view" onPointerDown={dragToPan}
+      <div ref={view} role="group" aria-label={t('chat.tree.camera')} data-tree="" data-testid="tree-view" onPointerDown={dragToPan}
         className="relative h-[calc(100svh-19rem)] md:h-[calc(100svh-21rem)] min-h-90 cursor-grab overflow-auto overscroll-x-contain [scrollbar-width:none] active:cursor-grabbing">
         <div className="relative" style={{ width: scene.width, height: scene.height }}>
           <OliveTree scene={scene} />
