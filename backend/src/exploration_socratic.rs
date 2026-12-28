@@ -288,7 +288,7 @@ pub(crate) fn recording(context: &Context) -> String {
 }
 
 /// R3.10 的記帳說明：伺服器算得出來的欄位不再請模型填（`repair::normalize` 補上）。
-const MANAGED_RECORDING_EDITS: [(&str, &str); 4] = [
+const MANAGED_RECORDING_EDITS: [(&str, &str); 6] = [
     (
         "{branch, kind, proposition, evidence, previous_question_id}",
         "{branch, kind, proposition, evidence}",
@@ -302,12 +302,20 @@ const MANAGED_RECORDING_EDITS: [(&str, &str); 4] = [
         "; major_change only for a new direction, a revised position or a critical contradiction (an ordinary answer is not major); context_incomplete.",
         "; context_incomplete.",
     ),
+    (
+        "when they restate the same line in corrected or narrowed form.",
+        "only when they say the recorded position itself was wrong. A condition, an exception or an answer about one case is an event on the line, with no branch operation: the position still holds.",
+    ),
+    (
+        "UPDATE {branch, proposition, label, evidence} only to clarify the same position, never to replace it with another criterion.",
+        "Do not use UPDATE.",
+    ),
 ];
 const PROGRESS_START: &str = "progress_class is the highest class";
 const PROGRESS_END: &str = "when events is empty; ";
 
 /// 學生只回「前者」「可以」時，命題要寫出選中或同意的內容；沒選的選項不是學生的想法。
-const SHORT_ANSWERS: &str = "When the student only points at an option you offered (\"the former\", \"the second one\", 「前者」), the proposition states the chosen option in full and the evidence stays the student's own words. An option they did not choose is never their view. If it is unclear which one they chose, record no event. The same holds for a bare yes or no (「可以」, 「不行」, 「對」): the proposition says what they accept or reject, including the case you asked about (「為了自己省麻煩而說謊，不可以」), never just the bare word. An exception or an answer about one case is not a new position that replaces the line.";
+const SHORT_ANSWERS: &str = "When the student only points at an option you offered (\"the former\", \"the second one\", 「前者」), the proposition states the chosen option in full and the evidence stays the student's own words. An option they did not choose is never their view. If it is unclear which one they chose, record no event. The same holds for a bare yes or no (「可以」, 「不行」, 「對」): the proposition says what they accept or reject, including the case you asked about (「為了自己省麻煩而說謊，不可以」), never just the bare word.";
 
 fn managed(recording: &str, evidence_links: bool) -> String {
     let mut text = apply_edits(

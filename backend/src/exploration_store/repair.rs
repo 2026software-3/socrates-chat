@@ -516,11 +516,15 @@ impl Work {
             && !normalize::has_question_mark(&self.reply)
     }
 
-    /// When only the question of the reply is in doubt, a second recording that cannot be used
-    /// must not cost the student's evidence: the first one is kept without that question.
+    /// When only the question of the reply or a change of a claim is in doubt, a second recording
+    /// that cannot be used must not cost the student's evidence: the first one is kept without it.
     fn unless_confirmed(&self, c: &Context, answer: Option<&Value>) -> Option<Value> {
         if self.base_revision != c.registry.revision as i64
-            || !(self.question_unclear() || self.initial_reason == UNRECORDED_REQUEST)
+            || !(self.question_unclear()
+                || matches!(
+                    self.initial_reason.as_str(),
+                    UNRECORDED_REQUEST | CLAIM_CHANGED
+                ))
         {
             return None;
         }
@@ -540,7 +544,12 @@ impl Work {
         if answer.is_some_and(|v| accepted(v, Origin::Rebuilt)) {
             return None;
         }
-        let first = normalize::without_question(&self.original_batch.as_ref()?.0)?;
+        let original = &self.original_batch.as_ref()?.0;
+        let first = if self.initial_reason == CLAIM_CHANGED {
+            normalize::keep_claims(original, &c.student_text).0
+        } else {
+            normalize::without_question(original)?
+        };
         accepted(&first, Origin::Patched).then_some(first)
     }
 
@@ -558,6 +567,11 @@ impl Work {
         let mut schema = crate::exploration_structured::reply_schema(false).schema;
         policy::constrain(&mut schema, &socratic::ledger(context));
         slim(&mut schema, context);
+        let exploration = &mut schema["properties"]["exploration"];
+        exploration["properties"]["taken_back"] = json!({"type":["string","null"]});
+        if let Some(required) = exploration["required"].as_array_mut() {
+            required.push("taken_back".into());
+        }
         let system = format!(
             "R3 ledger repair v1. Return ONLY the exploration object as JSON. \
              The delivered reply is immutable. Never answer the student or add a question. \
@@ -568,13 +582,15 @@ impl Work {
              only matching open debts on the same branch. Never fabricate a link or fact. \
              If evidence is insufficient, mark context_incomplete=true. \
              next_question must reflect the actual delivered question or request, null if absent. \
-             When the student corrects a line or adds an exception or condition, use REVISE: \
-             write the whole claim, what still holds together with the change, and list in \
-             invalidate_events every active event of that line that the message takes back. \
-             An exception, a condition or an answer about one case does not end a position: \
-             never use supersedes, RETRACT or MERGE for it. Use those only when the student \
-             says the earlier position no longer holds. \
-             UPDATE must keep the claim of the line word for word. \
+             The claims and events in LEDGER stay as they are unless the student takes one back. \
+             An exception, a condition or an answer about one case takes nothing back: record it \
+             as an event on the line, with no branch operation. \
+             taken_back: the exact words of student_text that say an earlier position is no \
+             longer the student's (「我改變想法了，其實不該負責」), otherwise null. \
+             「可以負責」 followed by 「被逼的就不用負責」 is null: both hold. \
+             Only when taken_back is not null may you use REVISE, RETRACT or supersedes, with the \
+             new position as a CORE_CLAIM event; REVISE then lists in invalidate_events every \
+             event the student takes back. \
              Never use the same evidence for two events. \
              Follow the recording rules below for the already delivered reply.\n{}\nSchema: {}",
             socratic::managed_recording(context),
@@ -777,7 +793,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
     }
     // Repairs start from the same normalised copy that validation rejected. The job row and
     // the audit keep the original.
-    let normalized = match job.original_batch.as_mut() {
+    let mut normalized = match job.original_batch.as_mut() {
         Some(Json(raw)) if job.base_revision == c.registry.revision as i64 => {
             let n = normalize::normalize(raw, &c);
             *raw = n.value;
@@ -877,13 +893,19 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
                         }
                     } else {
                         method = REBUILD;
-                        fixed = Some(answer);
+                        let (kept, changes) = normalize::keep_claims(&answer, &job.student);
+                        normalized.extend(changes);
+                        fixed = Some(kept);
                     }
                 }
             }
             if let Some(first) = job.unless_confirmed(&c, fixed.as_ref()) {
                 fixed = Some(first);
-                method = "question_unconfirmed";
+                method = if job.initial_reason == CLAIM_CHANGED {
+                    "claim_kept"
+                } else {
+                    "question_unconfirmed"
+                };
             }
             // Do not turn an invalid patch into an unrelated missing_metadata diagnosis.
             if fixed.is_none() && job.scope(&c).is_some() {
