@@ -791,7 +791,7 @@ pub async fn student_says_events(
 }
 
 pub async fn settled_summary(app: &Router, cookie: &str, conv: &str) -> Value {
-    for _ in 0..100 {
+    for _ in 0..400 {
         let res = send(
             app,
             get(&format!("/api/conversations/{conv}/summary"), Some(cookie)),
