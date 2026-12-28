@@ -40,6 +40,13 @@ test.describe('dialogue portrait', () => {
     await expect(image).toHaveAttribute('src', /^data:image\/png/, { timeout: 20000 })
     await expect(portrait.locator('canvas')).toHaveCount(0)
     const first = await image.getAttribute('src')
+    const reads = requests.filter(path => path === '/api/outfits').length
+    expect(reads).toBeGreaterThan(0)
+    await page.setViewportSize({ width: 768, height: 1024 })
+    await expect(portrait).toBeHidden()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(image).toBeVisible()
+    expect(requests.filter(path => path === '/api/outfits')).toHaveLength(reads)
     await page.evaluate(() => {
       sessionStorage.setItem('dialogue-end', 'ended')
       sessionStorage.setItem('socrates:e2e-outfits', JSON.stringify([1, 2, 3].map(number => ({

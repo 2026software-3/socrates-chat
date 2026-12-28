@@ -280,7 +280,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
                 <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
               </aside>
             )}
-            {desktop && <DialoguePortrait />}
+            <DialoguePortrait desktop={desktop} />
           </div>
         </header>
 

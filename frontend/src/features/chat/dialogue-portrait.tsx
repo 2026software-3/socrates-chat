@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import still from '@/assets/companion-default-dialogue.webp'
 import { loadView } from '@/components/vedute/companion/load-view'
 import type { Outfit } from '@/components/vedute/companion/parts-index'
@@ -25,8 +26,12 @@ async function loadPortrait(path: string, signal: AbortSignal) {
   }
 }
 
-export function DialoguePortrait() {
-  const { data: image, loading } = useServerResource('/api/outfits', loadPortrait)
+export function DialoguePortrait({ desktop }: { desktop: boolean }) {
+  // Keep the still for this conversation across resizes, including full-page screenshots.
+  const [started, setStarted] = useState(desktop)
+  if (desktop && !started) setStarted(true)
+  const { data: image, loading } = useServerResource(started ? '/api/outfits' : null, loadPortrait)
+  if (!desktop) return null
 
   return (
     <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
