@@ -36,6 +36,23 @@ it.each(['pointerdown', 'wheel', 'touchstart'])('gives way as soon as the studen
   expect(view.scrollTop).toBe(stopped)
 })
 
+it.each(['ArrowUp', 'Tab', 'PageDown'])('gives way when the student moves on with the keyboard (%s)', (key) => {
+  flyTo(view, 0, 300)
+  vi.advanceTimersByTime(200)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key }))
+  const stopped = view.scrollTop
+  vi.advanceTimersByTime(1000)
+  expect(view.scrollTop).toBe(stopped)
+})
+
+it('keeps moving when a key does not move anything', () => {
+  flyTo(view, 0, 300)
+  vi.advanceTimersByTime(200)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }))
+  vi.advanceTimersByTime(1000)
+  expect(view.scrollTop).toBe(300)
+})
+
 it('can be stopped, so two moves never fight', () => {
   const stop = flyTo(view, 0, 300)
   vi.advanceTimersByTime(100)

@@ -88,6 +88,7 @@ test('arrow keys move between thoughts and Enter grows the next level', async ({
 })
 
 test('a tree with 150 thoughts, 30 side by side and 15 levels deep stays usable', async ({ page }) => {
+  test.slow() // 要走過 15 層再走回來，步驟比其他測試多
   await page.goto('/conversations/dialogue-tree-large/argument-tree')
   await expect(page.locator('button[data-card]')).toHaveCount(31)
   await card(page, '第 1 個理由，而且說明寫得比較長，會換成好幾行').click()
@@ -127,6 +128,36 @@ test('the camera glides, and gives way when the student moves it', async ({ page
   const stopped = await glide(true)
   expect(new Set(stopped.slice(-20)).size).toBe(1)
   expect(Math.abs(stopped.at(-1)! - start)).toBeGreaterThan(20)
+})
+
+test('an arrow key takes over from a gliding camera and the chosen thought stays in view', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/conversations/dialogue-shift/argument-tree')
+  await page.getByRole('button', { name: '看起初的主張' }).click()
+  await expect(card(page, '原本主張拉桿')).toBeInViewport({ ratio: 1 })
+  // 鏡頭往上移到一半時按方向鍵，之後等到捲動位置連續 60 格不變
+  const interrupted = await view(page).evaluate((element) => new Promise<boolean>((resolve) => {
+    const seen = new Set<number>()
+    let pressed = false
+    let still = 0
+    let last = -1
+    const watch = () => {
+      seen.add(element.scrollTop)
+      if (!pressed && seen.size === 4) {
+        pressed = true
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      }
+      still = element.scrollTop === last ? still + 1 : 0
+      last = element.scrollTop
+      if (still < 60) requestAnimationFrame(watch)
+      else resolve(pressed)
+    }
+    requestAnimationFrame(watch)
+    ;[...document.querySelectorAll('button')].find((button) => button.textContent?.includes('回到目前的主張'))!.click()
+  }))
+  expect(interrupted).toBe(true)
+  await expect(card(page, '目前主張不拉桿')).not.toBeFocused()
+  await expect(page.locator('button[data-card]:focus')).toBeInViewport({ ratio: 0.9 })
 })
 
 test('a saved argument tree has its own page, survives a reload and leads back to the summary', async ({ page }) => {
