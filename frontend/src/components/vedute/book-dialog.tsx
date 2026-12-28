@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useCallback, useRef, type ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
 
 /** 視窗最下方的按鈕列：內容再長也固定看得到。要放在內容的最後。 */
@@ -8,6 +8,31 @@ export function BookDialogActions({ children }: { children: ReactNode }) {
       {children}
     </div>
   )
+}
+
+/**
+ * 手機鍵盤只縮小 visual viewport，fixed 元素仍以整個版面定位，視窗底部會被鍵盤蓋住。
+ * 鍵盤開著時把視窗限制在看得見的範圍內，並讓正在輸入的欄位留在畫面上。
+ */
+function keepAboveKeyboard(content: HTMLElement) {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const fit = () => {
+    // 雙指放大也會縮小 visual viewport，那不是鍵盤
+    if (viewport.scale > 1.01) return
+    const covered = document.documentElement.clientHeight - viewport.height > 1
+    content.style.top = covered ? `${viewport.offsetTop + viewport.height / 2}px` : ''
+    content.style.maxHeight = covered ? `${viewport.height}px` : ''
+    const focused = document.activeElement
+    if (covered && focused !== content && content.contains(focused)) focused?.scrollIntoView({ block: 'nearest' })
+  }
+  fit()
+  viewport.addEventListener('resize', fit)
+  viewport.addEventListener('scroll', fit)
+  return () => {
+    viewport.removeEventListener('resize', fit)
+    viewport.removeEventListener('scroll', fit)
+  }
 }
 
 export function BookDialog({
@@ -22,6 +47,7 @@ export function BookDialog({
   children: ReactNode
 }) {
   const opener = useRef<HTMLElement | null>(null)
+  const contentRef = useCallback((content: HTMLElement | null) => (content ? keepAboveKeyboard(content) : undefined), [])
   return (
     <Dialog.Root
       open
@@ -32,6 +58,7 @@ export function BookDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/48" />
         <Dialog.Content
+          ref={contentRef}
           className="fixed inset-x-3 top-1/2 z-50 mx-auto flex max-h-svh max-w-3xl -translate-y-1/2 flex-col gap-4 overflow-auto rounded-sm border border-ink bg-surface p-4 text-ink wrap-anywhere outline-none md:inset-x-6 md:p-7"
           onOpenAutoFocus={() => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null

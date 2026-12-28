@@ -2,12 +2,10 @@ import { TopicBooksDialog } from '@/features/books/book-list'
 import { Ban, BookOpen, ChartNoAxesCombined, CircleCheck, Pencil } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { Page } from '@/components/page'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert as VeduteAlert } from '@/components/vedute/alert'
+import { BookDialog, BookDialogActions } from '@/components/vedute/book-dialog'
 import { Button as VeduteButton } from '@/components/vedute/button'
 import { DirectoryRow, DirectoryRowSkeleton } from '@/components/vedute/directory-row'
 import { Field } from '@/components/vedute/field'
@@ -58,7 +56,7 @@ function TopicForm({
   submitLabel: string
   pendingLabel: string
   onSubmit: (v: TopicInput) => Promise<void>
-  onCancel?: () => void
+  onCancel: () => void
 }) {
   const t = useT()
   const [v, setV] = useState(initial)
@@ -109,11 +107,13 @@ function TopicForm({
   }
 
   return (
-    <form onSubmit={submit} className="min-w-0 space-y-3" noValidate>
+    <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
+      <div className="space-y-3 **:scroll-mb-24">
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-title`}>{t('admin.topics.titleLabel')}</Label>
         <Input
           id={`${idPrefix}-title`}
+          className="h-11"
           value={v.title}
           required
           aria-invalid={error ? true : undefined}
@@ -129,7 +129,7 @@ function TopicForm({
           {fields.filter((field) => !field.changed).map((field, index) => (
             <label key={index} className="block">
               {field.source}
-              <Input aria-label={`${language} — ${field.source}`}
+              <Input className="h-11" aria-label={`${language} — ${field.source}`}
                 placeholder={t('admin.topics.pendingTranslation')}
                 value={v.translations?.[language]?.[field.key] ?? ''}
                 onChange={(e) => setV({ ...v, translations: { ...v.translations,
@@ -141,23 +141,14 @@ function TopicForm({
           ))}
         </fieldset>
       ))}
-      <div aria-live="polite">
-        {error ? (
-          <Alert variant="destructive" role="alert">
-            <AlertTitle>{errorText(t, error)}</AlertTitle>
-          </Alert>
-        ) : null}
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" disabled={pending || !v.title.trim()}>
-          {pending ? pendingLabel : submitLabel}
-        </Button>
-        {onCancel ? (
-          <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-        ) : null}
-      </div>
+      <BookDialogActions>
+        <div aria-live="polite" className="w-full empty:hidden">
+          {error ? <VeduteAlert kind="error">{errorText(t, error)}</VeduteAlert> : null}
+        </div>
+        <VeduteButton variant="quiet" disabled={pending} onClick={onCancel}>{t('common.cancel')}</VeduteButton>
+        <VeduteButton type="submit" disabled={pending || !v.title.trim()}>{pending ? pendingLabel : submitLabel}</VeduteButton>
+      </BookDialogActions>
     </form>
   )
 }
@@ -400,12 +391,8 @@ export function TopicsPage() {
         ) : null}
       </div>
 
-      <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t('admin.topics.create')}</DialogTitle>
-            <DialogDescription>{t('admin.topics.createDesc')}</DialogDescription>
-          </DialogHeader>
+      {creating ? (
+        <BookDialog title={t('admin.topics.create')} description={t('admin.topics.createDesc')} close={() => setCreating(false)}>
           <TopicForm
             idPrefix="create"
             initial={{ title: '', questions: [] }}
@@ -414,8 +401,8 @@ export function TopicsPage() {
             onSubmit={create}
             onCancel={() => setCreating(false)}
           />
-        </DialogContent>
-      </Dialog>
+        </BookDialog>
+      ) : null}
 
       {confirming ? (
         <ConfirmDialog
@@ -444,25 +431,18 @@ export function TopicsPage() {
 
       {reviewing ? <TopicDimensionsDialog key={reviewing.id} topic={reviewing} close={() => setReviewing(undefined)} /> : null}
 
-      <Dialog open={editing !== undefined} onOpenChange={(o) => !o && setEditing(undefined)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>{t('admin.topics.editTitle')}</DialogTitle>
-            <DialogDescription>{t('admin.topics.editDesc')}</DialogDescription>
-          </DialogHeader>
-          {editing ? (
-            <TopicForm
-              key={editing.id}
-              idPrefix="edit"
-              initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
-              submitLabel={t('common.save')}
-              pendingLabel={t('admin.topics.saving')}
-              onSubmit={(v) => edit(editing, v)}
-              onCancel={() => setEditing(undefined)}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {editing ? (
+        <BookDialog key={editing.id} title={t('admin.topics.editTitle')} description={t('admin.topics.editDesc')} close={() => setEditing(undefined)}>
+          <TopicForm
+            idPrefix="edit"
+            initial={{ title: editing.title, questions: editing.guiding_questions ?? [], translations: editing.translations }}
+            submitLabel={t('common.save')}
+            pendingLabel={t('admin.topics.saving')}
+            onSubmit={(v) => edit(editing, v)}
+            onCancel={() => setEditing(undefined)}
+          />
+        </BookDialog>
+      ) : null}
       <Toast notification={notification} dismissLabel={t('admin.topics.dismissToast')} onDismiss={(id) => {
         setNotification((current) => current?.id === id ? null : current)
       }} />
