@@ -56,7 +56,9 @@ describe('TranscriptPage', () => {
     expect(within(items[1]!).getByText('為什麼五個人比一個人重要？')).toBeInTheDocument()
     expect(within(items[2]!).getByText('王小明')).toBeInTheDocument()
     expect(within(items[2]!).getByText('因為傷害較少。')).toBeInTheDocument()
-    expect(within(items[2]!).getByText(/語音轉文字/)).toBeInTheDocument()
+    expect(within(items[2]!).getByText('語音轉文字')).toBeInTheDocument()
+    expect(screen.getAllByText('語音轉文字')).toHaveLength(1)
+    expect(screen.queryByText(/／|^文字$/u)).not.toBeInTheDocument()
     expect(screen.getByText(`結束於 ${formatDate(transcript().ended_at, 'zh-TW')}`)).toBeVisible()
   })
 

@@ -85,16 +85,13 @@ function TranscriptInsights({ conversationId }: { conversationId: string }) {
   )
 }
 
-/** E23 的序號與來源保留在共用訊息區塊上方。 */
-function Entry({ message, index, studentName }: { message: Message; index: number; studentName: string }) {
+/** 只有語音輸入的訊息標「語音轉文字」，提醒教師內容可能有辨識錯誤。 */
+function Entry({ message, studentName }: { message: Message; studentName: string }) {
   const t = useT()
   const fromStudent = message.role === 'student'
-  const source = t(message.source === 'text' ? 'teacher.transcript.text' : 'teacher.transcript.voice')
   return (
     <li className={cn('flex min-w-0 flex-col gap-1', fromStudent ? 'items-end' : 'items-stretch')}>
-      <p className="type-note text-ink-soft">
-        {index} ／ {source}
-      </p>
+      {message.source !== 'text' && <p className="type-note text-ink-soft">{t('teacher.transcript.voice')}</p>}
       <DialogueBubble
         speaker={fromStudent ? 'student' : 'socrates'}
         label={fromStudent ? studentName : t('teacher.transcript.ai')}
@@ -167,8 +164,8 @@ export function TranscriptPage() {
           <h2 id="transcript-heading" className="type-h2 text-ink">{t('teacher.transcript.list')}</h2>
           {data.messages.length > 0 ? (
             <ol aria-label={t('teacher.transcript.list')} className="space-y-4">
-              {data.messages.map((message, index) => (
-                <Entry key={message.id} message={message} index={index + 1} studentName={studentName} />
+              {data.messages.map((message) => (
+                <Entry key={message.id} message={message} studentName={studentName} />
               ))}
             </ol>
           ) : (
