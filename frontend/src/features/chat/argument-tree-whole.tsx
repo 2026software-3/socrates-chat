@@ -70,7 +70,9 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
   }
   const showDock = (element: HTMLElement | null) => {
     dock.current = element
-    if (element && byKeyboard.current) element.focus({ preventScroll: true })
+    // 換成另一則原句時，舊的會先卸下，鍵盤標記要留給新的
+    if (!element) return
+    if (byKeyboard.current) element.focus({ preventScroll: true })
     byKeyboard.current = false
   }
   function onKeyDown(event: KeyboardEvent) {

@@ -246,6 +246,11 @@ test.describe('the whole tree', () => {
     await page.keyboard.press('Enter')
     await expect(whole(page).locator('section')).toBeFocused()
     await expectClear(page)
+    // 原句開著時改選另一個想法，焦點同樣移到新的原句
+    await card(page, '主動改變方向，責任就在我身上').focus()
+    await page.keyboard.press('Enter')
+    await expect(card(page, '主動改變方向，責任就在我身上')).toHaveAttribute('aria-expanded', 'true')
+    await expect(whole(page).locator('section')).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(page.locator('button[data-card]:focus')).toHaveAttribute('aria-expanded', 'false')
     await expect(whole(page).locator('section')).toHaveCount(0)
