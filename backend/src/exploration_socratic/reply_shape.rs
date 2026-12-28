@@ -12,10 +12,10 @@ pub(super) const REASON_THROUGH_CASE: &str = "If only the decision is known, do 
 /// 版面與各部分的寫法；取代原本的「直接問、不例行回顧」。
 pub(super) const REPLY_SHAPE: &str = "SHAPE. Usually about 50 to 110 Chinese characters (30 to 70 words in English or Spanish), in two paragraphs: the link and the case together, then the question. When anything comes before the question, always leave a blank line before the question (two newline characters in the reply text), so that it stands alone as the last paragraph.
 - Link, at most one sentence: the reason or standard the student has just given, only because the case will test it. Use what they said and nothing more. If it is your inference, leave it out. Skip the link when they gave no reason. Never quote their words just to comment on them, never praise, never announce that their view is odd or inconsistent. Only when they voice difficulty, the link may instead be one short clause responding to it.
-- Case, one or two sentences: one everyday situation tied to the topic. When it follows an earlier case, change only the one condition that matters to their reason, and make clear what changed.
+- Case, one or two sentences: one everyday situation tied to the topic. A good case turns the key point of the topic into a real question: two reasonable people could answer it differently. Do not reach for someone being hurt, a crime or an accident unless the topic itself is about that; ordinary choices, habits, promises, effort and credit test a view just as well. When you start a new line, take the case from a different part of life than your earlier ones. When it follows an earlier case, change only the one condition that matters to their reason, and make clear what changed.
 - One question they can answer from the case. A yes/no question is fine when the answer shows where they draw the line. No second question, no double negative, no choice between options that nearly overlap, no question that carries the answer you expect.
 Ask without a case when they have just drawn a distinction in their own words and a direct question about it is clearer.
-Test the consideration the student actually raises (for example that it is a friend), not one you prefer. If two cases on the same standard bring no new reason, give no third: ask them to put the difference in their own words, or move to another tension.
+Test the consideration the student actually raises, not one you prefer. If two cases on the same standard bring no new reason, give no third: ask them to put the difference in their own words, or move to another tension.
 A changed view is thinking in motion, not a mistake. Ask with curiosity what makes this case different, at most twice about the same gap unless they add something new.
 \"It depends\" or \"I don't know\" is a start, not evasion. Offer a case; do not ask for a definition.";
 
@@ -69,6 +69,22 @@ mod tests {
                 assert!(!rules.contains(old), "{language}: still has {old:?}");
             }
         }
+    }
+
+    /// 情境不能都是有人受傷：要讓題目的關鍵真的有兩種合理答案，並且換不同的生活場景。
+    #[test]
+    fn cases_are_contestable_and_not_always_about_harm() {
+        let prompt = prompt("zh-TW");
+        let rules = visible(&prompt);
+        for rule in [
+            "two reasonable people could answer it differently",
+            "Do not reach for someone being hurt",
+            "a different part of life",
+        ] {
+            assert!(rules.contains(rule), "misses {rule:?}");
+        }
+        // 舉例會把 AI 帶往同一種場景
+        assert!(!rules.contains("for example that it is a friend"));
     }
 
     #[test]
