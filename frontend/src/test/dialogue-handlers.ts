@@ -82,6 +82,15 @@ const largeTree = {
     i === 0 ? chain(14) : Array.from({ length: i <= 18 ? 4 : i <= 29 ? 3 : 0 }, (_, j) => thought('precision', 'precision', `補充 ${i + 1}-${j + 1}`, 2, shiftQuote)))) },
 }
 
+// 對話很長、想法很多：確認能捲到很後面的回合，也能捲回清單下方的想法
+const longTree = {
+  topic_id: 'TREE', title: '電車難題', node_count: 16, review_status: 'unreviewed',
+  root: { ...treeRoot, children: [
+    ...Array.from({ length: 14 }, (_, i) => thought('premise', 'support', `第 ${i + 1} 個理由`, 1, '我會嘗試減少受傷的人數。')),
+    thought('premise', 'support', '後來才說的理由', 14, '我也會考慮是誰做出了選擇。'),
+  ] },
+}
+
 function stream(signal: AbortSignal, scenario: string, sent?: ReturnType<typeof makeMessage>) {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -130,7 +139,7 @@ export const dialogueHandlers = [
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
     const messages = scenario === 'alignment' ? alignmentMessages
-      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'tree-empty' ? initialMessages.slice(0, 1) : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'tree-empty' ? initialMessages.slice(0, 1) : scenario === 'long' || scenario === 'tree-long' ? history : scenario === 'wrap' ? history.slice(0, 38)
       : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
     const ended = scenario === 'shift' || scenario.startsWith('tree-') || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
@@ -152,8 +161,8 @@ export const dialogueHandlers = [
     }, messages))
   }),
   http.get('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => HttpResponse.json({
-    status: params.state === 'single' || params.state === 'large' ? 'ready' : params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
-    tree: params.state === 'single' ? { topic_id: 'TREE', title: '電車難題', node_count: 1, review_status: 'unreviewed', root: { ...treeRoot, children: [] } } : params.state === 'large' ? largeTree : null,
+    status: ['single', 'large', 'long'].includes(String(params.state)) ? 'ready' : params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
+    tree: params.state === 'single' ? { topic_id: 'TREE', title: '電車難題', node_count: 1, review_status: 'unreviewed', root: { ...treeRoot, children: [] } } : params.state === 'large' ? largeTree : params.state === 'long' ? longTree : null,
     prompt_version: null, completed_at: null,
   })),
   http.post('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => {
