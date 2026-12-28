@@ -21,9 +21,10 @@ pub(super) const RETENTION_DAYS: i64 = 30;
 const RECENT_EVENTS: usize = 10;
 const MAX_PENDING_EVENTS: usize = 100;
 
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Status {
+pub enum Status {
     #[default]
     Checking,
     NoData,
@@ -31,10 +32,11 @@ pub(super) enum Status {
     Unhealthy,
 }
 
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
-pub(super) enum ServiceFailure {
+pub enum ServiceFailure {
     ConnectionFailed,
     Timeout,
     #[serde(rename = "non_2xx")]
@@ -42,53 +44,60 @@ pub(super) enum ServiceFailure {
     Non2xx,
 }
 
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
-pub(super) enum EventStatus {
+pub enum EventStatus {
     Healthy,
     Unhealthy,
 }
 
+#[doc(hidden)]
 #[derive(Clone, FromRow, Serialize, ToSchema)]
-pub(super) struct StatusEvent {
+pub struct StatusEvent {
     #[serde(skip)]
-    pub(super) service_name: String,
-    pub(super) status: EventStatus,
-    pub(super) occurred_at: DateTime<Utc>,
-    pub(super) failure: Option<ServiceFailure>,
+    pub service_name: String,
+    pub status: EventStatus,
+    pub occurred_at: DateTime<Utc>,
+    pub failure: Option<ServiceFailure>,
 }
 
+#[doc(hidden)]
 #[derive(Clone, Default, Serialize, ToSchema)]
-pub(super) struct CurrentStatus {
-    pub(super) status: Status,
-    pub(super) failure: Option<ServiceFailure>,
+pub struct CurrentStatus {
+    pub status: Status,
+    pub failure: Option<ServiceFailure>,
     response_time_ms: Option<u64>,
     checked_at: Option<DateTime<Utc>>,
     last_healthy_at: Option<DateTime<Utc>>,
-    pub(super) status_since: Option<DateTime<Utc>>,
+    pub status_since: Option<DateTime<Utc>>,
 }
 
+#[doc(hidden)]
 #[derive(Default)]
-pub(super) struct ProbeState {
-    pub(super) current: CurrentStatus,
+pub struct ProbeState {
+    pub current: CurrentStatus,
     consecutive_failures: u8,
     first_failure_at: Option<DateTime<Utc>>,
 }
 
+#[doc(hidden)]
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Trigger {
+pub enum Trigger {
     Scheduled,
     Manual,
 }
 
-pub(super) struct ProbeResult {
-    pub(super) failure: Option<ServiceFailure>,
-    pub(super) response_time_ms: Option<u64>,
+#[doc(hidden)]
+pub struct ProbeResult {
+    pub failure: Option<ServiceFailure>,
+    pub response_time_ms: Option<u64>,
 }
 
 impl ProbeState {
-    pub(super) fn observe(&mut self, result: ProbeResult, at: DateTime<Utc>, trigger: Trigger) {
+    #[doc(hidden)]
+    pub fn observe(&mut self, result: ProbeResult, at: DateTime<Utc>, trigger: Trigger) {
         self.current.checked_at = Some(at);
         self.current.response_time_ms = result.response_time_ms;
         let next = if result.failure.is_none() {
@@ -117,7 +126,8 @@ impl ProbeState {
         self.current.failure = result.failure.filter(|_| next == Status::Unhealthy);
     }
 
-    pub(super) fn event(&self, name: &str) -> Option<StatusEvent> {
+    #[doc(hidden)]
+    pub fn event(&self, name: &str) -> Option<StatusEvent> {
         let status = match self.current.status {
             Status::Healthy if self.consecutive_failures == 0 => EventStatus::Healthy,
             Status::Unhealthy => EventStatus::Unhealthy,
@@ -192,8 +202,9 @@ pub(crate) struct ServiceView {
 }
 
 /// 周邊服務的狀態摘要（不含資料庫）。
+#[doc(hidden)]
 #[derive(Default, Serialize, ToSchema)]
-pub(crate) struct ServiceSummary {
+pub struct ServiceSummary {
     pub total: u32,
     pub healthy: u32,
     pub unhealthy: u32,
@@ -206,7 +217,8 @@ pub(super) struct Rows {
     pub(super) history_available: bool,
 }
 
-pub(crate) struct Monitor {
+#[doc(hidden)]
+pub struct Monitor {
     http: Client,
     pub(super) services: Vec<Service>,
     voice: std::sync::Mutex<Vec<Arc<Service>>>,
@@ -214,12 +226,13 @@ pub(crate) struct Monitor {
 }
 
 impl Monitor {
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn new(config: &[MonitoredService]) -> Self {
+    #[doc(hidden)]
+    pub fn new(config: &[MonitoredService]) -> Self {
         Self::with_metrics(config, Arc::default())
     }
 
-    pub(crate) fn with_metrics(
+    #[doc(hidden)]
+    pub fn with_metrics(
         config: &[MonitoredService],
         metrics: Arc<crate::observability::metrics::Metrics>,
     ) -> Self {
@@ -360,7 +373,57 @@ impl Monitor {
         ok
     }
 
-    pub(crate) fn summary(&self) -> ServiceSummary {
+    #[doc(hidden)]
+    pub async fn check_at(&self, index: usize, pool: &PgPool, trigger: Trigger) -> bool {
+        self.check(&self.services[index], pool, trigger).await
+    }
+
+    #[doc(hidden)]
+    pub fn service_current_at(&self, index: usize) -> CurrentStatus {
+        self.services[index].view().current
+    }
+
+    #[doc(hidden)]
+    pub fn service_outbox_empty_at(&self, index: usize) -> bool {
+        lock(&self.services[index].outbox).is_empty()
+    }
+
+    #[doc(hidden)]
+    pub async fn service_rows_status(
+        &self,
+        pool: &PgPool,
+        period_days: i64,
+    ) -> (bool, Vec<Status>) {
+        let rows = self.service_rows(pool, period_days).await;
+        (
+            rows.history_available,
+            rows.views.into_iter().map(|v| v.current.status).collect(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn retain_non_database(&mut self) {
+        self.services.retain(|s| s.name != DATABASE);
+    }
+
+    #[doc(hidden)]
+    pub fn observe_voice_service(
+        &self,
+        service_name: &str,
+        result: ProbeResult,
+        at: DateTime<Utc>,
+        trigger: Trigger,
+    ) {
+        let voice = self.voice_services();
+        let target = voice
+            .iter()
+            .find(|s| s.name == service_name)
+            .expect("voice service exists");
+        lock(&target.state).observe(result, at, trigger);
+    }
+
+    #[doc(hidden)]
+    pub fn summary(&self) -> ServiceSummary {
         let voice = self.voice_services();
         let voice_targets: Vec<&str> = voice
             .iter()
@@ -408,7 +471,8 @@ impl Monitor {
     }
 
     /// 讓即時語音節點（S-19 的 cascade 節點）與語音服務節點（S-19.1 的 ASR／TTS）各有一個監控項目。
-    pub(crate) fn sync_voice(
+    #[doc(hidden)]
+    pub fn sync_voice(
         &self,
         nodes: &[crate::voice::nodes::Node],
         service_nodes: &[crate::voice::service_nodes::ServiceNode],
@@ -498,7 +562,8 @@ impl Monitor {
     }
 }
 
-pub(crate) fn voice_service_name(id: crate::voice::nodes::NodeId) -> String {
+#[doc(hidden)]
+pub fn voice_service_name(id: crate::voice::nodes::NodeId) -> String {
     format!("voice-node:{id}")
 }
 
@@ -542,7 +607,8 @@ async fn rows(services: &[&Service], pool: &PgPool, period_days: i64) -> Rows {
     }
 }
 
-pub(super) async fn run_scheduled_cycle(state: &AppState) {
+#[doc(hidden)]
+pub async fn run_scheduled_cycle(state: &AppState) {
     crate::observability::telemetry::in_component_span(
         "background_job",
         "service_monitor_cycle",
@@ -589,7 +655,8 @@ pub fn spawn(state: &AppState) {
     });
 }
 
-pub(super) async fn record_event(pool: &PgPool, event: StatusEvent) -> Result<(), sqlx::Error> {
+#[doc(hidden)]
+pub async fn record_event(pool: &PgPool, event: StatusEvent) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     // Serialize the read/insert across processes. The text prefix namespaces the advisory lock.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('service-status:' || $1, 0))")
@@ -612,7 +679,8 @@ pub(super) async fn record_event(pool: &PgPool, event: StatusEvent) -> Result<()
     tx.commit().await
 }
 
-pub(super) async fn load_history(
+#[doc(hidden)]
+pub async fn load_history(
     pool: &PgPool,
     names: &[&str],
     now: DateTime<Utc>,
@@ -637,11 +705,8 @@ pub(super) async fn load_history(
     Ok(by_service)
 }
 
-pub(super) fn availability(
-    events: &[StatusEvent],
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> Option<f64> {
+#[doc(hidden)]
+pub fn availability(events: &[StatusEvent], from: DateTime<Utc>, to: DateTime<Utc>) -> Option<f64> {
     let mut known = 0;
     let mut healthy = 0;
     for (index, event) in events.iter().enumerate() {
