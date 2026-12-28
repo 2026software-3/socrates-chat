@@ -315,7 +315,8 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
 /* 登入後的轉場（passage.ts）：疊在內頁上，碰不到，也不攔操作 */
 .entry-passage { position: fixed; z-index: 60; inset: 0; overflow: clip; pointer-events: none; }
 .entry-passage > .entry { position: absolute; inset: 0; will-change: opacity; }
-.entry-print { position: absolute; will-change: transform, opacity; }
+:is(.entry-print, .entry-hoop) { position: absolute; will-change: transform, opacity; }
+.entry-hoop { border: 0 solid var(--color-ink); border-radius: 50%; }
 
 /* ==== 靜態版：減少動態，或沒有 WebGL ==== */
 .entry[data-motion='still'] {

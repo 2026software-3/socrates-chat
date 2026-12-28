@@ -4,6 +4,8 @@ export const authMessages = defineMessages({
   'zh-TW': {
     'login.account': '學號或電子郵件',
     'login.password': '密碼',
+    'login.showPassword': '顯示密碼',
+    'login.hidePassword': '隱藏密碼',
     'login.submit': '登入',
     'login.or': '或',
     'password.title': '更改密碼',
@@ -46,6 +48,8 @@ export const authMessages = defineMessages({
   en: {
     'login.account': 'Student ID or email',
     'login.password': 'Password',
+    'login.showPassword': 'Show password',
+    'login.hidePassword': 'Hide password',
     'login.submit': 'Log in',
     'login.or': 'or',
     'password.title': 'Change password',
@@ -89,6 +93,8 @@ export const authMessages = defineMessages({
   es: {
     'login.account': 'Número de estudiante o correo electrónico',
     'login.password': 'Contraseña',
+    'login.showPassword': 'Mostrar contraseña',
+    'login.hidePassword': 'Ocultar contraseña',
     'login.submit': 'Iniciar sesión',
     'login.or': 'o',
     'password.title': 'Cambiar contraseña',

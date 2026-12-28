@@ -475,22 +475,20 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     const west = veduta.project(worldX(0), 0, 0), east = veduta.project(worldX(PLAN.width), 0, 0)
     const north = veduta.project(0, 0, worldZ(0)), south = veduta.project(0, 0, worldZ(PLAN.height))
     const map = { x: (west.x + east.x) / 2, y: (north.y + south.y) / 2, width: east.x - west.x, height: south.y - north.y }
-    const seen = cut(disc.x, disc.y, v.r + v.rim / 2 + 0.5)
-    if (seen.width > v.r * 2) return { flying: seen, map }
-
+    const { r, rim } = v
+    let ring = { x: disc.x, y: disc.y, r: r + rim / 2, rim }
     // 直放手機的圓比畫面大：原本的留在原地淡掉，飛走的另外圈一個完整的圓
-    const { r, rim } = v, whole = Math.min(map.x, screen.width - map.x, map.y) - 4
+    const whole = Math.min(map.x, screen.width - map.x, map.y) - 4
+    let staying: Cutout | undefined
+    if (disc.x - ring.r < 0 || disc.y - ring.r < 0) {
+      staying = cut(ring.x, ring.y, ring.r)
+      ring = { x: map.x, y: map.y, r: whole, rim }
+    }
+    // 再畫一次沒有黑圈的地圖：黑圈在路上就淡掉，要和地圖分開
     Object.assign(v, { r: Math.hypot(screen.width, screen.height), rim: 0 })
     draw(0)
     Object.assign(v, { r, rim })
-    const flying = cut(map.x, map.y, whole)
-    const context = flying.picture.getContext('2d')!
-    context.lineWidth = rim
-    context.strokeStyle = getComputedStyle(page).getPropertyValue('--color-ink')
-    context.beginPath()
-    context.arc(map.x, map.y, whole - rim / 2, 0, Math.PI * 2)
-    context.stroke()
-    return { flying, staying: seen, map }
+    return { flying: cut(ring.x, ring.y, ring.r - 0.5), ring, staying, map }
   }
 
   // ---- 開始 ----

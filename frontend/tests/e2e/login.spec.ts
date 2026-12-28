@@ -23,15 +23,15 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
     await expect(account(page)).toBeFocused()
     await expect(account(page)).toBeInViewport()
     await page.keyboard.press('Tab')
-    await expect(page.getByLabel('密碼')).toBeFocused()
+    await expect(page.getByLabel('密碼', { exact: true })).toBeFocused()
   })
 
   test('密碼錯誤時說明原因，留在原地可以重填', async ({ page }) => {
     await account(page).fill('student@example.com')
-    await page.getByLabel('密碼').fill('wrong-password')
+    await page.getByLabel('密碼', { exact: true }).fill('wrong-password')
     await page.getByRole('button', { name: '登入', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('學號、電子郵件或密碼錯誤。')
-    await expect(page.getByLabel('密碼')).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.getByLabel('密碼', { exact: true })).toHaveAttribute('aria-invalid', 'true')
     await expect(page).toHaveURL(/\/login$/)
     await expectNoA11yViolations(page)
   })

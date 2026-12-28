@@ -6,6 +6,7 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Entry, EntryHeading } from '@/components/vedute/entry/entry'
 import { Field } from '@/components/vedute/field'
+import { PasswordField } from '@/components/vedute/password-field'
 import { dictionaries, errorText, useT, type MessageKey } from '@/i18n'
 import { AnnouncementBanners } from '@/features/announcements/announcement-banner'
 import { useAnnouncements } from '@/features/announcements/use-announcements'
@@ -79,10 +80,11 @@ export function LoginPage() {
           />
         </div>
         <div className="entry-field">
-          <Field
+          <PasswordField
             id="login-password"
             label={t('login.password')}
-            type="password"
+            revealLabel={t('login.showPassword')}
+            concealLabel={t('login.hidePassword')}
             autoComplete="current-password"
             required
             aria-invalid={formError ? true : undefined}
