@@ -28,7 +28,8 @@ export function useWatchedJob(
   const spec = useMemo<PollSpec<JobDetail>>(
     () => ({
       fetch: (signal) => api.get<JobDetail>(`/api/ai-jobs/${jobId}`, signal),
-      next: (d) => (d.status === 'pending' ? 'poll' : 'done'),
+      next: (d) => (d.status === 'pending' ? 'poll-limited' : 'done'),
+      retryTransient: true,
       intervalMs: 2000,
       maxMs: 600_000,
     }),
@@ -37,13 +38,14 @@ export function useWatchedJob(
   const { state: job } = usePollJob(jobId ? `job:${jobId}` : null, spec)
 
   useEffect(() => {
-    if (jobId === null) return
+    if (jobId === null || job.polling) return
     const finish = (outcome: JobOutcome) => {
       handled.current.add(jobId)
       setJobId(null)
       settled.current(outcome)
     }
-    if (job.error !== undefined) finish({ ok: false, error: job.error })
+    if (job.timedOut) finish({ ok: false, error: new ApiError(408, 'request_timeout', '') })
+    else if (job.error !== undefined) finish({ ok: false, error: job.error })
     else if (job.data?.status === 'failed') finish({ ok: false, error: new ApiError(502, job.data.error_code ?? 'ai_unavailable', '', job.data.error_target ?? undefined) })
     else if (job.data?.status === 'ready') finish({ ok: true })
   }, [jobId, job])

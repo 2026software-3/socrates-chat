@@ -923,3 +923,43 @@ async fn only_reminded_turns_are_marked_in_the_rules_version(pool: PgPool) {
         .collect();
     assert_eq!(marked, [false, true], "{versions:?}");
 }
+
+#[sqlx::test]
+async fn the_rules_version_keeps_every_marker_of_a_turn(pool: PgPool) {
+    let structured = |text: &str| {
+        let body = json!({"reply":text,"question_type":"reason","exploration":batch()});
+        Script::Reply(vec![Box::leak(body.to_string().into_boxed_str())])
+    };
+    let ai = FakeAi::structured(vec![structured("你會怎麼選？"), structured("換個情境呢？")]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), exploring_config());
+    let a = seed_local_actors(&pool).await;
+    let id = start_conversation(&app, &a).await;
+    sqlx::query(
+        "UPDATE topics SET guiding_questions=$2
+          WHERE id=(SELECT topic_id FROM conversations WHERE id=$1)",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .bind(vec!["你會拉桿嗎？"])
+    .execute(&pool)
+    .await
+    .unwrap();
+    says(&app, &a, &id, "我覺得應該拉桿，因為能救下比較多人").await;
+    says(&app, &a, &id, "看情況吧").await;
+    let versions: Vec<String> = sqlx::query_scalar(
+        "SELECT rules_version FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let base = socrates_chat_backend::exploration_store::LOCAL_RULE_VERSION;
+    let stream = socrates_chat_backend::exploration_structured::STREAM_SCHEMA_NAME;
+    let opening = socrates_chat_backend::chat::opening::VERSION;
+    assert_eq!(
+        versions,
+        [
+            format!("{base}+{stream}+{opening}"),
+            format!("{base}+vague-reply-note+{stream}+{opening}"),
+        ]
+    );
+}

@@ -365,7 +365,7 @@ fn spawn_stream(
                             released = done.released;
                             done.event
                         }
-                        // 沒有得到回覆：不扣額度，AI 當機時的重試不該把學生鎖在外面
+                        // 沒有得到回覆：不扣額度
                         Some(Ok(Err(error))) => {
                             state.refund_ai(user, slot);
                             error
@@ -463,8 +463,7 @@ async fn generate(
             return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
         }
     };
-    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
-    // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
+    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件。其餘情況沿用分隔標記格式。
     // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示（策略模式另有自己的緩衝結構化輸出，不在此列）。
     let mut structured = route.ai.supports_structured_chat()
         && if exploration.is_some() {
@@ -597,6 +596,12 @@ async fn generate(
                 }
                 if let Some(closing) = crate::exploration_store::closing_guard(context) {
                     req.system.push_str(&closing);
+                }
+                // v2 以前的提示建立的對話照原文字
+                if crate::exploration_store::has_turn_state(context)
+                    && let Some(note) = crate::chat::opening::note(conv.id, &conv.guiding_questions)
+                {
+                    req.system.push_str(&note);
                 }
                 if structured {
                     req.system = crate::exploration_store::structured_transport(&req.system);
@@ -1277,8 +1282,6 @@ struct Saved {
 /// - 對話已達 AI 可以收尾的條件（收斂；維度對話還要六維都覆蓋），只是模型這回合還沒收尾；
 /// - 或 AI 已經道別（標 `wrap_up`、不以問號結尾），對話卻因條件未達而沒有結束，例如學生要求提早結束。
 ///   學生隨時可主動結束（S-03.3），這時不給結束按鈕，畫面就卡在 AI 道別之後（staging 2026-12-08 敷衍 C）。
-///
-/// 維度對話只看收斂時，第 3、4 回合就跳出提示，AI 卻還要再問十回合的維度（同日認真組）。
 pub(crate) fn suggest_end(
     converge_ready: bool,
     coverage_ready: bool,
@@ -1291,9 +1294,8 @@ pub(crate) fn suggest_end(
 }
 
 /// 題目維度、已覆蓋維度、上一則 AI 回覆問過的維度，以及這場對話裡 AI 問過的所有維度。AI 回覆一律算問過，
-/// 不看語音聽了多少：前端文字已完整顯示，學生看得到問題，被打斷不該讓他的回答作廢（否則覆蓋永遠補不上，AI 會反覆重問）。
-/// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）；
-/// 只看上一則時，學生晚一步的回答不算，AI 會一直繞回同一個問題（staging 2026-12-08 認真 B 第 6、7、12 回合）。
+/// 不看語音聽了多少。
+/// 覆蓋看「問過的所有維度」：維度問過、學生當下談別的、幾回合後才回答，仍是一輪追問與回應（S-03.3）。
 const DIMENSION_STATE_SQL: &str = concat!(
     "SELECT t.dimensions, c.covered_dimensions,
         COALESCE((SELECT question_dimensions FROM messages
@@ -1376,7 +1378,7 @@ pub(crate) async fn current_suggest_end(
         return Ok(false);
     }
     let coverage_ready = if conv.dimension_rules {
-        // 詳情頁只需要題目維度與已覆蓋維度，不必掃描 messages 做 unnest 聚合
+        // 詳情頁只需要題目維度與已覆蓋維度
         let (dimensions, covered): (Option<serde_json::Value>, Vec<String>) = sqlx::query_as(
             "SELECT t.dimensions, c.covered_dimensions
                FROM conversations c LEFT JOIN topics t ON t.id = c.topic_id
@@ -1486,11 +1488,20 @@ async fn save_reply(
     .bind(conv.id)
     .bind(text)
     .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
-        let version = crate::exploration_store::local_rule_version(&context.registry);
-        // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
+        let mut version = crate::exploration_store::local_rule_version(&context.registry).to_owned();
         // 附了敷衍回覆提醒的回合另外標記（提示詞版本不變，語意策略 A/B 兩組一致）
-        let note = if vague_reminder { "+vague-reply-note" } else { "" };
-        if structured { format!("{version}{note}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { format!("{version}{note}") }
+        if vague_reminder {
+            version.push_str("+vague-reply-note");
+        }
+        // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
+        if structured {
+            version = format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME);
+        }
+        // 提示有沒有帶開場白也記下來
+        if crate::exploration_store::has_turn_state(context) && !conv.guiding_questions.is_empty() {
+            version = format!("{version}+{}", crate::chat::opening::VERSION);
+        }
+        version
     } else if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
     .bind(&question_type)
     .bind(&meta.reason)

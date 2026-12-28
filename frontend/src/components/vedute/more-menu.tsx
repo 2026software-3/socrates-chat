@@ -16,7 +16,7 @@ export type MoreMenuItem = {
 /**
  * 清單列與卡片右側的「更多」（DESIGN.md：44×44 純圖示按鈕 ellipsis）。
  * 選單比照 Vedute 下拉選單：紙底、1px 墨框、內側淡墨版痕線，不加投影；指到的項目用深紙底＋左側 3px 紅粉筆線。
- * 直接組 radix 的 DropdownMenu，不改 shadcn 的 `components/ui/dropdown-menu`。
+ * 直接組 radix 的 DropdownMenu。
  */
 export function MoreMenu({ label, items, disabled, className }: {
   /** 觸發鈕的可及名稱，例如「合成 A 班的更多操作」。 */

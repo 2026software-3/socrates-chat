@@ -66,7 +66,7 @@ impl RequestLogEntry {
     }
 }
 
-/// `/ready` 的成功探測（容器健康檢查每 30 秒一次）不寫 access log，否則每天約 2,880 行。
+/// `/ready` 的成功探測（容器健康檢查每 30 秒一次）不寫 access log。
 /// 失敗的探測仍照常記錄，方便排查。
 pub(crate) fn is_quiet_probe(route: &str, status: u16) -> bool {
     route == "/ready" && (200..300).contains(&status)

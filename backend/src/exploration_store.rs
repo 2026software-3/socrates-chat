@@ -166,8 +166,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
             "unsupported local exploration version".into(),
         ));
     }
-    // 動態維度：前端文字已完整顯示，學生看得到問題，語音被打斷不讓這一回合作廢
-    // （同 2026-12-06 維度模式的決定；staging 2026-12-10 實測打斷讓 15 回合作廢）。影子模式維持原規則。
+    // 動態維度：語音被打斷不讓這一回合作廢。影子模式維持原規則。
     let previous_question_heard = previous_question_heard || registry.local_autonomy;
     Ok(Some(Context {
         registry,
@@ -590,6 +589,11 @@ pub fn attach_turn_state(req: &mut crate::ai::AiRequest, turn_state: &str, tag: 
         last.content
             .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, turn_state));
     }
+}
+
+/// 這場對話的提示是否為系統提示整場不變的版本（v3 起）；更舊的對話照原文字，不加新內容。
+pub fn has_turn_state(context: &Context) -> bool {
+    separates_turn_state(&context.prompt_version)
 }
 
 /// 動態維度的完整提示文字，依模型讀到的順序。v3 起實際送出時分成兩處，見 [`local_prompt_parts`]。新對話用 `exploration_socratic`；改版前建立的對話照原提示（`legacy_prompt`）。

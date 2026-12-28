@@ -72,6 +72,43 @@ async fn waiting_for_a_job_fails_loudly_when_the_poll_itself_errors(pool: PgPool
 }
 
 #[sqlx::test]
+async fn regroup_skips_ai_and_refunds_when_claim_fails_or_updates_no_rows(pool: PgPool) {
+    let ai = FakeAi::with(vec![Reply(vec![GROUPS])]);
+    let s = scene(&pool, ai.clone()).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF TG_ARGV[0] = 'error' THEN RAISE EXCEPTION 'synthetic claim error'; END IF;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER reject_claim BEFORE UPDATE ON ai_jobs
+         FOR EACH ROW WHEN (NEW.status = 'running') EXECUTE FUNCTION reject_claim('error');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for mode in ["error", "no rows"] {
+        if mode == "no rows" {
+            sqlx::query(
+                "CREATE OR REPLACE TRIGGER reject_claim BEFORE UPDATE ON ai_jobs
+                 FOR EACH ROW WHEN (NEW.status = 'running') EXECUTE FUNCTION reject_claim('skip')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let (status, body) = regroup(&s, Some(&s.a.teacher)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let done = wait_for_job(&s.app, &s.a.teacher, body["job_id"].as_str().unwrap()).await;
+        wait_until_background_idle().await;
+        assert_eq!(ai.request_count(), 0, "{mode}");
+        assert_eq!(done["status"], "failed");
+        assert_eq!(done["error_code"], "internal");
+        assert_eq!(used(&s.app, &s.a.teacher).await, 0);
+    }
+}
+
+#[sqlx::test]
 async fn regroup_returns_202_and_finishes_in_the_background(pool: PgPool) {
     let s = scene(&pool, FakeAi::with(vec![Reply(vec![GROUPS])])).await;
     let (status, body) = regroup(&s, Some(&s.a.teacher)).await;
@@ -254,14 +291,18 @@ async fn a_late_result_cannot_overwrite_an_interrupted_job(pool: PgPool) {
     else {
         panic!("new");
     };
+    assert!(job_store::try_start(&pool, id).await);
+    assert!(!job_store::try_start(&pool, id).await);
     job_store::finish_failed(&pool, id, "interrupted")
         .await
         .unwrap();
+    assert!(!job_store::try_start(&pool, id).await);
     job_store::finish_ready(&pool, id, &json!({"groups": 1}))
         .await
         .unwrap();
     let (_, v) = job(&s.app, Some(&s.a.teacher), &id.to_string()).await;
     assert_eq!(v["status"], "failed");
+    assert_eq!(v["error_code"], "interrupted");
 }
 
 #[sqlx::test]

@@ -3,6 +3,10 @@ use socrates_chat_backend::{
     ai::embeddings::Embeddings,
     books::recommendations::{BookDigests, index_catalog},
 };
+#[expect(
+    clippy::disallowed_methods,
+    reason = "獨立執行檔安裝自己的全域 subscriber"
+)]
 #[tokio::main]
 async fn main() -> Result<(), &'static str> {
     tracing_subscriber::fmt()

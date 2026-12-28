@@ -132,6 +132,7 @@ pub(crate) async fn correct_student_number(
         .await?;
     // in_active_classroom：學生是否在操作者自己某間未封存教室的名單內；封存教室的名單唯讀（S-01.4、S-14）。
     let account: Option<(Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+        // pattern-ok(user-row-lock): 接著會改 student_id
         "SELECT u.email, u.student_id, u.is_admin, EXISTS (
              SELECT 1 FROM enrollments e JOIN classrooms c ON c.id = e.classroom_id
              WHERE e.user_id = u.id AND c.created_by = $3 AND NOT c.is_archived
@@ -300,7 +301,7 @@ pub(crate) async fn set_status(
     let reason = clean_reason(body.reason);
     let mut tx = state.pool.begin().await?;
     // 以相同順序鎖住管理者，避免並行操作把最後兩位管理者同時停用。
-    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE，FOR UPDATE 會與它互鎖。
+    // 用 NO KEY：其他交易鎖住目標帳號後，寫稽核時外鍵要對管理者取 KEY SHARE。
     sqlx::query("SELECT id FROM users WHERE is_admin ORDER BY id FOR NO KEY UPDATE")
         .fetch_all(&mut *tx)
         .await?;
@@ -388,6 +389,7 @@ pub(crate) async fn delete_student(
     };
     let mut tx = state.pool.begin().await?;
     let account: Option<(Uuid, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        // pattern-ok(user-row-lock): 接著會刪除帳號
         "SELECT id, email, student_id, is_admin FROM users WHERE id = $1 OR email = $2 FOR UPDATE",
     )
     .bind(id)

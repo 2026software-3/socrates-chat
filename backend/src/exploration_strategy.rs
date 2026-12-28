@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const RULE_VERSION: &str = "addc-local-v0.3.0-phase-a";
 /// 新對話的策略組：對照組 `addc-socratic-v3` 的完整提示詞加上有頭尾標記的策略層；規則在系統提示、
-/// 每回合的策略狀態在提醒裡，各有一組標記。評分規則沒變，所以 `RULE_VERSION` 不動。
+/// 每回合的策略狀態在提醒裡，各有一組標記。
 pub const PROMPT_VERSION: &str = "addc-socratic-v3-phase-a";
 /// `addc-socratic-v2` 的策略組。既有對話照原樣保留。
 pub const SOCRATIC_V2_PROMPT_VERSION: &str = "addc-socratic-v2-phase-a";
@@ -525,7 +525,7 @@ fn prompt_data(context: &crate::exploration_store::Context) -> PromptData {
     }
 }
 
-/// v3 起的歧義規則。舊文字把電車難題的例子寫進每個題目共用的提示，而且要模型問二選一。
+/// v3 起的歧義規則。
 pub const AMBIGUITY_EDIT: (&str, &str) = (
     "When 'more deaths makes pulling acceptable' is ambiguous, ask whether pulling CAUSES more deaths or PREVENTS more deaths; do not assume the socially preferred interpretation.",
     "When a statement can be read in opposite ways (for example, whether something brings an outcome about or prevents it), ask one open question about what the student means; do not list the readings as options and do not assume the socially preferred one.",

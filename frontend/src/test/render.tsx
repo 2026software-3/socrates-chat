@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AppRoutes } from '@/app/routes'
 import { AuthProvider } from '@/auth/auth-context'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -45,17 +45,19 @@ export function mockMe(me: Me | null) {
 type Options = { route?: string; lang?: Lang }
 
 export function renderApp(ui: ReactElement | null = null, { route = '/', lang = 'zh-TW' }: Options = {}) {
-  return render(
+  const router = createMemoryRouter([{ path: '*', element: ui ?? <AppRoutes /> }], { initialEntries: [route] })
+  const view = render(
     <I18nProvider initial={lang}>
       <AuthProvider>
         <TooltipProvider>
           <AiJobsProvider>
-            <MemoryRouter initialEntries={[route]}>{ui ?? <AppRoutes />}</MemoryRouter>
+            <RouterProvider router={router} />
           </AiJobsProvider>
         </TooltipProvider>
       </AuthProvider>
     </I18nProvider>,
   )
+  return { ...view, router }
 }
 
 /** 打開列或卡片右側的「更多」選單（Vedute MoreMenu），再選其中一項。 */

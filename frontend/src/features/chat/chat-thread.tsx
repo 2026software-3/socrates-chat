@@ -22,10 +22,11 @@ import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-v
 import { DemoReplies } from '@/features/chat/demo-replies'
 import { VoiceControls, type ReplayControl } from '@/features/chat/voice/voice-controls'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useT } from '@/i18n'
+import { LIMITS, overLimit } from '@/lib/limits'
 import { ApiError } from '@/lib/api'
 
-const MAX_LENGTH = 4000
 
 export function ChatThread({
   opening,
@@ -240,7 +241,7 @@ function PendingReply() {
   return (
     <Alert role="status">
       <AlertTitle>{t('chat.pending.title')}</AlertTitle>
-      <Button variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
+      <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
         <RefreshCw aria-hidden />
         {t('chat.thread.retry')}
       </Button>
@@ -273,10 +274,14 @@ function ChatComposer({
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'
   })
   const disabled = externalDisabled || lastFailed
+  const draft = useAuiState((s) => s.composer.text)
+  const tooLong = overLimit(draft, LIMITS.message)
+  const sendLocked = disabled || running || tooLong
   const inputProps = {
     'aria-label': t('chat.thread.inputLabel'),
     placeholder: t(running ? 'chat.design.replyPlaceholder' : 'chat.thread.placeholder'),
-    maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
+    // 過長時 Enter 也不送出；內容保留給學生縮短
+    submitMode: tooLong ? 'none' as const : undefined, 'aria-invalid': tooLong || undefined, rows: 1, disabled: disabled || running,
   }
   return (
     <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">
@@ -285,6 +290,7 @@ function ChatComposer({
           {t('chat.thread.retryFirst')}
         </p>
       ) : null}
+      <LengthNote value={draft} limit={LIMITS.message} />
       <VoiceControls
         language={language}
         onSource={onVoiceSource}
@@ -296,8 +302,8 @@ function ChatComposer({
         textComposer={{
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>
-            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={disabled || running ? '' : undefined}
-              {...(disabled || running ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
+            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={sendLocked ? '' : undefined}
+              {...(sendLocked ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
           </ComposerPrimitive.Send>,
         }}
       />

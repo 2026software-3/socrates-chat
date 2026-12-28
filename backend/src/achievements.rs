@@ -269,8 +269,7 @@ async fn longest_streak(
 }
 
 /// Best "lowest dimension" and best "best dimension" over the conversations that still exist
-/// (S-07.3 5.4), or None without a qualifying one. Stance radars measure agreement, not
-/// ability, and never award, so they are left out here as well.
+/// (S-07.3 5.4), or None without a qualifying one. Stance radars are left out.
 async fn best_score_range(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
