@@ -14,11 +14,12 @@
 //!
 //! 三個模型各聊完一整場後（同日）：「AI 已經很會出哲學題目了，卻還不太會跟學生一起做哲學」。G7.0 照需求方的
 //! 流程排順序：先處理糾正與質疑，再深入學生自己帶來的觀點或典故，再比較前後觀點，再整理，最後才出新例子。
+//! G7.0 在 Luna 上會解釋玩笑、略過典故、把「我的想法」聽成在說 AI；G7.1 補這幾點。
 
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G7.0";
+const DIALOGUE_VERSION: &str = "G7.1";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -141,7 +142,8 @@ mod tests {
             "1. They correct you or doubt your question",
             "2. They bring something of their own",
             "with no new person or story",
-            "3. Their answers now sit differently from an earlier view",
+            "take the one that changes or goes against what they said before",
+            "3. What they say now sits differently from an earlier view",
             "do not call it a contradiction",
             "4. Their last answers have settled something",
             "5. Only when none of these fits, use a case",
@@ -153,7 +155,9 @@ mod tests {
     #[test]
     fn an_allusion_is_used_but_not_pinned_on_the_student() {
         assert_rules(&[
-            "Catch a joke in a few words",
+            "take it up in the reply by name, never pass over it",
+            "never explain it, judge it or ask what is funny",
+            "not something you did",
             "if not, ask what they mean by it",
             "never tell them which school they belong to",
         ]);
@@ -188,6 +192,8 @@ mod tests {
             "3. Question: leave a blank line before it",
             "A story is a tool, not a part of every reply",
             "never reads like a form",
+            "It is a statement, not a question",
+            "never whether something changes their view",
         ]);
     }
 
