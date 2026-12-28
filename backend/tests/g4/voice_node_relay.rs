@@ -339,3 +339,40 @@ async fn spoken_turn_through_the_node(
         "the node gets the reply text the AI produced: {node_text}"
     );
 }
+
+#[tokio::test]
+async fn an_https_node_is_dialled_with_tls() {
+    use socrates_chat_backend::voice::{
+        node_relay::connect,
+        nodes::{NodeId, NodeStatus},
+        service_nodes::{Kind, ServiceNode},
+    };
+    use tokio::io::AsyncReadExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let node = ServiceNode {
+        id: NodeId::Env,
+        kind: Kind::Session,
+        name: "tls".into(),
+        url,
+        status: NodeStatus::Active,
+        token: None,
+    };
+    let dial = connect(&node, "zh", None, false);
+    tokio::pin!(dial);
+    let (mut socket, _) = tokio::select! {
+        biased;
+        accepted = listener.accept() => accepted.unwrap(),
+        _ = &mut dial => panic!("gave up without dialling the node"),
+    };
+    let first_byte = async move {
+        let mut first = [0_u8; 1];
+        let read = socket.read(&mut first).await.unwrap();
+        (read == 1).then_some(first[0])
+    };
+    let (first, connected) = tokio::join!(first_byte, &mut dial);
+    // 0x16 是 TLS handshake record：密鑰與語音不會以明文送出
+    assert_eq!(first, Some(0x16));
+    assert!(connected.is_err(), "the listener does not speak TLS");
+}

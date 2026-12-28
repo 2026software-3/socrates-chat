@@ -440,6 +440,3 @@ fn body_reason(body: Option<&serde_json::Value>, reason: &str) -> bool {
             })
     })
 }
-
-#[cfg(test)]
-mod tests;

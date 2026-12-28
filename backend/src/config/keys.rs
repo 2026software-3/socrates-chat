@@ -57,7 +57,8 @@ pub fn retired_key_variables(is_set: impl Fn(&str) -> bool) -> Vec<&'static str>
         .collect()
 }
 
-pub(super) fn gather_keys(
+#[doc(hidden)]
+pub fn gather_keys(
     env_list: &str,
     candidates: &[PathBuf],
     file_required: bool,

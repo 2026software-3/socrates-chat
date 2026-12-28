@@ -103,7 +103,8 @@ impl MaintenanceFlag {
     }
 
     /// `read` 回 `None` 表示讀取失敗，沿用上一個值。
-    pub(super) async fn is_on_with<F, Fut>(&self, read: F) -> bool
+    #[doc(hidden)]
+    pub async fn is_on_with<F, Fut>(&self, read: F) -> bool
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Option<bool>>,
@@ -144,7 +145,8 @@ impl MaintenanceFlag {
         st.on
     }
 
-    pub(super) fn set(&self, value: bool) {
+    #[doc(hidden)]
+    pub fn set(&self, value: bool) {
         let cache_ms = u64::try_from(MAINTENANCE_CACHE.as_millis()).unwrap_or(2000);
         let mut st = lock(&self.state);
         st.on = value;

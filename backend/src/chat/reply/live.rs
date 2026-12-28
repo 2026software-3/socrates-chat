@@ -19,7 +19,8 @@ pub(crate) type Abandoned = Arc<Notify>;
 
 type EventTx = mpsc::UnboundedSender<Event>;
 
-pub(crate) enum ReplyText {
+#[doc(hidden)]
+pub enum ReplyText {
     Delta(String),
     Failed(Option<&'static str>),
 }
@@ -37,13 +38,15 @@ struct Live {
     failure: Option<&'static str>,
 }
 
-pub(crate) struct LiveReply {
+#[doc(hidden)]
+pub struct LiveReply {
     id: Uuid,
     live: Arc<Mutex<Live>>,
 }
 
 impl LiveReply {
-    pub(super) fn delta(&self, text: &str) {
+    #[doc(hidden)]
+    pub fn delta(&self, text: &str) {
         let mut live = lock(&self.live);
         live.text.push_str(text);
         if let Some(tap) = &live.tap {
@@ -78,7 +81,8 @@ impl LiveReplies {
         lock(&self.0).contains_key(&id)
     }
 
-    pub(super) fn start(
+    #[doc(hidden)]
+    pub fn start(
         &self,
         id: Uuid,
         watcher: EventTx,
@@ -96,7 +100,8 @@ impl LiveReplies {
         LiveReply { id, live }
     }
 
-    pub(super) fn finish(&self, reply: LiveReply, last: Event, failed: bool) {
+    #[doc(hidden)]
+    pub fn finish(&self, reply: LiveReply, last: Event, failed: bool) {
         let mut replies = lock(&self.0);
         if replies
             .get(&reply.id)
@@ -128,7 +133,8 @@ impl LiveReplies {
         true
     }
 
-    pub(super) fn join(&self, id: Uuid) -> Option<mpsc::UnboundedReceiver<Event>> {
+    #[doc(hidden)]
+    pub fn join(&self, id: Uuid) -> Option<mpsc::UnboundedReceiver<Event>> {
         let replies = lock(&self.0);
         let mut live = lock(replies.get(&id)?);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -163,37 +169,4 @@ fn delta_event(text: &str) -> Event {
         .event("delta")
         .json_data(Delta { text })
         .expect("a string always serializes")
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use tokio::sync::mpsc::error::TryRecvError;
-
-    use super::*;
-
-    #[test]
-    fn a_replaced_reply_finishes_only_itself() {
-        let replies = LiveReplies::default();
-        let id = Uuid::new_v4();
-        let (old_tx, mut old_rx) = mpsc::unbounded_channel();
-        let (new_tx, mut new_rx) = mpsc::unbounded_channel();
-        let old = replies.start(id, old_tx, None);
-        let new = replies.start(id, new_tx, None);
-
-        replies.finish(old, event("error", json!({"code": "ai_unavailable"})), true);
-        assert!(old_rx.try_recv().is_ok());
-        assert_eq!(old_rx.try_recv().unwrap_err(), TryRecvError::Disconnected);
-        assert!(replies.is_live(id));
-        assert_eq!(new_rx.try_recv().unwrap_err(), TryRecvError::Empty);
-
-        new.delta("嗨");
-        assert!(new_rx.try_recv().is_ok());
-        let mut joined = replies.join(id).expect("the new reply is still joinable");
-        assert!(joined.try_recv().is_ok());
-        replies.finish(new, event("done", json!({})), false);
-        assert!(!replies.is_live(id));
-        assert!(new_rx.try_recv().is_ok());
-        assert!(joined.try_recv().is_ok());
-    }
 }

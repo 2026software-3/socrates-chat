@@ -1,6 +1,27 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    env, fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use super::{keys::gather_keys, *};
+use socrates_chat_backend::{
+    api_limit::ApiLimits,
+    config::{
+        Config, DEFAULT_DATABASE_MAX_CONNECTIONS, ExplorationMode, api_limits, exploration_mode,
+        gather_keys, parse_admin_emails, parse_database_max_connections,
+        parse_database_max_connections_or, parse_model_list, research_parameters_allowed,
+        resolve_google_api_key, retired_key_variables, validate_dynamic_all,
+        validate_google_redirect_url, validate_local_exploration, validate_turns,
+    },
+    mail::{Security, SmtpConfig},
+    observability::{
+        logging::{LogFormat, parse_span_events},
+        service_monitor::{MonitoredService, parse_probe_interval},
+        trace_spans::CaptureConfig,
+    },
+    off_topic::Settings as OffTopicSettings,
+};
 
 #[test]
 fn exploration_mode_accepts_the_name_used_before_the_rename() {
@@ -73,7 +94,7 @@ fn api_limits_come_from_the_environment_and_reject_zero() {
             let limits = api_limits().unwrap();
             assert_eq!(
                 limits,
-                crate::api_limit::ApiLimits {
+                ApiLimits {
                     ip_burst: 1,
                     ip_per_second: 2,
                     user_burst: 3,
@@ -93,7 +114,7 @@ fn api_limits_come_from_the_environment_and_reject_zero() {
         let status = std::process::Command::new(env::current_exe().unwrap())
             .args([
                 "--exact",
-                "config::tests::api_limits_come_from_the_environment_and_reject_zero",
+                "api_limits_come_from_the_environment_and_reject_zero",
             ])
             .env_clear()
             .env(CHILD, mode)
@@ -131,7 +152,7 @@ fn brave_is_optional_even_when_requested() {
         command
             .args([
                 "--exact",
-                "config::tests::brave_is_optional_even_when_requested",
+                "brave_is_optional_even_when_requested",
                 "--nocapture",
             ])
             .env_clear()
@@ -374,5 +395,204 @@ fn google_api_key_resolves_specific_override_or_shared_fallback() {
     assert_eq!(
         resolve_google_api_key(Some("  "), Some("shared-key")).as_deref(),
         Some("shared-key")
+    );
+}
+
+#[test]
+fn probe_interval_defaults_to_30_seconds_when_unset_or_blank() {
+    for raw in [None, Some(""), Some("  \n")] {
+        assert_eq!(parse_probe_interval(raw).unwrap(), Duration::from_secs(30));
+    }
+}
+
+#[test]
+fn probe_interval_accepts_the_whole_10_to_300_second_range() {
+    assert_eq!(
+        parse_probe_interval(Some("10")).unwrap(),
+        Duration::from_secs(10)
+    );
+    assert_eq!(
+        parse_probe_interval(Some(" 60 ")).unwrap(),
+        Duration::from_secs(60)
+    );
+    assert_eq!(
+        parse_probe_interval(Some("300")).unwrap(),
+        Duration::from_secs(300)
+    );
+}
+
+#[test]
+fn probe_interval_outside_the_range_or_not_a_whole_number_fails_startup() {
+    for raw in ["0", "9", "301", "3600", "-30", "30.5", "30s", "abc"] {
+        let error = parse_probe_interval(Some(raw)).unwrap_err().to_string();
+        assert!(
+            error.contains("SERVICE_PROBE_INTERVAL_SECS"),
+            "{raw}: {error}"
+        );
+        assert!(
+            error.contains("10") && error.contains("300"),
+            "{raw}: {error}"
+        );
+    }
+}
+
+#[test]
+fn blank_monitored_services_means_no_services() {
+    assert!(MonitoredService::parse("").unwrap().is_empty());
+    assert!(MonitoredService::parse("  \n").unwrap().is_empty());
+    assert!(MonitoredService::parse("{}").is_err());
+}
+
+#[test]
+fn smtp_valid_config_passes_and_bad_ones_are_rejected() {
+    let base = || SmtpConfig {
+        host: "smtp.example.test".to_string(),
+        port: 587,
+        username: Some("mailer-user".to_string()),
+        password: Some("p4ssw0rd-secret".to_string()),
+        security: Security::StartTls,
+        from: "Socrates <noreply@example.test>".to_string(),
+        to: vec!["ops@example.test".to_string()],
+    };
+    assert!(base().validate().is_ok());
+
+    let mut c = base();
+    c.to = vec![];
+    assert!(c.validate().is_err(), "沒有收件信箱");
+
+    let mut c = base();
+    c.to = vec!["not an address".to_string()];
+    let err = c.validate().unwrap_err().to_string();
+    assert!(!err.contains("not an address"), "錯誤訊息不帶位址：{err}");
+
+    let mut c = base();
+    c.from = "nope".to_string();
+    assert!(c.validate().is_err(), "寄件人格式錯誤");
+
+    let mut c = base();
+    c.password = None;
+    assert!(c.validate().is_err(), "帳號與密碼要一起設定");
+}
+
+#[test]
+fn log_format_and_span_events_parse_valid_and_reject_invalid_values() {
+    assert_eq!(LogFormat::parse(None).unwrap(), LogFormat::Json);
+    assert_eq!(LogFormat::parse(Some("")).unwrap(), LogFormat::Json);
+    assert_eq!(LogFormat::parse(Some(" JSON ")).unwrap(), LogFormat::Json);
+    assert_eq!(
+        LogFormat::parse(Some("compact")).unwrap(),
+        LogFormat::Compact
+    );
+    assert_eq!(LogFormat::parse(Some("PRETTY")).unwrap(), LogFormat::Pretty);
+    assert!(LogFormat::parse(Some("xml")).is_err());
+
+    for valid in [
+        None,
+        Some(""),
+        Some("none"),
+        Some("new"),
+        Some("CLOSE"),
+        Some("active"),
+        Some("full"),
+    ] {
+        assert!(parse_span_events(valid).is_ok(), "{valid:?}");
+    }
+    assert!(parse_span_events(Some("invalid")).is_err());
+}
+
+#[test]
+fn capture_config_parses_and_rejects_bad_values() {
+    let default = CaptureConfig::parse(None, Some("  ")).unwrap();
+    assert_eq!(default, CaptureConfig::default());
+    let custom = CaptureConfig::parse(Some("0"), Some("100")).unwrap();
+    assert_eq!(custom.slow_threshold, Duration::ZERO);
+    assert_eq!(custom.sample_percent, 100);
+    for bad in ["-1", "1.5", "abc", "3600001"] {
+        assert!(CaptureConfig::parse(Some(bad), None).is_err(), "{bad}");
+    }
+    for bad in ["101", "-1", "x"] {
+        assert!(CaptureConfig::parse(None, Some(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn off_topic_settings_outside_the_allowed_range_are_rejected() {
+    let settings = |threshold, ms| OffTopicSettings {
+        threshold,
+        timeout: Duration::from_millis(ms),
+        gemini_decisions_model: None,
+        openai_decisions_model: None,
+    };
+    assert!(settings(0.5, 3000).validate().is_ok());
+    assert!(settings(1.0, 10_000).validate().is_ok());
+    for (threshold, ms) in [
+        (0.0, 3000),
+        (1.1, 3000),
+        (f64::NAN, 3000),
+        (0.5, 0),
+        (0.5, 10_001),
+    ] {
+        assert!(settings(threshold, ms).validate().is_err());
+    }
+}
+
+#[test]
+fn core_config_env_vars_are_documented_in_env_example() {
+    let env_example = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../.env.example"))
+        .expect(".env.example is readable");
+    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let env_call_re = regex::Regex::new(
+        r#"(?:env::var|required|trimmed_env|utf8_env|non_empty_env|optional_env|parse_or)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
+    )
+    .unwrap();
+
+    // Internal, test-only, or direct-voice-orchestrator variables intentionally omitted from .env.example.
+    let internal_or_optional: HashSet<&str> = [
+        "EXPLORATION_STRATEGY_MAX_CANDIDATES",
+        "EXPLORATION_STRATEGY_TEST_LANGUAGE",
+        "EXPLORATION_STRUCTURED_OUTPUT",
+        "GOOGLE_REDIRECT_URL",
+        "LISTEN_ADDR",
+        "OPENAI_TTS_FALLBACK_MODEL",
+        "ORT_DYLIB_PATH",
+        "RUST_LOG",
+        "VOICE_ASR_MODEL",
+        "VOICE_ASR_URL",
+        "VOICE_MAX_SESSIONS",
+        "VOICE_TTS_MODEL",
+        "VOICE_TTS_URL",
+        "VOICE_TTS_VOICE",
+        "VOICE_TURN_MODEL",
+        "VOICE_VAD_MODEL",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut missing = Vec::new();
+    for rel in [
+        "config.rs",
+        "config/exploration.rs",
+        "config/keys.rs",
+        "mail.rs",
+        "observability/logging.rs",
+        "observability/trace_spans/capture.rs",
+    ] {
+        let src = fs::read_to_string(src_dir.join(rel)).unwrap();
+        for cap in env_call_re.captures_iter(&src) {
+            let var = &cap[1];
+            if internal_or_optional.contains(var) {
+                continue;
+            }
+            if !env_example.contains(var) {
+                missing.push(format!("{var} (referenced in src/{rel})"));
+            }
+        }
+    }
+    missing.sort();
+    missing.dedup();
+    assert!(
+        missing.is_empty(),
+        "Config env vars missing from .env.example:\n{}",
+        missing.join("\n")
     );
 }
