@@ -28,7 +28,6 @@
   "src/features/books/related-editions.tsx": {"src/components/ui/button": 1, "src/components/ui/dialog": 1},
   "src/features/books/rename-work.tsx": {"src/components/ui/button": 1, "src/components/ui/dialog": 1, "src/components/ui/input": 1, "src/components/ui/label": 1},
   "src/features/books/work-actions.tsx": {"src/components/ui/button": 1, "src/components/ui/label": 1},
-  "src/features/chat/argument-tree-panel.tsx": {"src/components/ui/alert": 1, "src/components/ui/badge": 1, "src/components/ui/dialog": 1},
   "src/features/chat/chat-thread.tsx": {"src/components/ui/alert": 1, "src/components/ui/button": 1},
   "src/features/chat/conversation-view.tsx": {"src/components/ui/badge": 1, "useEffect-import": 1, "useEffect-use": 2},
   "src/features/chat/index.tsx": {"src/app/feature": 1},
