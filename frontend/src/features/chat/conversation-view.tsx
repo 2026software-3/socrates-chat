@@ -10,7 +10,7 @@ import { Button as VeduteButton } from '@/components/vedute/button'
 import { InfoHint } from '@/components/vedute/info-hint'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { MoreMenu } from '@/components/vedute/more-menu'
-import companion from '@/assets/dialogue-companion.png'
+import { DialoguePortrait } from '@/features/chat/dialogue-portrait'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { createChatAdapter } from '@/features/chat/chat-adapter'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
@@ -292,9 +292,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
                 <p className="type-note text-ink-soft">{t('chat.end.treeLocation')}</p>
               </aside>
             )}
-            <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
-              <img src={companion} alt="" width={351} height={659} className="h-full w-auto max-w-full object-contain" />
-            </div>
+            <DialoguePortrait desktop={desktop} />
           </div>
         </header>
 
