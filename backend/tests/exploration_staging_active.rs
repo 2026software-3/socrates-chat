@@ -562,6 +562,7 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
         for rule in [
             "the opening question's own words",
             "after a blank line",
+            "saying what you want to do now and why",
             "two clearly different reasons",
             "no situation or example case",
         ] {
