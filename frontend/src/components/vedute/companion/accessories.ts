@@ -44,9 +44,11 @@ function maskPoint(u: number, v: number): Triple {
   // The upper edge peaks over the nose and dips below the eyes.
   const dip = Math.min(1, Math.max(0, (Math.abs(x) - 0.05) / 0.24))
   const top = -0.17 * dip * dip * (3 - 2 * dip)
-  const bottom = -0.8 + 0.18 * u * u
+  const bottom = -0.97 + 0.21 * u * u
   const y = top + (bottom - top) * v
-  return [x, y, 1.15 - 0.25 * x * x - 0.5 * x ** 4 - 0.3 * (y + 0.2) ** 2]
+  // Below the mouth it curls in under the chin, just clear of the beard.
+  const chin = Math.max(0, -0.65 - y)
+  return [x, y, 1.15 - 0.25 * x * x - 0.5 * x ** 4 - 0.3 * (y + 0.2) ** 2 - 0.4 * chin * chin]
 }
 
 function maskSheet(part: Group, inside: boolean) {
@@ -87,7 +89,7 @@ export function faceMask(part: Group) {
     cord(part, 'gauze', 0.024, [0, 0.5, 1].map((v) => maskPoint(s, v)))
     cord(part, 'gauze', 0.018, [
       maskPoint(s, 0.04), [0.95 * s, -0.08, 0.5], [1.06 * s, 0.03, 0.28], [1.12 * s, 0.09, 0.02],
-      [1.1 * s, -0.14, -0.02], [1.03 * s, -0.33, 0.28], [0.95 * s, -0.48, 0.5], maskPoint(s, 0.96),
+      [1.1 * s, -0.14, -0.02], [1.03 * s, -0.36, 0.28], [0.95 * s, -0.56, 0.48], maskPoint(s, 0.96),
     ])
   }
 }
