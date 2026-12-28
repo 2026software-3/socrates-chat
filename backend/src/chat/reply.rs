@@ -333,6 +333,17 @@ fn with_reminders(
     if !managed {
         return turn_state;
     }
+    // 收尾的回覆不再開新的話題
+    let concept = (inputs.state.config.exploration_concepts && !closing)
+        .then(|| crate::concepts::named_in(&context.student_text))
+        .flatten();
+    let turn_state = match concept {
+        Some(concept) => format!(
+            "{turn_state}\n\n{}",
+            crate::exploration_socratic::concept_note(&context.prompts, concept)
+        ),
+        None => turn_state,
+    };
     let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
     let topic = crate::exploration_socratic::topic_reminder(&conv.title, opening, closing);
     format!("{turn_state}\n\n{topic}")

@@ -39,6 +39,11 @@ pub(crate) fn first_answer_reminder(prompts: &Prompts) -> String {
     prompts.render(File::FirstAnswer, &[], &[])
 }
 
+/// 學生這則訊息講到概念庫裡的名稱時，附上那一條與怎麼用。
+pub(crate) fn concept_note(prompts: &Prompts, concept: &crate::concepts::Concept) -> String {
+    prompts.render(File::Concept, &[], &[("concept", &concept.entry())])
+}
+
 /// 記在 `debug.dialogue_policy`：內建規則的版本；讀外部檔案而且內容不同時是整組內容的雜湊。
 pub(crate) fn dialogue_policy(prompts: &Prompts) -> String {
     if prompts.is_built_in() {
