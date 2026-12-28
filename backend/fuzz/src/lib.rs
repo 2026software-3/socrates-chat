@@ -22,7 +22,7 @@ use tower::ServiceExt;
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-/// 一律失敗的 AI：不連外，也不像測試用的 FakeAi 那樣累積每次請求。
+/// 一律失敗的 AI：不連外。
 struct NoAi;
 
 #[async_trait::async_trait]

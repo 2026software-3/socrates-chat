@@ -92,7 +92,7 @@ async fn teachers_and_admins_follow_the_same_name_rules_as_students(pool: PgPool
     for cookie in [&a.teacher, &a.admin] {
         let before = me_name(&app, cookie).await;
         for bad in [
-            "字".repeat(31),
+            "字".repeat(51),
             "第一行\n第二行".to_string(),
             "a\u{2028}b".to_string(),
         ] {
@@ -102,7 +102,7 @@ async fn teachers_and_admins_follow_the_same_name_rules_as_students(pool: PgPool
         }
         assert_eq!(me_name(&app, cookie).await, before);
         let (status, _) =
-            rename(&app, Some(cookie), json!({"display_name": "字".repeat(30)})).await;
+            rename(&app, Some(cookie), json!({"display_name": "字".repeat(50)})).await;
         assert_eq!(status, StatusCode::OK);
     }
 }
@@ -242,23 +242,23 @@ async fn absent_field_keeps_the_name(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn length_limit_is_30_characters_not_bytes(pool: PgPool) {
+async fn length_limit_is_50_characters_not_bytes(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    let exactly_30 = "字".repeat(30);
-    let (status, body) = rename(&app, Some(&a.student), json!({"display_name": exactly_30})).await;
+    let exactly_50 = "字".repeat(50);
+    let (status, body) = rename(&app, Some(&a.student), json!({"display_name": exactly_50})).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["display_name"], exactly_30);
+    assert_eq!(body["display_name"], exactly_50);
 
     let (status, body) = rename(
         &app,
         Some(&a.student),
-        json!({"display_name": "字".repeat(31)}),
+        json!({"display_name": "字".repeat(51)}),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid_display_name");
-    assert_eq!(me_name(&app, &a.student).await, exactly_30);
+    assert_eq!(me_name(&app, &a.student).await, exactly_50);
 }
 
 #[sqlx::test]
@@ -275,6 +275,9 @@ async fn control_characters_inside_the_name_are_rejected(pool: PgPool) {
         "小\u{85}明",
         "小\u{2028}明",
         "小\u{2029}明",
+        // 改變文字方向的字元，以及完全看不見的名稱（S-22）
+        "小\u{202e}明",
+        "\u{200b}",
     ] {
         let (status, body) = rename(&app, Some(&a.student), json!({"display_name": name})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{name:?}");
@@ -297,7 +300,7 @@ async fn other_unusual_characters_are_still_allowed(pool: PgPool) {
 async fn length_is_counted_after_trimming(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    let padded = format!("  {}  ", "字".repeat(30));
+    let padded = format!("  {}  ", "字".repeat(50));
     let (status, _) = rename(&app, Some(&a.student), json!({"display_name": padded})).await;
     assert_eq!(status, StatusCode::OK);
 }

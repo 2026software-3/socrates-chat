@@ -143,6 +143,18 @@ describe('pickGuidingQuestion', () => {
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
   })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
+  })
 })
 
 describe('ConversationPage: loading', () => {
@@ -347,6 +359,24 @@ describe('ConversationPage: sending', () => {
     expect(screen.queryByRole('list', { name: '追問階段' })).not.toBeInTheDocument()
     expect(screen.queryByText('secret_type')).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: '訊息輸入' })).toHaveValue('')
+  })
+
+  it('keeps a message over 4000 characters and does not send it, by button or Enter', async () => {
+    mockDetail(makeDetail())
+    const posts: unknown[] = []
+    server.use(http.post('/api/conversations/c1/messages', async ({ request }) => {
+      posts.push(await request.json())
+      return postSse(delta('為什麼？'), doneFrame())
+    }))
+    renderPage()
+    const input = await screen.findByRole('textbox', { name: '訊息輸入' })
+    await userEvent.click(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(await screen.findByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '送出' })).toBeDisabled()
+    await userEvent.keyboard('{Enter}')
+    expect(posts).toEqual([])
+    expect((input as HTMLTextAreaElement).value.trim()).toBe('字'.repeat(4001))
   })
 
   it('does not send an empty message', async () => {
@@ -1171,7 +1201,7 @@ describe('ConversationPage: summary states', () => {
     const journey = await screen.findByRole('list', { name: 'Your thinking journey' })
     expect(within(journey).getByText('你說的「應該」是依據什麼原則呢？')).toBeVisible()
     expect(screen.getByText('責任會改變嗎？')).toBeVisible()
-    expect(screen.getByRole('img', { name: 'TAV. 49' })).toHaveTextContent('XLIX')
+    expect(screen.getByRole('img', { name: 'ΠΙΝ. 49' })).toHaveTextContent('49')
   })
 
   it('shows the saved stance and reasons in the student account language', async () => {

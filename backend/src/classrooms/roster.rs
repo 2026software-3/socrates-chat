@@ -15,6 +15,7 @@ use crate::{
     classrooms::roster_store,
     classrooms::visible_classroom,
     error::ApiError,
+    input_text::{Lines, MAX_PERSON_NAME_CHARS, clean},
     pagination::{self, Page, Pagination},
 };
 
@@ -31,11 +32,19 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
+/// 電子郵件地址的實際上限（RFC 5321 的路徑 256 位元組，扣掉角括號）。
+const MAX_EMAIL_CHARS: usize = 254;
+/// 一次匯入的學生數：每位新學生都要雜湊一次密碼，整批在同一個交易裡完成。
+const MAX_IMPORT_STUDENTS: usize = 500;
+/// 回應只列出前幾筆錯誤；總數仍在 `errors`。
+const MAX_REPORTED_ERRORS: usize = 20;
+
 /// 去空白並轉小寫；格式不合回傳 `None`。只做基本檢查，真正的驗證由 Google 登入完成。
 pub fn normalize_email(raw: &str) -> Option<String> {
     let e = raw.trim().trim_matches('"').trim().to_lowercase();
     let (local, domain) = e.split_once('@')?;
-    let ok = !local.is_empty()
+    let ok = e.chars().count() <= MAX_EMAIL_CHARS
+        && !local.is_empty()
         && domain.contains('.')
         && !domain.starts_with('.')
         && !domain.ends_with('.')
@@ -46,6 +55,7 @@ pub fn normalize_email(raw: &str) -> Option<String> {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct EmailBody {
+    #[schema(max_length = 254)]
     email: String,
 }
 
@@ -397,19 +407,19 @@ pub fn parse_student_roster(text: &str) -> ParsedStudentRoster {
             });
             continue;
         }
-        let valid = fields[0].chars().count() <= 30
-            && !fields[0].contains('\0')
-            && is_valid_student_number(&fields[1]);
-        if !valid {
+        // U+FFFD 表示檔案不是 UTF-8、文字已經損毀；姓名以第一次匯入為準，之後改不回來，所以不收
+        let name = clean(&fields[0], MAX_PERSON_NAME_CHARS, Lines::Single)
+            .filter(|name| !name.contains(char::REPLACEMENT_CHARACTER));
+        let (Some(name), true) = (name, is_valid_student_number(&fields[1])) else {
             result.invalid.push(StudentImportError {
                 line: index + 1,
                 reason: "invalid_format".to_string(),
             });
             continue;
-        }
+        };
         result.students.push(StudentImportRow {
             line: index + 1,
-            name: fields[0].to_owned(),
+            name,
             student_number: fields[1].to_ascii_uppercase(),
         });
     }
@@ -420,7 +430,9 @@ pub fn parse_student_roster(text: &str) -> ParsedStudentRoster {
 pub(crate) struct ImportResult {
     added: usize,
     existing: usize,
+    /// 格式錯誤的總筆數
     errors: usize,
+    /// 只列出前 20 筆
     invalid: Vec<StudentImportError>,
     /// 這次新建立的內建帳號與臨時密碼（只在這次回應出現）；信箱已有帳號的不在其中。
     credentials: Vec<Credential>,
@@ -460,7 +472,7 @@ pub(crate) const IMPORT_LOCK_KEY: i64 = 393;
     summary = "匯入教室的修課名單（只新增）",
     params(("id" = Uuid, Path, description = "教室 ID")),
     request_body = ImportBody,
-    responses((status = 200, description = "匯入結果", body = ImportResult), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "匯入結果", body = ImportResult), (status = 400, description = "roster_too_large：一次最多 500 位學生", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn import_roster(
     RequireTeacher(cu): RequireTeacher,
@@ -469,10 +481,19 @@ pub(crate) async fn import_roster(
     Json(body): Json<ImportBody>,
 ) -> Result<([(header::HeaderName, &'static str); 1], Json<ImportResult>), ApiError> {
     let classroom = visible_classroom(&state, &cu, &raw_id).await?;
+    let rows = body.text.lines().filter(|line| !line.trim().is_empty());
+    if rows.count() > MAX_IMPORT_STUDENTS {
+        return Err(ApiError::bad_request(
+            "roster_too_large",
+            "一次最多匯入 500 位學生，請分批匯入",
+        ));
+    }
     let parsed = parse_student_roster(&body.text);
     let mut added = 0;
     let mut existing = 0;
-    let invalid = parsed.invalid;
+    let mut invalid = parsed.invalid;
+    let errors = invalid.len();
+    invalid.truncate(MAX_REPORTED_ERRORS);
     let mut credentials = Vec::new();
     let mut tx = state.pool.begin().await?;
     // 封存檢查與寫入同一個交易：教室列的共享鎖持續到提交，封存不會插在中間
@@ -484,8 +505,7 @@ pub(crate) async fn import_roster(
         .execute(&mut *tx)
         .await?;
     for row in &parsed.students {
-        // 電子郵件不經匯入：Google 登入靠電子郵件比對帳號，匯入若能設定信箱，
-        // 知道學號的人就能接管別人的帳號，所以信箱只由學生自己填寫。
+        // 電子郵件不經匯入，只由學生自己填寫。
         let user_id = if let Some(id) =
             roster_store::find_import_account(&mut tx, &row.student_number).await?
         {
@@ -518,7 +538,7 @@ pub(crate) async fn import_roster(
         Json(ImportResult {
             added,
             existing,
-            errors: invalid.len(),
+            errors,
             invalid,
             credentials,
         }),

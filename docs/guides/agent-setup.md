@@ -48,7 +48,8 @@ cd frontend && npx playwright install chromium
 | gsap-core、gsap-react、gsap-timeline、gsap-performance | **安裝** | 抵達動畫、標題刻字、入口轉場都用 GSAP＋React（`useGSAP`） |
 | Figma 官方 plugin（含 figma-use、figma-design-to-code、figma-implement-motion） | **安裝** | 透過 Figma MCP 直接讀節點、變數與動態，不看截圖猜樣式 |
 | run、code-review、simplify（內建） | 使用 | 本機把 app 跑起來驗證、開 PR 前自我 review |
-| gsap-scrolltrigger、gsap-plugins、gsap-utils、gsap-frameworks | 選用 | 目前沒有捲動驅動或 Vue／Svelte 需求 |
+| gsap-scrolltrigger | **安裝** | 入口由捲動推進（ScrollTrigger） |
+| gsap-plugins、gsap-utils、gsap-frameworks | 選用 | 目前沒有 Vue／Svelte 需求 |
 | figma-code-connect | **安裝** | 把 Figma 元件對到 `components/vedute`，讀節點時直接拿到該用的元件；全組都是 Figma Education，有 Dev Mode |
 
 ## 3. Figma MCP
@@ -71,7 +72,7 @@ cd frontend && npx playwright install chromium
 ## 4. Codex 與 Cursor
 
 - 兩者都會讀 `AGENTS.md`；Cursor 若沒有自動讀取，在 Rules 加一條「先讀 AGENTS.md 與 DESIGN.md」。
-- 上面的 Claude skills 沒有一對一的對應。支援 SKILL.md 格式 skills 的版本可以安裝同名的 GSAP、Figma skills；沒有的話，動畫數值直接讀 HTML 原型（`prototypes/b-roman-forum/vedute.html`、`prototypes/c-interior/index.html`），設計檢查改由 lint 與截圖驗證負責。
+- 上面的 Claude skills 沒有一對一的對應。支援 SKILL.md 格式 skills 的版本可以安裝同名的 GSAP、Figma skills；沒有的話，動畫數值直接讀 HTML 原型（入口 `prototypes/e-entry/11-agora/`、內頁 `prototypes/c-interior/index.html`），設計檢查改由 lint 與截圖驗證負責。
 - 不要把 Cursor Rules 或 Codex 設定寫進 repo；有需要所有人遵守的規則，開 PR 改 `AGENTS.md`。
 
 ## 5. 驗證畫面

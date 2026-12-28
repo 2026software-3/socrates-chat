@@ -122,7 +122,7 @@ impl ApiLimiter {
 
     /// 放行時回傳處理名額，請求處理完才能放掉；不受限的路徑回傳 `None`。
     ///
-    /// `/ready` 只限頻率且額度獨立：備援監控靠它判斷主站是否存活，不能因為 API 忙碌而失敗。
+    /// `/ready` 只限頻率且額度獨立。
     pub(crate) fn admit(
         &self,
         req: &Request,

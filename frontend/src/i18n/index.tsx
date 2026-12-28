@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { companionFigureMessages } from '@/components/vedute/companion/messages'
+import { entryMessages } from '@/components/vedute/entry/messages'
 import { accountMessages } from '@/features/account/messages'
 import { announcementsMessages } from '@/features/announcements/messages'
 import { notificationMessages } from '@/features/notifications/messages'
@@ -14,6 +15,7 @@ import { companionMessages } from '@/features/student/companion.messages'
 import { taskMessages } from '@/features/tasks/messages'
 import { purchaseMessages } from '@/features/purchase/messages'
 import { common } from '@/i18n/common.messages'
+import { onboardingMessages } from '@/i18n/onboarding.messages'
 import { DEFAULT_LANG, LANGS, isLang, pickLang, type Lang } from '@/i18n/define'
 import type { staffBundles } from '@/i18n/staff'
 import { staffShellMessages } from '@/i18n/staff-shell.messages'
@@ -26,6 +28,7 @@ const bundles = [
   studentMessages,
   companionMessages,
   companionFigureMessages,
+  entryMessages,
   taskMessages,
   purchaseMessages,
   chatMessages,
@@ -36,6 +39,7 @@ const bundles = [
   announcementsMessages,
   notificationMessages,
   complaintMessages,
+  onboardingMessages,
 ] as const
 
 type KeysOf<B> = B extends { 'zh-TW': infer M } ? keyof M : never

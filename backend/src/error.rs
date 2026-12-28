@@ -72,7 +72,7 @@ impl ApiError {
     }
 
     pub const fn invalid_title() -> Self {
-        Self::bad_request("invalid_title", "標題不可為空")
+        Self::bad_request("invalid_title", "標題不可為空，且最多 100 個字元")
     }
 
     pub const fn invalid_cursor() -> Self {
@@ -105,7 +105,6 @@ impl ApiError {
 }
 
 /// 資料庫錯誤的安全摘要：只含 SQLSTATE，不含錯誤訊息。
-/// PostgreSQL 的約束錯誤訊息可能帶出整列資料（含對話或總結內容），因此不能直接寫進日誌。
 pub fn db_error_class(e: &sqlx::Error) -> String {
     e.as_database_error()
         .and_then(|d| d.code().map(|c| c.to_string()))

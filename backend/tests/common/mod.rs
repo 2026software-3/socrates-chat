@@ -108,6 +108,7 @@ pub fn test_config() -> Config {
         google_client_secret: "test-secret".to_string(),
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
+        summary_translation_retry_secs: None,
         google_books_api_key: None,
         brave_book_search_key: None,
         book_embeddings: None,
@@ -313,7 +314,7 @@ pub fn test_app_with_ai(pool: PgPool, ai: Arc<FakeAi>) -> Router {
 }
 
 thread_local! {
-    /// 只存連線設定、不存連線池：連線池留在 thread-local 會讓測試資料庫的連線拖到執行緒結束才釋放。
+    /// 只存連線設定、不存連線池。
     /// sqlx 測試在自己的執行緒上用單執行緒 runtime 跑，所以不同測試不會互相覆蓋。
     static FIXTURE_DB: std::cell::RefCell<Option<std::sync::Arc<sqlx::postgres::PgConnectOptions>>> =
         const { std::cell::RefCell::new(None) };

@@ -3,10 +3,10 @@ import { useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { useAuth } from '@/auth/auth-context'
 import type { NavItem } from '@/app/feature'
+import { useOnboarding } from '@/app/onboarding'
 import {
   AREAS_BY_ROLE,
   AreaSubTabs,
-  BUILDINGS,
   BackHeader,
   Colophon,
   PageHeader as VedutePageHeader,
@@ -23,6 +23,7 @@ import {
   type ConversationWorkspaceMode,
   type ShellHeaderContextValue,
 } from '@/components/vedute/shell'
+import { sites } from '@/components/vedute/entry/plan'
 import { WorkspaceContext } from '@/components/page'
 import { StudentPointsContext } from '@/components/vedute/shell/shell-context'
 import { AiJobsIndicator } from '@/features/jobs/ai-jobs-indicator'
@@ -46,6 +47,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const currentArea = resolveCurrentArea(role, pathname, hash)
   const subTabs = resolveAreaSubTabs(currentArea, pathname)
   const focusConfig = resolveFocusConfig(pathname, role)
+
+  const onboarding = useOnboarding(me, role === 'student')
 
   const locationKey = `${pathname}${hash}`
   const isMobile = useMediaQuery('(max-width: 767px)', true)
@@ -151,7 +154,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
   const showReportLink = me.roles.student || me.roles.teacher
 
   if (focusConfig) {
-    const focusBuilding = BUILDINGS[focusConfig.building]
+    const focusBuilding = sites[focusConfig.building]
     const isConversation = pathname.startsWith('/conversations/')
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
@@ -167,8 +170,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
               backLabel={t(focusConfig.backLabelKey)}
               title={focusTitle ?? t(focusConfig.titleKey)}
               numeral={focusConfig.numeral}
-              latin={focusBuilding.latin}
-              detail={focusDetail ?? t('shell.focus.rostraDetail')}
+              inscription={focusBuilding.la}
+              detail={focusDetail ?? t('shell.focus.zeusDetail')}
               className={wideConversation ? 'min-h-16 border-paper-deep px-6 py-0 md:py-0 lg:min-h-18 lg:px-9 [&>p]:type-h1' : undefined}
               trailing={activeConversation ? <div ref={setFocusActions} className="hidden items-center gap-3 lg:flex" /> : undefined}
             />
@@ -188,6 +191,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             >
               {children}
             </main>
+            {onboarding.guide}
           </div>
         </ShellHeaderContext.Provider>
       </WorkspaceContext.Provider>
@@ -220,8 +224,8 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
           />
 
           <div className="flex min-h-0 flex-1">
-            <div className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
-              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-y-auto">
+            <div data-guide-shell="" className="vedute-sidebar-fixed hidden shrink-0 border-r border-ink-faint bg-paper lg:block">
+              <aside className="sticky top-13 h-[calc(100svh-52px)] overflow-x-hidden overflow-y-auto">
                 <Sidebar
                   role={role}
                   areas={areas}
@@ -268,7 +272,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
                 </div>
               </main>
 
-              <Colophon showReportLink={showReportLink} />
+              <Colophon showReportLink={showReportLink} onOpenGuide={onboarding.replay} />
             </div>
           </div>
 
@@ -287,6 +291,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
             onClose={handleCloseSheet}
             returnFocusTo={sheetTriggerRef}
           />
+          {onboarding.guide}
         </div>
       </ShellHeaderContext.Provider>
     </WorkspaceContext.Provider>

@@ -31,6 +31,8 @@ pub struct Config {
     pub google_client_secret: String,
     pub google_redirect_url: String,
     pub google_translation_api_key: Option<String>,
+    /// 未設定時不啟動學生總結補譯，也不要求學生端輪詢。
+    pub summary_translation_retry_secs: Option<std::num::NonZeroU32>,
     pub google_books_api_key: Option<String>,
     /// Opt-in recommendation name verification; enabled only with the explicit switch.
     pub brave_book_search_key: Option<String>,
@@ -191,7 +193,7 @@ const MIN_DATABASE_MAX_CONNECTIONS: u32 = 1;
 const MAX_DATABASE_MAX_CONNECTIONS: u32 = 100;
 
 /// 解析 `DATABASE_MAX_CONNECTIONS`：未設定或空白用預設 10；
-/// 不是整數或不在 1 至 100 內時回錯誤，讓啟動失敗而不是悄悄改用別的值。
+/// 不是整數或不在 1 至 100 內時回錯誤，讓啟動失敗。
 pub fn parse_database_max_connections(raw: Option<&str>) -> Result<u32, ConfigError> {
     parse_database_max_connections_or(raw, DEFAULT_DATABASE_MAX_CONNECTIONS)
 }
@@ -626,6 +628,9 @@ impl Config {
                 env::var("GOOGLE_BOOKS_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
             ),
+            summary_translation_retry_secs: optional_env("SUMMARY_TRANSLATION_RETRY_SECS", |v| {
+                v.trim().parse().ok()
+            })?,
             google_translation_api_key: resolve_google_api_key(
                 env::var("GOOGLE_TRANSLATION_API_KEY").ok().as_deref(),
                 shared_google_api_key.as_deref(),
@@ -799,8 +804,7 @@ impl Config {
     }
 }
 
-/// `EXPLORATION_DYNAMIC_ALL` 與 shadow 模式不能同時開：全部新對話都動態之後，shadow 沒有作用，
-/// 而 shadow 會讓其他對話也套用研究參數。
+/// `EXPLORATION_DYNAMIC_ALL` 與 shadow 模式不能同時開。
 pub fn validate_dynamic_all(dynamic_all: bool, shadow: bool) -> Result<(), ConfigError> {
     if dynamic_all && shadow {
         return Err(ConfigError(
@@ -889,7 +893,7 @@ pub fn strategy_mode(
 }
 
 /// 研究參數（軸不設上限、驗證過的證據更新）只給自主模式的對話：本機 dynamic-experiment，
-/// 或 staging 列出的動態教室（2026-12-09 需求方同意）。同時開 shadow 時其他教室的 shadow 對話也會套到，所以不允許。
+/// 或 staging 列出的動態教室（2026-12-09 需求方同意）。不能同時開 shadow。
 pub fn research_parameters_allowed(
     dynamic_experiment: bool,
     shadow: bool,

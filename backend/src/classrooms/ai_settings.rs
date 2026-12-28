@@ -265,13 +265,13 @@ pub(crate) async fn put_settings(
             Json(crate::ai::jobs::JobAccepted::pending(existing)),
         ));
     }
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
+    let Some(slot) = state.key_test_limit.try_acquire(cu.user.id) else {
         return Err(ApiError::new(
             axum::http::StatusCode::TOO_MANY_REQUESTS,
             "key_test_rate_limited",
             "驗證太頻繁，請稍後再試",
         ));
-    }
+    };
     let scope = serde_json::json!({ "classroom_id": classroom.id });
     let job = match job_store::register(
         &state.pool,
@@ -281,10 +281,15 @@ pub(crate) async fn put_settings(
         &scope,
         stale,
     )
-    .await?
+    .await
     {
-        job_store::Registered::New(job) => job,
-        job_store::Registered::Existing(job) => {
+        Err(error) => {
+            state.key_test_limit.refund(cu.user.id, slot);
+            return Err(error.into());
+        }
+        Ok(job_store::Registered::New(job)) => job,
+        Ok(job_store::Registered::Existing(job)) => {
+            state.key_test_limit.refund(cu.user.id, slot);
             return Ok((
                 StatusCode::OK,
                 Json(crate::ai::jobs::JobAccepted::pending(job)),
@@ -301,7 +306,11 @@ pub(crate) async fn put_settings(
             async move {
                 let state = task_state;
                 let job_metric = state.metrics.track_background_job("classroom_ai_verify");
-                let _ = job_store::mark_running(&state.pool, job).await;
+                if !job_store::try_start(&state.pool, job).await {
+                    state.key_test_limit.refund(user, slot);
+                    job_metric.finish("failed");
+                    return;
+                }
                 let checks =
                     futures_util::future::join_all(entries.iter().zip(&secrets).map(|(e, key)| {
                         state
