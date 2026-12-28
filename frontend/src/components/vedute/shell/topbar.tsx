@@ -51,7 +51,7 @@ export function Topbar({
   const areaLabel = area ? t(area.labelKey) : ''
 
   return (
-    <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-ink bg-paper px-4 md:px-6">
+    <header data-guide-shell="top" className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-ink bg-paper px-4 md:px-6">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
         <Button
           ref={menuButtonRef}

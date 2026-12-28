@@ -261,7 +261,7 @@ export function ConversationView({ detail, pollMs, maxPollMs }: { detail: Conver
       {desktop && activeFocusActions ? createPortal(endControl, activeFocusActions) : null}
       <div className={ended ? 'min-w-0' : 'contents'}>
       <div className={ended ? 'dialogue-workspace dialogue-ended-workspace min-h-0' : 'dialogue-workspace min-h-0 flex-1'}>
-        <header className="dialogue-topic min-w-0">
+        <header data-guide-shell="" className="dialogue-topic min-w-0">
           <p className="type-note mb-3 hidden text-ink-soft lg:block">{t('chat.design.topic')}</p>
           <div className="dialogue-topic-main flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">

@@ -161,10 +161,10 @@ Figma 頁面：[21:241](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socr
 | S08 我的蘇格拉底 | `/companion` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
 | S09 換裝 | `/companion/dress` | `student/companion-page.tsx` | `student/companion-page.test.tsx` | #92 | 已重畫 |
 | S10 商店 | `/parts` | `purchase` | `purchase/purchase.test.tsx` | #1004 | 已重畫 |
-| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | — | #738 | 已重畫 |
-| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | — | #738 | 已重畫 |
-| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | — | #738 | 已重畫 |
-| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | — | #738 | 已重畫 |
+| G01 首次使用指引 · 選教室 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G02 首次使用指引 · 選題 | `/classrooms/:classroomId/activities`（疊在既有頁面上） | `student/classroom-activities.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G03 首次使用指引 · 說第一個想法 | `/conversations/:id`（疊在既有頁面上） | `chat/conversation-view.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
+| G04 首次使用指引 · 略過後 | `/`（疊在既有頁面上） | `student/my-classrooms-page.tsx` | `app/onboarding.test.tsx` | #738 | 已重畫 |
 
 覆蓋層（殼層 #672，不逐一列出）：Overlays · 帳號選單 [2840:28637](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/socrates-chat?node-id=2840-28637)
 
