@@ -435,10 +435,16 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     .await;
     assert_eq!(updated.status(), StatusCode::OK);
 
+    // 沒有啟用背景補譯時，沒有工作會完成這份翻譯，不能顯示等待中。
     let list = all_items(&app, "/api/summaries", &a.teacher).await;
-    assert_eq!(list[0]["translation_pending"], true);
+    assert_eq!(list[0]["translation_pending"], false);
     assert!(list[0]["translation"].is_null());
     assert_eq!(list[0]["stance"], "會拉桿");
+    let mut config = test_config();
+    config.summary_translation_retry_secs = std::num::NonZeroU32::new(60);
+    let with_worker = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+    let list = all_items(&with_worker, "/api/summaries", &a.teacher).await;
+    assert_eq!(list[0]["translation_pending"], true);
 
     let (status, body) = post_translation(&app, Some(&a.teacher), &conv).await;
     assert_eq!(status, StatusCode::OK);
@@ -456,6 +462,17 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     assert_eq!(list[0]["translation"]["stance"], "Would pull the lever");
     assert_eq!(list[0]["translation_pending"], false);
     assert_eq!(list[0]["stance"], "會拉桿");
+
+    // 教師按需補譯也會填入學生共用的譯文，完成時間供全域進度通知使用。
+    let completed: bool = sqlx::query_scalar(
+        "SELECT completed_at IS NOT NULL FROM summary_translations
+         WHERE conversation_id = $1 AND language = 'en'",
+    )
+    .bind(uuid::Uuid::parse_str(&conv).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(completed);
 
     let admin = all_items(&app, "/api/summaries", &a.admin).await;
     assert!(admin[0]["translation"].is_null());

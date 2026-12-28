@@ -108,6 +108,7 @@ pub fn test_config() -> Config {
         google_client_secret: "test-secret".to_string(),
         google_redirect_url: format!("{APP_URL}/api/auth/google/callback"),
         google_translation_api_key: None,
+        summary_translation_retry_secs: None,
         google_books_api_key: None,
         brave_book_search_key: None,
         book_embeddings: None,
