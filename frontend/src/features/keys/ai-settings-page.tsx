@@ -124,6 +124,9 @@ function SettingsForm({
   const matches = checked && checked.length === effective.length && checked.every((model, i) =>
     model.provider === effective[i]?.provider && model.model === effective[i]?.model,
   )
+  // After leaving and returning, the form has no submission or draft of its own and
+  // already shows the settings that took effect.
+  const resumed = verified && !saving && !submitted && !draft
 
   const names = useMemo(() => new Map(providers.map((p) => [p.id, p.name])), [providers])
   const nameOf = (id: string) => names.get(id) ?? id
@@ -249,7 +252,7 @@ function SettingsForm({
             <AlertTitle>{t('aiSettings.mismatch')}</AlertTitle>
           </Alert>
         ) : null}
-        {matches ? (
+        {matches || resumed ? (
           <p role="status" className="text-sm text-green-700 dark:text-green-400">
             {t('aiSettings.saved')}
           </p>

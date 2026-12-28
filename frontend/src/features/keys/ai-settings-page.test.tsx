@@ -271,6 +271,20 @@ describe('ClassroomAiSettingsPage', () => {
     expect(model).toHaveValue('claude-fb-other')
   })
 
+  it('confirms the save after the teacher leaves and returns during verification', async () => {
+    mockSettings(configured)
+    let polls = 0
+    const job = (status: 'pending' | 'ready') => aiJob('resumed', status, { kind: 'classroom_ai_verify', label_key: 'jobs.classroom_ai_verify' })
+    server.use(
+      http.get('/api/ai-jobs/active', () => HttpResponse.json({ jobs: [job('pending')] })),
+      http.get('/api/ai-jobs/resumed', () => HttpResponse.json(job(polls++ < 1 ? 'pending' : 'ready'))),
+    )
+    await open()
+    expect(await screen.findByRole('button', { name: '驗證中…' })).toBeDisabled()
+    expect(await screen.findByText('已儲存。', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.queryByText(/目前生效的模型與本次提交不同/)).not.toBeInTheDocument()
+  }, 15_000)
+
   it('verifies in the background: waits for the job, then reloads and shows it saved (S-20)', async () => {
     let polls = 0
     let reloads = 0
