@@ -8,6 +8,7 @@ use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 mod legacy_prompt;
+pub mod repair;
 
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -100,10 +101,18 @@ pub async fn initialize_assigned(
     state.local_autonomy = local;
     state.strategy = strategy.map(crate::exploration_strategy::State::new);
     state.strategy_ab = assignment;
+    let opt_in = local && state.strategy.is_none() && state.strategy_ab.is_none()
+        && std::env::var("EXPLORATION_ASYNC_REPAIR").is_ok_and(|s| s == "true");
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
         .bind(id).bind(if local {"local_active"} else {"shadow"})
         .bind(if local {local_rule_version(&state)} else {RULE_VERSION}).bind(&parameters.version)
         .bind(if state.strategy.is_some() {crate::exploration_strategy::PROMPT_VERSION} else if local {LOCAL_PROMPT_VERSION} else {PROMPT_VERSION}).bind(Json(state)).execute(&mut **tx).await?;
+    if opt_in {
+        sqlx::query("UPDATE exploration_states SET repair_enabled=true WHERE conversation_id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 
@@ -186,15 +195,45 @@ pub async fn save(
     raw: Option<&serde_json::Value>,
     reply: &str,
 ) -> Result<Option<Registry>, sqlx::Error> {
-    let (revision, Json(mut registry)): (i64, Json<Registry>) = sqlx::query_as(
-        "SELECT revision,state FROM exploration_states WHERE conversation_id=$1 FOR UPDATE",
+    write_turn(tx, conversation, ai_message, context, raw, reply, false).await
+}
+
+// Both callers hold the conversation row. The historical path is only reachable
+// from an owned, ordered job; it may never change the lifecycle of a conversation.
+async fn write_turn(
+    tx: &mut Transaction<'_, Postgres>,
+    conversation: Uuid,
+    ai_message: Uuid,
+    context: &Context,
+    raw: Option<&serde_json::Value>,
+    reply: &str,
+    historical: bool,
+) -> Result<Option<Registry>, sqlx::Error> {
+    let (revision, Json(mut registry), enabled): (i64, Json<Registry>, bool) = sqlx::query_as(
+        "SELECT revision,state,repair_enabled FROM exploration_states WHERE conversation_id=$1 FOR UPDATE",
     )
     .bind(conversation)
     .fetch_one(&mut **tx)
     .await?;
     let latest: Option<Uuid> = sqlx::query_scalar("SELECT id FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1")
         .bind(conversation).fetch_optional(&mut **tx).await?;
-    if latest != Some(context.student_id) || revision as u64 != context.registry.revision {
+    if !historical && latest != Some(context.student_id) {
+        return Ok(None);
+    }
+    let managed = enabled && repair::eligible(context) && !historical;
+    // The reason is set exclusively by Rust in save_reply, not by model META.
+    let control_reason: Option<String> = if enabled && repair::eligible(context) && raw.is_none() {
+        sqlx::query_scalar("SELECT advance_reason FROM messages WHERE id=$1 AND conversation_id=$2")
+            .bind(ai_message).bind(conversation).fetch_one(&mut **tx).await?
+    } else { None };
+    let control_only = control_reason.as_deref().is_some_and(repair::control::unscored);
+    let stale = revision as u64 != context.registry.revision;
+    if stale && !managed {
+        return Ok(None);
+    }
+    if managed && (stale || repair::pending(tx, conversation).await?) {
+        repair::enqueue(tx, conversation, ai_message, context, raw,
+            if control_only { repair::control::UNSCORED } else { "waiting_for_previous" }).await?;
         return Ok(None);
     }
     let rule_version = if registry.local_autonomy {
@@ -203,13 +242,18 @@ pub async fn save(
         RULE_VERSION
     };
     let before = registry.clone();
-    let batch = if !context_complete(&context.registry) {
+    let transcript_first=enabled && repair::eligible(context);
+
+    let batch = if control_only {
+        Err(repair::control::UNSCORED)
+    } else if !context_complete(&context.registry) {
         Err("context_budget_incomplete")
     } else {
         raw.ok_or("missing_metadata")
             .and_then(|value| parse_batch(context, value))
     };
     let mut result = batch.as_ref().map_err(|e| *e).and_then(|batch| {
+        if transcript_first && let Some(code)=raw.and_then(|v|repair::dialogue::review(v,&context.student_text)) {return Err(code);}
         registry.apply(
             batch,
             TurnEvidence {
@@ -221,7 +265,15 @@ pub async fn save(
         )
     });
     if let (Ok(batch), Ok(evaluation)) = (batch.as_ref(), result.as_mut()) {
-        honor_offered_close(context, batch, &mut registry, evaluation);
+        if !historical {
+            honor_offered_close(context, batch, &mut registry, evaluation);
+        } else if registry.candidate == Candidate::WrappingUp {
+            // Only a later live reply may close. A background repair never ends a chat.
+            registry.candidate = Candidate::ConvergeReady;
+            evaluation.candidate = Candidate::ConvergeReady;
+            registry.reason = "REPAIR_WAIT_FOR_LIVE_TURN".into();
+            evaluation.reason = registry.reason.clone();
+        }
     }
     let reason = result
         .as_ref()
@@ -229,6 +281,21 @@ pub async fn save(
         .unwrap_or_else(|e| *e)
         .to_string();
     let accepted = result.is_ok();
+    if managed && !accepted && repair::retryable(&reason) {
+        let already_saved: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM exploration_evaluations
+             WHERE conversation_id=$1 AND student_message_id=$2 AND rule_version=$3)",
+        )
+        .bind(conversation)
+        .bind(context.student_id)
+        .bind(rule_version)
+        .fetch_one(&mut **tx)
+        .await?;
+        if !already_saved {
+            repair::enqueue(tx, conversation, ai_message, context, raw, &reason).await?;
+            return Ok(None);
+        }
+    }
     let bounded_batch = raw.filter(|r| r.to_string().len() <= 24_000);
     let evaluation = result.ok().map(Json);
     let inserted = sqlx::query("INSERT INTO exploration_evaluations (conversation_id,student_message_id,ai_message_id,rule_version,revision,accepted,reason,batch,evaluation) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING")
@@ -242,13 +309,19 @@ pub async fn save(
         }
         // An unheard voice reply may be regenerated for the same student message. Never
         // score it twice, but bind the newly visible question instead of the discarded one.
-        registry.bind_unclassified_question(context.student_id, reply);
+        if control_only {
+            registry.pending_question = None;
+        } else {
+            registry.bind_unclassified_question(context.student_id, reply);
+        }
     }
     registry.revision = (revision + 1) as u64;
     let mut clarification_bound = false;
     if inserted != 0 && !accepted {
-        registry.partial = true;
-        registry.rejected_turns += 1;
+        if !control_only {
+            registry.partial = true;
+            registry.rejected_turns += 1;
+        }
         clarification_bound = bind_rejected_question(
             &mut registry,
             batch.as_ref().ok(),
@@ -272,7 +345,18 @@ pub async fn save(
         debug["reason_codes"] =
             serde_json::json!(evaluation.as_ref().map(|Json(e)| &e.reason_codes));
         debug["clarification_target_retained"] = serde_json::json!(clarification_bound);
+        if control_only {
+            debug["dialogue_control"] = serde_json::json!(control_reason);
+        }
+        if transcript_first {
+            debug["dialogue_policy"]=serde_json::json!("R3.4");
+            debug["review_gate"]=serde_json::json!(reason.starts_with("review_").then_some(&reason));
+        }
         debug["prompt_version"] = serde_json::json!(context.prompt_version);
+        if historical {
+            debug["actual_ended"] = serde_json::json!(false);
+            debug["async_repair"] = serde_json::json!(true);
+        }
         if uses_local_references(context) {
             debug["resolved_operations"] = serde_json::json!(batch.as_ref().ok());
         }
@@ -298,6 +382,10 @@ pub fn bind_rejected_question(
     heard: bool,
     reason: &str,
 ) -> bool {
+    if reason == repair::control::UNSCORED {
+        registry.pending_question = None;
+        return false;
+    }
     if let Some(state) = &mut registry.strategy {
         state.last_reply = reply.chars().take(1500).collect();
         state.analysis = None;

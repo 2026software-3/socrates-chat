@@ -1,0 +1,468 @@
+//! Local autonomous policy, permissions and observations. Synthetic data only.
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use socrates_chat_backend::{argument_registry::Registry, dialogue_scoring::Parameters};
+use sqlx::{PgPool, types::Json};
+use uuid::Uuid;
+
+fn config() -> socrates_chat_backend::config::Config {
+    let mut c = test_config();
+    c.exploration_local_active = true;
+    c.exploration_view_enabled = true;
+    c.exploration_parameters = Parameters {
+        theta_p: 0.,
+        theta_d: 0.,
+        theta_h: 0.,
+        bias: 2.,
+        ..Default::default()
+    };
+    c.ai_first_token_timeout = std::time::Duration::from_secs(30);
+    c.ai_total_timeout = std::time::Duration::from_secs(45);
+    c.max_turns = 2;
+    c.wrap_up_turn = 1;
+    c
+}
+fn batch() -> Value {
+    json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],"events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer","next_question":null,"current_topic_status":"clarified","wrapup_intent":"none","major_change":false,"context_incomplete":false})
+}
+fn first() -> Value {
+    let mut b = batch();
+    b["branch_operations"] = json!([{"op":"ADD","reference":"a","proposition":"Prefer pulling","label":"Preference","evidence":"prefer"}]);
+    b["events"] = json!([{"branch":"a","kind":"CORE_CLAIM","proposition":"Prefer pulling","evidence":"prefer","previous_question_id":null}]);
+    b["debt_operations"] = json!([{"op":"OPEN","branch":"a","kind":"REASON_MISSING","question":"Why prefer pulling?","evidence":"prefer","source_event":"event:0","critical":true}]);
+    b["next_question"] = json!({"text":"Why?","branch":"a","debt":"debt:0","opens_topic":false,"pending_label":null});
+    b["current_topic_status"] = json!("open");
+    b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    b
+}
+fn reply(text: &str, b: Value) -> Script {
+    Script::Reply(vec![Box::leak(
+        format!(
+            "{text}<<<META>>>{}",
+            json!({"question_type":"wrap_up","advance":true,"exploration":b})
+        )
+        .into_boxed_str(),
+    )])
+}
+async fn snapshot(pool: &PgPool, id: &str) -> Registry {
+    let Json(r) =
+        sqlx::query_scalar("SELECT state FROM exploration_states WHERE conversation_id=$1")
+            .bind(id.parse::<Uuid>().unwrap())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    r
+}
+
+use socrates_chat_backend::{AppState, exploration_store::repair};
+use std::sync::Arc;
+
+struct Fixture {
+    app: axum::Router,
+    state: AppState,
+    actors: Actors,
+    ai: Arc<FakeAi>,
+    id: String,
+}
+
+impl Fixture {
+    async fn new(pool: PgPool, scripts: Vec<Script>) -> Self {
+        let actors = seed_actors(&test_app(pool.clone())).await;
+        let ai = FakeAi::with(scripts);
+        let app = test_app_with_config(pool.clone(), ai.clone(), config());
+        let state = AppState::new(pool.clone(), config(), Arc::new(FakeIdentity), ai.clone());
+        let id = start_conversation(&app, &actors).await;
+        sqlx::query("UPDATE exploration_states SET repair_enabled=true WHERE conversation_id=$1")
+            .bind(id.parse::<Uuid>().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        Self {
+            app,
+            state,
+            actors,
+            ai,
+            id,
+        }
+    }
+
+    async fn say(&self, text: &str) {
+        let (_, events) = student_says_events(&self.app, &self.actors, &self.id, text).await;
+        let events = events.unwrap();
+        assert_eq!(events.last().unwrap().1["ended"], false, "{events:?}");
+    }
+
+    async fn tick(&self) -> bool {
+        repair::run_one(&self.state).await.unwrap()
+    }
+}
+
+fn invalid() -> Script {
+    let mut b = first();
+    b["next_question"]["debt"] = json!("debt:99");
+    reply("Why?", b)
+}
+
+fn fixed(b: Value) -> &'static str {
+    Box::leak(b.to_string().into_boxed_str())
+}
+
+#[sqlx::test]
+async fn valid_metadata_needs_no_worker_call(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![reply("Why?", first())]).await;
+    f.say("I prefer pulling").await;
+    assert!(!f.tick().await);
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 1);
+    assert_eq!(f.ai.request_count(), 1);
+}
+
+#[sqlx::test]
+async fn in_flight_repair_does_not_block_next_reply_or_accept_stale_references(pool: PgPool) {
+    let (release, gate) = tokio::sync::watch::channel(false);
+    let mut fresh = batch();
+    fresh["current_topic_status"] = json!("open");
+    fresh["next_question"] = json!({"text":"What else?","branch":null,"debt":null,
+        "opens_topic":true,"pending_label":"other concerns"});
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            invalid(),
+            Script::Gated(
+                vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#],
+                gate,
+            ),
+            reply("What else?", first()),
+            Script::Reply(vec![fixed(fresh)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    let state = f.state.clone();
+    let worker = tokio::spawn(async move { repair::run_one(&state).await.unwrap() });
+    wait_until_ai_called(&f.ai, 2).await;
+    tokio::time::timeout(std::time::Duration::from_secs(15), f.say("I value choice"))
+        .await
+        .expect("foreground waited for repair");
+    assert!(!f.tick().await, "second worker must not overtake the head");
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 0);
+    release.send(true).unwrap();
+    assert!(worker.await.unwrap());
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(r.revision, 2);
+    let original: String = sqlx::query_scalar(
+        "SELECT initial_reason FROM exploration_repair_jobs ORDER BY id LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(original, "unknown_target_debt");
+    assert_eq!(r.events.len(), 1);
+    assert_eq!(r.pending_question.unwrap().text, "What else?");
+    let rows: Vec<(i64, bool)> =
+        sqlx::query_as("SELECT revision,accepted FROM exploration_evaluations ORDER BY revision")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, vec![(1, true), (2, true)]);
+    let requests = f.ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[2]
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("LEDGER_DELAYED")
+    );
+    assert!(requests[3].messages[0].content.contains("Prefer pulling"));
+    assert!(!requests[1].messages[0].content.contains("I value choice"));
+}
+
+#[sqlx::test]
+async fn worker_failure_is_terminal_and_does_not_duplicate_score(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![invalid(), Script::Fail]).await;
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 1));
+    assert!(r.events.is_empty());
+    assert_eq!(f.ai.request_count(), 2);
+}
+
+#[sqlx::test]
+async fn expired_lease_never_sends_a_second_billed_request(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![invalid()]).await;
+    f.say("I prefer pulling").await;
+    sqlx::query("UPDATE exploration_repair_jobs SET attempted=true, lease=$1, lease_until=now()-interval '1 hour'")
+        .bind(Uuid::new_v4()).execute(&pool).await.unwrap();
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    assert_eq!(f.ai.request_count(), 1);
+    assert_eq!(snapshot(&pool, &f.id).await.rejected_turns, 1);
+}
+
+#[sqlx::test]
+async fn ending_while_repair_is_in_flight_discards_the_late_result(pool: PgPool) {
+    let (release, gate) = tokio::sync::watch::channel(false);
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            invalid(),
+            Script::Gated(
+                vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#],
+                gate,
+            ),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    let state = f.state.clone();
+    let worker = tokio::spawn(async move { repair::run_one(&state).await.unwrap() });
+    wait_until_ai_called(&f.ai, 2).await;
+    sqlx::query("UPDATE conversations SET status='ended',ended_at=now() WHERE id=$1")
+        .bind(f.id.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    release.send(true).unwrap();
+    assert!(worker.await.unwrap());
+    assert!(!f.tick().await);
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 0);
+}
+
+#[sqlx::test]
+async fn commit_during_live_generation_still_queues_old_snapshot(pool: PgPool) {
+    let (release, gate) = tokio::sync::watch::channel(false);
+    let f = Arc::new(
+        Fixture::new(
+            pool.clone(),
+            vec![
+                invalid(),
+                Script::Gated(vec!["Follow up?"], gate),
+                Script::Reply(vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#]),
+                Script::Fail,
+            ],
+        )
+        .await,
+    );
+    f.say("I prefer pulling").await;
+    let next = f.clone();
+    let live = tokio::spawn(async move { next.say("Only sometimes").await });
+    wait_until_ai_called(&f.ai, 2).await;
+    assert!(f.tick().await);
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 1);
+    release.send(true).unwrap();
+    live.await.unwrap();
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(r.revision, 2);
+    assert_eq!(r.rejected_turns, 1);
+    assert_eq!(r.pending_question.unwrap().text, "Follow up?");
+}
+
+#[sqlx::test]
+async fn three_queued_turns_advance_even_when_repairs_fail(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            Script::Reply(vec!["First?"]),
+            Script::Reply(vec!["Second?"]),
+            Script::Reply(vec!["Third?"]),
+            Script::Reply(vec!["not JSON"]),
+            Script::Fail,
+            Script::Reply(vec![fixed(first())]),
+        ],
+    )
+    .await;
+    for text in ["I prefer pulling", "Yes", "I prefer pulling"] {
+        f.say(text).await;
+    }
+    for revision in 1..=3 {
+        assert!(f.tick().await);
+        assert_eq!(snapshot(&pool, &f.id).await.revision, revision);
+    }
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(
+        r.rejected_turns, 3,
+        "the final repair bound the wrong question"
+    );
+    assert_eq!(r.pending_question.unwrap().text, "Third?");
+    assert_eq!(f.ai.request_count(), 6);
+}
+
+#[sqlx::test]
+async fn punctuation_is_fixed_without_extra_request(pool: PgPool) {
+    let mut b = first();
+    b["next_question"]["text"] = json!("Why？");
+    let f = Fixture::new(pool.clone(), vec![reply("Why?", b)]).await;
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(
+        (r.revision, r.rejected_turns, f.ai.request_count()),
+        (1, 0, 1)
+    );
+    assert_eq!(r.pending_question.unwrap().text, "Why?");
+    let called: bool = sqlx::query_scalar("SELECT attempted FROM exploration_repair_jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!called);
+}
+
+#[sqlx::test]
+async fn valid_but_unrequested_rewrite_is_rejected(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![invalid(), Script::Reply(vec![fixed(first())])],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 1));
+    assert!(r.events.is_empty());
+}
+
+#[sqlx::test]
+async fn wrong_question_cannot_create_phantom_debt(pool: PgPool) {
+    let mut b = first();
+    b["next_question"]["text"] = json!("What does that mean?");
+    b["debt_operations"][0]["question"] = json!("What does that mean?");
+    let f = Fixture::new(pool.clone(), vec![reply("Are these the same reason?", b)]).await;
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(
+        (r.revision, r.rejected_turns, f.ai.request_count()),
+        (1, 0, 1)
+    );
+    assert_eq!(r.events.len(), 1);
+    assert!(r.debts.is_empty());
+    let q = r.pending_question.unwrap();
+    assert_eq!(q.text, "Are these the same reason?");
+    assert!(q.debt.is_none() && q.branch.is_none());
+    let method: String = sqlx::query_scalar(
+        "SELECT debug->>'repair_method' FROM exploration_evaluations WHERE conversation_id=$1",
+    )
+    .bind(f.id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(method, "local_unbound");
+}
+
+#[sqlx::test]
+async fn conflict_review_preserves_original_without_creating_claim(pool: PgPool) {
+    let mut b = first();
+    b["debt_operations"][0]["kind"] = json!("CORE_CONTRADICTION");
+    b["events"][0]["proposition"] = json!("The student opposes pulling");
+    b["branch_operations"][0]["proposition"] = json!("The student opposes pulling");
+    let f = Fixture::new(pool.clone(), vec![reply("Why?", b)]).await;
+    f.say("I prefer pulling").await;
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(
+        (r.revision, r.rejected_turns, f.ai.request_count()),
+        (1, 1, 1)
+    );
+    assert!(r.events.is_empty() && r.branches.is_empty() && r.debts.is_empty());
+    let (reason, retained): (String, bool) = sqlx::query_as(
+        "SELECT reason,batch IS NOT NULL FROM exploration_evaluations WHERE conversation_id=$1",
+    )
+    .bind(f.id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reason, "review_new_conflict_paraphrase");
+    assert!(retained);
+}
+
+#[sqlx::test]
+async fn r38_direct_stop_is_unscored_and_does_not_call_model(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![reply("Why?", first())]).await;
+    f.say("I prefer pulling").await;
+    let before = snapshot(&pool, &f.id).await;
+    let (_, events) = student_says_events(&f.app, &f.actors, &f.id, "請結束討論").await;
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().1["suggest_end"], true);
+    assert_eq!(events.last().unwrap().1["ended"], false);
+    let after = snapshot(&pool, &f.id).await;
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!((after.scores.p, after.scores.h, after.scores.d, after.scores.f),
+               (before.scores.p, before.scores.h, before.scores.d, before.scores.f));
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.debts, before.debts);
+    assert_eq!(after.rejected_turns, before.rejected_turns);
+    assert!(after.pending_question.is_none());
+    assert!(!f.tick().await);
+    assert_eq!(f.ai.request_count(), 1);
+    let (reason, accepted, empty): (String, bool, bool) = sqlx::query_as(
+        "SELECT reason,accepted,evaluation IS NULL FROM exploration_evaluations ORDER BY revision DESC LIMIT 1"
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!((reason.as_str(), accepted, empty), ("r35_control_unscored", false, true));
+}
+
+#[sqlx::test]
+async fn r38_direct_stop_behind_repair_does_not_bill_or_reorder(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![
+        invalid(),
+        Script::Reply(vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#]),
+    ]).await;
+    f.say("I prefer pulling").await;
+    f.say("Please end this discussion.").await;
+    assert_eq!(f.ai.request_count(), 1);
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 0);
+    assert!(f.tick().await);
+    let before = snapshot(&pool, &f.id).await;
+    assert!(f.tick().await);
+    let after = snapshot(&pool, &f.id).await;
+    assert_eq!(after.revision, 2);
+    assert_eq!((after.scores.p, after.scores.h, after.scores.d, after.scores.f),
+               (before.scores.p, before.scores.h, before.scores.d, before.scores.f));
+    assert_eq!(after.events, before.events);
+    assert!(after.pending_question.is_none());
+    assert_eq!(after.rejected_turns, before.rejected_turns);
+    assert_eq!(f.ai.request_count(), 2);
+    assert!(!f.tick().await);
+}
+
+#[sqlx::test]
+async fn r38_model_can_stop_despite_incomplete_ledger(pool: PgPool) {
+    let mut b = batch();
+    b["engagement"] = json!("end");
+    b["context_incomplete"] = json!(true);
+    b["wrapup_intent"] = json!("closing");
+    let f = Fixture::new(pool.clone(), vec![reply("請按結束討論。", b)]).await;
+    let (_, events) = student_says_events(&f.app, &f.actors, &f.id, "今天就聊到這吧").await;
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().1["suggest_end"], true);
+    assert_eq!(events.last().unwrap().1["ended"], false);
+    assert_eq!(f.ai.request_count(), 1);
+    assert!(!f.tick().await);
+    let marker: String = sqlx::query_scalar(
+        "SELECT advance_reason FROM messages WHERE role='ai' AND conversation_id=$1 ORDER BY seq DESC LIMIT 1"
+    ).bind(f.id.parse::<Uuid>().unwrap()).fetch_one(&pool).await.unwrap();
+    assert_eq!(marker, "R38_AI_STOP");
+    let r = snapshot(&pool,&f.id).await;
+    assert_eq!(r.rejected_turns,0);
+    assert!(r.pending_question.is_none());
+}
+
+#[sqlx::test]
+async fn r38_topic_ending_reaches_the_model(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![reply("Why?",first())]).await;
+    f.say("I prefer pulling. Should the war end?").await;
+    let requests = f.ai.requests.lock().unwrap();
+    let note = &requests[0].messages.last().unwrap().content;
+    assert!(note.contains("THIS TURN (R3.8)"));
+    assert!(!note.contains("End your reply with exactly one question"));
+}

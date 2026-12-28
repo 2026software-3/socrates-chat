@@ -40,6 +40,8 @@ use crate::{
     observability::diagnostics::{self, AiActivity, Failure},
 };
 
+use crate::exploration_store::repair::control::{self, Decision};
+
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
 
 pub fn routes() -> Router<AppState> {
@@ -428,21 +430,40 @@ async fn generate(
     messages: Vec<Message>,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
-        return reply_off_topic(state, conv, &messages, reply).await;
-    }
     let exploration = crate::exploration_store::context(&state.pool, conv.id)
         .await
         .map_err(|_| event("error", json!({"code":"internal"})))?;
     let local = exploration
         .as_ref()
         .is_some_and(|c| c.registry.local_autonomy);
+    let repair_mode = crate::exploration_store::repair::mode(&state.pool, conv.id, exploration.as_ref())
+        .await
+        .map_err(|_| event("error", json!({"code":"internal"})))?;
     let exploration_structured = exploration
         .as_ref()
         .and_then(|c| c.registry.strategy.as_ref())
         .is_some_and(|s| s.policy.structured_output);
     if local && !state.config.exploration_dynamic_available() {
         return Err(event("error", json!({"code":"local_experiment_disabled"})));
+    }
+    let decision = if !matches!(repair_mode, crate::exploration_store::repair::Mode::Original) {
+        control::decide(messages.iter().map(|m| (m.role.as_str(), m.content.as_str())))
+    } else {
+        Decision::Continue
+    };
+    if let Some(text) = decision.reply(&conv.language) {
+        let meta = TurnMeta {
+            exploration: None,
+            question_type: Some("wrap_up".into()),
+            advance: false,
+            reason: None,
+            dimensions: Default::default(),
+        };
+        // No model call, even if scoring or the repair worker is unavailable.
+        return persist_generated(state, conv, reply, text, &meta, false, exploration.as_ref(), decision, true).await;
+    }
+    if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
+        return reply_off_topic(state, conv, &messages, reply).await;
     }
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
     let dim_fut = async {
@@ -575,11 +596,12 @@ async fn generate(
         }
         if let Some(context) = &exploration {
             if local {
-                let parts = crate::exploration_store::local_prompt_parts(
+                let mut parts = crate::exploration_store::local_prompt_parts(
                     context,
                     &conv.title,
                     &conv.language,
                 );
+                repair_mode.adjust(&mut parts, context, &conv.title, &conv.language);
                 req.system = parts.system;
                 if let Some(guard) = crate::exploration_store::loop_guard(context) {
                     req.system.push_str(&guard);
@@ -647,11 +669,7 @@ async fn generate(
                             conv.dimension_rules && !local,
                             structured.then(|| {
                                 if local {
-                                    crate::exploration_structured::reply_schema(
-                                        exploration
-                                            .as_ref()
-                                            .is_some_and(|c| c.registry.strategy.is_some()),
-                                    )
+                                    repair_mode.reply_schema(exploration.as_ref())
                                 } else {
                                     crate::chat::dimension_dialogue::reply_schema()
                                 }
@@ -745,6 +763,22 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
+    persist_generated(state, conv, reply, &text, &meta, structured, exploration.as_ref(), decision, false).await
+}
+
+// Deterministic control replies are saved before display, just like the fixed
+// off-topic warning. Ordinary model output has already streamed.
+async fn persist_generated(
+    state: &AppState,
+    conv: &Conversation,
+    reply: &LiveReply,
+    text: &str,
+    meta: &TurnMeta,
+    structured: bool,
+    exploration: Option<&crate::exploration_store::Context>,
+    decision: Decision,
+    show_after_save: bool,
+) -> Result<Done, Event> {
     let claim = if reply.is_voice() {
         GenerationClaim::ReleaseAfterHeardSaved
     } else {
@@ -753,27 +787,33 @@ async fn generate(
     match save_reply(
         state,
         conv,
-        &text,
-        &meta,
+        text,
+        meta,
         claim,
         structured,
-        exploration.as_ref(),
+        exploration,
+        decision,
     )
     .await
     {
-        Ok(Some(saved)) => Ok(Done {
-            event: event(
-                "done",
-                json!({
-                    "message_id": saved.message_id,
-                    "question_type": saved.question_type,
-                    "stage": saved.stage,
-                    "suggest_end": saved.suggest_end,
-                    "ended": saved.ended,
-                }),
-            ),
-            released: saved.released,
-        }),
+        Ok(Some(saved)) => {
+            if show_after_save {
+                reply.delta(text);
+            }
+            Ok(Done {
+                event: event(
+                    "done",
+                    json!({
+                        "message_id": saved.message_id,
+                        "question_type": saved.question_type,
+                        "stage": saved.stage,
+                        "suggest_end": saved.suggest_end,
+                        "ended": saved.ended,
+                    }),
+                ),
+                released: saved.released,
+            })
+        }
         Ok(None) => Err(event("error", json!({"code": "conflict"}))),
         Err(e) => {
             tracing::error!(class = %crate::error::db_error_class(&e), "failed to save AI reply");
@@ -1307,6 +1347,7 @@ async fn save_reply(
     claim: GenerationClaim,
     structured: bool,
     exploration: Option<&crate::exploration_store::Context>,
+    decision: Decision,
 ) -> Result<Option<Saved>, sqlx::Error> {
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
@@ -1327,11 +1368,21 @@ async fn save_reply(
     // 學生明確要求結束整個討論、AI 這回合沒有再提問：這則回覆就是道別，記成 wrap_up，畫面才會給結束按鈕
     // （2026-12-08 規則，2026-12-11 需求方決定動態維度也維持請學生按「結束討論」、不自動結束）。
     // staging 2026-12-09～10 學生要求結束的 21 個動態回合裡，9 個 AI 道別卻沒標 wrap_up，學生看不到按鈕。
-    let question_type = if local && farewell_to_stop(meta.exploration.as_ref(), text) {
+    let question_type = if decision.reply(&conv.language).is_some() {
+        Some("wrap_up".to_owned())
+    } else if local && farewell_to_stop(meta.exploration.as_ref(), text) {
         Some("wrap_up".to_owned())
     } else {
         meta.question_type.clone()
     };
+    let field = |key: &str| meta.exploration.as_ref()
+        .and_then(|v| v.get(key)).and_then(serde_json::Value::as_str);
+    let audit = decision.audit(
+        field("engagement"), field("wrapup_intent"),
+        question_type.as_deref() == Some("wrap_up"), ends_with_question(text),
+    );
+    let managed_dialogue = decision != Decision::Continue;
+    let control_only = audit.is_some_and(control::unscored);
     let mut converge_ready = !local && (ready || (stage == 3 && meta.advance));
     let (covered, coverage_ready) = if local {
         (Vec::new(), true)
@@ -1370,7 +1421,7 @@ async fn save_reply(
         if structured { format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME) } else { version.to_owned() }
     } else if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })
     .bind(&question_type)
-    .bind(&meta.reason)
+    .bind(audit.or_else(|| meta.reason.as_deref().filter(|r| !control::reserved(r))))
     .bind(new_stage)
     .bind(converge_ready)
     .bind(release)
@@ -1387,17 +1438,17 @@ async fn save_reply(
             conv.id,
             message_id,
             context,
-            meta.exploration.as_ref(),
+            if control_only { None } else { meta.exploration.as_ref() },
             text,
         )
         .await?;
         if local {
             // The server's freshly evaluated scores decide, not legacy sticky readiness
             // or the model's question_type/closing flag. Never end a rejected/replayed turn.
-            closing = applied
+            closing = !managed_dialogue && applied
                 .as_ref()
                 .is_some_and(|r| r.candidate == crate::argument_registry::Candidate::WrappingUp);
-            converge_ready = applied
+            converge_ready = !managed_dialogue && applied
                 .as_ref()
                 .is_some_and(|r| r.candidate != crate::argument_registry::Candidate::Exploring);
             release = release && !closing;
