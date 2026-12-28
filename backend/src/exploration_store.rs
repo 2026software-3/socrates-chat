@@ -197,7 +197,16 @@ pub async fn save(
     raw: Option<&serde_json::Value>,
     reply: &str,
 ) -> Result<Option<Registry>, sqlx::Error> {
-    write_turn(tx, conversation, ai_message, context, raw, reply, false).await
+    write_turn(
+        tx,
+        conversation,
+        ai_message,
+        context,
+        raw,
+        reply,
+        repair::Origin::Live,
+    )
+    .await
 }
 
 // Both callers hold the conversation row. The historical path is only reachable
@@ -209,8 +218,9 @@ async fn write_turn(
     context: &Context,
     raw: Option<&serde_json::Value>,
     reply: &str,
-    historical: bool,
+    origin: repair::Origin,
 ) -> Result<Option<Registry>, sqlx::Error> {
+    let historical = origin != repair::Origin::Live;
     let (revision, Json(mut registry), enabled): (i64, Json<Registry>, bool) = sqlx::query_as(
         "SELECT revision,state,repair_enabled FROM exploration_states WHERE conversation_id=$1 FOR UPDATE",
     )
@@ -265,7 +275,7 @@ async fn write_turn(
     let transcript_first = enabled && repair::eligible(context);
     let normalized = raw
         .filter(|_| transcript_first)
-        .map(|value| repair::normalize::normalize(value, context, reply));
+        .map(|value| repair::normalize::normalize(value, context));
     // `raw` stays what the model sent; only validation sees the normalised copy.
     let checked = normalized.as_ref().map(|n| &n.value).or(raw);
 
@@ -287,7 +297,8 @@ async fn write_turn(
         {
             return Err(code);
         }
-        let outcome = registry.apply(
+        repair::apply(
+            &mut registry,
             batch,
             TurnEvidence {
                 student_id: context.student_id,
@@ -295,16 +306,9 @@ async fn write_turn(
                 reply_text: reply,
                 previous_question_heard: context.previous_question_heard,
             },
-        );
-        // A turn that fails for a reason nobody may retry keeps that reason.
-        if transcript_first
-            && outcome.as_ref().err().is_none_or(|e| repair::retryable(e))
-            && repair::changes_claim_unseen(batch, &before, historical)
-        {
-            registry = before.clone();
-            return Err(repair::CLAIM_CHANGED);
-        }
-        outcome
+            origin,
+            transcript_first,
+        )
     });
     if let (Ok(batch), Ok(evaluation)) = (batch.as_ref(), result.as_mut()) {
         if !historical {
