@@ -1,6 +1,6 @@
 //! Phase A semantic strategy state. Q does not select targets and never controls termination.
 use crate::{
-    argument_registry::{Registry, TurnEvidence},
+    argument_registry::{Registry, TurnEvidence, bounded, id, key, parse_ref_index},
     exploration_events::EventType,
 };
 use serde::{Deserialize, Serialize};
@@ -230,9 +230,6 @@ impl State {
         }
     }
 }
-fn bounded(s: &str) -> bool {
-    !s.trim().is_empty() && s.chars().count() <= 500
-}
 fn unit(v: f64) -> bool {
     v.is_finite() && (0. ..=1.).contains(&v)
 }
@@ -244,17 +241,11 @@ impl Analysis {
             .and_then(|id| self.candidates.iter().find(|t| t.target_id == *id))
     }
     pub fn repeats_completed_goal(&self, previous: Option<&Analysis>) -> bool {
-        let canonical = |s: &str| {
-            s.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
         self.local_converged
             && self
                 .selected_target()
                 .zip(previous.and_then(|p| p.selected_target()))
-                .is_some_and(|(new, old)| canonical(&new.objective) == canonical(&old.objective))
+                .is_some_and(|(new, old)| key(&new.objective) == key(&old.objective))
     }
     pub fn map_references(&mut self, mut f: impl FnMut(&str) -> String) {
         if let Some(e) = &mut self.confirmed_event {
@@ -286,16 +277,8 @@ impl Analysis {
             branches
                 .get(s)
                 .cloned()
-                .or_else(|| {
-                    s.strip_prefix("event:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .map(|i| crate::argument_registry::id(turn.student_id, "event", i))
-                })
-                .or_else(|| {
-                    s.strip_prefix("debt:")
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .map(|i| crate::argument_registry::id(turn.student_id, "debt", i))
-                })
+                .or_else(|| parse_ref_index(s, "event:").map(|i| id(turn.student_id, "event", i)))
+                .or_else(|| parse_ref_index(s, "debt:").map(|i| id(turn.student_id, "debt", i)))
                 .unwrap_or_else(|| s.into())
         });
         // This is an authoritative ledger value, not a semantic model rating.
