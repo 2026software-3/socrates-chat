@@ -1,0 +1,10 @@
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "會卡住 tokio worker；async 程式用 tokio::time::sleep，測試改等明確事件（見 scripts/test-flake-lint/README.md）" },
+  { path = "tracing::subscriber::set_global_default", reason = "一個程序只能有一個全域 subscriber，各自安裝會讓並行的測試收不到日誌；測試用 tests/common/logs.rs 的 capture" },
+  { path = "tracing_subscriber::util::SubscriberInitExt::init", reason = "一個程序只能有一個全域 subscriber，各自安裝會讓並行的測試收不到日誌；測試用 tests/common/logs.rs 的 capture" },
+  { path = "tracing_subscriber::util::SubscriberInitExt::try_init", reason = "一個程序只能有一個全域 subscriber，各自安裝會讓並行的測試收不到日誌；測試用 tests/common/logs.rs 的 capture" },
+  { path = "tracing_subscriber::fmt::SubscriberBuilder::init", reason = "一個程序只能有一個全域 subscriber，各自安裝會讓並行的測試收不到日誌；測試用 tests/common/logs.rs 的 capture" },
+  { path = "tracing_subscriber::fmt::SubscriberBuilder::try_init", reason = "一個程序只能有一個全域 subscriber，各自安裝會讓並行的測試收不到日誌；測試用 tests/common/logs.rs 的 capture" },
+]

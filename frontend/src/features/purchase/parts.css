@@ -1,0 +1,58 @@
+@reference "../../index.css";
+
+/* An unlocked part is printed: the picture develops from left to right, then the card takes its seal. */
+.vedute-part[data-unlocked] {
+  animation: vedute-part-seal 1.4s ease-out;
+}
+
+.vedute-part[data-unlocked] .vedute-part-picture {
+  animation: vedute-part-print 1.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.vedute-part[data-unlocked] .vedute-part-frame::before {
+  @apply pointer-events-none absolute inset-0;
+  content: '';
+  background: repeating-conic-gradient(var(--color-ochra-graphic) 0deg 3deg, transparent 3deg 15deg);
+  mask-image: radial-gradient(closest-side, transparent 45%, black 60%, transparent);
+  opacity: 0;
+  animation: vedute-part-rays 1.6s ease-out;
+}
+
+.vedute-points-spent {
+  @apply pointer-events-none absolute right-0 bottom-full text-chalk;
+  opacity: 0;
+  animation: vedute-points-spent 1.6s ease-out;
+}
+
+@keyframes vedute-part-seal {
+  from { box-shadow: 0 0 0 0 var(--color-ochra-graphic); }
+  40% { box-shadow: 0 0 0 4px var(--color-ochra-graphic); }
+  to { box-shadow: 0 0 0 12px transparent; }
+}
+
+@keyframes vedute-part-print {
+  from { clip-path: inset(0 100% 0 0); filter: grayscale(1) contrast(1.6); }
+  70% { clip-path: inset(0); filter: grayscale(1) contrast(1.6); }
+  to { clip-path: inset(0); filter: none; }
+}
+
+@keyframes vedute-part-rays {
+  from { opacity: 0; scale: 0.6; }
+  50% { opacity: 0.8; }
+  to { opacity: 0; scale: 1.15; rotate: 15deg; }
+}
+
+@keyframes vedute-points-spent {
+  from { opacity: 0; translate: 0 100%; }
+  25%, 60% { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 -50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vedute-part[data-unlocked],
+  .vedute-part[data-unlocked] .vedute-part-picture,
+  .vedute-part[data-unlocked] .vedute-part-frame::before,
+  .vedute-points-spent {
+    animation: none;
+  }
+}

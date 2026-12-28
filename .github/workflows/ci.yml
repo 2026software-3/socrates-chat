@@ -1,0 +1,359 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/ci.yml"
+      - ".github/scripts/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Detect changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            {
+              echo "backend=true"
+              echo "frontend=true"
+              echo "scripts=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
+          backend=false
+          frontend=false
+          scripts=false
+
+          if grep -qE '^(backend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$|\.env\.example$|deploy/|docker-compose.*\.yml$)' <<< "$files"; then
+            backend=true
+          fi
+          if grep -qE '^(frontend/|docs/api/openapi\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            frontend=true
+          fi
+          if grep -qE '^(Dockerfile$|\.dockerignore$|\.github/scripts/|\.github/workflows/(ci|approval)\.yml$|\.github/CODEOWNERS$|commitlint\.config\.mjs$|scripts/(db-access|security-scan)/)' <<< "$files"; then
+            scripts=true
+          fi
+
+          {
+            echo "backend=$backend"
+            echo "frontend=$frontend"
+            echo "scripts=$scripts"
+          } >> "$GITHUB_OUTPUT"
+
+  pattern-lint:
+    name: Pattern lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --test scripts/pattern-lint/lint.test.mjs
+      - run: node scripts/pattern-lint/lint.mjs
+
+  backend-lint:
+    name: Backend (fmt, clippy)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+      # rustup installs the toolchain pinned in backend/rust-toolchain.toml
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          # 只有 main 寫入：PR 各存一份會撐爆 repo 的 cache 額度，反而擠掉 main 的
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+
+  backend-audit:
+    name: Backend (cargo audit)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  backend:
+    name: Backend (test, coverage)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CARGO_TERM_COLOR: always
+      DATABASE_URL: postgres://socrates:socrates@localhost:5432/socrates
+    steps:
+      # 測試用拋棄式 Postgres：關 fsync、資料放 tmpfs。sqlx::test 每個測試都建一個資料庫並跑全部 migration，
+      # 瓶頸是磁碟同步。先在背景起來，與下面的工具安裝並行暖機。
+      - name: Start Postgres (no fsync, tmpfs)
+        working-directory: .
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_USER=socrates -e POSTGRES_PASSWORD=socrates -e POSTGRES_DB=socrates \
+            -p 127.0.0.1:5432:5432 postgres:16 \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c max_connections=600 -c shared_buffers=1GB -c checkpoint_timeout=1h -c max_wal_size=8GB
+      - uses: actions/checkout@v7
+      # rustup installs the toolchain pinned in backend/rust-toolchain.toml
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          # 只有 main 寫入：PR 各存一份會撐爆 repo 的 cache 額度，反而擠掉 main 的
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2
+        with:
+          tool: cargo-llvm-cov,cargo-nextest
+      - name: Wait for Postgres
+        working-directory: .
+        run: |
+          for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
+          docker logs pg; exit 1
+      # 預先在 template1 跑完一次 migration，讓 1,100+ 個 sqlx::test 直接複製 schema，避免重複跑數萬次 migration。
+      # 用 llvm-cov 跑，與下面的測試共用同一份插樁依賴。
+      - name: Prepare test template DB
+        run: cargo llvm-cov --no-report run --locked --example prepare_test_template
+      # nextest 讓各測試檔並行執行。
+      # 整合測試用 sqlx::test，每個測試各自一個資料庫，可安全並行。
+      - run: cargo llvm-cov nextest --locked --lcov --output-path lcov.info
+      - run: |
+          {
+            echo '### Backend coverage'
+            echo '```'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-lcov
+          path: backend/lcov.info
+
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:only
+
+  # 畫面測試是前端 CI 最久的一段，所以拆成 3 台並行，也不等上面的 lint 與單元測試。
+  # 改台數時只改 shard 清單，--shard 的分母由 strategy.job-total 帶入。
+  frontend-e2e:
+    name: Frontend e2e (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      # 一台失敗時其他台照跑，一次就能看到全部的截圖差異
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # 在官方 Playwright Docker image 裡跑（版本跟著 @playwright/test），
+      # 與本機 `npm run test:e2e:linux` 產生基準截圖的環境完全相同。
+      - name: Playwright (click, screenshot, axe)
+        run: npm run test:e2e:linux -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Upload Playwright report, traces and screenshot diffs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 14
+
+  # 跨前後端 E2E：真的後端＋PostgreSQL＋瀏覽器，只有 Google 身分與 AI 是假的（backend/examples/e2e_server.rs）。
+  # 目前 continue-on-error 且不在 CI Gate。連續 10 次 main／PR 都綠之後，
+  # 拿掉 continue-on-error 並把 e2e 加進下面 gate 的 needs 與檢查清單（待需求方確認，見 docs/specs/decisions.md「仍待決定」）。
+  e2e:
+    name: E2E (full stack, report only)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    # Playwright 支援 26.04 之後再改回 ubuntu-latest。
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      E2E_DATABASE_URL: postgres://socrates:socrates@127.0.0.1:5432/e2e
+    steps:
+      - name: Start Postgres (disposable)
+        run: |
+          docker run -d --name pg --tmpfs /var/lib/postgresql/data:rw \
+            -e POSTGRES_USER=socrates -e POSTGRES_PASSWORD=socrates -e POSTGRES_DB=e2e \
+            -p 127.0.0.1:5432:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+        working-directory: backend
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          # 只有 main 寫入：PR 各存一份會撐爆 repo 的 cache 額度，反而擠掉 main 的
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 60); do docker exec pg pg_isready -U socrates && exit 0; sleep 2; done
+          docker logs pg; exit 1
+      # 先單獨編譯，webServer 的啟動逾時只算啟動與種子，不含編譯
+      - name: Build E2E backend
+        working-directory: backend
+        run: cargo build --locked --example e2e_server
+      - name: Playwright (full stack)
+        working-directory: frontend
+        run: npm run test:e2e:fullstack
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-fullstack
+          path: |
+            frontend/playwright-report-fullstack/
+            frontend/test-results-fullstack/
+          retention-days: 14
+
+  scripts:
+    name: Scripts (project-status, staging-sync, staging-promote, staging-bot-mention, image-reuse, create-release, commitlint, db-access tests)
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/scripts/project-status.test.sh
+      - run: .github/scripts/staging-sync.test.sh
+      - run: .github/scripts/staging-conflict-check.test.sh
+      - run: .github/scripts/staging-promote.test.sh
+      - run: .github/scripts/staging-bot-mention.test.sh
+      - run: .github/scripts/image-reuse.test.sh
+      - run: .github/scripts/create-release.test.sh
+      - run: .github/scripts/commitlint-config.test.sh
+      - run: .github/scripts/maintainers.test.sh
+      - run: .github/scripts/report-nightly.test.sh
+      - run: .github/scripts/codeql-scan-needed.test.sh
+      - run: .github/scripts/approval.test.sh
+      - run: bash scripts/db-access/test-db-access.sh
+      - run: python3 -m unittest discover -s scripts/security-scan
+
+  # 永遠執行的匯總檢查（Protect main ruleset 的單一 required status check）。
+  # 未觸發的區塊為 skipped 視為通過；任一已觸發 job 失敗或取消皆擋下 PR。
+  gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs: [changes, pattern-lint, backend-lint, backend-audit, backend, frontend, frontend-e2e, scripts]
+    if: always()
+    steps:
+      - name: Verify all triggered CI jobs succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          PATTERN_LINT: ${{ needs.pattern-lint.result }}
+          BACKEND_LINT: ${{ needs.backend-lint.result }}
+          BACKEND_AUDIT: ${{ needs.backend-audit.result }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          FRONTEND_E2E: ${{ needs.frontend-e2e.result }}
+          SCRIPTS: ${{ needs.scripts.result }}
+        run: |
+          failed=0
+          for pair in \
+            "changes=$CHANGES" \
+            "pattern-lint=$PATTERN_LINT" \
+            "backend-lint=$BACKEND_LINT" \
+            "backend-audit=$BACKEND_AUDIT" \
+            "backend=$BACKEND" \
+            "frontend=$FRONTEND" \
+            "frontend-e2e=$FRONTEND_E2E" \
+            "scripts=$SCRIPTS"; do
+            name=${pair%%=*}
+            status=${pair#*=}
+            echo "$name: $status"
+            case "$status" in
+              success|skipped) ;;
+              *) failed=1 ;;
+            esac
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::One or more CI jobs did not succeed."
+            exit 1
+          fi

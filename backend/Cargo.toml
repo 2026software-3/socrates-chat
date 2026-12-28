@@ -1,0 +1,77 @@
+[package]
+name = "socrates-chat-backend"
+default-run = "socrates-chat-backend"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+aes-gcm = "0.11.1"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
+# HTTP 呼叫由 auth::identity 轉接到本專案的 reqwest
+openidconnect = { version = "4.1.0", default-features = false }
+rand = "0.10.3"
+serde_json = "1.0.151"
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.0"
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+futures-util = "0.3.34"
+tokio-stream = "0.1.19"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "multipart", "query", "form"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "fs"] }
+tower = { version = "0.5.3", features = ["util"] }
+argon2 = "0.6.0"
+utoipa = { version = "6.0.0", features = ["uuid", "chrono"] }
+utoipa-redoc = { version = "7.0.0", features = ["axum"] }
+regex = "1.13.1"
+governor = "0.10.4"
+tower_governor = { version = "0.8.0", default-features = false, features = ["axum"] }
+# 語音節點（S-21）可能用 https：TLS 沿用 reqwest 的 rustls（aws-lc-rs）與系統根憑證。
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+ndarray = "0.17"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-24"] }
+rustfft = "6"
+# 只開 rustls（沿用 reqwest 的 aws-lc-rs）。
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "rustls", "aws-lc-rs", "webpki-roots"] }
+genai = "=0.7.7"
+# AI 回覆語言檢驗（S-12.1 每回合語言）：lingua（Apache-2.0）只載入中、英、西三種模型；
+# hanconv（MIT，字典為 OpenCC 的 Apache-2.0）檢查繁體中文回覆是否混入簡體字。
+lingua = { version = "1.8", default-features = false, features = ["chinese", "english", "spanish"] }
+hanconv = "0.6"
+
+[dev-dependencies]
+# start_paused：重試測試用虛擬時鐘，不靠真實等待
+tokio = { version = "1.53.1", features = ["test-util"] }
+dotenvy = "0.15.7"
+http-body-util = "0.1.5"
+# 只給測試用：現場產生 RSA 金鑰簽假的 ID token，避免把私鑰放進版控（版本跟著 openidconnect 既有的相依）
+rsa = { version = "0.9", features = ["getrandom"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+# 測試（繼承 dev profile）裡每次 Argon2 雜湊在未最佳化下要數秒，拖慢所有登入相關測試
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+# 測試裡產生 RSA 金鑰，未最佳化時很慢
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+# 正式建置啟用 ThinLTO 與單一 codegen unit，提升跨 crate 內聯與熱路徑最佳化（維持 unwind 供 catch_unwind 使用）
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

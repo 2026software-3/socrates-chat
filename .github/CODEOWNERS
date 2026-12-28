@@ -1,0 +1,3 @@
+# 下列檔案決定了檢查與核准規則本身，改動時一律需要其中一位維護者核准；由 main 的 ruleset「Protect main」強制執行。
+/.github/ @Ray05202006 @whyhugo @freEZeT29276632
+/commitlint.config.mjs @Ray05202006 @whyhugo @freEZeT29276632

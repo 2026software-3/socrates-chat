@@ -1,0 +1,2 @@
+service-node-create
+{"name": "服務", "kind": "asr", "url": "http://127.0.0.1:9/v1", "token": "synthetic"}

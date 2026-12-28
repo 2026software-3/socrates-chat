@@ -1,0 +1,40 @@
+name: Approval
+
+# 結果是 head commit 上的 commit status `Reviewer approval`：等待核准時是 pending（黃燈），不是失敗。
+# 它目前不是 ruleset 的必要檢查；main 的核准由 ruleset「Protect main」要求。
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# 同一個 PR 依序檢查，最後寫入的一定是最新的狀態；排隊中的舊檢查由較新的取代
+concurrency:
+  group: approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  approval:
+    name: Check approvals
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: .github/scripts/approval.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # This token needs the org "Members: read" permission.
+          TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MAINTAINERS: Ray05202006 whyhugo freEZeT29276632

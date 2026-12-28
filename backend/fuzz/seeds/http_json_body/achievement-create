@@ -1,0 +1,2 @@
+achievement-create
+{"id": "fuzz_a", "condition_type": "completed_conversations", "name": {"zh_tw": "名稱", "en": "Name", "es": "Nombre"}, "description": "說明", "threshold": 3, "points": 1, "sort_order": 1}

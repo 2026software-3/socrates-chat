@@ -1,0 +1,35 @@
+# 備援 VM：/etc/socrates-failover/<執行個體>/failover.conf（600）
+# bash 格式。只放非機密設定；token 與密碼放同目錄的其他檔案，這裡只寫路徑。
+
+# ---- Cloudflare ----
+HOSTNAME_PUBLIC=failover-test.ntnu.cc
+ZONE_ID=REPLACE_WITH_ZONE_ID
+# 正式啟用時 PRIMARY_ORIGIN 填 fallback origin（socrates.ray-dev.stream）
+PRIMARY_ORIGIN=drill-primary.ray-dev.stream
+STANDBY_ORIGIN=standby.ray-dev.stream
+# token A：SSL and Certificates 編輯權限，只限這個 zone
+CF_TOKEN_FILE=$CONF_DIR/cloudflare-token
+
+# ---- 監看 ----
+PRIMARY_READY_URL=http://100.71.164.60:3090/ready
+FAIL_COUNT=10
+FAIL_SECONDS=300
+MAX_DUMP_AGE_SECONDS=3600
+
+# ---- VM 上的站台 ----
+COMPOSE_PROJECT=socrates-standby-drill
+DB_CONTAINER=$COMPOSE_PROJECT-db-1
+APP_IMAGE=socrates-ntnu-app:REPLACE_WITH_TAG
+APP_PORT=3000
+EDGE_SUBNET=172.29.254.0/24
+CLOUDFLARED_IMAGE=cloudflare/cloudflared:latest
+APP_ENV_FILE=$CONF_DIR/app.env
+DB_ENV_FILE=$CONF_DIR/db.env
+TUNNEL_TOKEN_FILE=$CONF_DIR/tunnel-token
+
+# ---- 通知信（GCE 封鎖 25 埠，用 587 或 465）----
+SMTP_URL=smtp://smtp.gmail.com:587
+MAIL_FROM=REPLACE_WITH_SENDER
+MAIL_TO=REPLACE_WITH_RECIPIENT
+# 內容一行：帳號:應用程式密碼
+SMTP_CREDENTIALS_FILE=$CONF_DIR/smtp-credentials

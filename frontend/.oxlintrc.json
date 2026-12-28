@@ -1,0 +1,92 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "ignorePatterns": ["dist"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": [
+      "warn",
+      {
+        "allowConstantExport": true
+      }
+    ]
+  },
+  "jsPlugins": [
+    "./scripts/frontend-lint/index.mjs"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/button-type": "error",
+        "frontend/native-file-input": "error",
+        "frontend/no-inner-html": "error",
+        "frontend/copied-after-write": "error",
+        "frontend/greek-decoration": "error"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.test.{ts,tsx}",
+        "src/components/ui/**"
+      ],
+      "rules": {
+        "frontend/button-type": "off",
+        "frontend/native-file-input": "off",
+        "frontend/no-inner-html": "off",
+        "frontend/copied-after-write": "off",
+        "frontend/greek-decoration": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/e2e/**/*.ts"
+      ],
+      "rules": {
+        "frontend/screenshot-helper": "error"
+      }
+    },
+    {
+      "files": [
+        "tests/e2e/fixtures.ts"
+      ],
+      "rules": {
+        "frontend/screenshot-helper": "off"
+      }
+    },
+    {
+      "files": [
+        "src/{app,features,components/vedute,components/ui,lib}/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/import-boundaries": "error"
+      }
+    },
+    {
+      "files": [
+        "src/features/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/feature-runtime": "error",
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Use src/lib/api to send requests."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/features/**/*.test.{ts,tsx}"
+      ],
+      "rules": {
+        "frontend/feature-runtime": "off",
+        "no-restricted-globals": "off"
+      }
+    }
+  ]
+}

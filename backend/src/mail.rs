@@ -1,0 +1,219 @@
+use std::fmt;
+
+use crate::config::{ConfigError, trimmed_env};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Security {
+    /// 先明文連線再升級（埠 587），預設。
+    StartTls,
+    /// 一開始就是 TLS（埠 465）。
+    Tls,
+    /// 不加密：只給本機測試與信任的內部網路，帳號密碼會明文送出。
+    None,
+}
+
+impl Security {
+    fn default_port(self) -> u16 {
+        match self {
+            Security::StartTls => 587,
+            Security::Tls => 465,
+            Security::None => 25,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub security: Security,
+    /// 寄件人，例如 `Socrates <noreply@example.edu>`。
+    pub from: String,
+    pub to: Vec<String>,
+}
+
+impl fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("security", &self.security)
+            .field("username", &self.username.as_ref().map(|_| "<set>"))
+            .field("password", &self.password.as_ref().map(|_| "<set>"))
+            .field("recipients", &self.to.len())
+            .finish()
+    }
+}
+
+impl SmtpConfig {
+    /// 讀環境變數：`SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURITY`（`starttls`／`tls`／`none`）、`SMTP_USERNAME`、
+    /// `SMTP_PASSWORD`、`SMTP_FROM`、`COMPLAINT_TO`（逗號分隔）。缺主機、寄件人或收件信箱就回 `None`；
+    /// 有設定但格式錯誤則回錯，讓設定錯誤在啟動時就看得到。
+    pub fn from_env() -> Result<Option<Self>, ConfigError> {
+        let (Some(host), Some(from), Some(to_raw)) = (
+            trimmed_env("SMTP_HOST"),
+            trimmed_env("SMTP_FROM"),
+            trimmed_env("COMPLAINT_TO"),
+        ) else {
+            return Ok(None);
+        };
+        let security = match trimmed_env("SMTP_SECURITY")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+        {
+            None => Security::StartTls,
+            Some(s) if s == "starttls" => Security::StartTls,
+            Some(s) if s == "tls" => Security::Tls,
+            Some(s) if s == "none" => Security::None,
+            Some(_) => {
+                return Err(ConfigError(
+                    "invalid value for SMTP_SECURITY (starttls, tls or none)".to_string(),
+                ));
+            }
+        };
+        let port = match trimmed_env("SMTP_PORT") {
+            None => security.default_port(),
+            Some(p) => p
+                .parse()
+                .map_err(|_| ConfigError("invalid value for SMTP_PORT".to_string()))?,
+        };
+        let to: Vec<String> = to_raw
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        let config = Self {
+            host,
+            port,
+            username: trimmed_env("SMTP_USERNAME"),
+            password: trimmed_env("SMTP_PASSWORD"),
+            security,
+            from,
+            to,
+        };
+        config.validate()?;
+        Ok(Some(config))
+    }
+
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        use lettre::message::Mailbox;
+        if self.to.is_empty() {
+            return Err(ConfigError("COMPLAINT_TO has no address".to_string()));
+        }
+        self.from
+            .parse::<Mailbox>()
+            .map_err(|_| ConfigError("invalid value for SMTP_FROM".to_string()))?;
+        for to in &self.to {
+            to.parse::<Mailbox>()
+                .map_err(|_| ConfigError("invalid address in COMPLAINT_TO".to_string()))?;
+        }
+        if self.username.is_some() != self.password.is_some() {
+            return Err(ConfigError(
+                "SMTP_USERNAME and SMTP_PASSWORD must be set together".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub struct ComplaintMail {
+    pub id: uuid::Uuid,
+    pub category: String,
+    pub description: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub conversation_id: Option<uuid::Uuid>,
+    pub submitter_name: Option<String>,
+    pub submitter_role: String,
+    /// 只在附了對話編號時才有（該對話所屬教室）。
+    pub classroom_name: Option<String>,
+}
+
+impl ComplaintMail {
+    pub fn subject(&self) -> String {
+        format!("Complaint {} ({})", self.id, self.category)
+    }
+
+    pub fn body(&self) -> String {
+        let mut text = format!(
+            "客訴編號：{}\n類別：{}\n提交時間（UTC）：{}\n提交者：{}（{}）\n",
+            self.id,
+            self.category,
+            self.created_at.format("%Y-%m-%d %H:%M:%S"),
+            self.submitter_name.as_deref().unwrap_or("（未設定名稱）"),
+            self.submitter_role,
+        );
+        if let Some(conversation) = self.conversation_id {
+            text.push_str(&format!("對話編號：{conversation}\n"));
+        }
+        if let Some(classroom) = &self.classroom_name {
+            text.push_str(&format!("教室：{classroom}\n"));
+        }
+        text.push_str(&format!("\n描述：\n{}\n", self.description));
+        text
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendFailure {
+    Build,
+    Timeout,
+    Transport,
+}
+
+impl SendFailure {
+    pub fn class(self) -> &'static str {
+        match self {
+            SendFailure::Build => "build",
+            SendFailure::Timeout => "timeout",
+            SendFailure::Transport => "transport",
+        }
+    }
+}
+
+const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub async fn send(config: &SmtpConfig, mail: &ComplaintMail) -> Result<(), SendFailure> {
+    use lettre::{
+        AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+        message::{
+            Body,
+            header::{ContentTransferEncoding, ContentType},
+        },
+        transport::smtp::authentication::Credentials,
+    };
+
+    let build = || -> Option<Message> {
+        let mut builder = Message::builder()
+            .from(config.from.parse().ok()?)
+            .subject(mail.subject());
+        for to in &config.to {
+            builder = builder.to(to.parse().ok()?);
+        }
+        // 內文固定用 base64 傳輸編碼：中文內文在任何伺服器都不會被 8bit 處理弄壞
+        let body = Body::new_with_encoding(mail.body(), ContentTransferEncoding::Base64).ok()?;
+        builder.header(ContentType::TEXT_PLAIN).body(body).ok()
+    };
+    let message = build().ok_or(SendFailure::Build)?;
+
+    let builder = match config.security {
+        Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)
+            .map_err(|_| SendFailure::Transport)?,
+        Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)
+            .map_err(|_| SendFailure::Transport)?,
+        Security::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&config.host),
+    };
+    let mut builder = builder.port(config.port).timeout(Some(SEND_TIMEOUT / 2));
+    if let (Some(user), Some(password)) = (&config.username, &config.password) {
+        builder = builder.credentials(Credentials::new(user.clone(), password.clone()));
+    }
+    let transport = builder.build();
+    match tokio::time::timeout(SEND_TIMEOUT, transport.send(message)).await {
+        Err(_) => Err(SendFailure::Timeout),
+        Ok(Err(e)) if e.is_timeout() => Err(SendFailure::Timeout),
+        Ok(Err(_)) => Err(SendFailure::Transport),
+        Ok(Ok(_)) => Ok(()),
+    }
+}

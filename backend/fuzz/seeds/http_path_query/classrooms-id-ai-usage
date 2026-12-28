@@ -1,0 +1,1 @@
+teacher /api/classrooms/{classroom}/ai-usage?range=7d

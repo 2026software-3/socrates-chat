@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 560" fill="none" stroke="#93764a" stroke-width=".85" stroke-linejoin="round">
+  <defs>
+    <pattern id="hatch" width="5" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(37)">
+      <path d="M1 0v6M3 0v6" stroke-width=".5"/>
+    </pattern>
+    <pattern id="shade" width="3" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 1h3" stroke-width=".65"/>
+    </pattern>
+    <pattern id="dentils" width="7" height="8" patternUnits="userSpaceOnUse">
+      <path d="M1 0v4h4V0M6 0v5h-6"/>
+    </pattern>
+    <g id="column">
+      <path fill="#f4ebd6" d="M0 0h46v7h-3q0 6-6 10v5h-1l2 198h4v4h3v5H1v-5h3v-4h4l2-198H9v-5Q3 13 3 7H0Z"/>
+      <path d="M0 3h46M2 6h42M4 9h38M6 13h34M8 16h30M9 19h28M9 22h28M8 218h30M7 221h32M4 224h38M2 227h42"/>
+      <path d="M2 6h41l-7 11H10Z M10 22h8l-1 196H8Z" fill="url(#hatch)"/>
+      <path stroke-width=".6" d="M11 217l2-191q2-5 4 0l-1 191m3 0 1-191q2-6 4 0v191m3 0-1-191q2-6 4 0l1 191m2 0-1-191q2-5 3 0M9 83l28 1M9 85h20M8 149h29M8 151h19"/>
+      <path opacity=".65" stroke-width="1.6" d="m16 29-1 76m-.3 16-.8 90M23 33l-.3 137m7-124 .4 71"/>
+    </g>
+    <g id="portico">
+      <use href="#column" x="5"/><use href="#column" x="63"/><use href="#column" x="121"/>
+      <path d="M-2-45h175v8h-4v6h-4v23h4v8H2v-8h4v-23H2v-6h-4Z" fill="#f3ebd7"/>
+      <path d="M0-40h172m-170 3h167M6-31h159M6-27h159M6-10h159M4-7h164M4-3h164"/>
+      <path d="M2-37h167v6H2z" fill="url(#dentils)"/>
+      <path d="M7-27h158v16H7Z" fill="url(#shade)"/>
+      <path d="M22-27v16m3-16v16m56-16v16m3-16v16m54-16v16m3-16v16"/>
+      <path d="M0 229h172v5h5v6h5v5h5v5h-190" fill="#f2e9d2"/>
+      <path d="M0 234h172M0 240h177M0 245h182m-15 1v3m-38-9v5m-71-16v5m-20 6v5"/>
+    </g>
+    <g id="tree">
+      <path d="M0 0v-129M2 0v-80M-1-10q-12-4-6-16-8-13-4-23-2-13 2-24 0-26 4-28-1-15 3-22l2-15 4 25 2 18 3 7v18q5 8 2 19 4 9-1 18l-1 11-6 12Z" fill="url(#hatch)"/>
+      <path stroke-width=".65" d="m0-13-6-9m7 0 9-18M0-31l-11-12m12 5 10-19M1-52l-11-11M0-61l8-19m-9 10-6-15m8-1 4-16M0-90l-4-17M0-50l-7-6m9-39-2-15"/>
+    </g>
+    <g id="cloud" stroke-width=".7">
+      <path d="M0 0h116m-97-5h48m-55 9h86m-49 4h34M0 0q6-6 12-5 4-8 14-7 3-9 15-8 10-15 24-7 6 3 8 10 12-3 15 5 8-2 12 5 14-2 16 7"/>
+      <path d="M28-10h38m-29-5h13m27 8h12m-18 2h20"/>
+    </g>
+  </defs>
+  <g opacity=".45">
+    <use href="#cloud" transform="translate(64 130) scale(.8)"/>
+    <use href="#cloud" transform="translate(432 172) scale(1.3)"/>
+    <use href="#cloud" transform="translate(493 98) scale(.54)"/>
+    <path d="M0 339q30-6 51-23l31 6 46-21 9 4 20-7 49 24 50 7 74-8 98-28 33 15 27-3 34 25 78-4M0 363q49-33 119-32l62-18 66 32 61 16 97-42 36-3 71 26 88 2"/>
+    <path fill="url(#hatch)" d="m415 299 13-6 33 15 27-3 34 25-43-12-43-16 4 5ZM93 317l35-16 9 4 20-7 28 14-31-9-11 8-12-2Z"/>
+    <path d="M0 432h600M0 436h600M0 444h600M0 455h600M0 473h600M0 497h600M0 531h600M0 468l300-48 300 48m-600 40 300-88 300 88M0 559l300-139 300 139m-508 0 208-139 208 139m-328 0 120-139 120 139m-160 0 40-139 40 139"/>
+    <path d="M0 479h75l-40 4h58m479 33h-95l69-3h-39M43 543h142l-24 3h-45m310-6h70m-416-79h95m-8-8h-52m398 19h54"/>
+  </g>
+  <g opacity=".48">
+    <use href="#portico" transform="translate(108 365) scale(.28)"/>
+    <use href="#portico" transform="translate(445 367) scale(.27)"/>
+    <use href="#tree" transform="translate(161 433) scale(.68)"/>
+    <use href="#tree" transform="translate(177 433) scale(.53)"/>
+    <use href="#tree" transform="translate(457 435) scale(.95)"/>
+    <use href="#tree" transform="translate(434 435) scale(.67)"/>
+    <use href="#tree" transform="translate(420 436) scale(.46)"/>
+  </g>
+  <g opacity=".76">
+    <use href="#tree" transform="translate(114 448) scale(1.17)"/>
+    <use href="#tree" transform="translate(131 449) scale(.91)"/>
+    <use href="#portico" transform="translate(-63 233) scale(.92)"/>
+    <use href="#portico" transform="translate(660 271) scale(-.92 .78)"/>
+    <use href="#column" transform="translate(559 158) scale(1.35)"/>
+    <path d="M553 156v-10h7v-25l-5-4v-12h56v51Z" fill="#f1e6cd"/>
+    <path d="M553 152h47m-47-6h47m-40-4h40m-40-18h40m-45-7h45m-45-7h45"/>
+    <path d="M560 123h40v19h-40Z" fill="url(#shade)"/>
+    <path d="M555 467h49v6h-55v-6zm-12 7h61v6h-61zm-7 6h68v7h-68z"/>
+  </g>
+</svg>

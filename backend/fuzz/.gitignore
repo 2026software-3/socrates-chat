@@ -1,0 +1,6 @@
+target/
+corpus/
+artifacts/
+coverage/
+# run.sh 每次從 backend/Cargo.lock 複製，讓依賴版本與正式建置相同
+Cargo.lock
