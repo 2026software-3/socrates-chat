@@ -306,7 +306,8 @@ html:has(.entry[data-motion='moving']:not([data-lit], [data-phase='login'])) { b
   color: var(--color-ink);
   font-size: 14px;
   line-height: 1.5;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 16px); /* 最窄的手機放不下時換行 */
   pointer-events: none;
   opacity: 0;
 }
