@@ -389,8 +389,8 @@ class Site:
         return "".join(lines), {"first": shown[0], "last": shown[-1]} if shown else None
 
 
-def fresh_conversation(db, site, student):
-    """由網站自己開一場新對話，之後各台詞都複製它的設定與空帳本。"""
+def conversation_source(db, student):
+    """要在放台詞之前查一次：複製出來的對話建立時間相同，之後再查會查到它們。"""
     source = db.json(f"""
         SELECT c.activity_id, c.topic_id FROM conversations c JOIN users u ON u.id=c.user_id
         JOIN activities a ON a.id=c.activity_id
@@ -398,7 +398,12 @@ def fresh_conversation(db, site, student):
         ORDER BY c.created_at DESC LIMIT 1""")
     if not source:
         raise SystemExit("this student has no conversation in a published activity")
-    created = json.loads(site.call("POST", "/api/conversations", source[0]))
+    return source[0]
+
+
+def fresh_conversation(db, site, source):
+    """由網站自己開一場新對話，之後各台詞都複製它的設定與空帳本。"""
+    created = json.loads(site.call("POST", "/api/conversations", source))
     state = db.json(f"""SELECT mode, repair_enabled, revision FROM exploration_states
         WHERE conversation_id={quote(created["id"])}""")
     if state != [{"mode": "local_active", "repair_enabled": True, "revision": 0}]:
@@ -537,12 +542,13 @@ def run(args):
     out.mkdir(parents=True, exist_ok=False)
     db = Database(args.psql, args.database)
     token = prepare(db, args.source, args.student)
+    source = conversation_source(db, args.student)
     results = []
     for name, prompts, model in versions:
         if model:
             use_model(db, model)
         with Site(args, prompts, token) as site:
-            base = fresh_conversation(db, site, args.student)
+            base = fresh_conversation(db, site, source)
             # 啟動時的背景工作如果送了請求，在花錢問台詞之前就停
             time.sleep(5)
             before = sum(row["requests"] for row in usage(db))
