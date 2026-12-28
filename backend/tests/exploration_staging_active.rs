@@ -558,12 +558,12 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
         let reminder = opening::FIRST_ANSWER_REMINDER;
         let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
         assert!(last(0).starts_with("我覺得不算") && last(0).contains(reminder));
-        // 只問「為什麼？」太單薄：短回答的第一則回覆要接住立場、給一個具體情境，但仍只問一個問題
+        // 只問「為什麼？」太單薄：短回答的第一則回覆要直接給一個具體情境，再用題目自己的詞問一個問題
         for rule in [
-            "picks up their answer",
+            "Do not restate the answer",
             "one concrete everyday situation",
             "after a blank line",
-            "exactly one open question",
+            "the opening question's own key words",
         ] {
             assert!(last(0).contains(rule), "{rule}");
         }
@@ -587,7 +587,7 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v3")),
+        versions.iter().all(|v| v.ends_with("+opening-question-v4")),
         "{versions:?}"
     );
 }
