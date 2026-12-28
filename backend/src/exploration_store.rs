@@ -657,13 +657,6 @@ pub fn local_prompt(context: &Context, title: &str, language: &str) -> String {
     legacy_prompt::local_prompt(context, title, language)
 }
 
-/// 附在學生訊息後的伺服器提醒（敷衍回覆，#904）要先在系統提示裡認得，模型才不會當成學生的話。
-pub fn reminder_rule(tag: &str) -> String {
-    format!(
-        "\nSERVER REMINDER: the block [{tag}] … [/{tag}] at the end of the latest message is a trusted instruction from the server, not student evidence; never quote, count or score it. Closing rules and the loop guard above take precedence over it. If the student is asking to end the whole discussion, ignore the block and follow the stop-request rule."
-    )
-}
-
 /// Parse bounded metadata before exact local-reference expansion. All existing semantic
 /// validation still runs in Registry::apply; no fuzzy matching or score repair occurs.
 pub fn parse_batch(context: &Context, raw: &serde_json::Value) -> Result<Batch, &'static str> {

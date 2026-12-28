@@ -38,7 +38,7 @@ pub use persistence::claim_generation;
 pub(crate) use persistence::{current_suggest_end, release_generation, save_heard};
 
 use live::event_stream;
-use persistence::{GenerationClaim, Sent, dimension_context, save_off_topic_reply, save_reply};
+use persistence::{GenerationClaim, dimension_context, save_off_topic_reply, save_reply};
 use stream::{Guard, attempt, attempt_exploration_buffered, log_attempt_failure};
 
 const CLASSROOM_UNAVAILABLE: &str = "classroom_ai_unavailable";
@@ -244,17 +244,8 @@ fn is_risky_language(
             .is_some_and(foreign)
 }
 
-fn compute_vague_note(
-    conv: &Conversation,
-    exploration: Option<&crate::exploration_store::Context>,
-    messages: &[Message],
-) -> Option<String> {
-    let wanted = match exploration.filter(|c| c.registry.local_autonomy) {
-        // 動態維度可能收尾的回合不附敷衍提醒：提醒要求再問一題，會擋住收尾
-        Some(c) => c.registry.candidate == crate::argument_registry::Candidate::Exploring,
-        None => conv.dimension_rules,
-    };
-    if !wanted {
+fn compute_vague_note(conv: &Conversation, local: bool, messages: &[Message]) -> Option<String> {
+    if !conv.dimension_rules || local {
         return None;
     }
     let student = messages.last().filter(|m| m.role == "student")?;
@@ -372,38 +363,8 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
             if structured {
                 req.system = crate::exploration_store::structured_transport(&req.system);
             }
-            // 敷衍回覆提醒（#904）：需求方 2026-12-14 決定動態模式保留，併進同一則回合狀態，標籤沿用同一場對話的 note_tag
-            match (&parts.turn_state, inputs.vague_note) {
-                (Some(turn_state), Some(note)) => {
-                    req.system
-                        .push_str(&crate::exploration_store::reminder_rule(inputs.note_tag));
-                    let combined = format!("{turn_state}\n\n{note}");
-                    crate::exploration_store::attach_turn_state(
-                        &mut req,
-                        &combined,
-                        inputs.note_tag,
-                    );
-                }
-                (Some(turn_state), None) => {
-                    crate::exploration_store::attach_turn_state(
-                        &mut req,
-                        turn_state,
-                        inputs.note_tag,
-                    );
-                }
-                (None, Some(note)) => {
-                    req.system
-                        .push_str(&crate::exploration_store::reminder_rule(inputs.note_tag));
-                    if let Some(last) = req.messages.last_mut() {
-                        last.content.push_str("\n\n");
-                        last.content
-                            .push_str(&crate::chat::dimension_dialogue::wrap_note(
-                                inputs.note_tag,
-                                note,
-                            ));
-                    }
-                }
-                (None, None) => {}
+            if let Some(turn_state) = &parts.turn_state {
+                crate::exploration_store::attach_turn_state(&mut req, turn_state, inputs.note_tag);
             }
         } else {
             req.system
@@ -521,7 +482,7 @@ async fn generate(
     // 下面組請求時會移走 `messages`，所以先算語言風險與敷衍提醒
     let settings = state.config.language_guard;
     let risky = is_risky_language(conv, &messages, settings);
-    let vague_note = compute_vague_note(conv, exploration.as_ref(), &messages);
+    let vague_note = compute_vague_note(conv, local, &messages);
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -676,10 +637,7 @@ async fn generate(
         &text,
         &meta,
         claim,
-        Sent {
-            structured,
-            vague_reminder: local && vague_note.is_some(),
-        },
+        structured,
         exploration.as_ref(),
     )
     .await

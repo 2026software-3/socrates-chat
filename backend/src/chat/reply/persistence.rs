@@ -244,25 +244,15 @@ pub(crate) fn ends_with_question(text: &str) -> bool {
     .ends_with(['?', '？'])
 }
 
-/// 這次請求實際用了什麼，寫進訊息的 `rules_version`。
-pub(super) struct Sent {
-    pub structured: bool,
-    pub vague_reminder: bool,
-}
-
 pub(super) async fn save_reply(
     state: &AppState,
     conv: &Conversation,
     text: &str,
     meta: &TurnMeta,
     claim: GenerationClaim,
-    sent: Sent,
+    structured: bool,
     exploration: Option<&crate::exploration_store::Context>,
 ) -> Result<Option<Saved>, sqlx::Error> {
-    let Sent {
-        structured,
-        vague_reminder,
-    } = sent;
     let mut tx = state.pool.begin().await?;
     let (status, stage, ready): (String, i16, bool) = sqlx::query_as(
         "SELECT status, stage, converge_ready FROM conversations WHERE id = $1 FOR UPDATE",
@@ -321,10 +311,6 @@ pub(super) async fn save_reply(
     .bind(text)
     .bind(if let Some(context) = exploration.filter(|c| c.registry.local_autonomy) {
         let mut version = crate::exploration_store::local_rule_version(&context.registry).to_owned();
-        // 附了敷衍回覆提醒的回合另外標記（提示詞版本不變，語意策略 A/B 兩組一致）
-        if vague_reminder {
-            version.push_str("+vague-reply-note");
-        }
         // 結構化串流的回覆記下傳輸方式，日後比較兩種格式時分得出來
         if structured {
             version = format!("{version}+{}", crate::exploration_structured::STREAM_SCHEMA_NAME);
