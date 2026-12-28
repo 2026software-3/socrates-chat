@@ -205,7 +205,7 @@ test('the baseline hides old findings, counts copies, and reports entries that a
 
 test('every rule names its source and says what to write', () => {
   for (const { from, why } of [...Object.values(RULES), ...Object.values(REPO_RULES)]) {
-    assert.match(from, /#\d+|Ray/)
+    assert.match(from, /#\d+/)
     assert.ok(why.length > 20)
   }
 })

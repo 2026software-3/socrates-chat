@@ -241,7 +241,7 @@ export const RULES = {
   },
 
   'why-not-comment': {
-    from: 'Ray，2026-12-28',
+    from: '#1269',
     why: '註解寫程式做什麼，以及這樣做的理由；「刻意不做某事的原因」寫在 PR 說明或 docs/specs/decisions.md。',
     applies: isCode,
     *check(source) {
