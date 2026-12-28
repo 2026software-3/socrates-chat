@@ -108,6 +108,23 @@ describe('argument tree page', () => {
     expect(screen.queryByRole('button', { name: '重試' })).not.toBeInTheDocument()
   })
 
+  it('offers no retry for a failed attempt once the classroom is archived', async () => {
+    mockTree(() => HttpResponse.json(view('failed')))
+    open({ detail: { classroom_archived: true } })
+    expect(await screen.findByText('教室已封存')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重試' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回顧對話' })).toHaveAttribute('href', '/conversations/c1')
+    expect(posts).toBe(0)
+  })
+
+  it('offers no retry when the conversation can never be analysed', async () => {
+    mockTree(() => HttpResponse.json(view('missing')), () => apiError(409, 'argument_tree_input_invalid'))
+    open()
+    expect(await screen.findByText('這場對話的訊息格式無法分析。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重試' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回顧對話' })).toHaveAttribute('href', '/conversations/c1')
+  })
+
   it('still shows a tree that was saved before the classroom was archived', async () => {
     mockTree(() => HttpResponse.json(ready))
     open({ detail: { classroom_archived: true } })

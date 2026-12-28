@@ -72,6 +72,8 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
     <Button asChild variant="quiet"><Link to={`/conversations/${detail.id}`}>{t('chat.treePage.review')}</Link></Button>
   )
 
+  const archived = <Notice title={t('chat.treePage.archivedTitle')} body={t('chat.treePage.archivedBody')}>{review}</Notice>
+
   if (!ended) return <Notice title={t('error.conversation_not_ended')}>{review}</Notice>
   if (!spoke) {
     return (
@@ -97,6 +99,7 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
         </Notice>
       )
     case 'failed':
+      if (detail.classroom_archived) return archived
       return (
         <Notice kind="error" title={t('chat.treePage.failedTitle')} body={t('chat.treePage.failedBody')}>
           <Button variant="quiet" onClick={keepFocus(retry)}>{t('common.retry')}</Button>
@@ -105,7 +108,9 @@ function TreeState({ detail, keepFocus }: { detail: ConversationDetail; keepFocu
     case 'error': {
       const code = isApiError(state.error) ? state.error.code : undefined
       if (code === 'ai_usage_exceeded') return <Notice title={t('chat.treePage.quotaTitle')} body={t('chat.treePage.quotaBody')}>{review}</Notice>
-      if (code === 'classroom_archived') return <Notice title={t('chat.treePage.archivedTitle')} body={t('chat.treePage.archivedBody')}>{review}</Notice>
+      if (code === 'classroom_archived') return archived
+      // 訊息內容不會再變，重試也不會成功
+      if (code === 'argument_tree_input_invalid') return <Notice title={errorText(t, state.error)}>{review}</Notice>
       return <ErrorNotice error={state.error} onRetry={keepFocus(check)} />
     }
     case 'ready':
