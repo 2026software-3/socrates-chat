@@ -120,9 +120,12 @@ pub(crate) struct NewAnnouncement {
 pub(crate) struct AnnouncementPatch {
     kind: Option<String>,
     /// 內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）
+    #[schema(max_length = 300)]
     text_zh_tw: Option<String>,
     /// 手動修改譯文
+    #[schema(max_length = 600)]
     text_en: Option<String>,
+    #[schema(max_length = 600)]
     text_es: Option<String>,
     starts_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "nullable")]

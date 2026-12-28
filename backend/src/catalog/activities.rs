@@ -27,8 +27,10 @@ use crate::{
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewActivity {
+    #[schema(max_length = 100)]
     title: String,
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     /// 題目清單（S-04.7、F-29.1）：必填且至少一個；沒帶、為空、題目不存在或已停用都回 `invalid_topic`
     topic_ids: Option<Vec<Uuid>>,
@@ -43,7 +45,9 @@ pub(crate) struct NewActivity {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct ActivityPatch {
+    #[schema(max_length = 100)]
     title: Option<String>,
+    #[schema(max_length = 2000)]
     description: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     topic_ids: Option<Option<Vec<Uuid>>>,
