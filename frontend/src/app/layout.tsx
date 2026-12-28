@@ -155,7 +155,7 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
-    const isConversation = pathname.startsWith('/conversations/')
+    const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
     const wideConversation = isConversation && conversationWorkspace !== null
     const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.

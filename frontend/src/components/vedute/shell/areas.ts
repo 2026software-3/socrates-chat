@@ -270,6 +270,7 @@ export type FocusConfig = {
 }
 
 const CONVERSATION_RE = /^\/conversations\/([^/]+)$/
+const ARGUMENT_TREE_RE = /^\/conversations\/([^/]+)\/argument-tree$/
 const TRANSCRIPT_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/conversations\/([^/]+)$/
 const STUDENT_SUMMARY_RE = /^\/(teacher|admin)\/classrooms\/([^/]+)\/students\/([^/]+)$/
 
@@ -279,6 +280,16 @@ export function resolveFocusConfig(pathname: string, role: ShellRole): FocusConf
       backTo: '/conversations',
       backLabelKey: 'shell.focus.backToConversations',
       titleKey: 'shell.focus.conversation',
+      numeral: 'Γ',
+      building: 'zeus',
+    }
+  }
+  const argumentTree = pathname.match(ARGUMENT_TREE_RE)
+  if (argumentTree) {
+    return {
+      backTo: `/conversations/${argumentTree[1]}`,
+      backLabelKey: 'shell.focus.backToConversation',
+      titleKey: 'shell.focus.argumentTree',
       numeral: 'Γ',
       building: 'zeus',
     }
