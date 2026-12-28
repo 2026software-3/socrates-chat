@@ -14,7 +14,7 @@ use crate::{
     classrooms::roster::{is_staff_email, normalize_email},
     classrooms::roster_store::{self, StudentRow},
     classrooms::visible_classroom,
-    error::ApiError,
+    error::{ApiError, is_unique_violation, parse_uuid_or_not_found},
     pagination::{self, Page, Pagination},
 };
 
@@ -67,10 +67,10 @@ pub(crate) async fn list_students(
     let limit = query.page.limit()?;
     let q = pagination::search_term(query.q.as_deref())?;
     let fingerprint = pagination::fingerprint(&q.map(str::to_lowercase));
-    let cursor: Option<(Uuid, String)> = query.page.cursor("students")?;
-    if cursor.as_ref().is_some_and(|c| c.1 != fingerprint) {
-        return Err(ApiError::invalid_cursor());
-    }
+    let cursor: Option<(Uuid, String)> =
+        query
+            .page
+            .filtered_cursor("students", &fingerprint, |c: &(Uuid, String)| &c.1)?;
     let classroom = visible_classroom(&state, &cu, &raw_id).await?;
     let search = q.map(pagination::like_pattern);
     let (rows, total) = tokio::try_join!(
@@ -90,10 +90,6 @@ pub(crate) async fn list_students(
         next_cursor,
         total,
     }))
-}
-
-fn email_or_400(raw: &str) -> Result<String, ApiError> {
-    normalize_email(raw).ok_or(ApiError::invalid_email())
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -123,7 +119,7 @@ pub(crate) async fn correct_student_number(
     Path(raw_id): Path<String>,
     body: Result<Json<CorrectStudentNumberBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let id = Uuid::parse_str(&raw_id).map_err(|_| ApiError::not_found())?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let mut tx = state.pool.begin().await?;
     // 與匯入共用 advisory lock，避免匯入在更正期間依舊學號找到帳號。
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -181,10 +177,7 @@ pub(crate) async fn correct_student_number(
             .execute(&mut *tx)
             .await
     {
-        if error
-            .as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
+        if is_unique_violation(&error, None) {
             return Err(ApiError::conflict(
                 "student_number_in_use",
                 "學號已被其他帳號使用",
@@ -382,7 +375,7 @@ pub(crate) async fn delete_student(
 ) -> Result<StatusCode, ApiError> {
     let id = Uuid::parse_str(&email).ok();
     let normalized_email = if id.is_none() {
-        Some(email_or_400(&email)?)
+        Some(normalize_email(&email).ok_or(ApiError::invalid_email())?)
     } else {
         None
     };
