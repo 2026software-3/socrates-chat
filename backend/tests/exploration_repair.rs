@@ -387,7 +387,7 @@ async fn conflict_review_preserves_original_without_creating_claim(pool: PgPool)
 }
 
 #[sqlx::test]
-async fn r38_direct_stop_is_unscored_and_does_not_call_model(pool: PgPool) {
+async fn r392_direct_stop_is_unscored_and_does_not_call_model(pool: PgPool) {
     let f = Fixture::new(pool.clone(), vec![reply("Why?", first())]).await;
     f.say("I prefer pulling").await;
     let before = snapshot(&pool, &f.id).await;
@@ -412,7 +412,7 @@ async fn r38_direct_stop_is_unscored_and_does_not_call_model(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn r38_direct_stop_behind_repair_does_not_bill_or_reorder(pool: PgPool) {
+async fn r392_direct_stop_behind_repair_does_not_bill_or_reorder(pool: PgPool) {
     let f = Fixture::new(pool.clone(), vec![
         invalid(),
         Script::Reply(vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#]),
@@ -436,7 +436,7 @@ async fn r38_direct_stop_behind_repair_does_not_bill_or_reorder(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn r38_model_can_stop_despite_incomplete_ledger(pool: PgPool) {
+async fn r392_model_can_stop_despite_incomplete_ledger(pool: PgPool) {
     let mut b = batch();
     b["engagement"] = json!("end");
     b["context_incomplete"] = json!(true);
@@ -451,18 +451,61 @@ async fn r38_model_can_stop_despite_incomplete_ledger(pool: PgPool) {
     let marker: String = sqlx::query_scalar(
         "SELECT advance_reason FROM messages WHERE role='ai' AND conversation_id=$1 ORDER BY seq DESC LIMIT 1"
     ).bind(f.id.parse::<Uuid>().unwrap()).fetch_one(&pool).await.unwrap();
-    assert_eq!(marker, "R38_AI_STOP");
+    assert_eq!(marker, "R392_AI_STOP");
     let r = snapshot(&pool,&f.id).await;
     assert_eq!(r.rejected_turns,0);
     assert!(r.pending_question.is_none());
 }
 
 #[sqlx::test]
-async fn r38_topic_ending_reaches_the_model(pool: PgPool) {
+async fn r392_topic_ending_reaches_the_model(pool: PgPool) {
     let f = Fixture::new(pool.clone(), vec![reply("Why?",first())]).await;
     f.say("I prefer pulling. Should the war end?").await;
     let requests = f.ai.requests.lock().unwrap();
     let note = &requests[0].messages.last().unwrap().content;
-    assert!(note.contains("THIS TURN (R3.8)"));
+    assert!(note.contains("THIS TURN (R3.9.2)"));
     assert!(!note.contains("End your reply with exactly one question"));
+}
+
+
+#[sqlx::test]
+async fn r392_blunt_answer_receives_exploration_prompt(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![reply("Why?",first())]).await;
+    f.say("不會，關我屁事").await;
+    let requests = f.ai.requests.lock().unwrap();
+    let note = &requests[0].messages.last().unwrap().content;
+    assert!(note.contains("A judgment about the case is an answer"));
+    assert!(note.contains("Tone alone never signals an exit"));
+}
+
+#[sqlx::test]
+async fn editing_first_student_restarts_only_that_ledger(pool: PgPool) {
+    let f = Fixture::new(pool.clone(), vec![
+        reply("Why?", first()), invalid(), reply("Why?", first())
+    ]).await;
+    let id = f.id.parse::<Uuid>().unwrap();
+    f.say("I prefer pulling").await;
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 1);
+    f.say("I prefer pulling again").await;
+    let message: Uuid = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq LIMIT 1"
+    ).bind(id).fetch_one(&pool).await.unwrap();
+    let last: Uuid = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE conversation_id=$1 ORDER BY seq DESC LIMIT 1"
+    ).bind(id).fetch_one(&pool).await.unwrap();
+    let res = send(&f.app, json_req(
+        "POST", &format!("/api/conversations/{id}/messages/{message}/edit"),
+        Some(&f.actors.student),
+        Some(json!({"content":"Now I prefer pulling","last_message_id":last})),
+    )).await;
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
+    let events = parse_sse(&text_body(res).await);
+    assert_eq!(events.last().unwrap().0, "done");
+    assert!(!f.tick().await);
+    let r = snapshot(&pool,&f.id).await;
+    assert_eq!((r.revision,r.events.len(),r.debts.len(),r.rejected_turns),(1,1,1,0));
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT revision FROM exploration_evaluations WHERE conversation_id=$1"
+    ).bind(id).fetch_all(&pool).await.unwrap();
+    assert_eq!(rows,vec![1]);
 }

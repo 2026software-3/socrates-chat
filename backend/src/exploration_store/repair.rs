@@ -29,6 +29,33 @@ pub(super) fn eligible(c: &Context) -> bool {
         && c.prompt_version == LOCAL_PROMPT_VERSION
 }
 
+// The caller already holds the conversation lock. Never erase a retained prefix.
+pub(crate) async fn reset_first_edit(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    seq: i64,
+) -> Result<(), sqlx::Error> {
+    let prior: Option<Json<Registry>> = sqlx::query_scalar(
+        "SELECT s.state FROM exploration_states s WHERE s.conversation_id=$1
+           AND s.repair_enabled AND s.mode='local_active' AND s.prompt_version=$3
+           AND EXISTS (SELECT 1 FROM messages WHERE conversation_id=$1 AND seq=$2 AND role='student')
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=$1 AND seq<$2 AND role='student')
+         FOR UPDATE OF s",
+    )
+    .bind(id).bind(seq).bind(LOCAL_PROMPT_VERSION)
+    .fetch_optional(&mut **tx).await?;
+    let Some(Json(old)) = prior else { return Ok(()); };
+    if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
+        return Ok(());
+    }
+    let mut fresh = Registry::new(old.parameters.clone())
+        .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
+    fresh.local_autonomy = true;
+    sqlx::query("UPDATE exploration_states SET revision=0,state=$2,updated_at=now() WHERE conversation_id=$1")
+        .bind(id).bind(Json(fresh)).execute(&mut **tx).await?;
+    Ok(())
+}
+
 // Do not ask a second model to "correct" an explicit refusal, an unrelated
 // message, an unsupported conclusion, or a lack of evidence.
 pub(super) fn retryable(reason: &str) -> bool {
@@ -178,6 +205,7 @@ struct Work {
     title: String,
     student: String,
     reply: String,
+    action: Option<String>,
     state: Json<Registry>,
     prompt_version: String,
     writable: bool,
@@ -199,7 +227,7 @@ WITH head AS (
     FROM head WHERE j.id=head.id RETURNING j.*
 )
 SELECT j.*, c.user_id AS owner, c.classroom_id, c.title,
-       m.content AS student, a.content AS reply, s.state, s.prompt_version,
+       m.content AS student, a.content AS reply, a.advance_reason AS action, s.state, s.prompt_version,
        (c.status='active' AND s.repair_enabled AND s.mode='local_active'
         AND m.conversation_id=c.id AND a.conversation_id=c.id
         AND m.role='student' AND a.role='ai' AND m.seq<a.seq
@@ -428,7 +456,7 @@ async fn finish(
         (Some(old), Some(new)) => policy::changes(&old.0, new),
         _ => Value::Null,
     };
-    let audit = json!({"repair_method":method,"repair_version":"R3.4","repair_paths":paths,
+    let audit = json!({"repair_method":method,"repair_version":"R3.9.2","repair_paths":paths,
         "repair_input_revision":job.base_revision,"repair_checked_revision":c.registry.revision,
         "repair_candidate_retained":fixed.is_some_and(|v|v.to_string().len()<=24_000)});
     sqlx::query("UPDATE exploration_evaluations SET debug=coalesce(debug,'{}'::jsonb) || $4::jsonb
@@ -465,6 +493,15 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             return Ok(true);
         }
         let scope = job.scope(&c);
+        if job.initial_reason == "question_reply_mismatch"
+            && job.action.as_deref() == Some("R392_AI_OFFER")
+            && scope.is_some()
+            && let Some(Json(raw)) = job.original_batch.as_ref()
+            && let Some(candidate) = patch::without_phantom_question(raw, &job.reply)
+        {
+            finish(&state.pool, &job, &c, Some(&candidate), "local_wrap_no_question").await?;
+            return Ok(true);
+        }
         if matches!(
             job.initial_reason.as_str(),
             "question_reply_mismatch" | "missing_question_binding"
@@ -594,14 +631,18 @@ mod tests {
             let note = parts.turn_state.unwrap();
             assert!(note.contains("engagement end"));
             assert_eq!(note.contains("The score is advisory"), ready);
-            assert!(parts.system.contains("R3.8 transcript-first"));
-            assert!(parts.system.contains("nearest comparison"));
+            assert!(parts.system.contains("R3.9.2 transcript-first"));
+            assert!(!parts.system.contains("nearest comparison"));
+            assert!(parts.system.contains("Silently predict"));
+            assert!(parts.system.contains("a blank line"));
+            assert!(parts.system.contains("interpret short replies"));
+            assert!(note.contains("A summary request alone"));
             assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt { system: String::new(), turn_state: None };
             Mode::Delayed.adjust(&mut delayed, &c, "Topic", "en");
             let delayed_note = delayed.turn_state.unwrap();
-            assert!(delayed_note.contains("THIS TURN (R3.8)"));
+            assert!(delayed_note.contains("THIS TURN (R3.9.2)"));
             assert!(delayed_note.contains("LEDGER_DELAYED"));
             assert!(!delayed_note.contains("The score is advisory"));
             assert!(!parts.system.contains("Stay on it until"));
