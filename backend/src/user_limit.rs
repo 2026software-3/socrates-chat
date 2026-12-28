@@ -81,7 +81,7 @@ impl UserLimiter {
         }
     }
 
-    fn try_acquire_at(&self, user: Uuid, now: Instant) -> bool {
+    pub(crate) fn try_acquire_at(&self, user: Uuid, now: Instant) -> bool {
         let expired = |t: &Instant| now.saturating_duration_since(*t) >= self.window;
         let mut hits = lock(&self.hits);
         if hits.len() > SWEEP_ABOVE {
@@ -96,81 +96,5 @@ impl UserLimiter {
         }
         queue.push_back(now);
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn allows_up_to_max_per_window_then_recovers() {
-        let limiter = UserLimiter::new(2, Duration::from_secs(60));
-        let user = Uuid::new_v4();
-        let t0 = Instant::now();
-        assert!(limiter.try_acquire_at(user, t0));
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(1)));
-        assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(2)));
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(61)));
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(62)));
-        assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(63)));
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(121)));
-        assert!(!limiter.try_acquire_at(user, t0 + Duration::from_secs(121)));
-    }
-
-    #[test]
-    fn snapshot_reports_live_usage_and_when_the_oldest_slot_frees() {
-        let limiter = UserLimiter::new(3, Duration::from_secs(60));
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let t0 = Instant::now();
-        assert_eq!(limiter.snapshot_at(a, t0).used, 0);
-        assert_eq!(limiter.snapshot_at(a, t0).resets_in, None);
-        assert!(limiter.try_acquire_at(a, t0));
-        assert!(limiter.try_acquire_at(a, t0 + Duration::from_secs(20)));
-        let s = limiter.snapshot_at(a, t0 + Duration::from_secs(30));
-        assert_eq!((s.used, s.max), (2, 3));
-        assert_eq!(s.resets_in, Some(Duration::from_secs(30)));
-        let s = limiter.snapshot_at(a, t0 + Duration::from_secs(70));
-        assert_eq!(s.used, 1);
-        assert_eq!(s.resets_in, Some(Duration::from_secs(10)));
-        assert_eq!(limiter.snapshot_at(b, t0).used, 0, "別人不受影響");
-    }
-
-    #[test]
-    fn refund_gives_back_the_slot_only_for_that_user() {
-        let limiter = UserLimiter::new(1, Duration::from_secs(60));
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let now = Instant::now();
-        assert!(limiter.try_acquire_at(a, now));
-        assert!(limiter.try_acquire_at(b, now));
-        limiter.refund(a, now);
-        assert!(limiter.try_acquire_at(a, now));
-        assert!(!limiter.try_acquire_at(b, now), "b was not refunded");
-        limiter.refund(Uuid::new_v4(), now);
-    }
-
-    #[test]
-    fn refund_with_overlapping_requests_keeps_the_other_requests_slot() {
-        let limiter = UserLimiter::new(2, Duration::from_secs(60));
-        let user = Uuid::new_v4();
-        let t0 = Instant::now();
-        assert!(limiter.try_acquire_at(user, t0));
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(30)));
-        limiter.refund(user, t0);
-        assert!(limiter.try_acquire_at(user, t0 + Duration::from_secs(61)));
-        assert!(
-            !limiter.try_acquire_at(user, t0 + Duration::from_secs(62)),
-            "B (acquired at t0+30) still counts, so only one slot is free at t0+62"
-        );
-    }
-
-    #[test]
-    fn limits_each_user_separately() {
-        let limiter = UserLimiter::new(1, Duration::from_secs(60));
-        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let now = Instant::now();
-        assert!(limiter.try_acquire_at(a, now));
-        assert!(!limiter.try_acquire_at(a, now));
-        assert!(limiter.try_acquire_at(b, now));
     }
 }
