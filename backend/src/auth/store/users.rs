@@ -28,6 +28,8 @@ pub struct User {
 ///    不能繼續用；`admin_on_create`（信箱在 ADMIN_EMAILS）時授予管理者。使用者自己改過的密碼不受影響。
 /// 3. 否則建立新使用者。
 ///
+/// Google 名稱不由使用者在本系統輸入，超過上限時截斷而不拒絕，登入不會因此失敗（S-22）。
+///
 /// 已綁定的使用者**不會**被改動 `is_admin`；`admin_on_create` 只在首次建立或首次綁定時生效（S-08.2）。
 pub async fn upsert_user(
     pool: &PgPool,
@@ -36,6 +38,7 @@ pub async fn upsert_user(
     display_name: Option<&str>,
     admin_on_create: bool,
 ) -> Result<User, sqlx::Error> {
+    let display_name = display_name.and_then(crate::input_text::truncate_name);
     let mut tx = pool.begin().await?;
     let existing: Option<User> = sqlx::query_as(concat!(
         "UPDATE users SET email = lower($2),
@@ -51,7 +54,7 @@ pub async fn upsert_user(
     ))
     .bind(google_sub)
     .bind(email)
-    .bind(display_name)
+    .bind(&display_name)
     .fetch_optional(&mut *tx)
     .await?;
     let user = match existing {
@@ -75,7 +78,7 @@ pub async fn upsert_user(
             ))
             .bind(google_sub)
             .bind(email)
-            .bind(display_name)
+            .bind(&display_name)
             .bind(admin_on_create)
             .fetch_optional(&mut *tx)
             .await?;
@@ -93,7 +96,7 @@ pub async fn upsert_user(
                     ))
                     .bind(google_sub)
                     .bind(email)
-                    .bind(display_name)
+                    .bind(&display_name)
                     .bind(admin_on_create)
                     .fetch_one(&mut *tx)
                     .await?

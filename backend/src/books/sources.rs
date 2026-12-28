@@ -6,6 +6,7 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::books) use crate::books::collapse_lower as search_key;
 pub(super) use cache::with_volume_cache;
 pub(super) use google::classify_google_error;
 pub use parse::isbn13;

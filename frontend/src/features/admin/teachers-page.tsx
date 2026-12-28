@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { ResetPasswordDialog } from '@/features/admin/reset-password-dialog'
 import { errorText, useI18n, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import type { EmailList } from '@/lib/types'
 
@@ -101,6 +102,7 @@ export function TeachersPage() {
           <Input
             id="teacher-email"
             type="email"
+            maxLength={LIMITS.email}
             autoComplete="off"
             value={email}
             placeholder={t('admin.teachers.emailPlaceholder')}

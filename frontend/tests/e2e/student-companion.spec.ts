@@ -70,11 +70,11 @@ test('dresses, saves and still sees the outfit after reloading', async ({ page, 
   await expectScreenshot(page, 'student-dressing.png')
 
   await save.click()
-  await expect(page.locator('.vedute-toast')).toHaveText('造型 1 已儲存。')
+  await expect(page.locator('.vedute-toast')).toHaveText('造型 1 已儲存並換上。')
   await expect(page.getByText('尚未儲存')).toHaveCount(0)
   await expectNoA11yViolations(page)
   await page.getByRole('link', { name: '退出' }).click()
-  await expect(page).toHaveURL(/\/companion\?look=1$/)
+  await expect(page).toHaveURL(/\/companion$/)
   await page.reload()
   await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').first()).toHaveText('衣服休閒西裝')
 })
@@ -184,6 +184,32 @@ test('shows a read error and recovers with retry', async ({ page, loginAs }, tes
   await page.evaluate((key) => sessionStorage.setItem(key, 'shop'), SCENARIO)
   await retry.click()
   await expect(page.getByRole('list', { name: '目前穿戴' })).toBeVisible()
+})
+
+test('puts on the chosen outfit and opens it first from then on', async ({ page, loginAs }, testInfo) => {
+  await start(page, 'shop')
+  await loginAs('student')
+  await openCompanion(page, testInfo.project.name)
+  await figureReady(page)
+  await page.getByRole('tab', { name: '造型 2' }).click()
+  await expect(page.locator('.vedute-toast')).toHaveText('已換上造型 2。')
+  await expectNoA11yViolations(page)
+
+  await openCompanion(page, testInfo.project.name)
+  await expect(page.getByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('link', { name: '換裝', exact: true }).click()
+  await expect(page).toHaveURL(/\/companion\/dress$/)
+  await expect(page.getByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('goes back to the outfit in use when the change fails', async ({ page, loginAs }, testInfo) => {
+  await start(page, 'save-error')
+  await loginAs('student')
+  await openCompanion(page, testInfo.project.name)
+  await page.getByRole('tab', { name: '造型 3' }).click()
+  await expect(page.locator('.vedute-toast')).toContainText('e2e-outfit-active')
+  await expect(page.getByRole('tab', { name: '造型 1' })).toHaveAttribute('aria-selected', 'true')
+  await expectNoA11yViolations(page)
 })
 
 /** Changes the language the way a student does; names are longer than in Chinese and stress the layout. */

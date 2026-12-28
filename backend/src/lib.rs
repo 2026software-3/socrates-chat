@@ -36,6 +36,7 @@ pub mod exploration_store;
 pub mod exploration_strategy;
 pub mod exploration_structured;
 pub mod healthcheck;
+pub mod input_text;
 pub mod mail;
 pub(crate) mod mutex;
 pub mod observability;

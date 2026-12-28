@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::{
     Activity,
     activity_store::{self, ActivityFilter, ActivityStatus, ListedActivity},
-    nullable, valid_text,
+    check_description, checked_title, nullable,
 };
 use crate::{
     AppState,
@@ -235,16 +235,15 @@ pub(crate) async fn get_activity(
     tag = "activities",
     summary = "在教室內建立活動（草稿）",
     request_body = NewActivity,
-    responses((status = 201, description = "已建立", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（題目不存在或已停用）/ invalid_classroom", body = crate::error::ErrorBody), (status = 404, description = "not_found：教室不存在或不是自己管理的教室", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 201, description = "已建立", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（題目不存在或已停用）/ invalid_classroom", body = crate::error::ErrorBody), (status = 404, description = "not_found：教室不存在或不是自己管理的教室", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn create_activity(
     RequireTeacher(cu): RequireTeacher,
     State(state): State<AppState>,
     Json(b): Json<NewActivity>,
 ) -> Result<(StatusCode, Json<Activity>), ApiError> {
-    if !valid_text(&b.title) {
-        return Err(ApiError::invalid_title());
-    }
+    let title = checked_title(&b.title, None)?;
+    check_description(&b.description, None)?;
     let topic_ids = b
         .topic_ids
         .or(b.topic_id.map(|t| vec![t]))
@@ -265,7 +264,7 @@ pub(crate) async fn create_activity(
         &mut *tx,
         classroom.id,
         cu.user.id,
-        b.title.trim(),
+        &title,
         &b.description,
         &topic_ids,
         (b.opens_at, b.closes_at),
@@ -338,7 +337,7 @@ async fn apply_activity_topics(
     summary = "修改活動（merge-patch）",
     params(("id" = Uuid, Path, description = "活動 ID")),
     request_body = ActivityPatch,
-    responses((status = 200, description = "更新後的活動", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）", body = crate::error::ErrorBody), (status = 409, description = "activity_topic_locked / classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
+    responses((status = 200, description = "更新後的活動", body = Activity), (status = 400, description = "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）", body = crate::error::ErrorBody), (status = 409, description = "activity_topic_locked / classroom_archived", body = crate::error::ErrorBody), crate::error::CommonErrors)
 )]
 pub(crate) async fn update_activity(
     RequireTeacher(cu): RequireTeacher,
@@ -346,9 +345,6 @@ pub(crate) async fn update_activity(
     Path(id): Path<Uuid>,
     Json(p): Json<ActivityPatch>,
 ) -> Result<Json<Activity>, ApiError> {
-    if p.title.as_deref().is_some_and(|t| !valid_text(t)) {
-        return Err(ApiError::invalid_title());
-    }
     // 活動必須有題目：不能清除，若有傳入必須包含至少一個存在且不重複的題目（最多 5 個）
     // 舊欄位 `topic_id` 只換掉第一個題目，其餘題目與順序不變。
     let (new_topics, legacy_topic) = match (p.topic_ids, p.topic_id) {
@@ -366,9 +362,15 @@ pub(crate) async fn update_activity(
     // 所以「檢查沒有對話」與「更換題目」之間不會有新對話插進來。
     let mut tx = state.pool.begin().await?;
     crate::books::store::lock_catalog(&mut tx).await?;
-    type CurrentSchedule = (Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
-    let current: Option<CurrentSchedule> = sqlx::query_as(
-        "SELECT a.classroom_id, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
+    type Current = (
+        Uuid,
+        String,
+        String,
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+    );
+    let current: Option<Current> = sqlx::query_as(
+        "SELECT a.classroom_id, a.title, a.description, a.opens_at, a.closes_at FROM activities a JOIN classrooms cl ON cl.id = a.classroom_id
          WHERE a.id = $1 AND ($2 OR cl.created_by = $3) FOR UPDATE OF a",
     )
     .bind(id)
@@ -376,9 +378,17 @@ pub(crate) async fn update_activity(
     .bind(cu.user.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((classroom, old_opens, old_closes)) = current else {
+    let Some((classroom, old_title, old_description, old_opens, old_closes)) = current else {
         return Err(ApiError::not_found());
     };
+    let title = p
+        .title
+        .as_deref()
+        .map(|t| checked_title(t, Some(&old_title)))
+        .transpose()?;
+    if let Some(description) = &p.description {
+        check_description(description, Some(&old_description))?;
+    }
     crate::classrooms::ensure_writable(&mut *tx, classroom).await?;
     let opens_at = p.opens_at.unwrap_or(old_opens);
     let closes_at = p.closes_at.unwrap_or(old_closes);
@@ -403,7 +413,7 @@ pub(crate) async fn update_activity(
          WHERE id = $1",
     )
     .bind(id)
-    .bind(p.title.map(|t| t.trim().to_string()))
+    .bind(title)
     .bind(p.description)
     .bind(opens_at)
     .bind(closes_at)

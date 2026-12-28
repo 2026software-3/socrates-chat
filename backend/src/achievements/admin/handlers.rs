@@ -9,8 +9,8 @@ use sqlx::{Postgres, Transaction};
 
 use super::{
     AchievementPatch, AchievementResult, AchievementView, CONDITION_TYPES, DEFAULT_POINTS,
-    LevelPatch, Localized, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, NewAchievement, NewLevel,
-    NewText, Row, Translation, checked_points, checked_threshold, clean_text, fold, load,
+    LevelPatch, Localized, MAX_DESCRIPTION_CHARS, MAX_LEVELS, MAX_NAME_CHARS, NewAchievement,
+    NewLevel, NewText, Row, Translation, checked_points, checked_threshold, clean_text, fold, load,
     select_rows, takes_no_parameter,
     translation::{TranslationTask, spawn_translation, validate_translation},
     valid_id,
@@ -40,6 +40,12 @@ fn parse_levels(
             return Err(ApiError::bad_request(
                 "invalid_request",
                 "等級不可為空，也不可與單級欄位同時提供",
+            ));
+        }
+        if levels.len() > MAX_LEVELS {
+            return Err(ApiError::bad_request(
+                "too_many_levels",
+                "一個成就最多 10 級",
             ));
         }
         levels
@@ -316,7 +322,7 @@ pub(crate) async fn list(
     request_body = NewAchievement,
     responses(
         (status = 201, description = "已建立；已達成條件的學生立即解鎖並入帳", body = AchievementResult),
-        (status = 400, description = "invalid_request、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description", body = crate::error::ErrorBody),
+        (status = 400, description = "invalid_request、too_many_levels、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description", body = crate::error::ErrorBody),
         (status = 409, description = "achievement_exists", body = crate::error::ErrorBody),
     )
 )]

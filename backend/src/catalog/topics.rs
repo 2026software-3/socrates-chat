@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::valid_text;
+use super::{MAX_GUIDING_QUESTION_CHARS, check_description, checked_title};
 use crate::{
     AppState,
     auth::RequireTeacher,
     catalog::topic_translations::{Translations, prepare},
     error::ApiError,
+    input_text::{Lines, clean},
 };
 
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
@@ -36,8 +37,10 @@ pub struct Topic {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewTopic {
+    #[schema(max_length = 100)]
     title: String,
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     #[serde(default)]
     guiding_questions: Vec<String>,
@@ -47,7 +50,9 @@ pub(crate) struct NewTopic {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct TopicPatch {
+    #[schema(max_length = 100)]
     title: Option<String>,
+    #[schema(max_length = 2000)]
     description: Option<String>,
     is_active: Option<bool>,
     guiding_questions: Option<Vec<String>>,
@@ -67,19 +72,16 @@ fn validate_guiding_questions(qs: &[String]) -> Result<Vec<String>, ApiError> {
     qs.iter()
         .map(|q| {
             let trimmed = q.trim();
-            if trimmed.is_empty() {
-                return Err(ApiError::bad_request(
-                    "invalid_guiding_questions",
-                    "單一引導問題不可為空白",
-                ));
-            }
-            if trimmed.chars().count() > 200 {
+            if trimmed.chars().count() > MAX_GUIDING_QUESTION_CHARS {
                 return Err(ApiError::bad_request(
                     "invalid_guiding_questions",
                     "引導問題單一最多 200 字",
                 ));
             }
-            Ok(trimmed.to_string())
+            clean(trimmed, MAX_GUIDING_QUESTION_CHARS, Lines::Multi).ok_or(ApiError::bad_request(
+                "invalid_guiding_questions",
+                "單一引導問題不可為空白",
+            ))
         })
         .collect()
 }
@@ -113,7 +115,7 @@ async fn list_topics(state: &AppState) -> Result<Json<Vec<Topic>>, ApiError> {
     tag = "topics",
     summary = "新增題目",
     request_body = NewTopic,
-    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
+    responses((status = 201, description = "已建立", body = Topic), (status = 400, description = "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn create_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -129,23 +131,15 @@ async fn insert_topic(
     state: &AppState,
     b: NewTopic,
 ) -> Result<(StatusCode, Json<Topic>), ApiError> {
-    if !valid_text(&b.title) {
-        return Err(ApiError::invalid_title());
-    }
+    let title = checked_title(&b.title, None)?;
+    check_description(&b.description, None)?;
     let guiding_questions = validate_guiding_questions(&b.guiding_questions)?;
-    let translations = prepare(
-        state,
-        None,
-        b.title.trim(),
-        &guiding_questions,
-        b.translations,
-    )
-    .await?;
+    let translations = prepare(state, None, &title, &guiding_questions, b.translations).await?;
     let t = sqlx::query_as(
         "INSERT INTO topics (title, description, guiding_questions, translations, radar_scale) VALUES ($1, $2, $3, $4, 'stance')
          RETURNING id, title, description, is_active, guiding_questions, translations",
     )
-    .bind(b.title.trim())
+    .bind(&title)
     .bind(b.description)
     .bind(guiding_questions)
     .bind(sqlx::types::Json(translations))
@@ -161,7 +155,7 @@ async fn insert_topic(
     summary = "修改題目（merge-patch）",
     params(("id" = Uuid, Path, description = "題目 ID")),
     request_body = TopicPatch,
-    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_guiding_questions", body = crate::error::ErrorBody))
+    responses((status = 200, description = "更新後的題目", body = Topic), (status = 400, description = "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn update_topic_for_teacher(
     RequireTeacher(user): RequireTeacher,
@@ -179,15 +173,19 @@ pub(crate) async fn update_topic_for_teacher(
 }
 
 async fn patch_topic(state: &AppState, id: Uuid, p: TopicPatch) -> Result<Json<Topic>, ApiError> {
-    if p.title.as_deref().is_some_and(|t| !valid_text(t)) {
-        return Err(ApiError::invalid_title());
-    }
     let guiding_questions = match p.guiding_questions {
         Some(ref qs) => Some(validate_guiding_questions(qs)?),
         None => None,
     };
-    let title = p.title.as_deref().map(str::trim).map(str::to_owned);
     let first = fetch_topic(&state.pool, id, false).await?;
+    let title = p
+        .title
+        .as_deref()
+        .map(|t| checked_title(t, Some(&first.title)))
+        .transpose()?;
+    if let Some(description) = &p.description {
+        check_description(description, Some(&first.description))?;
+    }
     let mut translations = prepare(
         state,
         Some(&first),

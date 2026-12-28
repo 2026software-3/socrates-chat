@@ -12,7 +12,11 @@ use axum::{
 };
 use serde::{Deserialize, Deserializer};
 
-use crate::AppState;
+use crate::{
+    AppState,
+    error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, clean},
+};
 
 pub use crate::catalog::activity_store::Activity;
 pub(crate) use activities::{
@@ -63,6 +67,28 @@ pub fn routes() -> Router<AppState> {
         .route("/api/catalog", get(available))
 }
 
-fn valid_text(s: &str) -> bool {
-    !s.trim().is_empty()
+/// 單一引導問題的字數上限（S-04.8）。
+pub(crate) const MAX_GUIDING_QUESTION_CHARS: usize = 200;
+
+/// 檢查題目或活動的標題，回傳去頭尾空白後的內容。`current` 是修改前的標題：
+/// 沒改動就照舊收下，在上限訂定之前建立的長標題不會擋住其他欄位的修改（S-22）。
+pub(super) fn checked_title(raw: &str, current: Option<&str>) -> Result<String, ApiError> {
+    if current == Some(raw.trim()) {
+        return Ok(raw.trim().to_owned());
+    }
+    clean(raw, MAX_TITLE_CHARS, Lines::Single).ok_or_else(ApiError::invalid_title)
+}
+
+/// 說明是選填，可以留空；沒改動時同樣不檢查。
+pub(super) fn check_description(raw: &str, current: Option<&str>) -> Result<(), ApiError> {
+    if raw.trim().is_empty()
+        || current == Some(raw)
+        || clean(raw, MAX_DESCRIPTION_CHARS, Lines::Multi).is_some()
+    {
+        return Ok(());
+    }
+    Err(ApiError::bad_request(
+        "invalid_activity_description",
+        "說明最多 2,000 個字元",
+    ))
 }

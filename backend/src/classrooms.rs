@@ -21,11 +21,10 @@ use crate::{
     catalog::nullable,
     classrooms::store::{Classroom, ClassroomChanges, ClassroomStoreError, ListedClassroom},
     error::{ApiError, parse_uuid_or_not_found},
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, clean},
 };
 
-const MAX_CLASSROOM_NAME_CHARS: usize = 255;
-const MAX_CLASSROOM_YEAR_LABEL_CHARS: usize = 100;
-const MAX_CLASSROOM_DESCRIPTION_CHARS: usize = 2_000;
+const MAX_CLASSROOM_YEAR_LABEL_CHARS: usize = 30;
 
 /// 教室與學生人數統計；建立、查看、編輯教室都回這個形狀。
 #[derive(Serialize, utoipa::ToSchema)]
@@ -66,10 +65,10 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct NewClassroom {
-    #[schema(max_length = 255)]
+    #[schema(max_length = 100)]
     name: Option<String>,
     #[serde(default)]
-    #[schema(max_length = 100)]
+    #[schema(max_length = 30)]
     year_label: Option<String>,
     #[serde(default)]
     #[schema(max_length = 2000)]
@@ -84,42 +83,68 @@ pub(crate) struct ClassroomPatch {
     #[schema(max_length = 500)]
     reason: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
-    #[schema(max_length = 255)]
+    #[schema(max_length = 100)]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
-    #[schema(max_length = 100)]
+    #[schema(max_length = 30)]
     year_label: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schema(max_length = 2000)]
     description: Option<Option<String>>,
 }
 
-fn normalized_name(name: Option<String>) -> Result<String, ApiError> {
-    name.map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .filter(|value| value.chars().count() <= MAX_CLASSROOM_NAME_CHARS)
-        .ok_or(ApiError::bad_request(
-            "invalid_classroom_name",
-            "教室名稱不可為空或超過 255 個字元",
-        ))
+/// `current` 是修改前的值：沒改動就照舊收下，在上限調低之前建立的教室仍能修改其他欄位（S-22）。
+fn checked_name(name: Option<String>, current: Option<&str>) -> Result<String, ApiError> {
+    let name = name.unwrap_or_default();
+    if current == Some(name.trim()) {
+        return Ok(name.trim().to_owned());
+    }
+    clean(&name, MAX_TITLE_CHARS, Lines::Single).ok_or(ApiError::bad_request(
+        "invalid_classroom_name",
+        "教室名稱不可為空或超過 100 個字元",
+    ))
 }
 
-fn normalized_optional_field(
+/// 選填欄位：空白視為清除；沒改動時同樣不檢查。
+fn checked_optional(
     value: Option<String>,
-    max_chars: usize,
-    code: &'static str,
-    message: &'static str,
+    current: Option<&str>,
+    (max_chars, lines): (usize, Lines),
+    error: ApiError,
 ) -> Result<Option<String>, ApiError> {
     let value = value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    if value
-        .as_ref()
-        .is_some_and(|value| value.chars().count() > max_chars)
-    {
-        return Err(ApiError::bad_request(code, message));
+    match value {
+        Some(value) if current != Some(value.as_str()) => {
+            clean(&value, max_chars, lines).map(Some).ok_or(error)
+        }
+        unchanged => Ok(unchanged),
     }
-    Ok(value)
+}
+
+fn checked_year_label(
+    value: Option<String>,
+    current: Option<&str>,
+) -> Result<Option<String>, ApiError> {
+    checked_optional(
+        value,
+        current,
+        (MAX_CLASSROOM_YEAR_LABEL_CHARS, Lines::Single),
+        ApiError::bad_request("invalid_classroom_year_label", "年度標籤不可超過 30 個字元"),
+    )
+}
+
+fn checked_description(
+    value: Option<String>,
+    current: Option<&str>,
+) -> Result<Option<String>, ApiError> {
+    checked_optional(
+        value,
+        current,
+        (MAX_DESCRIPTION_CHARS, Lines::Multi),
+        ApiError::bad_request("invalid_classroom_description", "說明不可超過 2,000 個字元"),
+    )
 }
 
 fn map_store_error(error: ClassroomStoreError) -> ApiError {
@@ -199,19 +224,9 @@ pub(crate) async fn create_classroom(
     if !cu.roles.teacher {
         return Err(ApiError::forbidden("forbidden", "只有教師可建立教室"));
     }
-    let name = normalized_name(body.name)?;
-    let year_label = normalized_optional_field(
-        body.year_label,
-        MAX_CLASSROOM_YEAR_LABEL_CHARS,
-        "invalid_classroom_year_label",
-        "年度標籤不可超過 100 個字元",
-    )?;
-    let description = normalized_optional_field(
-        body.description,
-        MAX_CLASSROOM_DESCRIPTION_CHARS,
-        "invalid_classroom_description",
-        "說明不可超過 2,000 個字元",
-    )?;
+    let name = checked_name(body.name, None)?;
+    let year_label = checked_year_label(body.year_label, None)?;
+    let description = checked_description(body.description, None)?;
     let classroom = store::create(
         &state.pool,
         cu.user.id,
@@ -262,28 +277,18 @@ pub(crate) async fn update_classroom(
     Json(body): Json<ClassroomPatch>,
 ) -> Result<Json<ClassroomDetail>, ApiError> {
     let id = parse_uuid_or_not_found(&raw_id)?;
-    let name = body.name.map(normalized_name).transpose()?;
+    let current = visible_classroom(&state, &cu, &raw_id).await?;
+    let name = body
+        .name
+        .map(|value| checked_name(value, Some(&current.name)))
+        .transpose()?;
     let year_label = body
         .year_label
-        .map(|value| {
-            normalized_optional_field(
-                value,
-                MAX_CLASSROOM_YEAR_LABEL_CHARS,
-                "invalid_classroom_year_label",
-                "年度標籤不可超過 100 個字元",
-            )
-        })
+        .map(|value| checked_year_label(value, current.year_label.as_deref()))
         .transpose()?;
     let description = body
         .description
-        .map(|value| {
-            normalized_optional_field(
-                value,
-                MAX_CLASSROOM_DESCRIPTION_CHARS,
-                "invalid_classroom_description",
-                "說明不可超過 2,000 個字元",
-            )
-        })
+        .map(|value| checked_description(value, current.description.as_deref()))
         .transpose()?;
     let reason = body.reason;
     let changes = ClassroomChanges {

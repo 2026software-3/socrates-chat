@@ -30,6 +30,7 @@ const MAX_NAME_CHARS: usize = 100;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 const MAX_THRESHOLD: i64 = 100_000;
 const MAX_POINTS: i64 = 100_000;
+const MAX_LEVELS: usize = 10;
 const DEFAULT_POINTS: i64 = 10;
 
 pub fn routes() -> Router<AppState> {
@@ -132,6 +133,7 @@ pub(crate) struct NewAchievement {
     /// 解鎖點數，預設 10
     points: Option<i64>,
     /// 各級門檻與點數；不可與單級 threshold、points 一起使用
+    #[schema(max_items = 10)]
     levels: Option<Vec<NewLevel>>,
     /// 單語輸入時指定 zh-TW、en 或 es
     source_language: Option<String>,
