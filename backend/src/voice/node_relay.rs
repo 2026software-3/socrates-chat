@@ -8,5 +8,3 @@ mod relay;
 mod transport;
 
 pub(crate) use relay::run;
-#[allow(unused_imports)]
-pub(crate) use transport::{ConnectError, NodeSocket};

@@ -21,8 +21,6 @@ use crate::{
     },
 };
 
-#[allow(unused_imports)]
-pub(crate) use http::transcribe_with_retry;
 pub use http::{HttpRealtimeAsr, HttpRealtimeTts, RealtimeAsr, RealtimeTts, VoiceBackendError};
 pub use protocol::{
     AI_FAILED, ASR_FAILED, SUBMIT_FAILED, SessionLanguage, TTS_FAILED, VAD_FAILED, ended_reply,
@@ -163,7 +161,10 @@ mod tests {
 
     use async_trait::async_trait;
 
-    use super::{http::ASR_RETRY_DELAYS, *};
+    use super::{
+        http::{ASR_RETRY_DELAYS, transcribe_with_retry},
+        *,
+    };
 
     fn lazy_pool() -> PgPool {
         PgPool::connect_lazy("postgres://127.0.0.1:1/none").unwrap()
