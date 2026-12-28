@@ -1084,7 +1084,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G4.2");
+    assert_eq!(debug["dialogue_policy"], "G4.3");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1253,4 +1253,24 @@ async fn a_rebuild_of_the_first_turn_sees_the_opening_question(pool: PgPool) {
     let requests = f.ai.requests.lock().unwrap();
     let input: Value = serde_json::from_str(&requests[1].messages[0].content).unwrap();
     assert_eq!(input["previous_reply"], "Would you pull the lever?");
+}
+
+/// 問過的問題每回合列在學生訊息後面，AI 才比較得出是不是又問了同一件事。
+#[sqlx::test]
+async fn questions_already_asked_are_listed_for_the_next_turn(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("You prefer pulling.\n\nWhy?", first()),
+            reply("Noted.", batch()),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("It saves more people").await;
+    let requests = f.ai.requests.lock().unwrap();
+    let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
+    assert!(!last(0).contains("ALREADY ASKED"));
+    assert!(last(1).contains("ALREADY ASKED"));
+    assert!(last(1).contains(r#"["Why?"]"#));
 }

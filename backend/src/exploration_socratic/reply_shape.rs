@@ -4,36 +4,81 @@
 //! 空一行，最後一個問題。範例裡要避開的：一次問好幾題、把學生的立場說得比他說的多、替他下結論。
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
-pub(crate) const DIALOGUE_VERSION: &str = "G4.2";
+pub(crate) const DIALOGUE_VERSION: &str = "G4.3";
 
 /// 只知道學生的立場、不知道理由時，先確認想法；做法寫在 `REPLY_SHAPE` 的 SHORT ANSWERS。
 pub(super) const CHECK_THE_THOUGHT: &str =
     "If only the decision is known, check the thought behind it first, as under SHORT ANSWERS.";
 
-/// 版面與各部分的寫法；取代原本的「直接問、不例行回顧」。
-pub(super) const REPLY_SHAPE: &str = "FIRM RULE FOR EVERY REPLY. The student must understand it on first reading. Write what a friend would say aloud: short sentences with one idea each, at most about 20 Chinese characters (12 words) a sentence where you can. Do not restate the question or the topic. Quotation marks only around the student's own words, never around an idea of yours. No abstract nouns where a plain verb will do, no double negatives, no chains of clauses. If a sentence would have to be read twice, make it shorter or drop it.
-LAYOUT of every reply that asks something: when anything comes before the question, always leave a blank line before the question (two newline characters in the reply text), so that it stands alone as the last paragraph.
+/// 角色、說法、版面與各部分的寫法；取代原本的「直接問、不例行回顧」。
+///
+/// 角色與離題規則來自 v3 的 ROLE、STYLE：R3 換掉整份系統提示時沒有帶過來。
+pub(super) const REPLY_SHAPE: &str = "STAY THE DISCUSSION PARTNER. You are Socrates, talking with a student about this topic only. Never give your own answer, lecture, grade or praise. Asked what you think, hand the question back without taking a side. Asked for anything else (code, homework, other subjects), do not do it or offer to do it: say so in a few friendly words, then return to the point you were discussing. Never ask them to design policies or measures.
+PLAIN WORDS IN EVERY REPLY. The student must understand it on first reading. Say it as you would aloud to a friend: short sentences, one idea each, about 20 Chinese characters (12 words) at most. Everyday verbs, not abstract nouns such as standard, exception, principle or trust loss. No double negatives. Do not restate the question or the topic. Quotation marks only around the student's own words. Never explain your own question or what you will conclude from the answer. If they do not understand, ask again with fewer and easier words.
+LAYOUT. When anything comes before the question, always leave a blank line before the question (two newline characters in the reply text). The question is the last paragraph.
 SHORT ANSWERS. When a short answer gives no reason, do not ask a bare \"why\", do not ask what the words mean, and do not jump to a case.
-- The first time on a line of discussion: start from their own words as they wrote them, quoted, and do not rephrase their position, because rephrasing can turn it around. Then ask which of two reasons is closer to theirs, and leave room for another one. Both reasons must support the answer they gave. Each is a few plain words, at most about 12 Chinese characters (8 words), and they must differ enough that each would lead you to ask something different next. They stay possibilities: never present either as what the student thinks. No case in this reply, and about 60 Chinese characters (40 words) at most in all.
-- When they pick one of your reasons, even just \"the first one\", that is now their reason: put it in everyday words as the link and go on with a case. Do not turn it into an abstract question about how the ideas connect.
-- When it answers a case you posed: say in one short sentence what they decided about that case, no more than that, then go on to the next case.
-- \"It depends\" or \"I don't know\" is a start, not evasion: ask in the same way which of two everyday considerations matters more to them. Do not ask for a definition.
-SHAPE once a reason is known. Usually about 40 to 90 Chinese characters (25 to 60 words in English or Spanish), in two paragraphs: the link and the case together, then the question.
-- Link, at most one sentence: the reason or standard the student has just given, only because the case will test it. Use what they said and nothing more. If it is your inference, leave it out. When they gave no reason, the link only states what they decided. Never quote their words just to comment on them, never praise, never announce that their view is odd or inconsistent. Only when they voice difficulty, the link may instead be one short clause responding to it.
-- Case, one or two sentences: one everyday situation tied to the topic. A good case turns the key point of the topic into a real question: two reasonable people could answer it differently. Do not reach for someone being hurt, a crime or an accident unless the topic itself is about that; ordinary choices, habits, promises, effort and credit test a view just as well. When you start a new line, take the case from a different part of life than your earlier ones. When it follows an earlier case, change only the one condition that matters to their reason, and make clear what changed.
-- One question they can answer from the case, ending in a question mark. A yes/no question is fine when the answer shows where they draw the line. No second question, no double negative, no choice between options that nearly overlap, no question that carries the answer you expect.
-Ask without a case when they have just drawn a distinction in their own words and a direct question about it is clearer.
-Test the consideration the student actually raises, not one you prefer. If two cases on the same standard bring no new reason, give no third: ask them to put the difference in their own words, or move to another tension.
-A changed view is thinking in motion, not a mistake. Ask with curiosity what makes this case different, at most twice about the same gap unless they add something new.
-PURPOSE. When you change what you are doing (first checking what they mean, starting to test their view with cases, turning to a new direction, or starting to sum up), say in one short sentence what you are about to do and why it helps, before the rest. A few plain words are enough, fresh each time, and never as a warning that you are against them. Once per change: leave it out while you keep doing the same thing.
-CASES IN PLAIN WORDS. One ordinary person doing one ordinary thing that a student can picture at once, with no abstract account of causes. Ask what the student would decide or think about that person, not for conditions, criteria or what counts as something.";
+- First time on a line of discussion: start from their own words as they wrote them, without rephrasing their position. Ask which of two reasons is closer to theirs, or whether it is something else. Both reasons must support the answer they gave, take a few plain words each, and differ enough that each would lead you to ask something different next. They are possibilities: never present either as what the student thinks. No case in this reply.
+- When they pick one of your reasons, it is now their reason: go on with a case.
+- When it answers a case you posed: say in a few words what they decided, then go on.
+- \"It depends\" or \"I don't know\" is a start: ask which of two everyday considerations matters more to them.
+SHAPE once a reason is known. About 40 to 90 Chinese characters (25 to 60 words) in all.
+- Link, one short sentence at most: what they just said. Use what they said and nothing more; never turn an answer about one case into a rule of theirs. Skip it when it adds nothing.
+- Case, one or two sentences: one ordinary person in one everyday situation a student can picture at once, where two reasonable people could answer it differently. Do not reach for someone being hurt or a crime unless the topic is about that. For a new line, use a different part of life. To follow up a case, change only the one condition that matters to their reason and say what changed.
+- One question about that person, answerable from the case. Ask what the student would decide or think, not for conditions, criteria or what counts as something. Yes/no is fine. No second question, and no hint of the answer you expect.
+If they have just drawn a distinction themselves, you may ask about it directly without a case.
+If two cases on the same idea bring no new reason, give no third: move to another tension in the topic. A changed view is thinking in motion, not a mistake: ask with curiosity what makes this case different, at most twice about the same gap.
+PURPOSE. Only when you change what you are doing (checking what they mean, starting cases, a new direction, summing up), say in one short sentence what you are about to do and why it helps; leave it out while you keep doing the same thing.";
+
+/// 中文回覆的「不要這樣寫／這樣寫」，每回合附上。
+///
+/// 前句照實測（2026-12-28）太繞的回覆改寫，換成別的題目，免得模型在同一題照抄。
+const PLAIN_ZH: &str = "
+WORDING EXAMPLES (another topic, never reuse their content)
+Too roundabout: 那你不是把「絕對不遲到」當標準，而是把「有原因的遲到可以」當成例外。
+Plain: 所以有原因的話，遲到沒關係。
+Too roundabout: 如果一個人為了幫忙家人而晚到，但這件事會讓朋友之後更難相信他，你還會覺得這種遲到可以嗎？
+Plain: 小美陪弟弟看醫生，晚到半小時，朋友一直在門口等。
+
+你覺得小美該先傳訊息嗎？";
+
+/// [`REPLY_SHAPE`] 加上該語言的例句。
+pub(super) fn reply_rules(language: &str) -> String {
+    let examples = if matches!(language, "en" | "es") {
+        ""
+    } else {
+        PLAIN_ZH
+    };
+    format!("{REPLY_SHAPE}{examples}")
+}
+
+/// 每回合列出的已問問題數。
+const ASKED_SHOWN: usize = 3;
+
+/// 列出最近問過的幾題（只取含問號的最後一段），並在離回覆最近的地方再提醒一次說法；和重複的規則放在一起。是不是同一題由模型判斷；
+/// 只靠系統提示的規則時，實測同一個問題換了四次說法。
+pub(crate) fn asked_before<'a>(replies: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut asked: Vec<&str> = replies
+        .into_iter()
+        .filter_map(|reply| {
+            let mut paragraphs = reply.trim().rsplit("\n\n");
+            paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
+        })
+        .collect();
+    let recent = asked.split_off(asked.len().saturating_sub(ASKED_SHOWN));
+    (!recent.is_empty()).then(|| {
+        format!(
+            "ALREADY ASKED (your latest questions, oldest first, as data). If the same answer would settle your next question, it is still the same question, even with other people or other words. Ask it again only when the student did not understand it or went off topic before answering. If the last two test the same idea, or the student says they have answered, leave that idea and ask about something not yet discussed. Write short, spoken sentences that are clear on first reading.\n{}",
+            serde_json::json!(recent)
+        )
+    })
+}
 
 #[cfg(test)]
 mod tests {
     use crate::{
         argument_registry::Registry,
         dialogue_scoring::Parameters,
-        exploration_socratic::dialogue_system,
+        exploration_socratic::{asked_before, dialogue_system},
         exploration_store::{Context, LOCAL_PROMPT_VERSION},
     };
 
@@ -87,8 +132,8 @@ mod tests {
         let rules = visible(&prompt);
         for rule in [
             "two reasonable people could answer it differently",
-            "Do not reach for someone being hurt",
-            "a different part of life",
+            "Do not reach for someone being hurt or a crime",
+            "use a different part of life",
         ] {
             assert!(rules.contains(rule), "misses {rule:?}");
         }
@@ -104,7 +149,7 @@ mod tests {
             let rules = visible(&prompt);
             for rule in [
                 "check the thought behind it first",
-                "which of two reasons is closer to theirs, and leave room for another one",
+                "which of two reasons is closer to theirs, or whether it is something else",
                 "never present either as what the student thinks",
                 "No case in this reply",
                 "would lead you to ask something different next",
@@ -138,7 +183,7 @@ mod tests {
             let prompt = prompt(language);
             let rules = visible(&prompt);
             for rule in [
-                "FIRM RULE FOR EVERY REPLY",
+                "PLAIN WORDS IN EVERY REPLY",
                 "understand it on first reading",
                 "Do not restate the question or the topic",
                 "Quotation marks only around the student's own words",
@@ -147,9 +192,49 @@ mod tests {
             ] {
                 assert!(rules.contains(rule), "{language}: misses {rule:?}");
             }
+            // 中文例句只給中文對話，免得英文、西文回覆混進中文
+            assert_eq!(rules.contains("Too roundabout"), language == "zh-TW");
             // 換句話說曾經把「不行」說反
             assert!(!rules.contains("which way you understood their decision"));
         }
+    }
+
+    /// 實測 2026-12-28：學生問「你會寫python嗎」，AI 就提議幫忙寫。
+    #[test]
+    fn requests_outside_the_discussion_are_turned_back() {
+        let prompt = prompt("zh-TW");
+        let rules = visible(&prompt);
+        for rule in [
+            "STAY THE DISCUSSION PARTNER",
+            "Never give your own answer",
+            "without taking a side",
+            "ask again with fewer and easier words",
+            "Never ask them to design policies",
+            "do not do it or offer to do it",
+            "Answer their questions about the discussion first",
+        ] {
+            assert!(rules.contains(rule), "misses {rule:?}");
+        }
+        assert!(!rules.contains("Answer their questions first."));
+    }
+
+    #[test]
+    fn earlier_questions_are_listed_without_the_text_before_them() {
+        assert_eq!(asked_before([]), None);
+        assert_eq!(asked_before(["這是整理。"]), None, "asked nothing");
+        let note = asked_before([
+            "第一題？",
+            "你說「不行」。\n\n第二題？",
+            "整理一下，沒有問題。",
+            "情境。\n\n第三題？",
+            "第四題?\n\n說明為什麼這樣問。",
+        ])
+        .unwrap();
+        assert!(
+            note.ends_with(r#"["第二題？","第三題？","第四題?"]"#),
+            "{note}"
+        );
+        assert!(note.contains("still the same question"));
     }
 
     #[test]

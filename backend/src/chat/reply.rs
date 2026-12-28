@@ -644,7 +644,22 @@ async fn generate(
                     // AI 還沒回覆過：學生這一則是在回答開場白
                     let first_answer = !conv.guiding_questions.is_empty()
                         && !history.iter().any(|m| m.role == ChatRole::Assistant);
-                    let turn_state = if first_answer {
+                    let asked = (!matches!(
+                        repair_mode,
+                        crate::exploration_store::repair::Mode::Original
+                    ))
+                    .then(|| {
+                        crate::exploration_socratic::asked_before(
+                            history
+                                .iter()
+                                .filter(|m| m.role == ChatRole::Assistant)
+                                .map(|m| m.content.as_str()),
+                        )
+                    })
+                    .flatten();
+                    let turn_state = if let Some(asked) = asked {
+                        format!("{turn_state}\n\n{asked}")
+                    } else if first_answer {
                         format!(
                             "{turn_state}\n\n{}",
                             crate::chat::opening::FIRST_ANSWER_REMINDER
