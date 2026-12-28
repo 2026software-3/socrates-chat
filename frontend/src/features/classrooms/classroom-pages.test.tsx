@@ -929,3 +929,54 @@ describe('Vedute argument distribution', () => {
     expect(seen.some((url) => url.pathname === '/api/dashboard/class')).toBe(false)
   })
 })
+
+describe('admin classroom participation overview (Vedute migration)', () => {
+  it('shows icon stat cards and Pompeiian blue proportion bars per topic without claims or student links', async () => {
+    mockApi()
+    renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+
+    // 兩張統計卡：教室學生總數（30）與參與學生總數（12）
+    const totalCard = (await screen.findByText('教室學生總數')).closest('[data-vedute-stat-card]') as HTMLElement
+    expect(totalCard).not.toBeNull()
+    expect(within(totalCard).getByText('30')).toBeInTheDocument()
+    expect(totalCard.querySelector('svg')).not.toBeNull()
+
+    const participatingCard = screen.getByText('參與學生總數').closest('[data-vedute-stat-card]') as HTMLElement
+    expect(participatingCard).not.toBeNull()
+    expect(within(participatingCard).getByText('12')).toBeInTheDocument()
+    expect(participatingCard.querySelector('svg')).not.toBeNull()
+
+    // 每題顯示參與人數與龐貝藍比例長條（caeruleum + track）
+    const panel = screen.getByRole('tabpanel')
+    expect(await within(panel).findByText('電車難題')).toBeInTheDocument()
+    expect(within(panel).getByText('20 / 30 人')).toBeInTheDocument()
+    const bar = panel.querySelector('[data-vedute-stack-bar]') as HTMLElement
+    expect(bar).not.toBeNull()
+    expect(bar.querySelector('[data-tone="caeruleum"]')).not.toBeNull()
+    expect(bar.querySelector('[data-tone="track"]')).not.toBeNull()
+
+    // 管理者參與概況只顯示人數，不顯示主張標籤、不顯示「查看主張與理由」、不顯示個別學生
+    expect(within(panel).queryByText('拉桿')).not.toBeInTheDocument()
+    expect(within(panel).queryByText('不拉桿')).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('link', { name: /查看主張與理由/ })).not.toBeInTheDocument()
+    expect(within(panel).queryByText('王小明')).not.toBeInTheDocument()
+  })
+
+  it('shows a Vedute skeleton while participation overview is loading', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    mockApi()
+    server.use(
+      http.get('/api/dashboard/class', async () => {
+        await gate
+        return HttpResponse.json(dashboard)
+      }),
+    )
+
+    const { container } = renderAt(`/admin/classrooms/${ROOM_A}?tab=distribution`, { admin: true })
+    await waitFor(() => expect(container.querySelector('main .vedute-skeleton')).not.toBeNull())
+    release()
+    await screen.findByText('20 / 30 人')
+    expect(container.querySelector('main .vedute-skeleton')).not.toBeInTheDocument()
+  })
+})
