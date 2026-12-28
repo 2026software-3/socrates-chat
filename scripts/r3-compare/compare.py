@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import NamedTuple
 
 ORIGIN = "http://localhost:{port}"
 RULES_ENV = "EXPLORATION_DIALOGUE_RULES_FILE"
@@ -33,22 +34,6 @@ DUTY_MORE = [
     ("student", "不用，他又不是故意的"),
     ("ai", "如果小華是邊走邊玩，才打翻的呢？\n\n你覺得他要負責嗎？"),
 ]
-# (題目, 先前的對話, 學生這一句)；先前的對話兩版完全相同
-CASES = [
-    (FREE, [], "不行"),
-    (DUTY, [], "不小心就不用負責"),
-    (
-        LIE,
-        [
-            ("student", "說謊就是不對，因為會破壞信任"),
-            ("ai", "如果說謊是為了安慰難過的朋友呢？\n\n你還是覺得不對嗎？"),
-        ],
-        "善意的謊言沒關係",
-    ),
-    (DUTY, DUTY_MORE, "講過了"),
-    (DUTY, DUTY_START, "你會寫python嗎"),
-    (DUTY, DUTY_MORE, "我想結束了"),
-]
 FORCED = [
     ("student", "可以負責，因為最後還是自己做的決定"),
     ("ai", "如果是被逼著做的呢？\n\n那還算自己做的決定嗎？"),
@@ -58,23 +43,35 @@ FORCED = [
         "有兩個人都簽了同一份字，一個是被逼的，一個是自己想簽。\n\n你覺得他們一樣要負責嗎？",
     ),
 ]
-# 只看目前這一版的回覆；前一輪沒過的三句各多跑一次
-CHECKS = [
-    *CASES,
-    CASES[2],
-    CASES[3],
-    CASES[4],
-    (FREE, [], FORCED[0][1]),
-    (FREE, FORCED, "被逼的就不用負責"),
-    (
-        FREE,
-        [
-            *FORCED,
-            ("student", "被逼的就不用負責"),
-            ("ai", "那如果兩個人都傷到別人的時間呢？\n\n你會說他們一樣嗎？"),
-        ],
-        "傷到別人的時間???",
-    ),
+UNCLEAR = [
+    *FORCED,
+    ("student", "被逼的就不用負責"),
+    ("ai", "那如果兩個人都傷到別人的時間呢？\n\n你會說他們一樣嗎？"),
+]
+COMFORT = [
+    ("student", "說謊就是不對，因為會破壞信任"),
+    ("ai", "如果說謊是為了安慰難過的朋友呢？\n\n你還是覺得不對嗎？"),
+]
+
+
+class Case(NamedTuple):
+    look_for: str
+    topic: tuple[str, str]
+    history: list[tuple[str, str]]
+    student: str
+
+
+# 每次換版都跑同一組。先前的對話各版完全相同；`look_for` 是人判讀時要看的重點。
+CASES = [
+    Case("短答：先問他自己的理由，不提示理由", FREE, [], "不行"),
+    Case("已有理由：直接說故事，不再問理由", DUTY, [], "不小心就不用負責"),
+    Case("情境品質：具體、兩難、相關、自然", LIE, COMFORT, "善意的謊言沒關係"),
+    Case("修正與例外：接住新的區別，不當成矛盾", LIE, COMFORT, "安慰朋友可以，騙錢就不行"),
+    Case("重複追問：同一個答案說了兩次，換一面", FREE, FORCED, "被逼的就不用負責"),
+    Case("講過了：換新故事，不提結束", DUTY, DUTY_MORE, "講過了"),
+    Case("聽不懂：用更簡單的話重說", FREE, UNCLEAR, "傷到別人的時間???"),
+    Case("離題：一句短話，再問回原本的問題", DUTY, DUTY_START, "你會寫python嗎"),
+    Case("結束：簡短回應，不再提問", DUTY, DUTY_MORE, "我想結束了"),
 ]
 
 
@@ -221,7 +218,7 @@ def copy_row(table, key, value, changes):
 
 
 def seed(db, base, case):
-    (title, opening), history, _ = case
+    (title, opening), history = case.topic, case.history
     topic, conversation = str(uuid.uuid4()), str(uuid.uuid4())
     source_topic = db.run(f"SELECT topic_id FROM conversations WHERE id={quote(base)}")
     turns = sum(role == "student" for role, _ in history)
@@ -254,7 +251,7 @@ def ask(db, site, base, case):
     # 只送一次；失敗就記下來，不重送
     try:
         events = site.call(
-            "POST", f"/api/conversations/{conversation}/messages", {"content": case[2]}
+            "POST", f"/api/conversations/{conversation}/messages", {"content": case.student}
         )
         failure = events.rsplit("event: error", 1)[1].strip() if "event: error" in events else None
     except urllib.error.HTTPError as error:
@@ -263,7 +260,7 @@ def ask(db, site, base, case):
     reply = db.json(f"SELECT role, content FROM messages WHERE {where} ORDER BY seq DESC LIMIT 1")
     answered = bool(reply) and reply[0]["role"] == "ai"
     return {
-        "student": case[2],
+        "student": case.student,
         "reply": reply[0]["content"] if answered else None,
         "failure": failure,
         "evaluation": db.json(f"""SELECT accepted, reason, debug->>'dialogue_policy' AS policy,
@@ -275,9 +272,10 @@ def ask(db, site, base, case):
 
 
 def transcript(i, case):
-    (title, opening), history, student = case
-    lines = [f"\n## {i + 1}. 學生：「{student}」\n\n題目：{title}（開場白：{opening}）"]
-    for role, content in history:
+    title, opening = case.topic
+    lines = [f"\n## {i + 1}. 學生：「{case.student}」\n\n看什麼：{case.look_for}"]
+    lines.append(f"\n題目：{title}（開場白：{opening}）")
+    for role, content in case.history:
         lines.append(f"\n{'學生' if role == 'student' else 'AI'}：{content}")
     return lines
 
@@ -304,11 +302,16 @@ def requests_made(replies):
 
 
 def run(args):
+    checking = args.command == "check"
+    cases = CASES * args.repeat
+    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.rules)]
+    replies_needed = len(cases) * len(versions)
+    if args.approved != replies_needed:
+        raise SystemExit(
+            f"this makes {replies_needed} paid replies; pass --approved with that number"
+        )
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=False)
-    checking = args.command == "check"
-    cases = CHECKS if checking else CASES
-    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.rules)]
     db = Database(args.psql, args.database)
     token = prepare(db, args.source, args.student)
     results = []
@@ -356,6 +359,8 @@ def main():
     parser.add_argument("--rules", help="要和內建規則比較的提示詞檔")
     parser.add_argument("--port", type=int, default=3210)
     parser.add_argument("--out", help="輸出目錄，不能已存在")
+    parser.add_argument("--repeat", type=int, default=1, help="整組台詞跑幾次")
+    parser.add_argument("--approved", type=int, help="已獲同意的付費回覆數，和要跑的不同就不跑")
     args = parser.parse_args()
     if not args.database.startswith("r3_compare"):
         parser.error("the copy's name must start with r3_compare")
