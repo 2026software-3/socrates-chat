@@ -657,9 +657,9 @@ async fn generate(
                         .flatten();
                     let turn_state = if let Some(asked) = asked {
                         format!("{turn_state}\n\n{asked}")
-                    } else if first_answer
-                        && let Some(reminder) = crate::exploration_socratic::first_answer_reminder()
-                    {
+                    } else if first_answer {
+                        let reminder =
+                            crate::exploration_socratic::first_answer_reminder(&context.prompts);
                         format!("{turn_state}\n\n{reminder}")
                     } else {
                         turn_state.clone()
@@ -1521,6 +1521,10 @@ async fn save_reply(
         // 提示有沒有帶開場白也記下來
         if crate::exploration_store::has_turn_state(context) && !conv.guiding_questions.is_empty() {
             version = format!("{version}+{}", crate::chat::opening::VERSION);
+        }
+        // 測試環境用外部提示詞檔案時，記下這則回覆實際用的內容
+        if !context.prompts.is_built_in() {
+            version = format!("{version}+prompts-{}", context.prompts.version());
         }
         version
     } else if conv.dimension_rules { crate::chat::dimension_dialogue::version(structured).to_owned() } else { rules_version(&conv.language).to_owned() })

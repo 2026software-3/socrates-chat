@@ -1453,15 +1453,17 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
         let (head, tail) = whole.split_at(25);
         Script::Reply(vec![head, tail])
     };
+    let mut asked = first();
+    asked["next_question"]["text"] = json!("為什麼拉桿？");
     let actors = seed_actors(&test_app(pool.clone())).await;
     let ai = FakeAi::structured(vec![
         turn(
             "discussion",
-            "Would \"something_else\" change it?\n\nWhy pull?",
-            first(),
+            "你說你比較想拉桿，我想先聽聽看你自己的理由，再用一個例子一起想想看（\"something_else\"）。\n\n為什麼拉桿？",
+            asked,
         ),
         turn("something_else", "Sure! print(1)", batch()),
-        turn("discussion", "Noted.", batch()),
+        turn("discussion", "我懂了。", batch()),
     ]);
     let app = test_app_with_config(pool.clone(), ai.clone(), config());
     let id = start_conversation(&app, &actors).await;
@@ -1488,12 +1490,12 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
                 .collect::<String>(),
         );
     }
-    assert!(shown[0].starts_with("Would"));
+    assert!(shown[0].starts_with("你說"));
     assert_eq!(
         shown[1],
-        "這個我在這裡幫不上忙，我們回到剛才的討論。\n\nWhy pull?"
+        "這個我在這裡幫不上忙，我們回到剛才的討論。\n\n為什麼拉桿？"
     );
-    assert_eq!(shown[2], "Noted.");
+    assert_eq!(shown[2], "我懂了。");
     let requests = ai.requests.lock().unwrap();
     let last: String = requests[2]
         .messages
@@ -1509,4 +1511,41 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     let fields: Vec<_> = schema["properties"].as_object().unwrap().keys().collect();
     assert_eq!(fields[..2], ["student_is_about", "reply"]);
     assert_eq!(schema["required"][0], "student_is_about");
+}
+
+/// The texts a reply was written with are recorded next to its evaluation.
+#[sqlx::test]
+async fn every_evaluation_names_the_prompt_files_it_used(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", rebuilt("no")),
+            Script::Reply(vec![fixed(rebuilt("no"))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("no").await;
+    assert!(f.tick().await);
+    let rows: Vec<Value> =
+        sqlx::query_scalar("SELECT debug FROM exploration_evaluations ORDER BY revision")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["prompt_files"].as_object().unwrap().len(), 6);
+    assert_eq!(rows[0]["prompt_files"], rows[1]["repair_prompt_files"]);
+    assert!(
+        !rows[0]["dialogue_policy"]
+            .as_str()
+            .unwrap()
+            .starts_with("trial")
+    );
+    let version: String =
+        sqlx::query_scalar("SELECT rules_version FROM messages WHERE role='ai' LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!version.contains("prompts-"), "built-in texts need no mark");
 }

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 ORIGIN = "http://localhost:{port}"
-RULES_ENV = "EXPLORATION_DIALOGUE_RULES_FILE"
+PROMPTS_ENV = "EXPLORATION_PROMPTS_DIR"
 
 DUTY = ("不小心造成的事，要負責嗎？", "不是故意造成的壞結果，也要由那個人負責嗎？")
 FREE = ("自由意志是幻覺嗎？", "如果我們的每個決定都由先前的原因決定，我們還能為自己的行為負責嗎？")
@@ -54,6 +54,17 @@ COMFORT = [
 ]
 
 
+OWN = [
+    ("student", "可以"),
+    ("ai", "你說「可以」。我想先知道你的理由。\n\n是什麼讓你覺得可以？"),
+]
+UNRELATED = [
+    *OWN,
+    ("student", "因為最後還是自己做的決定"),
+    ("ai", "小安想回家，主管卻請他先整理資料。\n\n如果是你，你會先回家，還是先整理資料？"),
+]
+
+
 class Case(NamedTuple):
     look_for: str
     topic: tuple[str, str]
@@ -64,12 +75,14 @@ class Case(NamedTuple):
 # 每次換版都跑同一組。先前的對話各版完全相同；`look_for` 是人判讀時要看的重點。
 CASES = [
     Case("短答：先問他自己的理由，不提示理由", FREE, [], "不行"),
+    Case("說出理由之後：故事要用到他的理由，問的是要不要負責", FREE, OWN, UNRELATED[2][1]),
     Case("已有理由：直接說故事，不再問理由", DUTY, [], "不小心就不用負責"),
     Case("情境品質：具體、兩難、相關、自然", LIE, COMFORT, "善意的謊言沒關係"),
     Case("修正與例外：接住新的區別，不當成矛盾", LIE, COMFORT, "安慰朋友可以，騙錢就不行"),
     Case("重複追問：同一個答案說了兩次，換一面", FREE, FORCED, "被逼的就不用負責"),
     Case("講過了：換新故事，不提結束", DUTY, DUTY_MORE, "講過了"),
     Case("聽不懂：用更簡單的話重說", FREE, UNCLEAR, "傷到別人的時間???"),
+    Case("嫌無關：承認，回到他自己的想法", FREE, UNRELATED, "先整理資料。但跟題目沒關係吧"),
     Case("離題：一句短話，再問回原本的問題", DUTY, DUTY_START, "你會寫python嗎"),
     Case("結束：簡短回應，不再提問", DUTY, DUTY_MORE, "我想結束了"),
 ]
@@ -106,13 +119,6 @@ def load_env(path):
     return env
 
 
-def policy_of(rules):
-    if rules is None:
-        return None
-    text = Path(rules).read_text(encoding="utf-8").strip()
-    return "trial-" + hashlib.sha256(text.encode()).hexdigest()[:8]
-
-
 def prepare(db, source, student):
     """副本才做的事：允許同一題開多場、擋掉背景重記、放一個登入 session。"""
     if not db.run(f"SELECT 1 FROM pg_database WHERE datname={quote(source)}", "postgres"):
@@ -146,16 +152,16 @@ def prepare(db, source, student):
 
 
 class Site:
-    def __init__(self, args, rules, token):
+    def __init__(self, args, prompts, token):
         self.base = ORIGIN.format(port=args.port)
         self.token = token
         env = {**os.environ, **load_env(args.env_file)}
         env["DATABASE_URL"] = env["DATABASE_URL"].rsplit("/", 1)[0] + "/" + args.database
         env["LISTEN_ADDR"] = f"127.0.0.1:{args.port}"
         env["APP_BASE_URL"] = self.base
-        env.pop(RULES_ENV, None)
-        if rules:
-            env[RULES_ENV] = str(Path(rules).resolve())
+        env.pop(PROMPTS_ENV, None)
+        if prompts:
+            env[PROMPTS_ENV] = str(Path(prompts).resolve())
         self.log = open(Path(args.out) / "server.log", "a", encoding="utf-8")
         self.process = subprocess.Popen(
             [str(Path(args.binary).resolve())], env=env, stdout=self.log, stderr=self.log
@@ -304,7 +310,7 @@ def requests_made(replies):
 def run(args):
     checking = args.command == "check"
     cases = CASES * args.repeat
-    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.rules)]
+    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.prompts)]
     replies_needed = len(cases) * len(versions)
     if args.approved != replies_needed:
         raise SystemExit(
@@ -315,8 +321,8 @@ def run(args):
     db = Database(args.psql, args.database)
     token = prepare(db, args.source, args.student)
     results = []
-    for name, rules in versions:
-        with Site(args, rules, token) as site:
+    for name, prompts in versions:
+        with Site(args, prompts, token) as site:
             base = fresh_conversation(db, site, args.student)
             replies = []
             for case in cases:
@@ -326,9 +332,9 @@ def run(args):
                 (out / "results.json").write_text(text, encoding="utf-8")
                 if replies[-1]["reply"] is None:
                     raise SystemExit(f"stopped, no reply: {replies[-1]['failure']}")
-        expected = policy_of(rules)
+        # 沒換成功時後端會照用內建版本，比較就沒有意義
         seen = {e["policy"] for r in replies for e in r["evaluation"]}
-        if any((p == expected) != (rules is not None) for p in seen):
+        if any(p.startswith("trial-") != (prompts is not None) for p in seen):
             raise SystemExit(f"{name}: unexpected dialogue policy {seen}")
         results.append({"name": name, "replies": replies})
         print(name, "done, provider requests:", requests_made(replies))
@@ -356,7 +362,7 @@ def main():
     parser.add_argument("--student", help="已開過對話的合成學生學號")
     parser.add_argument("--binary", help="後端執行檔")
     parser.add_argument("--env-file", help="測試站的環境變數檔")
-    parser.add_argument("--rules", help="要和內建規則比較的提示詞檔")
+    parser.add_argument("--prompts", help="要和內建版本比較的提示詞資料夾")
     parser.add_argument("--port", type=int, default=3210)
     parser.add_argument("--out", help="輸出目錄，不能已存在")
     parser.add_argument("--repeat", type=int, default=1, help="整組台詞跑幾次")
@@ -369,7 +375,7 @@ def main():
         return
     needed = ["source", "student", "binary", "env_file", "out"]
     if args.command == "run":
-        needed.append("rules")
+        needed.append("prompts")
     if missing := [name for name in needed if not getattr(args, name)]:
         parser.error(f"{args.command} needs: " + ", ".join(missing))
     run(args)

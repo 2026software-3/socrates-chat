@@ -17,6 +17,8 @@ pub struct Context {
     pub student_id: Uuid,
     pub student_text: String,
     pub previous_question_heard: bool,
+    /// 這回合用的提示詞；回覆與評分紀錄用同一份。
+    pub prompts: std::sync::Arc<crate::exploration_socratic::prompts::Prompts>,
 }
 
 pub async fn initialize(
@@ -186,6 +188,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
         student_text,
         previous_question_heard,
         prompt_version,
+        prompts: crate::exploration_socratic::prompts::Prompts::current(),
     }))
 }
 
@@ -406,8 +409,10 @@ async fn write_turn(
             debug["dialogue_control"] = serde_json::json!(control_reason);
         }
         if transcript_first {
-            debug["dialogue_policy"] =
-                serde_json::json!(crate::exploration_socratic::dialogue_policy());
+            debug["dialogue_policy"] = serde_json::json!(
+                crate::exploration_socratic::dialogue_policy(&context.prompts)
+            );
+            debug["prompt_files"] = context.prompts.versions();
             debug["ledger_version"] = serde_json::json!(repair::normalize::LEDGER_VERSION);
             debug["review_gate"] =
                 serde_json::json!(reason.starts_with("review_").then_some(&reason));

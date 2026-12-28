@@ -132,6 +132,7 @@ fn context(registry: Registry, prompt_version: &str) -> Context {
         student_id: Uuid::new_v4(),
         student_text: "prefer".into(),
         previous_question_heard: true,
+        prompts: socrates_chat_backend::exploration_socratic::prompts::Prompts::built_in(),
     }
 }
 

@@ -818,6 +818,7 @@ mod tests {
             student_id: Uuid::new_v4(),
             student_text: text.into(),
             previous_question_heard: true,
+            prompts: crate::exploration_socratic::prompts::Prompts::built_in(),
         }
     }
 
