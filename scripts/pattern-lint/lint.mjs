@@ -27,7 +27,7 @@ export function scan(file, source) {
   const found = []
   for (const [rule, { applies, check }] of Object.entries(RULES)) {
     if (!applies(file)) continue
-    for (const at of check(source)) {
+    for (const at of check(source, file)) {
       const index = source.slice(0, at).split('\n').length - 1
       const inTests = tests.some(([start, end]) => index >= start && index <= end)
       if ((inTests && !TEST_RULES.has(rule)) || allowed(lines, index, rule)) continue

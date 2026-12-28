@@ -139,6 +139,47 @@ const CASES = {
     before: ['FROM debian\nCOPY app.py /app/\nUSER app'],
     after: ['FROM debian\nCOPY --chmod=0755 app.py /app/\nCOPY --from=build /app /app\nCOPY debs/*.deb /tmp/debs/\nUSER app'],
   },
+  'healthcheck-command': {
+    file: 'docker-compose.yml',
+    before: [
+      'services:\n  app:\n    healthcheck:\n      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/ready"]\n',
+      'services:\n  staging-app:\n    healthcheck:\n      test: ["CMD-SHELL", "exit 0"]\n',
+      'services:\n  proxy:\n    healthcheck:\n      test:\n        - "CMD"\n        - "wget"\n      interval: 10s\n',
+    ],
+    after: [
+      'services:\n  app:\n    healthcheck:\n      test: ["CMD", "/usr/local/bin/socrates-chat-backend", "healthcheck"]\n',
+      'services:\n  db:\n    healthcheck:\n      test: ["CMD-SHELL", "pg_isready -U socrates"]\n',
+      'services:\n  proxy:\n    healthcheck:\n      test:\n        - "CMD"\n        - "bash"\n      interval: 10s\n  fetch:\n    command: curl http://example.test\n',
+    ],
+  },
+  'public-bind': {
+    file: 'docker-compose.yml',
+    before: [
+      'services:\n  db:\n    ports:\n      - "5432:5432"\n',
+      'services:\n  app:\n    ports:\n      - "${PORT:-3000}:3000"\n',
+      'services:\n  app:\n    ports:\n      - "0.0.0.0:3000:3000"\n',
+    ],
+    after: [
+      'services:\n  db:\n    ports:\n      - "127.0.0.1:5432:5432"\n    volumes:\n      - pgdata:/data\n',
+      'services:\n  app:\n    ports:\n      - "${PROXY_TAILNET_IP:-100.64.0.1}:3001:3001"\n      - "127.0.0.1:${PORT:-3080}:80"\n',
+      'services:\n  app:\n    ports:\n      - "${TAILNET_BIND:?}:3000"\n',
+    ],
+  },
+  'rate-limit-floor': {
+    file: '.env.example',
+    before: ['LOGIN_RATE_BURST=20', '# API_RATE_IP_BURST=300'],
+    after: ['LOGIN_RATE_BURST=60', '# API_RATE_IP_BURST=1000', '# LOGIN_RATE_BURST='],
+  },
+  'speech-key-host': {
+    file: '.env.example',
+    before: ['OPENAI_STT_BASE_URL=https://stt.example.com/v1', 'OPENAI_STT_BASE_URL=http://api.openai.com.example.com/v1'],
+    after: [
+      '# OPENAI_STT_BASE_URL=',
+      'OPENAI_STT_BASE_URL=http://cascade-whisper:8101/v1',
+      'OPENAI_STT_BASE_URL=http://127.0.0.1:8000/v1',
+      'OPENAI_STT_BASE_URL=https://api.openai.com/v1',
+    ],
+  },
   'why-not-comment': {
     file: RUST,
     before: ['// 刻意不重試：上游會擋', 'let a = 1;\t// 故意不檢查', '/// 為什麼不用快取：資料會變'],
@@ -193,6 +234,46 @@ test('conflict-marker: leftovers are found, Markdown underlines and binary files
   const [ours, theirs] = ['<', '>'].map((mark) => mark.repeat(7))
   assert.deepEqual(repository({ 'a.md': `one\n${ours} HEAD\ntwo\n${theirs} main\n` }).map((hit) => [hit.rule, hit.line]), [['conflict-marker', 2]])
   assert.deepEqual(repository({ 'a.md': `Title\n${'='.repeat(7)}\n`, 'b.png': undefined }), [])
+})
+
+test('public-bind also covers the default host of servers under scripts', () => {
+  const rules = (host) => scan('scripts/server.py', `host=os.environ.get("WHISPER_HOST", "${host}"),`).map((hit) => hit.rule)
+  assert.deepEqual(rules('0.0.0.0'), ['public-bind'])
+  assert.deepEqual(rules('127.0.0.1'), [])
+})
+
+test('proxy-subnet: trusted proxies must cover every compose subnet', () => {
+  const compose = 'networks:\n  edge:\n    ipam:\n      config:\n        - subnet: 172.29.250.0/24\n'
+  const found = (value) => repository({ 'docker-compose.yml': compose, '.env.example': `A=1\nTRUSTED_PROXIES=${value}` }).map((hit) => [hit.rule, hit.line])
+  assert.deepEqual(found('172.16.0.0/12'), [])
+  assert.deepEqual(found('10.0.0.0/8,172.29.250.0/24'), [])
+  assert.deepEqual(found('10.0.0.0/8'), [['proxy-subnet', 2]])
+  assert.deepEqual(found('172.29.250.0/25'), [['proxy-subnet', 2]])
+})
+
+test('endpoint-list: listed endpoints exist, and skipped GETs have no JSON response', () => {
+  const json = { 200: { content: { 'application/json': {} } } }
+  const paths = {
+    '/api/books/{id}': { get: { responses: json } },
+    '/api/chat/stream': { get: { responses: { 200: { content: { 'text/event-stream': {} } } } } },
+    '/api/login': { post: { responses: json } },
+  }
+  const found = (file, source) =>
+    repository({ 'docs/api/openapi.json': JSON.stringify({ paths }), [file]: source }).map((hit) => hit.text)
+  const fuzz = (...entries) => found('backend/fuzz/fuzz_targets/http_json_body.rs', `const EXCLUDED: [&str; 1] = [\n${entries.map((e) => `    "${e}",\n`).join('')}];`)
+  assert.deepEqual(fuzz('POST /api/login'), [])
+  assert.deepEqual(fuzz('POST /api/login', 'PUT /api/login', 'POST /api/gone'), ['EXCLUDED: PUT /api/login', 'EXCLUDED: POST /api/gone'])
+  const matrix = (prefix, path) =>
+    found('backend/tests/g7/authz_matrix.rs', `const SHARED_PREFIXES: [&str; 1] = [\n    "${prefix}",\n];\nconst NOT_CRAWLED: [&str; 1] = [\n    "${path}",\n];`)
+  assert.deepEqual(matrix('/api/books/', '/api/chat/stream'), [])
+  assert.deepEqual(matrix('/api/gone/', '/api/books/{id}'), ['SHARED_PREFIXES: /api/gone/', 'NOT_CRAWLED: /api/books/{id}'])
+  const contract = (pattern) => found('frontend/tests/fullstack/contract.spec.ts', `const SKIPPED = /${pattern}/\nconst A = 1`)
+  assert.deepEqual(contract('\\/stream$'), [])
+  assert.deepEqual(contract('\\/(stream|books\\/\\{id\\})$'), ['SKIPPED: /api/books/{id}'])
+  assert.deepEqual(found('scripts/security-scan/prepare.py', 'EXCLUDED = {\n    "* /api/login",\n}\nSTUDENT_ONLY = {"GET /api/books/{id}"}\nTEACHER_ONLY = {"GET /api/gone"}\n'), [
+    'TEACHER_ONLY: GET /api/gone',
+    '找不到清單 ADMIN_ONLY',
+  ])
 })
 
 test('the baseline hides old findings, counts copies, and reports entries that are gone', () => {

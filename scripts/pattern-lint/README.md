@@ -19,6 +19,8 @@ node --test scripts/pattern-lint/lint.test.mjs          # 規則本身的測試
 | 後端測試輸出 | `secret-in-assert` |
 | GitHub Actions | `alert-on-failure-only`、`node20-action`、`workflow-docker-socket`、`workflow-floating-image` |
 | Dockerfile | `image-root-user`、`image-copy-mode` |
+| 部署設定（compose、環境變數檔） | `healthcheck-command`、`public-bind`、`proxy-subnet`、`rate-limit-floor`、`speech-key-host` |
+| 測試與掃描的端點清單 | `endpoint-list` |
 | 整個 repo | `conflict-marker`、`why-not-comment` |
 
 其他被糾正過的寫法放在原本就檢查該語法的工具裡：
