@@ -11,7 +11,8 @@ use super::{Context, LOCAL_PROMPT_VERSION, LocalPrompt};
 use crate::{
     AppState,
     ai::{AiError, AiRequest, ChatRole, ChatTurn, collect_background},
-    argument_registry::{Candidate, Registry},
+    argument_registry::{Candidate, Registry, key},
+    exploration_events::{Batch, BranchOperation},
     exploration_socratic as socratic,
     observability::diagnostics::AiActivity,
 };
@@ -90,12 +91,41 @@ pub(crate) async fn rewind(
     Ok(())
 }
 
+/// UPDATE or REVISE writes a different claim on an existing line. The live reply is never shown
+/// the claims, so it cannot know what it replaces: the turn is recorded again with the full
+/// ledger. There REVISE may change a claim, and UPDATE, which leaves every earlier event
+/// active, still may not.
+pub(super) const CLAIM_CHANGED: &str = "claim_changed_without_view";
+
+pub(super) fn changes_claim_unseen(batch: &Batch, registry: &Registry, historical: bool) -> bool {
+    batch.branch_operations.iter().any(|op| {
+        let (branch, proposition) = match op {
+            BranchOperation::Update {
+                branch,
+                proposition,
+                ..
+            } => (branch, proposition),
+            BranchOperation::Revise {
+                branch,
+                proposition,
+                ..
+            } if !historical => (branch, proposition),
+            _ => return false,
+        };
+        registry
+            .branches
+            .iter()
+            .any(|b| b.id == *branch && key(&b.proposition) != key(proposition))
+    })
+}
+
 /// The quote is the student's, but from a message before this one. That is a wrong reference,
 /// not missing evidence: the turn is recorded again from the current message, and validation
 /// still only credits words of that message.
 pub(super) const EARLIER_EVIDENCE: &str = "evidence_from_earlier_message";
 
-/// Every quote missing from the current message is an exact quote of an earlier one.
+/// Every quote missing from the current message is an exact quote of an earlier one, or a short
+/// answer completed with words of the question it answers.
 pub(super) async fn quotes_earlier_messages(
     tx: &mut Tx<'_>,
     conversation: Uuid,
@@ -108,6 +138,15 @@ pub(super) async fn quotes_earlier_messages(
     if quotes.is_empty() {
         return Ok(false);
     }
+    let question = c
+        .registry
+        .pending_question
+        .as_ref()
+        .map(|q| q.text.as_str());
+    let quotes: Vec<&str> = quotes
+        .into_iter()
+        .filter(|quote| normalize::borrowed_words(&c.student_text, quote, question).is_none())
+        .collect();
     sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(quote) WHERE NOT EXISTS (
             SELECT 1 FROM messages m WHERE m.conversation_id=$1 AND m.role='student'
@@ -146,7 +185,9 @@ pub(super) fn retryable(reason: &str) -> bool {
             | "unasked_question"
             | "untracked_visible_question"
             | "missing_resolution_reason"
+            | "duplicate_evidence"
             | EARLIER_EVIDENCE
+            | CLAIM_CHANGED
     )
 }
 
@@ -340,13 +381,28 @@ impl Work {
                     | "schema_version"
                     | "metadata_too_large"
                     | "operation_limit"
+                    | "duplicate_evidence"
                     | EARLIER_EVIDENCE
+                    | CLAIM_CHANGED
             )
+            || self.unmarked_request()
         {
             return None;
         }
         let b = &self.original_batch.as_ref()?.0;
-        Some(patch::paths(&self.initial_reason, b))
+        let paths = patch::paths(&self.initial_reason, b);
+        // The unknown reference is in a list (`invalidate_events`), which no field patch covers.
+        if paths.is_empty() && self.initial_reason == "unknown_event" {
+            return None;
+        }
+        Some(paths)
+    }
+
+    /// The described question is not in the reply, which may ask for something else without a
+    /// question mark. Only the model can say what was asked.
+    fn unmarked_request(&self) -> bool {
+        self.initial_reason == "question_reply_mismatch"
+            && normalize::may_ask_without_mark(&self.reply)
     }
 
     fn request(&self, context: &Context) -> AiRequest {
@@ -371,7 +427,12 @@ impl Work {
              from the transcript if prior metadata is missing. For invalid references use \
              only matching open debts on the same branch. Never fabricate a link or fact. \
              If evidence is insufficient, mark context_incomplete=true. \
-             next_question must reflect the actual delivered question, null if absent. \
+             next_question must reflect the actual delivered question or request, null if absent. \
+             When the student corrects a line or adds an exception or condition, use REVISE: \
+             write the whole claim, what still holds together with the change, and list in \
+             invalidate_events every active event of that line that the message takes back. \
+             UPDATE must keep the claim of the line word for word. \
+             Never use the same evidence for two events. \
              Follow the recording rules below for the already delivered reply.\n{}\nSchema: {}",
             socratic::managed_recording(context),
             schema["properties"]["exploration"]
@@ -382,7 +443,7 @@ impl Work {
             "student_text": self.student,
             "delivered_reply": self.reply,
             "reason": self.initial_reason,
-            "rejected": if stale || self.initial_reason == EARLIER_EVIDENCE { None } else { self.original_batch.as_ref().map(|v| &v.0) }
+            "rejected": if stale || matches!(self.initial_reason.as_str(), EARLIER_EVIDENCE | CLAIM_CHANGED) { None } else { self.original_batch.as_ref().map(|v| &v.0) }
         });
         AiRequest {
             system,
@@ -596,7 +657,8 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
         if matches!(
             job.initial_reason.as_str(),
             "question_reply_mismatch" | "missing_question_binding"
-        ) {
+        ) && !job.unmarked_request()
+        {
             // A stale or ambiguous reference is never an excuse to guess an old binding.
             let original = job
                 .original_batch

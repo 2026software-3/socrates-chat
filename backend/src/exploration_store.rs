@@ -287,7 +287,7 @@ async fn write_turn(
         {
             return Err(code);
         }
-        registry.apply(
+        let outcome = registry.apply(
             batch,
             TurnEvidence {
                 student_id: context.student_id,
@@ -295,7 +295,16 @@ async fn write_turn(
                 reply_text: reply,
                 previous_question_heard: context.previous_question_heard,
             },
-        )
+        );
+        // A turn that fails for a reason nobody may retry keeps that reason.
+        if transcript_first
+            && outcome.as_ref().err().is_none_or(|e| repair::retryable(e))
+            && repair::changes_claim_unseen(batch, &before, historical)
+        {
+            registry = before.clone();
+            return Err(repair::CLAIM_CHANGED);
+        }
+        outcome
     });
     if let (Ok(batch), Ok(evaluation)) = (batch.as_ref(), result.as_mut()) {
         if !historical {

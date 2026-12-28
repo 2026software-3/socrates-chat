@@ -731,7 +731,7 @@ async fn phantom_question_is_dropped_live_without_a_repair(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(stored, b, "what the model sent is kept as it was");
-    assert_eq!(debug["ledger_version"], "R3.10");
+    assert_eq!(debug["ledger_version"], "R3.11");
     let rules: Vec<_> = debug["normalization"]
         .as_array()
         .unwrap()
@@ -814,4 +814,200 @@ async fn invented_evidence_is_still_rejected_without_a_repair(pool: PgPool) {
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 1));
     assert_eq!(f.ai.request_count(), 2);
+}
+
+async fn first_reason(pool: &PgPool) -> String {
+    sqlx::query_scalar("SELECT initial_reason FROM exploration_repair_jobs ORDER BY id LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The student adds an exception. The recorded claim is replaced by the exception alone.
+fn exception(op: &str, claim: &str, invalidate: Value) -> Value {
+    let mut b = rebuilt("accidents are fine");
+    b["branch_operations"] = json!([{"op":op,"branch":"B1","proposition":claim,
+        "label":"Preference","evidence":"accidents are fine"}]);
+    if op == "REVISE" {
+        b["branch_operations"][0]["invalidate_events"] = invalidate;
+    }
+    b
+}
+
+async fn adds_an_exception(pool: &PgPool, live: Value, repair: Value) -> Fixture {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", live),
+            Script::Reply(vec![fixed(repair)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("accidents are fine").await;
+    f
+}
+
+#[sqlx::test]
+async fn an_exception_does_not_replace_the_claim_unseen(pool: PgPool) {
+    let whole = "Prefer pulling, except by accident";
+    let f = adds_an_exception(
+        &pool,
+        exception("UPDATE", "Accidents are fine", json!(null)),
+        exception("REVISE", whole, json!(["E1"])),
+    )
+    .await;
+    assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
+    assert_eq!(
+        snapshot(&pool, &f.id).await.branches[0].proposition,
+        "Prefer pulling"
+    );
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.branches[0].proposition, whole);
+    let active: Vec<_> = r.events.iter().map(|e| e.active).collect();
+    assert_eq!(active, [false, true]);
+    let requests = f.ai.requests.lock().unwrap();
+    let input: Value = serde_json::from_str(&requests[2].messages[0].content).unwrap();
+    assert_eq!(input["LEDGER"]["lines"][0]["claim"], "Prefer pulling");
+    assert!(input["rejected"].is_null());
+}
+
+#[sqlx::test]
+async fn a_rebuild_may_not_overwrite_the_claim_either(pool: PgPool) {
+    let overwrite = exception("UPDATE", "Accidents are fine", json!(null));
+    let f = adds_an_exception(&pool, overwrite.clone(), overwrite).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+}
+
+#[sqlx::test]
+async fn taking_back_an_unknown_event_is_recorded_again(pool: PgPool) {
+    let f = adds_an_exception(
+        &pool,
+        exception("REVISE", "Prefer pulling", json!(["E8"])),
+        exception("REVISE", "Prefer pulling", json!(["E1"])),
+    )
+    .await;
+    assert_eq!(first_reason(&pool).await, "unknown_event");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert!(!r.events[0].active);
+}
+
+#[sqlx::test]
+async fn one_quote_for_two_facts_is_recorded_again(pool: PgPool) {
+    let mut two = rebuilt("accidents are fine");
+    let mut other = two["events"][0].clone();
+    other["proposition"] = json!("Intent matters");
+    two["events"].as_array_mut().unwrap().push(other);
+    let f = adds_an_exception(&pool, two, rebuilt("accidents are fine")).await;
+    assert_eq!(first_reason(&pool).await, "duplicate_evidence");
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "accidents are fine"]);
+}
+
+#[sqlx::test]
+async fn a_short_answer_with_a_borrowed_negation_is_recorded_again(pool: PgPool) {
+    let ask = "If not reporting hurts them, would you report?";
+    let mut b = first();
+    b["next_question"]["text"] = json!(ask);
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply(ask, b),
+            reply("I see.", rebuilt("yes not reporting")),
+            Script::Reply(vec![fixed(rebuilt("yes"))]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("yes").await;
+    assert_eq!(first_reason(&pool).await, "evidence_from_earlier_message");
+    assert!(f.tick().await);
+    assert_eq!(
+        facts(&snapshot(&pool, &f.id).await),
+        ["Prefer pulling", "yes"]
+    );
+}
+
+#[sqlx::test]
+async fn a_request_without_a_question_mark_stays_pending(pool: PgPool) {
+    let mut asked = first();
+    asked["next_question"]["text"] = json!("Give me an example.");
+    let mut described = first();
+    described["next_question"]["text"] = json!("Which example?");
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Give me an example.", described),
+            Script::Reply(vec![fixed(asked)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!(r.pending_question.unwrap().text, "Give me an example.");
+}
+
+/// The first turn as `first`, with another position.
+fn edited_first() -> Script {
+    let mut b = first();
+    b["branch_operations"][0]["proposition"] = json!("Prefer waiting");
+    b["events"][0]["proposition"] = json!("Prefer waiting");
+    reply("Why?", b)
+}
+
+async fn edit_first_turn_during_repair(pool: &PgPool, mut before: Vec<Script>, texts: &[&str]) {
+    let (release, gate) = tokio::sync::watch::channel(false);
+    let late = Box::leak(first().to_string().into_boxed_str());
+    before.extend([Script::Gated(vec![late], gate), edited_first()]);
+    let calls = before.len();
+    let f = Fixture::new(pool.clone(), before).await;
+    for text in texts {
+        f.say(text).await;
+    }
+    let state = f.state.clone();
+    let worker = tokio::spawn(async move { repair::run_one(&state).await.unwrap() });
+    wait_until_ai_called(&f.ai, calls - 1).await;
+    edit(&f, pool, 1, "I prefer waiting").await;
+    let after_edit = snapshot(pool, &f.id).await;
+    release.send(true).unwrap();
+    assert!(worker.await.unwrap());
+    assert!(!f.tick().await);
+    let r = snapshot(pool, &f.id).await;
+    assert_eq!(r, after_edit, "the late result changed the ledger");
+    assert_eq!((r.revision, r.rejected_turns), (1, 0));
+    assert_eq!(facts(&r), ["Prefer waiting"]);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM exploration_evaluations")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[sqlx::test]
+async fn editing_the_turn_being_repaired_discards_the_late_result(pool: PgPool) {
+    let broken = Script::Reply(vec!["Why?"]);
+    edit_first_turn_during_repair(&pool, vec![broken], &["I prefer pulling"]).await;
+}
+
+#[sqlx::test]
+async fn editing_an_earlier_turn_discards_a_repair_in_flight(pool: PgPool) {
+    let scripts = vec![
+        reply("Why?", first()),
+        reply("You fear harm.", rebuilt("prefer pulling")),
+    ];
+    let texts = ["I prefer pulling", "whether others get hurt"];
+    edit_first_turn_during_repair(&pool, scripts, &texts).await;
 }

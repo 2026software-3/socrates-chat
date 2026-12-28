@@ -1,4 +1,4 @@
-//! R3.10. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.11. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -16,9 +16,13 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.10";
+pub(crate) const LEDGER_VERSION: &str = "R3.11";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
+const NEGATIONS: &str = "不沒没別别未無无非";
+const LATIN_NEGATIONS: [&str; 9] = [
+    "no", "not", "never", "none", "without", "cannot", "nunca", "sin", "nadie",
+];
 const QUESTION_MARKS: [char; 3] = ['?', '？', '¿'];
 
 pub(crate) struct Normalized {
@@ -167,7 +171,7 @@ fn same_words<'a>(student: &'a str, quote: &str) -> Option<&'a str> {
     };
     if start > 0 {
         let before = text[start - 1].0;
-        if "不沒没別别未無无非".contains(before) || joined(start - 1, start) {
+        if NEGATIONS.contains(before) || joined(start - 1, start) {
             return None;
         }
     }
@@ -178,12 +182,31 @@ fn same_words<'a>(student: &'a str, quote: &str) -> Option<&'a str> {
 }
 
 /// "會" quoted as "我會檢舉": the whole short answer followed only by words of the question it
-/// answers. The answer must come first, so an added "不" can never be stripped away.
+/// answers. The answer must come first, so an added "不" can never be stripped away. Borrowed
+/// words that contain a negation or pick one of several options may change what was answered,
+/// and the proposition would carry that change: those turns are recorded again instead.
 fn without_question_words<'a>(
     student: &'a str,
     quote: &str,
     question: Option<&str>,
 ) -> Option<&'a str> {
+    let added = borrowed_words(student, quote, question)?;
+    let options = folded(question?);
+    let unclear = added.contains(|c| NEGATIONS.contains(c))
+        || words(&added).any(|w| LATIN_NEGATIONS.contains(&w) || w.ends_with("n't"))
+        || options.contains(['或', '抑'])
+        || options.contains("還是")
+        || options.contains("还是")
+        || words(&options).any(|w| w == "or" || w == "o");
+    (!unclear).then(|| student.trim())
+}
+
+fn words(folded: &str) -> impl Iterator<Item = &str> {
+    folded.split(|c: char| !c.is_alphanumeric() && c != '\'')
+}
+
+/// What the quote adds to a short answer, when all of it comes from the question.
+pub(super) fn borrowed_words(student: &str, quote: &str, question: Option<&str>) -> Option<String> {
     let answer = core(student);
     if answer.is_empty() || answer.chars().count() > SHORT_ANSWER_CHARS {
         return None;
@@ -201,13 +224,14 @@ fn without_question_words<'a>(
         return None;
     }
     let added = added.trim_matches(is_mark);
-    (!added.is_empty() && folded(question?).contains(added)).then(|| student.trim())
+    (!added.is_empty() && folded(question?).contains(added)).then(|| added.to_lowercase())
 }
 
 // Events ---------------------------------------------------------------------
 
-/// One quote can only count once. When a short answer is quoted by two events on the same
-/// line, keep one instead of losing the turn. Anything another operation needs is kept.
+/// One quote can only count once. The same fact listed twice is kept once. Two different facts
+/// from one quote are not decided here: keeping either would let the order of the list choose
+/// what the student meant.
 fn one_event_per_quote(out: &mut Normalized) -> bool {
     let mut merged = false;
     // Paths in the audit refer to positions in the original batch.
@@ -245,11 +269,14 @@ fn repeated_quote(b: &Value) -> Option<usize> {
     };
     for (j, later) in events.iter().enumerate() {
         for (i, earlier) in events[..j].iter().enumerate() {
-            let same_quote = matches!(
-                (earlier["evidence"].as_str(), later["evidence"].as_str()),
-                (Some(a), Some(b)) if key(a) == key(b)
-            );
-            if same_quote && earlier["branch"] == later["branch"] {
+            let same = |field: &str| {
+                matches!((earlier[field].as_str(), later[field].as_str()),
+                    (Some(a), Some(b)) if key(a) == key(b))
+            };
+            if ["evidence", "proposition", "kind", "branch"]
+                .into_iter()
+                .all(same)
+            {
                 return [j, i].into_iter().find(|&k| free(k));
             }
         }
@@ -334,6 +361,66 @@ fn supported_progress(b: &Value, ledger: &Registry) -> Progress {
 
 // Questions and debts --------------------------------------------------------
 
+/// A request can be made without a question mark ("請你舉一個例子。"). Finding one of these words
+/// only means Rust cannot be sure that nothing was asked.
+pub(super) fn may_ask_without_mark(reply: &str) -> bool {
+    const CHINESE: [&str; 24] = [
+        "請",
+        "请",
+        "舉例",
+        "舉個",
+        "舉一",
+        "举例",
+        "举个",
+        "举一",
+        "說說",
+        "说说",
+        "想想",
+        "想一想",
+        "試著",
+        "试着",
+        "告訴",
+        "告诉",
+        "解釋",
+        "解释",
+        "什麼",
+        "什么",
+        "怎",
+        "哪",
+        "嗎",
+        "呢",
+    ];
+    const LATIN: [&str; 24] = [
+        "tell",
+        "explain",
+        "describe",
+        "give",
+        "consider",
+        "imagine",
+        "name",
+        "what",
+        "why",
+        "how",
+        "which",
+        "who",
+        "dime",
+        "cuéntame",
+        "explica",
+        "explícame",
+        "describe",
+        "imagina",
+        "considera",
+        "qué",
+        "cómo",
+        "cuál",
+        "quién",
+        "dame",
+    ];
+    let reply = folded(reply).to_lowercase();
+    !reply.contains(QUESTION_MARKS)
+        && (CHINESE.iter().any(|w| reply.contains(w)) || words(&reply).any(|w| LATIN.contains(&w)))
+}
+
 /// The reply asks nothing, but `next_question` describes a question the student never saw.
 /// Every other change of this turn stays. A critical debt is a claim about the student's
 /// reasoning, so a question tied to one is not removed here.
@@ -345,6 +432,7 @@ fn undelivered_question(out: &mut Normalized, reply: &str) {
     let wanted = core(text);
     if reply.trim().is_empty()
         || reply.contains(QUESTION_MARKS)
+        || may_ask_without_mark(reply)
         || wanted.is_empty()
         || folded(reply).contains(&wanted)
     {
@@ -554,11 +642,11 @@ fn source_event(b: &Value, ledger: &Registry, i: usize) -> Source {
         .iter()
         .filter(|(_, e)| e["evidence"].is_string() && e["evidence"] == op["evidence"])
         .collect();
-    let only = match (quoted.as_slice(), here.as_slice()) {
-        ([(n, _)], _) | ([], [(n, _)]) => Some(*n),
-        _ => None,
-    };
-    if let Some(stored) = only.and_then(|n| stored_reference(b, ledger, n)) {
+    // Only the same quote identifies the source. Being the only new event on the line does not:
+    // the question may be about an older one.
+    if let [(n, _)] = quoted.as_slice()
+        && let Some(stored) = stored_reference(b, ledger, *n)
+    {
         return Source::Bind(stored);
     }
     // Nothing on this line could ever be the source, so no other reference would be valid
@@ -575,8 +663,8 @@ fn source_event(b: &Value, ledger: &Registry, i: usize) -> Source {
     }
 }
 
-/// Invalidating an event that does not exist, is already inactive or is listed twice changes
-/// nothing. An active event of another line is kept, and validation rejects it.
+/// Taking back an event twice, or one that is already inactive, changes nothing. A reference
+/// that does not exist may stand for a real event, so it stays and validation rejects it.
 fn invalidated_events(out: &mut Normalized, ledger: &Registry) {
     for i in 0..list(&out.value, "branch_operations").len() {
         let Some(ids) = out.value["branch_operations"][i]
@@ -588,17 +676,17 @@ fn invalidated_events(out: &mut Normalized, ledger: &Registry) {
         let before = ids.len();
         let mut seen = Vec::new();
         ids.retain(|v| {
-            let known = ledger
+            let inactive = ledger
                 .events
                 .iter()
-                .any(|e| e.active && *v == e.id.as_str());
-            let keep = !v.is_string() || (known && !seen.contains(v));
+                .any(|e| !e.active && *v == e.id.as_str());
+            let keep = !v.is_string() || (!inactive && !seen.contains(v));
             seen.push(v.clone());
             keep
         });
         if ids.len() != before {
             let path = format!("/branch_operations/{i}/invalidate_events");
-            out.note("invalidated_event_unknown", path);
+            out.note("invalidated_event_redundant", path);
         }
     }
 }
@@ -719,6 +807,9 @@ mod tests {
                 .is_empty()
         );
         assert!(normalize(&b, &c, "請說說為什麼。").changes.is_empty());
+        for asked in ["那請你舉一個朋友的例子。", "Tell me about a friend."] {
+            assert!(normalize(&b, &c, asked).changes.is_empty(), "{asked}");
+        }
         b["debt_operations"][0]["critical"] = json!(true);
         assert!(normalize(&b, &c, reply).changes.is_empty());
     }
@@ -769,6 +860,14 @@ mod tests {
             ("你會不會檢舉？", "不會", "會檢舉"),
             ("你會檢舉嗎？", "會", "會告訴老師"),
             ("Would you nobody?", "no", "nobody"),
+            // The borrowed words reverse the answer, or pick one of the options for the student.
+            ("如果不檢舉會害到別人，你會檢舉嗎？", "會。", "會不檢舉"),
+            (
+                "If not reporting hurts them, would you report?",
+                "I would",
+                "I would not report",
+            ),
+            ("你看結果還是看規則？", "看", "看規則"),
             (
                 "你會檢舉嗎？",
                 "我覺得這要看情況，因為每個人不一樣",
@@ -790,13 +889,22 @@ mod tests {
         let mut b = reason("會");
         b["events"] = json!([
             {"branch":"B1","kind":"PREMISE_CLARIFIED","proposition":"甲","evidence":"會","previous_question_id":null},
-            {"branch":"B1","kind":"NEW_REASON","proposition":"乙","evidence":"會","previous_question_id":null}]);
+            {"branch":"B1","kind":"PREMISE_CLARIFIED","proposition":" 甲","evidence":"會","previous_question_id":null}]);
         assert_eq!(validate(&c, &b, "好。"), Err("duplicate_evidence"));
         let n = normalize(&b, &c, "好。");
         assert_eq!(rules(&n), ["event_same_quote"]);
         assert_eq!(n.changes[0]["path"], "/events/1");
         assert_eq!(n.value["progress_class"], "IMPORTANT_CLARIFICATION");
         assert!(validate(&c, &n.value, "好。").is_ok());
+        // Two different facts, or two kinds of the same one: the order must not decide.
+        for (field, other) in [("proposition", "乙"), ("kind", "NEW_REASON")] {
+            let mut two = b.clone();
+            two["events"][1][field] = json!(other);
+            for _ in 0..2 {
+                assert!(normalize(&two, &c, "好。").changes.is_empty(), "{field}");
+                two["events"].as_array_mut().unwrap().reverse();
+            }
+        }
         // Another line, or an operation that may need either event: not decided here.
         b["events"][1]["branch"] = json!("NEW1");
         assert!(normalize(&b, &c, "好。").changes.is_empty());
@@ -816,6 +924,16 @@ mod tests {
             assert_eq!(n.value["debt_operations"][0]["source_event"], "event:0");
             assert_eq!(validate(&c, &n.value, "好。").unwrap().debts.len(), 1);
         }
+    }
+
+    #[test]
+    fn a_question_about_an_older_event_is_not_bound_to_the_new_one() {
+        let c = second_turn("為什麼？", "不小心可以免責，沒阻止也算");
+        let mut b = reason("不小心可以免責");
+        b["debt_operations"] = json!([open("E9")]);
+        b["debt_operations"][0]["branch"] = json!("B1");
+        b["debt_operations"][0]["evidence"] = json!("沒阻止也算");
+        assert!(normalize(&b, &c, "好。").changes.is_empty());
     }
 
     #[test]
@@ -891,10 +1009,24 @@ mod tests {
         let n = normalize(&b, &c, "好。");
         assert_eq!(
             n.value["branch_operations"][0]["invalidate_events"],
-            json!(["E1"])
+            json!(["E1", "E8"])
         );
-        let r = validate(&c, &n.value, "好。").unwrap();
+        let r = validate(&c, &n.value, "好。");
+        assert_eq!(r, Err("unknown_event"), "E8 may stand for a real event");
+        b["branch_operations"][0]["invalidate_events"] = json!(["E1", "E1"]);
+        let mut r = validate(&c, &normalize(&b, &c, "好。").value, "好。").unwrap();
         assert_eq!(r.events.iter().filter(|e| e.active).count(), 1);
+        // Already inactive: nothing left to take back.
+        r.pending_question = None;
+        let mut later = c;
+        later.registry = r;
+        later.student_id = Uuid::new_v4();
+        b["branch_operations"][0]["invalidate_events"] = json!(["E1"]);
+        let n = normalize(&b, &later, "好。");
+        assert_eq!(
+            n.value["branch_operations"][0]["invalidate_events"],
+            json!([])
+        );
     }
 
     /// The pending question waits on D1 (PREMISE_UNCONFIRMED), opened on B1.
