@@ -131,6 +131,8 @@ async fn on_conversation_completed(
         points::Source::Conversation,
         &source_id,
     );
+    // 入帳會鎖學生，要先鎖成就目錄，與成就回溯的順序一致。
+    crate::achievements::lock_catalog_for_event(tx).await?;
     points::record(tx, &entry).await?;
     crate::achievements::record_completed_conversation_in_tx(tx, owner, id, Utc::now()).await?;
     Ok(())
