@@ -62,3 +62,25 @@ it('shows uncapped axis evidence above 100 without a percentage denominator or c
   expect(screen.queryByText(/185 \/ 100/)).not.toBeInTheDocument()
   expect(screen.getByText(/不是得分上限/)).toBeInTheDocument()
 })
+
+it('names a line by the student\'s claim when the model wrote an internal identifier as its label', async () => {
+  const view = make(3)
+  view.axes[0]!.label = 'choice_vs_determinism'
+  view.axes[1]!.label = 'moral_responsibility'
+  renderApp(<ExplorationChart view={view} />)
+  const axes = await screen.findAllByTestId('exploration-axis')
+  expect(axes[0]).toHaveTextContent('完整主張0: 0')
+  expect(axes[0]!.textContent?.match(/完整主張0/g)).toHaveLength(1)
+  expect(axes[1]).toHaveTextContent('完整主張1: 25')
+  expect(axes[2]).toHaveTextContent('核心論點2: 25')
+  expect(screen.queryByText(/choice|moral/)).not.toBeInTheDocument()
+})
+
+it('keeps ordinary labels in English, single words included', async () => {
+  const view = make(2)
+  view.axes[0]!.label = 'Fairness'
+  view.axes[1]!.label = 'self-defense'
+  renderApp(<ExplorationChart view={view} />)
+  expect(await screen.findByText(/^Fairness: 0/)).toBeInTheDocument()
+  expect(screen.getByText(/^self-defense: 25/)).toBeInTheDocument()
+})

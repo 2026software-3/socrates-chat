@@ -9,6 +9,9 @@ const messages = defineMessages({
   es: { rawScale: 'Escala: {scale} (ajustada a los datos, no es un límite de puntos); valores acumulados.', modelEnd: 'El modelo de exploración cerró el diálogo; las preguntas pendientes se conservan abajo.', title: 'Resultados de exploración', note: 'Los puntos reflejan la exploración acumulada, no el porcentaje completado, la postura ni la personalidad.', partial: 'Análisis parcial: hay contenido sin evaluar o sin evidencia suficiente.', empty: 'No hay evidencia suficiente para establecer un argumento central.', debt: 'Deuda de exploración', questions: 'Preguntas pendientes', experimental: 'Vista experimental: parámetros sin calibrar.', critical: 'Pregunta crítica pendiente', end: 'Finalizó según las reglas existentes o por decisión del estudiante.', superseded: 'Revisada: el estudiante adoptó después otra postura; esta línea se conserva como referencia.' },
 })
 
+/** 模型偶爾把代號（如 `choice_vs_determinism`）當成標籤，這種標籤不給學生看，改用學生的主張。 */
+const isIdentifier = (label: string) => /^[a-z0-9]+(_[a-z0-9]+)+$/.test(label.trim())
+
 export function ExplorationChart({ view }: { view: ExplorationView }) {
   const { lang } = useI18n()
   const t = messages[lang]
@@ -16,7 +19,10 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
   const uncapped = view.axis_cap === null
   const cap = view.axis_cap ?? 100
   const valid = view.axes.every((a) => Number.isFinite(a.score) && a.score >= 0 && (uncapped || a.score <= cap) && Number.isFinite(a.debt) && a.debt >= 0)
-  const axes = valid ? view.axes : []
+  const axes = valid ? view.axes.map((a) => {
+    const unnamed = isIdentifier(a.label) && a.stance_summary.trim() !== ''
+    return { ...a, unnamed, label: unnamed ? a.stance_summary : a.label }
+  }) : []
   const scale = uncapped ? Math.max(100, ...axes.map(a => a.score)) : cap
   const configuredMax = Number(import.meta.env.VITE_EXPLORATION_RADAR_MAX_AXES || 8)
   const radarMax = Number.isInteger(configuredMax) && configuredMax >= 3 ? configuredMax : 8
@@ -43,7 +49,7 @@ export function ExplorationChart({ view }: { view: ExplorationView }) {
         <p className="type-body-strong break-words">{a.label}: {Number(a.score.toFixed(1))}{uncapped ? null : ` / ${cap}`}</p>
         {a.status === 'superseded' && <p className="type-note text-ink-soft" data-testid="exploration-superseded">{t.superseded}</p>}
         {!radar && <svg viewBox="0 0 100 4" role="img" aria-label={`${a.label}: ${a.score}`} className="w-full"><rect width={100} height={4} className="fill-paper-deep" /><rect width={a.score / scale * 100} height={4} className="fill-aerugo" /></svg>}
-        <p className="type-body break-words">{a.stance_summary}</p>
+        {!a.unnamed && <p className="type-body break-words">{a.stance_summary}</p>}
         <p className="type-note text-ink-soft">{t.debt}: {Number(a.debt.toFixed(1))}</p>
       </li>)}</ul>
     </>}
