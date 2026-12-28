@@ -407,7 +407,7 @@ async fn write_turn(
         }
         if transcript_first {
             debug["dialogue_policy"] =
-                serde_json::json!(crate::exploration_socratic::DIALOGUE_VERSION);
+                serde_json::json!(crate::exploration_socratic::dialogue_policy());
             debug["ledger_version"] = serde_json::json!(repair::normalize::LEDGER_VERSION);
             debug["review_gate"] =
                 serde_json::json!(reason.starts_with("review_").then_some(&reason));
