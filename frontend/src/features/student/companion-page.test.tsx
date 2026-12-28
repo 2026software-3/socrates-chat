@@ -317,6 +317,8 @@ describe('dressing', () => {
         await act(() => router.navigate(delta))
         await userEvent.click(within(await dialog()).getByRole('button', { name: '不儲存' }))
         await waitFor(() => expect(path()).toBe(to))
+        // 網址先變、畫面後換；換裝頁離開畫面之前仍會攔下導覽
+        await waitFor(() => expect(screen.queryByRole('button', { name: '儲存' })).not.toBeInTheDocument())
         if (delta === 1) {
           await act(() => router.navigate(-1))
           await screen.findByRole('button', { name: '儲存' })

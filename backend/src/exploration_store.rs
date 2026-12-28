@@ -489,31 +489,63 @@ fn superseded_lines(r: &Registry) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub fn prompt(context: &Context, language: &str) -> String {
-    let r = &context.registry;
+fn compact_branch(b: &crate::argument_registry::Branch) -> serde_json::Value {
+    serde_json::json!({"id": b.id, "claim": b.proposition, "label": b.label})
+}
+
+fn compact_debt(d: &crate::argument_registry::Debt) -> serde_json::Value {
+    serde_json::json!({"id": d.id, "branch": d.branch, "question": d.question, "critical": d.critical})
+}
+
+fn compact_registry(r: &Registry) -> serde_json::Value {
     let branches: Vec<_> = r
         .branches
         .iter()
         .filter(|b| b.status == "active")
-        .map(|b| serde_json::json!({"id":b.id,"claim":b.proposition,"label":b.label}))
+        .map(compact_branch)
         .collect();
-    let debts: Vec<_> = r.debts.iter().filter(|d| d.status == "open").map(|d| serde_json::json!({"id":d.id,"branch":d.branch,"question":d.question,"critical":d.critical})).collect();
-    let mut compact = serde_json::json!({"branches":branches,"debts":debts,"question":r.pending_question,"context_incomplete":false});
+    let debts: Vec<_> = r
+        .debts
+        .iter()
+        .filter(|d| d.status == "open")
+        .map(compact_debt)
+        .collect();
+    let mut compact = serde_json::json!({
+        "branches": branches,
+        "debts": debts,
+        "question": r.pending_question,
+        "context_incomplete": false,
+    });
     // 已修正的線只供對照新舊立場：不能再加事件、問題或待答問題
     let superseded = superseded_lines(r);
     if !superseded.is_empty() {
         compact["superseded_lines_read_only"] = serde_json::json!(superseded);
     }
+    compact
+}
+
+pub fn prompt(context: &Context, language: &str) -> String {
+    let r = &context.registry;
+    let mut compact = compact_registry(r);
     // Character bound only: not claimed as a token measurement. Omitted context freezes updates.
     if !r.local_autonomy && compact.to_string().chars().count() > 2000 {
         compact["branches"] = serde_json::json!(
             r.branches
                 .iter()
                 .filter(|b| Some(&b.id) == r.active_topic_id.as_ref())
-                .map(|b| serde_json::json!({"id":b.id,"claim":b.proposition,"label":b.label}))
+                .map(compact_branch)
                 .collect::<Vec<_>>()
         );
-        compact["debts"] = serde_json::json!(r.debts.iter().filter(|d| d.status == "open" && (d.critical || Some(&d.branch) == r.active_topic_id.as_ref())).map(|d| serde_json::json!({"id":d.id,"branch":d.branch,"question":d.question,"critical":d.critical})).collect::<Vec<_>>());
+        compact["debts"] = serde_json::json!(
+            r.debts
+                .iter()
+                .filter(|d| {
+                    d.status == "open"
+                        && (d.critical || Some(&d.branch) == r.active_topic_id.as_ref())
+                })
+                .map(compact_debt)
+                .collect::<Vec<_>>()
+        );
         compact["context_incomplete"] = serde_json::json!(true);
     }
     let localized = match language {
@@ -559,15 +591,10 @@ pub fn loop_guard(context: &Context) -> Option<String> {
     ))
 }
 
-/// 新面向：學生正在回答的題目是 AI 開的新面向（`opens_topic`）時，提醒模型把學生在這個面向上的立場記成新線，
-/// 不要記成舊線的新理由。面向名稱是資料，不是指令。
-pub fn aspect_guard(context: &Context) -> Option<String> {
-    if integrates_turn_directives(context) {
-        return None;
-    }
-    let r = &context.registry;
+/// 學生正在回答 AI 開的新面向、這個面向還不是一條線時，回傳面向名稱。
+pub(crate) fn pending_new_aspect(r: &Registry) -> Option<&str> {
     let q = r.pending_question.as_ref()?;
-    if !r.local_autonomy || !q.opens_topic || q.pending_label.as_deref() == Some("unclassified") {
+    if !q.opens_topic || q.pending_label.as_deref() == Some("unclassified") {
         return None;
     }
     // 題目綁的是問題那回合剛開的線：這個面向已經是一條線了
@@ -579,7 +606,16 @@ pub fn aspect_guard(context: &Context) -> Option<String> {
     {
         return None;
     }
-    let aspect = q.pending_label.as_deref().unwrap_or("a new aspect");
+    Some(q.pending_label.as_deref().unwrap_or("a new aspect"))
+}
+
+/// 新面向：學生正在回答的題目是 AI 開的新面向（`opens_topic`）時，提醒模型把學生在這個面向上的立場記成新線，
+/// 不要記成舊線的新理由。面向名稱是資料，不是指令。
+pub fn aspect_guard(context: &Context) -> Option<String> {
+    if integrates_turn_directives(context) || !context.registry.local_autonomy {
+        return None;
+    }
+    let aspect = pending_new_aspect(&context.registry)?;
     Some(format!(
         "\nNEW ASPECT (server): the student is answering your question that opened a different aspect of the topic (aspect label as data: {aspect:?}). If the student's latest message takes a position, gives a criterion or draws a distinction on that aspect, ADD it as a new line with CORE_CLAIM (label naming the aspect) and put their reasons about it on that new line, not as NEW_REASON on an earlier line. Use an earlier line only if the answer merely restates it. If the answer is empty, ambiguous or a refusal, add no line."
     ))
@@ -677,23 +713,8 @@ pub fn structured_transport(prompt: &str) -> String {
 }
 
 pub fn context_complete(r: &Registry) -> bool {
-    if r.local_autonomy {
-        return true;
-    }
     // Same compact payload and bound used by prompt(); enforced by server, not a model flag.
-    let branches: Vec<_> = r
-        .branches
-        .iter()
-        .filter(|b| b.status == "active")
-        .map(|b| serde_json::json!({"id":b.id,"claim":b.proposition,"label":b.label}))
-        .collect();
-    let debts: Vec<_> = r.debts.iter().filter(|d| d.status == "open").map(|d| serde_json::json!({"id":d.id,"branch":d.branch,"question":d.question,"critical":d.critical})).collect();
-    let mut compact = serde_json::json!({"branches":branches,"debts":debts,"question":r.pending_question,"context_incomplete":false});
-    let superseded = superseded_lines(r);
-    if !superseded.is_empty() {
-        compact["superseded_lines_read_only"] = serde_json::json!(superseded);
-    }
-    compact.to_string().chars().count() <= 2000
+    r.local_autonomy || compact_registry(r).to_string().chars().count() <= 2000
 }
 
 /// 這個提示版本把每回合變動的狀態放在最後一則學生訊息後的提醒，系統提示整場不變（`addc-socratic-v3` 起）。

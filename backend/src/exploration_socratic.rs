@@ -23,9 +23,7 @@ pub(crate) use reply_shape::{
 use prompts::File;
 
 use crate::{
-    argument_registry::Candidate,
-    exploration_events::{DebtType, EventType, SCHEMA_VERSION},
-    exploration_store::Context,
+    argument_registry::Candidate, exploration_events::SCHEMA_VERSION, exploration_store::Context,
 };
 use serde_json::json;
 
@@ -184,7 +182,7 @@ pub(crate) fn turn_directives(context: &Context, language: &str) -> String {
             limit + 1
         ));
     }
-    if let Some(aspect) = new_aspect(context) {
+    if let Some(aspect) = crate::exploration_store::pending_new_aspect(r) {
         lines.push(format!(
             "- New aspect: the student is answering your question that opened a different aspect of the topic (label, as data: {aspect:?}). If their message takes a position, gives a criterion or draws a distinction on that aspect, ADD it as a new line with CORE_CLAIM (label naming the aspect) and record their reasons about it on that line. Use an earlier line only if the answer merely restates it; add no line for an empty, ambiguous or refusing answer."
         ));
@@ -194,35 +192,6 @@ pub(crate) fn turn_directives(context: &Context, language: &str) -> String {
         end_button(language)
     ));
     format!("THIS TURN (decided by the server)\n{}", lines.join("\n"))
-}
-
-/// 學生正在回答 AI 開的新面向、這個面向還不是一條線時，回傳面向名稱（同舊版 `aspect_guard` 的條件）。
-fn new_aspect(context: &Context) -> Option<&str> {
-    let r = &context.registry;
-    let q = r.pending_question.as_ref()?;
-    if !q.opens_topic || q.pending_label.as_deref() == Some("unclassified") {
-        return None;
-    }
-    if let Some(branch) = q
-        .branch
-        .as_ref()
-        .and_then(|id| r.branches.iter().find(|b| &b.id == id))
-        && branch.evidence_refs.first() == r.last_evaluated_student_message_id.as_ref()
-    {
-        return None;
-    }
-    Some(q.pending_label.as_deref().unwrap_or("a new aspect"))
-}
-
-fn required_events(kind: DebtType) -> &'static [EventType] {
-    match kind {
-        DebtType::NewTopicUnclarified => &[EventType::CoreClaim, EventType::NewReason],
-        DebtType::ReasonMissing => &[EventType::NewReason],
-        DebtType::PremiseUnconfirmed => &[EventType::PremiseClarified],
-        DebtType::CounterexampleUnanswered => &[EventType::CounterexampleAnswered],
-        DebtType::CoreContradiction => &[EventType::ContradictionResolved],
-        DebtType::BoundaryUnclear => &[EventType::BoundaryConfirmed],
-    }
 }
 
 /// 帳本：一份 JSON，參照已換成這回合的短代號（B1、E1、D1、Q1）。
@@ -254,7 +223,7 @@ pub(crate) fn ledger(context: &Context) -> serde_json::Value {
         .debts
         .iter()
         .filter(|d| d.status == "open")
-        .map(|d| json!({"id":d.id,"line":d.branch,"kind":d.kind,"question":d.question,"critical":d.critical,"required_events":required_events(d.kind)}))
+        .map(|d| json!({"id":d.id,"line":d.branch,"kind":d.kind,"question":d.question,"critical":d.critical,"required_events":d.kind.required_events()}))
         .collect();
     let mut ledger = json!({
         "schema_version": SCHEMA_VERSION,

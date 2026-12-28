@@ -1,0 +1,247 @@
+use futures_util::StreamExt;
+use tokio::time::{Instant, timeout_at};
+
+use crate::{
+    AppState,
+    ai::{
+        AiChunk, AiError, AiProvider, AiRequest, ChatRole, ChatTurn, TurnMeta,
+        continuation_instruction, continuation_instruction_structured, json_reply::ReplySplitter,
+        language_retry_instruction,
+    },
+    observability::diagnostics::Failure,
+};
+
+use super::live::LiveReply;
+
+#[derive(Clone, Copy)]
+pub(super) struct Guard<'a> {
+    pub language: &'a str,
+    pub settings: crate::ai::lang_check::GuardSettings,
+}
+
+fn continuation_request(
+    req: &AiRequest,
+    sent: &str,
+    language: &str,
+    structured: bool,
+) -> AiRequest {
+    let mut next = req.clone();
+    if sent.trim().is_empty() {
+        if let Some(last) = next.messages.last_mut() {
+            last.content.push_str("\n\n");
+            last.content.push_str(language_retry_instruction(language));
+        }
+    } else {
+        next.messages.push(ChatTurn {
+            role: ChatRole::Assistant,
+            content: sent.to_string(),
+        });
+        next.messages.push(ChatTurn {
+            role: ChatRole::User,
+            content: if structured {
+                continuation_instruction_structured(language)
+            } else {
+                continuation_instruction(language)
+            }
+            .to_string(),
+        });
+    }
+    next
+}
+
+fn emit(reply: &LiveReply, sent: &mut String, emitted: &mut bool, piece: &str) {
+    if !piece.is_empty() {
+        *emitted = true;
+        sent.push_str(piece);
+        reply.delta(piece);
+    }
+}
+
+/// 策略模式的緩衝結構化輸出：在整則回覆期限內取完並驗證形狀後再一次送出給學生。
+pub(super) async fn attempt_exploration_buffered(
+    ai: &dyn AiProvider,
+    state: &AppState,
+    reply: &LiveReply,
+    req: &AiRequest,
+) -> Result<(String, TurnMeta), (AiError, bool)> {
+    // Local experiment: one buffered structured completion, under the total
+    // response deadline. No JSON or unvalidated reply is streamed to students.
+    let completion = tokio::time::timeout(
+        state.config.ai_total_timeout,
+        ai.complete_json(crate::exploration_structured::request(req)),
+    )
+    .await
+    .map_err(|_| (AiError::classified(Failure::Timeout), false))?
+    .map_err(|e| (e, false))?;
+    let (text, meta) =
+        crate::exploration_structured::decode(&completion.content).map_err(|e| (e, false))?;
+    reply.delta(&text);
+    Ok((text, meta))
+}
+
+/// 一次 AI 串流呼叫。失敗時回傳「是否已經送出內容給學生」，決定能不能自動重試。
+/// 啟用 `lang_guard` 時，語言檢驗攔下會從已送出的地方接續；接續共用同一個完整回覆期限，不會延長一則回覆的總時間。
+pub(super) async fn attempt(
+    ai: &dyn AiProvider,
+    state: &AppState,
+    reply: &LiveReply,
+    req: &AiRequest,
+    lang_guard: Option<Guard<'_>>,
+    scrub: bool,
+    schema: Option<crate::ai::ReplySchema>,
+) -> Result<(String, TurnMeta), (AiError, bool)> {
+    let structured = schema.is_some();
+    let start = Instant::now();
+    let total_deadline = start + state.config.ai_total_timeout;
+    let mut monitor =
+        lang_guard.map(|g| crate::ai::lang_check::Monitor::new(g.language, g.settings));
+    let mut request = req.clone();
+    let mut sent = String::new();
+    let mut emitted = false;
+    let mut continuations = 0u32;
+    loop {
+        // 建立連線與等待第一個片段共用同一個首 token 期限（S-03.5）
+        let first_token_deadline =
+            (Instant::now() + state.config.ai_first_token_timeout).min(total_deadline);
+        let opened = timeout_at(first_token_deadline, async {
+            if let Some(schema) = &schema {
+                ai.stream_chat_structured(request.clone(), schema.clone())
+                    .await
+            } else {
+                ai.stream_chat(request.clone()).await
+            }
+        })
+        .await;
+        let mut stream = match opened {
+            Ok(Ok(s)) => s,
+            Ok(Err(error)) => return Err((error, emitted)),
+            Err(_) => return Err((AiError::classified(Failure::Timeout), emitted)),
+        };
+        let mut got_chunk = false;
+        let mut got_text = false;
+        let mut splitter = ReplySplitter::new(structured);
+        // 維度規則的對話：拿掉給學生看的文字裡的內部代號與「（關鍵詞：…）」標註（只在這裡，存檔與串流一致）
+        let mut filter = scrub.then(crate::chat::dimension_dialogue::ReplyFilter::default);
+        let mut rejected = None;
+        loop {
+            let limit = if got_chunk {
+                total_deadline
+            } else {
+                first_token_deadline
+            };
+            let failure = match timeout_at(limit, stream.next()).await {
+                Err(_) => AiError::classified(Failure::Timeout),
+                Ok(Some(Err(error))) => error,
+                Ok(None) => break,
+                Ok(Some(Ok(AiChunk::ReasoningStarted))) => {
+                    got_chunk = true;
+                    continue;
+                }
+                Ok(Some(Ok(AiChunk::Text(chunk)))) => {
+                    // 空片段（模型開始推理）也算首個 token，但沒有文字可送
+                    got_chunk = true;
+                    got_text |= !chunk.is_empty();
+                    let mut out = splitter.push(&chunk);
+                    // 判斷在回覆之前就到了：不必等回覆寫完，學生也不會看到
+                    if sent.is_empty() && splitter.off_topic() {
+                        let mut meta = crate::ai::parse_turn_meta(true, "{}", 0);
+                        meta.off_topic = true;
+                        return Ok((String::new(), meta));
+                    }
+                    if let Some(filter) = filter.as_mut() {
+                        out = filter.push(&out);
+                    }
+                    if out.is_empty() {
+                        continue;
+                    }
+                    if let Some(monitor) = monitor.as_mut() {
+                        let pushed = monitor.push(&out);
+                        emit(reply, &mut sent, &mut emitted, &pushed.passed);
+                        if pushed.rejected.is_some() {
+                            rejected = pushed.rejected;
+                            break;
+                        }
+                    } else {
+                        emit(reply, &mut sent, &mut emitted, &out);
+                    }
+                    continue;
+                }
+            };
+            // 回覆已完整送出，之後產生 META（例如探索 JSON）時逾時或斷線：學生已讀到整段回覆，
+            // 照常保存，只讓 META 缺漏（解析失敗的處理同一般的壞 META）。staging 2026-12-10。
+            if splitter.reply_complete() {
+                tracing::warn!(
+                    class = ?failure.class,
+                    "AI reply was complete; its metadata failed, keeping the reply"
+                );
+                break;
+            }
+            return Err((failure, emitted));
+        }
+        if rejected.is_none() {
+            let delimited = splitter.has_meta();
+            let (mut rest, meta_raw) = splitter.finish();
+            if let Some(mut filter) = filter {
+                rest = filter.push(&rest);
+                rest.push_str(&filter.finish());
+            }
+            let tail = if let Some(monitor) = monitor.as_mut() {
+                let pushed = monitor.push(&rest);
+                emit(reply, &mut sent, &mut emitted, &pushed.passed);
+                match pushed.rejected {
+                    Some(r) => Err(r),
+                    None => {
+                        let last = monitor.finish();
+                        last.rejected.map_or(Ok(last.passed), Err)
+                    }
+                }
+            } else {
+                emit(reply, &mut sent, &mut emitted, &rest);
+                Ok(String::new())
+            };
+            match tail {
+                Ok(tail) => {
+                    emit(reply, &mut sent, &mut emitted, &tail);
+                    if let (Some(guard), Some(monitor)) = (lang_guard, monitor.as_ref())
+                        && monitor.gave_up()
+                    {
+                        tracing::warn!(
+                            language = guard.language,
+                            continuations,
+                            "AI reply kept switching language; passed through after the retry limit"
+                        );
+                    }
+                    if sent.trim().is_empty() {
+                        // 結構化模式下收到了文字卻解不出回覆：供應商沒照 schema 回，不是模型沒產出
+                        let error = if structured && got_text {
+                            AiError::schema_ignored()
+                        } else {
+                            AiError::invalid_output()
+                        };
+                        return Err((error, emitted));
+                    }
+                    let text = sent.trim().to_string();
+                    let meta =
+                        crate::ai::parse_turn_meta(delimited, &meta_raw, text.chars().count());
+                    return Ok((text, meta));
+                }
+                Err(r) => rejected = Some(r),
+            }
+        }
+        // 丟掉串流就會關閉上游連線，不再等它或花 token
+        drop(stream);
+        let (Some(r), Some(guard), Some(monitor)) = (rejected, lang_guard, monitor.as_mut()) else {
+            unreachable!("only the language monitor rejects a reply");
+        };
+        continuations += 1;
+        tracing::warn!(
+            language = guard.language,
+            foreign_share = r.share.ratio(),
+            continuation = continuations,
+            sent_chars = sent.chars().count(),
+            "AI reply switched language; continuing from what was sent"
+        );
+        request = continuation_request(req, &sent, guard.language, structured);
+        monitor.begin_continuation(&sent);
+    }
+}
