@@ -251,6 +251,20 @@ pub(crate) async fn class(
     .bind(classroom)
     .fetch_all(&state.pool);
     let (students_total, rows, topic_rows) = tokio::try_join!(students_total, rows, topic_rows)?;
+    let (students_participating, activities) = aggregate_class_rows(&rows, topic_rows);
+    Ok(Json(Class {
+        masked: false,
+        students_total,
+        students_participating,
+        completed: rows.len() as i64,
+        activities,
+    }))
+}
+
+fn aggregate_class_rows(
+    rows: &[ClassRow],
+    topic_rows: Vec<(Uuid, String, Uuid, String)>,
+) -> (i64, Vec<ActivityDistribution>) {
     let mut by_topic: BTreeMap<(Uuid, Uuid), TopicAcc> = BTreeMap::new();
     for (activity, _, topic, title) in &topic_rows {
         by_topic.insert(
@@ -263,7 +277,7 @@ pub(crate) async fn class(
     }
     let mut participants = HashSet::new();
     let mut completed_by_activity: BTreeMap<Uuid, i64> = BTreeMap::new();
-    for r in &rows {
+    for r in rows {
         participants.insert(r.user_id);
         *completed_by_activity.entry(r.activity_id).or_default() += 1;
         let Some(topic) = r
@@ -316,13 +330,7 @@ pub(crate) async fn class(
             .then_with(|| a.title.cmp(&b.title))
             .then_with(|| a.activity_id.cmp(&b.activity_id))
     });
-    Ok(Json(Class {
-        masked: false,
-        students_total,
-        students_participating: participants.len() as i64,
-        completed: rows.len() as i64,
-        activities,
-    }))
+    (participants.len() as i64, activities)
 }
 
 #[derive(Default)]

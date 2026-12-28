@@ -135,7 +135,6 @@ fn to_delta(points: u32) -> i32 {
 ///
 /// 同一事件已入帳時不寫入、也不回錯誤（冪等），並行送出時同樣只有一筆成功。
 /// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責。
-/// 不檢查餘額：扣點的餘額檢查與鎖定由購買流程負責。
 pub async fn record(conn: &mut PgConnection, entry: &Entry<'_>) -> Result<bool, sqlx::Error> {
     let r = sqlx::query(
         "INSERT INTO point_ledger (user_id, delta, reason, source_type, source_id, unit_price)

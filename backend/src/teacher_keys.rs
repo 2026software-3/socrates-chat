@@ -21,7 +21,7 @@ use crate::{
     AppState,
     ai::providers::{self, KeyCheck},
     auth::{CurrentUser, RequireTeacher},
-    error::ApiError,
+    error::{ApiError, parse_uuid_or_not_found},
     teacher_keys::crypto::KeyCipher,
     teacher_keys::store::{AddError, TeacherKey},
 };
@@ -68,10 +68,6 @@ pub(crate) fn cipher(state: &AppState) -> Result<&KeyCipher, ApiError> {
             "teacher_keys_unavailable",
             "尚未設定 API key 的加密金鑰，暫時無法儲存 key",
         ))
-}
-
-pub(crate) fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
 }
 
 const INVALID_KEY: ApiError = ApiError::bad_request("invalid_key", "API key 格式不正確");
@@ -253,7 +249,7 @@ pub(crate) async fn replace_key(
     Json(body): Json<ReplaceKey>,
 ) -> Result<Json<KeyItem>, ApiError> {
     teacher_only(&cu)?;
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     // 先確認是自己的 key，他人的 key 不因為輸入錯誤而得到不同的回應
     if !store::owns(&state.pool, cu.user.id, id).await? {
         return Err(ApiError::not_found());
@@ -281,7 +277,7 @@ pub(crate) async fn delete_key(
     Path(raw_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     teacher_only(&cu)?;
-    if store::delete(&state.pool, cu.user.id, parse_id(&raw_id)?).await? {
+    if store::delete(&state.pool, cu.user.id, parse_uuid_or_not_found(&raw_id)?).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::not_found())
@@ -308,33 +304,60 @@ pub(crate) async fn test_key(
     Path(raw_id): Path<String>,
 ) -> Result<Json<KeyTestResult>, ApiError> {
     teacher_only(&cu)?;
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let cipher = cipher(&state)?;
     let Some((provider_id, key)) = store::get_secret(&state.pool, cipher, cu.user.id, id).await?
     else {
-        return if store::owns(&state.pool, cu.user.id, id).await? {
-            Ok(Json(KeyTestResult {
-                result: "connection_failed",
-            }))
-        } else {
-            Err(ApiError::not_found())
-        };
+        return missing_key_result(store::owns(&state.pool, cu.user.id, id).await?).map(Json);
     };
-    if state.key_test_limit.try_acquire(cu.user.id).is_none() {
+    Ok(Json(
+        run_key_test(&state, cu.user.id, true, &provider_id, &key).await?,
+    ))
+}
+
+pub(crate) fn missing_key_result(exists: bool) -> Result<KeyTestResult, ApiError> {
+    if exists {
+        Ok(KeyTestResult {
+            result: "connection_failed",
+        })
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+pub(crate) async fn run_key_test(
+    state: &AppState,
+    actor: Uuid,
+    is_teacher: bool,
+    provider_id: &str,
+    key: &store::UsableKey,
+) -> Result<KeyTestResult, ApiError> {
+    if state.key_test_limit.try_acquire(actor).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "key_test_rate_limited",
             "測試太頻繁，請稍後再試",
         ));
     }
-    let result = match crate::books::search_keys::check(&state, true, &provider_id, &key).await? {
+    let result = match crate::books::search_keys::check(state, is_teacher, provider_id, key).await?
+    {
         KeyCheck::Usable => {
-            store::set_status_for(&state.pool, &key, store::KeyStatus::Ok).await?;
+            if is_teacher {
+                store::set_status_for(&state.pool, key, store::KeyStatus::Ok).await?;
+            } else {
+                crate::system_ai::key_store::set_status_after(
+                    &state.pool,
+                    key,
+                    store::KeyStatus::Ok,
+                    None,
+                )
+                .await?;
+            }
             "usable"
         }
         KeyCheck::ConnectionFailed => "connection_failed",
     };
-    Ok(Json(KeyTestResult { result }))
+    Ok(KeyTestResult { result })
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -376,20 +399,29 @@ pub(crate) async fn list_models(
     Query(query): Query<ModelsQuery>,
 ) -> Result<Json<ModelList>, ApiError> {
     teacher_only(&cu)?;
-    let provider = providers::find(&query.provider).ok_or(ApiError::bad_request(
+    let (provider, cipher) = prepare_model_list(&state, cu.user.id, &query.provider)?;
+    let keys = store::keys_for(&state.pool, cipher, cu.user.id, provider.id).await?;
+    Ok(Json(model_list_for(&state, provider, &keys).await))
+}
+
+pub(crate) fn prepare_model_list<'a>(
+    state: &'a AppState,
+    actor: Uuid,
+    provider_id: &str,
+) -> Result<(&'static providers::Provider, &'a KeyCipher), ApiError> {
+    let provider = providers::find(provider_id).ok_or(ApiError::bad_request(
         "invalid_provider",
         "不支援這個供應商",
     ))?;
-    let cipher = cipher(&state)?;
-    if state.model_list_limit.try_acquire(cu.user.id).is_none() {
+    let cipher = cipher(state)?;
+    if state.model_list_limit.try_acquire(actor).is_none() {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "model_list_rate_limited",
             "操作太頻繁，請稍後再試",
         ));
     }
-    let keys = store::keys_for(&state.pool, cipher, cu.user.id, provider.id).await?;
-    Ok(Json(model_list_for(&state, provider, &keys).await))
+    Ok((provider, cipher))
 }
 
 pub(crate) async fn model_list_for(

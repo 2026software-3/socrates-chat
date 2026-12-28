@@ -20,7 +20,7 @@ use crate::{
     auth::{CurrentUser, RequireTeacher},
     catalog::nullable,
     classrooms::store::{Classroom, ClassroomChanges, ClassroomStoreError, ListedClassroom},
-    error::ApiError,
+    error::{ApiError, parse_uuid_or_not_found},
 };
 
 const MAX_CLASSROOM_NAME_CHARS: usize = 255;
@@ -131,10 +131,6 @@ fn map_store_error(error: ClassroomStoreError) -> ApiError {
     }
 }
 
-fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
-}
-
 #[derive(Deserialize)]
 pub(crate) struct ClassroomFilter {
     classroom_id: Option<String>,
@@ -159,9 +155,14 @@ pub(crate) async fn visible_classroom(
     cu: &CurrentUser,
     raw_id: &str,
 ) -> Result<Classroom, ApiError> {
-    store::get_visible(&state.pool, parse_id(raw_id)?, cu.user.id, cu.roles.admin)
-        .await?
-        .ok_or_else(ApiError::not_found)
+    store::get_visible(
+        &state.pool,
+        parse_uuid_or_not_found(raw_id)?,
+        cu.user.id,
+        cu.roles.admin,
+    )
+    .await?
+    .ok_or_else(ApiError::not_found)
 }
 
 /// 列出可管理的教室：教師只看自己建立的，管理者看全部。
@@ -260,7 +261,7 @@ pub(crate) async fn update_classroom(
     Path(raw_id): Path<String>,
     Json(body): Json<ClassroomPatch>,
 ) -> Result<Json<ClassroomDetail>, ApiError> {
-    let id = parse_id(&raw_id)?;
+    let id = parse_uuid_or_not_found(&raw_id)?;
     let name = body.name.map(normalized_name).transpose()?;
     let year_label = body
         .year_label
