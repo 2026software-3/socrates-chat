@@ -4,7 +4,8 @@ import { building } from './agora'
 import { above, rail, stand, stops, type Shot, type Stand } from './camera'
 import { framing, mapShot, type Framing, type Screen } from './framing'
 import { modeOf } from './layout'
-import { places, worldX, worldZ, type Place } from './plan'
+import { PLAN, places, worldX, worldZ, type Place } from './plan'
+import type { Cutout, Print } from './passage'
 import { createRoute, type Route } from './route'
 import type { Veduta } from './veduta'
 
@@ -448,6 +449,50 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     } else page.classList.remove('entry-held')
   }
 
+  /** 從畫布剪下一個圓；超出畫面的部分留空 */
+  function cut(x: number, y: number, r: number): Cutout {
+    const scale = canvas.width / screen.width
+    const left = Math.max(0, x - r), top = Math.max(0, y - r)
+    const width = Math.min(screen.width, x + r) - left, height = Math.min(screen.height, y + r) - top
+    const picture = document.createElement('canvas')
+    picture.width = Math.round(width * scale)
+    picture.height = Math.round(height * scale)
+    const context = picture.getContext('2d')!
+    context.setTransform(scale, 0, 0, scale, -left * scale, -top * scale)
+    context.beginPath()
+    context.arc(x, y, r, 0, Math.PI * 2)
+    context.save()
+    context.clip()
+    context.drawImage(canvas, 0, 0, screen.width, screen.height)
+    context.restore()
+    return { picture, left, top, width, height }
+  }
+
+  /** 登入成功時，把句點圈住的地圖印成一張圖；地圖還沒壓平就不印 */
+  function print(): Print | null {
+    if (!veduta || !v.live) return null
+    draw(0) // WebGL 的畫面只留到這一格結束，重畫後馬上抄下來
+    const west = veduta.project(worldX(0), 0, 0), east = veduta.project(worldX(PLAN.width), 0, 0)
+    const north = veduta.project(0, 0, worldZ(0)), south = veduta.project(0, 0, worldZ(PLAN.height))
+    const map = { x: (west.x + east.x) / 2, y: (north.y + south.y) / 2, width: east.x - west.x, height: south.y - north.y }
+    const seen = cut(disc.x, disc.y, v.r + v.rim / 2 + 0.5)
+    if (seen.width > v.r * 2) return { flying: seen, map }
+
+    // 直放手機的圓比畫面大：原本的留在原地淡掉，飛走的另外圈一個完整的圓
+    const { r, rim } = v, whole = Math.min(map.x, screen.width - map.x, map.y) - 4
+    Object.assign(v, { r: Math.hypot(screen.width, screen.height), rim: 0 })
+    draw(0)
+    Object.assign(v, { r, rim })
+    const flying = cut(map.x, map.y, whole)
+    const context = flying.picture.getContext('2d')!
+    context.lineWidth = rim
+    context.strokeStyle = getComputedStyle(page).getPropertyValue('--color-ink')
+    context.beginPath()
+    context.arc(map.x, map.y, whole - rim / 2, 0, Math.PI * 2)
+    context.stroke()
+    return { flying, staying: seen, map }
+  }
+
   // ---- 開始 ----
 
   const formerScroll = window.history.scrollRestoration
@@ -569,6 +614,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   return {
     toggle: () => (phase === 'story' ? enter() : back()),
     next,
+    print,
     dispose() {
       life.abort()
       stopGlide()
