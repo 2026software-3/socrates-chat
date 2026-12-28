@@ -43,7 +43,7 @@ const card = (label: string) => waitFor(() => {
 })
 /** 標出來的訊息，不含沒有標的。 */
 const marked = () => [...document.querySelectorAll('[data-round] [data-role]')].map((item) => item.querySelector('.vedute-dialogue-text')?.textContent)
-const jump = (round: number) => userEvent.click(screen.getByRole('link', { name: `回到第 ${round} 回合` }))
+const jump = (round: number) => userEvent.click(screen.getByRole('link', { name: `回到第 ${round} 回合的對話` }))
 const tree = '/conversations/c1/argument-tree'
 
 describe('from a quote back to the conversation', () => {
@@ -87,7 +87,7 @@ describe('from a quote back to the conversation', () => {
     await userEvent.click(within(screen.getByRole('group', { name: '想看什麼' })).getByRole('button', { name: '還沒想清楚的' }))
     const chosen = await card('還在想費用')
     await userEvent.click(chosen)
-    await userEvent.click(within(chosen.closest('details')!).getByText('回到第 3 回合'))
+    await userEvent.click(within(chosen.closest('details')!).getByText('回到第 3 回合的對話'))
     await screen.findByText('第 3 回合・原句在這裡')
     await userEvent.click(screen.getByRole('link', { name: '返回邏輯樹' }))
     const thought = await card('還在想費用')

@@ -97,3 +97,16 @@
 @media (prefers-reduced-motion: reduce) {
   .vedute-voice-wave > span { animation: none; }
 }
+
+/* 從邏輯樹的原句跳回來時標出的回合；同一回合的訊息連成一塊 */
+.dialogue-round {
+  margin-inline: --spacing(-3.5);
+  padding: --spacing(3) --spacing(3.5);
+  border-block: 1px solid var(--color-ink-faint);
+  background: var(--color-paper-lit);
+}
+.dialogue-round:has(+ .dialogue-round) { border-block-end: 0; padding-block-end: 0; }
+.dialogue-round + .dialogue-round { margin-block-start: --spacing(-4); padding-block-start: --spacing(4); border-block-start: 0; }
+@media (width >= 64rem) {
+  .dialogue-round { margin-inline: --spacing(-6); padding-inline: --spacing(6); }
+}

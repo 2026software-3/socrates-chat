@@ -20,7 +20,7 @@ const endedElsewhere = [
   makeMessage({ id: 'elsewhere-2', role: 'ai', content: '謝謝你的思考，討論到此結束。', question_type: 'wrap_up' }),
 ]
 const resultPreviews = ['dialogue-result', 'dialogue-en', 'dialogue-es', 'dialogue-legacy', 'dialogue-partial']
-const endPreviews = ['dialogue-alignment', 'dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', ...resultPreviews]
+const endPreviews = ['dialogue-alignment', 'dialogue-end', 'dialogue-end-error', 'dialogue-detail-retry', 'dialogue-ended-elsewhere', 'dialogue-shift', 'dialogue-tree-long', ...resultPreviews]
 const reference = 'https://example.org/' + 'artwork'.repeat(14)
 const alignmentMessages = [
   makeMessage({ id: 'a1', role: 'ai', content: '你同意嗎？' }),

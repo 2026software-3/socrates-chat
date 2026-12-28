@@ -9,6 +9,7 @@ import { pathTo, TURN, type PlannedCard } from '@/features/chat/olive-scene'
 import { OliveTree } from '@/features/chat/olive-tree'
 import { buildWhole } from '@/features/chat/olive-whole'
 import { moveByArrow, type CameraPosition } from '@/features/chat/use-tree-camera'
+import { RoundLink } from '@/features/chat/round-link'
 import { useMeasured } from '@/hooks/use-measured'
 import { useT } from '@/i18n'
 import type { Lang } from '@/i18n/define'
@@ -110,6 +111,7 @@ export function ArgumentTreeWhole({ tree, labelLang, lens, plan, width, position
             <Button variant="icon" className="shrink-0" aria-label={t('chat.tree.close')} onClick={close}><X aria-hidden /></Button>
           </div>
           <blockquote className="type-body whitespace-pre-wrap">{thought.quote}</blockquote>
+          <div className="-ml-4"><RoundLink thought={thought} /></div>
         </section>
       ) : null}
     </div>

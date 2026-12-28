@@ -293,6 +293,9 @@ test('every thought can be reached and its quote opened with the keyboard', asyn
     await page.keyboard.press('Enter')
     await expect(page.locator('details').nth(i).locator('blockquote')).toBeVisible()
     expect((await cards.nth(i).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    // 原句後面是回到對話的連結，再下去才是下一個想法
+    await page.keyboard.press('Tab')
+    await expect(page.locator('details').nth(i).getByRole('link')).toBeFocused()
     await page.keyboard.press('Tab')
   }
   await expect(page.getByText('你在第 2 回合說').first()).toBeVisible()
@@ -359,10 +362,11 @@ test('a conversation without student messages shows an empty state', async ({ pa
 })
 
 test('a quote leads to its round in the conversation, and back to the same thought', async ({ page }) => {
+  test.slow() // 來回換頁四次
   await page.goto('/conversations/dialogue-shift/argument-tree')
   const thought = card(page, '主動改變方向，責任就在我身上')
   await thought.click()
-  await page.getByRole('link', { name: '回到第 2 回合' }).click()
+  await page.getByRole('link', { name: '回到第 2 回合的對話' }).click()
   await expect(page).toHaveURL(/\/conversations\/dialogue-shift#round-2$/)
   const mark = page.getByText('第 2 回合・原句在這裡')
   await expect(mark).toBeFocused()
@@ -374,7 +378,7 @@ test('a quote leads to its round in the conversation, and back to the same thoug
   await expect(thought).toBeFocused()
   await expect(thought).toBeInViewport({ ratio: 1 })
   await expect(page.getByText('如果是我拉的，那個人就是因為我才受傷。')).toBeInViewport()
-  await page.getByRole('link', { name: '回到第 2 回合' }).click()
+  await page.getByRole('link', { name: '回到第 2 回合的對話' }).click()
   await expect(mark).toBeFocused()
   await page.goBack()
   await expect(thought).toBeFocused()
@@ -386,7 +390,7 @@ test('a round far down a long conversation is brought into view', async ({ page 
   await showList(page)
   const thought = page.locator('details > summary').filter({ hasText: '後來才說的理由' })
   await thought.click()
-  await page.locator('details[open]').getByRole('link', { name: '回到第 14 回合' }).click()
+  await page.locator('details[open]').getByRole('link', { name: '回到第 14 回合的對話' }).click()
   const mark = page.getByText('第 14 回合・原句在這裡')
   await expect(mark).toBeFocused()
   await expect(mark).toBeInViewport({ ratio: 1 })
