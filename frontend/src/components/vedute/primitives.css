@@ -623,6 +623,16 @@ textarea.vedute-dialogue-input {
   @apply type-note z-50 max-w-xs border border-ink bg-paper px-3 py-2 text-ink;
 }
 
+/* 純圖示按鈕的名稱提示：外層的上下內距蓋住與按鈕之間的空隙，滑鼠移到提示上時不會中斷。
+   對話框開著時 body 不收指標事件，這裡要自己打開。 */
+.vedute-icon-tooltip {
+  @apply pointer-events-auto z-50 max-w-xs py-1.5;
+}
+
+.vedute-icon-tooltip > span {
+  @apply type-note block border border-ink bg-paper px-2 py-1 text-ink wrap-anywhere;
+}
+
 .vedute-title-link {
   /* 可點的標題與姓名：平常不加底線，滑鼠移上或鍵盤聚焦才出現紅粉筆底線。
      行內連結的上下內距不影響排版，只把觸控範圍撐到 44 以上 */

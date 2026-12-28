@@ -361,10 +361,10 @@ export function TopicsPage() {
                         status={<StatusChip tone={topic.is_active ? 'active' : 'inactive'}>{t(topic.is_active ? 'admin.topics.active' : 'admin.topics.inactive')}</StatusChip>}
                         actions={
                           <>
-                            <VeduteButton variant="icon" aria-label={editLabel} title={editLabel} onClick={() => setEditing(topic)}>
+                            <VeduteButton variant="icon" aria-label={editLabel} onClick={() => setEditing(topic)}>
                               <Pencil aria-hidden="true" />
                             </VeduteButton>
-                            <VeduteButton variant="icon" aria-label={toggleLabel} title={toggleLabel}
+                            <VeduteButton variant="icon" aria-label={toggleLabel}
                               disabled={toggling.has(topic.id)} onClick={() => {
                                 confirmedAt.current = { id: topic.id, index }
                                 setConfirming({ topic, next: !topic.is_active })
