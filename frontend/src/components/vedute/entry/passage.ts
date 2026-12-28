@@ -10,8 +10,6 @@ export type Print = {
   flying: Cutout
   /** 圈住地圖的黑圈：外緣的半徑與線寬 */
   ring: { x: number; y: number; r: number; rim: number }
-  /** 留在原地跟著入口淡掉的部分 */
-  staying?: Cutout
   /** 平面圖的中心與大小 */
   map: { x: number; y: number; width: number; height: number }
 }
@@ -24,7 +22,7 @@ const FADE = 260
 const PATIENCE = 1500
 
 let arriving = false
-let waiting: { layer: HTMLElement; print: Print; sheet: HTMLElement; hoop: HTMLElement } | null = null
+let waiting: { layer: HTMLElement; print: Print; sheets: HTMLElement[]; hoop: HTMLElement } | null = null
 
 /** 把當下的入口留在畫面上。print 是 null（靜態版、3D 還沒畫好）時不留，直接進內頁 */
 export function leave(entry: HTMLElement | null, print: Print | null) {
@@ -41,8 +39,14 @@ export function leave(entry: HTMLElement | null, print: Print | null) {
     field.value = '•'.repeat(field.value.length)
   }
 
-  const { flying, ring, staying, map } = print
-  if (staying) sheet.append(place(staying))
+  // 地圖夾在中間：底下是入口的紙，上面是頁首與表單，縮小時才不會蓋過它們
+  const front = sheet.cloneNode(true) as HTMLElement
+  front.querySelector('.entry-stage')?.remove()
+  front.querySelector('.entry-plate')?.remove()
+  front.style.background = 'none'
+  for (const part of sheet.querySelectorAll('.entry-top, .entry-login')) part.remove()
+
+  const { flying, ring, map } = print
   place(flying).style.transformOrigin = `${map.x - flying.left}px ${map.y - flying.top}px`
 
   const hoop = document.createElement('div')
@@ -56,9 +60,9 @@ export function leave(entry: HTMLElement | null, print: Print | null) {
   layer.className = 'entry-passage'
   layer.ariaHidden = 'true'
   layer.inert = true
-  layer.append(sheet, flying.picture, hoop)
+  layer.append(sheet, flying.picture, hoop, front)
   document.body.append(layer)
-  waiting = { layer, print, sheet, hoop }
+  waiting = { layer, print, sheets: [sheet, front], hoop }
   window.setTimeout(() => { if (waiting?.layer === layer) clear() }, PATIENCE)
 }
 
@@ -69,7 +73,7 @@ export function arrive(main: HTMLElement | null) {
   if (document.activeElement === document.body) main?.focus({ preventScroll: true })
   if (!waiting) return
 
-  const { layer, print: { flying: { picture }, staying, map }, sheet, hoop } = waiting
+  const { layer, print: { flying: { picture }, map }, sheets, hoop } = waiting
   const target = [...document.querySelectorAll<SVGElement>('[data-passage]')].find((spot) => spot.getClientRects().length > 0)
   if (!target) return clear()
   waiting = null
@@ -78,8 +82,7 @@ export function arrive(main: HTMLElement | null) {
   const plan = target.dataset.passage === 'plan'
   const wide = spot.width / map.width, high = plan ? spot.height / map.height : wide // 入口的鏡頭略帶俯角，地圖比較扁，落在平面圖上時一起拉平
   const x = spot.left + spot.width / 2 - map.x, y = spot.top + spot.height / 2 - map.y
-  sheet.animate({ opacity: [1, 0] }, { duration: FADE, easing: 'ease-out', fill: 'forwards' })
-  if (staying) for (const part of [picture, hoop]) part.animate({ opacity: [0, 1] }, { duration: 70 })
+  for (const sheet of sheets) sheet.animate({ opacity: [1, 0] }, { duration: FADE, easing: 'ease-out', fill: 'forwards' })
   const flight = { duration: FLIGHT, easing: 'cubic-bezier(.5, 0, .15, 1)', fill: 'forwards' } as const
   picture.animate({ transform: ['none', `translate(${x}px, ${y}px) scale(${wide}, ${high})`] }, flight)
   hoop.animate({ transform: ['none', `translate(${x}px, ${y}px) scale(${wide})`] }, flight) // 黑圈一直是正圓，路上就淡掉

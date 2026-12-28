@@ -179,9 +179,9 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
   }
 
   // 停在登入、畫面沒有變化時就不重畫，手機不會一直發熱
-  let last = '', calm = 0
+  let last = '', calm = 0, printed = false // printed：登入成功、已經印成圖，不必再畫
   const tick = (_time: number, elapsed: number) => {
-    if (document.hidden) return
+    if (document.hidden || printed) return
     if (v.live) {
       const now = [...Object.values(v), ...Object.values(shot), man.tall, screen.width, screen.height, pointer.on, pointer.scene && pointer.x, pointer.scene && pointer.y, !!veduta].join()
       calm = now === last ? calm + 1 : 0
@@ -213,7 +213,7 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     login.style.removeProperty('--entry-form')
     if (!sideBySide()) {
       const bottom = phone() ? visible * 0.56 : visible
-      screen.formTop = Math.round(Math.max(phone() ? 150 : 420, Math.min(visible - login.offsetHeight, bottom)))
+      screen.formTop = Math.floor(Math.max(phone() ? 150 : 420, Math.min(visible - login.offsetHeight, bottom)))
       login.style.setProperty('--entry-form', `${screen.formTop}px`)
     }
     veduta?.resize(screen.width, screen.height)
@@ -475,20 +475,20 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     const west = veduta.project(worldX(0), 0, 0), east = veduta.project(worldX(PLAN.width), 0, 0)
     const north = veduta.project(0, 0, worldZ(0)), south = veduta.project(0, 0, worldZ(PLAN.height))
     const map = { x: (west.x + east.x) / 2, y: (north.y + south.y) / 2, width: east.x - west.x, height: south.y - north.y }
-    const { r, rim } = v
-    let ring = { x: disc.x, y: disc.y, r: r + rim / 2, rim }
-    // 直放手機的圓比畫面大：原本的留在原地淡掉，飛走的另外圈一個完整的圓
-    const whole = Math.min(map.x, screen.width - map.x, map.y) - 4
-    let staying: Cutout | undefined
-    if (disc.x - ring.r < 0 || disc.y - ring.r < 0) {
-      staying = cut(ring.x, ring.y, ring.r)
-      ring = { x: map.x, y: map.y, r: whole, rim }
+    const ring = { x: disc.x, y: disc.y, r: v.r + v.rim / 2, rim: v.rim }, { width: W, height: H } = screen
+    const at = { x: ring.x, y: ring.y } // 圓心在畫布上的位置
+    printed = true
+    // 直放手機的圓比畫面大：畫布加寬、圓移到中間，把畫面外的部分也畫出來。鏡頭的遠近不變，線條和原本的完全重合
+    if (ring.x < ring.r || ring.y < ring.r) {
+      screen.width = Math.ceil(ring.r * 2)
+      Object.assign(at, { x: screen.width / 2, y: H / 2 })
+      Object.assign(shot, { ox: (shot.ox * W + W / 2 - ring.x) / screen.width, oy: shot.oy + ring.y / H - 0.5 })
+      veduta.resize(screen.width, H)
     }
-    // 再畫一次沒有黑圈的地圖：黑圈在路上就淡掉，要和地圖分開
-    Object.assign(v, { r: Math.hypot(screen.width, screen.height), rim: 0 })
+    Object.assign(v, { r: Math.hypot(screen.width, H), rim: 0 }) // 黑圈在路上就淡掉，要和地圖分開
     draw(0)
-    Object.assign(v, { r, rim })
-    return { flying: cut(ring.x, ring.y, ring.r - 0.5), ring, staying, map }
+    const flying = cut(at.x, at.y, ring.r - 0.5)
+    return { flying: { ...flying, left: flying.left + ring.x - at.x, top: flying.top + ring.y - at.y }, ring, map }
   }
 
   // ---- 開始 ----
