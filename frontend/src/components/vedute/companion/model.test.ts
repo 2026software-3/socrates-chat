@@ -4,6 +4,10 @@ import { createCompanion, type Companion } from './model'
 import { defaultOutfit, isPart, partIds, slots, type Slot } from './parts-index'
 import { pigments, type Pigment } from './pigments'
 
+/** Shoes with shafts that reach under a hem and swallow trouser legs. */
+const tallShoes = ['boots', 'santa_boots']
+/** Clothes that end in trouser legs instead of a hem. */
+const trousers = ['top_06', 'santa_suit']
 const everyId = (slot: Slot) => [...partIds[slot], null]
 const meshes = (root: Object3D) => root.getObjectsByProperty('isMesh', true) as Mesh<BufferGeometry>[]
 const bounds = (root: Object3D) => new Box3().setFromObject(root, true)
@@ -19,12 +23,12 @@ it('starts in the robe and sandals with the other slots empty', () => {
   expect(companion.slots.hat.children).toHaveLength(0)
 })
 
-it('offers the first twelve parts, three per slot, under stable identifiers', () => {
+it('offers the first twelve parts and the themed ones under stable identifiers', () => {
   expect(partIds).toEqual({
-    clothes: ['robe_classic', 'robe_trim', 'top_06'],
-    shoes: ['sandals', 'sneakers', 'boots'],
+    clothes: ['robe_classic', 'robe_trim', 'top_06', 'santa_suit'],
+    shoes: ['sandals', 'sneakers', 'boots', 'santa_boots'],
     accessory: ['round', 'sunglasses', 'hoop'],
-    hat: ['olive_wreath', 'mortarboard', 'straw_hat'],
+    hat: ['olive_wreath', 'mortarboard', 'straw_hat', 'santa_hat'],
   })
 })
 
@@ -82,13 +86,13 @@ it('keeps every clothes and shoes pair grounded and clear of each other', () => 
       const feet = bounds(companion.slots.shoes)
       expect(feet.min.y).toBeCloseTo(0.2, 2)
       // Boots reach under the hem; the next test keeps their shafts inside the cloth.
-      if (clothes !== 'top_06' && shoes !== 'boots') expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
+      if (!trousers.includes(clothes ?? '') && !tallShoes.includes(shoes ?? '')) expect(bounds(companion.slots.clothes).min.y).toBeGreaterThan(feet.max.y)
     }
   }
 })
 
-it('hides the boot shafts inside long clothes and tucks the trousers of the suit into them', () => {
-  companion.equip('shoes', 'boots')
+it.each(tallShoes)('hides the shafts of %s inside long clothes and tucks trousers into them', (shoes) => {
+  companion.equip('shoes', shoes)
   const intersects = (slot: Slot, y: number) => reach(companion.slots[slot], y)
   for (const clothes of ['robe_classic', 'robe_trim', null]) {
     companion.equip('clothes', clothes)
@@ -97,10 +101,21 @@ it('hides the boot shafts inside long clothes and tucks the trousers of the suit
     expect(top).toBeGreaterThan(hem)
     for (let y = hem + 0.08; y < top; y += 0.04) expect(intersects('shoes', y)).toBeLessThan(intersects('clothes', y))
   }
-  companion.equip('clothes', 'top_06')
-  const cuff = bounds(companion.slots.clothes).min.y
-  const top = bounds(companion.slots.shoes).max.y
-  for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
+  for (const clothes of trousers) {
+    companion.equip('clothes', clothes)
+    const cuff = bounds(companion.slots.clothes).min.y
+    const top = bounds(companion.slots.shoes).max.y
+    expect(top).toBeGreaterThan(cuff)
+    for (let y = cuff + 0.02; y < top - 0.04; y += 0.04) expect(intersects('shoes', y)).toBeGreaterThan(intersects('clothes', y))
+  }
+})
+
+it('lets the tip of the Santa hat hang to one side, clear of the hair', () => {
+  companion.equip('hat', 'santa_hat')
+  const { min, max } = bounds(companion.slots.hat)
+  expect(max.x + min.x).toBeGreaterThan(0.2)
+  // The camera cuts the picture off above this height.
+  expect(max.y).toBeLessThan(5.3)
 })
 
 it('keeps every hat above the glasses', () => {
