@@ -77,6 +77,19 @@ test('the week can be read as a table and the system details open', async ({ pag
   await expectScreenshot(page, 'admin-overview-open.png')
 })
 
+test('the refresh interval fits its menu in full', async ({ page }) => {
+  await page.goto('/admin')
+  const trigger = page.getByRole('combobox', { name: '自動更新頻率' })
+  for (const option of ['每 60 秒', '手動更新']) {
+    await trigger.click()
+    await page.getByRole('option', { name: option }).click()
+    await expect(trigger).toHaveText(option)
+    const [text, icon] = await Promise.all([trigger.locator('[data-slot="select-value"]').boundingBox(), trigger.locator('svg').boundingBox()])
+    expect(text!.x + text!.width).toBeLessThanOrEqual(icon!.x)
+    expect(await trigger.locator('[data-slot="select-value"]').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+})
+
 test('a count that cannot be read becomes a dash and its area stays reachable', async ({ page }) => {
   await useScenario(page, 'error')
   await page.goto('/admin')
