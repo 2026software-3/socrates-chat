@@ -5,6 +5,7 @@
 use std::{
     fmt,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -190,9 +191,11 @@ pub struct GenaiProvider {
 
 impl GenaiProvider {
     pub fn last_usage(&self) -> TokenUsage {
-        *crate::mutex::lock(&self.usage)
+        *self.usage.lock().expect("usage lock poisoned")
     }
+}
 
+impl GenaiProvider {
     async fn stream(
         &self,
         req: AiRequest,
@@ -243,7 +246,7 @@ impl GenaiProvider {
                             if let Some(t) = &trace {
                                 t.usage(measured.input, measured.output);
                             }
-                            *crate::mutex::lock(&usage) = measured;
+                            *usage.lock().expect("usage lock poisoned") = measured;
                         }
                         None
                     }
@@ -304,10 +307,10 @@ impl AiProvider for GenaiProvider {
             .await
             .map_err(|e| self.target.error(&e))?;
 
-        let measured = TokenUsage::from(&response.usage);
-        *crate::mutex::lock(&self.usage) = measured;
+        *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
         if let Some(t) = &trace {
-            t.usage(measured.input, measured.output);
+            let usage = TokenUsage::from(&response.usage);
+            t.usage(usage.input, usage.output);
         }
         let used_model = response.provider_model_iden.model_name.to_string();
         crate::books::recommendations::trace::record(
@@ -327,9 +330,8 @@ impl AiProvider for GenaiProvider {
 
 fn classify(error: &genai::Error) -> AiError {
     if let Some(status) = error.status() {
-        let body =
-            failed_body(error).and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
-        let class = status_class(status.as_u16(), body.as_ref());
+        let body = failed_body(error);
+        let class = status_class(status.as_u16(), body);
         let header_number = |name: &str| {
             error
                 .headers()
@@ -337,17 +339,17 @@ fn classify(error: &genai::Error) -> AiError {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
         };
-        let retry_after = error
-            .headers()
-            .and_then(crate::ai::key_pool::parse_retry_after);
-        let code = body
-            .as_ref()
-            .and_then(|v| v.pointer("/error/code").and_then(|c| c.as_str()));
+        let retry_after = header_number("retry-after").map(Duration::from_secs);
+        let code = body_json(body).and_then(|v| {
+            v.pointer("/error/code")
+                .and_then(|c| c.as_str())
+                .map(str::to_owned)
+        });
         return AiError::classified(class)
             .with_retry_after(retry_after)
             .with_http_status(status.as_u16())
             .with_rate_limit_details(
-                code,
+                code.as_deref(),
                 header_number("x-ratelimit-remaining-requests"),
                 header_number("x-ratelimit-remaining-tokens"),
             );
@@ -413,25 +415,33 @@ fn failed_body(error: &genai::Error) -> Option<&str> {
     }
 }
 
-fn status_class(status: u16, body: Option<&serde_json::Value>) -> Failure {
-    // Gemini 對無效或已撤銷的 key 回 400（原因 API_KEY_INVALID）
-    if status == 400 && body_reason(body, "API_KEY_INVALID") {
-        return Failure::InvalidKey;
+fn status_class(status: u16, body: Option<&str>) -> Failure {
+    match status {
+        401 | 403 => Failure::InvalidKey,
+        // Gemini 對無效或已撤銷的 key 回 400（原因 API_KEY_INVALID）
+        400 if body_reason(body, "API_KEY_INVALID") => Failure::InvalidKey,
+        402 => Failure::QuotaExceeded,
+        408 | 504 => Failure::Timeout,
+        429 if is_quota_body(body) => Failure::QuotaExceeded,
+        429 => Failure::RateLimited,
+        // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
+        529 => Failure::RateLimited,
+        _ if body_error_type(body, "overloaded_error") => Failure::RateLimited,
+        _ => Failure::ServiceError,
     }
-    // 容量錯誤（Anthropic 529 overloaded_error）與限流同等看待：換 key，再換備援模型
-    if status == 529 || body_error_type(body, "overloaded_error") {
-        return Failure::RateLimited;
-    }
-    crate::ai::classify_http_status(status, body)
 }
 
-fn body_error_type(body: Option<&serde_json::Value>, kind: &str) -> bool {
-    body.is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
+fn body_json(body: Option<&str>) -> Option<serde_json::Value> {
+    body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())
+}
+
+fn body_error_type(body: Option<&str>, kind: &str) -> bool {
+    body_json(body).is_some_and(|v| v.pointer("/error/type").and_then(|t| t.as_str()) == Some(kind))
 }
 
 /// Google 的錯誤細節：`error.details[].reason`。
-fn body_reason(body: Option<&serde_json::Value>, reason: &str) -> bool {
-    body.is_some_and(|v| {
+fn body_reason(body: Option<&str>, reason: &str) -> bool {
+    body_json(body).is_some_and(|v| {
         v.pointer("/error/details")
             .and_then(|d| d.as_array())
             .is_some_and(|d| {
@@ -439,6 +449,19 @@ fn body_reason(body: Option<&serde_json::Value>, reason: &str) -> bool {
                     .any(|x| x.get("reason").and_then(|r| r.as_str()) == Some(reason))
             })
     })
+}
+
+fn is_quota_body(body: Option<&str>) -> bool {
+    let Some(value) = body.and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok()) else {
+        return false;
+    };
+    is_quota_value(&value)
+}
+
+pub(super) fn is_quota_value(value: &serde_json::Value) -> bool {
+    ["/error/code", "/error/type"]
+        .iter()
+        .any(|p| value.pointer(p).and_then(|v| v.as_str()) == Some("insufficient_quota"))
 }
 
 #[cfg(test)]

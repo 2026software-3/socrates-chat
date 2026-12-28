@@ -45,13 +45,21 @@ fn valid_pages(candidate: &Candidate, pages: Vec<WebBookPage>) -> Vec<WebBookPag
         .into_iter()
         .take(5)
         .filter_map(|page| {
-            if !WebBookPage::valid_url(&page.url, false)
-                || page.url.chars().count() > WebBookPage::MAX_URL_CHARS
+            let url = reqwest::Url::parse(&page.url).ok()?;
+            if !matches!(url.scheme(), "http" | "https")
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || page.url.chars().count() > 2000
                 || page.snippet.trim().is_empty()
             {
                 return None;
             }
-            let page = WebBookPage::bounded(&page.title, &page.url, &page.snippet);
+            let page = WebBookPage {
+                title: page.title.chars().take(300).collect(),
+                url: page.url,
+                snippet: page.snippet.chars().take(1200).collect(),
+            };
             let text = normalized(&format!("{} {}", page.title, page.snippet));
             let author_matches = edition.authors.as_deref().is_none_or(|authors| {
                 authors.trim().is_empty()

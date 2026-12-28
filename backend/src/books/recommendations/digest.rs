@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, types::Json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 const VERSION: &str = "book-digest-v1";
@@ -173,13 +173,9 @@ impl BookDigests {
             tracing::warn!("book digest read failed, using original descriptions");
             return;
         };
-        let by_id: HashMap<Uuid, (Vec<u8>, Notes)> = rows
-            .into_iter()
-            .map(|(id, hash, notes)| (id, (hash, notes.0)))
-            .collect();
         let mut used = 0;
         for e in candidates.iter_mut().filter_map(|c| c.editions.first_mut()) {
-            if let Some((hash, notes)) = e.book_id.and_then(|id| by_id.get(&id))
+            if let Some((_, hash, notes)) = rows.iter().find(|r| Some(r.0) == e.book_id)
                 && apply(e, hash, notes)
             {
                 used += 1;

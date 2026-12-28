@@ -43,17 +43,6 @@ impl DebtType {
     pub fn index(self) -> usize {
         self as usize
     }
-
-    pub fn required_events(self) -> &'static [EventType] {
-        match self {
-            Self::NewTopicUnclarified => &[EventType::CoreClaim, EventType::NewReason],
-            Self::ReasonMissing => &[EventType::NewReason],
-            Self::PremiseUnconfirmed => &[EventType::PremiseClarified],
-            Self::CounterexampleUnanswered => &[EventType::CounterexampleAnswered],
-            Self::CoreContradiction => &[EventType::ContradictionResolved],
-            Self::BoundaryUnclear => &[EventType::BoundaryConfirmed],
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

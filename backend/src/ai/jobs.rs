@@ -183,8 +183,7 @@ pub(crate) async fn active(
     .fetch_all(&state.pool)
     .await?;
     let background: Vec<BackgroundRow> = sqlx::query_as(
-        "SELECT id, kind, status, scope, created_at, finished_at, error_code,
-                NULL::text AS error_target
+        "SELECT id, kind, status, scope, created_at, finished_at, error_code
            FROM ai_jobs
           WHERE owner_user_id = $1
             AND (status IN ('pending', 'running')
@@ -198,7 +197,7 @@ pub(crate) async fn active(
     .fetch_all(&state.pool)
     .await?;
     let mut jobs: Vec<AiJob> = rows.into_iter().map(AiJob::from).collect();
-    jobs.extend(background.into_iter().map(|r| background_job(r).job));
+    jobs.extend(background.into_iter().map(|r| background_job(r).0));
     jobs.sort_by_key(|j| std::cmp::Reverse(j.started_at));
     jobs.truncate(LIMIT as usize);
     Ok(Json(ActiveJobs { jobs }))
@@ -213,17 +212,16 @@ struct BackgroundRow {
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
     error_code: Option<String>,
-    error_target: Option<String>,
 }
 
-fn background_job(r: BackgroundRow) -> AiJobDetail {
+fn background_job(r: BackgroundRow) -> (AiJob, Option<String>) {
     let status = if r.status == "running" {
         "pending".to_string()
     } else {
         r.status
     };
-    AiJobDetail {
-        job: AiJob {
+    (
+        AiJob {
             id: r.id.to_string(),
             label_key: format!("jobs.{}", r.kind),
             kind: r.kind,
@@ -233,9 +231,8 @@ fn background_job(r: BackgroundRow) -> AiJobDetail {
             started_at: r.created_at,
             finished_at: r.finished_at,
         },
-        error_code: r.error_code,
-        error_target: r.error_target,
-    }
+        r.error_code,
+    )
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -264,8 +261,7 @@ pub(crate) async fn get_job(
     Path(id): Path<Uuid>,
 ) -> Result<Json<AiJobDetail>, ApiError> {
     let row: BackgroundRow = sqlx::query_as(
-        "SELECT id, kind, status, scope, created_at, finished_at, error_code,
-                result ->> 'target' AS error_target
+        "SELECT id, kind, status, scope, created_at, finished_at, error_code
            FROM ai_jobs WHERE id = $1 AND owner_user_id = $2",
     )
     .bind(id)
@@ -273,7 +269,17 @@ pub(crate) async fn get_job(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    Ok(Json(background_job(row)))
+    let error_target: Option<String> =
+        sqlx::query_scalar("SELECT result ->> 'target' FROM ai_jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    let (job, error_code) = background_job(row);
+    Ok(Json(AiJobDetail {
+        job,
+        error_code,
+        error_target,
+    }))
 }
 
 #[derive(Deserialize)]

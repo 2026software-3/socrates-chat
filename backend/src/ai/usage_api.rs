@@ -4,12 +4,13 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
     AppState,
     auth::RequireTeacher,
     classrooms::store,
-    error::{ApiError, parse_uuid_or_not_found},
+    error::ApiError,
     teacher_keys::store as keys,
     teacher_keys::usage::{self as usage, ModelUsage, Range, Totals},
 };
@@ -97,6 +98,10 @@ pub(crate) fn report(range: &'static str, rows: Vec<ModelUsage>) -> UsageReport 
     }
 }
 
+fn parse_id(raw: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(raw).map_err(|_| ApiError::not_found())
+}
+
 /// 自己某把 key 的用量。
 #[utoipa::path(
     get,
@@ -118,7 +123,7 @@ pub(crate) async fn key_usage(
             "只有教師可查看自己 key 的用量",
         ));
     }
-    let id = parse_uuid_or_not_found(&raw_id)?;
+    let id = parse_id(&raw_id)?;
     if !keys::owns(&state.pool, cu.user.id, id).await? {
         return Err(ApiError::not_found());
     }
@@ -144,7 +149,7 @@ pub(crate) async fn classroom_usage(
     Path(raw_id): Path<String>,
     Query(q): Query<RangeQuery>,
 ) -> Result<Json<UsageReport>, ApiError> {
-    let id = parse_uuid_or_not_found(&raw_id)?;
+    let id = parse_id(&raw_id)?;
     // 教師只能看自己建立的教室（他人的教室與不存在相同 404）；管理者可以看任何教室的用量
     store::get_visible(&state.pool, id, cu.user.id, cu.roles.admin)
         .await?

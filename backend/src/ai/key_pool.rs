@@ -115,7 +115,7 @@ impl KeyPool {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        crate::mutex::lock(&self.inner)
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 輪詢取下一把可用的 key，跳過冷卻中的；全部不可用時回傳 `None`。選取在鎖內完成，
