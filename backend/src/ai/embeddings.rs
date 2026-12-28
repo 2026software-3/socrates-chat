@@ -77,9 +77,9 @@ impl Embeddings {
     }
 }
 
-#[cfg(test)]
 impl Embeddings {
-    pub(crate) fn synthetic(url: String) -> Self {
+    #[doc(hidden)]
+    pub fn synthetic(url: String) -> Self {
         Self {
             client: BookOpenAi::synthetic(url),
             model: "synthetic-model".into(),
