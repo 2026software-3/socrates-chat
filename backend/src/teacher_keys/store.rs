@@ -37,44 +37,24 @@ impl KeyStatus {
     }
 }
 
+impl From<String> for KeyStatus {
+    fn from(s: String) -> Self {
+        Self::parse(&s)
+    }
+}
+
 /// 一筆 key 的公開資訊（不含密文與明文）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, FromRow)]
 pub struct TeacherKey {
     pub id: Uuid,
     pub owner_id: Uuid,
     pub provider: String,
     pub mask: String,
+    #[sqlx(try_from = "String")]
     pub status: KeyStatus,
     pub status_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
-}
-
-#[derive(FromRow)]
-struct Row {
-    id: Uuid,
-    owner_id: Uuid,
-    provider: String,
-    mask: String,
-    status: String,
-    status_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-}
-
-impl From<Row> for TeacherKey {
-    fn from(r: Row) -> Self {
-        Self {
-            id: r.id,
-            owner_id: r.owner_id,
-            provider: r.provider,
-            mask: r.mask,
-            status: KeyStatus::parse(&r.status),
-            status_at: r.status_at,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-        }
-    }
 }
 
 macro_rules! columns {
@@ -93,6 +73,23 @@ pub struct UsableKey {
     /// 供應商以 `Retry-After` 要求的等待時間（只有受頻率限制時會記）。
     pub retry_after: Option<std::time::Duration>,
     secret: String,
+}
+
+#[derive(FromRow)]
+pub(crate) struct SecretKeyRow {
+    pub(crate) id: Uuid,
+    pub(crate) ciphertext: Vec<u8>,
+    pub(crate) encryption_key_id: String,
+    pub(crate) status: String,
+    pub(crate) status_at: Option<DateTime<Utc>>,
+    pub(crate) retry_after_secs: Option<i32>,
+}
+
+#[derive(FromRow)]
+pub(crate) struct ProviderSecretKeyRow {
+    pub(crate) provider: String,
+    #[sqlx(flatten)]
+    pub(crate) key: SecretKeyRow,
 }
 
 impl UsableKey {
@@ -115,6 +112,50 @@ impl UsableKey {
             secret,
         }
     }
+
+    pub(crate) fn decrypt_row(cipher: &KeyCipher, row: SecretKeyRow, kind: &str) -> Option<Self> {
+        match cipher.decrypt(&row.encryption_key_id, &row.ciphertext) {
+            Ok(secret) => Some(Self {
+                id: row.id,
+                status: KeyStatus::parse(&row.status),
+                status_at: row.status_at,
+                retry_after: row
+                    .retry_after_secs
+                    .map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
+                secret,
+            }),
+            Err(_) => {
+                tracing::warn!(key_id = %row.id, "{kind} api key could not be decrypted");
+                None
+            }
+        }
+    }
+}
+
+pub(crate) fn retry_secs(
+    status: KeyStatus,
+    retry_after: Option<std::time::Duration>,
+) -> Option<i32> {
+    retry_after
+        .filter(|_| status != KeyStatus::Ok)
+        .map(|d| i32::try_from(d.as_secs()).unwrap_or(i32::MAX))
+        .filter(|s| *s > 0)
+}
+
+pub(crate) fn decrypt_provider_rows(
+    cipher: &KeyCipher,
+    rows: Vec<ProviderSecretKeyRow>,
+    capacity: usize,
+    kind: &str,
+) -> std::collections::HashMap<String, Vec<UsableKey>> {
+    let mut by_provider: std::collections::HashMap<String, Vec<UsableKey>> =
+        std::collections::HashMap::with_capacity(capacity);
+    for row in rows {
+        if let Some(usable) = UsableKey::decrypt_row(cipher, row.key, kind) {
+            by_provider.entry(row.provider).or_default().push(usable);
+        }
+    }
+    by_provider
 }
 
 impl fmt::Debug for UsableKey {
@@ -132,13 +173,9 @@ pub enum AddError {
 
 impl From<sqlx::Error> for AddError {
     fn from(e: sqlx::Error) -> Self {
-        if e.as_database_error().is_some_and(|d| {
-            d.is_unique_violation()
-                && matches!(
-                    d.constraint(),
-                    Some("teacher_api_keys_fingerprint_key" | "system_api_keys_fingerprint_key")
-                )
-        }) {
+        if crate::error::is_unique_violation(&e, Some("teacher_api_keys_fingerprint_key"))
+            || crate::error::is_unique_violation(&e, Some("system_api_keys_fingerprint_key"))
+        {
             Self::Duplicate
         } else {
             Self::Db(e)
@@ -154,7 +191,7 @@ pub async fn add(
     key: &str,
 ) -> Result<TeacherKey, AddError> {
     let sealed = cipher.encrypt(key);
-    let row: Row = sqlx::query_as(concat!(
+    Ok(sqlx::query_as(concat!(
         "INSERT INTO teacher_api_keys (owner_id, provider, ciphertext, encryption_key_id, mask, fingerprint)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING ", columns!()
     ))
@@ -165,20 +202,18 @@ pub async fn add(
     .bind(mask(key))
     .bind(fingerprint(key))
     .fetch_one(pool)
-    .await?;
-    Ok(row.into())
+    .await?)
 }
 
 pub async fn list_for_owner(pool: &PgPool, owner: Uuid) -> Result<Vec<TeacherKey>, sqlx::Error> {
-    let rows: Vec<Row> = sqlx::query_as(concat!(
+    sqlx::query_as(concat!(
         "SELECT ",
         columns!(),
         " FROM teacher_api_keys WHERE owner_id = $1 ORDER BY created_at, id"
     ))
     .bind(owner)
     .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+    .await
 }
 
 /// 更換同一筆項目的 key：`id`、供應商與建立時間不變，狀態重設為可用。
@@ -191,7 +226,7 @@ pub async fn replace(
     key: &str,
 ) -> Result<Option<TeacherKey>, AddError> {
     let sealed = cipher.encrypt(key);
-    let row: Option<Row> = sqlx::query_as(concat!(
+    Ok(sqlx::query_as(concat!(
         "UPDATE teacher_api_keys
             SET ciphertext = $3, encryption_key_id = $4, mask = $5, fingerprint = $6,
                 status = 'ok', status_at = NULL, retry_after_secs = NULL, updated_at = now()
@@ -207,8 +242,7 @@ pub async fn replace(
     .bind(mask(key))
     .bind(fingerprint(key))
     .fetch_optional(pool)
-    .await?;
-    Ok(row.map(Into::into))
+    .await?)
 }
 
 /// 刪除自己的 key；回傳是否真的刪了一筆。
@@ -229,15 +263,14 @@ pub async fn delete_any(
     db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
 ) -> Result<Option<TeacherKey>, sqlx::Error> {
-    let row: Option<Row> = sqlx::query_as(concat!(
+    sqlx::query_as(concat!(
         "DELETE FROM teacher_api_keys WHERE id = $1 RETURNING ",
         columns!(),
         ""
     ))
     .bind(id)
     .fetch_optional(db)
-    .await?;
-    Ok(row.map(Into::into))
+    .await
 }
 
 /// 一次查詢取得該教師在多個供應商的解密後 key，避免路由迴圈中逐供應商 N+1 查詢與重複解密。
@@ -250,16 +283,7 @@ pub async fn keys_for_providers(
     if providers.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
-    type SecretRow = (
-        String,
-        Uuid,
-        Vec<u8>,
-        String,
-        String,
-        Option<DateTime<Utc>>,
-        Option<i32>,
-    );
-    let rows: Vec<SecretRow> = sqlx::query_as(
+    let rows: Vec<ProviderSecretKeyRow> = sqlx::query_as(
         "SELECT provider, id, ciphertext, encryption_key_id, status, status_at, retry_after_secs
            FROM teacher_api_keys
           WHERE owner_id = $1 AND provider = ANY($2)
@@ -269,26 +293,12 @@ pub async fn keys_for_providers(
     .bind(providers)
     .fetch_all(pool)
     .await?;
-    let mut by_provider: std::collections::HashMap<String, Vec<UsableKey>> =
-        std::collections::HashMap::with_capacity(providers.len());
-    for (provider, id, ct, key_id, status, status_at, retry) in rows {
-        match cipher.decrypt(&key_id, &ct) {
-            Ok(secret) => {
-                by_provider.entry(provider).or_default().push(UsableKey {
-                    id,
-                    status: KeyStatus::parse(&status),
-                    status_at,
-                    retry_after: retry
-                        .map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
-                    secret,
-                });
-            }
-            Err(_) => {
-                tracing::warn!(key_id = %id, "teacher api key could not be decrypted");
-            }
-        }
-    }
-    Ok(by_provider)
+    Ok(decrypt_provider_rows(
+        cipher,
+        rows,
+        providers.len(),
+        "teacher",
+    ))
 }
 
 /// 該教師在某供應商的 key（解密後），依建立順序。解密失敗的項目略過並記一筆不含內容的警告，
@@ -299,15 +309,7 @@ pub async fn keys_for(
     owner: Uuid,
     provider: &str,
 ) -> Result<Vec<UsableKey>, sqlx::Error> {
-    type SecretRow = (
-        Uuid,
-        Vec<u8>,
-        String,
-        String,
-        Option<DateTime<Utc>>,
-        Option<i32>,
-    );
-    let rows: Vec<SecretRow> = sqlx::query_as(
+    let rows: Vec<SecretKeyRow> = sqlx::query_as(
         "SELECT id, ciphertext, encryption_key_id, status, status_at, retry_after_secs FROM teacher_api_keys
           WHERE owner_id = $1 AND provider = $2 ORDER BY created_at, id",
     )
@@ -317,22 +319,7 @@ pub async fn keys_for(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, ct, key_id, status, status_at, retry)| {
-            match cipher.decrypt(&key_id, &ct) {
-                Ok(secret) => Some(UsableKey {
-                    id,
-                    status: KeyStatus::parse(&status),
-                    status_at,
-                    retry_after: retry
-                        .map(|s| std::time::Duration::from_secs(s.unsigned_abs().into())),
-                    secret,
-                }),
-                Err(_) => {
-                    tracing::warn!(key_id = %id, "teacher api key could not be decrypted");
-                    None
-                }
-            }
-        })
+        .filter_map(|row| UsableKey::decrypt_row(cipher, row, "teacher"))
         .collect())
 }
 
@@ -353,10 +340,7 @@ pub async fn set_status_after(
     status: KeyStatus,
     retry_after: Option<std::time::Duration>,
 ) -> Result<bool, sqlx::Error> {
-    let secs = retry_after
-        .filter(|_| status != KeyStatus::Ok)
-        .map(|d| i32::try_from(d.as_secs()).unwrap_or(i32::MAX))
-        .filter(|s| *s > 0);
+    let secs = retry_secs(status, retry_after);
     Ok(sqlx::query(
         "UPDATE teacher_api_keys
             SET status = $2, status_at = CASE WHEN $2 = 'ok' THEN NULL ELSE now() END,

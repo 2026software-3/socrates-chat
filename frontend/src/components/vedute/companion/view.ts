@@ -31,11 +31,11 @@ export function createView(canvas: HTMLCanvasElement) {
       companion.root.position.y = lift
       companion.root.rotation.z = lean
       const theta = companion.root.rotation.y - (angle * Math.PI) / 180
-      const center = bust ? 2.5 : portrait ? 2.42 : 2.3
+      const center = bust ? 2.5 : portrait ? 2.68 : 2.3
       camera.position.set(Math.sin(theta) * 10.26, center + 0.75, Math.cos(theta) * 10.26)
       camera.lookAt(0, center, 0)
       camera.aspect = width / height
-      camera.zoom = bust ? 1.1 : portrait ? 1.02 : Math.min(1, camera.aspect / 0.62)
+      camera.zoom = bust ? 1.1 : portrait ? 1.18 : Math.min(1, camera.aspect / 0.62)
       camera.updateProjectionMatrix()
       // The lamp follows the viewer, so the sides and back stay as light as the front.
       light.set(-0.72, 1, 0.68).normalize().applyAxisAngle(camera.up, theta)

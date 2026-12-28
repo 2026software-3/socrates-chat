@@ -62,7 +62,7 @@ function SwitchToEnglish() {
   return <button type="button" onClick={() => setLang('en')}>switch-en</button>
 }
 
-function renderPage(opts: { lang?: Lang } = {}) {
+function renderPage(opts: { lang?: Lang; route?: string } = {}) {
   mockMe(makeMe({ student: true }, { language: opts.lang ?? 'zh-TW' }))
   return renderApp(
     <>
@@ -71,7 +71,7 @@ function renderPage(opts: { lang?: Lang } = {}) {
         <Route path="/conversations/:id" element={<ConversationPage pollMs={5} maxPollMs={400} />} />
       </Routes>
     </>,
-    { route: '/conversations/c1', lang: opts.lang },
+    { route: opts.route ?? '/conversations/c1', lang: opts.lang },
   )
 }
 
@@ -1190,8 +1190,21 @@ describe('ConversationPage: ending', () => {
     expect(radar).toAppearBefore(books)
     expect(summaries.count).toBe(1)
     expect(requests).toEqual({ radar: 1, books: 1, tree: 0 })
-    await userEvent.click(within(results).getByRole('button', { name: '查看邏輯樹' }))
-    await waitFor(() => expect(requests.tree).toBe(1))
+    expect(within(results).getByRole('link', { name: '查看邏輯樹' })).toHaveAttribute('href', '/conversations/c1/argument-tree')
+  })
+
+  it('lands on the learning summary when the student comes back from the argument tree', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
+    mockSummaries(makeSummary())
+    renderPage({ route: '/conversations/c1#summary' })
+    await waitFor(() => expect(screen.getByRole('region', { name: '查看摘要' })).toHaveFocus())
+  })
+
+  it('does not offer the argument tree during an active conversation', async () => {
+    mockDetail(makeDetail())
+    renderPage()
+    await screen.findByRole('textbox', { name: '訊息輸入' })
+    expect(screen.queryByRole('link', { name: '查看邏輯樹' })).not.toBeInTheDocument()
   })
 
   it.each([

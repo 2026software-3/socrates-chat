@@ -56,7 +56,7 @@ export function photograph(only: string[]) {
       images['companion-default.webp'] = webp(canvas)
     }
     if (wanted('dialogue')) {
-      view.draw(352, 660, 0, { portrait: true })
+      view.draw(480, 660, 0, { portrait: true })
       images['companion-default-dialogue.webp'] = webp(canvas)
     }
     view.dispose()

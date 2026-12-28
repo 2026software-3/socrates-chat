@@ -48,9 +48,9 @@
   .dialogue-topic > :not(.dialogue-aside) { flex-shrink: 0; }
   .dialogue-topic .dialogue-end:empty { display: none; }
   .dialogue-map-summary { flex: 0 1 --spacing(80); min-height: min-content; }
-  /* 176 × 330 is the Figma frame. The portrait yields space to the card's content. */
+  /* 240 × 330 fits the widest and tallest hats. The portrait yields space to the card's content. */
   .dialogue-portrait { flex: 0 1 --spacing(82.5); }
-  .dialogue-portrait > * { height: 100%; width: auto; max-width: 100%; aspect-ratio: 176 / 330; }
+  .dialogue-portrait > * { height: 100%; width: auto; max-width: 100%; aspect-ratio: 240 / 330; }
   .dialogue-progress { min-height: --spacing(7); }
 }
 

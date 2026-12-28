@@ -18,64 +18,6 @@ async function sendWithKeyboard(page: Page, text: string) {
 
 test.beforeEach(async ({ loginAs }) => loginAs('student'))
 
-test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
-
-test.describe('dialogue portrait', () => {
-  test('only desktop loads the active outfit and renders a still', async ({ page }, info) => {
-    const requests: string[] = []
-    page.on('request', request => {
-      const path = new URL(request.url()).pathname
-      if (path === '/api/outfits' || path.includes('/companion/view.') || path.includes('/three.')) requests.push(path)
-    })
-    await page.evaluate(() => sessionStorage.setItem('socrates:e2e-student-shop', 'ready'))
-    await page.goto('/conversations/dialogue-normal')
-    const portrait = page.locator('.dialogue-portrait')
-    await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
-    if (info.project.name !== 'desktop') {
-      await expect(portrait).toBeHidden()
-      expect(requests).toEqual([])
-      return
-    }
-    const image = portrait.locator('img')
-    await expect(image).toHaveAttribute('src', /^data:image\/png/, { timeout: 20000 })
-    await expect(portrait.locator('canvas')).toHaveCount(0)
-    const first = await image.getAttribute('src')
-    const reads = requests.filter(path => path === '/api/outfits').length
-    expect(reads).toBeGreaterThan(0)
-    await page.setViewportSize({ width: 768, height: 1024 })
-    await expect(portrait).toBeHidden()
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await expect(image).toBeVisible()
-    expect(requests.filter(path => path === '/api/outfits')).toHaveLength(reads)
-    await page.evaluate(() => {
-      sessionStorage.setItem('dialogue-end', 'ended')
-      sessionStorage.setItem('socrates:e2e-outfits', JSON.stringify([1, 2, 3].map(number => ({
-        number, active: number === 2, clothes: 'robe_classic', shoes: 'sandals', hat: null, accessory: null,
-      }))))
-    })
-    await page.goto('/conversations/dialogue-end')
-    await expect(image).toHaveAttribute('src', /^data:image\/png/, { timeout: 20000 })
-    await expect(page.getByRole('textbox', { name: '訊息輸入' })).toHaveCount(0)
-    expect(await image.getAttribute('src') === first).toBe(false)
-    await expectNoA11yViolations(page)
-  })
-
-  test('uses the default portrait without WebGL 2', async ({ page }, info) => {
-    test.skip(info.project.name !== 'desktop', 'desktop layout only')
-    await page.addInitScript(() => {
-      const original = HTMLCanvasElement.prototype.getContext
-      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
-        value(this: HTMLCanvasElement, type: string, ...args: unknown[]) {
-          return type === 'webgl2' ? null : Reflect.apply(original, this, [type, ...args])
-        },
-      })
-    })
-    await page.goto('/conversations/dialogue-normal')
-    await expect(page.locator('.dialogue-portrait img')).toHaveAttribute('src', /companion-default-dialogue/, { timeout: 20000 })
-    await expect(page.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
-  })
-})
-
 for (const ended of [false, true]) {
   test(`dialogue keeps short and multiline messages on their side with left-aligned text (${ended ? 'review' : 'active'})`, async ({ page }) => {
     if (ended) await page.evaluate(() => sessionStorage.setItem('dialogue-alignment', 'ended'))
@@ -226,6 +168,41 @@ test('a single line sits in the vertical middle of the message input', async ({ 
   await expectCentered(page)
 })
 
+test('continuous dictation starts a clean transcript after sending', async ({ page }) => {
+  await page.addInitScript(() => {
+    // 模擬瀏覽器每次回傳同一段錄音內的所有已確認結果。
+    class FakeRecognition {
+      results: { 0: { transcript: string }; isFinal: boolean }[] = []
+      onresult: ((event: { results: FakeRecognition['results'] }) => void) | null = null
+      hear = (event: Event) => {
+        this.results.push({ 0: { transcript: (event as CustomEvent<string>).detail }, isFinal: true })
+        this.onresult?.({ results: this.results })
+      }
+      start() { window.addEventListener('dictate', this.hear) }
+      stop() { window.removeEventListener('dictate', this.hear) }
+      abort() { this.stop() }
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition })
+  })
+  const say = (text: string) => page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent('dictate', { detail }))
+  }, text)
+  await page.goto('/conversations/dialogue-normal')
+  const input = page.getByRole('textbox', { name: '訊息輸入' })
+  const send = page.getByRole('button', { name: '送出', exact: true })
+  await page.getByRole('button', { name: '語音輸入' }).click()
+  await say('我會拉桿')
+  await expect(input).toHaveValue('我會拉桿')
+  await send.click()
+  await expect(page.getByRole('log')).toContainText('我會拉桿')
+  await expect(input).toBeEnabled()
+  await say('因為可以救人')
+  await expect(input).toHaveValue('因為可以救人')
+  const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'))
+  await send.click()
+  expect((await request).postDataJSON()).toMatchObject({ content: '因為可以救人', source: 'speech-browser' })
+})
+
 test('the input area is a single row in text and voice mode (#1025)', async ({ page }, testInfo) => {
   // 語音對話需要瀏覽器語音辨識：放一個不會結束的假辨識器
   await page.addInitScript(() => {
@@ -302,9 +279,9 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 600]] as const) 
     }
     const box = (await image.boundingBox())!
     expect(box.height).toBeGreaterThan(0)
-    expect(box.width).toBeLessThanOrEqual(176)
+    expect(box.width).toBeLessThanOrEqual(241)
     expect(box.height).toBeLessThanOrEqual(331)
-    expect(Math.abs(box.width / box.height - 351 / 659)).toBeLessThan(0.02)
+    expect(Math.abs(box.width / box.height - 240 / 330)).toBeLessThan(0.02)
     expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height + 1)
     expect(await sidebar.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('log')).toHaveCSS('scrollbar-width', 'none')

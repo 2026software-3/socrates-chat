@@ -18,7 +18,7 @@ async function loadPortrait(path: string, signal: AbortSignal) {
   try {
     view.equip(outfit)
     // Capture at twice the frame size before releasing the WebGL context.
-    view.draw(352, 660, 0, { portrait: true })
+    view.draw(480, 660, 0, { portrait: true })
     const image = canvas.toDataURL('image/png')
     return image === 'data:,' ? still : image
   } finally {
@@ -37,7 +37,7 @@ export function DialoguePortrait({ desktop }: { desktop: boolean }) {
     <div className="dialogue-portrait mt-auto flex min-h-0 items-end justify-center">
       {loading
         ? <Skeleton />
-        : <img src={image ?? still} alt="" width={176} height={330} className="object-contain" />}
+        : <img src={image ?? still} alt="" width={240} height={330} className="object-contain" />}
     </div>
   )
 }
