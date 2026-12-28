@@ -35,7 +35,7 @@ const MAX_SUMMARY_FIELD_CHARS: usize = 2000;
 /// 超過就視為失敗，而不是悄悄截斷。
 const MAX_TRANSLATED_FIELD_CHARS: usize = 4 * MAX_SUMMARY_FIELD_CHARS;
 /// 一句主張的長度上限（單位：中文字或詞，見 `clip_units`）。
-pub(super) const MAX_CLAIM_CHARS: usize = 60;
+pub const MAX_CLAIM_CHARS: usize = 60;
 /// 主張群組名稱的長度上限（單位同上）。
 const MAX_GROUP_NAME_CHARS: usize = 24;
 /// 一句主張的硬性字元上限：詞數上限擋不住沒有空白的超長字串（網址、亂碼）。
