@@ -123,7 +123,7 @@ pub(crate) fn ask_subject_first(schema: &mut Value) {
         "enum":["discussion", OFF_TOPIC],
         "description":"Decide this before writing the reply, from the student's latest message only. \
     something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
-    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, doubts about your example, jokes, and thinkers, books or ideas they connect to it, wanting a summary or to stop, and any sign of distress or danger."
+    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, and any sign of distress or danger."
     }});
     if let (Some(first), Some(rest)) = (
         properties.as_object_mut(),

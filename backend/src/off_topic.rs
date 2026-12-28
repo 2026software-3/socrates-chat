@@ -497,22 +497,14 @@ fn valid(probability: f64) -> Option<f64> {
 }
 
 /// 模型在回覆前判斷離題時的固定回覆：一句話，再問回原本的問題（需求方 2026-12-28：不做、也不讓學生選）。
-/// `again`：上一則 AI 訊息也是這種回覆，換一句話，才不會連續兩次一模一樣。
-pub(crate) fn back_to(language: &str, question: Option<&str>, again: bool) -> String {
+pub(crate) fn back_to(language: &str, question: Option<&str>) -> String {
     let Some(question) = question else {
         return warning(language).to_owned();
     };
     let line = match language {
-        "en" if again => "That is outside this discussion too. Let's finish this question first.",
-        "es" if again => "Eso tampoco es de esta conversación. Terminemos primero esta pregunta.",
-        "en" => {
-            "I can't help with that here, but I'd still like to hear what you think about this one."
-        }
-        "es" => {
-            "Aquí no puedo ayudarte con eso, pero me gustaría saber qué piensas de esta pregunta."
-        }
-        _ if again => "這個也不在今天的題目裡，我們先把剛才那題想完。",
-        _ => "這個我在這裡幫不上忙，不過剛才那題我還想聽聽你的想法。",
+        "en" => "I can't help with that here. Let's get back to our discussion.",
+        "es" => "Aquí no puedo ayudarte con eso. Volvamos a nuestra conversación.",
+        _ => "這個我在這裡幫不上忙，我們回到剛才的討論。",
     };
     format!("{line}\n\n{question}")
 }

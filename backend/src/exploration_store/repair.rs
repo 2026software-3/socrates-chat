@@ -982,19 +982,11 @@ mod tests {
             assert_eq!(note.contains("The score is advisory"), ready);
             assert!(parts.system.contains("R3.9.2 transcript-first"));
             assert!(!parts.system.contains("nearest comparison"));
-            assert!(
-                parts
-                    .system
-                    .contains("guess their answer from all they have said")
-            );
+            assert!(parts.system.contains("Silently predict"));
             assert!(parts.system.contains("a blank line"));
             assert!(parts.system.contains("interpret short replies"));
             assert!(note.contains("They only ask for a summary"));
-            assert!(
-                parts
-                    .system
-                    .contains("If you already know it, ask something else")
-            );
+            assert!(parts.system.contains("both the judgment and the reason"));
             assert!(note.contains("No question, feedback request or final check"));
             let mut delayed = LocalPrompt {
                 system: String::new(),

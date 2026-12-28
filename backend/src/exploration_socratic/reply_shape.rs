@@ -6,20 +6,12 @@
 //! （`prompts/turn.txt`），因為那是模型回覆前最後讀到的一段。
 //!
 //! G6.1 實測失敗：故事都變成「先做哪一件事」，和題目、學生的理由無關，也沒說為什麼要講這個故事。
-//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 改成每題都問題目裡的那個判斷。
-//!
-//! 2026-12-28 盲選：G6.2 還沒檢驗學生的理由就跳到責任，也常只換人物不換條件。G6.3 先檢驗理由本身，
-//! 再接回題目。
-//! 需求方實測 G6.2 配 gpt-5.4 後補充：學生已確認的標準要施壓而不是再確認，前後答案不一致時先擺在一起問。
-//!
-//! 三個模型各聊完一整場後（同日）：「AI 已經很會出哲學題目了，卻還不太會跟學生一起做哲學」。G7.0 照需求方的
-//! 流程排順序：先處理糾正與質疑，再深入學生自己帶來的觀點或典故，再比較前後觀點，再整理，最後才出新例子。
-//! G7.0 在 Luna 上會解釋玩笑、略過典故、把「我的想法」聽成在說 AI；G7.1 補這幾點。
+//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 起問句問的是題目裡的那個判斷。
 
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G7.1";
+const DIALOGUE_VERSION: &str = "G6.2";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -56,11 +48,11 @@ pub(crate) fn dialogue_policy(prompts: &Prompts) -> String {
     }
 }
 
-/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測會愈講愈偏。
+/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測故事會愈講愈偏。
 /// 題目由教師填寫，當資料放入。
 pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>) -> String {
     format!(
-        "THE TOPIC (data) {}\nStay on this topic through the student's own reason: examine that reason first, then ask what it means for the opening question.",
+        "THE TOPIC (data) {}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it.",
         serde_json::json!({ "title": title, "opening_question": opening_question })
     )
 }
@@ -134,67 +126,24 @@ mod tests {
         }
     }
 
-    /// 需求方 2026-12-28 聊完三個模型後的流程圖：新例子是最後的選擇。
+    /// 需求方 2026-12-28 訂的四個條件：具體、兩難、相關、自然。
     #[test]
-    fn the_students_own_material_comes_before_a_new_case() {
+    fn stories_test_the_students_idea_about_the_topic() {
         assert_rules(&[
-            "take the first move that fits",
-            "1. They correct you or doubt your question",
-            "2. They bring something of their own",
-            "with no new person or story",
-            "take the one that changes or goes against what they said before",
-            "3. What they say now sits differently from an earlier view",
-            "do not call it a contradiction",
-            "4. Their last answers have settled something",
-            "5. Only when none of these fits, use a case",
-            "one single condition changed",
-        ]);
-    }
-
-    /// 學生提到沙特不代表認同他；不確定的典故不裝懂。
-    #[test]
-    fn an_allusion_is_used_but_not_pinned_on_the_student() {
-        assert_rules(&[
-            "take it up in the reply by name, never pass over it",
-            "never explain it, judge it or ask what is funny",
-            "not something you did",
-            "if not, ask what they mean by it",
-            "never tell them which school they belong to",
-        ]);
-        // 模型會照抄例子，所以規則不點名任何典故，實測對話裡的更不行
-        for name in ["沙特", "存在與虛無", "拉普拉斯", "Sartre", "Laplace"] {
-            assert!(!prompt("zh-TW").contains(name), "names {name}");
-        }
-    }
-
-    /// 盲選指出只換人物不換條件、混用自由與責任；Terra 那場把「他是....」當成同意。
-    #[test]
-    fn a_question_tests_the_idea_they_spoke_of() {
-        assert_rules(&[
-            "the same condition with new people is the same question",
-            "Or change what is judged",
-            "A short answer keeps the subject they have been talking about",
-            "An unfinished answer",
-            "never swap it for another unnoticed",
+            "Connected: the student's own idea and the topic's judgment are both needed",
+            "A choice about which thing to do first is not such a story",
+            "A dilemma: two sensible people could judge it differently",
+            "Concrete and natural",
             "Not what the student would do",
-            "a bare \"yes\", covers only that case",
+            "gave the same answer twice, that idea is settled",
+            "at most twice",
         ]);
     }
 
-    /// 需求方 2026-12-28 喜歡「表示理解、闡述策略」；故事則「並非每輪回覆的必要結構」。
-    /// G6.1 拿掉說明後，學生不知道為什麼要問這個。
+    /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
     #[test]
-    fn every_question_comes_with_its_purpose_but_not_always_a_story() {
-        assert_rules(&[
-            "1. Understanding: one short sentence",
-            "say how you read it so that they can correct you",
-            "2. Purpose: one short sentence",
-            "3. Question: leave a blank line before it",
-            "A story is a tool, not a part of every reply",
-            "never reads like a form",
-            "It is a statement, not a question",
-            "never whether something changes their view",
-        ]);
+    fn every_story_comes_with_its_purpose() {
+        assert_rules(&["Why this story: one short sentence", "in their own words"]);
     }
 
     #[test]
@@ -267,6 +216,6 @@ mod tests {
     fn the_question_stands_alone_after_a_blank_line() {
         let prompt = prompt("zh-TW");
         let rules = visible(&prompt);
-        assert!(rules.contains("leave a blank line before it"));
+        assert!(rules.contains("Leave a blank line before the question"));
     }
 }

@@ -822,19 +822,7 @@ async fn generate(
     if meta.off_topic {
         let last_question = crate::exploration_socratic::last_question(ai_replies(&history))
             .or_else(|| crate::chat::opening::pick(conv.id, &conv.guiding_questions));
-        // 查不到時當成第一次；只影響用哪一句話
-        let again: Option<bool> = sqlx::query_scalar(
-            "SELECT rules_version = $2 FROM messages WHERE conversation_id = $1 AND role = 'ai'
-             ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(conv.id)
-        .bind(crate::off_topic::warning_version!())
-        .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-        let text = crate::off_topic::back_to(&conv.language, last_question, again.unwrap_or(false));
+        let text = crate::off_topic::back_to(&conv.language, last_question);
         return reply_off_topic(state, conv, student_message, &text, reply).await;
     }
 
