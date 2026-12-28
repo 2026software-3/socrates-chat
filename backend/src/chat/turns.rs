@@ -22,10 +22,10 @@ use crate::{
 /// 還沒有回覆的學生訊息最多疊幾則（語音併句或沒能開始這一輪、先存下來的那種）。
 const MAX_UNANSWERED_STACK: i64 = 5;
 
-/// 該對話是否為本地動態維度模式（無回合上限）。
+/// 該對話是否為動態維度模式（無回合上限）。
 macro_rules! is_local_exploration {
     () => {
-        "EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='local_active')"
+        "EXISTS (SELECT 1 FROM exploration_states x WHERE x.conversation_id=$1 AND x.mode='dynamic')"
     };
 }
 
@@ -65,7 +65,7 @@ pub(crate) struct NewMessage {
     summary = "送出學生訊息並以 SSE 串流 AI 回覆",
     params(("id" = Uuid, Path, description = "對話 ID")),
     request_body = NewMessage,
-    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
+    responses((status = 200, description = "text/event-stream。事件依序：message（保存好的學生訊息，含 auto_ended）；若未達回合上限再接 delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String), (status = 400, description = "invalid_message / invalid_source / invalid_language", body = crate::error::ErrorBody), (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress", body = crate::error::ErrorBody))
 )]
 pub(crate) async fn send_message(
     RequireStudent(cu): RequireStudent,
@@ -131,7 +131,7 @@ pub(crate) struct EditedMessage {
     ),
     request_body = EditedMessage,
     responses(
-        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, stage, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
+        (status = 200, description = "text/event-stream。事件依序：message（改寫好的學生訊息，auto_ended 一律為 false）、delta {text}* 與 done {message_id, question_type, suggest_end} 或 error {code}", content_type = "text/event-stream", body = String),
         (status = 400, description = "invalid_message / invalid_language", body = crate::error::ErrorBody),
         (status = 404, description = "not_found：對話或訊息不存在，或不屬於自己", body = crate::error::ErrorBody),
         (status = 409, description = "classroom_archived / conversation_ended / reply_in_progress / message_not_editable（AI 訊息或功能上線前的訊息）/ conversation_changed（畫面已過期，請重新載入）", body = crate::error::ErrorBody)
@@ -360,7 +360,7 @@ pub(crate) async fn submit_message(
         summary::spawn_generation(state.clone(), id, 1);
         return Ok(Submitted::Ended(first));
     }
-    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
+    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE
     conversation.turn_count = turn;
     conversation.stage = stage;
     conversation.language = language;
@@ -460,7 +460,7 @@ async fn claim_answered_turn(
     id: Uuid,
     new: NewTurn<'_>,
 ) -> Result<Option<Claimed>, ApiError> {
-    // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
+    // 達回合上限時不 claim
     let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 language = COALESCE($4, language),

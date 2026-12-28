@@ -28,7 +28,6 @@ async function seededIds(request: APIRequestContext): Promise<Ids> {
   return Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== undefined))
 }
 
-// SSE、WebSocket 與導向 Google 的端點不是一般 JSON 回應
 const SKIPPED = /\/(stream|voice|google\/(login|link|callback))$/
 const MISSING = '00000000-0000-4000-8000-000000000000'
 
@@ -40,7 +39,6 @@ for (const role of ['student', 'teacher', 'admin'] as const) {
     const violations: string[] = []
     let ok = 0
     for (const [template, item] of Object.entries(openapi.paths)) {
-      // `/ready`、`/health` 不經前端的代理
       if (!template.startsWith('/api/') || !('get' in item) || SKIPPED.test(template)) continue
       const id = Object.entries(ids).find(([prefix]) => template.startsWith(`${prefix}/{`))?.[1] ?? MISSING
       const path = template.replaceAll(/\{(\w+)\}/g, (_, name) => (name === 'topic_id' ? topic : id))

@@ -30,10 +30,10 @@ export function LangSwitcher() {
     }
   }
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <span className="text-muted-foreground">{t('nav.language')}</span>
+    <label className="flex items-center gap-2">
+      <span className="type-note text-ink-soft max-md:sr-only">{t('nav.language')}</span>
       <select
-        className="border-input bg-background h-8 rounded-md border px-2 text-sm"
+        className="type-note min-h-11 cursor-pointer border-0 border-b border-ink-faint bg-transparent px-1 text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk"
         value={lang}
         disabled={saving}
         onChange={(e) => void change(e.target.value as Lang)}

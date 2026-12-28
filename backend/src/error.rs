@@ -124,7 +124,6 @@ pub fn is_unique_violation(e: &sqlx::Error, constraint: Option<&str>) -> bool {
 }
 
 /// 資料庫錯誤的安全摘要：只含 SQLSTATE，不含錯誤訊息。
-/// PostgreSQL 的約束錯誤訊息可能帶出整列資料（含對話或總結內容），因此不能直接寫進日誌。
 pub fn db_error_class(e: &sqlx::Error) -> String {
     e.as_database_error()
         .and_then(|d| d.code().map(|c| c.to_string()))

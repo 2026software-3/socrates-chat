@@ -410,3 +410,83 @@ async fn on_demand_tree_enforces_end_gate_and_cache_without_reclassifying_explor
     );
     assert_eq!(ai.request_count(), 2);
 }
+
+const RENAME_VERSION: i64 = 20261227040000;
+
+#[tokio::test]
+async fn renaming_the_mode_keeps_existing_conversations_dynamic() {
+    use socrates_chat_backend::{
+        dialogue_scoring::Parameters, exploration_events as events, exploration_store as store,
+    };
+    with_empty_test_db(|pool| async move {
+        let all = sqlx::migrate!();
+        sqlx::migrate::Migrator::with_migrations(
+            all.iter()
+                .filter(|m| m.version < RENAME_VERSION)
+                .cloned()
+                .collect(),
+        )
+        .run(&pool)
+        .await
+        .unwrap();
+        let user = seed_user(&pool, "student@example.com").await;
+        let mut registry = Registry::new(Parameters::default()).unwrap();
+        registry.local_autonomy = true;
+        let dynamic_state = serde_json::to_value(&registry).unwrap();
+        registry.local_autonomy = false;
+        let shadow_state = serde_json::to_value(&registry).unwrap();
+        let mut rows = Vec::new();
+        for (mode, rule, prompt, state) in [
+            ("local_active", store::LOCAL_RULE_VERSION, store::LEGACY_LOCAL_PROMPT_VERSION, &dynamic_state),
+            ("local_active", store::LOCAL_RULE_VERSION, store::LOCAL_PROMPT_VERSION, &dynamic_state),
+            ("shadow", events::RULE_VERSION, events::PROMPT_VERSION, &shadow_state),
+        ] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO conversations (user_id, title) VALUES ($1, '合成題目') RETURNING id",
+            )
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO messages (conversation_id, role, content) VALUES ($1, 'student', '合成想法')")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let stored: String = sqlx::query_scalar("INSERT INTO exploration_states (conversation_id, mode, rule_version, parameter_version, prompt_version, state) VALUES ($1, $2, $3, 'synthetic', $4, $5) RETURNING state::text")
+                .bind(id)
+                .bind(mode)
+                .bind(rule)
+                .bind(prompt)
+                .bind(state)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            rows.push((id, stored));
+        }
+
+        all.run(&pool).await.unwrap();
+
+        let mut modes = Vec::new();
+        for (id, stored) in &rows {
+            let (mode, kept): (String, String) =
+                sqlx::query_as("SELECT mode, state::text FROM exploration_states WHERE conversation_id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(&kept, stored);
+            modes.push(mode);
+        }
+        assert_eq!(modes, ["dynamic", "dynamic", "shadow"]);
+        for (id, _) in &rows[..2] {
+            let context = store::context(&pool, *id).await.unwrap().unwrap();
+            assert!(context.registry.local_autonomy);
+        }
+        let rejected = sqlx::query("UPDATE exploration_states SET mode = 'local_active'")
+            .execute(&pool)
+            .await;
+        assert!(rejected.is_err());
+    })
+    .await;
+}

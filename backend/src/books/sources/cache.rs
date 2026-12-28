@@ -83,6 +83,7 @@ impl Lookup {
     }
 
     pub(super) async fn read<T: DeserializeOwned + Send + Unpin + 'static>(&self) -> Option<T> {
+        let _timer = crate::books::recommendations::trace::stage("google_cache_read");
         let result = sqlx::query_scalar::<_, Json<T>>(
             "SELECT payload FROM google_book_cache WHERE kind=$1 AND lookup_hash=$2
              AND expires_at > clock_timestamp()",

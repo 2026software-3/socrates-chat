@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::books::{
-    sources::{RecommendationEdition, isbn13},
+    sources::{BookCandidate, RecommendationEdition, isbn13},
     store::BookWork,
     web_search::WebBookPage,
 };
@@ -11,7 +11,7 @@ use crate::books::{
 use super::super::{Edition, Recommendation, RecommendationCategory, trace};
 use super::{
     MAX_RECOMMENDATIONS,
-    matching::{Proposal, language_matches, native_language_matches},
+    matching::{Proposal, book_key, language_matches, native_language_matches},
 };
 
 impl Edition {
@@ -81,7 +81,7 @@ impl Candidate {
     }
 }
 
-fn has_native_edition(editions: &[Edition], language: &str) -> bool {
+pub(super) fn has_native_edition(editions: &[Edition], language: &str) -> bool {
     editions.iter().any(|edition| edition.is_native(language))
 }
 
@@ -105,7 +105,7 @@ pub(super) fn finalize(mut books: Vec<Recommendation>, language: &str) -> Vec<Re
     }
     // Stable sort preserves the model order when both scores tie.
     books.sort_by_key(|book| {
-        let bonus = if book.teacher_recommended {
+        let bonus = if book.teacher_recommended || book.translation_bonus {
             5
         } else if matches!(book.source, RecommendationCategory::TeacherList) {
             2
@@ -142,7 +142,7 @@ pub(super) fn shares_edition(first: &[Edition], second: &[Edition]) -> bool {
         .any(|edition| second.iter().any(|other| same_edition(edition, other)))
 }
 
-pub(super) fn external_candidates(
+pub(in crate::books::recommendations) fn external_candidates(
     books: Vec<RecommendationEdition>,
     category: RecommendationCategory,
     local: &[Candidate],
@@ -195,6 +195,23 @@ pub(super) fn external_candidates(
             group
         })
         .collect()
+}
+
+// The original metadata remains available even after the synopsis is condensed.
+pub(super) fn displayed_source(candidate: &Candidate) -> Option<&BookCandidate> {
+    let reference = candidate.editions.first()?.external_sources.first()?;
+    candidate
+        .source_editions
+        .iter()
+        .map(|e| &e.book)
+        .find(|b| b.source == reference.source && b.source_id == reference.source_id)
+}
+
+pub(super) fn source_mentions_title(candidate: &Candidate, title: &str) -> bool {
+    title.chars().count() >= 4
+        && displayed_source(candidate)
+            .and_then(|e| e.description.as_deref())
+            .is_some_and(|d| book_key(d).contains(title))
 }
 
 pub(super) fn writing_candidates(books: &[Recommendation]) -> Vec<Candidate> {

@@ -48,7 +48,14 @@ impl BookOpenAi {
         let start = self.rotation.fetch_add(1, Ordering::Relaxed) % keys.len();
         keys.rotate_left(start);
         for key in keys {
+            let operation = if self.url.ends_with("/embeddings") {
+                "embedding"
+            } else {
+                "catalog_digest"
+            };
+            let timer = crate::books::recommendations::trace::Timer::request("openai", operation);
             let result = self.send(key.secret(), &body).await;
+            timer.finish(matches!(&result, Ok((200..=299, _, _))));
             let tokens = result.as_ref().ok().and_then(|(status, _, value)| {
                 if !(200..=299).contains(status) {
                     return None;

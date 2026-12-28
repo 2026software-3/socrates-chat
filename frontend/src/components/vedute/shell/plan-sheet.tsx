@@ -6,7 +6,7 @@ import { Button } from '@/components/vedute/button'
 import { useT } from '@/i18n'
 import type { BuildingId, ShellArea, ShellRole } from './areas'
 import { useFocusTrap } from './focus-trap'
-import { ForumPlan } from './forum-plan'
+import { AgoraPlan } from './agora-plan'
 import { useAnimatedPresence } from './presence'
 import { LegendList } from './sidebar'
 
@@ -61,9 +61,7 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
     if (dy > DRAG_DISMISS_PX) onClose()
   }
 
-  const whereText = currentArea
-    ? t('shell.plan.where', { numeral: currentArea.numeral, label: t(currentArea.labelKey) })
-    : ''
+  const currentLabel = currentArea ? t(currentArea.labelKey) : ''
 
   return (
     <>
@@ -110,10 +108,16 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
           onPointerCancel={handlePointerEnd}
           className="flex shrink-0 touch-none items-center gap-3 pb-2"
         >
-          <h2 id={headingId} className="type-latin-small tracking-[0.26em] text-ink">
-            Pianta del Foro
-          </h2>
-          {whereText && <span className="type-note truncate text-ink-soft">{whereText}</span>}
+          <h2 id={headingId} className="sr-only">{t('shell.plan.title')}</h2>
+          <span aria-hidden="true" className="type-greek-small text-ink">ΑΓΟΡΑ</span>
+          {currentArea && (
+            <>
+              <span aria-hidden="true" className="type-note truncate text-ink-soft">
+                {t('shell.plan.where', { numeral: currentArea.numeral, label: currentLabel })}
+              </span>
+              <span className="sr-only">{t('shell.plan.here', { label: currentLabel })}</span>
+            </>
+          )}
           <Button
             variant="icon"
             aria-label={t('shell.plan.close')}
@@ -126,7 +130,7 @@ export function PlanSheet({ open, areas, currentArea, onClose, returnFocusTo }: 
 
         <div className="flex flex-col gap-3 overflow-y-auto pb-1">
           <div className="bg-surface">
-            <ForumPlan
+            <AgoraPlan
               areas={areas}
               currentAreaId={currentArea?.id}
               hoveredBuilding={hovered}

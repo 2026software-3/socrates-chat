@@ -33,7 +33,8 @@ use crate::{
 
 pub use teacher::SummaryTranslation;
 pub(crate) use teacher::{
-    __path_list, __path_transcript, __path_translate, list, transcript, translate,
+    __path_list, __path_teacher_insights, __path_transcript, __path_translate, list,
+    teacher_insights, transcript, translate,
 };
 
 pub const MASKED: &str = "message";
@@ -44,6 +45,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/conversations/{id}/summary", get(get_summary))
         .route("/api/conversations/{id}/summary/retry", post(retry))
         .route("/api/summaries", get(list))
+        .route("/api/summaries/{id}/insights", get(teacher_insights))
         .route("/api/summaries/{id}/messages", get(transcript))
         .route("/api/summaries/{id}/translation", post(translate))
 }
@@ -280,13 +282,9 @@ async fn persist_summary(
     .await?
     .rows_affected();
     let mut radar = None;
-    let mut recommend = false;
     if updated > 0 {
         on_conversation_completed(&mut tx, id, src.owner).await?;
         if local_context.is_none() {
-            recommend =
-                crate::books::recommendations::claim_after_summary(&mut tx, id, &src.language)
-                    .await;
             radar = crate::radar::claim_after_summary_best_effort(
                 &mut tx,
                 id,
@@ -299,15 +297,12 @@ async fn persist_summary(
     if updated > 0 {
         state.summary_translation_wake.notify_one();
     }
-    if recommend {
-        crate::books::recommendations::spawn(state.clone(), id, 1);
-    }
     // 計算在背景進行，失敗不影響總結
     if let Some(claimed) = radar {
         crate::radar::spawn_claimed(state.clone(), id, claimed);
     }
     // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結。
-    // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群，所以不排除。
+    // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群。
     if let (Some(claim), Some(activity)) = (s.claim.as_deref(), src.activity_id) {
         crate::summary::claims::assign_group(state, id, activity, &src.title, claim).await;
     }
@@ -386,7 +381,7 @@ pub struct SummaryView {
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
     /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
-    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
     pub starting_point: Option<String>,
     /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
     /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄

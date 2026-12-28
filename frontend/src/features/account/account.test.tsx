@@ -209,7 +209,23 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     const form = await openDialog()
     expect(form.getByLabelText('目前密碼')).toHaveAttribute('autocomplete', 'current-password')
     expect(form.getByLabelText('新密碼')).toHaveAttribute('autocomplete', 'new-password')
-    expect(form.getByLabelText('確認新密碼')).toBeInTheDocument()
+    expect(form.getByLabelText('新密碼')).toHaveAccessibleDescription('長度 8 到 128 個字元。')
+    expect(form.getByLabelText('確認新密碼')).toHaveAttribute('autocomplete', 'new-password')
+  })
+
+  it('closes the change-password dialog from the cancel button without sending anything', async () => {
+    let posts = 0
+    server.use(http.post('/api/auth/change-password', () => {
+      posts += 1
+      return new HttpResponse(null, { status: 204 })
+    }))
+    await openStaff({ teacher: true })
+    const form = await openDialog()
+    await userEvent.type(form.getByLabelText('目前密碼'), 'old-pass-123')
+    await userEvent.click(form.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(changeButton()).toHaveFocus()
+    expect(posts).toBe(0)
   })
 
   it('does not send an admin-only account back to the operations home', async () => {
@@ -249,6 +265,8 @@ describe('the account page for teachers and admins (Vedute layout)', () => {
     await openStaff({ teacher: true })
     const form = await fillPasswordDialog('old-pass-123', 'new-pass-456', 'new-pass-457')
     expect(await form.findByRole('alert')).toHaveTextContent('兩次輸入的新密碼不一致。')
+    expect(form.getByLabelText('確認新密碼')).toBeInvalid()
+    expect(form.getByLabelText('確認新密碼')).toHaveAccessibleDescription('兩次輸入的新密碼不一致。')
     expect(called).toBe(false)
   })
 
@@ -383,7 +401,6 @@ describe('the profile page for students (F-41.17 three tabs)', () => {
       title_pending: false,
       claim: '不應該扳動',
       stance: '義務論',
-      stage: 3,
       turn_count: 4,
       ended_at: '2026-11-10T08:00:00Z',
     },

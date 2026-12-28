@@ -55,6 +55,7 @@ pub(crate) fn clean_name(raw: &str, reserved: &[&str]) -> Result<String, ApiErro
     Ok(name.to_string())
 }
 
+/// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 pub(crate) fn clean_internal_url(
     raw: &str,
     schemes: &[&str],
@@ -76,7 +77,7 @@ pub(crate) fn clean_internal_url(
             "節點網址必須是內網位址或內部主機名稱",
         ));
     }
-    Ok(url.to_string())
+    Ok(parsed.into())
 }
 
 pub(crate) fn clean_status(raw: &str) -> Result<&'static str, ApiError> {

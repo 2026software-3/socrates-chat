@@ -6,9 +6,13 @@ use serde_json::{Value, json};
 
 use crate::ai::{ChatRole, ChatTurn, StructuredRequest};
 
-use super::super::{ProposalMode, Recommendation, RecommendationCategory, store::Source, trace};
+use super::super::{
+    ProposalMode, Recommendation, RecommendationCategory, knowledge, store::Source, trace,
+};
 use super::{
-    INVALID_OUTPUT, MAX_INPUT_BYTES, MAX_RECOMMENDATIONS, candidates::Candidate, matching::Proposal,
+    INVALID_OUTPUT, MAX_INPUT_BYTES, MAX_RECOMMENDATIONS,
+    candidates::{Candidate, source_mentions_title},
+    matching::{Proposal, author_matches, book_key, title_matches},
 };
 
 const CONTENT_LIMITS: [usize; 9] = [16000, 8000, 4000, 2000, 1000, 500, 250, 128, 0];
@@ -25,6 +29,8 @@ pub(super) enum Phase {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pick {
+    #[serde(default)]
+    pub(super) passage_ids: Vec<usize>,
     pub(super) score: u8,
     pub(super) id: String,
 }
@@ -32,12 +38,65 @@ pub(super) struct Pick {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Choices {
+    #[serde(default)]
+    pub(super) translation_ids: Vec<String>,
+    #[serde(default)]
+    pub(super) rejections: Vec<Rejection>,
     pub(super) picks: Vec<Pick>,
     #[serde(default)]
     pub(super) verified_ids: Vec<String>,
     pub(super) proposals: Vec<Proposal>,
     #[serde(default)]
     pub(super) content_requests: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Rejection {
+    pub(super) id: String,
+    pub(super) reason: String,
+}
+
+pub(super) const REASONS: &[&str] = &[
+    "identity_uncertain",
+    "author_conflict",
+    "different_work",
+    "derivative",
+    "low_relevance",
+    "duplicate",
+    "language_preference",
+    "rank_limit",
+];
+
+/// Proposals that may be looked up, and why any nomination was lost.
+#[derive(Default)]
+pub(super) struct Nominations {
+    pub(super) proposals: Vec<Proposal>,
+    pub(super) error: Option<&'static str>,
+}
+
+impl Nominations {
+    pub(super) fn failed(error: &'static str) -> Self {
+        Self {
+            proposals: Vec::new(),
+            error: Some(error),
+        }
+    }
+
+    /// Skip a proposal whose title or author may not leave for a book source.
+    pub(super) fn check(proposals: Vec<Proposal>) -> Self {
+        if proposals.len() > MAX_RECOMMENDATIONS {
+            return Self::failed(INVALID_OUTPUT);
+        }
+        let mut checked = Self::default();
+        for mut proposal in proposals {
+            proposal.drop_unusable_original();
+            match proposal.query() {
+                Ok(_) => checked.proposals.push(proposal),
+                Err(code) => checked.error = Some(code),
+            }
+        }
+        checked
+    }
 }
 
 #[derive(Deserialize)]
@@ -75,7 +134,7 @@ fn candidate_input(candidates: &[Candidate], content_limit: usize) -> Vec<Value>
             // All matching editions remain in the snapshot. Limit the material sent to the model
             // so a large catalog doesn't push out the discussion or saved summary.
             let edition = &candidate.editions[0];
-            json!({
+            let mut value = json!({
                 "id": i.to_string(),
                 "teacher_recommended": candidate.teacher_recommended,
                 "proposal": candidate.proposal,
@@ -95,9 +154,40 @@ fn candidate_input(candidates: &[Candidate], content_limit: usize) -> Vec<Value>
                 "web_content": candidate.web_content.iter().take(if content_limit == 0 { 0 } else { (content_limit / 1200).clamp(1, 5) }).map(|page| json!({
                     "title":page.title,"url":page.url,"snippet":excerpt(&page.snippet,content_limit)
                 })).collect::<Vec<_>>(),
-            })
+            });
+            if let Some(evidence) = &candidate.verification {
+                if let Some(title) = evidence["title"].as_str() {
+                    value["verified_title_matches"] = json!(title_matches(title, &edition.title));
+                }
+                if let Some((name, credit)) =
+                    evidence["author"].as_str().zip(edition.authors.as_deref())
+                {
+                    value["verified_author_matches"] = json!(
+                        author_matches(name, credit)
+                            || knowledge::attested_latin_author(credit, name)
+                            || knowledge::attested_latin_author(name, credit)
+                    );
+                }
+            }
+            if let Some(original) = candidate.proposal.as_ref().and_then(Proposal::original_work) {
+                value["original_title_in_source_description"] =
+                    json!(source_mentions_title(candidate, &book_key(&original.title)));
+            }
+            value
         })
         .collect()
+}
+
+pub(super) fn record_sizes(input: &Value) {
+    if !trace::enabled() {
+        return;
+    }
+    for c in input["candidates"].as_array().into_iter().flatten() {
+        trace::record(
+            "candidate_size",
+            json!({"phase":input["phase"],"id":c["id"],"description_bytes":c["description"].as_str().map_or(0,str::len),"candidate_bytes":c.to_string().len()}),
+        );
+    }
 }
 
 pub(super) fn discussion<'a>(source: &'a Source, turns: &[ChatTurn]) -> Context<'a> {
@@ -210,8 +300,9 @@ pub(super) fn make_request(
                 "content_requests": {"type":"array","maxItems":5,"items":{"type":"string"}},
                 "proposals": { "type": "array", "items": {
                     "type": "object", "additionalProperties": false,
-                    "properties": {"title": {"type":"string"}, "author": {"type":"string"}},
-                    "required": ["title", "author"]
+                    "properties": {"title": {"type":"string"}, "author": {"type":"string"},
+                        "original_title":{"type":["string","null"]},"original_author":{"type":["string","null"]}},
+                    "required": ["title", "author","original_title","original_author"]
                 }}
             },
             "required":["picks","proposals","content_requests","verified_ids"]
@@ -219,10 +310,129 @@ pub(super) fn make_request(
     })
 }
 
+// Select original passages, never an LLM paraphrase. Keep the mapping local to
+// this request: IDs restart at zero for each candidate and each provider batch.
+pub(super) fn passages(text: &str) -> Vec<&str> {
+    if text.len() < 1000 {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, ch) in text.char_indices() {
+        let end = i + ch.len_utf8();
+        if end - start >= 320
+            && (matches!(ch, '。' | '！' | '？' | '\n')
+                || (matches!(ch, '.' | '!' | '?') && text[end..].starts_with(char::is_whitespace)))
+        {
+            let part = text[start..end].trim();
+            if !part.is_empty() {
+                parts.push(part);
+            }
+            start = end;
+        }
+    }
+    let tail = text[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+pub(super) fn offer_passages(req: &mut StructuredRequest) -> Vec<Vec<String>> {
+    let max_input = MAX_INPUT_BYTES + req.input["context"]["dialogue"].to_string().len();
+    let mut spare = max_input.saturating_sub(req.input.to_string().len());
+    let mut offered = Vec::new();
+    for item in req.input["candidates"]
+        .as_array_mut()
+        .expect("candidate array")
+    {
+        let text = item["description"].as_str().unwrap_or_default();
+        let parts = passages(text);
+        if parts.len() < 2 {
+            offered.push(Vec::new());
+            continue;
+        }
+        let marked = json!(
+            parts
+                .iter()
+                .enumerate()
+                .map(|(id, s)| format!("[{id}] {s}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let cost = marked
+            .to_string()
+            .len()
+            .saturating_sub(item["description"].to_string().len());
+        if cost > spare {
+            offered.push(Vec::new());
+            continue;
+        }
+        spare -= cost;
+        offered.push(parts.into_iter().map(str::to_owned).collect());
+        item["description"] = marked;
+    }
+    if offered.iter().any(|v| !v.is_empty()) {
+        let pick = &mut req.schema["properties"]["picks"]["items"];
+        pick["properties"]["passage_ids"] =
+            json!({"type":"array","maxItems":3,"items":{"type":"integer","minimum":0}});
+        pick["required"]
+            .as_array_mut()
+            .expect("pick schema")
+            .push(json!("passage_ids"));
+        req.system.push_str("\nFor each pick with numbered [0], [1], ... description passages, select one to three passage_ids from that book that best support the eventual reading invitation. Preserve context and qualifications, favor substantive arguments over endorsements. Use [] for unnumbered descriptions or when shortening would mislead. Do not write reasons or copy text.");
+        trace::record(
+            "passage_input",
+            json!({"input_bytes":req.input.to_string().len(),"numbered":offered.iter().filter(|v|!v.is_empty()).count()}),
+        );
+    }
+    offered
+}
+
+pub(super) fn use_passages(
+    choices: &Choices,
+    offered: &[Vec<String>],
+    candidates: &mut [Candidate],
+) {
+    for pick in &choices.picks {
+        let Ok(index) = pick.id.parse::<usize>() else {
+            continue;
+        };
+        let Some(parts) = offered.get(index) else {
+            continue;
+        };
+        if parts.is_empty() || pick.id != index.to_string() {
+            continue;
+        }
+        let mut ids = pick.passage_ids.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() || ids.len() > 3 || ids.iter().any(|&i| i >= parts.len()) {
+            continue;
+        }
+        let selected = ids
+            .iter()
+            .map(|&i| parts[i].as_str())
+            .collect::<Vec<_>>()
+            .join("\n…\n");
+        let description = &mut candidates[index].editions[0].description;
+        if let Some(full) = description
+            && selected.len() < full.len()
+            && ids.len() < parts.len()
+        {
+            trace::record(
+                "writing_passages",
+                json!({"id":index,"selected":ids.len(),"original_bytes":full.len(),"selected_bytes":selected.len()}),
+            );
+            *full = selected;
+        }
+    }
+}
+
 pub(super) fn materialize(
     choices: Choices,
     candidates: &[Candidate],
-) -> Result<(Vec<Recommendation>, Vec<Proposal>), &'static str> {
+) -> Result<(Vec<Recommendation>, Nominations), &'static str> {
     if choices.content_requests.len() > MAX_RECOMMENDATIONS {
         return Err(INVALID_OUTPUT);
     }
@@ -257,6 +467,8 @@ pub(super) fn materialize(
         let candidate = &candidates[index];
         results.push(Recommendation {
             score: pick.score,
+            translation_bonus: candidate.proposal.is_some()
+                && choices.translation_ids.contains(&pick.id),
             work_id: candidate.work_id,
             source: candidate.category,
             teacher_recommended: candidate.teacher_recommended,
@@ -271,13 +483,7 @@ pub(super) fn materialize(
         return Err(INVALID_OUTPUT);
     }
     results.retain(|book| book.score >= 60);
-    if choices.proposals.len() > MAX_RECOMMENDATIONS {
-        return Err(INVALID_OUTPUT);
-    }
-    for proposal in &choices.proposals {
-        proposal.query()?;
-    }
-    Ok((results, choices.proposals))
+    Ok((results, Nominations::check(choices.proposals)))
 }
 
 pub(super) fn writing_request(

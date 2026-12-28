@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::books::{collapse_lower, sources::BookCandidate};
 
-use super::super::{trace, verification::Resolution};
+use super::super::{knowledge, trace, verification::Resolution};
 use super::INVALID_OUTPUT;
 
 /// Lowercased alphanumeric characters only, for comparing titles and authors.
@@ -65,16 +65,23 @@ pub(super) fn native_language_matches(value: &str, language: &str) -> bool {
     aliases.contains(&code.as_str()) || prefix.is_some_and(|prefix| code.starts_with(prefix))
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::books::recommendations) struct Proposal {
     pub(in crate::books::recommendations) title: String,
     pub(in crate::books::recommendations) author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::books::recommendations) original_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::books::recommendations) original_author: Option<String>,
+    // A model cannot opt itself into the server's translation lookup path.
+    #[serde(skip)]
+    pub(in crate::books::recommendations) translation_lookup: bool,
 }
 
 // Only matching uses the shortened form. The full source title is always preserved
 // in the AI input and snapshot, including annotations that may identify a derivative.
-fn book_key(value: &str) -> String {
+pub(super) fn book_key(value: &str) -> String {
     normalized(&hanconv::t2s(value)).replace('觧', "解")
 }
 
@@ -119,16 +126,67 @@ fn edition_title(value: &str, from_api: bool) -> &str {
     title
 }
 
+fn main_title(title: &str) -> String {
+    let main = edition_title(title, true)
+        .split([':', '：'])
+        .next()
+        .unwrap_or_default();
+    book_key(main).replace('硏', "研")
+}
+
+// Only exclude explicit guide labels attached to the proposed title. A
+// book whose own title includes "analysis" or "guide" is still eligible.
+pub(in crate::books::recommendations) fn derivative(proposed: &str, actual: &str) -> bool {
+    let target = main_title(proposed);
+    let title = book_key(actual).replace('硏', "研");
+    if target.is_empty() || !title.contains(&target) || title == book_key(proposed) {
+        return false;
+    }
+    let original = book_key(proposed);
+    // "研究" is itself part of many published titles. Only drop explicit
+    // studies of the queried title, not arbitrary words containing it.
+    if !original.ends_with("研究")
+        && (title == format!("{target}研究") || title == format!("{target}之研究"))
+    {
+        return true;
+    }
+    [
+        "入门",
+        "解说",
+        "评析",
+        "讲解",
+        "研究导论",
+        "研究指南",
+        "introduction to",
+        "commentary on",
+        "introducción a",
+        "comentario sobre",
+        "解析",
+        "导读",
+        "摘要",
+        "读书指南",
+        "study guide",
+        "summary of",
+        "guía de estudio",
+        "resumen de",
+    ]
+    .iter()
+    .any(|label| {
+        let marker = book_key(label);
+        !original.contains(&marker)
+            && (title.starts_with(&marker)
+                || title
+                    .strip_prefix(&target)
+                    .is_some_and(|suffix| suffix.starts_with(&marker))
+                || title.ends_with(&marker))
+    })
+}
+
 // Search metadata is only a hint. Keep partial and reordered titles for
 // authoritative volume lookup. Never use the search language as a veto.
 pub(in crate::books) fn possible_search_title(proposed: &str, actual: &str) -> bool {
-    fn main_title(s: &str) -> String {
-        book_key(
-            edition_title(s, true)
-                .split([':', '：'])
-                .next()
-                .unwrap_or_default(),
-        )
+    if derivative(proposed, actual) {
+        return false;
     }
     let a = main_title(proposed);
     let b = main_title(actual);
@@ -160,7 +218,7 @@ pub(in crate::books::recommendations) fn title_matches(proposed: &str, actual: &
             || (actual.trim().ends_with('】') && (left, a) == parts(actual, false)))
 }
 
-fn authors(s: &str) -> Vec<String> {
+pub(super) fn authors(s: &str) -> Vec<String> {
     let mut names = Vec::new();
     for item in s.split([';', '；', '、', '/', '／', '|', '｜', ',', '，']) {
         let item = item.trim();
@@ -219,6 +277,130 @@ pub(in crate::books::recommendations) fn abbreviated_author(proposed: &str, actu
     key.chars().count() >= 2 && authors(actual).contains(&key)
 }
 
+// These hints admit a candidate to a batched review only. Never turn a
+// transliteration guess into a verified author or skip the web identity check.
+pub(in crate::books::recommendations) fn translated_candidate(
+    proposal: &Proposal,
+    book: &BookCandidate,
+) -> bool {
+    let Some(names) = book.authors.as_deref() else {
+        return false;
+    };
+    let title = main_title(&proposal.title);
+    let alternate_label = book
+        .title
+        .strip_prefix(proposal.title.trim())
+        .is_some_and(|suffix| {
+            suffix.starts_with(char::is_whitespace)
+                && suffix.contains("台文版")
+                && !suffix.contains("有聲書")
+                && suffix.split(['(', '（']).next().is_some_and(|romanized| {
+                    romanized.chars().any(char::is_alphabetic)
+                        && romanized.chars().all(|c| {
+                            c.is_whitespace() || c == '-' || (c.is_alphabetic() && c <= '\u{024f}')
+                        })
+                })
+        });
+    if title.is_empty()
+        || (!alternate_label && title != main_title(&book.title))
+        || derivative(&proposal.title, &book.title)
+    {
+        return false;
+    }
+    let proposed = &proposal.author;
+    if knowledge::attested_latin_author(names, proposed)
+        || knowledge::local_credit(names).is_some_and(|local| author_matches(proposed, local))
+        || proposal.original_author.as_ref().is_some_and(|author| {
+            author_matches(author, names)
+                || abbreviated_author(author, names)
+                || knowledge::attested_latin_author(names, author)
+        })
+    {
+        return true;
+    }
+    let full_name = |s: &str| s.contains(['·', '・', '•', '．', '‧']);
+    let han = |s: &str| !s.is_empty() && s.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'));
+    let latin = |s: &str| {
+        s.split_whitespace().count() >= 2
+            && s.chars().all(|c| {
+                c.is_alphabetic() && c <= '\u{024f}'
+                    || matches!(c, ' ' | '.' | '-' | '＇' | '’' | '\'')
+            })
+    };
+    if authors(proposed).is_empty()
+        || proposed.contains([';', '；', '、', '/', '／', '|', '｜', ',', '，'])
+    {
+        return false;
+    }
+    let author = book_key(proposed);
+    let surname = proposed
+        .rsplit(['·', '・', '•', '．', '‧'])
+        .next()
+        .map(book_key)
+        .unwrap_or_default();
+    for credit in names.split([';', '；', '、', '/', '／', '|', '｜']) {
+        let credit = credit.trim();
+        if authors(credit).is_empty() {
+            break;
+        }
+        let credit = match credit.split_once([':', '：']) {
+            Some(("作者" | "原著" | "著者" | "原作者" | "author", name)) => name.trim(),
+            Some(_) => break,
+            None => credit,
+        };
+        if credit.contains([',', '，']) {
+            continue;
+        }
+        let name = knowledge::local_credit(credit).unwrap_or(credit);
+        if abbreviated_author(name, proposed) || abbreviated_author(proposed, name) {
+            return true;
+        }
+        let key = book_key(name);
+        // Keep the complete given name and surname. Middle-name translations
+        // can vary, e.g. 斯圖亞特 / 史都華. This is never an exact match.
+        let parts = |s: &str| {
+            s.split(['·', '・', '•', '．', '‧'])
+                .map(book_key)
+                .collect::<Vec<_>>()
+        };
+        let (left, right) = (parts(proposed), parts(name));
+        if left.len() >= 2
+            && right.len() >= 2
+            && (left.len() >= 3 || right.len() >= 3)
+            && !left[0].is_empty()
+            && left.first() == right.first()
+            && left.last() == right.last()
+            && surname.chars().count() >= 2
+            && han(&author)
+            && han(&key)
+        {
+            return true;
+        }
+        if (han(&author) && full_name(proposed) && latin(name))
+            || (latin(proposed) && full_name(name) && han(&key))
+        {
+            return true;
+        }
+        // Regional transliterations such as 休謨/休姆 and 梅青格/梅辛格.
+        if full_name(proposed)
+            && han(&surname)
+            && han(&key)
+            && surname.chars().count() >= 2
+            && surname.chars().count() == key.chars().count()
+            && surname.chars().next() == key.chars().next()
+            && surname
+                .chars()
+                .zip(key.chars())
+                .filter(|(a, b)| a != b)
+                .count()
+                == 1
+        {
+            return true;
+        }
+    }
+    false
+}
+
 // Only send checked public metadata. Keep the original order and deduplicate
 // identical strings (e.g. a title with the same spelling in both scripts).
 pub(super) fn lookup_queries(
@@ -263,6 +445,7 @@ pub(super) fn lookup_queries(
             || (Proposal {
                 title: clean.into(),
                 author: original.author.clone(),
+                ..Default::default()
             })
             .query_issue()
             .is_some()
@@ -274,32 +457,81 @@ pub(super) fn lookup_queries(
             queries.push(query);
         }
     }
+    // Spend extra calls only after localized queries have no viable edition.
+    if let Some(author) = &original.original_author {
+        for title in std::iter::once(&original.title).chain(original.original_title.iter()) {
+            let query = Proposal {
+                title: title.clone(),
+                author: author.clone(),
+                ..Default::default()
+            }
+            .query()?;
+            if !queries.iter().any(|q| key(q) == key(&query)) {
+                queries.push(query);
+            }
+        }
+    }
     Ok(queries)
 }
 
+/// Why a public book name may not be sent to a book source.
+fn outbound_issue(value: &str, limit: usize) -> Option<&'static str> {
+    if value.trim().is_empty() {
+        Some("empty")
+    } else if value.chars().count() > limit {
+        Some("too_long")
+    } else if value.chars().any(char::is_control) {
+        Some("control")
+    } else if value.contains("://") {
+        Some("url")
+    } else if value.contains('@') {
+        Some("at_sign")
+    } else if value.contains(['[', ']']) {
+        Some("brackets")
+    } else if value.contains(['/', '\\']) {
+        Some("slash")
+    } else if crate::ai::pii::mask(value.to_owned()) != value {
+        Some("pii")
+    } else {
+        None
+    }
+}
+
 impl Proposal {
-    fn query_issue(&self) -> Option<(&'static str, &'static str)> {
-        for (field, value, limit) in [("title", &self.title, 240), ("author", &self.author, 120)] {
-            let reason = if value.trim().is_empty() {
-                "empty"
-            } else if value.chars().count() > limit {
-                "too_long"
-            } else if value.chars().any(char::is_control) {
-                "control"
-            } else if value.contains("://") {
-                "url"
-            } else if value.contains('@') {
-                "at_sign"
-            } else if value.contains(['[', ']']) {
-                "brackets"
-            } else if value.contains(['/', '\\']) {
-                "slash"
-            } else if crate::ai::pii::mask(value.clone()) != *value {
-                "pii"
-            } else {
-                continue;
-            };
-            return Some((field, reason));
+    /// The original names are optional hints, so a bad one counts as unknown.
+    pub(super) fn drop_unusable_original(&mut self) {
+        for (field, value, limit) in [
+            ("original_title", &mut self.original_title, 240),
+            ("original_author", &mut self.original_author, 120),
+        ] {
+            if let Some(reason) = value.as_deref().and_then(|v| outbound_issue(v, limit)) {
+                trace::record(
+                    "original_name_dropped",
+                    json!({"field":field,"reason":reason}),
+                );
+                *value = None;
+            }
+        }
+    }
+
+    pub(in crate::books::recommendations) fn original_work(&self) -> Option<Self> {
+        Some(Self {
+            title: self.original_title.clone()?,
+            author: self.original_author.clone()?,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn query_issue(&self) -> Option<(&'static str, &'static str)> {
+        for (field, value, limit) in [
+            ("title", Some(&self.title), 240),
+            ("author", Some(&self.author), 120),
+            ("original_title", self.original_title.as_ref(), 240),
+            ("original_author", self.original_author.as_ref(), 120),
+        ] {
+            if let Some(reason) = value.and_then(|v| outbound_issue(v, limit)) {
+                return Some((field, reason));
+            }
         }
         None
     }

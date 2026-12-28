@@ -355,17 +355,30 @@ fn key_status(result: &ResultBody) -> Option<KeyStatus> {
     }
 }
 
+async fn timed_send(
+    request: &reqwest::RequestBuilder,
+    service: &'static str,
+    operation: &'static str,
+    key: &str,
+) -> (ResultBody, Option<Duration>) {
+    let timer = super::recommendations::trace::Timer::request(service, operation);
+    let result = send(request, service, key).await;
+    timer.finish(result.0.is_ok());
+    result
+}
+
 pub(super) async fn lookup(
     request: reqwest::RequestBuilder,
     service: &'static str,
-    operation: &str,
+    operation: &'static str,
     env: Option<&str>,
     backup: Option<&str>,
 ) -> ResultBody {
     let mut last = Err((None, Failure::InvalidKey));
     for teacher in [true, false] {
         for attempt in attempts(service, teacher) {
-            let (response, retry) = send(&request, service, attempt.secret()).await;
+            let (response, retry) =
+                timed_send(&request, service, operation, attempt.secret()).await;
             let status = key_status(&response);
             attempt.finish(operation, status, retry).await;
             if response.is_ok() || status.is_none() {
@@ -377,12 +390,12 @@ pub(super) async fn lookup(
     let Some(key) = env.filter(|k| !k.trim().is_empty()) else {
         return last;
     };
-    let (response, _) = send(&request, service, key).await;
+    let (response, _) = timed_send(&request, service, operation, key).await;
     if service == BRAVE
         && matches!(response, Err((_, Failure::QuotaExceeded)))
         && let Some(second) = backup
     {
-        return send(&request, service, second).await.0;
+        return timed_send(&request, service, operation, second).await.0;
     }
     response
 }

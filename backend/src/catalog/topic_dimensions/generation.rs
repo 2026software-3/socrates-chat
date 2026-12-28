@@ -51,7 +51,10 @@ pub(super) async fn run_generation(state: AppState, job: Uuid, id: Uuid, languag
         "topic_dimensions",
         async {
             let job_metric = state.metrics.track_background_job("topic_dimensions");
-            let _ = job_store::mark_running(&state.pool, job).await;
+            if !job_store::try_start(&state.pool, job).await {
+                job_metric.finish("failed");
+                return;
+            }
             let outcome = match generate_inner(&state, id, &language).await {
                 Ok(false) => Err("ai_unavailable"),
                 Err(error) => {
@@ -237,7 +240,6 @@ async fn backfill_translations(
     {
         return Ok(false);
     }
-    // 原文欄位就是自己，不需要翻譯
     current
         .dimensions_pending_languages
         .retain(|lang| lang != source);

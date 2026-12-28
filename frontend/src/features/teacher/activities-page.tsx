@@ -284,7 +284,7 @@ function ActivityRow({
   return (
     <DirectoryRow
       tone={tone}
-      stamp={<Stamp prefix="ACTVM" numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
+      stamp={<Stamp prefix="ΠΡΑΞ." numeral={numeral} tone={tone === 'active' ? 'aerugo' : tone === 'draft' ? 'ochra' : 'paper'} />}
       title={href ? (
         <Link to={href} className="vedute-title-link wrap-anywhere">
           {title}
@@ -299,7 +299,7 @@ function ActivityRow({
       meta={(
         <>
           {schedule ? <Meta variant="bibliographic" icon={CalendarClock} value={schedule} /> : null}
-          {/* 草稿還沒發布，學生不可能參與，整項不顯示（2026-12-25 需求方決定） */}
+          {/* 草稿整項不顯示（2026-12-25 需求方決定） */}
           {activity.status === 'draft' ? null : <Participation activity={activity} />}
           {/* Figma 的列只有截止與參與；題目與說明是既有功能（F-29.1），收成一行 Data/Meta 與一行小字保留 */}
           {activity.topic_ids.length > 0 ? (

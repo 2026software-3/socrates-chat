@@ -4,9 +4,12 @@ mod pipeline;
 mod prompts;
 
 pub(super) use candidates::Candidate;
+#[cfg(test)]
+pub(super) use candidates::external_candidates;
 pub(in crate::books) use matching::possible_search_title;
 pub(super) use matching::{
-    Proposal, abbreviated_author, language_codes, language_matches, normalized, title_matches,
+    Proposal, abbreviated_author, derivative, language_codes, language_matches, normalized,
+    title_matches, translated_candidate,
 };
 pub(super) use pipeline::generate;
 
@@ -25,8 +28,8 @@ use {
     candidates::{finalize, writing_candidates},
     matching::{author_matches, lookup_queries},
     prompts::{
-        Choices, Invitation, PROMPT, Phase, Written, apply_writing, make_request, materialize,
-        writing_request,
+        Choices, Invitation, Nominations, PROMPT, Phase, Written, apply_writing, make_request,
+        materialize, passages, use_passages, writing_request,
     },
     serde_json::{Value, json},
     tokio::time::timeout,

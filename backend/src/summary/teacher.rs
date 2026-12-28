@@ -24,6 +24,64 @@ use crate::{
     },
 };
 
+#[derive(Serialize, FromRow, utoipa::ToSchema)]
+pub(crate) struct TeacherInsights {
+    conversation_id: Uuid,
+    /// missing、pending、failed 或 ready。只有 ready 有總結內容。
+    status: String,
+    /// 學生的主要立場
+    stance: Option<String>,
+    /// 支持立場的核心理由
+    reasons: Option<String>,
+    /// 最終主張，舊總結可能沒有
+    claim: Option<String>,
+}
+
+/// 教師只讀自己教室的已結束活動對話。總結與原文分開讀取，互不影響。
+#[utoipa::path(
+    get,
+    path = "/api/summaries/{id}/insights",
+    tag = "summaries",
+    summary = "讀取單場已結束活動對話的立場、理由與主張",
+    params(("id" = Uuid, Path, description = "對話 ID")),
+    responses(
+        (status = 200, description = "已保存的總結，管理者的敏感欄位以 message 遮蔽", body = TeacherInsights),
+        crate::error::CommonErrors
+    )
+)]
+pub(crate) async fn teacher_insights(
+    RequireTeacher(cu): RequireTeacher,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    // 只取教師總結列表已有的欄位。管理者（含兼任教師）在資料庫端即遮蔽。
+    let summary: TeacherInsights = sqlx::query_as(
+        "SELECT c.id AS conversation_id, COALESCE(s.status, 'missing') AS status,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.stance END AS stance,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.reasons END AS reasons,
+                CASE WHEN s.status IS DISTINCT FROM 'ready' THEN NULL
+                     WHEN $2 THEN $4 ELSE s.claim END AS claim
+         FROM conversations c
+         JOIN classrooms cl ON cl.id = c.classroom_id AND ($2 OR cl.created_by = $3)
+         LEFT JOIN summaries s ON s.conversation_id = c.id
+         WHERE c.id = $1 AND c.activity_id IS NOT NULL
+           AND c.status = 'ended' AND c.ended_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(cu.roles.admin)
+    .bind(cu.user.id)
+    .bind(MASKED)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(summary),
+    ))
+}
+
 #[derive(Debug, Serialize, FromRow, utoipa::ToSchema)]
 pub(crate) struct SummaryRow {
     conversation_id: Uuid,
@@ -68,7 +126,7 @@ pub struct SummaryTranslation {
 ///
 /// 翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，
 /// 切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。
-/// 已有進行中的同一翻譯時回 202 與那一筆工作（此端點的 200 是譯文，所以不用 200）。
+/// 已有進行中的同一翻譯時回 202 與那一筆工作。
 #[utoipa::path(
     post,
     path = "/api/summaries/{id}/translation",
@@ -201,7 +259,11 @@ async fn run_translation(state: AppState, task: TranslateTask) {
         "summary_translation",
         async {
             let job_metric = state.metrics.track_background_job("summary_translation");
-            let _ = job_store::mark_running(&state.pool, task.job).await;
+            if !job_store::try_start(&state.pool, task.job).await {
+                state.translation_limit.refund(task.user, task.slot);
+                job_metric.finish("failed");
+                return;
+            }
             let outcome = translate_and_store(&state, &task).await;
             let status = if outcome.is_ok() { "ok" } else { "failed" };
             let finished = match outcome {

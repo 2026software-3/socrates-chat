@@ -26,8 +26,7 @@ use crate::{
 
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// 改用 `Config::long_request_timeout` 的路由。SSE 路由不在此列：AI 回覆在背景工作產生，
-/// 標頭之前只有讀取 JSON body 與資料庫查詢，標頭送出後串流不受逾時影響。
+/// 改用 `Config::long_request_timeout` 的路由。SSE 路由不在此列。
 pub const LONG_RUNNING_ROUTES: [&str; 14] = [
     "/api/books/search",
     "/api/books/{id}/editions",
@@ -45,7 +44,7 @@ pub const LONG_RUNNING_ROUTES: [&str; 14] = [
     "/api/admin/system-ai/keys/{id}/test",
 ];
 
-/// 比一個 TCP 封包還小的回應，壓縮省不到往返。
+/// 小於這個大小的回應不壓縮。
 const COMPRESS_MIN_BYTES: u64 = 1024;
 
 /// 一般頁面（SPA 與 API）的 CSP：只允許同源資源。樣式需 `'unsafe-inline'`（sonner、Radix 在執行期插入 `<style>`，
@@ -67,11 +66,11 @@ form-action 'self'";
 const PERMISSIONS_POLICY: &str = "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), \
 serial=(), hid=(), midi=(), display-capture=(), accelerometer=(), gyroscope=(), magnetometer=()";
 
-/// HSTS 一年。不加 `includeSubDomains`／`preload`：網域可能是共用的（例如 Tailscale 的 ts.net）。
+/// HSTS 一年。
 const HSTS: &str = "max-age=31536000";
 
-/// 只壓縮列出的文字類型：SSE 壓縮後會被緩衝，逐字輸出就不即時。
-/// `no-store` 的回應可能含一次性密碼等機密，不壓縮，避免由壓縮後的長度推測內容（BREACH）。
+/// 只壓縮列出的文字類型。
+/// `no-store` 的回應不壓縮。
 fn is_compressible(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
     let is_text = headers.get(header::CONTENT_TYPE).is_some_and(|value| {
         ["application/json", "text/html", "text/javascript"]

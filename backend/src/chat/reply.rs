@@ -184,7 +184,7 @@ fn spawn_stream(
                             released = done.released;
                             done.event
                         }
-                        // 沒有得到回覆：不扣額度，AI 當機時的重試不該把學生鎖在外面
+                        // 沒有得到回覆：不扣額度
                         Some(Ok(Err(error))) => {
                             state.refund_ai(user, slot);
                             error
@@ -352,6 +352,12 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
             if let Some(closing) = crate::exploration_store::closing_guard(context) {
                 req.system.push_str(&closing);
             }
+            // v2 以前的提示建立的對話照原文字
+            if crate::exploration_store::has_turn_state(context)
+                && let Some(note) = crate::chat::opening::note(conv.id, &conv.guiding_questions)
+            {
+                req.system.push_str(&note);
+            }
             if structured {
                 req.system = crate::exploration_store::structured_transport(&req.system);
             }
@@ -463,8 +469,7 @@ async fn generate(
             return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
         }
     };
-    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件，不靠提示詞要求模型寫分隔標記
-    // （staging 實測約四分之一的回覆漏寫，那一回合就記不到題型與提問維度）。其餘情況沿用分隔標記格式。
+    // 維度對話且供應商能用 JSON schema 強制格式時，回覆是一個 JSON 物件。其餘情況沿用分隔標記格式。
     // 動態維度對話也一樣：回覆是 `reply` 排第一的 JSON 物件，邊收邊顯示（策略模式另有自己的緩衝結構化輸出，不在此列）。
     let mut structured = route.ai.supports_structured_chat()
         && if exploration.is_some() {
@@ -630,7 +635,6 @@ async fn generate(
                 json!({
                     "message_id": saved.message_id,
                     "question_type": saved.question_type,
-                    "stage": saved.stage,
                     "suggest_end": saved.suggest_end,
                     "ended": saved.ended,
                 }),
@@ -674,7 +678,6 @@ async fn reply_off_topic(
             json!({
                 "message_id": message_id,
                 "question_type": null,
-                "stage": conv.stage,
                 "suggest_end": suggest_end,
                 "ended": false,
             }),

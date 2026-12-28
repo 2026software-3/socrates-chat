@@ -1,4 +1,5 @@
 pub mod dimension_dialogue;
+pub mod opening;
 pub mod reply;
 mod turns;
 
@@ -59,6 +60,9 @@ pub struct Conversation {
     pub description: String,
     pub language: String,
     pub status: String,
+    /// 三階段對話目前的追問階段：給 AI 提示與回退用，不隨 API 輸出
+    #[serde(skip)]
+    #[schema(ignore)]
     pub stage: i16,
     pub turn_count: i32,
     pub converge_ready: bool,
@@ -118,7 +122,7 @@ macro_rules! conversation_columns {
     };
 }
 
-/// 列表與單場共用的欄位；不讀題目的引導問題（列表不輸出，省掉每列一次子查詢）。
+/// 列表與單場共用的欄位；不讀題目的引導問題。
 macro_rules! conversation_select {
     ($tail:literal) => {
         concat!(

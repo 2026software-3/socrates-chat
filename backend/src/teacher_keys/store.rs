@@ -166,14 +166,16 @@ impl fmt::Debug for UsableKey {
 
 #[derive(Debug)]
 pub enum AddError {
-    /// 這把 key 已被綁定（不論哪位教師、哪個供應商）。
+    /// 這把 key 已被系統或某位教師綁定（不論哪個供應商）。
     Duplicate,
     Db(sqlx::Error),
 }
 
 impl From<sqlx::Error> for AddError {
     fn from(e: sqlx::Error) -> Self {
-        if crate::error::is_unique_violation(&e, Some("teacher_api_keys_fingerprint_key")) {
+        if crate::error::is_unique_violation(&e, Some("teacher_api_keys_fingerprint_key"))
+            || crate::error::is_unique_violation(&e, Some("system_api_keys_fingerprint_key"))
+        {
             Self::Duplicate
         } else {
             Self::Db(e)

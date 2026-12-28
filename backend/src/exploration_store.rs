@@ -101,7 +101,7 @@ pub async fn initialize_assigned(
     state.strategy = strategy.map(crate::exploration_strategy::State::new);
     state.strategy_ab = assignment;
     sqlx::query("INSERT INTO exploration_states (conversation_id,mode,rule_version,parameter_version,prompt_version,state) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(id).bind(if local {"local_active"} else {"shadow"})
+        .bind(id).bind(if local {"dynamic"} else {"shadow"})
         .bind(if local {local_rule_version(&state)} else {RULE_VERSION}).bind(&parameters.version)
         .bind(if state.strategy.is_some() {crate::exploration_strategy::PROMPT_VERSION} else if local {LOCAL_PROMPT_VERSION} else {PROMPT_VERSION}).bind(Json(state)).execute(&mut **tx).await?;
     Ok(())
@@ -123,7 +123,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
             s.prompt_version, s.rule_version
          FROM exploration_states s JOIN LATERAL
             (SELECT id, content FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq DESC LIMIT 1) m ON true
-         WHERE s.conversation_id=$1 AND ((s.mode='shadow' AND s.rule_version=$2 AND s.prompt_version=$3) OR s.mode='local_active')")
+         WHERE s.conversation_id=$1 AND ((s.mode='shadow' AND s.rule_version=$2 AND s.prompt_version=$3) OR s.mode='dynamic')")
         .bind(id).bind(RULE_VERSION).bind(PROMPT_VERSION).fetch_optional(pool).await?;
     let Some((
         Json(registry),
@@ -166,8 +166,7 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
             "unsupported local exploration version".into(),
         ));
     }
-    // 動態維度：前端文字已完整顯示，學生看得到問題，語音被打斷不讓這一回合作廢
-    // （同 2026-12-06 維度模式的決定；staging 2026-12-10 實測打斷讓 15 回合作廢）。影子模式維持原規則。
+    // 動態維度：語音被打斷不讓這一回合作廢。影子模式維持原規則。
     let previous_question_heard = previous_question_heard || registry.local_autonomy;
     Ok(Some(Context {
         registry,
@@ -611,6 +610,11 @@ pub fn attach_turn_state(req: &mut crate::ai::AiRequest, turn_state: &str, tag: 
         last.content
             .push_str(&crate::chat::dimension_dialogue::wrap_note(tag, turn_state));
     }
+}
+
+/// 這場對話的提示是否為系統提示整場不變的版本（v3 起）；更舊的對話照原文字，不加新內容。
+pub fn has_turn_state(context: &Context) -> bool {
+    separates_turn_state(&context.prompt_version)
 }
 
 /// 動態維度的完整提示文字，依模型讀到的順序。v3 起實際送出時分成兩處，見 [`local_prompt_parts`]。新對話用 `exploration_socratic`；改版前建立的對話照原提示（`legacy_prompt`）。

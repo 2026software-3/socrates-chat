@@ -135,6 +135,13 @@ pub trait BookSource: Send + Sync {
             .await
             .map(GoogleBatch::complete)
     }
+    async fn first_google_for_author(
+        &self,
+        query: &str,
+        _author: &str,
+    ) -> Result<GoogleBatch, BookSourceError> {
+        self.first_google_batch(query).await
+    }
     async fn remaining_google_details(
         &self,
         _tail: GoogleTail,
@@ -214,6 +221,17 @@ impl HttpBookSource {
             }
             *last = Some(tokio::time::Instant::now());
         }
+        let timer = super::recommendations::trace::Timer::request("open_library", "lookup");
+        let result = self.read_json(request, provider).await;
+        timer.finish(result.is_ok());
+        result
+    }
+
+    async fn read_json(
+        &self,
+        request: reqwest::RequestBuilder,
+        provider: BookProvider,
+    ) -> Result<Value, BookSourceError> {
         let response = request
             .timeout(self.provider_timeout)
             .send()
@@ -254,7 +272,7 @@ impl HttpBookSource {
         }
 
         let found: Vec<_> = self
-            .google_batch(query, 5, 1)
+            .google_batch(query, 5, 1, None)
             .await?
             .books
             .into_iter()
@@ -316,7 +334,16 @@ impl BookSource for HttpBookSource {
     }
 
     async fn first_google_batch(&self, query: &str) -> Result<GoogleBatch, BookSourceError> {
-        self.google_batch(query, 2, DETAIL_CONCURRENCY).await
+        self.google_batch(query, 2, DETAIL_CONCURRENCY, None).await
+    }
+
+    async fn first_google_for_author(
+        &self,
+        query: &str,
+        author: &str,
+    ) -> Result<GoogleBatch, BookSourceError> {
+        self.google_batch(query, 2, DETAIL_CONCURRENCY, Some(author))
+            .await
     }
 
     async fn remaining_google_details(
@@ -338,7 +365,7 @@ impl BookSource for HttpBookSource {
     ) -> Result<Vec<RecommendationEdition>, BookSourceError> {
         match source {
             RecommendationSource::GoogleBooks => self
-                .google_batch(query, 5, DETAIL_CONCURRENCY)
+                .google_batch(query, 5, DETAIL_CONCURRENCY, None)
                 .await
                 .map(|batch| batch.books),
             RecommendationSource::OpenLibrary => self.openlibrary_with_budget(query, true).await,

@@ -12,7 +12,6 @@ export function makeConversation(overrides: Partial<Conversation> = {}): Convers
     description: '合成描述：該不該扳動拉桿？',
     language: 'zh-TW',
     status: 'active',
-    stage: 1,
     turn_count: 3,
     converge_ready: false,
     created_at: '2026-03-05T08:00:00Z',

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | **B**：`vad`、`turn_detection` 併進 cascade 程序 | 閒置記憶體約減半，斷句與打斷行為不變，延遲沒有變慢 | **已寫進 `docker/cascade/launch.yaml`，預設生效** |
 | **C**：Whisper 改跑 NVIDIA GPU | 辨識延遲降為約 1/5，字錯率沒變差；GPU 顯存多約 420 MiB，容器記憶體沒有省 | 可選，疊 `docker-compose.whisper-gpu.yml` |
-| **A**：每個後端一個 cascade 容器，共用 tts、whisper、adapter | 兩個後端各一場同時進行，互不干擾；重啟其中一個不影響另一個 | 可選，疊 `docker-compose.cascade-2.yml`（含 E：記憶體上限 2g） |
+| **A**：每個後端一個 cascade 容器，共用 tts、whisper、adapter | 兩個後端各一場同時進行，互不干擾；重啟其中一個不影響另一個 | 原為可選疊加 `docker-compose.cascade-2.yml`（含 E：記憶體上限 2g）；已隨 `sglang-omni` 移除 |
 | D：`MALLOC_ARENA_MAX=2` | 匿名記憶體沒有變化（1209 → 1202 MB） | 不採用 |
 | F：Kokoro 的 allocator 設定 | 沒做。要重啟正在服務的 TTS 容器，預期只省 40 到 100 MiB | 未驗證 |
 | G、H、I：換 Kokoro 精度或量化、Whisper 換 base | 沒做。會改變語音品質，Kokoro ONNX 還要新增依賴 | 需要規格決策（見 [cascade-voice-spike.md](cascade-voice-spike.md) 的「正式聲音與模型」、[whisper-base-stt-perf.md](whisper-base-stt-perf.md)） |
@@ -16,7 +16,7 @@
 ## 量測環境與方法
 
 - 筆電：RTX 4050 Laptop（6 GB 顯存）、Docker Desktop 的 WSL VM 16 GB。映像 `socrates-cascade:latest`（sglang-omni 0.2.0 加 `patch_dialog.py`）。
-- 假 LLM 取代後端的內部端點，把 OpenAI 的延遲隔開；學生的聲音由同一個 TTS 合成。工具與用法在 [`scripts/cascade-bench/`](../../scripts/cascade-bench/README.md)。
+- 假 LLM 取代後端的內部端點，把 OpenAI 的延遲隔開；學生的聲音由同一個 TTS 合成（原量測工具 `scripts/cascade-bench/` 已隨 `sglang-omni` 移除）。
 - 每個變體都用「剛啟動後等 30 秒」的同一個時間點量閒置。延遲比較用**成對交錯**（兩個 cascade 同時待命、輪流跑），並用事件互相相減的間隔，不用絕對時間（理由見該 README）。
 - 記憶體看容器內各程序的匿名記憶體（`RssAnon`）。`docker stats` 的數字含可回收的檔案快取，會比匿名記憶體高、而且會波動。
 - TTS 與 Whisper 是筆電上正在服務 staging 的那組，測試期間共用。

@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use crate::error::ApiError;
 
 /// PostgreSQL 的 timestamptz 最早能存的時間：西元前 4714 年 11 月 24 日 00:00 UTC（格里曆）。
-/// 晚的一端不必檢查：chrono 能表示的最晚時間仍在資料庫範圍內。
 const EARLIEST_DB_TIMESTAMP: i64 = -210_866_803_200;
 
 /// 資料庫存得下的時間。查詢條件與游標的時間都用這個型別，超出範圍的值在解析時就被拒絕。

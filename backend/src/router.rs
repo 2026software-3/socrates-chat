@@ -204,8 +204,7 @@ fn database_unavailable() -> Response {
     .into_response()
 }
 
-/// `/assets/` 底下是檔名帶內容雜湊的建置產物：可以長期快取，找不到就是 404（重新部署後舊分頁要的 chunk
-/// 已不存在，不能拿 `index.html` 充數）。其餘（`index.html`、前端路由）每次重新驗證，部署後才拿得到新的檔名。
+/// `/assets/` 底下是檔名帶內容雜湊的建置產物：可以長期快取，找不到就是 404。其餘（`index.html`、前端路由）每次重新驗證，部署後才拿得到新的檔名。
 pub(crate) async fn fallback(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path();
     let is_api = is_api_path(path);

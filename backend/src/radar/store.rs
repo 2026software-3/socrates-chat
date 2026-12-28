@@ -182,8 +182,7 @@ pub async fn complete<'e>(
     Ok(result.rows_affected() == 1)
 }
 
-/// Mark the current pending attempt failed. Not conditioned on the summary: `failed` is always
-/// a valid state, and refusing it would only leave a dead attempt looking in progress.
+/// Mark the current pending attempt failed. Not conditioned on the summary.
 pub async fn fail(pool: &PgPool, id: Uuid, attempt: i32) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE conversation_radar_results SET status='failed', completed_at=now()

@@ -139,6 +139,11 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
     ("POST", "/api/conversations/{id}/radar/retry", Exempt(OWN)),
     (
         "POST",
+        "/api/conversations/{id}/recommendations",
+        Exempt(OWN),
+    ),
+    (
+        "POST",
         "/api/conversations/{id}/recommendations/retry",
         Exempt(OWN),
     ),

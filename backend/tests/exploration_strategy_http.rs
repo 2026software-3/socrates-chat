@@ -23,7 +23,7 @@ fn reply(v: Value) -> Script {
 #[sqlx::test]
 async fn structured_transport_uses_one_completion_per_turn_and_only_displays_reply(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy {
@@ -77,7 +77,7 @@ async fn structured_transport_uses_one_completion_per_turn_and_only_displays_rep
 #[sqlx::test]
 async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());
@@ -144,7 +144,7 @@ async fn semantic_strategy_streams_structured_reply(pool: PgPool) {
 #[sqlx::test]
 async fn invalid_structured_output_never_leaks_partial_body_or_commits_scores(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_strategy = Some(Policy {
         structured_output: true,
@@ -193,7 +193,7 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
     pool: PgPool,
 ) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());
@@ -254,7 +254,7 @@ async fn delivered_question_survives_missing_metadata_and_bad_strategy_does_not_
 #[sqlx::test]
 async fn phase_a_saves_strategy_feedback_without_extra_calls_and_keeps_it_owner_only(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters = Parameters {
         theta_p: 1.,
@@ -323,7 +323,7 @@ async fn phase_a_saves_strategy_feedback_without_extra_calls_and_keeps_it_owner_
 #[sqlx::test]
 async fn outgoing_question_mismatch_preserves_verified_incoming_reason(pool: PgPool) {
     let mut c = test_config();
-    c.exploration_local_active = true;
+    c.exploration_dynamic_experiment = true;
     c.exploration_view_enabled = true;
     c.exploration_parameters.validated_evidence_updates = true;
     c.exploration_strategy = Some(Policy::default());

@@ -3,7 +3,26 @@ use std::{env, fs, path::PathBuf};
 use super::{keys::gather_keys, *};
 
 #[test]
-fn staging_unlock_lets_local_active_run_on_a_public_host() {
+fn exploration_mode_accepts_the_name_used_before_the_rename() {
+    for (value, expected) in [
+        (None, ExplorationMode::Legacy),
+        (Some("legacy"), ExplorationMode::Legacy),
+        (Some("shadow"), ExplorationMode::Shadow),
+        (
+            Some("dynamic-experiment"),
+            ExplorationMode::DynamicExperiment,
+        ),
+        (Some("local-active"), ExplorationMode::DynamicExperiment),
+    ] {
+        assert_eq!(exploration_mode(value).unwrap(), expected, "{value:?}");
+    }
+    for unknown in ["", "dynamic", "local_active"] {
+        assert!(exploration_mode(Some(unknown)).is_err(), "{unknown}");
+    }
+}
+
+#[test]
+fn staging_unlock_lets_the_dynamic_experiment_run_on_a_public_host() {
     let (listen, origin) = ("0.0.0.0:3000", "https://staging.example.test");
     assert!(validate_local_exploration(true, false, listen, origin).is_err());
     assert!(validate_local_exploration(true, true, listen, origin).is_ok());
@@ -17,7 +36,7 @@ fn staging_unlock_lets_local_active_run_on_a_public_host() {
 fn research_parameters_only_reach_autonomous_conversations() {
     assert!(
         research_parameters_allowed(true, false, false),
-        "local-active"
+        "dynamic-experiment"
     );
     assert!(
         research_parameters_allowed(false, false, true),

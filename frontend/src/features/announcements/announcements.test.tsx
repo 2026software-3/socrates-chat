@@ -52,6 +52,27 @@ describe('announcement banner', () => {
     expect(screen.queryByText(NOTICE.text)).not.toBeInTheDocument()
   })
 
+  it('keeps the dismiss button out of the login form submission', async () => {
+    let logins = 0
+    mockMe(null)
+    mockAnnouncements([NOTICE, OTHER])
+    server.use(http.post('/api/auth/login', () => {
+      logins += 1
+      return apiError(401, 'invalid_credentials')
+    }))
+    renderApp(null, { route: '/login' })
+    await screen.findByText(NOTICE.text)
+    await userEvent.type(screen.getByLabelText('學號或電子郵件'), 'a@example.com')
+    await userEvent.type(screen.getByLabelText('密碼'), 'password-123{Enter}')
+    expect(await screen.findByText('學號、電子郵件或密碼錯誤。')).toBeInTheDocument()
+    expect(screen.getByText(NOTICE.text)).toBeInTheDocument()
+
+    await userEvent.click(screen.getAllByRole('button', { name: '關閉公告' })[0]!)
+    expect(screen.queryByText(NOTICE.text)).not.toBeInTheDocument()
+    expect(screen.getByText('學號、電子郵件或密碼錯誤。')).toBeInTheDocument()
+    expect(logins).toBe(1)
+  })
+
   it('shows nothing, without an error, when the announcements cannot be loaded', async () => {
     mockMe(null)
     server.use(http.get('/api/announcements', () => apiError(500, 'internal')))

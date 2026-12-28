@@ -112,7 +112,7 @@ pub(super) fn endpoint_target(url: &Url) -> String {
 }
 
 /// 解析 `SERVICE_PROBE_INTERVAL_SECS`：未設定或空白用預設 30 秒；
-/// 不是整數或不在 10 至 300 秒內時回錯誤，讓啟動失敗而不是悄悄改用別的值。
+/// 不是整數或不在 10 至 300 秒內時回錯誤，讓啟動失敗。
 pub fn parse_probe_interval(raw: Option<&str>) -> Result<Duration, ConfigError> {
     let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
         return Ok(DEFAULT_PROBE_INTERVAL);

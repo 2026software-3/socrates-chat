@@ -182,6 +182,7 @@ fn clean_kind(raw: &str) -> Result<Kind, ApiError> {
     ))
 }
 
+/// 回傳解析後的寫法（scheme 與主機小寫、一定有 `//`），存進資料庫的就是檢查過的網址。
 fn clean_url(raw: &str) -> Result<String, ApiError> {
     clean_internal_url(
         raw,

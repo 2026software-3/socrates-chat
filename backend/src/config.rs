@@ -13,8 +13,8 @@ mod keys;
 mod tests;
 
 pub use exploration::{
-    StrategyMode, parse_classroom_list, research_parameters_allowed, strategy_mode,
-    validate_dynamic_all, validate_local_exploration,
+    ExplorationMode, StrategyMode, exploration_mode, parse_classroom_list,
+    research_parameters_allowed, strategy_mode, validate_dynamic_all, validate_local_exploration,
 };
 pub use keys::{
     load_openai_keys, resolve_google_api_key, retired_key_variables, teacher_key_cipher_from_env,
@@ -23,7 +23,7 @@ pub use keys::{
 #[derive(Debug, Clone)]
 pub struct Config {
     pub exploration_shadow: bool,
-    pub exploration_local_active: bool,
+    pub exploration_dynamic_experiment: bool,
     pub exploration_view_enabled: bool,
     pub exploration_parameters: crate::dialogue_scoring::Parameters,
     pub exploration_strategy: Option<crate::exploration_strategy::Policy>,
@@ -199,7 +199,7 @@ const MIN_DATABASE_MAX_CONNECTIONS: u32 = 1;
 const MAX_DATABASE_MAX_CONNECTIONS: u32 = 100;
 
 /// 解析 `DATABASE_MAX_CONNECTIONS`：未設定或空白用預設 10；
-/// 不是整數或不在 1 至 100 內時回錯誤，讓啟動失敗而不是悄悄改用別的值。
+/// 不是整數或不在 1 至 100 內時回錯誤，讓啟動失敗。
 pub fn parse_database_max_connections(raw: Option<&str>) -> Result<u32, ConfigError> {
     parse_database_max_connections_or(raw, DEFAULT_DATABASE_MAX_CONNECTIONS)
 }
@@ -510,7 +510,7 @@ impl Config {
 
         Ok(Self {
             exploration_shadow: exploration.shadow,
-            exploration_local_active: exploration.local_active,
+            exploration_dynamic_experiment: exploration.dynamic_experiment,
             exploration_view_enabled: exploration.view_enabled,
             exploration_parameters: exploration.parameters,
             exploration_strategy: exploration.strategy,

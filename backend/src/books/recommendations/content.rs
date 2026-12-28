@@ -123,6 +123,7 @@ async fn search(state: &AppState, language: &str, candidate: &Candidate) -> Vec<
             .clone()
             .filter(|a| !a.trim().is_empty())
             .unwrap_or_else(|| "book".into()),
+        ..Default::default()
     };
     if proposal.query().is_err() {
         return Vec::new();

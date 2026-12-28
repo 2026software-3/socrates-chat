@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, expectNoA11yViolations, expectScreenshot, test } from './fixtures'
 
 // CI has no GPU; recent Chromium only falls back to software WebGL when asked.
@@ -10,7 +10,7 @@ async function openCompanion(page: Page, viewport: string) {
   const area = { name: '我的蘇格拉底' }
   if (viewport === 'mobile') {
     await page.getByRole('banner').getByRole('button', { name: /目前位置/ }).click()
-    await page.getByRole('dialog', { name: /Pianta del Foro/i }).getByRole('link', area).click()
+    await page.getByRole('dialog', { name: '廣場平面圖' }).getByRole('link', area).click()
   } else if (viewport === 'tablet') {
     await page.getByRole('button', { name: '開啟導覽' }).click()
     await page.getByRole('dialog', { name: '主導覽' }).getByRole('link', area).click()
@@ -102,6 +102,76 @@ test('clears the outfit, undoes it and asks before leaving unsaved changes', asy
   await expectNoA11yViolations(page)
   await dialog.getByRole('button', { name: '不儲存' }).click()
   await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').last()).toHaveText('帽子橄欖枝頭冠')
+})
+
+test('asks before leaving unsaved changes by any way out and puts focus back', async ({ page, loginAs }, testInfo) => {
+  const viewport = testInfo.project.name
+  await start(page, 'shop')
+  await loginAs('student')
+  await openCompanion(page, viewport)
+  await page.getByRole('link', { name: '編輯' }).click()
+  await page.getByRole('region', { name: '休閒西裝' }).getByRole('button', { name: '配戴' }).click()
+  const dialog = page.getByRole('alertdialog', { name: '不儲存就退出？' })
+
+  async function stay(leave: () => Promise<unknown>, focused?: Locator) {
+    await leave()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
+    await dialog.getByRole('button', { name: '取消' }).press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(page).toHaveURL(/\/companion\/dress\?look=1$/)
+    await expect(page.getByText('尚未儲存')).toBeVisible()
+    if (focused) await expect(focused).toBeFocused()
+  }
+
+  const banner = page.getByRole('banner')
+  const tabs = page.getByRole('navigation', { name: '區域分頁' })
+  for (const name of ['我的造型', '商店']) {
+    const tab = tabs.getByRole('link', { name })
+    await stay(() => tab.click(), tab)
+  }
+  if (viewport === 'mobile') {
+    const bar = page.getByRole('navigation', { name: '主要區域' }).getByRole('link', { name: '個人練習' })
+    await stay(() => bar.click(), bar)
+    const opener = banner.getByRole('button', { name: /目前位置/ })
+    const sheet = page.getByRole('dialog', { name: '廣場平面圖' })
+    await stay(async () => { await opener.click(); await sheet.getByRole('link', { name: '點數與任務' }).click() }, opener)
+    await stay(async () => { await opener.click(); await sheet.locator('[data-building="heroes"]').click() }, opener)
+  } else {
+    const home = banner.getByRole('link', { name: '蘇格拉底・教室' })
+    await stay(() => home.click(), home)
+    if (viewport === 'tablet') {
+      const opener = page.getByRole('button', { name: '開啟導覽' })
+      const drawer = page.getByRole('dialog', { name: '主導覽' })
+      await stay(async () => { await opener.click(); await drawer.getByRole('link', { name: '點數與任務' }).click() }, opener)
+      await stay(async () => { await opener.click(); await drawer.locator('[data-building="heroes"]').click() }, opener)
+    } else {
+      const area = page.getByRole('navigation', { name: '主導覽' }).getByRole('link', { name: '點數與任務' })
+      await stay(() => area.click(), area)
+      await stay(() => page.locator('aside [data-building="heroes"]').click())
+    }
+  }
+
+  const suit = page.getByRole('region', { name: '休閒西裝' }).getByRole('button', { name: '卸下' })
+  await suit.focus()
+  await stay(() => page.evaluate(() => history.back()), suit)
+
+  const asked = page.waitForEvent('dialog')
+  const reload = page.reload().catch(() => {})
+  const prompt = await asked
+  expect(prompt.type()).toBe('beforeunload')
+  await prompt.accept()
+  await reload
+  await expect(page.getByText('目前穿戴：古典長袍、涼鞋、復古圓框眼鏡和橄欖枝頭冠')).toBeVisible()
+
+  await page.getByRole('region', { name: '休閒西裝' }).getByRole('button', { name: '配戴' }).click()
+  await page.evaluate(() => history.back())
+  await expect(dialog).toBeVisible()
+  await expectNoA11yViolations(page)
+  await dialog.getByRole('button', { name: '不儲存' }).click()
+  await expect(page).toHaveURL(/\/companion(\?look=1)?$/)
+  await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').first()).toHaveText('衣服古典長袍')
+  await expectNoA11yViolations(page)
 })
 
 test('shows a read error and recovers with retry', async ({ page, loginAs }, testInfo) => {

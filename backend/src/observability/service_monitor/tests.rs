@@ -341,7 +341,7 @@ async fn scheduled_cycle_shares_trace_across_probes_and_records_background_job_m
 
     let config = Config {
         exploration_shadow: false,
-        exploration_local_active: false,
+        exploration_dynamic_experiment: false,
         exploration_view_enabled: false,
         exploration_parameters: Default::default(),
         exploration_strategy: None,

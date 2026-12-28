@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -172,6 +172,120 @@ describe('dressing', () => {
     await userEvent.click(screen.getByRole('link', { name: '退出' }))
     expect(await screen.findByRole('link', { name: '我的造型' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  describe('leaving from anywhere', () => {
+    const dialog = () => screen.findByRole('alertdialog', { name: '不儲存就退出？' })
+
+    /** 從「我的造型」進到「換裝」，上一頁才有地方可回。 */
+    async function dress({ change = true } = {}) {
+      const requests = backend()
+      const { router } = renderApp(null, { route: '/companion' })
+      await userEvent.click(await screen.findByRole('link', { name: '編輯' }))
+      await screen.findByRole('region', { name: '古典長袍' })
+      if (change) await press('古典長袍', '卸下')
+      return { router, requests, path: () => router.state.location.pathname }
+    }
+
+    const nav = (name: string) => within(screen.getByRole('navigation', { name }))
+    it.each([
+      ['the 我的造型 tab', '/companion', () => screen.getByRole('link', { name: '我的造型' })],
+      ['the 商店 tab', '/parts', () => screen.getByRole('link', { name: '商店' })],
+      ['到商店解鎖更多', '/parts', () => screen.getByRole('link', { name: '到商店解鎖更多' })],
+      ['the sidebar', '/tasks', () => nav('主導覽').getByRole('link', { name: /任務/ })],
+      ['the plan', '/tasks', () => document.querySelector('[data-vedute-sidebar] [data-building="heroes"]')!],
+      ['the phone tab bar', '/practice', () => nav('主要區域').getByRole('link', { name: /個人練習/ })],
+      ['the header link', '/', () => within(screen.getByRole('banner')).getByRole('link', { name: '蘇格拉底・教室' })],
+    ])('asks when leaving by %s', async (_, to, target) => {
+      const { path, requests } = await dress()
+      await userEvent.click(target())
+      await userEvent.click(within(await dialog()).getByRole('button', { name: '取消' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+      expect(path()).toBe('/companion/dress')
+      expect(screen.getByText('目前穿戴：涼鞋')).toBeInTheDocument()
+
+      await userEvent.click(target())
+      await userEvent.click(within(await dialog()).getByRole('button', { name: '不儲存' }))
+      await waitFor(() => expect(path()).toBe(to))
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+      expect(requests).toEqual([])
+    })
+
+    it('asks when going back or forward', async () => {
+      const { router, path } = await dress({ change: false })
+      await userEvent.click(screen.getByRole('link', { name: '商店' }))
+      await waitFor(() => expect(path()).toBe('/parts'))
+      await act(() => router.navigate(-1))
+      await screen.findByRole('button', { name: '儲存' })
+      await press('古典長袍', '卸下')
+
+      for (const [delta, to] of [[1, '/parts'], [-1, '/companion']] as const) {
+        await act(() => router.navigate(delta))
+        await userEvent.click(within(await dialog()).getByRole('button', { name: '取消' }))
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+        expect(path()).toBe('/companion/dress')
+        expect(screen.getByText('目前穿戴：涼鞋')).toBeInTheDocument()
+
+        await act(() => router.navigate(delta))
+        await userEvent.click(within(await dialog()).getByRole('button', { name: '不儲存' }))
+        await waitFor(() => expect(path()).toBe(to))
+        if (delta === 1) {
+          await act(() => router.navigate(-1))
+          await screen.findByRole('button', { name: '儲存' })
+          await press('古典長袍', '卸下')
+        }
+      }
+    })
+
+    /** 瀏覽器只在事件被取消時顯示內建的離開提醒。 */
+    const unloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    it('uses the browser prompt for reloading or closing only while something is unsaved', async () => {
+      const { path } = await dress({ change: false })
+      expect(unloadAsks()).toBe(false)
+      await press('古典長袍', '卸下')
+      expect(unloadAsks()).toBe(true)
+      await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+      await waitFor(() => expect(toast()).toContain('造型 1 已儲存。'))
+      expect(unloadAsks()).toBe(false)
+
+      await userEvent.click(screen.getByRole('link', { name: '商店' }))
+      await waitFor(() => expect(path()).toBe('/parts'))
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['a tab', (_: Awaited<ReturnType<typeof dress>>) => userEvent.click(screen.getByRole('link', { name: '商店' })), '/parts'],
+      ['going back', ({ router }: Awaited<ReturnType<typeof dress>>) => act(() => router.navigate(-1)), '/companion'],
+    ])('does not ask on %s when nothing changed', async (_, go, to) => {
+      const page = await dress({ change: false })
+      await go(page)
+      await waitFor(() => expect(page.path()).toBe(to))
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
+    it('goes on without asking once a save that was under way succeeds', async () => {
+      const { path } = await dress()
+      let answer = () => {}
+      server.use(http.put('/api/outfits/1', async () => {
+        await new Promise<void>((resolve) => { answer = resolve })
+        return HttpResponse.json({ number: 1, ...plain, clothes: null })
+      }))
+      await userEvent.click(screen.getByRole('button', { name: '儲存' }))
+      await userEvent.click(screen.getByRole('link', { name: '商店' }))
+      await dialog()
+      answer()
+      await waitFor(() => expect(path()).toBe('/parts'))
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
+    it('does not hold back a sign-out', async () => {
+      const { path } = await dress()
+      server.use(http.post('/api/auth/logout', () => new HttpResponse(null, { status: 204 })))
+      await userEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'Test User' }))
+      await userEvent.click(await screen.findByRole('button', { name: '登出' }))
+      await waitFor(() => expect(path()).toBe('/login'))
+    })
   })
 
   it('takes off a refused part after rereading what the student owns, so the rest can be saved', async () => {

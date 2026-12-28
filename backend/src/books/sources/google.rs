@@ -87,7 +87,7 @@ impl HttpBookSource {
     async fn google_json(
         &self,
         request: reqwest::RequestBuilder,
-        operation: &str,
+        operation: &'static str,
     ) -> Result<Value, BookSourceError> {
         search_keys::lookup(
             request.timeout(self.provider_timeout),
@@ -141,8 +141,10 @@ impl HttpBookSource {
         &self,
         query: &str,
         isbn: Option<&String>,
+        author: Option<&str>,
+        key: &str,
     ) -> Result<Vec<String>, BookSourceError> {
-        let lookup = cache::Lookup::new("search", &collapse_lower(query));
+        let lookup = cache::Lookup::new("search", &format!("v30:{key}"));
         if let Some(cache) = &lookup
             && let Some(ids) = cache.read::<Vec<String>>().await
             && ids.len() <= 5
@@ -163,6 +165,7 @@ impl HttpBookSource {
         };
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
+        let mut uncertain = Vec::new();
         let mut valid = true;
         for item in items {
             let Some(id) = google_id(&item) else {
@@ -173,22 +176,40 @@ impl HttpBookSource {
                 continue;
             }
             if let Some(title) = title
-                && let Some(actual) = item.get("volumeInfo").and_then(|v| text(v, "title"))
-                && !crate::books::recommendations::possible_search_title(title, &actual)
+                && let Some(info) = item.get("volumeInfo")
+                && let Some(mut actual) = text(info, "title")
             {
-                crate::books::recommendations::trace::record(
-                    "google_title_skipped",
-                    serde_json::json!({}),
-                );
+                if let Some(subtitle) = text(info, "subtitle") {
+                    actual.push_str(": ");
+                    actual.push_str(&subtitle);
+                }
+                if !crate::books::recommendations::possible_search_title(title, &actual) {
+                    crate::books::recommendations::trace::record(
+                        "google_title_skipped",
+                        serde_json::json!({}),
+                    );
+                    continue;
+                }
+            }
+            if !seen.insert(id.clone()) {
                 continue;
             }
-            if seen.insert(id.clone()) {
-                ids.push(id);
+            match author.and_then(|wanted| search_author(wanted, &item)) {
+                Some(false) => {
+                    crate::books::recommendations::trace::record(
+                        "google_author_skipped",
+                        serde_json::json!({}),
+                    );
+                    continue;
+                }
+                Some(true) => ids.push(id),
+                None => uncertain.push(id),
             }
-            if ids.len() == 5 {
+            if ids.len() + uncertain.len() == 5 {
                 break;
             }
         }
+        ids.extend(uncertain);
         // An empty list is a normal short-lived miss. Do not remember errors.
         if valid && let Some(cache) = lookup {
             cache.save(&ids).await;
@@ -201,15 +222,29 @@ impl HttpBookSource {
         query: &str,
         limit: usize,
         concurrency: usize,
+        expected_author: Option<&str>,
     ) -> Result<GoogleBatch, BookSourceError> {
         let isbn = isbn13(query);
         let isbn_query = isbn.as_ref().map(|s| format!("isbn:{s}"));
         let started = tokio::time::Instant::now();
         tokio::time::timeout(self.provider_timeout, async {
             let query = isbn_query.as_deref().unwrap_or(query);
-            let cell = cache::search_cell(query);
+            // A bare title can serve several proposals. Isolate filtered ID lists
+            // by author, but keep volume responses shared across all variants.
+            let author = expected_author.filter(|_| isbn.is_none()).map(|fallback| {
+                query
+                    .split('"')
+                    .nth(3)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(fallback)
+            });
+            let key = match author {
+                Some(a) => format!("{}|author:{}", collapse_lower(query), collapse_lower(a)),
+                None => collapse_lower(query),
+            };
+            let cell = cache::search_cell(&key);
             let mut ids = cell
-                .get_or_try_init(|| self.google_ids(query, isbn.as_ref()))
+                .get_or_try_init(|| self.google_ids(query, isbn.as_ref(), author, &key))
                 .await?
                 .clone();
             let rest = (ids.len() > limit).then(|| ids.split_off(limit));
@@ -337,4 +372,42 @@ impl HttpBookSource {
             book,
         }))
     }
+}
+
+// Search credits only determine detail priority. Drop a result only when
+// both sides are unambiguous full names in the same script with no overlap.
+// Missing, translated, abbreviated and multi-author credits still get details.
+fn search_author(wanted: &str, item: &Value) -> Option<bool> {
+    let names = item["volumeInfo"]["authors"].as_array()?;
+    let wanted = hanconv::t2s(collapse_lower(wanted));
+    if names
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|name| hanconv::t2s(collapse_lower(name)) == wanted)
+    {
+        return Some(true);
+    }
+    let [single] = names.as_slice() else {
+        return None;
+    };
+    let actual = hanconv::t2s(collapse_lower(single.as_str()?));
+    let latin = |s: &str| {
+        s.split_whitespace().count() >= 2
+            && s.split_whitespace()
+                .all(|w| w.len() >= 2 && w.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    let han = |s: &str| {
+        (3..=4).contains(&s.chars().count())
+            && s.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+    };
+    if (latin(&wanted)
+        && latin(&actual)
+        && !wanted
+            .split_whitespace()
+            .any(|w| actual.split_whitespace().any(|a| a == w)))
+        || (han(&wanted) && han(&actual) && !wanted.chars().any(|c| actual.contains(c)))
+    {
+        return Some(false);
+    }
+    None
 }

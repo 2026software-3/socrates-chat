@@ -87,14 +87,36 @@ pub async fn active_for(
     .await
 }
 
-pub async fn mark_running(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query(
+/// 只有成功把 pending 改為 running 的 worker 可以呼叫供應商。
+#[must_use]
+pub async fn try_start(pool: &PgPool, id: Uuid) -> bool {
+    let claim = sqlx::query(
         "UPDATE ai_jobs SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'pending'",
     )
     .bind(id)
     .execute(pool)
-    .await?;
-    Ok(())
+    .await;
+    match claim {
+        Ok(result) if result.rows_affected() == 1 => return true,
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(class = %crate::error::db_error_class(&error), "AI job claim failed");
+        }
+    }
+
+    // 只結束仍在等待的工作，不能蓋掉其他 worker 已取得或已結束的狀態。
+    if let Err(error) = sqlx::query(
+        "UPDATE ai_jobs SET status = 'failed', error_code = 'internal',
+                updated_at = now(), finished_at = now()
+         WHERE id = $1 AND status = 'pending'",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(class = %crate::error::db_error_class(&error), "AI job claim cleanup failed");
+    }
+    false
 }
 
 /// 工作完成；`result` 只放結果摘要。已被標記結束的工作不會被覆寫。

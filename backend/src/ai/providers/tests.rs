@@ -35,7 +35,9 @@ fn list_is_pinned_and_excludes_unsafe_or_unsupported_adapters() {
             "xai",
             "mistral",
             "together",
-            "fireworks"
+            "fireworks",
+            "openrouter",
+            "nebius"
         ]
     );
     for excluded in [
@@ -52,6 +54,12 @@ fn list_is_pinned_and_excludes_unsafe_or_unsupported_adapters() {
         assert!(find(excluded).is_none(), "{excluded}");
     }
     assert_eq!(find("openai").unwrap().adapter, AdapterKind::OpenAI);
+    let gateways: Vec<&str> = providers()
+        .iter()
+        .filter(|p| p.is_gateway())
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(gateways, ["openrouter"]);
 }
 
 #[test]
@@ -225,6 +233,24 @@ async fn verify_key_only_lists_models_and_sends_no_conversation_content() {
     }
 }
 
+/// OpenRouter 不帶 key 也可能列得出模型，所以要問查詢 key 的端點。
+#[tokio::test]
+async fn verify_key_asks_openrouter_about_the_key_instead_of_the_public_model_list() {
+    let (endpoint, seen) = spawn(Arc::new(|s| {
+        if s.uri.ends_with("/models") || authenticated(AdapterKind::OpenRouter, &s.headers) {
+            reply(200, "application/json", r#"{"data":{}}"#)
+        } else {
+            reply(401, "application/json", "{}")
+        }
+    }))
+    .await;
+    let check = |key| verify_key_at(&endpoint, AdapterKind::OpenRouter, key, TIMEOUT);
+    assert_eq!(check(KEY).await, KeyCheck::Usable);
+    assert_eq!(check("wrong").await, KeyCheck::ConnectionFailed);
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().all(|s| s.uri == "/api/v1/key"));
+}
+
 #[tokio::test]
 async fn verify_key_wrong_key_or_rejection_is_connection_failed() {
     for adapter in FAMILIES {
@@ -252,7 +278,7 @@ async fn verify_key_counts_quota_and_rate_limit_as_usable() {
 }
 
 /// 一定連不上的端點。socket 綁定但不 listen，呼叫端持有到測試結束：連線一律被拒，
-/// 平行的測試也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 平行的測試也拿不到這個埠。
 fn refused_endpoint() -> (tokio::net::TcpSocket, String) {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -371,6 +397,57 @@ async fn list_models_asks_anthropic_and_gemini_for_a_full_page_and_reads_their_f
 }
 
 #[tokio::test]
+async fn list_models_only_suggests_openrouter_models_that_support_a_json_schema() {
+    let (endpoint, seen) = spawn(Arc::new(|_| {
+        reply(
+            200,
+            "application/json",
+            json!({"data":[
+                {"id":"b/with-schema","supported_parameters":["response_format","structured_outputs"]},
+                {"id":"a/json-mode-only","supported_parameters":["response_format"]},
+                {"id":"c/unlabelled"}
+            ]})
+            .to_string(),
+        )
+    }))
+    .await;
+    assert_eq!(
+        list_models_at(&endpoint, AdapterKind::OpenRouter, KEY, TIMEOUT).await,
+        Ok(vec!["b/with-schema".to_owned()])
+    );
+    let uri = seen.lock().unwrap()[0].uri.clone();
+    assert!(
+        uri.contains("supported_parameters=structured_outputs"),
+        "{uri}"
+    );
+    assert!(uri.contains("limit=1000"), "{uri}");
+}
+
+#[tokio::test]
+async fn list_models_keeps_instruct_chat_models_but_not_embeddings_or_old_completion_models() {
+    let body = openai_models(&[
+        "meta-llama/Llama-3.3-70B-Instruct",
+        "Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "intfloat/e5-mistral-7b-instruct",
+        "intfloat/multilingual-e5-large-instruct",
+        "BAAI/bge-multilingual-gemma2",
+        "openai/gpt-3.5-turbo-instruct",
+        "gpt-3.5-turbo-instruct-0914",
+    ]);
+    let (endpoint, _) = spawn(Arc::new(move |_| {
+        reply(200, "application/json", body.clone())
+    }))
+    .await;
+    assert_eq!(
+        list_models_at(&endpoint, AdapterKind::Nebius, KEY, TIMEOUT).await,
+        Ok(vec![
+            "Qwen/Qwen3-235B-A22B-Instruct-2507".to_owned(),
+            "meta-llama/Llama-3.3-70B-Instruct".to_owned(),
+        ])
+    );
+}
+
+#[tokio::test]
 async fn list_models_keeps_at_most_the_cap() {
     let ids: Vec<String> = (0..MODEL_LIST_MAX + 100)
         .map(|i| format!("m-{i:04}"))
@@ -450,8 +527,12 @@ fn sse(data: Value) -> String {
 }
 
 fn openai_stream() -> String {
+    openai_stream_of(["O", "K"])
+}
+
+fn openai_stream_of(parts: [&str; 2]) -> String {
     let mut b = String::new();
-    for t in ["O", "K"] {
+    for t in parts {
         b += &sse(
             json!({"id":"c","object":"chat.completion.chunk","model":MODEL,
             "choices":[{"index":0,"delta":{"role":"assistant","content":t}}]}),
@@ -579,6 +660,92 @@ async fn verify_model_reports_a_recognizable_reason_per_failure() {
         verify_model_at(&e, AdapterKind::OpenAI, MODEL, KEY, HANG_TIMEOUT).await,
         Err(Other)
     );
+}
+
+/// `structured_stream` 決定帶 schema 的串流怎麼回；其餘請求都成功。
+fn gateway(structured_stream: impl Fn() -> Response<Body> + Send + Sync + 'static) -> Handler {
+    let ok = healthy();
+    Arc::new(move |s| {
+        let body: Value = serde_json::from_str(&s.body).unwrap_or_default();
+        if body["stream"] == json!(true) && body.get("response_format").is_some() {
+            structured_stream()
+        } else {
+            ok(s)
+        }
+    })
+}
+
+#[tokio::test]
+async fn verify_model_accepts_an_openrouter_model_that_streams_the_schema() {
+    let (e, seen) = spawn(gateway(|| {
+        reply(
+            200,
+            "text/event-stream",
+            openai_stream_of([r#"{"ok":"#, "true}"]),
+        )
+    }))
+    .await;
+    assert_eq!(
+        verify_model_at(&e, AdapterKind::OpenRouter, MODEL, KEY, TIMEOUT).await,
+        Ok(())
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    for s in seen.iter() {
+        let body: Value = serde_json::from_str(&s.body).unwrap();
+        assert_eq!(
+            body["provider"],
+            json!({"require_parameters": true, "data_collection": "deny"}),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn verify_model_refuses_an_openrouter_model_that_cannot_stream_the_schema() {
+    // 照提示回了文字、忽略 schema；是 JSON 但不合 schema
+    for parts in [["O", "K"], [r#"{"answer":"#, "true}"]] {
+        let (e, _) = spawn(gateway(move || {
+            reply(200, "text/event-stream", openai_stream_of(parts))
+        }))
+        .await;
+        assert_eq!(
+            verify_model_at(&e, AdapterKind::OpenRouter, MODEL, KEY, TIMEOUT).await,
+            Err(ModelCheckError::StructuredOutputUnsupported),
+            "{parts:?}"
+        );
+    }
+    // 沒有可轉的公司支援，或拒絕 schema
+    for status in [400, 404, 422, 503] {
+        let (e, _) = spawn(gateway(move || reply(status, "application/json", "{}"))).await;
+        assert_eq!(
+            verify_model_at(&e, AdapterKind::OpenRouter, MODEL, KEY, TIMEOUT).await,
+            Err(ModelCheckError::StructuredOutputUnsupported),
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn verify_model_reports_an_unknown_openrouter_model_id() {
+    let (e, seen) = spawn(fixed(400)).await;
+    assert_eq!(
+        verify_model_at(&e, AdapterKind::OpenRouter, MODEL, KEY, TIMEOUT).await,
+        Err(ModelCheckError::ModelNotFound)
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn verify_model_does_not_ask_nebius_to_stream_a_schema() {
+    let (e, seen) = spawn(healthy()).await;
+    assert_eq!(
+        verify_model_at(&e, AdapterKind::Nebius, MODEL, KEY, TIMEOUT).await,
+        Ok(())
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|s| !s.body.contains("\"provider\"")));
 }
 
 fn flaky(status: u16, n: usize) -> Handler {

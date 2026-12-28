@@ -143,6 +143,18 @@ describe('pickGuidingQuestion', () => {
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
   })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
+  })
 })
 
 describe('ConversationPage: loading', () => {
@@ -175,7 +187,7 @@ describe('ConversationPage: loading', () => {
   })
 
   it('shows the round without any stage indicator', async () => {
-    mockDetail(makeDetail({ stage: 2, turn_count: 1 }))
+    mockDetail(makeDetail({ turn_count: 1 }))
     const { container } = renderPage()
     await screen.findByRole('heading', { name: '合成題目：電車難題' })
     expect(screen.getByText('回合：1')).toBeVisible()
@@ -218,7 +230,7 @@ describe('ConversationPage: loading', () => {
   })
 
   it('shows the topic, status and the loaded history', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+    mockDetail(makeDetail())
     renderPage()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
     expect(screen.queryByText('合成描述：該不該扳動拉桿？')).not.toBeInTheDocument()
@@ -314,14 +326,14 @@ describe('ConversationPage: loading', () => {
   })
 
   it('renders the chat labels in Spanish', async () => {
-    mockDetail(makeDetail({ stage: 1 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'es' })
     expect(await screen.findByRole('textbox', { name: 'Escribir mensaje' })).toBeInTheDocument()
     expect(screen.queryByText('Aclarar')).not.toBeInTheDocument()
   })
 
   it('translates the labels to the active language', async () => {
-    mockDetail(makeDetail({ stage: 3 }))
+    mockDetail(makeDetail())
     renderPage({ lang: 'en' })
     expect(await screen.findByText('In progress')).toBeInTheDocument()
     expect(screen.queryByText('Challenge')).not.toBeInTheDocument()
@@ -459,7 +471,7 @@ describe('ConversationPage: sending', () => {
   })
 
   it('ignores a malformed done frame: the reply stays complete', async () => {
-    mockDetail(makeDetail({ stage: 2 }))
+    mockDetail(makeDetail())
     server.use(
       http.post('/api/conversations/c1/messages', () => postSse(delta('完整回覆'), 'event: done\ndata: oops\n\n')),
     )
@@ -678,7 +690,7 @@ describe('ConversationPage: coming back mid-reply', () => {
         return HttpResponse.json(
           details === 1
             ? makeDetail({ generating: true }, unanswered)
-            : makeDetail({ stage: 2 }, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
+            : makeDetail({}, [...unanswered, makeMessage({ id: 'm2', role: 'ai', content: '剛存好的回覆' })]),
         )
       }),
       http.get('/api/conversations/c1/stream', () => apiError(409, 'nothing_to_reply')),
@@ -744,12 +756,12 @@ describe('ConversationPage: ending', () => {
     let left = failures
     server.use(
       http.get('/api/conversations/c1', () => {
-        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1, stage: 1 }, [
+        if (!refused) return HttpResponse.json(makeDetail({ turn_count: 1 }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
         ]))
         if (left-- > 0) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, stage: 3, ended_at: endedAt }, [
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 2, ended_at: endedAt }, [
           makeMessage({ id: 'm1', content: '共同的想法' }),
           makeMessage({ id: 'm2', role: 'ai', content: '共同的追問' }),
           makeMessage({ id: 'm3', content: '另一個分頁的最後想法' }),
@@ -836,7 +848,7 @@ describe('ConversationPage: ending', () => {
       http.get('/api/conversations/c1', () => {
         if (!ended) return HttpResponse.json(makeDetail({ turn_count: 3 }))
         if (++refreshes === 1) return apiError(500, 'internal')
-        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt, stage: 2 }))
+        return HttpResponse.json(makeDetail({ status: 'ended', turn_count: 4, ended_at: endedAt }))
       }),
       http.post('/api/conversations/c1/messages', () => {
         ended = true
@@ -861,8 +873,8 @@ describe('ConversationPage: ending', () => {
     expect(summaries.count).toBe(1)
   })
 
-  it.each([1, 2, 3] as const)('omits the saved stage %i in the reopened summary', async (stage) => {
-    mockDetail(makeDetail({ status: 'ended', stage }))
+  it('shows no stage indicator in the reopened summary', async () => {
+    mockDetail(makeDetail({ status: 'ended' }))
     mockSummaries(makeSummary())
     renderPage()
     const summary = await screen.findByRole('region', { name: 'AI 學習總結' })
@@ -1171,7 +1183,7 @@ describe('ConversationPage: summary states', () => {
     const journey = await screen.findByRole('list', { name: 'Your thinking journey' })
     expect(within(journey).getByText('你說的「應該」是依據什麼原則呢？')).toBeVisible()
     expect(screen.getByText('責任會改變嗎？')).toBeVisible()
-    expect(screen.getByRole('img', { name: 'TAV. 49' })).toHaveTextContent('XLIX')
+    expect(screen.getByRole('img', { name: 'ΠΙΝ. 49' })).toHaveTextContent('49')
   })
 
   it('shows the saved stance and reasons in the student account language', async () => {

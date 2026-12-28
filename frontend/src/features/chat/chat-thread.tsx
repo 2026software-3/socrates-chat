@@ -95,7 +95,7 @@ export function ChatThread({
       >
         <div className="dialogue-thread-messages flex flex-col gap-4">
           <div data-testid="opening" className="flex flex-col items-start">
-            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} guide="opening">
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
@@ -273,7 +273,7 @@ function ChatComposer({
     maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
   }
   return (
-    <ComposerPrimitive.Root className="flex flex-col gap-2">
+    <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">
       {lastFailed ? (
         <p role="status" className="text-muted-foreground w-full text-sm">
           {t('chat.thread.retryFirst')}

@@ -4,7 +4,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 export type Rule = 'raw-color' | 'arbitrary-font-size' | 'opacity-disabled' | 'spinner'
 
@@ -51,10 +52,8 @@ const TYPE_BY_PX: Record<number, string> = {
   18: 'type-h3',
   15: 'type-body',
   13: 'type-note',
-  12: 'type-latin-small',
-  17: 'type-latin-label',
-  19: 'type-latin-inscription',
-  20: 'type-latin-numeral',
+  12: 'type-legend',
+  17: 'type-greek-label',
 }
 
 function rawColorMessage(found: string) {
@@ -70,7 +69,7 @@ function fontSizeMessage(found: string, size: string) {
   const style = TYPE_BY_PX[px]
   const fix = style
     ? `${px}px 對應的文字樣式是 \`${style}\`，改用它（字級、行高、字重一起決定）。`
-    : '改用 DESIGN.md Typography 的文字樣式：`type-h1`／`type-h2`／`type-h3`／`type-body`／`type-body-strong`／`type-note`，拉丁刻字用 `type-latin-*`；樣式不夠用時先更新 DESIGN.md 與 tokens.css。'
+    : '改用 DESIGN.md Typography 的文字樣式：`type-h1`／`type-h2`／`type-h3`／`type-body`／`type-body-strong`／`type-note`，希臘文刻字用 `type-greek-*`；樣式不夠用時先更新 DESIGN.md 與 tokens.css。'
   return `任意字級 \`${found}\`：字級只能用 DESIGN.md 定義的文字樣式，否則同一層級的字會各寫各的。${fix}`
 }
 
@@ -192,9 +191,11 @@ function underDisabledCondition(node: ts.Node, sf: ts.SourceFile) {
   return false
 }
 
+const typescript = new API()
+
 function lintTs(file: string, source: string): Violation[] {
-  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind)
+  using parsed = typescript.createSourceFile(file, source)
+  const sf = parsed.sourceFile
   const out: Violation[] = []
   const report = (pos: number, rule: Rule, message: string) => {
     const { line, character } = sf.getLineAndCharacterOfPosition(pos)
@@ -223,7 +224,7 @@ function lintTs(file: string, source: string): Violation[] {
       const name = (ts.isImportSpecifier(node) ? (node.propertyName ?? node.name) : node.name)?.text
       if (name && SPINNER_NAME.test(name)) report(node.getStart(sf), 'spinner', spinnerMessage(name))
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(sf)
   return out
