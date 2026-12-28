@@ -63,7 +63,8 @@ export function MyClassroomsPage() {
         <div className="flex max-w-240 flex-col items-start gap-3 border border-ink-faint bg-paper p-6 text-ink">
           <BookOpen className="size-5" aria-hidden />
           <h2 className="type-h3">{t('student.classrooms.empty')}</h2>
-          <Button asChild>
+          {/* 題庫也是空的就沒有地方可以帶去，不標指引目標 */}
+          <Button asChild data-guide={!error && data.topics.length > 0 ? 'practice-link' : undefined}>
             <Link to="/practice">{t('student.classrooms.goToPractice')} <ArrowRight aria-hidden /></Link>
           </Button>
         </div>
@@ -71,7 +72,7 @@ export function MyClassroomsPage() {
       {classrooms.length > 0 && (
         <ul role="list" aria-label={t('student.classrooms.available')} className={cardGrid}>
           {classrooms.map((classroom, index) => (
-            <li key={classroom.id} className="min-w-0">
+            <li key={classroom.id} data-guide={error ? undefined : 'classroom'} className="min-w-0">
               <PlateCard
                 numeral={index + 1}
                 title={<h2 className="wrap-anywhere">{classroom.name}</h2>}

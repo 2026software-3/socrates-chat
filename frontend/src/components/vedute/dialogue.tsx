@@ -2,17 +2,19 @@ import type { ReactElement, ReactNode } from 'react'
 import { Slot } from 'radix-ui'
 import { cn } from 'cn'
 
-export function DialogueBubble({ speaker, label, currentLabel, children }: {
+export function DialogueBubble({ speaker, label, currentLabel, guide, children }: {
   speaker: 'socrates' | 'student'
   label: string
   currentLabel?: string
+  /** 首次使用指引要亮出這則時的目標名稱。 */
+  guide?: string
   children: ReactNode
 }) {
   const student = speaker === 'student'
   return (
     <div className={cn('vedute-dialogue-bubble flex w-fit min-w-0 flex-col gap-1 text-left',
       student ? 'items-end self-end' : 'items-start self-start',
-    )} data-speaker={speaker} data-current={currentLabel ? '' : undefined}>
+    )} data-speaker={speaker} data-guide={guide} data-current={currentLabel ? '' : undefined}>
       <div className={cn('type-note flex flex-wrap items-baseline gap-x-2', student ? 'justify-end text-ink-soft' : 'text-caeruleum')}>
         {student && <span className="font-greek" aria-hidden="true">ΜΑΘΗΤΗΣ</span>}
         <span>{label}</span>

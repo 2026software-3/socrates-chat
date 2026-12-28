@@ -7,7 +7,7 @@ export const GUIDE = {
     classroom: { title: '先選一間教室', body: '老師開的討論都在教室裡。之後也可以到「個人練習」自己找題目。' },
     noClassroom: { title: '先從個人練習開始', body: '現在沒有開放的活動，先自己挑一題。個人練習的對話老師看不到。' },
     topic: { title: '選一題開始', body: '按亮起來的按鈕，就會和蘇格拉底開始對話。中途可以離開，之後從「我的對話」接著聊。' },
-    noTopic: { title: '這間教室還沒有開放的題目', body: '先到「個人練習」挑一題，等老師開放再回來。' },
+    noTopic: { title: '這間教室目前沒有能開始的題目', body: '先到「個人練習」挑一題，等老師開放再回來。' },
     reply: { title: '說出你的第一個想法', body: '蘇格拉底不會給答案，只會繼續問。想到什麼就寫什麼，不用先想好。' },
   },
   en: {
@@ -17,7 +17,7 @@ export const GUIDE = {
     classroom: { title: 'Choose a classroom first', body: 'Your teacher’s discussions are inside. Later, you can also find topics yourself in Personal practice.' },
     noClassroom: { title: 'Start with personal practice', body: 'No activities are open right now, so pick a topic yourself. Teachers can’t see your practice conversations.' },
     topic: { title: 'Pick a topic to begin', body: 'Press a highlighted button to start talking with Socrates. You can leave at any time and continue later from My conversations.' },
-    noTopic: { title: 'Nothing is open in this classroom yet', body: 'Pick a topic in Personal practice for now, and come back when your teacher opens one.' },
+    noTopic: { title: 'Nothing to start in this classroom right now', body: 'Pick a topic in Personal practice for now, and come back when your teacher opens one.' },
     reply: { title: 'Share your first thought', body: 'Socrates won’t give you answers, only more questions. Write whatever comes to mind. It doesn’t have to be polished.' },
   },
   es: {
@@ -27,7 +27,7 @@ export const GUIDE = {
     classroom: { title: 'Primero, elige un aula', body: 'Ahí están los debates de tu clase. Más adelante también puedes buscar temas en Práctica personal.' },
     noClassroom: { title: 'Empieza con la práctica personal', body: 'Ahora no hay actividades abiertas, así que elige un tema por tu cuenta. El profesorado no puede ver estas conversaciones.' },
     topic: { title: 'Elige un tema para empezar', body: 'Pulsa un botón resaltado para conversar con Sócrates. Puedes salir cuando quieras y seguir después en Mis conversaciones.' },
-    noTopic: { title: 'Esta aula aún no tiene temas abiertos', body: 'Elige uno en Práctica personal y vuelve cuando se abra alguno.' },
+    noTopic: { title: 'Ahora no hay temas para empezar en esta aula', body: 'Elige uno en Práctica personal y vuelve cuando se abra alguno.' },
     reply: { title: 'Comparte tu primera idea', body: 'Sócrates no te dará respuestas, solo más preguntas. Escribe lo que se te ocurra; no tiene que ser perfecto.' },
   },
 }
