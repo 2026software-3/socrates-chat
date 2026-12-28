@@ -1,6 +1,6 @@
 //! 容器健康檢查：`socrates-chat-backend healthcheck`。
 //!
-//! 映像是 distroless，沒有 shell 與 curl，所以由程式自己對本機的 `/ready` 送 GET。
+//! 對本機的 `/ready` 送 GET。
 //! 只看狀態碼是否為 2xx，不讀回應內容。
 
 use std::{
