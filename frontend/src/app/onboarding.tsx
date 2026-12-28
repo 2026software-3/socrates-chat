@@ -21,6 +21,8 @@ const STEPS = {
 
 type StepName = keyof typeof STEPS
 const STEP_NAMES = Object.keys(STEPS) as StepName[]
+/** 指引會走過的頁面；去了別的地方就結束，之後打開舊對話才不會跳出最後一步。 */
+const ON_THE_WAY = /^\/($|classrooms\/|topics\/|practice(\/|$)|conversations\/)/
 /** 抽屜、平面圖或確認對話框開著時先不出現。 */
 const BLOCKING = '[aria-modal="true"], [role="alertdialog"]'
 
@@ -88,6 +90,7 @@ export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () =>
   if (phase === 'idle' && eligible && atHome && !lookup.loading && !lookup.error && lookup.data === false) setPhase('running')
   if (phase === 'armed' && atHome) setPhase('running')
   if (phase === 'running' && talking) setPhase('talking')
+  if (phase === 'running' && !ON_THE_WAY.test(pathname)) setPhase('idle')
   // 離開對話就結束：對話已經建立，不再從第 1 步開始
   if (phase === 'talking' && !talking) setPhase('idle')
 

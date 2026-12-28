@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeConversation } from '@/features/chat/test-data'
+import { makeConversation, makeDetail } from '@/features/chat/test-data'
 import type { Me } from '@/lib/types'
 import { apiError, makeMe, mockMe, pageOf, renderApp } from '@/test/render'
 import { onboardingHandlers } from '@/test/onboarding-handlers'
@@ -237,7 +237,7 @@ describe('alternatives', () => {
     sessionStorage.setItem(SCENARIO, 'closed')
     open()
     await userEvent.click(within(await card(STEP_1)).getByRole('button', { name: '下一步' }))
-    const dialog = await card('這間教室還沒有開放的題目')
+    const dialog = await card('這間教室目前沒有能開始的題目')
     expect(within(dialog).getByRole('button', { name: '上一步' })).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: '下一步' }))
     await screen.findByRole('heading', { level: 1, name: '個人練習' })
@@ -307,6 +307,22 @@ describe('skipping and replaying', () => {
     await card(STEP_1)
     watch.disconnect()
     expect(shown).toEqual([STEP_1])
+  })
+
+  it('ends when the student goes elsewhere, so an old conversation opens without the last step', async () => {
+    sessionStorage.setItem(SCENARIO, 'bare')
+    const old = makeConversation({ turn_count: 3 })
+    countChecks(() => pageOf([old]))
+    server.use(http.get(`/api/conversations/${old.id}`, () => HttpResponse.json(makeDetail({ id: old.id, turn_count: 3 }, []))))
+    open()
+    await screen.findByRole('heading', { name: '目前沒有可選活動的教室。' })
+    await userEvent.click(screen.getByRole('button', { name: '使用說明' }))
+    noCard()
+    await userEvent.click(within(screen.getByRole('navigation', { name: '主導覽' })).getByRole('link', { name: /我的對話/ }))
+    const main = screen.getByRole('main')
+    await userEvent.click((await within(main).findAllByRole('link', { name: new RegExp(`繼續對話|${old.title}`) }))[0]!)
+    expect(await screen.findByRole('textbox')).toBeInTheDocument()
+    noCard()
   })
 
   it('has no guide in the footer for teachers', async () => {

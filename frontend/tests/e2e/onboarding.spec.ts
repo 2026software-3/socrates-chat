@@ -142,7 +142,7 @@ test('without a classroom the guide leads to personal practice', async ({ page, 
 test('a classroom with nothing open explains why and offers personal practice', async ({ page, loginAs }) => {
   await visitFirstTime(page, loginAs, 'closed')
   await page.getByRole('button', { name: '下一步' }).click()
-  await expect(card(page, '這間教室還沒有開放的題目')).toBeFocused()
+  await expect(card(page, '這間教室目前沒有能開始的題目')).toBeFocused()
   await expectUsable(page)
   await expectNoA11yViolations(page)
   await expectStepScreenshot(page, 'onboarding-no-topic.png')
