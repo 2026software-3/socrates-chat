@@ -1163,3 +1163,31 @@ async fn one_quote_for_two_facts_twice_is_final(pool: PgPool) {
 async fn an_unknown_event_twice_is_final(pool: PgPool) {
     fails_twice(pool, exception("REVISE", "Prefer pulling", json!(["E8"]))).await;
 }
+
+/// 「前者」 only means something next to the options it chooses from.
+#[sqlx::test]
+async fn a_rebuild_sees_the_options_a_short_answer_refers_to(pool: PgPool) {
+    let options = "Is it that harm matters, or that rules matter? Which is closer?";
+    let mut asked = first();
+    asked["next_question"]["text"] = json!("Which is closer?");
+    let mut chosen = rebuilt("the former");
+    chosen["events"][0]["proposition"] = json!("Harm matters");
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply(options, asked),
+            reply("I see.", rebuilt("prefer pulling")),
+            Script::Reply(vec![fixed(chosen)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("the former").await;
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "Harm matters"]);
+    assert_eq!(r.events[1].evidence, "the former");
+    let requests = f.ai.requests.lock().unwrap();
+    let input: Value = serde_json::from_str(&requests[2].messages[0].content).unwrap();
+    assert_eq!(input["previous_reply"], options);
+}
