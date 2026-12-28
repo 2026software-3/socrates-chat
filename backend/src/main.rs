@@ -128,6 +128,7 @@ async fn main() -> ExitCode {
         0 => {}
         n => tracing::warn!(count = n, "requeued stale complaint mails"),
     }
+    complaints::spawn_recovery(&state);
     match socrates_chat_backend::announcements::resume_pending_translations(&state).await {
         0 => {}
         n => tracing::info!(count = n, "rescheduled pending announcement translations"),
