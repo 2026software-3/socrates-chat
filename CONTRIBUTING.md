@@ -281,6 +281,7 @@ npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --fro
 
      | 改到 | 執行的檢查 |
      | --- | --- |
+     | 每個 PR | `Pattern lint`（被糾正過的寫法） |
      | `backend/` | fmt、clippy、`cargo audit`、測試與覆蓋率報告 |
      | `frontend/` | lint、typecheck、Vitest、建置、Playwright（點擊、截圖、axe） |
      | `docs/api/openapi.json` | 上面兩組都跑 |
@@ -454,7 +455,8 @@ NTNU 試用環境自 **2026-11-07** 起視為正式環境，裡面的資料要�
 2. **TDD：先寫會失敗的測試**，再做最小實作，最後在本 Issue 範圍內整理程式。
 3. **AI 功能**：以固定情境與行為評分準則驗收，不要求生成文字逐字相同，並記錄提示／規則版本。
 4. **測試不能靠時間**：後端測試（整合與單元）不要「睡一段時間再斷言」、不要用耗時當斷言、不要數連線池取用次數，也不要用不到 1 秒的逾時等預期成功的結果；機器一慢就會偶發失敗。改成等明確的事件或輪詢實際結果（`backend/tests/common/mod.rs` 有 `wait_until_ai_called`、`wait_until_background_idle`、`wait_until_blocked_on_lock`）。CI 的 `Test flake lint` 會擋，規則與 `flaky-ok` 的用法見 [`scripts/test-flake-lint/README.md`](scripts/test-flake-lint/README.md)。
-5. **完成條件**：
+5. **被糾正過的寫法由 lint 擋**：審查或事後修正指出過的錯誤寫法，能從程式碼看出來的都寫成規則，CI 的 `Pattern lint` 與前端 lint 會擋。規則、例外與新增方式見 [`scripts/pattern-lint/README.md`](scripts/pattern-lint/README.md)。
+6. **完成條件**：
    - 規格、測試與實作一致，新增測試通過
    - 權限與個資條件有測試證據
    - 必要文件已同步更新

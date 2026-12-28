@@ -1,0 +1,13 @@
+# 既有違規（檔案<TAB>規則<TAB>該行內容）。只能減少；修掉後執行 node scripts/pattern-lint/lint.mjs --update-baseline。
+.github/workflows/ci.yml	why-not-comment	# 刻意不設 needs 前後端 job：它主要花在編譯後端與裝 Chromium，不依賴那些 job 的產物，並行才不會拉長 PR 回饋時間。
+.github/workflows/staging-sync.yml	why-not-comment	# 01:23 Asia/Taipei。刻意不設整點：GitHub 在整點高負載時會延後甚至丟棄排程。
+backend/src/achievements/admin.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
+backend/src/ai/providers.rs	why-not-comment	/// 串流時會不會照 JSON schema 回覆。提示故意不提格式，只聽提示、忽略 schema 的模型過不了。
+backend/src/auth/login_rate_limit.rs	why-not-comment	/// 刻意不低於一個班的人數：校園 NAT 後整班同時登入不能被誤擋。
+backend/src/catalog/topic_dimensions.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
+backend/src/classrooms/ai_settings.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
+backend/src/summary.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, task.job).await;
+backend/src/summary/claims.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, task.job).await;
+docker-compose.scan.yml	why-not-comment	# 刻意不 depends_on app：app 尚未就緒或重啟時代理仍維持存活並回停機頁（S-16）。
+docker-compose.yml	why-not-comment	# 後端連不上時回三語靜態停機頁（503）。刻意不 depends_on app：app 停掉時代理要還活著。
+docker-compose.yml	why-not-comment	# default 網路刻意不在這裡宣告（維持隱含的預設設定）：宣告網段會讓 compose 判定設定有變而重建它，

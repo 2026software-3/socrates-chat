@@ -94,7 +94,8 @@ commit 前跑 fmt、clippy 與改到部分的測試（例如 `cargo test --test 
 3. **最小實作。** 只加入讓測試通過所需的程式，再在本 Issue 範圍內整理。
 4. **測試不能靠時間。** 後端測試（`backend/tests` 的整合測試與 `backend/src` 的單元測試）不用固定睡眠、耗時斷言、連線池取用計數，也不用不到 1 秒的逾時去等預期成功的結果；改等明確事件或輪詢實際結果（`backend/tests/common/mod.rs` 的 `wait_until_*`），預期成功的路徑逾時留足餘裕。CI 的 `Test flake lint` 會擋，規則見 `scripts/test-flake-lint/README.md`。
 5. **AI 行為測試。** 使用固定情境與行為評分準則，例如是否追問理由、是否避免代答、是否恰當收斂；不要求輸出逐字相同。需記錄提示或規則版本。
-6. **改動聚焦在該 Issue。** 為了完成它而需要的重構可以一起做；無關的問題記在 PR 或另開 PR，不混在一起。
+6. **被糾正過的寫法不要再寫。** 審查、事後修正或需求方指出過的錯誤寫法收在 `scripts/pattern-lint/`（後端、workflow、Dockerfile）、`frontend/scripts/frontend-lint/corrected.mjs`（前端）與 `backend/clippy.toml`，CI 會擋，照錯誤訊息的寫法修正。之後再有寫法被糾正、而且能從程式碼看出來時，在同一個 PR 加上規則與測試；做法見 `scripts/pattern-lint/README.md`。
+7. **改動聚焦在該 Issue。** 為了完成它而需要的重構可以一起做；無關的問題記在 PR 或另開 PR，不混在一起。
 
 ## 前端與設計
 
