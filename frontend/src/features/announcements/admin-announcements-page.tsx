@@ -107,7 +107,7 @@ function MaintenanceSection() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={saving} onClick={() => void set(true)}>
+            <Button type="button" variant="destructive" disabled={saving} onClick={() => void set(true)}>
               {t('admin.maintenance.confirm')}
             </Button>
           </AlertDialogFooter>
@@ -286,10 +286,10 @@ export function AdminAnnouncementsPage() {
                           />
                           <p className="text-muted-foreground text-xs">{t('admin.announcements.editNote')}</p>
                           <div className="flex gap-2">
-                            <Button size="sm" disabled={saving || !editing.text.trim()} onClick={() => void saveEdit()}>
+                            <Button type="button" size="sm" disabled={saving || !editing.text.trim()} onClick={() => void saveEdit()}>
                               {saving ? t('admin.announcements.saving') : t('admin.announcements.save')}
                             </Button>
-                            <Button size="sm" variant="outline" disabled={saving} onClick={() => setEditing(undefined)}>
+                            <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setEditing(undefined)}>
                               {t('common.cancel')}
                             </Button>
                           </div>
@@ -310,6 +310,7 @@ export function AdminAnnouncementsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-xs text-amber-700 dark:text-amber-400">{t('admin.announcements.pending', { languages: pending })}</p>
                           <Button
+                            type="button"
                             variant="outline"
                             size="sm"
                             aria-label={t('admin.announcements.retranslate', { text: label })}
@@ -323,6 +324,7 @@ export function AdminAnnouncementsPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <Button
+                        type="button"
                         variant="outline"
                         size="sm"
                         aria-label={t(a.enabled ? 'admin.announcements.disable' : 'admin.announcements.enable', { text: label })}
@@ -331,6 +333,7 @@ export function AdminAnnouncementsPage() {
                         {a.enabled ? t('admin.announcements.disableAction') : t('admin.announcements.enableAction')}
                       </Button>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         aria-label={t('admin.announcements.edit', { text: label })}
@@ -338,7 +341,7 @@ export function AdminAnnouncementsPage() {
                       >
                         <Pencil aria-hidden />
                       </Button>
-                      <Button variant="ghost" size="icon" aria-label={t('admin.announcements.delete', { text: label })} onClick={() => setToDelete(a)}>
+                      <Button type="button" variant="ghost" size="icon" aria-label={t('admin.announcements.delete', { text: label })} onClick={() => setToDelete(a)}>
                         <Trash2 aria-hidden />
                       </Button>
                     </div>
@@ -358,7 +361,7 @@ export function AdminAnnouncementsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
               {deleting ? t('admin.announcements.deleting') : t('admin.announcements.deleteConfirm')}
             </Button>
           </AlertDialogFooter>

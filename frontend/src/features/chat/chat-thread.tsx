@@ -234,7 +234,7 @@ function PendingReply() {
   return (
     <Alert role="status">
       <AlertTitle>{t('chat.pending.title')}</AlertTitle>
-      <Button variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
+      <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
         <RefreshCw aria-hidden />
         {t('chat.thread.retry')}
       </Button>

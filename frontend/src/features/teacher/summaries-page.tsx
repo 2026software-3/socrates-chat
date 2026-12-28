@@ -232,12 +232,12 @@ function SummaryList({
       {onPrevious || nextCursor ? (
         <div className="flex gap-2">
           {onPrevious ? (
-            <Button variant="outline" onClick={onPrevious}>
+            <Button type="button" variant="outline" onClick={onPrevious}>
               {t('teacher.summaries.previous')}
             </Button>
           ) : null}
           {nextCursor ? (
-            <Button variant="outline" disabled={summaries.loading} onClick={() => onNext(nextCursor)}>
+            <Button type="button" variant="outline" disabled={summaries.loading} onClick={() => onNext(nextCursor)}>
               {t('teacher.summaries.next')}
             </Button>
           ) : null}
