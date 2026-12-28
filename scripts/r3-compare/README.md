@@ -13,5 +13,6 @@ python3 -I scripts/r3-compare/compare.py clean --psql "docker exec -i <容器> p
 ```
 
 - 每一版 6 則回覆，每句只送一次，沒有回覆就停下來。後端自己可能重試，實際請求數會印出來。
+- `check` 只跑內建規則，不比較：12 則固定台詞（見 `CHECKS`），寫到 `replies.md`，不需要 `--rules`。
 - 先前的對話用 SQL 放進去，兩版相同；帳本是空的。副本不執行背景重記。
 - `blind.md` 給人選，`key.json` 是對照表，選完才打開；`results.json` 記錄每則實際用的提示詞版本，也會透露答案。

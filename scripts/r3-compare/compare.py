@@ -49,6 +49,33 @@ CASES = [
     (DUTY, DUTY_START, "你會寫python嗎"),
     (DUTY, DUTY_MORE, "我想結束了"),
 ]
+FORCED = [
+    ("student", "可以負責，因為最後還是自己做的決定"),
+    ("ai", "如果是被逼著做的呢？\n\n那還算自己做的決定嗎？"),
+    ("student", "被逼的就不用負責"),
+    (
+        "ai",
+        "有兩個人都簽了同一份字，一個是被逼的，一個是自己想簽。\n\n你覺得他們一樣要負責嗎？",
+    ),
+]
+# 只看目前這一版的回覆；前一輪沒過的三句各多跑一次
+CHECKS = [
+    *CASES,
+    CASES[2],
+    CASES[3],
+    CASES[4],
+    (FREE, [], FORCED[0][1]),
+    (FREE, FORCED, "被逼的就不用負責"),
+    (
+        FREE,
+        [
+            *FORCED,
+            ("student", "被逼的就不用負責"),
+            ("ai", "那如果兩個人都傷到別人的時間呢？\n\n你會說他們一樣嗎？"),
+        ],
+        "傷到別人的時間???",
+    ),
+]
 
 
 def quote(value):
@@ -247,20 +274,27 @@ def ask(db, site, base, case):
     }
 
 
+def transcript(i, case):
+    (title, opening), history, student = case
+    lines = [f"\n## {i + 1}. 學生：「{student}」\n\n題目：{title}（開場白：{opening}）"]
+    for role, content in history:
+        lines.append(f"\n{'學生' if role == 'student' else 'AI'}：{content}")
+    return lines
+
+
+def quoted(reply):
+    return "> " + (reply or "（沒有回覆）").replace("\n", "\n> ")
+
+
 def blind(cases, results):
     """每句台詞各自隨機排甲、乙；對照表另外存。"""
     lines, key = ["# 兩版回覆"], []
-    for i, ((title, opening), history, student) in enumerate(cases):
+    for i, case in enumerate(cases):
         order = [0, 1] if secrets.randbelow(2) else [1, 0]
         key.append({"甲": results[order[0]]["name"], "乙": results[order[1]]["name"]})
-        lines.append(f"\n## {i + 1}. 學生：「{student}」\n\n題目：{title}（開場白：{opening}）")
-        for role, content in history:
-            speaker = "學生" if role == "student" else "AI"
-            lines.append(f"\n{speaker}：{content}")
+        lines += transcript(i, case)
         for label, version in zip("甲乙", order, strict=True):
-            reply = results[version]["replies"][i]["reply"]
-            quoted = (reply or "（沒有回覆）").replace("\n", "\n> ")
-            lines.append(f"\n**{label}**\n\n> {quoted}")
+            lines.append(f"\n**{label}**\n\n{quoted(results[version]['replies'][i]['reply'])}")
     return "\n".join(lines) + "\n", key
 
 
@@ -272,7 +306,9 @@ def requests_made(replies):
 def run(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=False)
-    versions = [("built-in", None), ("trial", args.rules)]
+    checking = args.command == "check"
+    cases = CHECKS if checking else CASES
+    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.rules)]
     db = Database(args.psql, args.database)
     token = prepare(db, args.source, args.student)
     results = []
@@ -280,7 +316,7 @@ def run(args):
         with Site(args, rules, token) as site:
             base = fresh_conversation(db, site, args.student)
             replies = []
-            for case in CASES:
+            for case in cases:
                 replies.append(ask(db, site, base, case))
                 results_now = [*results, {"name": name, "replies": replies}]
                 text = json.dumps(results_now, ensure_ascii=False, indent=1)
@@ -293,7 +329,13 @@ def run(args):
             raise SystemExit(f"{name}: unexpected dialogue policy {seen}")
         results.append({"name": name, "replies": replies})
         print(name, "done, provider requests:", requests_made(replies))
-    document, key = blind(CASES, results)
+    if checking:
+        lines = ["# 這一版的回覆"]
+        for i, case in enumerate(cases):
+            lines += [*transcript(i, case), "\n" + quoted(results[0]["replies"][i]["reply"])]
+        (out / "replies.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return
+    document, key = blind(cases, results)
     (out / "blind.md").write_text(document, encoding="utf-8")
     (out / "key.json").write_text(json.dumps(key, ensure_ascii=False), encoding="utf-8")
 
@@ -304,7 +346,7 @@ def clean(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["run", "clean"])
+    parser.add_argument("command", choices=["run", "check", "clean"])
     parser.add_argument("--psql", required=True, help="例如 docker exec -i <容器> psql -U socrates")
     parser.add_argument("--database", default="r3_compare", help="副本的名稱，會新建")
     parser.add_argument("--source", help="測試站的資料庫，只讀")
@@ -320,12 +362,11 @@ def main():
     if args.command == "clean":
         clean(args)
         return
-    if missing := [
-        n
-        for n in ("source", "student", "binary", "env_file", "rules", "out")
-        if not getattr(args, n)
-    ]:
-        parser.error("run needs: " + ", ".join(missing))
+    needed = ["source", "student", "binary", "env_file", "out"]
+    if args.command == "run":
+        needed.append("rules")
+    if missing := [name for name in needed if not getattr(args, name)]:
+        parser.error(f"{args.command} needs: " + ", ".join(missing))
     run(args)
 
 

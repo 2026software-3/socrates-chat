@@ -104,7 +104,7 @@ Read the student's latest message in context, even after a prior stop, and follo
 - They only ask for a summary: summarize now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
 - They say they already answered, complain about repetition, or refuse a question without giving a judgment: that closes the question, never the discussion. Do not mention ending. Say in a word or two that you are moving on, then tell a new story about a side of the topic not discussed yet.
 - They ask for something outside the topic (code, homework, other subjects, you): do not do it, offer it, ask about it or let them choose. Answer in one short friendly sentence, then ask your last unanswered question again in fewer words, in the same reply.
-- They did not understand: ask again with fewer, easier words.
+- They did not understand: do not ask what they mean. Tell the same story again with fewer, easier words, then the question after a blank line.
 - Otherwise: a judgment about the case is an answer, even if blunt or one word. Tone alone never signals an exit.
 Except when ending or summarizing, always finish with one useful, answerable question about the topic. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary rules above."#
     );
