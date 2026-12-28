@@ -235,6 +235,7 @@ export type Transcript = {
   title: string
   language: Lang
   ended_at: string
+  turn_count: number
   student_user_id: string
   student_name: string | null
   messages: Message[]

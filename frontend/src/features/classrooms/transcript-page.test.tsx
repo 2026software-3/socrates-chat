@@ -14,6 +14,7 @@ function transcript(over: Partial<Transcript> = {}): Transcript {
     title: '電車難題',
     language: 'zh-TW',
     ended_at: '2026-03-05T10:00:00Z',
+    turn_count: 1,
     student_user_id: 's1',
     student_name: '王小明',
     messages: [
@@ -25,9 +26,17 @@ function transcript(over: Partial<Transcript> = {}): Transcript {
   }
 }
 
+const insights = {
+  conversation_id: 'c1', status: 'ready', stance: '我傾向拉桿', claim: '我仍有保留', reasons: '先減少傷亡',
+}
+const insightsPath = '/api/summaries/c1/insights'
+
 function setup(data: Transcript | Response | HttpResponseResolver = transcript(), roles: Partial<Roles> = { teacher: true }, prefix = '/teacher') {
   server.use(
     http.get('/api/summaries/c1/messages', typeof data === 'function' ? data : () => (data instanceof Response ? data : HttpResponse.json(data))),
+    http.get(insightsPath, () => HttpResponse.json(roles.admin
+      ? { ...insights, stance: 'message', claim: 'message', reasons: 'message' }
+      : insights)),
     http.get('/api/classrooms', () => HttpResponse.json([])),
   )
   mockMe(makeMe(roles))
@@ -37,6 +46,7 @@ function setup(data: Transcript | Response | HttpResponseResolver = transcript()
 describe('TranscriptPage', () => {
   it('shows the whole conversation in order, labelled by who spoke', async () => {
     setup()
+    expect(await screen.findByText('回合：1')).toBeVisible()
     expect(await screen.findByRole('heading', { name: /電車難題/ })).toBeInTheDocument()
     const items = within(screen.getByRole('list', { name: '對話原文' })).getAllByRole('listitem')
     expect(items).toHaveLength(3)
@@ -91,7 +101,8 @@ describe('TranscriptPage', () => {
     })
     setup(masked, { admin: true }, '/admin')
     await screen.findByRole('heading', { name: /電車難題/ })
-    expect(screen.getAllByText('message')).toHaveLength(3)
+    expect(within(screen.getByRole('list', { name: '對話原文' })).getAllByText('message')).toHaveLength(3)
+    await waitFor(() => expect(screen.getAllByText('message')).toHaveLength(6))
     expect(screen.queryByText('我會拉桿。')).not.toBeInTheDocument()
   })
 
@@ -99,6 +110,78 @@ describe('TranscriptPage', () => {
     setup(apiError(404, 'not_found'))
     expect(await screen.findByRole('alert')).toHaveTextContent('找不到資料。')
     expect(screen.queryByRole('list', { name: '對話原文' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Teacher insights', () => {
+  it('shows the stance and claim below the transcript, with reasons in a separate card', async () => {
+    setup()
+    const reasons = await screen.findByRole('region', { name: '思考脈絡' })
+    const summary = screen.getByRole('region', { name: '對話摘要' })
+    expect(summary).toHaveTextContent('主要立場我傾向拉桿')
+    expect(summary).toHaveTextContent('最終主張我仍有保留')
+    expect(reasons).toHaveTextContent('核心理由 先減少傷亡')
+    expect(screen.getByRole('list', { name: '對話原文' }).compareDocumentPosition(summary))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.queryByText(/目前停在|尚未回答|釐清|論證|挑戰/u)).not.toBeInTheDocument()
+  })
+
+  it.each([null, '  '])('omits the final claim when it is %s, even with an empty transcript', async (claim) => {
+    setup(transcript({ messages: [] }))
+    server.use(http.get(insightsPath, () => HttpResponse.json({ ...insights, claim })))
+    expect(await screen.findByText('我傾向拉桿')).toBeVisible()
+    expect(screen.getByText('這場對話沒有訊息。')).toBeVisible()
+    expect(screen.queryByText('最終主張')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['missing', '這場對話尚無摘要。'],
+    ['pending', '正在產生總結…'],
+    ['failed', '總結產生失敗。'],
+  ])('keeps the original readable for %s summaries', async (status, message) => {
+    setup()
+    server.use(http.get(insightsPath, () => HttpResponse.json({
+      ...insights, status, stance: null, reasons: null, claim: null,
+    })))
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.getByText('我會拉桿。')).toBeVisible()
+    expect(screen.queryByText('最終主張')).not.toBeInTheDocument()
+  })
+
+  it('loads the summary independently while the transcript is already readable', async () => {
+    let release!: () => void
+    const response = new Promise<void>((resolve) => { release = resolve })
+    setup()
+    server.use(http.get(insightsPath, async () => {
+      await response
+      return HttpResponse.json(insights)
+    }))
+    try {
+      const summary = await screen.findByRole('region', { name: '對話摘要' })
+      expect(summary.querySelector('[aria-busy="true"] .vedute-skeleton')).not.toBeNull()
+      expect(screen.getByText('我會拉桿。')).toBeVisible()
+    } finally {
+      release()
+    }
+    expect(await screen.findByText('我傾向拉桿')).toBeVisible()
+  })
+
+  it('retries only insights and preserves the original transcript', async () => {
+    let reads = 0
+    let retry = false
+    setup(() => {
+      reads += 1
+      return HttpResponse.json(transcript())
+    })
+    server.use(http.get(insightsPath, () => retry ? HttpResponse.json(insights) : apiError(500, 'internal')))
+    const alert = await screen.findByRole('alert')
+    expect(screen.getByText('我會拉桿。')).toBeVisible()
+    const initialReads = reads
+    retry = true
+    await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
+    expect(await screen.findByText('我傾向拉桿')).toBeVisible()
+    expect(reads).toBe(initialReads)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 
@@ -121,7 +204,7 @@ describe('Vedute transcript states', () => {
       release()
     }
     expect(await screen.findByRole('heading', { name: /電車難題/ })).toBeVisible()
-    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument())
     expect(skeleton).not.toBeNull()
   })
 
@@ -146,7 +229,8 @@ describe('Vedute transcript states', () => {
   })
 
   it('explains a successful empty response without losing the read-only context', async () => {
-    setup(transcript({ messages: [] }))
+    setup(transcript({ messages: [], turn_count: 0 }))
+    expect(await screen.findByText('回合：0')).toBeVisible()
     await screen.findByRole('heading', { name: /電車難題/ })
     const page = within(screen.getByRole('main'))
     expect(page.getByText(/唯讀/u)).toBeVisible()
@@ -161,6 +245,10 @@ describe('Vedute transcript states', () => {
       requests += 1
       return HttpResponse.json(transcript())
     }, { student: true }, prefix)
+    server.use(http.get(insightsPath, () => {
+      requests += 1
+      return HttpResponse.json(insights)
+    }))
     expect(await screen.findByRole('heading', { name: '你沒有權限執行這個操作。' })).toBeVisible()
     expect(screen.queryByRole('list', { name: '對話原文' })).not.toBeInTheDocument()
     expect(requests).toBe(0)

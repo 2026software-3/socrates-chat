@@ -737,6 +737,34 @@ async fn abandon_before_output_cancels_ai_refunds_quota_and_rejoins_next_turn(po
         usage["used"], 1,
         "abandoned first reply must refund AI quota"
     );
+
+    tx.close().await.unwrap();
+    let res = send(
+        &r.app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{conv}/end"),
+            Some(&a.student),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let res = send(
+        &r.app,
+        get(&format!("/api/summaries/{conv}/messages"), Some(&a.teacher)),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let transcript = json_body(res).await;
+    let student_count = transcript["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "student")
+        .count();
+    assert_eq!(student_count, 2);
+    assert_eq!(transcript["turn_count"], 1);
 }
 
 #[sqlx::test]

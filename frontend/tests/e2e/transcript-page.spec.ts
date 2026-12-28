@@ -44,6 +44,8 @@ for (const [lang, title] of [['zh-TW', '對話原文'], ['en', 'Transcript'], ['
     await loginAs('teacher')
     await page.evaluate(value => sessionStorage.setItem('e2e-transcript-locale', value), lang)
     await open(page, transcript, 'alignment')
+    const rounds = { 'zh-TW': '回合：1', en: 'Turns: 1', es: 'Turno: 1' }
+    await expect(page.getByText(rounds[lang], { exact: true })).toBeVisible()
     const list = page.getByRole('list', { name: title })
     const entries = list.getByRole('listitem')
     await expect(entries).toHaveCount(4)
@@ -84,6 +86,9 @@ for (const [lang, title] of [['zh-TW', '對話原文'], ['en', 'Transcript'], ['
       }
       else expect.soft(metrics.lines).toBeGreaterThan(3)
     }
+    const summary = page.getByRole('region', { name: { 'zh-TW': '對話摘要', en: 'Conversation summary', es: 'Resumen de la conversación' }[lang] })
+    await expect(summary).toContainText('合成最終主張')
+    await expect(page.getByText('合成理由：規則可能被不同方式理解。')).toBeVisible()
     await expect(list.getByRole('button')).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await expectNoA11yViolations(page)
@@ -133,6 +138,8 @@ test('teacher transcript stays readable, keyboard-accessible and read-only at ev
   await page.keyboard.press('Tab')
   await expect(crumb).toBeFocused()
   await expect(crumb).toHaveCSS('outline-style', 'solid')
+  await expect(content.getByRole('region', { name: '對話摘要' })).toContainText('合成最終主張')
+  await expect(content.getByRole('region', { name: '思考脈絡' })).toContainText('合成理由')
   await expectNoA11yViolations(page)
   await page.mouse.move(0, 0)
   await crumb.evaluate((element) => { element.blur(); window.scrollTo(0, 0) })
@@ -179,14 +186,39 @@ test.describe('transcript flows independent of viewport', () => {
     await open(page, transcript.replace('/teacher/', '/admin/'))
     await expect(messages(page).getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length)
     expect(await bodies(messages(page)).allTextContents()).toEqual(TRANSCRIPT_MESSAGES.map(() => 'message'))
+    await expect(page.getByRole('main').getByText('message', { exact: true })).toHaveCount(TRANSCRIPT_MESSAGES.length + 3)
+    await expect(page.getByText(/合成主張|合成最終主張|合成理由/u)).toHaveCount(0)
     await expect(studentReturn(page)).toHaveAttribute('href', student.replace('/teacher/', '/admin/'))
+  })
+
+  test('retries insights without reloading the transcript and omits absent claims', async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    const reads: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === apiPath) reads.push(request.url())
+    })
+    await open(page, transcript, 'insights-retry')
+    const alert = page.getByRole('alert').filter({ hasText: 'e2e-insights' })
+    const retry = alert.getByRole('button', { name: '重試' })
+    await expect44(retry)
+    await expect(messages(page)).toBeVisible()
+    const count = reads.length
+    await page.evaluate(() => sessionStorage.setItem('e2e-insights-retry', 'yes'))
+    await retry.press('Enter')
+    await expect(page.getByText('最終主張', { exact: true })).toBeVisible()
+    expect(reads).toHaveLength(count)
+    await open(page, transcript, 'legacy')
+    await expect(page.getByText('主要立場', { exact: true })).toBeVisible()
+    await expect(page.getByText('最終主張', { exact: true })).toHaveCount(0)
+    await expectNoA11yViolations(page)
   })
 
   test('rejects student access to both staff routes before requesting a transcript', async ({ page, loginAs }) => {
     await loginAs('student')
     const requests: string[] = []
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname === apiPath) requests.push(request.url())
+      const path = new URL(request.url()).pathname
+      if (path === apiPath || path === `/api/summaries/${TRANSCRIPT_ID}/insights`) requests.push(request.url())
     })
     for (const path of [transcript, transcript.replace('/teacher/', '/admin/')]) {
       await open(page, path)
@@ -224,6 +256,7 @@ test.describe('transcript flows independent of viewport', () => {
     expect(reads.length).toBeGreaterThanOrEqual(2)
     expect(new Set(reads)).toEqual(new Set([`${apiPath}?language=zh-TW`]))
     await open(page, transcript, 'empty')
+    await expect(page.getByText('回合：0', { exact: true })).toBeVisible()
     await expect(page.getByText('這場對話沒有訊息。')).toBeVisible()
     await expect(page.getByText(/唯讀/u)).toBeVisible()
     await expect(studentReturn(page)).toHaveAttribute('href', student)
