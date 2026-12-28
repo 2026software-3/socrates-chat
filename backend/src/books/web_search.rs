@@ -11,6 +11,31 @@ pub struct WebBookPage {
     pub snippet: String,
 }
 
+impl WebBookPage {
+    pub(crate) const MAX_TITLE_CHARS: usize = 300;
+    pub(crate) const MAX_URL_CHARS: usize = 2000;
+    pub(crate) const MAX_SNIPPET_CHARS: usize = 1200;
+
+    pub(crate) fn valid_url(url: &str, https_only: bool) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|u| {
+            let scheme_ok = if https_only {
+                u.scheme() == "https"
+            } else {
+                matches!(u.scheme(), "http" | "https")
+            };
+            scheme_ok && u.host_str().is_some() && u.username().is_empty() && u.password().is_none()
+        })
+    }
+
+    pub(crate) fn bounded(title: &str, url: &str, snippet: &str) -> Self {
+        Self {
+            title: title.chars().take(Self::MAX_TITLE_CHARS).collect(),
+            url: url.chars().take(Self::MAX_URL_CHARS).collect(),
+            snippet: snippet.chars().take(Self::MAX_SNIPPET_CHARS).collect(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct BookSearchError;
 
@@ -83,16 +108,6 @@ impl BookWebSearch for BraveBookSearch {
         parse_brave(&body)
     }
 }
-async fn read_body(mut response: reqwest::Response) -> Result<Value, BookSearchError> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| BookSearchError)? {
-        if bytes.len() + chunk.len() > 1_000_000 {
-            return Err(BookSearchError);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| BookSearchError)
-}
 fn parse_brave(body: &Value) -> Result<Vec<WebBookPage>, BookSearchError> {
     let results = match body.pointer("/web/results") {
         Some(value) => value.as_array().ok_or(BookSearchError)?.as_slice(),
@@ -105,22 +120,8 @@ fn parse_brave(body: &Value) -> Result<Vec<WebBookPage>, BookSearchError> {
         .filter_map(|row| {
             let title = row["title"].as_str()?;
             let url = row["url"].as_str()?;
-            let parsed = reqwest::Url::parse(url).ok()?;
-            if !matches!(parsed.scheme(), "https" | "http")
-                || !parsed.username().is_empty()
-                || parsed.password().is_some()
-            {
-                return None;
-            }
-            Some(WebBookPage {
-                title: title.chars().take(300).collect(),
-                url: url.chars().take(2000).collect(),
-                snippet: row["description"]
-                    .as_str()
-                    .unwrap_or("")
-                    .chars()
-                    .take(1200)
-                    .collect(),
+            WebBookPage::valid_url(url, false).then(|| {
+                WebBookPage::bounded(title, url, row["description"].as_str().unwrap_or(""))
             })
         })
         .collect())
@@ -341,7 +342,9 @@ impl BookWebSearch for OpenAiBookSearch {
             .map_err(|_| BookSearchError)?
             .error_for_status()
             .map_err(|_| BookSearchError)?;
-        let body = read_body(response).await?;
+        let body = super::http::read_json(response)
+            .await
+            .map_err(|_| BookSearchError)?;
         let pages = cited_pages(&body);
         let calls = items(&body["output"])
             .filter(|x| x["type"] == "web_search_call")
@@ -397,13 +400,8 @@ fn cited_pages(body: &Value) -> Vec<WebBookPage> {
         };
         if annotation["type"] != "url_citation"
             || text.trim().is_empty()
-            || url.len() > 2000
-            || !reqwest::Url::parse(url).is_ok_and(|u| {
-                u.scheme() == "https"
-                    && u.host_str().is_some()
-                    && u.username().is_empty()
-                    && u.password().is_none()
-            })
+            || url.len() > WebBookPage::MAX_URL_CHARS
+            || !WebBookPage::valid_url(url, true)
         {
             continue;
         }
@@ -418,16 +416,11 @@ fn cited_pages(body: &Value) -> Vec<WebBookPage> {
         }) {
             continue;
         }
-        pages.push(WebBookPage {
-            url: url.to_owned(),
-            title: annotation["title"]
-                .as_str()
-                .unwrap_or("")
-                .chars()
-                .take(300)
-                .collect(),
-            snippet: text.chars().take(1200).collect(),
-        });
+        pages.push(WebBookPage::bounded(
+            annotation["title"].as_str().unwrap_or(""),
+            url,
+            text,
+        ));
     }
     if pages.len() == 1 { pages } else { vec![] }
 }

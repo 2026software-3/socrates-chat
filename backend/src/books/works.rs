@@ -29,21 +29,13 @@ pub fn routes() -> Router<AppState> {
         .route("/api/books/{id}/work-impact", get(edition_work_impact))
 }
 
-#[derive(Default, Deserialize)]
-pub(crate) struct SearchQuery {
-    q: Option<String>,
-}
-
 #[utoipa::path(get, path="/api/book-works", tag="books", summary="共用作品與各版本（含停用及空作品）", params(("q"=Option<String>, Query, description="作品、版本書名或作者；最多1000字元")), responses((status=200, description="作品與全部版本", body=Vec<BookWork>), (status=400, description="invalid_filter", body=ErrorBody), crate::error::CommonErrors))]
 pub(crate) async fn list(
     _: RequireTeacher,
     State(state): State<AppState>,
-    Query(query): Query<SearchQuery>,
+    Query(query): Query<super::SearchQuery>,
 ) -> Result<Json<Vec<BookWork>>, ApiError> {
-    let q = query.q.as_deref().map(str::trim);
-    if q.is_some_and(|q| q.is_empty() || q.chars().count() > 1000) {
-        return Err(ApiError::invalid_filter());
-    }
+    let q = super::query_text(&query, false)?;
     Ok(Json(store::list_works(&state.pool, q).await?))
 }
 
@@ -230,11 +222,7 @@ pub(crate) async fn rename(
     body: Result<Json<RenameWork>, JsonRejection>,
 ) -> Result<Json<BookWork>, ApiError> {
     let data = confirmation(body)?;
-    let title = crate::books::normalize_book(crate::books::store::BookData {
-        title: data.title,
-        ..Default::default()
-    })?
-    .title;
+    let title = super::normalize_title(&data.title)?;
     let mut tx = state.pool.begin().await?;
     store::lock_catalog(&mut tx).await?;
     let work = store::rename_work(&mut tx, id, &title)

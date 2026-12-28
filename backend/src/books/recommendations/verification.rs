@@ -1,15 +1,14 @@
 //! Public-book evidence resolution; never send dialogue or summaries to search/extraction.
 use super::{
-    selection::{AI_FAILED, INVALID_OUTPUT, Proposal, SOURCE_FAILED, normalized},
+    selection::{INVALID_OUTPUT, Proposal, SOURCE_FAILED, normalized},
     store::Source,
     trace,
 };
 use crate::{
     AppState,
-    ai::{AiError, StructuredRequest},
+    ai::StructuredRequest,
     books::sources::{BookCandidate, isbn13},
-    books::web_search::WebBookPage,
-    observability::diagnostics::AiActivity,
+    books::web_search::{BookWebSearch, WebBookPage},
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde::Deserialize;
@@ -251,14 +250,12 @@ pub(super) async fn resolve(
     }
     Ok(outcomes)
 }
-async fn resolve_with(
-    state: &AppState,
+async fn fetch_web_pages(
     source: &Source,
     proposals: &[Proposal],
-    indices: &[usize],
-    search: &dyn crate::books::web_search::BookWebSearch,
+    search: &dyn BookWebSearch,
     provider: &str,
-) -> Result<Vec<Outcome>, &'static str> {
+) -> Result<Vec<Vec<WebBookPage>>, &'static str> {
     let mut jobs = Vec::new();
     for proposal in proposals {
         jobs.push(async move {
@@ -282,29 +279,19 @@ async fn resolve_with(
             Ok::<_, &'static str>(results)
         });
     }
-    let pages = stream::iter(jobs)
+    stream::iter(jobs)
         .buffered(super::selection::SEARCH_CONCURRENCY)
         .try_collect::<Vec<_>>()
-        .await?;
-    if pages.iter().all(Vec::is_empty) {
-        for &index in indices {
-            trace::record(
-                "web_verification",
-                json!({"proposal_index":index,"accepted":false,"model_status":null,
-                    "source_count":0,"source_index":null,
-                    "rejection_reason":"no_search_results","isbn":null,"title":null}),
-            );
-        }
-        return Ok((0..proposals.len())
-            .map(|_| Outcome {
-                resolution: None,
-                status: crate::books::verifications::Status::Unconfirmed,
-            })
-            .collect());
-    }
+        .await
+}
+
+fn verification_request(
+    proposals: &[Proposal],
+    pages: &[Vec<WebBookPage>],
+) -> Result<StructuredRequest, &'static str> {
     let cases: Vec<_> = proposals
         .iter()
-        .zip(&pages)
+        .zip(pages)
         .enumerate()
         .map(|(id, (proposal, sources))| {
             json!({
@@ -320,7 +307,7 @@ async fn resolve_with(
         return Err(INVALID_OUTPUT);
     }
     let nullable = json!({"type":["string","null"]});
-    let req = StructuredRequest {
+    Ok(StructuredRequest {
         name: "book_verification".into(),
         system: PROMPT.into(),
         input,
@@ -347,43 +334,20 @@ async fn resolve_with(
             },
             "required": ["books"]
         }),
-    };
-    let activity = AiActivity::new(
-        "book_verification",
-        Some(source.user_id),
-        source.classroom_id,
-    )
-    .statuses(202, 202);
-    let route = state
-        .ai_for_conversation(source.classroom_id, Some(source.id))
-        .await
-        .map_err(|error| {
-            activity.record_unreached(state, &error);
-            AI_FAILED
-        })?;
-    let answer: Answer = activity
-        .run(state, Some(&route.model), 0, async {
-            let completion =
-                tokio::time::timeout(state.config.ai_total_timeout, route.ai.complete_json(req))
-                    .await
-                    .map_err(|_| {
-                        AiError::classified(crate::observability::diagnostics::Failure::Timeout)
-                    })??;
-            serde_json::from_str(&completion.content).map_err(|_| AiError::invalid_output())
-        })
-        .await
-        .map_err(|error| {
-            if error.class == crate::observability::diagnostics::Failure::InvalidOutput {
-                INVALID_OUTPUT
-            } else {
-                AI_FAILED
-            }
-        })?;
-    if answer.books.len() != proposals.len() {
+    })
+}
+
+fn reconcile_choices(
+    answer: Answer,
+    proposal_count: usize,
+    pages: &[Vec<WebBookPage>],
+    indices: &[usize],
+) -> Result<Vec<Outcome>, &'static str> {
+    if answer.books.len() != proposal_count {
         return Err(INVALID_OUTPUT);
     }
     let mut seen = std::collections::HashSet::new();
-    let mut resolved: Vec<Outcome> = (0..proposals.len())
+    let mut resolved: Vec<Outcome> = (0..proposal_count)
         .map(|_| Outcome {
             resolution: None,
             status: crate::books::verifications::Status::Unconfirmed,
@@ -427,6 +391,37 @@ async fn resolve_with(
         );
     }
     Ok(resolved)
+}
+
+async fn resolve_with(
+    state: &AppState,
+    source: &Source,
+    proposals: &[Proposal],
+    indices: &[usize],
+    search: &dyn BookWebSearch,
+    provider: &str,
+) -> Result<Vec<Outcome>, &'static str> {
+    let pages = fetch_web_pages(source, proposals, search, provider).await?;
+    if pages.iter().all(Vec::is_empty) {
+        for &index in indices {
+            trace::record(
+                "web_verification",
+                json!({"proposal_index":index,"accepted":false,"model_status":null,
+                    "source_count":0,"source_index":null,
+                    "rejection_reason":"no_search_results","isbn":null,"title":null}),
+            );
+        }
+        return Ok((0..proposals.len())
+            .map(|_| Outcome {
+                resolution: None,
+                status: crate::books::verifications::Status::Unconfirmed,
+            })
+            .collect());
+    }
+    let req = verification_request(proposals, &pages)?;
+    let answer: Answer =
+        super::complete_structured(state, source, "book_verification", req, false).await?;
+    reconcile_choices(answer, proposals.len(), &pages, indices)
 }
 
 #[cfg(test)]

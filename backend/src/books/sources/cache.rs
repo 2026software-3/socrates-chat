@@ -1,7 +1,70 @@
 //! Short-lived Google lookup data, separate from verified works and snapshots.
+use std::{cell::RefCell, collections::HashMap, future::Future, sync::Arc};
+
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, types::Json};
+
+use crate::books::collapse_lower;
+
+// Share only successful public responses within one generation. Eligibility,
+// language and identity are checked separately for each proposal.
+type Cell<T> = Arc<tokio::sync::OnceCell<T>>;
+type Cells<T> = HashMap<String, Cell<T>>;
+
+#[derive(Default)]
+struct GoogleCache {
+    pool: Option<PgPool>,
+    volumes: Cells<Value>,
+    searches: Cells<Vec<String>>,
+}
+
+tokio::task_local! {
+    static GOOGLE: RefCell<GoogleCache>;
+}
+
+pub(in crate::books) async fn with_volume_cache<T>(
+    pool: Option<&PgPool>,
+    work: impl Future<Output = T>,
+) -> T {
+    GOOGLE
+        .scope(
+            GoogleCache {
+                pool: pool.cloned(),
+                ..Default::default()
+            }
+            .into(),
+            work,
+        )
+        .await
+}
+
+pub(super) fn volume_cell(id: &str) -> Cell<Value> {
+    GOOGLE
+        .try_with(|cache| {
+            cache
+                .borrow_mut()
+                .volumes
+                .entry(id.to_owned())
+                .or_default()
+                .clone()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn search_cell(query: &str) -> Cell<Vec<String>> {
+    GOOGLE
+        .try_with(|cache| {
+            cache
+                .borrow_mut()
+                .searches
+                .entry(collapse_lower(query))
+                .or_default()
+                .clone()
+        })
+        .unwrap_or_default()
+}
 
 pub(super) struct Lookup {
     pool: PgPool,
@@ -11,7 +74,7 @@ pub(super) struct Lookup {
 
 impl Lookup {
     pub(super) fn new(kind: &'static str, key: &str) -> Option<Self> {
-        let pool = super::GOOGLE.try_with(|c| c.borrow().pool.clone()).ok()??;
+        let pool = GOOGLE.try_with(|c| c.borrow().pool.clone()).ok()??;
         Some(Self {
             pool,
             kind,
