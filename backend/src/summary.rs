@@ -969,7 +969,7 @@ pub(crate) async fn list(
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
+                ($13 AND NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          JOIN classrooms cl ON cl.id = c.classroom_id AND ($1 OR cl.created_by = $2)
@@ -1009,6 +1009,7 @@ pub(crate) async fn list(
     .bind((limit + 1) as i64)
     .bind(&cu.user.language)
     .bind(language)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_all(&state.pool)
     .await?;
     // 管理者身分優先：總結屬敏感欄位，管理者一律看到遮蔽內容（S-02.2），

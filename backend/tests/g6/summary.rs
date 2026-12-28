@@ -435,10 +435,16 @@ async fn teacher_translates_a_summary_into_their_account_language_without_conver
     .await;
     assert_eq!(updated.status(), StatusCode::OK);
 
+    // 沒有啟用背景補譯時，沒有工作會完成這份翻譯，不能顯示等待中。
     let list = all_items(&app, "/api/summaries", &a.teacher).await;
-    assert_eq!(list[0]["translation_pending"], true);
+    assert_eq!(list[0]["translation_pending"], false);
     assert!(list[0]["translation"].is_null());
     assert_eq!(list[0]["stance"], "會拉桿");
+    let mut config = test_config();
+    config.summary_translation_retry_secs = std::num::NonZeroU32::new(60);
+    let with_worker = test_app_with_config(pool.clone(), FakeAi::with(vec![]), config);
+    let list = all_items(&with_worker, "/api/summaries", &a.teacher).await;
+    assert_eq!(list[0]["translation_pending"], true);
 
     let (status, body) = post_translation(&app, Some(&a.teacher), &conv).await;
     assert_eq!(status, StatusCode::OK);
