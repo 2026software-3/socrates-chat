@@ -1,7 +1,2 @@
 # 既有違規（檔案<TAB>規則<TAB>該行內容）。只能減少；修掉後執行 node scripts/pattern-lint/lint.mjs --update-baseline。
-backend/src/achievements/admin.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
 backend/src/ai/providers.rs	why-not-comment	/// 串流時會不會照 JSON schema 回覆。提示故意不提格式，只聽提示、忽略 schema 的模型過不了。
-backend/src/catalog/topic_dimensions.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
-backend/src/classrooms/ai_settings.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, job).await;
-backend/src/summary.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, task.job).await;
-backend/src/summary/claims.rs	ignored-db-result	let _ = job_store::mark_running(&state.pool, task.job).await;
