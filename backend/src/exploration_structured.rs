@@ -115,6 +115,28 @@ pub fn reply_schema(with_strategy: bool) -> crate::ai::ReplySchema {
     }
 }
 
+/// 啟用帳本修復的對話：第一個欄位先判斷這則訊息是不是在談這場討論。
+pub(crate) fn ask_subject_first(schema: &mut Value) {
+    use crate::ai::json_reply::{OFF_TOPIC, SUBJECT};
+    let mut properties = json!({ SUBJECT: {
+        "type":"string",
+        "enum":["discussion", OFF_TOPIC],
+        "description":"Decide this before writing the reply, from the student's latest message only. \
+    something_else: it asks for or talks about something unrelated to the topic, such as code, homework, another subject or whether you can do some task. \
+    discussion: everything else, including short, wrong or unclear answers, confusion, complaints, saying they already answered, saying your question is unrelated, questions about the topic or your wording, wanting a summary or to stop, and any sign of distress or danger."
+    }});
+    if let (Some(first), Some(rest)) = (
+        properties.as_object_mut(),
+        schema["properties"].as_object_mut(),
+    ) {
+        first.append(rest);
+    }
+    schema["properties"] = properties;
+    if let Some(required) = schema["required"].as_array_mut() {
+        required.insert(0, json!(SUBJECT));
+    }
+}
+
 pub fn decode(text: &str) -> Result<(String, crate::ai::TurnMeta), crate::ai::AiError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

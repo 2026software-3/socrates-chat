@@ -431,6 +431,8 @@ pub struct TurnMeta {
     /// 模型對階段判斷的理由（S-03.2）；只供稽核與評估，不回傳給學生。
     pub reason: Option<String>,
     pub dimensions: crate::chat::dimension_dialogue::Progress,
+    /// 模型在寫回覆前就判斷離題，沒有要顯示的回覆；由程式回固定提示（只用於 R3 對話）。
+    pub off_topic: bool,
 }
 
 const MAX_REASON_CHARS: usize = 500;
@@ -471,6 +473,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
             advance: r.advance,
             reason: r.reason.and_then(|s| clip(&s, MAX_REASON_CHARS)),
             dimensions: r.dimensions,
+            off_topic: false,
         },
         None => {
             // 只記形狀（有無 META、欄位型別），不記內容；用來分辨模型漏掉 META 還是欄位型別不符
@@ -485,6 +488,7 @@ pub fn parse_turn_meta(delimited: bool, raw: &str, reply_chars: usize) -> TurnMe
                 advance: false,
                 reason: None,
                 dimensions: Default::default(),
+                off_topic: false,
             }
         }
     }
@@ -2876,6 +2880,7 @@ mod tests {
                 advance: false,
                 reason: None,
                 dimensions: Default::default(),
+                off_topic: false,
             }
         );
     }

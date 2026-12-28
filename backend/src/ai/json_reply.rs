@@ -10,6 +10,11 @@
 use crate::ai::MetaSplitter;
 
 /// 兩種回覆格式的切割器：分隔標記（`<<<META>>>` 後接 JSON），或整段就是 JSON 物件（結構化輸出）。
+/// 排在 `reply` 之前的欄位：先判斷學生在說什麼，再寫回覆。事後才在帳本欄位判斷時，
+/// 實測模型會配合自己剛寫的回覆，把離題標成相關。
+pub const SUBJECT: &str = "student_is_about";
+pub const OFF_TOPIC: &str = "something_else";
+
 pub enum ReplySplitter {
     Delimited(MetaSplitter),
     Json(JsonReplySplitter),
@@ -37,6 +42,11 @@ impl ReplySplitter {
             Self::Delimited(s) => s.has_meta(),
             Self::Json(s) => s.has_meta(),
         }
+    }
+
+    /// 模型在寫回覆之前就把學生這則訊息標成離題（只有帶 [`SUBJECT`] 欄位的 schema 會有）。
+    pub fn off_topic(&self) -> bool {
+        matches!(self, Self::Json(s) if s.off_topic())
     }
 
     pub fn finish(self) -> (String, String) {
@@ -155,6 +165,18 @@ impl JsonReplySplitter {
 
     pub fn has_meta(&self) -> bool {
         self.saw_object
+    }
+
+    /// 只看物件的第一個欄位，後面的內容（例如回覆裡引用的字）不算。
+    fn off_topic(&self) -> bool {
+        let rest = ["{", "\"", SUBJECT, "\"", ":"]
+            .iter()
+            .try_fold(self.raw.as_str(), |rest, part| {
+                rest.trim_start().strip_prefix(part)
+            });
+        rest.and_then(|rest| rest.trim_start().strip_prefix('"'))
+            .and_then(|rest| rest.strip_prefix(OFF_TOPIC))
+            .is_some_and(|rest| rest.starts_with('"'))
     }
 
     /// 可見文字都已在 `push` 送出；剩下的整段原文交給 META 解析（解析只取需要的欄位）。

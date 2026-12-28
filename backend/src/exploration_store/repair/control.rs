@@ -102,9 +102,10 @@ pub(crate) fn instruction(language: &str, ready: bool, circling: bool) -> String
 Read the student's latest message in context, even after a prior stop, and follow the first line that fits.
 - They clearly ask to end the whole conversation (such as "I want to stop"), even alongside an answer: acknowledge briefly and point once to the {button} button. No question, feedback request or final check (engagement end, question_type wrap_up, wrapup_intent closing, next_question null). Ignore quoted, negated or hypothetical exits. Confirm only a genuinely unclear exit cue.
 - They only ask for a summary: summarize now, even after stopping (engagement answer, question_type wrap_up, wrapup_intent closing, next_question null). No new question or exit reminder.
-- They say they already answered, complain about repetition, or refuse a question without giving a judgment: that closes the question, never the discussion. Do not mention ending. Say in a word or two that you are moving on, then tell a new story about a side of the topic not discussed yet.
-- They ask for something outside the topic (code, homework, other subjects, you): do not do it, offer it, ask about it or let them choose. Answer in one short friendly sentence, then ask your last unanswered question again in fewer words, in the same reply.
-- They did not understand: do not ask what they mean. Tell the same story again with fewer, easier words, then the question after a blank line.
+- They say they already answered, complain about repetition, or refuse a question without giving a judgment: that closes the question, never the discussion. Do not mention ending. Say in a word or two that you are moving on, then use a new story to ask about a side of the topic not discussed yet.
+- They ask for something outside the topic (code, homework, other subjects, you): do not do it, offer it, ask about it or let them choose. Never say that you can. Say in one short sentence that you only talk about this topic here, then ask your last unanswered question again, in the same reply.
+- They say your question has nothing to do with the topic: agree in a few words, without another story. Go back to their own idea about the topic and ask one plain question about it.
+- They seem lost, or only repeat a word of yours with a question mark: your wording was unclear. Do not ask what they mean. Say in one sentence what you wanted to find out, then ask again more simply.
 - Otherwise: a judgment about the case is an answer, even if blunt or one word. Tone alone never signals an exit.
 Except when ending or summarizing, always finish with one useful, answerable question about the topic. If they want to continue, go deeper immediately. A clear position alone does not end discussion. Close naturally at any score only after exploring central reasons and meaningful alternatives with no useful issue left. Summarize briefly using the summary rules above."#
     );
@@ -152,7 +153,9 @@ mod tests {
             let note = instruction(language, false, false);
             for rule in [
                 "that closes the question, never the discussion",
-                "tell a new story about a side of the topic not discussed yet",
+                "use a new story to ask about a side of the topic not discussed yet",
+                "without another story. Go back to their own idea",
+                "only repeat a word of yours with a question mark",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
                 "Except when ending or summarizing, always finish with one",

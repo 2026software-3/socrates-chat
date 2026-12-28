@@ -337,6 +337,7 @@ impl Mode {
             }
             slim(&mut schema.schema, c);
         }
+        crate::exploration_structured::ask_subject_first(&mut schema.schema);
         schema
     }
 

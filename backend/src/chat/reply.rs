@@ -466,6 +466,7 @@ async fn generate(
             advance: false,
             reason: None,
             dimensions: Default::default(),
+            off_topic: false,
         };
         // No model call, even if scoring or the repair worker is unavailable.
         return persist_generated(
@@ -482,7 +483,9 @@ async fn generate(
         .await;
     }
     if crate::off_topic::blocks_reply(state, user, conv, &messages).await {
-        return reply_off_topic(state, conv, &messages, reply).await;
+        let student = messages.last().map(|m| m.id);
+        let text = crate::off_topic::warning(&conv.language);
+        return reply_off_topic(state, conv, student, text, reply).await;
     }
     let activity = AiActivity::new("chat_reply", Some(user), conv.classroom_id).statuses(200, 200);
     let dim_fut = async {
@@ -543,6 +546,7 @@ async fn generate(
                 previous,
             )
         });
+    let student_message = messages.last().map(|m| m.id);
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -644,19 +648,13 @@ async fn generate(
                     // AI 還沒回覆過：學生這一則是在回答開場白
                     let first_answer = !conv.guiding_questions.is_empty()
                         && !history.iter().any(|m| m.role == ChatRole::Assistant);
-                    let asked = (!matches!(
+                    let managed = !matches!(
                         repair_mode,
                         crate::exploration_store::repair::Mode::Original
-                    ))
-                    .then(|| {
-                        crate::exploration_socratic::asked_before(
-                            history
-                                .iter()
-                                .filter(|m| m.role == ChatRole::Assistant)
-                                .map(|m| m.content.as_str()),
-                        )
-                    })
-                    .flatten();
+                    );
+                    let asked = managed
+                        .then(|| crate::exploration_socratic::asked_before(ai_replies(&history)))
+                        .flatten();
                     let turn_state = if let Some(asked) = asked {
                         format!("{turn_state}\n\n{asked}")
                     } else if first_answer
@@ -665,6 +663,14 @@ async fn generate(
                         format!("{turn_state}\n\n{reminder}")
                     } else {
                         turn_state.clone()
+                    };
+                    let turn_state = if managed {
+                        let opening = crate::chat::opening::pick(conv.id, &conv.guiding_questions);
+                        let topic =
+                            crate::exploration_socratic::topic_reminder(&conv.title, opening);
+                        format!("{turn_state}\n\n{topic}")
+                    } else {
+                        turn_state
                     };
                     crate::exploration_store::attach_turn_state(&mut req, &turn_state, &note_tag);
                 }
@@ -813,6 +819,13 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
+    if meta.off_topic {
+        let last_question = crate::exploration_socratic::last_question(ai_replies(&history))
+            .or_else(|| crate::chat::opening::pick(conv.id, &conv.guiding_questions));
+        let text = crate::off_topic::back_to(&conv.language, last_question);
+        return reply_off_topic(state, conv, student_message, &text, reply).await;
+    }
+
     persist_generated(
         state,
         conv,
@@ -887,16 +900,22 @@ async fn persist_generated(
     }
 }
 
-/// 判定離題：回固定提示，不呼叫教學 LLM。先存再顯示，存不成就不讓學生看到。
+fn ai_replies(history: &[ChatTurn]) -> impl DoubleEndedIterator<Item = &str> {
+    history
+        .iter()
+        .filter(|m| m.role == ChatRole::Assistant)
+        .map(|m| m.content.as_str())
+}
+
+/// 判定離題：回固定提示，不顯示也不使用教學 LLM 的回覆。先存再顯示，存不成就不讓學生看到。
 async fn reply_off_topic(
     state: &AppState,
     conv: &Conversation,
-    messages: &[Message],
+    student: Option<Uuid>,
+    text: &str,
     reply: &LiveReply,
 ) -> Result<Done, Event> {
-    let text = crate::off_topic::warning(&conv.language);
     let release = !reply.is_voice();
-    let student = messages.last().map(|m| m.id);
     let message_id = match save_off_topic_reply(state, conv.id, student, text, release).await {
         Ok(Some(id)) => id,
         Ok(None) => return Err(event("error", json!({"code": "conflict"}))),
@@ -1170,6 +1189,12 @@ async fn attempt(
                     got_chunk = true;
                     got_text |= !chunk.is_empty();
                     let mut out = splitter.push(&chunk);
+                    // 判斷在回覆之前就到了：不必等回覆寫完，學生也不會看到
+                    if sent.is_empty() && splitter.off_topic() {
+                        let mut meta = crate::ai::parse_turn_meta(true, "{}", 0);
+                        meta.off_topic = true;
+                        return Ok((String::new(), meta));
+                    }
                     if let Some(filter) = filter.as_mut() {
                         out = filter.push(&out);
                     }

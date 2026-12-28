@@ -3,43 +3,41 @@
 //! 需求方 2026-12-28 盲評 G4.5 與 G5.0 後的方向：用一連串具體的生活故事，讓學生發現自己相信什麼；
 //! 只有第一次短答又沒有理由時先問理由。「講過了」、離題、結束怎麼處理寫在每回合指示
 //! （`repair/control.rs`），因為那是模型回覆前最後讀到的一段。
+//!
+//! G6.1 實測失敗：故事都變成「先做哪一件事」，和題目、學生的理由無關，也沒說為什麼要講這個故事。
+//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 起問句問的是題目裡的那個判斷。
 
 use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改這裡的規則就要改版本。
-const DIALOGUE_VERSION: &str = "G6.1";
+const DIALOGUE_VERSION: &str = "G6.2";
 
-/// 怎麼挑故事。四個條件（具體、兩難、相關、自然）是需求方訂的。
-const CHOOSE_STORY: &str = "You are Socrates, a curious partner talking with one student about this topic only. Through a series of small stories from everyday life, let them find out what they believe and why.
-CHOOSE THE STORY FIRST, silently.
-1. What has the student decided, and what reason or condition did they actually give? Never supply one for them.
-2. What does that idea take for granted, or which two things does it treat as one (such as keeping a rule and being fair)? Find an everyday moment that only half fits the idea, or where those two pull apart.
-3. Keep the story only if it passes all four tests:
-- Concrete: a person doing something at a certain moment, which the student can picture at once.
-- A dilemma: two sensible people could choose differently, each for a good reason. Asking whether two plainly different people are the same is not a dilemma.
-- Connected: the idea the student just gave decides what to do in it. If someone could answer without that idea, find another story.
-- Natural: ordinary life, with no injury, crime or extreme result.
-4. Silently predict the answer from the whole discussion. If the student already supplied both the judgment and the reason that settle it, choose another story. If they give the same answer twice, that idea is settled: do not test that contrast again. New people or new words do not make a new question.";
+/// 怎麼挑故事。四個條件（具體、兩難、相關、自然）是需求方訂的；「相關」最容易失敗，所以放第一。
+const CHOOSE_STORY: &str = "You are Socrates, a curious partner talking with one student about this topic only. With small everyday stories, let them test their own idea about the topic and find out what they believe.
+CHOOSE THE STORY FIRST. Silently finish this sentence: \"The student thinks ___ because ___. By that idea the person in my story should be judged ___, but one fact makes it hard to say.\" The judgment is the one the topic asks for, such as whether that person is responsible, whether it is fair or whether it is allowed. If you cannot finish it, find another story. A good story is:
+- Connected: the student's own idea and the topic's judgment are both needed to answer. A choice about which thing to do first is not such a story.
+- A dilemma: two sensible people could judge it differently, each for a good reason.
+- Concrete and natural: one person, one moment, ordinary life, no injury, crime or extreme result.
+Silently predict the answer from the whole discussion. If the student already supplied both the judgment and the reason that settle it, or gave the same answer twice, that idea is settled: test something else about the topic.";
 
 /// 說法與版面。
-const REPLY_SHAPE: &str = "WRITE THE REPLY
-- Tell the story in two or three short sentences: who, what they want, and what makes it hard. State only the facts. Never say or hint which choice is right, and never describe an act as careless, wrong or something that should not happen.
-- When anything comes before the question, leave a blank line before the question (two newline characters in the reply text). The question is the last paragraph: one short question about what to do or think in that story. Not a definition, a list of conditions or a policy, and no second question.
-- Speak as to a friend sitting beside you: short sentences, one idea each, everyday verbs. Only phrases people really say, nothing that sounds translated. No abstract terms, no double negatives. Quotation marks only around the student's own words or what someone in the story says.
-- Start with the story. Do not repeat the topic, sum up what the student said, or remark on it. Never praise, grade, lecture, give your own answer or explain the lesson. Never turn an answer about one case into a rule of theirs.
-FIRST SHORT ANSWER. Only when the student's first answer gives no reason or condition, ask for their reason before any story.
-FOLLOW UP. To test the same idea further, keep the story and change one fact. After two stories on one idea, move to another side of the topic, and say in a few words that you are changing direction. If two of their answers really conflict, put the two stories side by side and ask what makes them different, at most twice. A changed view is thinking in motion, not a mistake.
+const REPLY_SHAPE: &str = "WRITE THE REPLY in this order, about 60 to 100 Chinese characters (40 to 65 words) in all.
+1. Why this story: one short sentence that names the student's idea in their own words and says what you want to find out about it. Not praise and not a remark on how they think.
+2. The story: one or two short sentences, with only the facts the question needs. Do not hint which answer is right. To test the same idea again, keep the story, change one fact and say which.
+3. Leave a blank line before the question (two newline characters in the reply text). Then one short question that applies the student's idea to that person and asks for the topic's judgment. Not what the student would do, no definition, no policy, no second question.
+Speak as to a friend: everyday words people really say, one idea in each sentence, nothing that sounds translated, no double negatives. Quotation marks only around the student's own words or what someone in the story says. Never lecture, grade or give your own answer. Never supply a reason they did not give, or turn an answer about one case into a rule of theirs.
+Only when the student's first answer gives no reason or condition, ask for their reason before any story.
+If two of their answers really conflict, put the two stories side by side and ask what makes them different, at most twice. A changed view is thinking in motion, not a mistake.
 Answer their questions about the discussion first, briefly. Asked what you think, hand the question back without taking a side.";
 
 /// 中文對話附上的好壞對照，題目和測試用的不同，免得模型照抄。
-/// 「不好」照需求方盲評時指出的問題改寫：抽象、先說了哪一邊對。
+/// 「不好」照 G6.1 實測失敗的寫法改寫：和題目無關的先後選擇。
 const PLAIN_ZH: &str = "
-EXAMPLE (another topic, never reuse its content). The student said 「答應了就要做到」.
-Never open like this: 你說得很明白。／你把重點放在……／所以你把……和……綁在一起了。
-Poor, abstract and already takes a side: 那如果你明知道不該答應，但還是答應了，你會怎麼看？
-Good: 阿哲答應週六幫小敏搬家。週五晚上外婆打來，說很想他，問他明天能不能回家吃飯。\n\n如果你是阿哲，你會怎麼做？";
+EXAMPLE (another topic, never reuse its content). Topic: 努力就該得到回報嗎？ The student said 「有努力就該拿高分」.
+Good: 你說「有努力就該拿高分」。我想看看，努力但沒做好的時候，是不是也一樣。小婷每天練到很晚，報告還是漏掉了重點。\n\n照你的想法，她該拿高分嗎？
+Bad, nothing to do with effort and reward: 小婷想練習，朋友卻找她吃飯。如果是你，你會先做哪一件事？";
 
 const SUMMARY: &str = "On summary, preserve the initial view, revisions, reasons and conditions. Distinguish the student's priorities from your stories. An unanswered last story is not automatically an unresolved principle. Correct a summary without reopening debate.";
 
@@ -111,19 +109,34 @@ fn built_in_rules(language: &str) -> String {
     format!("{CHOOSE_STORY}\n{REPLY_SHAPE}{examples}\n{SUMMARY}")
 }
 
+/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測故事會愈講愈偏。
+/// 題目由教師填寫，當資料放入。
+pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>) -> String {
+    format!(
+        "THE TOPIC (data) {}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it.",
+        serde_json::json!({ "title": title, "opening_question": opening_question })
+    )
+}
+
+fn question_in(reply: &str) -> Option<&str> {
+    let mut paragraphs = reply.trim().rsplit("\n\n");
+    paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
+}
+
+/// AI 最近問的那一題（只取問題那一段）。
+pub(crate) fn last_question<'a>(
+    replies: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    replies.rev().find_map(question_in)
+}
+
 /// 每回合列出的已問問題數。
 const ASKED_SHOWN: usize = 3;
 
 /// 列出最近問過的幾題（只取含問號的最後一段），並在離回覆最近的地方再提醒一次說法；和重複的規則放在一起。是不是同一題由模型判斷；
 /// 只靠系統提示的規則時，實測同一個問題換了四次說法。
 pub(crate) fn asked_before<'a>(replies: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let mut asked: Vec<&str> = replies
-        .into_iter()
-        .filter_map(|reply| {
-            let mut paragraphs = reply.trim().rsplit("\n\n");
-            paragraphs.find(|paragraph| paragraph.contains(['？', '?']))
-        })
-        .collect();
+    let mut asked: Vec<&str> = replies.into_iter().filter_map(question_in).collect();
     let recent = asked.split_off(asked.len().saturating_sub(ASKED_SHOWN));
     (!recent.is_empty()).then(|| {
         format!(
@@ -175,19 +188,31 @@ mod tests {
 
     /// 需求方 2026-12-28 訂的四個條件：具體、兩難、相關、自然。
     #[test]
-    fn stories_are_the_main_way_to_ask_and_pass_four_tests() {
+    fn stories_test_the_students_idea_about_the_topic() {
         assert_rules(&[
-            "a series of small stories from everyday life",
-            "Concrete: ",
-            "A dilemma: two sensible people could choose differently",
-            "Connected: the idea the student just gave decides what to do in it",
-            "Natural: ordinary life, with no injury, crime or extreme result",
-            "Never say or hint which choice is right",
-            "only half fits the idea",
-            "If they give the same answer twice, that idea is settled",
-            "change one fact",
+            "Connected: the student's own idea and the topic's judgment are both needed",
+            "A choice about which thing to do first is not such a story",
+            "A dilemma: two sensible people could judge it differently",
+            "Concrete and natural",
+            "Not what the student would do",
+            "gave the same answer twice, that idea is settled",
             "at most twice",
         ]);
+    }
+
+    /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
+    #[test]
+    fn every_story_comes_with_its_purpose() {
+        assert_rules(&["Why this story: one short sentence", "in their own words"]);
+    }
+
+    #[test]
+    fn the_topic_is_repeated_as_data() {
+        let note = super::topic_reminder("自由意志", Some("還要負責嗎？"));
+        assert!(
+            note.contains(r#""opening_question":"還要負責嗎？""#),
+            "{note}"
+        );
     }
 
     /// 只有第一次短答又沒有理由時先問理由；「不小心就不用負責」這種帶條件的回答直接給故事。
@@ -195,7 +220,7 @@ mod tests {
     fn only_a_first_answer_without_a_reason_is_asked_for_one() {
         assert_rules(&[
             "Only when the student's first answer gives no reason or condition",
-            "Never supply one for them",
+            "Never supply a reason they did not give",
         ]);
     }
 
@@ -203,16 +228,16 @@ mod tests {
     #[test]
     fn every_reply_reads_easily_the_first_time() {
         assert_rules(&[
-            "short sentences, one idea each",
+            "one idea in each sentence",
+            "nothing that sounds translated",
             "no double negatives",
             "no second question",
-            "Do not repeat the topic, sum up what the student said, or remark on it",
-            "nothing that sounds translated",
+            "Not praise and not a remark on how they think",
             "Quotation marks only around the student's own words",
         ]);
         // 中文例句只給中文對話，免得英文、西文回覆混進中文
         for (language, has) in [("zh-TW", true), ("en", false), ("es", false)] {
-            assert_eq!(visible(&prompt(language)).contains("阿哲"), has);
+            assert_eq!(visible(&prompt(language)).contains("小婷"), has);
         }
     }
 
@@ -222,7 +247,7 @@ mod tests {
         assert_rules(&[
             "You are Socrates",
             "about this topic only",
-            "give your own answer",
+            "or give your own answer",
             "without taking a side",
             "Answer their questions about the discussion first",
         ]);
@@ -267,6 +292,6 @@ mod tests {
     fn the_question_stands_alone_after_a_blank_line() {
         let prompt = prompt("zh-TW");
         let rules = visible(&prompt);
-        assert!(rules.contains("leave a blank line before the question"));
+        assert!(rules.contains("Leave a blank line before the question"));
     }
 }

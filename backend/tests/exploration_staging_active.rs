@@ -589,7 +589,9 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v9")),
+        versions
+            .iter()
+            .all(|v| v.ends_with("+opening-question-v10")),
         "{versions:?}"
     );
 }

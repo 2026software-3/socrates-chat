@@ -19,7 +19,9 @@
 //!   原本每回合變動的內容夾在系統提示中間，後面的規則與整段對話歷史都快取不到。
 //! - 事件的上一題 ID 一律由伺服器綁定（`V3_RECORDING_EDITS`）；原本這裡要模型填 Q1、策略層要模型填 null。
 mod reply_shape;
-pub(crate) use reply_shape::{asked_before, dialogue_policy, first_answer_reminder};
+pub(crate) use reply_shape::{
+    asked_before, dialogue_policy, first_answer_reminder, last_question, topic_reminder,
+};
 
 use crate::{
     argument_registry::Candidate,

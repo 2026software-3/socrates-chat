@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.1");
+    assert_eq!(debug["dialogue_policy"], "G6.2");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1227,6 +1227,9 @@ async fn the_opening_question_survives_the_managed_prompt(pool: PgPool) {
     let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
     assert!(last(0).contains("THIS TURN (R3.9.2)"));
     assert!(last(0).contains(opening::FIRST_ANSWER_REMINDER));
+    for i in [0, 1] {
+        assert!(last(i).contains(r#""opening_question":"Would you pull the lever?""#));
+    }
     assert!(!last(1).contains(opening::FIRST_ANSWER_REMINDER));
 }
 
@@ -1437,4 +1440,73 @@ async fn a_new_reason_takes_nothing_back(pool: PgPool) {
     let r = changes_position(&pool, json!("accidents are fine"), "NEW_REASON").await;
     assert_eq!(r.branches[0].proposition, "Prefer pulling");
     assert!(r.events[0].active);
+}
+
+/// 實測 2026-12-28：被問「你會寫python嗎」就說會，接著真的寫了程式。模型先判斷離題，
+/// 程式就不顯示它的回覆，改問回原本的問題，這一來一往也不進後面的對話紀錄。
+#[sqlx::test]
+async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
+    let turn = |subject: &str, text: &str, b: Value| {
+        let whole = json!({"student_is_about":subject,"reply":text,"question_type":"reason","exploration":b});
+        let whole: &'static str = Box::leak(whole.to_string().into_boxed_str());
+        // 欄位值切在中間，確認要收完整才判斷
+        let (head, tail) = whole.split_at(25);
+        Script::Reply(vec![head, tail])
+    };
+    let actors = seed_actors(&test_app(pool.clone())).await;
+    let ai = FakeAi::structured(vec![
+        turn(
+            "discussion",
+            "Would \"something_else\" change it?\n\nWhy pull?",
+            first(),
+        ),
+        turn("something_else", "Sure! print(1)", batch()),
+        turn("discussion", "Noted.", batch()),
+    ]);
+    let app = test_app_with_config(pool.clone(), ai.clone(), config());
+    let id = start_conversation(&app, &actors).await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=true WHERE conversation_id=$1")
+        .bind(id.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut shown = Vec::new();
+    for text in [
+        "I prefer pulling",
+        "Can you write python?",
+        "It saves more people",
+    ] {
+        let events = student_says_events(&app, &actors, &id, text)
+            .await
+            .1
+            .unwrap();
+        assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+        let deltas = events.iter().filter(|(name, _)| name == "delta");
+        shown.push(
+            deltas
+                .map(|(_, d)| d["text"].as_str().unwrap())
+                .collect::<String>(),
+        );
+    }
+    assert!(shown[0].starts_with("Would"));
+    assert_eq!(
+        shown[1],
+        "這個我在這裡幫不上忙，我們回到剛才的討論。\n\nWhy pull?"
+    );
+    assert_eq!(shown[2], "Noted.");
+    let requests = ai.requests.lock().unwrap();
+    let last: String = requests[2]
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    assert!(!last.contains("python") && !last.contains("print(1)"));
+    assert!(
+        last.contains("LEDGER (recording only"),
+        "ledger must stay usable"
+    );
+    let schema = &ai.schemas.lock().unwrap()[0].schema;
+    let fields: Vec<_> = schema["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(fields[..2], ["student_is_about", "reply"]);
+    assert_eq!(schema["required"][0], "student_is_about");
 }
