@@ -84,7 +84,7 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
-  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  /** 這位學生的第幾場對話（「ΠΙΝ.」版號），建立後不變 */
   conversation_number: number
   activity_id: string | null
   activity_title: string | null
@@ -364,7 +364,12 @@ export type AiUsage = {
 
 export type KeyStatus = 'ok' | 'invalid' | 'rate_limited' | 'quota_exhausted'
 
-export type AiProvider = { id: string; name: string }
+export type AiProvider = {
+  id: string
+  name: string
+  /** 轉接供應商：對話會再轉給實際執行模型的其他公司 */
+  gateway: boolean
+}
 
 export type ModelList = { provider: string; status: 'ok' | 'no_key' | 'unavailable'; models: string[] }
 

@@ -1,0 +1,22 @@
+/* 第二輪提案共用：沿用內頁已定案的版畫樣式（DESIGN.md）：版痕框、拉丁地名、編號、刻印按鈕、紅粉筆 */
+@font-face { font-family: 'Entry Fell SC'; src: url('../fonts/im-fell-sc-entry.woff2?v=4') format('woff2'); font-display: block; }
+:root { --latin: 'Entry Fell SC', 'IM Fell English SC', 'Times New Roman', serif; --chalk-lit: #DD7355; }
+.latin { font-family: var(--latin); letter-spacing: .08em; font-weight: 400; }
+.mark { flex-wrap: wrap; font-weight: 900; font-size: 17px; }
+.mark .latin { font-size: 15px; letter-spacing: .06em; opacity: .82; }
+.top { padding: max(24px, env(safe-area-inset-top)) max(34px, var(--gutter)) 0; }
+.plate { position: fixed; z-index: 8; pointer-events: none; border: 1px solid rgb(31 26 22 / .3); box-shadow: inset 2px 2px 0 rgb(255 255 255 / .55), inset -1px -1px 0 rgb(31 26 22 / .12), 0 0 0 6px rgb(255 255 255 / .16); }
+.login h2 { font-weight: 900; font-size: 28px; }
+.login h2::after { content: attr(data-latin); display: block; font: 400 17px/1.4 var(--latin); letter-spacing: .08em; color: var(--ink-soft); }
+.btn { height: 48px; box-shadow: inset 0 0 0 3px transparent; }
+.btn::after { content: ''; position: absolute; inset: 3px; border: 1px solid currentColor; opacity: .5; border-radius: 1px; }
+/* 對話：學生在右是墨線，蘇格拉底在左是紅粉筆 */
+.who { display: block; font: 400 15px/1.5 var(--latin), var(--han); letter-spacing: .08em; }
+.still .plate { display: none; }
+/* 隨時登入：鎖住捲動，頁首的「登入」換成「返回」 */
+.over { overflow: hidden; } .over.is-login:not(.gone) .top-login { opacity: 1; visibility: visible; pointer-events: auto; }
+.gone .top-login { opacity: 0; visibility: hidden; }
+@media (max-width: 759px) { .top { padding: max(20px, env(safe-area-inset-top)) 24px 0; } .mark .latin { display: none; } }
+/* 指到建築時的小牌 */
+.tagline { position: fixed; z-index: 30; left: 0; top: 0; display: grid; padding: 7px 14px 8px; background: var(--paper-lit); border: 1px solid var(--chalk); pointer-events: none; opacity: 0; transition: opacity .18s; font-size: 14px; line-height: 1.5; white-space: nowrap; color: var(--ink); }
+.tagline.on { opacity: 1; } .tagline b { font-size: 16px; color: var(--chalk-deep); } .still .tagline, .gone .tagline { display: none; }

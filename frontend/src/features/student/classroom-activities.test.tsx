@@ -34,7 +34,7 @@ describe('classroom AI provider', () => {
 
   it('shows the classroom provider name and opens the privacy explanation from InfoHint', async () => {
     server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
-      provider: { id: 'openai', name: 'OpenAI' },
+      provider: { id: 'openai', name: 'OpenAI', gateway: false },
     })))
     setup([activity('合成活動')])
 
@@ -46,6 +46,14 @@ describe('classroom AI provider', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(privacy)
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('says that a gateway passes conversations on to other companies', async () => {
+    server.use(http.get('/api/classrooms/room/ai-provider', () => HttpResponse.json({
+      provider: { id: 'openrouter', name: 'OpenRouter', gateway: true },
+    })))
+    setup([activity('合成活動')])
+    expect(await screen.findByText('本教室的 AI 由 OpenRouter 提供；對話會再轉給實際執行模型的其他公司。')).toBeInTheDocument()
   })
 
   it('keeps the general privacy explanation when no provider is configured', async () => {

@@ -114,7 +114,7 @@ export function PracticePage() {
               <li key={topic.id}>
                 <DirectoryRow
                   variant="topic"
-                  stamp={<Stamp prefix="QVAEST." numeral={numeral} tone="caeruleum" />}
+                  stamp={<Stamp prefix="ΖΗΤ." numeral={numeral} tone="caeruleum" />}
                   title={
                     <h2 className="wrap-anywhere">
                       <Link to={`/practice/${encodeURIComponent(topic.id)}${suffix}`} className="vedute-title-link">

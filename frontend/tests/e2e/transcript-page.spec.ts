@@ -12,7 +12,7 @@ const apiPath = `/api/summaries/${TRANSCRIPT_ID}/messages`
 // Figma E23：標題「學生｜活動」的學生名稱連回學生頁
 const studentReturn = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 }).getByRole('link', { name: LONG_NAME })
 const messages = (page: Page) => page.getByRole('list', { name: '對話原文' })
-const bodies = (list: Locator) => list.getByRole('listitem').locator(':scope > div > p:last-child')
+const bodies = (list: Locator) => list.getByRole('listitem').locator('.vedute-dialogue-text > p')
 
 async function open(page: Page, path = transcript, scenario = 'transcript') {
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: TRANSCRIPT_SCENARIO, value: scenario })
@@ -37,6 +37,57 @@ async function expectWrap(target: Locator) {
   })
   expect(metrics.lines).toBeGreaterThan(1)
   expect(metrics.overflow).toBeLessThanOrEqual(0)
+}
+
+for (const [lang, title] of [['zh-TW', '對話原文'], ['en', 'Transcript'], ['es', 'Transcripción']] as const) {
+  test(`transcript separates labels and aligns message bodies in ${lang}`, async ({ page, loginAs }) => {
+    await loginAs('teacher')
+    await page.evaluate(value => sessionStorage.setItem('e2e-transcript-locale', value), lang)
+    await open(page, transcript, 'alignment')
+    const list = page.getByRole('list', { name: title })
+    const entries = list.getByRole('listitem')
+    await expect(entries).toHaveCount(4)
+    await page.evaluate(() => document.fonts.ready)
+    for (const [index, text] of ['你同意嗎？', '我同意。', '為什麼？', '我同意。\n但理由不同。'].entries()) {
+      const item = entries.nth(index)
+      const student = index % 2 === 1
+      const body = item.getByText(text, { exact: index < 3 })
+      const metrics = await body.evaluate(el => {
+        const surface = el.parentElement!
+        const label = el.previousElementSibling ?? surface.previousElementSibling!
+        const row = el.closest('li')!.getBoundingClientRect()
+        const box = surface.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const lines = [...range.getClientRects()].filter(r => r.width > 0)
+        const starts = lines.map(r => r.left)
+        return {
+          left: box.left - row.left, right: row.right - box.right,
+          width: box.width, limit: Math.min(560, row.width * 0.84),
+          separate: label.getBoundingClientRect().bottom <= box.top && !surface.contains(label),
+          align: getComputedStyle(el).textAlign,
+          background: getComputedStyle(surface).backgroundColor,
+          overflow: surface.scrollWidth - surface.clientWidth,
+          lines: lines.length, offset: Math.max(...starts) - Math.min(...starts),
+        }
+      })
+      expect.soft(student ? metrics.right : metrics.left).toBeCloseTo(0, 0)
+      expect.soft(metrics.width).toBeLessThanOrEqual(metrics.limit + 1)
+      expect.soft(metrics.separate).toBe(true)
+      expect.soft(metrics.align).toMatch(/^(left|start)$/)
+      expect.soft(metrics.background).not.toBe('rgba(0, 0, 0, 0)')
+      expect.soft(metrics.overflow).toBeLessThanOrEqual(0)
+      expect.soft(metrics.offset).toBeLessThan(1)
+      if (index < 3) {
+        expect.soft(metrics.lines).toBe(1)
+        expect.soft(metrics.width).toBeLessThan(metrics.limit)
+      }
+      else expect.soft(metrics.lines).toBeGreaterThan(3)
+    }
+    await expect(list.getByRole('button')).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await expectNoA11yViolations(page)
+  })
 }
 
 test('teacher transcript stays readable, keyboard-accessible and read-only at every width', async ({ page, loginAs }, info) => {

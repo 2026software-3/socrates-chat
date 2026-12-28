@@ -170,8 +170,8 @@ API 新增或改了必填欄位時，要同步更新 `prepare.py` 的範例值�
 
 | 項目 | 結論 | 何時重新檢視 |
 | --- | --- | --- |
-| `libc6` CVE-2026-146838 | 追蹤：Debian 12 尚無修正（2026-12-19）。`Dockerfile` 的 `runtime-libs` 每次建置都取目前版本，釋出後重建映像即可 | Debian 釋出修正時 |
-| `rsa` 0.9.10 CVE-2023-49092（RUSTSEC-2023-0071） | 接受：`openidconnect` 鎖在 `rsa ^0.9`；本專案只用公鑰驗證簽章，理由見 `backend/.cargo/audit.toml` | `rsa` 或 `openidconnect` 釋出修正時 |
+| `libc6` CVE-2026-146838 | 接受：[Debian 12 尚無修正](https://security-tracker.debian.org/tracker/CVE-2026-146838)（2026-12-26），但影響不到本專案。只有使用 `yi_US` 語系（CP1255 編碼）時才會溢位；映像只有 `C.UTF-8`，程式也沒有切換語系。`Dockerfile` 的 `runtime-libs` 每次建置都取目前版本，釋出後重建映像即可 | Debian 釋出修正，或映像要加裝語系時 |
+| `rsa` 0.9.10 CVE-2023-49092（RUSTSEC-2023-0071） | 接受：`rsa` 0.10.0 已修正，但 `openidconnect` 4.1.0 仍鎖在 `rsa ^0.9`；本專案只用公鑰驗證簽章，理由見 `backend/.cargo/audit.toml` | `openidconnect` 改用 `rsa` 0.10 以上時 |
 | CSP `style-src 'unsafe-inline'` | 接受：見下方說明。`script-src` 沒有放寬，行內樣式無法執行程式 | sonner、Radix 都支援 nonce 時 |
 | 沒有 `Cross-Origin-Embedder-Policy` | 不加：`require-corp` 會擋掉外部書封（S-06.3 §7.1）；系統不使用需要跨來源隔離的功能（例如 `SharedArrayBuffer`） | 需要跨來源隔離時 |
 

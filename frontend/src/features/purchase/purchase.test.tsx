@@ -389,7 +389,7 @@ describe('part purchase', () => {
     await waitFor(() => expect(bodies).toEqual([{ expected_price: 45 }]))
   })
 
-  it('shows the new price without buying again when the price changed during confirmation', async () => {
+  it.each([45, 0])('requires reconfirmation when the price changes from 30 to %i points', async (newPrice) => {
     let price = 30
     let balance = 50
     const bodies: unknown[] = []
@@ -399,30 +399,32 @@ describe('part purchase', () => {
       http.post('/api/parts/synthetic/purchase', async ({ request }) => {
         bodies.push(await request.json())
         if (bodies.length > 1) return HttpResponse.json({ ...part, price, owned: true })
-        price = 45
+        price = newPrice
         balance = 60
         return HttpResponse.json({ error: { code: 'price_changed', request_id: 'changed' } }, { status: 409 })
       }),
     )
     renderApp(null, { route: '/parts' })
     await unlock()
-    await waitFor(() => expect(toastText()).toContain('價格已變更為 45 點。'))
+    await waitFor(() => expect(toastText()).toContain(`價格已變更為 ${newPrice} 點。`))
     expect(toastText()).not.toContain('changed')
-    expect(await screen.findByRole('button', { name: '解鎖，45 點' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: `解鎖，${newPrice} 點` })).toBeInTheDocument()
     expect(await screen.findByText('目前餘額：60 點')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(bodies).toEqual([{ expected_price: 30 }])
 
     await unlock()
-    await waitFor(() => expect(bodies).toEqual([{ expected_price: 30 }, { expected_price: 45 }]))
+    await waitFor(() => expect(bodies).toEqual([{ expected_price: 30 }, { expected_price: newPrice }]))
   })
 
-  it('falls back to a general message when the new price cannot be loaded', async () => {
+  it.each(['missing part', 'catalog error'])('falls back to a general price change message on %s', async (scenario) => {
     let fail = false
     server.use(
-      http.get('/api/parts', () => fail
-        ? HttpResponse.json({ error: { code: 'internal', request_id: 'parts' } }, { status: 500 })
-        : HttpResponse.json([part])),
+      http.get('/api/parts', () => {
+        if (!fail) return HttpResponse.json([part])
+        if (scenario === 'missing part') return HttpResponse.json([])
+        return HttpResponse.json({ error: { code: 'internal', request_id: 'parts' } }, { status: 500 })
+      }),
       http.get('/api/points', () => HttpResponse.json({ balance: 50 })),
       http.post('/api/parts/synthetic/purchase', () => {
         fail = true

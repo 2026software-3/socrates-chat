@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
+import { Check, KeyRound } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
 import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Alert } from '@/components/vedute/alert'
+import { Button } from '@/components/vedute/button'
+import { Field } from '@/components/vedute/field'
 import { errorText, useT } from '@/i18n'
 import { api } from '@/lib/api'
 
@@ -35,41 +35,47 @@ export function ChangePasswordPage() {
 
   return (
     <AuthFrame>
-      <AuthCard>
-        <AuthHeading title={t('password.title')} description={t('password.intro')} />
-        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+      <AuthCard aria-labelledby="pw-title">
+        <AuthHeading id="pw-title" icon={KeyRound} gesture="rock" title={t('password.title')}>{t('password.intro')}</AuthHeading>
+        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
           {mismatch || error ? (
-            <Alert variant="destructive" role="alert">
-              <AlertTitle>{mismatch ? t('password.mismatch') : errorText(t, error)}</AlertTitle>
-            </Alert>
+            <Alert kind="error" id="pw-error">{mismatch ? t('password.mismatch') : errorText(t, error)}</Alert>
           ) : null}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="pw-current">{t('password.current')}</Label>
-            <Input id="pw-current" type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="pw-new">{t('password.new')}</Label>
-            <Input
-              id="pw-new"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              maxLength={128}
-              aria-describedby="pw-hint"
-              value={next}
-              onChange={(e) => setNext(e.target.value)}
-            />
-            <p id="pw-hint" className="text-muted-foreground text-xs">
-              {t('password.hint')}
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="pw-confirm">{t('password.confirm')}</Label>
-            <Input id="pw-confirm" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-          </div>
-          <Button type="submit" size="lg" className="mt-2 w-full" disabled={submitting}>
+          <Field
+            id="pw-current"
+            label={t('password.current')}
+            type="password"
+            autoComplete="current-password"
+            required
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+          <Field
+            id="pw-new"
+            label={t('password.new')}
+            description={t('password.hint')}
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={8}
+            maxLength={128}
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+          />
+          <Field
+            id="pw-confirm"
+            label={t('password.confirm')}
+            type="password"
+            autoComplete="new-password"
+            required
+            aria-invalid={mismatch ? true : undefined}
+            aria-describedby={mismatch ? 'pw-error' : undefined}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+          <Button type="submit" className="mt-2 w-full" disabled={submitting}>
             {t('password.submit')}
+            <Check aria-hidden="true" />
           </Button>
         </form>
       </AuthCard>
