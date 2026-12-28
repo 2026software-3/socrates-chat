@@ -1,5 +1,0 @@
-# 只給離線評估工具用（backend/examples、backend/eval），後端服務不讀；AI key 在介面管理。
-# AI API key 清單：一行一把，空行與 # 開頭的行會被忽略。
-# 複製成 .apikeylist（已被 .gitignore 排除）並填入真實的 key，不要提交真實 key。
-# sk-or-v1-xxxxxxxxxxxxxxxx
-# sk-or-v1-yyyyyyyyyyyyyyyy

@@ -1,3 +1,0 @@
-GET /api/auth/google/callback?error=access_denied&state=%00
-oauth_state=%00
-

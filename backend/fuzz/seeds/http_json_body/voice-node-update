@@ -1,2 +1,0 @@
-voice-node-update
-{"name": "節點二", "max_sessions": 2, "realtime_url": "wss://voice.example.com/v1"}
