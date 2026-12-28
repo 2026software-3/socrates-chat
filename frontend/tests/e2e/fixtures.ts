@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
+import { contractViolations, requestViolations } from '../../src/test/contract.ts'
 import { E2E_ACCOUNTS, E2E_PASSWORD, type E2eRole } from '../../src/test/e2e-accounts'
 
 export { expect }
@@ -17,13 +18,49 @@ type Fixtures = {
 export const test = base.extend<Fixtures>({
   page: async ({ page }, run) => {
     const problems: string[] = []
+    const checks: Promise<void>[] = []
     page.on('console', (msg) => {
       if (msg.type() === 'error' && msg.text().includes('[MSW]')) problems.push(msg.text())
     })
     page.on('pageerror', (err) => problems.push(`pageerror: ${err.message}`))
+    page.on('response', (res) => {
+      const { pathname } = new URL(res.url())
+      if (!pathname.startsWith('/api/')) return
+      const req = res.request()
+      if ((req.headers()['content-type'] ?? '').includes('json')) {
+        const postData = req.postData()
+        if (postData) {
+          try {
+            problems.push(...requestViolations(req.method(), pathname, JSON.parse(postData)))
+          } catch {
+            problems.push(`${req.method()} ${pathname} 的請求：宣告為 JSON 但無法解析`)
+          }
+        }
+      }
+      if (!(res.headers()['content-type'] ?? '').includes('json')) return
+      checks.push(
+        res.text().then(
+          (text) => {
+            if (text === '') return
+            let body: unknown
+            try {
+              body = JSON.parse(text)
+            } catch {
+              problems.push(`${req.method()} ${pathname} 的回應：宣告為 JSON 但無法解析`)
+              return
+            }
+            problems.push(...contractViolations(req.method(), pathname, res.status(), body))
+          },
+          // 換頁時瀏覽器會丟掉還沒讀完的本文，這種回應沒有內容可驗
+          () => undefined,
+        ),
+      )
+    })
     await page.clock.setFixedTime(FIXED_NOW)
     await run(page)
-    expect(problems, 'unhandled /api requests or page errors').toEqual([])
+    // 頁面自己沒讀完的本文永遠等不到，最多等 2 秒
+    await Promise.race([Promise.all(checks), new Promise((done) => setTimeout(done, 2000))])
+    expect(problems, 'unhandled /api requests, page errors, or off-contract API requests/responses').toEqual([])
   },
   loginAs: async ({ page }, run) => {
     await run(async (role) => {
