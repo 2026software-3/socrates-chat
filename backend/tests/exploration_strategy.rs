@@ -866,6 +866,46 @@ fn a_revised_stance_restarts_the_loop_count_on_that_line() {
     );
 }
 
+fn open_new_line(b: &mut serde_json::Value) {
+    b["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Acting and allowing differ","label":"Acting vs allowing","evidence":"harm 2"}]);
+    b["events"] = json!([{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Acting and allowing differ","evidence":"harm 2","previous_question_id":null}]);
+    b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
+    opens_topic(b);
+}
+
+#[test]
+fn a_mismatched_question_still_counts_a_new_line_but_not_the_previous_topic() {
+    let mut r = seeded();
+    r.parameters.drill_limit = Some(3);
+    let old = r.branches[0].id.clone();
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some(&old),
+        1,
+        Answer::Substantive,
+        false,
+        opens_topic,
+    );
+    assert_eq!(r.recent_lines, vec![None]);
+
+    line_turn_with(
+        &mut r,
+        "TRANSITION",
+        Some("NEW1"),
+        2,
+        Answer::Substantive,
+        false,
+        open_new_line,
+    );
+    assert_eq!(r.pending_question.as_ref().unwrap().branch, None);
+    assert_eq!(
+        r.strategy.as_ref().unwrap().validation_error.as_deref(),
+        Some("question_reply_mismatch")
+    );
+    assert_eq!(last_line(&r).as_ref(), Some(&r.branches[1].id));
+}
+
 fn opens_topic(b: &mut serde_json::Value) {
     b["next_question"]["opens_topic"] = json!(true);
 }
@@ -929,12 +969,7 @@ fn answering_a_new_aspect_asks_the_model_to_start_a_new_line() {
         2,
         Answer::Substantive,
         true,
-        |b| {
-            b["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Acting and allowing differ","label":"Acting vs allowing","evidence":"harm 2"}]);
-            b["events"] = json!([{"branch":"NEW1","kind":"CORE_CLAIM","proposition":"Acting and allowing differ","evidence":"harm 2","previous_question_id":null}]);
-            b["progress_class"] = json!("NEW_CORE_OR_MAJOR_BREAKTHROUGH");
-            opens_topic(b);
-        },
+        open_new_line,
     );
     assert_eq!(opened.branches.len(), 2);
     assert!(aspect_guard(&guard_context(&opened)).is_none());

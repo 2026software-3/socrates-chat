@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RULE_VERSION: &str = "addc-local-v0.3.0-phase-a";
 /// 新對話的策略組：對照組 `addc-socratic-v3` 的完整提示詞加上有頭尾標記的策略層；規則在系統提示、
 /// 每回合的策略狀態在提醒裡，各有一組標記。評分規則沒變，所以 `RULE_VERSION` 不動。
-pub const PROMPT_VERSION: &str = "addc-socratic-v3-phase-a";
+pub const PROMPT_VERSION: &str = SOCRATIC_V3_PROMPT_VERSION;
+pub const SOCRATIC_V3_PROMPT_VERSION: &str = "addc-socratic-v3-phase-a";
 /// `addc-socratic-v2` 的策略組。既有對話照原樣保留。
 pub const SOCRATIC_V2_PROMPT_VERSION: &str = "addc-socratic-v2-phase-a";
 /// `addc-socratic-v1` 的策略組。既有對話照原樣保留。
@@ -26,21 +27,13 @@ pub const LAYER_START: &str = "\nSEMANTIC_STRATEGY_LAYER";
 pub const LAYER_END: &str = "\nEND_SEMANTIC_STRATEGY_LAYER";
 
 pub fn is_prompt_version(version: &str) -> bool {
-    [
-        PROMPT_VERSION,
-        SOCRATIC_V2_PROMPT_VERSION,
-        SOCRATIC_V1_PROMPT_VERSION,
-        OPEN_QUESTION_PROMPT_VERSION,
-        ACKNOWLEDGING_PROMPT_VERSION,
-        LEGACY_PROMPT_VERSION,
-    ]
-    .contains(&version)
+    version == LEGACY_PROMPT_VERSION || control_prompt_version(version).is_some()
 }
 
 /// 包住對照組完整提示詞的策略版本，回傳它的對照組版本；v0.3.0 不是這種結構，回傳 `None`。
 pub fn control_prompt_version(version: &str) -> Option<&'static str> {
     match version {
-        PROMPT_VERSION => Some(crate::exploration_store::LOCAL_PROMPT_VERSION),
+        SOCRATIC_V3_PROMPT_VERSION => Some(crate::exploration_socratic::V3_PROMPT_VERSION),
         SOCRATIC_V2_PROMPT_VERSION => {
             Some(crate::exploration_store::SOCRATIC_V2_LOCAL_PROMPT_VERSION)
         }

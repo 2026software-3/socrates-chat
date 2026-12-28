@@ -39,20 +39,40 @@ pub const OPEN_QUESTION_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.11";
 /// v0.2.10：先簡短承接學生立場再提問。改版前建立的對話照原樣保留，提示逐字不變。
 pub const ACKNOWLEDGING_LOCAL_PROMPT_VERSION: &str = "addc-local-v0.2.10";
 
+/// v0.2.7 起的對照組和所有策略組都用回合內的短代號。早期對照組直接用帳本 ID。
+fn control_uses_local_references(version: &str) -> bool {
+    matches!(
+        version,
+        "addc-local-v0.2.7"
+            | "addc-local-v0.2.8"
+            | "addc-local-v0.2.9"
+            | ACKNOWLEDGING_LOCAL_PROMPT_VERSION
+            | OPEN_QUESTION_LOCAL_PROMPT_VERSION
+    ) || crate::exploration_socratic::is_version(version)
+}
+
+fn supports_local_prompt(version: &str, semantic: bool) -> bool {
+    if semantic {
+        return crate::exploration_strategy::is_prompt_version(version);
+    }
+    matches!(
+        version,
+        LEGACY_LOCAL_PROMPT_VERSION
+            | "addc-local-v0.2.4"
+            | "addc-local-v0.2.5"
+            | "addc-local-v0.2.6"
+    ) || control_uses_local_references(version)
+}
+
 fn uses_local_references(context: &Context) -> bool {
     context.registry.local_autonomy
-        && ([
-            "addc-local-v0.2.7",
-            "addc-local-v0.2.8",
-            "addc-local-v0.2.9",
-            ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
-            OPEN_QUESTION_LOCAL_PROMPT_VERSION,
-            SOCRATIC_V1_LOCAL_PROMPT_VERSION,
-            SOCRATIC_V2_LOCAL_PROMPT_VERSION,
-            LOCAL_PROMPT_VERSION,
-        ]
-        .contains(&context.prompt_version.as_str())
+        && (control_uses_local_references(&context.prompt_version)
             || crate::exploration_strategy::is_prompt_version(&context.prompt_version))
+}
+
+/// 套有策略層的版本沿用當時的對照組格式。最早的策略版沒有對應對照組。
+fn base_prompt_version(version: &str) -> &str {
+    crate::exploration_strategy::control_prompt_version(version).unwrap_or(version)
 }
 
 pub async fn initialize_mode(
@@ -137,30 +157,8 @@ pub async fn context(pool: &sqlx::PgPool, id: Uuid) -> Result<Option<Context>, s
         return Ok(None);
     };
     if registry.local_autonomy
-        && ((registry.strategy.is_some()
-            != crate::exploration_strategy::is_prompt_version(&prompt_version))
-            || rule_version != local_rule_version(&registry)
-            || ![
-                LEGACY_LOCAL_PROMPT_VERSION,
-                "addc-local-v0.2.4",
-                "addc-local-v0.2.5",
-                "addc-local-v0.2.6",
-                "addc-local-v0.2.7",
-                "addc-local-v0.2.8",
-                "addc-local-v0.2.9",
-                ACKNOWLEDGING_LOCAL_PROMPT_VERSION,
-                OPEN_QUESTION_LOCAL_PROMPT_VERSION,
-                SOCRATIC_V1_LOCAL_PROMPT_VERSION,
-                SOCRATIC_V2_LOCAL_PROMPT_VERSION,
-                LOCAL_PROMPT_VERSION,
-                crate::exploration_strategy::LEGACY_PROMPT_VERSION,
-                crate::exploration_strategy::ACKNOWLEDGING_PROMPT_VERSION,
-                crate::exploration_strategy::OPEN_QUESTION_PROMPT_VERSION,
-                crate::exploration_strategy::SOCRATIC_V1_PROMPT_VERSION,
-                crate::exploration_strategy::SOCRATIC_V2_PROMPT_VERSION,
-                crate::exploration_strategy::PROMPT_VERSION,
-            ]
-            .contains(&prompt_version.as_str()))
+        && (rule_version != local_rule_version(&registry)
+            || !supports_local_prompt(&prompt_version, registry.strategy.is_some()))
     {
         return Err(sqlx::Error::Protocol(
             "unsupported local exploration version".into(),
@@ -369,9 +367,7 @@ pub fn prompt(context: &Context, language: &str) -> String {
 /// 新版提示（`exploration_socratic`，含它的策略組）把防繞圈、新面向與收尾都寫在「這回合」一段裡，
 /// 下面三個附加段只給舊版對話。
 fn integrates_turn_directives(context: &Context) -> bool {
-    crate::exploration_socratic::is_version(&context.prompt_version)
-        || crate::exploration_strategy::control_prompt_version(&context.prompt_version)
-            .is_some_and(crate::exploration_socratic::is_version)
+    crate::exploration_socratic::is_version(base_prompt_version(&context.prompt_version))
 }
 
 /// 防繞圈（`Parameters::drill_limit`）：AI 最近幾題大多問同一條線時，要求這回合離開這條線。
@@ -533,9 +529,8 @@ pub fn context_complete(r: &Registry) -> bool {
 }
 
 /// 這個提示版本把每回合變動的狀態放在最後一則學生訊息後的提醒，系統提示整場不變（`addc-socratic-v3` 起）。
-/// 這些版本的上一題 ID 也由伺服器綁定，兩組對話同一套規則。
 fn separates_turn_state(version: &str) -> bool {
-    version == LOCAL_PROMPT_VERSION || version == crate::exploration_strategy::PROMPT_VERSION
+    base_prompt_version(version) == crate::exploration_socratic::V3_PROMPT_VERSION
 }
 
 /// 一回合的提示：`system` 是系統提示；`turn_state` 是要附在最後一則學生訊息後的內容（見 [`attach_turn_state`]），
@@ -650,9 +645,11 @@ pub fn parse_batch(context: &Context, raw: &serde_json::Value) -> Result<Batch, 
     crate::exploration_references::LocalReferences::new(&context.registry).decode(&mut resolved);
     let mut resolved: Batch = serde_json::from_value(resolved).map_err(|_| "invalid_schema")?;
     resolved.strategy_error = batch.strategy_error;
-    if phase_a || separates_turn_state(&context.prompt_version) {
-        // A reply answers the immediately preceding delivered server question.
-        // The model supplies semantic evidence, never authoritative question IDs.
+    // 策略組一律由伺服器綁定上一題。對照組從 v3 才改用此規則。
+    if phase_a
+        || base_prompt_version(&context.prompt_version)
+            == crate::exploration_socratic::V3_PROMPT_VERSION
+    {
         for event in &mut resolved.events {
             event.previous_question_id = context
                 .registry

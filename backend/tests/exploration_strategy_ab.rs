@@ -316,6 +316,34 @@ fn socratic_v2_is_v1_with_the_listed_edits_and_v1_conversations_keep_v1_text() {
     }
 }
 
+// 既有對話用資料庫保存的版本，即使日後切換新對話預設值也要繼續驗證 v3。
+const V3_CONTROL: &str = "addc-socratic-v3";
+const V3_STRATEGY: &str = "addc-socratic-v3-phase-a";
+
+#[test]
+fn stored_v3_prompts_keep_turn_state_separate_in_both_arms() {
+    assert_eq!(
+        strategy::control_prompt_version(V3_STRATEGY),
+        Some(V3_CONTROL)
+    );
+    for (version, semantic) in [(V3_CONTROL, false), (V3_STRATEGY, true)] {
+        let mut c = context(two_line_registry(), version);
+        c.registry.strategy = semantic.then(|| strategy::State::new(Policy::default()));
+        let parts = store::local_prompt_parts(&c, "Synthetic topic", "en");
+        assert!(parts.system.starts_with(V3_CONTROL), "{version}");
+        assert!(!parts.system.contains("LEDGER (data)\n"), "{version}");
+        let state = parts
+            .turn_state
+            .expect("v3 keeps the ledger in the turn reminder");
+        assert!(state.contains("LEDGER (data)\n"), "{version}");
+        assert_eq!(
+            state.contains("STRATEGY STATE (data)"),
+            semantic,
+            "{version}"
+        );
+    }
+}
+
 /// v3：每回合變動的東西（能不能收尾、帳本、策略狀態）都在提醒裡，系統提示與先前的對話逐字不變，
 /// 供應商的提示快取才涵蓋得到。v2 把這些夾在系統提示中間，快取只到那裡為止。
 #[test]
@@ -349,20 +377,8 @@ fn v3_keeps_everything_before_the_latest_student_message_identical_across_turns(
     let id = Uuid::from_u128(1);
     let mut coverage = Vec::new();
     for (arm, versions) in [
-        (
-            false,
-            [
-                store::SOCRATIC_V2_LOCAL_PROMPT_VERSION,
-                store::LOCAL_PROMPT_VERSION,
-            ],
-        ),
-        (
-            true,
-            [
-                strategy::SOCRATIC_V2_PROMPT_VERSION,
-                strategy::PROMPT_VERSION,
-            ],
-        ),
+        (false, [store::SOCRATIC_V2_LOCAL_PROMPT_VERSION, V3_CONTROL]),
+        (true, [strategy::SOCRATIC_V2_PROMPT_VERSION, V3_STRATEGY]),
     ] {
         for version in versions {
             let build = |registry: Registry, messages: &[ChatTurn]| {
@@ -420,7 +436,7 @@ fn v3_keeps_everything_before_the_latest_student_message_identical_across_turns(
 fn the_v3_strategy_rules_name_no_particular_topic_for_ambiguity() {
     let mut registry = two_line_registry();
     registry.strategy = Some(strategy::State::new(Policy::default()));
-    let v3 = context(registry.clone(), strategy::PROMPT_VERSION);
+    let v3 = context(registry.clone(), V3_STRATEGY);
     let v2 = context(registry, strategy::SOCRATIC_V2_PROMPT_VERSION);
     let v3 = store::local_prompt(&v3, "Synthetic topic", "en");
     let v2 = store::local_prompt(&v2, "Synthetic topic", "en");
@@ -444,11 +460,12 @@ fn v3_binds_the_pending_question_in_both_arms() {
             .previous_question_id
             .clone()
     };
+    assert_eq!(bound(V3_CONTROL, false), Some(pending.clone()));
+    assert_eq!(bound(V3_STRATEGY, true), Some(pending.clone()));
     assert_eq!(
-        bound(store::LOCAL_PROMPT_VERSION, false),
-        Some(pending.clone())
+        bound(strategy::SOCRATIC_V2_PROMPT_VERSION, true),
+        Some(pending)
     );
-    assert_eq!(bound(strategy::PROMPT_VERSION, true), Some(pending));
     assert_eq!(bound(store::SOCRATIC_V2_LOCAL_PROMPT_VERSION, false), None);
 }
 
@@ -567,10 +584,12 @@ async fn existing_conversations_still_load(pool: PgPool) {
         (false, store::OPEN_QUESTION_LOCAL_PROMPT_VERSION),
         (false, store::SOCRATIC_V1_LOCAL_PROMPT_VERSION),
         (false, store::SOCRATIC_V2_LOCAL_PROMPT_VERSION),
+        (false, V3_CONTROL),
         (true, strategy::ACKNOWLEDGING_PROMPT_VERSION),
         (true, strategy::OPEN_QUESTION_PROMPT_VERSION),
         (true, strategy::SOCRATIC_V1_PROMPT_VERSION),
         (true, strategy::SOCRATIC_V2_PROMPT_VERSION),
+        (true, V3_STRATEGY),
     ] {
         let mut config = ab_config();
         config.exploration_strategy_ab = None;
