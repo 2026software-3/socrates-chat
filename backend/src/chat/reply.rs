@@ -659,11 +659,10 @@ async fn generate(
                     .flatten();
                     let turn_state = if let Some(asked) = asked {
                         format!("{turn_state}\n\n{asked}")
-                    } else if first_answer {
-                        format!(
-                            "{turn_state}\n\n{}",
-                            crate::chat::opening::FIRST_ANSWER_REMINDER
-                        )
+                    } else if first_answer
+                        && let Some(reminder) = crate::exploration_socratic::first_answer_reminder()
+                    {
+                        format!("{turn_state}\n\n{reminder}")
                     } else {
                         turn_state.clone()
                     };
