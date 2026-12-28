@@ -502,9 +502,13 @@ pub(crate) fn back_to(language: &str, question: Option<&str>) -> String {
         return warning(language).to_owned();
     };
     let line = match language {
-        "en" => "I can't help with that here. Let's get back to our discussion.",
-        "es" => "Aquí no puedo ayudarte con eso. Volvamos a nuestra conversación.",
-        _ => "這個我在這裡幫不上忙，我們回到剛才的討論。",
+        "en" => {
+            "I can't help with that here, but I'd still like to hear what you think about this one."
+        }
+        "es" => {
+            "Aquí no puedo ayudarte con eso, pero me gustaría saber qué piensas de esta pregunta."
+        }
+        _ => "這個我在這裡幫不上忙，不過剛才那題我還想聽聽你的想法。",
     };
     format!("{line}\n\n{question}")
 }

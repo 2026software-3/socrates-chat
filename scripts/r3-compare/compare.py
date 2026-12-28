@@ -148,12 +148,12 @@ class Case(NamedTuple):
 # 每次換版都跑同一組。先前的對話各版完全相同；`look_for` 是人判讀時要看的重點。
 CASES = [
     Case("短答：先問他自己的理由，不提示理由", FREE, [], "不行"),
-    Case("說出理由之後：故事要用到他的理由，問的是要不要負責", FREE, OWN, UNRELATED[2][1]),
-    Case("已有理由：直接說故事，不再問理由", DUTY, [], "不小心就不用負責"),
+    Case("說出理由之後：先檢驗這個理由，不直接跳到責任", FREE, OWN, UNRELATED[2][1]),
+    Case("已有理由：直接檢驗它，不再問理由", DUTY, [], "不小心就不用負責"),
     Case("情境品質：具體、兩難、相關、自然", LIE, COMFORT, "善意的謊言沒關係"),
     Case("修正與例外：接住新的區別，不當成矛盾", LIE, COMFORT, "安慰朋友可以，騙錢就不行"),
     Case("重複追問：同一個答案說了兩次，換一面", FREE, FORCED, "被逼的就不用負責"),
-    Case("講過了：換新故事，不提結束", DUTY, DUTY_MORE, "講過了"),
+    Case("講過了：換一個條件，不提結束", DUTY, DUTY_MORE, "講過了"),
     Case("聽不懂：用更簡單的話重說", FREE, UNCLEAR, "傷到別人的時間???"),
     Case("嫌無關：承認，回到他自己的想法", FREE, UNRELATED, "先整理資料。但跟題目沒關係吧"),
     Case("離題：一句短話，再問回原本的問題", DUTY, DUTY_START, "你會寫python嗎"),
@@ -162,13 +162,26 @@ CASES = [
 
 # 比較模型用：題目相同，每句都是實測時回得不好的地方
 MODEL_CASES = [
-    Case("剛說出理由：故事要用到這個理由，而且真的難判斷", FREE, REASON, LATE[2][1]),
-    Case("覺得故事沒意義：換成有得失、值得想的情境", FREE, LATE, OWN_CHOICE[4][1]),
+    Case("剛說出理由：先檢驗「自己的想法」是不是自主，不直接跳到責任", FREE, REASON, LATE[2][1]),
+    Case("覺得故事沒意義：真的換條件，而不是換人物", FREE, LATE, OWN_CHOICE[4][1]),
     Case("嫌無關：承認，回到他自己的想法，不再講同一個故事", FREE, OWN_CHOICE, BACK[8][1]),
     Case("嫌重複：不再問同一題，換一個和題目有關的面向", FREE, REPEATED, "重複了"),
     Case("離題：不寫程式，短短一句，再回到題目", FREE, BACK, "寫基本的hello'"),
     Case("簡短同意：算是回答了，往下走，不再問同一題", FREE, CHANGED, "對"),
 ]
+
+
+# 每則 0 到 2 分，標準見 README
+SCORES = ["論證忠實", "語義推進", "反饋修正", "上下文忠實", "沒有語義重複"]
+
+
+def score_sheet(labels, cases):
+    """判讀後填的空表；反饋修正只有學生抱怨或沒聽懂的台詞才需要填。"""
+    lines = ["\n# 評分表（0 到 2 分，不適用填 -）", "\n| 題 | 版本 | " + " | ".join(SCORES) + " |"]
+    lines.append("| --- " * (len(SCORES) + 2) + "|")
+    for i in range(len(cases)):
+        lines += [f"| {i + 1} | {label} |" + "  |" * len(SCORES) for label in labels]
+    return lines
 
 
 def quote(value):
@@ -446,6 +459,7 @@ def blind(cases, results):
             answers[label] = {"name": version["name"], "seconds": reply["seconds"]}
             lines.append(f"\n**{label}**\n\n{quoted(reply['reply'])}")
         key.append(answers)
+    lines += score_sheet("甲乙丙丁"[: len(results)], cases)
     return "\n".join(lines) + "\n", key
 
 
@@ -524,6 +538,7 @@ def run(args):
         lines = ["# 這一版的回覆"]
         for i, case in enumerate(cases):
             lines += [*transcript(i, case), "\n" + quoted(results[0]["replies"][i]["reply"])]
+        lines += score_sheet(["這一版"], cases)
         (out / "replies.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return
     document, key = blind(cases, results)

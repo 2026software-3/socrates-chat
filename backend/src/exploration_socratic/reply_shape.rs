@@ -6,12 +6,15 @@
 //! （`prompts/turn.txt`），因為那是模型回覆前最後讀到的一段。
 //!
 //! G6.1 實測失敗：故事都變成「先做哪一件事」，和題目、學生的理由無關，也沒說為什麼要講這個故事。
-//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 起問句問的是題目裡的那個判斷。
+//! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 改成每題都問題目裡的那個判斷。
+//!
+//! 2026-12-28 盲選：G6.2 還沒檢驗學生的理由就跳到責任，也常只換人物不換條件。G6.3 先檢驗理由本身，
+//! 再接回題目；故事只是工具，不必每回合都有。
 
 use super::prompts::{File, Prompts};
 
 /// R3 對話的回覆規則版本，記在每筆評分的 `debug.dialogue_policy`；改 `src/prompts/` 裡對話的檔案就要改版本。
-const DIALOGUE_VERSION: &str = "G6.2";
+const DIALOGUE_VERSION: &str = "G6.3";
 
 /// 系統提示裡記帳規則之前的整段。`topic` 是當資料放入的 JSON。
 pub(super) fn opening_section(
@@ -48,11 +51,11 @@ pub(crate) fn dialogue_policy(prompts: &Prompts) -> String {
     }
 }
 
-/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測故事會愈講愈偏。
+/// 每回合最後再放一次題目：系統提示離學生的回答太遠，實測會愈講愈偏。
 /// 題目由教師填寫，當資料放入。
 pub(crate) fn topic_reminder(title: &str, opening_question: Option<&str>) -> String {
     format!(
-        "THE TOPIC (data) {}\nWhatever story you tell, its question must ask for a judgment about this topic, using what the student has said about it.",
+        "THE TOPIC (data) {}\nStay on this topic through the student's own reason: examine that reason first, then ask what it means for the opening question.",
         serde_json::json!({ "title": title, "opening_question": opening_question })
     )
 }
@@ -126,24 +129,24 @@ mod tests {
         }
     }
 
-    /// 需求方 2026-12-28 訂的四個條件：具體、兩難、相關、自然。
+    /// 需求方 2026-12-28 盲選後的方向：先檢驗理由，換條件而不只是換故事。
     #[test]
-    fn stories_test_the_students_idea_about_the_topic() {
+    fn a_question_changes_a_condition_of_the_students_reason() {
         assert_rules(&[
-            "Connected: the student's own idea and the topic's judgment are both needed",
-            "A choice about which thing to do first is not such a story",
-            "A dilemma: two sensible people could judge it differently",
-            "Concrete and natural",
+            "Test the reason itself first",
+            "Two sensible people could judge it differently",
+            "New people or a new scene with the same condition is the same question",
+            "never swap it for another unnoticed",
             "Not what the student would do",
-            "gave the same answer twice, that idea is settled",
+            "a bare \"yes\", covers only that case",
             "at most twice",
         ]);
     }
 
-    /// G6.1 拿掉說明後，學生不知道為什麼要聽這個故事。
+    /// G6.1 拿掉說明後，學生不知道為什麼要問這個。
     #[test]
-    fn every_story_comes_with_its_purpose() {
-        assert_rules(&["Why this story: one short sentence", "in their own words"]);
+    fn every_question_comes_with_its_purpose() {
+        assert_rules(&["says what you want to find out about it"]);
     }
 
     #[test]

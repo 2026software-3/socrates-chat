@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2");
+    assert_eq!(debug["dialogue_policy"], "G6.3");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1493,7 +1493,7 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     assert!(shown[0].starts_with("你說"));
     assert_eq!(
         shown[1],
-        "這個我在這裡幫不上忙，我們回到剛才的討論。\n\n為什麼拉桿？"
+        "這個我在這裡幫不上忙，不過剛才那題我還想聽聽你的想法。\n\n為什麼拉桿？"
     );
     assert_eq!(shown[2], "我懂了。");
     let requests = ai.requests.lock().unwrap();

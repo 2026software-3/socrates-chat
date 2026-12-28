@@ -135,8 +135,9 @@ mod tests {
             let note = instruction(&Prompts::built_in(), language, &[]);
             for rule in [
                 "that closes the question, never the discussion",
-                "use a new story to ask about a side of the topic not discussed yet",
-                "without another story. Go back to their own idea",
+                "ask about a condition of their idea not touched yet",
+                "drop that story and its people for good",
+                "Do not ask it again; change a condition",
                 "only repeat a word of yours with a question mark",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
