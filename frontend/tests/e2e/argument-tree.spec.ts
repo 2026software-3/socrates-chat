@@ -264,6 +264,22 @@ test.describe('the whole tree', () => {
     await expectScreenshot(page, 'whole-supports.png')
   })
 
+  test('keeps the chosen thought clear of its quote when the window gets wide again', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 620 })
+    await page.goto('/conversations/dialogue-shift/argument-tree')
+    // 最靠近樹根的想法，放大後的位置最低
+    const lowest = card(page, '人數不能決定一切')
+    await lowest.click()
+    await page.setViewportSize({ width: 880, height: 620 })
+    await expect(whole(page)).toHaveCount(0)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.setViewportSize({ width: 1280, height: 620 })
+    await expect(whole(page)).toBeVisible()
+    await expect(lowest).toHaveAttribute('aria-expanded', 'true')
+    await expect(lowest).toBeInViewport({ ratio: 1 })
+    await expectClear(page)
+  })
+
   test('gives way to the camera when the window gets narrow, and to big trees', async ({ page }) => {
     await page.goto('/conversations/dialogue-shift/argument-tree')
     await card(page, '主動改變方向，責任就在我身上').click()
