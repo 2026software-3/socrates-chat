@@ -235,7 +235,7 @@ fn strip_cfg_test(src: &str) -> String {
 fn scan_env_vars_in_source(src: &str) -> BTreeSet<String> {
     let cleaned = strip_cfg_test(src);
     let call_re = Regex::new(
-        r#"(?s)\b(?:var|var_os|required|optional_env|parse_or|strategy_env|read|text)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
+        r#"(?s)\b(?:var|var_os|required|optional_env|non_empty_env|trimmed_env|utf8_env|parse_or|strategy_env|read|text|whole_number)\s*(?:::<[^>]+>)?\s*\(\s*"([A-Z][A-Z0-9_]+)""#,
     )
     .unwrap();
     let mut found = BTreeSet::new();

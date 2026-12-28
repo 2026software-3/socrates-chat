@@ -378,7 +378,9 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
       },
       onComplete: () => {
         glide = null
-        if (heading === STOPS.at(-1)) focusForm() // 箭頭收起了，焦點接到表單
+        if (heading !== STOPS.at(-1)) return
+        ScrollTrigger.update() // 掉格時最後一格直接跳到底，表單要先解除 inert 才接得到焦點
+        focusForm() // 箭頭收起了，焦點接到表單
       },
     })
   }

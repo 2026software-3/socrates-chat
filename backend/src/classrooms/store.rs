@@ -48,10 +48,7 @@ impl From<sqlx::Error> for ClassroomStoreError {
 }
 
 pub fn is_classroom_name_conflict(error: &sqlx::Error) -> bool {
-    error.as_database_error().is_some_and(|db| {
-        db.code().as_deref() == Some("23505")
-            && db.constraint() == Some("classrooms_normalized_name_unique")
-    })
+    crate::error::is_unique_violation(error, Some("classrooms_normalized_name_unique"))
 }
 
 pub async fn list(

@@ -155,12 +155,12 @@ export function Layout({ me, children }: { me: Me; nav?: NavItem[]; children: Re
 
   if (focusConfig) {
     const focusBuilding = sites[focusConfig.building]
-    const isConversation = pathname.startsWith('/conversations/')
+    const isConversation = /^\/conversations\/[^/]+$/.test(pathname)
+    const wideConversation = isConversation && conversationWorkspace !== null
+    const activeConversation = wideConversation && conversationWorkspace === 'active'
     // LOCAL RESEARCH ONLY: exclude this width override from product delivery.
     const localScores = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
       && new URLSearchParams(window.location.search).get('addcDebug') === '1'
-    const wideConversation = isConversation && conversationWorkspace !== null
-    const activeConversation = wideConversation && conversationWorkspace === 'active'
     return (
       <WorkspaceContext.Provider value={workspace}>
         <ShellHeaderContext.Provider value={shellHeaderValue}>
