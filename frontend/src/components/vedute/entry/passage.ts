@@ -58,7 +58,7 @@ export function leave(entry: HTMLElement | null, print: Print | null) {
 
   const layer = document.createElement('div')
   layer.className = 'entry-passage'
-  layer.ariaHidden = 'true'
+  layer.setAttribute('aria-hidden', 'true')
   layer.inert = true
   layer.append(sheet, flying.picture, hoop, front)
   document.body.append(layer)

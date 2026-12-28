@@ -35,6 +35,29 @@ test.describe('靜態版（減少動態或沒有 WebGL）', () => {
     await expect(page).toHaveURL(/\/login$/)
     await expectNoA11yViolations(page)
   })
+
+  test('登入成功直接進內頁，沒有轉場，焦點落在主內容', async ({ page, loginAs }) => {
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        if (document.querySelector('.entry-passage')) document.documentElement.dataset.passageSeen = ''
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await loginAs('student')
+    await expect(page.getByRole('heading', { level: 1, name: '我的教室' })).toBeVisible()
+    await expect(main(page)).toBeFocused()
+    await expect(page.locator('html')).not.toHaveAttribute('data-passage-seen')
+  })
+
+  test('眼睛按鈕切換顯示密碼，焦點留在欄位', async ({ page }) => {
+    const password = page.getByLabel('密碼', { exact: true })
+    await password.fill('synthetic-password')
+    await page.getByRole('button', { name: '顯示密碼' }).click()
+    await expect(password).toHaveAttribute('type', 'text')
+    await expect(password).toBeFocused()
+    await expectNoA11yViolations(page)
+    await page.getByRole('button', { name: '隱藏密碼' }).click()
+    await expect(password).toHaveAttribute('type', 'password')
+  })
 })
 
 test('取消 Google 授權後回來，直接看到登入表單與原因', async ({ page }) => {
