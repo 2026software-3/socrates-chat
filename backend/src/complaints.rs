@@ -34,7 +34,7 @@ const STATUSES: [&str; 2] = ["open", "resolved"];
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 const MAX_PER_HOUR: i64 = 3;
 const MAX_PER_DAY: i64 = 10;
-/// 管理者清單一次最多回幾則（新的在前）；客訴量很小，不做分頁。
+/// 管理者清單一次最多回幾則（新的在前）。
 const LIST_LIMIT: i64 = 200;
 
 const RATE_LIMITED: ApiError = ApiError::new(

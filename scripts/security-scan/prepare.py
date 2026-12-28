@@ -79,7 +79,7 @@ DENIED = {
     "admin": TEACHER_ONLY | STUDENT_ONLY,
 }
 
-# 各身分能用的端點。身分不符固定回 403，由後端授權測試涵蓋，這裡不重複掃。
+# 各身分能用的端點。
 SHARED = ("/api/me", "/api/announcements", "/api/ai-jobs", "/api/demo", "/ready")
 STUDENT = (
     "/api/achievements",

@@ -183,7 +183,7 @@ fn smtp_config(port: u16) -> SmtpConfig {
 }
 
 /// 一定連不上的埠。socket 綁定但不 listen，呼叫端持有到測試結束：連線一律被拒，
-/// 平行的測試也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 平行的測試也拿不到這個埠。
 fn closed_port() -> (tokio::net::TcpSocket, u16) {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();

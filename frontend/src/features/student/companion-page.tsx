@@ -161,7 +161,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
       setNotification({ id: ++ids.current, kind: 'success', message: t('companion.saved', { number: look }) })
     } catch (error) {
       let message = errorText(t, error)
-      // The student can act on a refusal; only faults need a code to report.
+      // Only faults need a code to report.
       if (isApiError(error) && error.requestId && error.status >= 500) message += ` ${t('common.requestId', { id: error.requestId })}`
       setNotification({ id: ++ids.current, kind: 'error', message })
       reloadParts()
