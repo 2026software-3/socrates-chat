@@ -46,6 +46,8 @@ describe('app shell', () => {
     renderApp(null, { route: '/' })
     expect(await screen.findByRole('heading', { name: '尚未開通' })).toBeInTheDocument()
     expect(screen.getByText('目前登入的帳號：outsider@example.com')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByText('蘇格拉底・教室')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('combobox', { name: '語言' })).toHaveValue('zh-TW')
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
   })
 
