@@ -4,6 +4,8 @@ import { http, HttpResponse } from 'msw'
 import { Link, Route, Routes } from 'react-router'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ConversationPage } from '@/features/chat/conversation-page'
+import * as renderer from '@/components/vedute/companion/load-view'
+import { defaultOutfit } from '@/components/vedute/companion/parts-index'
 import { pickGuidingQuestion } from '@/features/chat/guiding-question'
 import { makeDetail, makeMessage, makeRadar, makeRadarState, makeSummary } from '@/features/chat/test-data'
 import { recommendationReady } from '@/test/recommendations-data'
@@ -78,6 +80,72 @@ async function send(text: string) {
   await userEvent.type(input, text)
   await userEvent.click(screen.getByRole('button', { name: '送出' }))
 }
+
+describe('desktop dialogue portrait', () => {
+  function openDesktop() {
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      matches: query === '(min-width: 1024px)', media: query, onchange: null,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }))
+    onTestFinished(() => media.mockRestore())
+    mockDetail(makeDetail())
+    renderPage()
+  }
+
+  it('draws the active outfit once and releases the renderer after capturing the still', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    const capture = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    onTestFinished(() => { load.mockRestore(); capture.mockRestore() })
+    const selected = { ...defaultOutfit, hat: 'mortarboard' }
+    server.use(http.get('/api/outfits', () => HttpResponse.json([
+      { ...defaultOutfit, number: 1, active: false },
+      { ...selected, number: 2, active: true },
+      { ...defaultOutfit, number: 3, active: false },
+    ])))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', 'data:image/png;base64,AA=='))
+    expect(view.equip).toHaveBeenCalledWith(expect.objectContaining(selected))
+    expect(view.draw).toHaveBeenCalledTimes(1)
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.dialogue-portrait canvas')).toBeNull()
+  })
+
+  it('shows only a skeleton while the outfit loads and leaves the input usable', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    onTestFinished(finish)
+    server.use(http.get('/api/outfits', async () => {
+      await pending
+      return apiError(500, 'internal')
+    }))
+    openDesktop()
+    expect(await screen.findByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+    expect(document.querySelector('.dialogue-portrait .vedute-skeleton')).toBeVisible()
+    expect(document.querySelector('.dialogue-portrait img')).toBeNull()
+    finish()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+  })
+
+  it('keeps the conversation usable when the active outfit cannot be read', async () => {
+    const load = vi.spyOn(renderer, 'loadView')
+    onTestFinished(() => load.mockRestore())
+    server.use(http.get('/api/outfits', () => apiError(500, 'internal')))
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(load).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: '訊息輸入' })).toBeEnabled()
+  })
+
+  it('releases the renderer and uses the default picture if drawing fails', async () => {
+    const view = { equip: vi.fn(), draw: vi.fn(() => { throw new Error('context lost') }), dispose: vi.fn() }
+    const load = vi.spyOn(renderer, 'loadView').mockResolvedValue({ createView: () => view })
+    onTestFinished(() => load.mockRestore())
+    openDesktop()
+    await waitFor(() => expect(document.querySelector('.dialogue-portrait img')).toHaveAttribute('src', expect.stringContaining('companion-default-dialogue')))
+    expect(view.dispose).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('ConversationPage: opening line', () => {
   const questions = ['問題一：你的前提是什麼？', '問題二：有沒有反例？', '問題三：誰該負責？']
@@ -174,7 +242,8 @@ describe('ConversationPage: loading', () => {
     expect(busy?.querySelector('.vedute-skeleton')).toHaveAttribute('aria-hidden', 'true')
     finishLoading()
     expect(await screen.findByRole('heading', { name: '合成題目：電車難題' })).toBeInTheDocument()
-    expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument()
+    expect(busy).not.toBeInTheDocument()
+    await waitFor(() => expect(container.querySelector('.vedute-skeleton')).not.toBeInTheDocument())
   })
 
   it('keeps the empty-state guidance inside the conversation log and the input available', async () => {

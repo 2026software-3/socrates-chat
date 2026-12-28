@@ -67,5 +67,10 @@ async function settleSelectText(page: Page) {
 /** 整頁（或視窗覆蓋層）截圖比對：先等字型載入完成，避免字型還在下載時截到後備字型。 */
 export async function expectScreenshot(page: Page, name: string, { fullPage = true }: { fullPage?: boolean } = {}) {
   await settleSelectText(page)
+  // A dialogue portrait can still be loading its renderer when the rest of the page is ready.
+  const portrait = page.locator('.dialogue-portrait')
+  if (await portrait.count()) {
+    await portrait.locator('img').evaluate(img => (img as HTMLImageElement).decode(), undefined, { timeout: 20_000 })
+  }
   await expect(page).toHaveScreenshot(name, { fullPage })
 }

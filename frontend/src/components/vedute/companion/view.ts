@@ -27,21 +27,22 @@ export function createView(canvas: HTMLCanvasElement) {
       for (const slot of slots) companion.equip(slot, outfit[slot])
     },
     /** `width` and `height` are device pixels; `angle` is how far the figure has turned to the viewer's right, in degrees. `lift` and `lean` pose it above the plinth. */
-    draw(width: number, height: number, angle: number, { bust = false, lift = 0, lean = 0 } = {}) {
+    draw(width: number, height: number, angle: number, { bust = false, lift = 0, lean = 0, portrait = false } = {}) {
       companion.root.position.y = lift
       companion.root.rotation.z = lean
       const theta = companion.root.rotation.y - (angle * Math.PI) / 180
-      const center = bust ? 2.5 : 2.3
+      const center = bust ? 2.5 : portrait ? 2.42 : 2.3
       camera.position.set(Math.sin(theta) * 10.26, center + 0.75, Math.cos(theta) * 10.26)
       camera.lookAt(0, center, 0)
       camera.aspect = width / height
-      camera.zoom = bust ? 1.1 : Math.min(1, camera.aspect / 0.62)
+      camera.zoom = bust ? 1.1 : portrait ? 1.02 : Math.min(1, camera.aspect / 0.62)
       camera.updateProjectionMatrix()
       // The lamp follows the viewer, so the sides and back stay as light as the front.
       light.set(-0.72, 1, 0.68).normalize().applyAxisAngle(camera.up, theta)
-      stand.visible = !bust
+      stand.visible = !bust && !portrait
       if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false)
       renderer.render(scene, camera)
+      if (portrait && context.isContextLost()) throw new Error('WebGL 2 context lost')
     },
     dispose() {
       companion.dispose()
