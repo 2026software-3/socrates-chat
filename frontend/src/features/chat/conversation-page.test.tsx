@@ -143,6 +143,18 @@ describe('pickGuidingQuestion', () => {
     expect(picked.size).toBeGreaterThan(1)
     expect(pickGuidingQuestion('conv-1', [])).toBeNull()
   })
+
+  // 後端 backend/src/chat/opening.rs 要告訴 AI 畫面上問的是哪一題，兩邊的測試用同一組對照值
+  it.each([
+    ['00000000-0000-0000-0000-000000000000', 'Q3', 'Q1'],
+    ['0b8f5c1e-3a52-4d0b-9c57-6f1de2a4b7c3', 'Q3', 'Q3'],
+    ['7d9a2f64-51be-4c0e-8f3a-c21b90e6d458', 'Q1', 'Q3'],
+    ['f47ac10b-58cc-4372-a567-0e02b2c3d479', 'Q3', 'Q2'],
+  ])('picks the same question as the backend for %s', (id, ofFive, ofThree) => {
+    const qs = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5']
+    expect(pickGuidingQuestion(id, qs)).toBe(ofFive)
+    expect(pickGuidingQuestion(id, qs.slice(0, 3))).toBe(ofThree)
+  })
 })
 
 describe('ConversationPage: loading', () => {

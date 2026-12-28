@@ -1,6 +1,6 @@
-import { useId, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
@@ -14,6 +14,7 @@ import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
 import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
+import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
 import { bare, canWear, lookFrom, outfitNumbers, sameOutfit, useOutfits, wearable, type OutfitView } from './outfits'
 import './companion.css'
 
@@ -106,7 +107,6 @@ function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] })
 
 function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; parts: PartView[]; reloadParts: () => void }) {
   const { t, lang } = useI18n()
-  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const look = lookFrom(params)
   /** Changes not saved yet, per outfit, so looking at another one loses nothing. */
@@ -116,7 +116,6 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
   const [saving, setSaving] = useState(false)
   const [notification, setNotification] = useState<ToastNotification | null>(null)
   const [effect, setEffect] = useState<{ id: number; kind: 'worn' | 'saved' }>()
-  const [leaving, setLeaving] = useState<string>()
   const panel = useRef<HTMLDivElement>(null)
   const ids = useRef(0)
   const list = new Intl.ListFormat(lang)
@@ -125,6 +124,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
   const shownOutfit = (number: number) => wearable(drafts[number] ?? savedOutfit(number), parts)
   const outfit = shownOutfit(look)
   const unsaved = outfitNumbers.filter((number) => !sameOutfit(shownOutfit(number), savedOutfit(number)))
+  const leaving = useUnsavedGuard(unsaved.length > 0)
   const worn = slots.flatMap((slot) => parts.find(({ id }) => id === outfit[slot]) ?? [])
 
   function wear(slot: Slot, id: string | null) {
@@ -170,13 +170,6 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
     }
   }
 
-  function leave(event: MouseEvent, to: string) {
-    if (!unsaved.length) return
-    event.preventDefault()
-    setLeaving(to)
-  }
-
-  const exit = `/companion?look=${look}`
   return (
     <>
       <LookTabs ref={panel} look={look}
@@ -188,7 +181,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
         actions={(
           <>
             <Button variant="quiet" asChild>
-              <Link to={exit} onClick={(event) => leave(event, exit)}><LogOut aria-hidden="true" />{t('companion.exit')}</Link>
+              <Link to={`/companion?look=${look}`}><LogOut aria-hidden="true" />{t('companion.exit')}</Link>
             </Button>
             <Button variant="quiet" disabled={!worn.length || saving} onClick={clear}><X aria-hidden="true" />{t('companion.clear')}</Button>
             <Button disabled={saving || !unsaved.includes(look)} onClick={() => void save()}>
@@ -227,17 +220,17 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
                 </div>
               ) : <p className="type-body text-ink-soft">{t('companion.noneOwned')}</p>}
               <Button variant="link" asChild>
-                <Link to="/parts" onClick={(event) => leave(event, '/parts')}><Store aria-hidden="true" />{t('companion.more')}</Link>
+                <Link to="/parts"><Store aria-hidden="true" />{t('companion.more')}</Link>
               </Button>
             </TabsContent>
           )
         })}
       </Tabs>
 
-      <ConfirmDialog open={leaving !== undefined} onOpenChange={(open) => { if (!open) setLeaving(undefined) }}
+      <ConfirmDialog open={leaving.state === 'blocked'} onOpenChange={(open) => { if (!open) leaving.reset?.() }}
         title={t('companion.leaveTitle')}
         description={t('companion.leaveBody', { looks: list.format(unsaved.map((number) => t('companion.look', { number }))) })}
-        confirmLabel={t('companion.leave')} onConfirm={() => { if (leaving) void navigate(leaving) }} />
+        confirmLabel={t('companion.leave')} onConfirm={() => leaving.proceed?.()} />
       <Toast notification={notification} dismissLabel={t('companion.dismiss')}
         onDismiss={(id) => setNotification((current) => current?.id === id ? null : current)} />
     </>
