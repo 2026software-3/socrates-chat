@@ -26,7 +26,8 @@ function photographPart(slot: Slot, id: string, studio: Studio) {
   const camera = new PerspectiveCamera(24, 1, 0.1, 50)
   // Shoes and the flat board of the graduation cap only read from above.
   const height = slot === 'shoes' || id === 'mortarboard' ? 0.55 : 0.16
-  const direction = new Vector3(0.32, height, 1).normalize()
+  // The brush points forward, so it only reads from the side.
+  const direction = (id === 'ear_brush' ? new Vector3(-1, 0.25, 0.25) : new Vector3(0.32, height, 1)).normalize()
   camera.position.copy(center).addScaledVector(direction, (radius * 1.04) / Math.sin((12 * Math.PI) / 180))
   camera.lookAt(center)
   studio.light.set(-0.4, 1, 0.9).normalize()
