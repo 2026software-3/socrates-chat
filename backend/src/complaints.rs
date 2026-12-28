@@ -18,6 +18,7 @@ use crate::{
     auth::store::display_name_sql,
     auth::{CurrentUser, RequireAdmin},
     error::ApiError,
+    input_text::{Lines, MAX_DESCRIPTION_CHARS, clean},
     mail::{self, ComplaintMail},
 };
 
@@ -31,7 +32,6 @@ pub fn routes() -> Router<AppState> {
 
 const CATEGORIES: [&str; 4] = ["connection", "voice", "content", "other"];
 const STATUSES: [&str; 2] = ["open", "resolved"];
-const MAX_DESCRIPTION_CHARS: usize = 2000;
 const MAX_PER_HOUR: i64 = 3;
 const MAX_PER_DAY: i64 = 10;
 /// 管理者清單一次最多回幾則（新的在前）。
@@ -84,17 +84,12 @@ pub(crate) async fn submit(
     if !CATEGORIES.contains(&body.category.as_str()) {
         return Err(ApiError::bad_request("invalid_category", "類別不正確"));
     }
-    let description = body.description.trim();
-    // NUL 字元存不進 Postgres 的 text 欄位，寫入會失敗變成 500，所以在這裡就拒絕
-    if description.is_empty()
-        || description.chars().count() > MAX_DESCRIPTION_CHARS
-        || description.contains('\0')
-    {
-        return Err(ApiError::bad_request(
+    let description = clean(&body.description, MAX_DESCRIPTION_CHARS, Lines::Multi).ok_or(
+        ApiError::bad_request(
             "invalid_description",
             "描述不可為空、不可含控制字元 NUL，且最多 2000 字",
-        ));
-    }
+        ),
+    )?;
     let role = if cu.roles.teacher {
         "teacher"
     } else {

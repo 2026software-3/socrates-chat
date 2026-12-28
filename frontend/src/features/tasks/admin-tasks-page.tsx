@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { LIMITS } from '@/lib/limits'
 import { useFetch } from '@/lib/use-fetch'
 import { taskNameKey } from './task-name'
 import type { Task } from './tasks-page'
@@ -16,6 +17,7 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const [saved, setSaved] = useState(false)
+  const maxGoal = task.condition === 'active_days' ? LIMITS.activeDaysGoal : LIMITS.taskGoal
   async function save(event: FormEvent) {
     event.preventDefault()
     if (busy) return
@@ -29,9 +31,9 @@ function TaskForm({ task, reload }: { task: Task; reload: () => void }) {
     <h2 id={`${task.id}-name`} className="font-medium">{t(taskNameKey(task))}</h2>
     <p>{t(task.period === 'daily' ? 'tasks.dailyGroup' : 'tasks.weeklyGroup')}</p>
     <Label htmlFor={`${task.id}-goal`}>{t(`tasks.goal.${task.condition}`)}</Label>
-    <Input id={`${task.id}-goal`} type="number" min="1" step="1" required value={goal} onChange={(e) => setGoal(e.target.value)} />
+    <Input id={`${task.id}-goal`} type="number" min="1" max={Math.max(maxGoal, task.goal)} step="1" required value={goal} onChange={(e) => setGoal(e.target.value)} />
     <Label htmlFor={`${task.id}-reward`}>{t('tasks.points')}</Label>
-    <Input id={`${task.id}-reward`} type="number" min="1" step="1" required value={reward} onChange={(e) => setReward(e.target.value)} />
+    <Input id={`${task.id}-reward`} type="number" min="1" max={Math.max(LIMITS.taskReward, task.reward)} step="1" required value={reward} onChange={(e) => setReward(e.target.value)} />
     <Button disabled={busy}>{t('common.save')}</Button>
     {saved ? <p role="status">{t('tasks.saved')}</p> : null}
     {error ? <ErrorBlock error={error} onRetry={() => setError(undefined)} /> : null}

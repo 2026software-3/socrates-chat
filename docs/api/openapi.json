@@ -248,7 +248,7 @@
             }
           },
           "400": {
-            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（題目不存在或已停用）/ invalid_classroom",
+            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（題目不存在或已停用）/ invalid_classroom",
             "content": {
               "application/json": {
                 "schema": {
@@ -614,7 +614,7 @@
             }
           },
           "400": {
-            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）",
+            "description": "invalid_schedule / schedule_in_past / invalid_title / invalid_activity_description / invalid_topic（新加入的題目不存在或已停用；活動本來就有的題目不受影響）",
             "content": {
               "application/json": {
                 "schema": {
@@ -1555,7 +1555,7 @@
             }
           },
           "400": {
-            "description": "invalid_request、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description",
+            "description": "invalid_request、too_many_levels、invalid_id、invalid_condition_type、invalid_threshold、invalid_points、invalid_name、invalid_description",
             "content": {
               "application/json": {
                 "schema": {
@@ -10558,6 +10558,16 @@
               }
             }
           },
+          "400": {
+            "description": "roster_too_large：一次最多 500 位學生",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未登入（`unauthorized`）",
             "content": {
@@ -16360,7 +16370,7 @@
             }
           },
           "400": {
-            "description": "invalid_title / invalid_guiding_questions",
+            "description": "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation",
             "content": {
               "application/json": {
                 "schema": {
@@ -16443,7 +16453,7 @@
             }
           },
           "400": {
-            "description": "invalid_title / invalid_guiding_questions",
+            "description": "invalid_title / invalid_activity_description / invalid_guiding_questions / invalid_translation",
             "content": {
               "application/json": {
                 "schema": {
@@ -17590,7 +17600,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "opens_at": {
             "type": [
@@ -17603,7 +17614,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 100
           },
           "topic_id": {
             "type": [
@@ -18203,20 +18215,23 @@
               "string",
               "null"
             ],
-            "description": "手動修改譯文"
+            "description": "手動修改譯文",
+            "maxLength": 600
           },
           "text_es": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 600
           },
           "text_zh_tw": {
             "type": [
               "string",
               "null"
             ],
-            "description": "內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）"
+            "description": "內文改變時會重新翻譯，並覆蓋 en、es 的譯文（同次請求手動給的譯文優先）",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -18942,7 +18957,7 @@
               "string",
               "null"
             ],
-            "maxLength": 255
+            "maxLength": 100
           },
           "reason": {
             "type": [
@@ -18957,7 +18972,7 @@
               "string",
               "null"
             ],
-            "maxLength": 100
+            "maxLength": 30
           }
         }
       },
@@ -19841,7 +19856,8 @@
         ],
         "properties": {
           "email": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 254
           }
         }
       },
@@ -20321,6 +20337,7 @@
           },
           "errors": {
             "type": "integer",
+            "description": "格式錯誤的總筆數",
             "minimum": 0
           },
           "existing": {
@@ -20331,7 +20348,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StudentImportError"
-            }
+            },
+            "description": "只列出前 20 筆"
           }
         }
       },
@@ -20658,7 +20676,8 @@
               "string",
               "null"
             ],
-            "description": "沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 30 個字元，不可含控制字元。"
+            "description": "沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 50 個字元，不可含控制字元。",
+            "maxLength": 50
           },
           "language": {
             "type": [
@@ -20969,7 +20988,8 @@
             "items": {
               "$ref": "#/components/schemas/NewLevel"
             },
-            "description": "各級門檻與點數；不可與單級 threshold、points 一起使用"
+            "description": "各級門檻與點數；不可與單級 threshold、points 一起使用",
+            "maxItems": 10
           },
           "name": {
             "$ref": "#/components/schemas/NewText"
@@ -21030,7 +21050,8 @@
             "format": "date-time"
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "opens_at": {
             "type": [
@@ -21040,7 +21061,8 @@
             "format": "date-time"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "topic_id": {
             "type": [
@@ -21099,7 +21121,8 @@
           },
           "text_zh_tw": {
             "type": "string",
-            "description": "zh-TW 內文（必填，最多 1000 字）；en、es 由系統翻譯"
+            "description": "zh-TW 內文（必填，最多 300 字）；en、es 由系統翻譯",
+            "maxLength": 300
           }
         },
         "additionalProperties": false
@@ -21119,14 +21142,14 @@
               "string",
               "null"
             ],
-            "maxLength": 255
+            "maxLength": 100
           },
           "year_label": {
             "type": [
               "string",
               "null"
             ],
-            "maxLength": 100
+            "maxLength": 30
           }
         }
       },
@@ -21328,7 +21351,8 @@
         ],
         "properties": {
           "description": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "guiding_questions": {
             "type": "array",
@@ -21337,7 +21361,8 @@
             }
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "translations": {
             "$ref": "#/components/schemas/BTreeMap"
@@ -21957,7 +21982,9 @@
           },
           "price": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -23849,11 +23876,16 @@
         "properties": {
           "goal": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "1–100；每週對話天數最多 7",
+            "maximum": 100,
+            "minimum": 1
           },
           "reward": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -24041,7 +24073,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "guiding_questions": {
             "type": [
@@ -24062,7 +24095,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 100
           },
           "translations": {
             "$ref": "#/components/schemas/BTreeMap"

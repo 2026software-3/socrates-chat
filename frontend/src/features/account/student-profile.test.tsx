@@ -117,19 +117,19 @@ describe('student profile card', () => {
     expect(patches).toEqual([])
   })
 
-  it('counts Unicode characters like the backend and refuses more than 30', async () => {
+  it('counts Unicode characters like the backend and refuses more than 50', async () => {
     const { patches } = mockStudent()
     const card = await open()
     await userEvent.click(within(card).getByRole('button', { name: '編輯顯示名稱' }))
     const input = within(card).getByLabelText('顯示名稱')
     await userEvent.clear(input)
-    await userEvent.type(input, '😀'.repeat(31))
-    expect(within(card).getByText('顯示名稱最多 30 個字元，請縮短後再儲存。')).toBeInTheDocument()
+    await userEvent.type(input, '😀'.repeat(51))
+    expect(within(card).getByText('顯示名稱最多 50 個字元，請縮短後再儲存。')).toBeInTheDocument()
     await userEvent.click(within(card).getByRole('button', { name: '儲存' }))
     expect(patches).toEqual([])
 
     await userEvent.type(input, '{Backspace}{Backspace}')
-    expect(within(card).queryByText(/最多 30 個字元/)).not.toBeInTheDocument()
+    expect(within(card).queryByText(/最多 50 個字元/)).not.toBeInTheDocument()
   })
 
   it('stays in edit mode and keeps what was typed when saving fails', async () => {
