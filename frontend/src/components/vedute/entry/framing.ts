@@ -22,6 +22,9 @@ const clamp = (low: number, high: number, value: number) => Math.max(low, Math.m
 /** 一單位要佔 unit 像素，鏡頭（fov 30）要多遠 */
 const distance = (height: number, unit: number) => height / (2 * Math.tan(Math.PI / 12) * unit)
 
+/** 直放手機的表單從哪裡開始：地圖和畫面同寬、貼著頁首，其餘的高度都留給表單 */
+export const phoneForm = (width: number) => width * 0.59 + 116
+
 /** 句點、地圖與鏡頭在各種版面的位置 */
 export function framing({ width: W, height: H, visible, mode, formTop }: Screen): Framing {
   const over = Math.hypot(W, H) // 比畫面還大的圓
@@ -42,12 +45,11 @@ export function framing({ width: W, height: H, visible, mode, formTop }: Screen)
   }
   if (mode === 'phone') { // 句點放大到超出畫面兩側，像從頁首垂下來的一輪；表單接在弧線下面
     const unit = W * 0.049, top = 212, far = Math.min(W * 0.46, 260), near = W * 0.4, bottom = formTop - 14
-    const sheet = clamp(W * 0.94, W * 1.16, (bottom - 92) * 1.467), r = sheet * 0.68
-    const spare = Math.max(0, bottom - 30 - sheet * 0.59 - 76) // 長螢幕多出來的高度，地圖上下各分一半
+    const sheet = clamp(W * 0.94, W, (bottom - 102) / 0.59), r = sheet * 0.68
     return {
       unit, dot: Math.min(W * 0.125, H * 0.062), map: above(distance(H, unit), 57, { ox: 0.02, oy: lift(0.84, unit) }), tall: 3.6,
       near: { x: W * 0.5, y: Math.max(H * 0.6, top + near), r: near }, far: { x: W * 0.5, y: Math.max(H * 0.57, top + far), r: far }, full: { x: W * 0.5, y: H * 0.6, r: over },
-      end: { x: W * 0.5, y: bottom - r, r }, sheet: { x: W * 0.5, y: bottom - 30 - sheet * 0.295 - spare / 2, width: sheet }, rim: 6,
+      end: { x: W * 0.5, y: bottom - r, r }, sheet: { x: W * 0.5, y: bottom - 30 - sheet * 0.295, width: sheet }, rim: 6,
     }
   }
   const unit = W * 0.041, room = formTop - 84 - 30, r = Math.min(W * 0.43, room / 2), end = { x: W * 0.5, y: 84 + room / 2, r }

@@ -2,7 +2,7 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { building } from './agora'
 import { above, rail, stand, stops, type Shot, type Stand } from './camera'
-import { framing, mapShot, type Framing, type Screen } from './framing'
+import { framing, mapShot, phoneForm, type Framing, type Screen } from './framing'
 import { modeOf } from './layout'
 import { PLAN, places, worldX, worldZ, type Place } from './plan'
 import type { Cutout, Print } from './passage'
@@ -211,9 +211,11 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     gauge.remove()
     screen = { width, height: view.clientHeight || window.innerHeight, visible, mode, formTop: 0 }
     login.style.removeProperty('--entry-form')
+    login.style.removeProperty('--entry-airy')
     if (!sideBySide()) {
-      const bottom = phone() ? visible * 0.56 : visible
-      screen.formTop = Math.floor(Math.max(phone() ? 150 : 420, Math.min(visible - login.offsetHeight, bottom)))
+      const bottom = phone() ? phoneForm(width) : visible, needed = Math.ceil(login.getBoundingClientRect().height)
+      screen.formTop = Math.floor(Math.max(phone() ? 150 : 420, Math.min(visible - needed, bottom)))
+      login.style.setProperty('--entry-airy', `${login.firstElementChild!.clientHeight + 120}px`)
       login.style.setProperty('--entry-form', `${screen.formTop}px`)
     }
     veduta?.resize(screen.width, screen.height)
@@ -600,11 +602,13 @@ export function startStory(root: HTMLElement, { start, onPhase, onPlace, onFail,
     built = { width, height }
     rebuild(true)
   }, listen)
-  // 公告或示範帳號晚一點才出現，表單變高：還沒看到登入時先重排好
+  // 公告、示範帳號或錯誤訊息晚一點才出現，表單放不下：地圖讓出位置。已經在登入時只讓不收，畫面不會來回跳
   let formHeight = 0
   const grown = new ResizeObserver(([entry]) => {
     const height = Math.round(entry!.contentRect.height)
-    if (formHeight && height !== formHeight && phase === 'story' && !quick && !sideBySide()) rebuild(true)
+    const keyboard = coarse.matches && window.innerHeight < built.height * 0.75 // 鍵盤開著時量不準，先讓表單自己捲動
+    const wanted = phase === 'story' ? height !== formHeight && !quick : height > formHeight
+    if (formHeight && wanted && !sideBySide() && !keyboard && !printed) rebuild(true)
     formHeight = height
   })
   if (login.firstElementChild) grown.observe(login.firstElementChild)

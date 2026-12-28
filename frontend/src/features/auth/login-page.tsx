@@ -97,7 +97,6 @@ export function LoginPage() {
         <Button type="submit" disabled={submitting}>{t('login.submit')}</Button>
         <p className="entry-or" aria-hidden="true">{t('login.or')}</p>
         <Button variant="quiet" onClick={() => window.location.assign('/api/auth/google/login')}>{t('login.google')}</Button>
-        <p className="entry-hint">{t('login.noSignup')}</p>
         <DemoAccounts
           onPick={(a, p) => {
             setAccount(a)
