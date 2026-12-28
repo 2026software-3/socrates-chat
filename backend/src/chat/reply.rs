@@ -22,7 +22,7 @@ use crate::{
     AppState,
     ai::{
         AiRequest, ChatRole, ChatTurn, PromptContext, TurnMeta, build_system_prompt,
-        closing_instruction, language_instruction,
+        closing_instruction, json_reply::Subject, language_instruction,
     },
     auth::RequireStudent,
     chat::{Conversation, Message, load_ai_history},
@@ -275,6 +275,35 @@ struct RequestInputs<'a> {
     risky: bool,
 }
 
+fn turn_hints(
+    state: &AppState,
+    context: &crate::exploration_store::Context,
+    history: &[ChatTurn],
+) -> guidance::Hints {
+    guidance::hints(
+        &state.config.exploration_parameters,
+        &context.registry,
+        crate::exploration_socratic::closed_before(ai_replies(history)),
+    )
+}
+
+/// 這回合由伺服器請模型收尾。帳本還沒更新完（Delayed）時不收尾。
+fn closes_now(repair_mode: &repair::Mode, hints: guidance::Hints) -> bool {
+    hints == guidance::Hints::Close && matches!(repair_mode, repair::Mode::Current)
+}
+
+/// 收尾是伺服器決定的，模型常因此把學生標成要結束；照收的話，學生這回合的回答會整筆不記。
+fn answers_while_closing(meta: &mut TurnMeta) {
+    if let Some(engagement) = meta
+        .exploration
+        .as_mut()
+        .and_then(|e| e.get_mut("engagement"))
+        && engagement == "end"
+    {
+        *engagement = json!("answer");
+    }
+}
+
 /// 這回合的狀態後面再接已問過的問題、第一次回答的提醒與題目，離模型寫回覆的地方最近。
 fn with_reminders(
     inputs: &RequestInputs<'_>,
@@ -287,9 +316,7 @@ fn with_reminders(
     let first_answer = !conv.guiding_questions.is_empty()
         && !inputs.history.iter().any(|m| m.role == ChatRole::Assistant);
     let managed = !matches!(inputs.repair_mode, repair::Mode::Original);
-    // 帳本還沒更新完（Delayed）時不收尾
-    let closing =
-        hints == guidance::Hints::Close && matches!(inputs.repair_mode, repair::Mode::Current);
+    let closing = closes_now(inputs.repair_mode, hints);
     let asked = (managed && !closing)
         .then(|| crate::exploration_socratic::asked_before(ai_replies(inputs.history)))
         .flatten();
@@ -382,11 +409,7 @@ fn build_reply_request(inputs: &RequestInputs<'_>, structured: bool) -> AiReques
         if inputs.local {
             let mut parts =
                 crate::exploration_store::local_prompt_parts(context, &conv.title, &conv.language);
-            let hints = guidance::hints(
-                &inputs.state.config.exploration_parameters,
-                &context.registry,
-                crate::exploration_socratic::closed_before(ai_replies(inputs.history)),
-            );
+            let hints = turn_hints(inputs.state, context, inputs.history);
             inputs
                 .repair_mode
                 .adjust(&mut parts, context, &conv.title, &conv.language, hints);
@@ -515,7 +538,7 @@ async fn generate(
             advance: false,
             reason: None,
             dimensions: Default::default(),
-            off_topic: false,
+            subject: Subject::default(),
         };
         // No model call, even if scoring or the repair worker is unavailable.
         return persist_generated(
@@ -568,6 +591,9 @@ async fn generate(
     let risky = is_risky_language(conv, &messages, settings);
     let vague_note = compute_vague_note(conv, local, &messages);
     let student_message = messages.last().map(|m| m.id);
+    let previous_reply = messages.iter().rev().find(|m| m.role == "ai");
+    let after_care = previous_reply.is_some_and(|m| crate::care::is_care(&m.content));
+    let helpline_shown = previous_reply.is_some_and(|m| crate::care::names_helpline(&m.content));
     let history: Vec<ChatTurn> = messages
         .into_iter()
         .map(|m| ChatTurn {
@@ -627,6 +653,7 @@ async fn generate(
                             use_guard.then_some(guard),
                             use_guard && conv.dimension_rules && !local,
                             schema,
+                            after_care,
                         )
                         .await
                     }
@@ -689,7 +716,7 @@ async fn generate(
         )
         .await;
     }
-    let Some((text, meta)) = outcome else {
+    let Some((mut text, mut meta)) = outcome else {
         if classroom_unavailable {
             reply.fail_with(CLASSROOM_UNAVAILABLE);
             return Err(event("error", json!({"code": CLASSROOM_UNAVAILABLE})));
@@ -697,7 +724,34 @@ async fn generate(
         return Err(event("error", json!({"code": "ai_unavailable"})));
     };
 
-    if meta.off_topic {
+    // 沒有回覆文字，表示判斷一到就停下、改由程式回固定的話
+    if meta.subject == Subject::UnclearSafety && text.is_empty() {
+        return persist_generated(
+            state,
+            conv,
+            reply,
+            crate::care::ask(&conv.language),
+            &meta,
+            false,
+            exploration.as_ref(),
+            decision,
+            true,
+        )
+        .await;
+    }
+    if let Some(context) = exploration.as_ref().filter(|_| local)
+        && closes_now(&repair_mode, turn_hints(state, context, &history))
+    {
+        answers_while_closing(&mut meta);
+    }
+    // 求助電話不能只靠模型記得寫
+    if meta.subject == Subject::OwnSafety && !helpline_shown && !crate::care::names_helpline(&text)
+    {
+        let line = format!("\n\n{}", crate::care::helpline(&conv.language));
+        reply.delta(&line);
+        text.push_str(&line);
+    }
+    if meta.subject == Subject::OffTopic && text.is_empty() {
         let last_question = crate::exploration_socratic::last_question(ai_replies(&history))
             .or_else(|| crate::chat::opening::pick(conv.id, &conv.guiding_questions));
         let text = crate::off_topic::back_to(&conv.language, last_question);
@@ -777,11 +831,13 @@ async fn persist_generated(
     }
 }
 
+/// 討論用的 AI 回覆；關心學生安危的那幾則不是題目，不拿來重問，也不算總結過。
 fn ai_replies(history: &[ChatTurn]) -> impl DoubleEndedIterator<Item = &str> {
     history
         .iter()
         .filter(|m| m.role == ChatRole::Assistant)
         .map(|m| m.content.as_str())
+        .filter(|text| !crate::care::is_care(text))
 }
 
 /// 判定離題：回固定提示，不顯示也不使用教學 LLM 的回覆。先存再顯示，存不成就不讓學生看到。

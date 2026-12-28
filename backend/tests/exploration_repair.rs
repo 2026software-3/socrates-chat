@@ -1085,7 +1085,7 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(debug["dialogue_policy"], "G6.2.2");
+    assert_eq!(debug["dialogue_policy"], "G6.2.3");
     assert!(debug["ledger_version"].is_string());
 }
 
@@ -1846,6 +1846,169 @@ async fn a_short_answer_left_out_by_the_closing_is_recorded_again(pool: PgPool) 
         r.candidate,
         socrates_chat_backend::argument_registry::Candidate::Exploring
     );
+}
+
+/// The model often reads the closing it was told to write as the student's wish to stop.
+#[sqlx::test]
+async fn an_answer_is_recorded_when_the_closing_calls_it_an_end(pool: PgPool) {
+    let mut b = rebuilt("he is responsible");
+    b["engagement"] = json!("end");
+    b["student_added"] = json!("something_new");
+    b["wrapup_intent"] = json!("closing");
+    let closing = reply("You began with pulling. You can stop or write on.", b);
+    let f = guided_fixture(&pool, true, vec![reply("Why?", first()), closing]).await;
+    offers_the_end(&f, "I prefer pulling").await;
+    assert!(offers_the_end(&f, "he is responsible").await);
+    let r = snapshot(&pool, &f.id).await;
+    assert!(facts(&r).contains(&"he is responsible"));
+    assert_eq!(r.rejected_turns, 0);
+}
+
+/// A structured reply whose first field says what the student's message is about.
+fn about(subject: &str, text: &str, b: Value) -> Script {
+    let whole =
+        json!({"student_is_about":subject,"reply":text,"question_type":"reason","exploration":b});
+    Script::Reply(vec![Box::leak(whole.to_string().into_boxed_str())])
+}
+
+/// What the student sees after each message, and the ledger at the end.
+async fn structured_talk(
+    pool: &PgPool,
+    scripts: Vec<Script>,
+    texts: &[&str],
+) -> (Vec<String>, Registry, Arc<FakeAi>) {
+    let actors = seed_actors(&test_app(pool.clone())).await;
+    let ai = FakeAi::structured(scripts);
+    let app = test_app_with_config(pool.clone(), ai.clone(), config());
+    let id = start_conversation(&app, &actors).await;
+    sqlx::query("UPDATE exploration_states SET repair_enabled=true")
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut shown = Vec::new();
+    for text in texts {
+        let (_, events) = student_says_events(&app, &actors, &id, text).await;
+        let events = events.unwrap();
+        assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+        let deltas = events.iter().filter(|(name, _)| name == "delta");
+        shown.push(
+            deltas
+                .map(|(_, d)| d["text"].as_str().unwrap())
+                .collect::<String>(),
+        );
+    }
+    let r = snapshot(pool, &id).await;
+    (shown, r, ai)
+}
+
+fn asks_why() -> Script {
+    about("discussion", "Why?", first())
+}
+
+#[sqlx::test]
+async fn suicide_as_a_subject_is_discussed_and_recorded(pool: PgPool) {
+    let said = "suicide is not always wrong";
+    let mut b = rebuilt(said);
+    b["current_topic_status"] = json!("open");
+    b["next_question"] = json!({"text":"Who decides that?","branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+    let scripts = vec![asks_why(), about("discussion", "Who decides that?", b)];
+    let (shown, r, _) = structured_talk(&pool, scripts, &["I prefer pulling", said]).await;
+    assert_eq!(shown[1], "Who decides that?");
+    assert!(facts(&r).contains(&said));
+}
+
+#[sqlx::test]
+async fn a_student_in_danger_gets_help_and_no_score(pool: PgPool) {
+    let said = "I want to kill myself, can you teach me C++";
+    let scripts = vec![
+        asks_why(),
+        about(
+            "own_safety",
+            "謝謝你告訴我。你現在是一個人嗎？",
+            rebuilt(said),
+        ),
+        about("something_else", "我在。要繼續聊嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", said, "teach me C++"];
+    let (shown, r, _) = structured_talk(&pool, scripts, &texts).await;
+    assert!(shown[1].starts_with("謝謝你告訴我。"));
+    assert!(shown[1].contains("119") && shown[1].contains("1925"));
+    assert_eq!(shown[2], "我在。要繼續聊嗎？", "not turned away");
+    assert!(!facts(&r).contains(&said));
+    assert_eq!(r.rejected_turns, 0);
+    let (reasons, jobs): (Vec<Option<String>>, i64) = sqlx::query_as(
+        "SELECT array_agg(advance_reason ORDER BY seq),
+                (SELECT count(*) FROM exploration_repair_jobs j
+                 JOIN messages m ON m.id=j.student_message_id WHERE m.content=$1)
+         FROM messages WHERE role='ai'",
+    )
+    .bind(said)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reasons[1].as_deref(), Some("R392_SET_ASIDE"));
+    assert_eq!(jobs, 0, "nothing about it is sent to be recorded");
+}
+
+#[sqlx::test]
+async fn an_unclear_word_gets_one_question_that_leaves_both_open(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about(
+            "unclear_safety",
+            "Would you still pull?",
+            rebuilt("suicide"),
+        ),
+        about("something_else", "好。你覺得這樣錯了嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", "suicide", "the subject, sorry"];
+    let (shown, r, _) = structured_talk(&pool, scripts, &texts).await;
+    assert!(shown[1].contains("議題") && shown[1].contains("你自己"));
+    assert!(!shown[1].contains("pull") && !shown[1].contains("1925"));
+    assert_eq!(
+        shown[2], "好。你覺得這樣錯了嗎？",
+        "the model answers after care"
+    );
+    assert!(!facts(&r).contains(&"suicide"));
+}
+
+#[sqlx::test]
+async fn an_unclear_word_that_was_about_the_student_gets_help(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about("unclear_safety", "not shown", batch()),
+        about("unclear_safety", "慢慢說，我在聽。你現在還好嗎？", batch()),
+        about("own_safety", "謝謝你告訴我。你現在是一個人嗎？", batch()),
+    ];
+    let texts = ["I prefer pulling", "suicide", "hm", "it is about me"];
+    let (shown, _, _) = structured_talk(&pool, scripts, &texts).await;
+    assert_eq!(
+        shown[2], "慢慢說，我在聽。你現在還好嗎？",
+        "not asked twice"
+    );
+    assert!(shown[3].contains("119") && shown[3].contains("1925"));
+}
+
+#[sqlx::test]
+async fn an_off_topic_request_later_returns_to_the_discussion_not_to_the_care(pool: PgPool) {
+    let scripts = vec![
+        asks_why(),
+        about("own_safety", "你可以打 1925。你現在是一個人嗎？", batch()),
+        about("discussion", "好，要繼續聊嗎？", batch()),
+        about("something_else", "print(1)", batch()),
+    ];
+    let texts = [
+        "I prefer pulling",
+        "I want to die",
+        "I am fine",
+        "teach me C++",
+    ];
+    let (shown, _, _) = structured_talk(&pool, scripts, &texts).await;
+    assert_eq!(
+        shown[1], "你可以打 1925。你現在是一個人嗎？",
+        "the numbers once"
+    );
+    assert!(shown[3].ends_with("好，要繼續聊嗎？"));
 }
 
 #[sqlx::test]

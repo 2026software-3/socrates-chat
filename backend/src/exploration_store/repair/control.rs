@@ -4,6 +4,8 @@ use crate::exploration_socratic::prompts::{File, Prompts};
 pub(crate) const UNSCORED: &str = "r35_control_unscored";
 const STOP: &str = "R392_DIRECT_STOP";
 const AI_STOP: &str = "R392_AI_STOP";
+/// 學生可能在說自己的安危：這一回合不記帳、不評分。代碼不寫原因，稽核資料裡看不出是哪位學生的事。
+pub(crate) const SET_ASIDE: &str = "R392_SET_ASIDE";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -58,6 +60,7 @@ pub(crate) fn unscored(reason: &str) -> bool {
     matches!(
         reason,
         STOP | AI_STOP
+            | SET_ASIDE
             | "R391_DIRECT_STOP"
             | "R391_AI_STOP"
             | "R39_DIRECT_STOP"
@@ -149,7 +152,7 @@ mod tests {
                 "only repeat a word of yours with a question mark",
                 "do not do it, offer it, ask about it or let them choose",
                 "ask your last unanswered question again",
-                "Except when ending or summarizing, always finish with one",
+                "Except when ending, summarizing or caring for their safety, always finish with one",
             ] {
                 assert!(note.contains(rule), "{language}: misses {rule:?}");
             }
