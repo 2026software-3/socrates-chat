@@ -793,7 +793,6 @@ describe('Vedute argument distribution', () => {
     }
     expect(within(legend).getAllByRole('listitem')).toHaveLength(3)
     expect(card.getByText('3 場的主張還沒有歸群。')).toBeVisible()
-    expect(screen.getByText('只顯示人數與比例，不顯示個別學生。')).toBeVisible()
     expect(card.getByRole('link', { name: '查看主張與理由：電車難題' }))
       .toHaveAttribute('href', `${activityPath}#topic-t1`)
   })

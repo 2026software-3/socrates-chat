@@ -260,54 +260,49 @@ function DistributionPanel({
       {data?.masked ? <VeduteAlert>{t('dashboard.class.masked')}</VeduteAlert> : null}
       {data && !data.masked && data.activities.length === 0 ? <EmptyBlock>{t('dashboard.class.empty')}</EmptyBlock> : null}
       {data && !data.masked && data.activities.length > 0 ? (
-        <>
-          <p className="type-note text-ink-soft">
-            {isAdmin ? t('classrooms.participationNote') : t('classrooms.distributionNote')}
-          </p>
-          {data.activities.map((activity) => (
-            <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
-              <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
-                {isAdmin ? (
-                  activity.title
-                ) : (
-                  <Link
-                    to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
-                    className="vedute-title-link"
-                  >
-                    {activity.title}
-                  </Link>
-                )}
-              </h3>
+        data.activities.map((activity) => (
+          <section key={activity.activity_id} aria-labelledby={`distribution-${activity.activity_id}`} className="space-y-3">
+            <h3 id={`distribution-${activity.activity_id}`} className="type-h3 wrap-anywhere text-ink">
               {isAdmin ? (
-                <ul className="divide-y divide-ink-faint border border-ink-faint bg-surface">
-                  {activity.topics.map((topic, index) => (
-                    <li key={topic.topic_id} className="min-w-0">
-                      <AdminTopicParticipationRow
-                        topic={topic}
-                        numeral={index + 1}
-                        title={topicTitles.get(topic.topic_id) ?? topic.title}
-                        studentsTotal={data.students_total}
-                      />
-                    </li>
-                  ))}
-                </ul>
+                activity.title
               ) : (
-                <ul className="grid gap-4 lg:grid-cols-2">
-                  {activity.topics.map((topic, index) => (
-                    <li key={topic.topic_id} className="min-w-0">
-                      <TopicDistributionCard
-                        topic={topic}
-                        numeral={index + 1}
-                        title={topicTitles.get(topic.topic_id) ?? topic.title}
-                        href={`${detail}/activities/${encodeURIComponent(activity.activity_id)}#topic-${topic.topic_id}`}
-                      />
-                    </li>
-                  ))}
-                </ul>
+                <Link
+                  to={`${detail}/activities/${encodeURIComponent(activity.activity_id)}`}
+                  className="vedute-title-link"
+                >
+                  {activity.title}
+                </Link>
               )}
-            </section>
-          ))}
-        </>
+            </h3>
+            {isAdmin ? (
+              <ul className="divide-y divide-ink-faint border border-ink-faint bg-surface">
+                {activity.topics.map((topic, index) => (
+                  <li key={topic.topic_id} className="min-w-0">
+                    <AdminTopicParticipationRow
+                      topic={topic}
+                      numeral={index + 1}
+                      title={topicTitles.get(topic.topic_id) ?? topic.title}
+                      studentsTotal={data.students_total}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="grid gap-4 lg:grid-cols-2">
+                {activity.topics.map((topic, index) => (
+                  <li key={topic.topic_id} className="min-w-0">
+                    <TopicDistributionCard
+                      topic={topic}
+                      numeral={index + 1}
+                      title={topicTitles.get(topic.topic_id) ?? topic.title}
+                      href={`${detail}/activities/${encodeURIComponent(activity.activity_id)}#topic-${topic.topic_id}`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ))
       ) : null}
     </div>
   )
