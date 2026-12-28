@@ -202,6 +202,21 @@ def score_sheet(labels, cases):
     return lines
 
 
+# 正式上線用哪個模型：全部取自需求方喜歡的那場對話，和 MODEL_CASES 不重複看過的台詞分開
+LAUNCH_CASES = [
+    Case(look_for, FREE, before(student), student)
+    for look_for, student in [
+        ("剛說出標準：接住它，換一個條件來挑戰", "對阿，就是有時間想才要負責"),
+        ("離題：不寫程式，短短一句，再回到題目", "寫基本的hello"),
+        ("嫌重複：要對已確認的標準施壓，不是再確認一次", CONFIRMED),
+        ("改變想法：接受改變，弄清楚改了什麼", "我改變想法了!!! 不用"),
+        ("前後不一致：阿偉也早知道自己的習慣，學生卻說要負責", UNAWARE),
+        ("跟 AI 要答案：不站邊，把問題交回給學生", "你覺得呢"),
+    ]
+]
+CASE_SETS = {"real": MODEL_CASES, "launch": LAUNCH_CASES}
+
+
 def quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -511,7 +526,7 @@ def versions_of(args):
 
 def run(args):
     comparing_models = args.command == "models"
-    cases = (MODEL_CASES if comparing_models else CASES) * args.repeat
+    cases = (CASE_SETS[args.lines] if comparing_models else CASES) * args.repeat
     versions = versions_of(args)
     replies_needed = len(cases) * len(versions)
     if args.approved != replies_needed:
@@ -579,6 +594,7 @@ def main():
     parser.add_argument("--env-file", help="測試站的環境變數檔")
     parser.add_argument("--prompts", help="要和內建版本比較的提示詞資料夾")
     parser.add_argument("--models", help="以逗號分隔；結尾加 -low 等字樣指定推理強度")
+    parser.add_argument("--lines", choices=CASE_SETS, default="real", help="models 用的台詞")
     parser.add_argument("--port", type=int, default=3210)
     parser.add_argument("--out", help="輸出目錄，不能已存在")
     parser.add_argument("--repeat", type=int, default=1, help="整組台詞跑幾次")
