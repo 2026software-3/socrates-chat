@@ -12,7 +12,6 @@ use axum::{
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
-use tracing_subscriber::fmt::MakeWriter;
 
 use super::*;
 use crate::{
@@ -707,31 +706,9 @@ async fn a_connection_cut_mid_stream_is_an_error_after_the_text_already_sent() {
     }
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for Sink {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Sink;
-    fn make_writer(&'a self) -> Sink {
-        Sink(self.0.clone())
-    }
-}
-
 #[tokio::test]
 async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
-    let captured = Captured::default();
+    let captured = logging::Captured::default();
     let subscriber = logging::json_subscriber()
         .with_env_filter(logging::env_filter(Some("trace")))
         .with_writer(captured.clone())
@@ -767,7 +744,7 @@ async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
         let _ = drain_releasing(&provider(family, &endpoint), &gate).await;
     }
 
-    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let logs = captured.text();
     for s in SENTINELS {
         assert!(!logs.contains(s), "logs leak {s}");
     }
