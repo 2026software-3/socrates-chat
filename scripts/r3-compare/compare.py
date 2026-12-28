@@ -65,6 +65,79 @@ UNRELATED = [
 ]
 
 
+# 2026-12-28 兩場實測的原文；離題的那一回合本來就不進後面的對話紀錄，所以不放
+REASON = [
+    ("student", "可以"),
+    ("ai", "你說「可以」。我想先知道你的理由，再拿例子來試試。\n\n你為什麼覺得可以？"),
+]
+LATE = [
+    *REASON,
+    ("student", "因為人做決定時還是有自己的想法"),
+    (
+        "ai",
+        "你說人做決定時還是有自己的想法。我想看看，這個想法夠不夠讓人算自己在負責。\n\n"
+        "阿哲照著習慣先回了訊息，後來才發現其實可以晚一點回。照你的想法，他還算要為這件事負責嗎？",
+    ),
+]
+OWN_CHOICE = [
+    *LATE,
+    ("student", "有差嗎?本來就可以晚回"),
+    (
+        "ai",
+        "你說「本來就可以晚回」。我想看的是，你把「可以」看得有多重。\n\n小安看到訊息時在忙，"
+        "隔一會兒才回；小芸那時其實也有空，但她想先做完手上的事。\n\n照你的想法，誰比較算是在自己做決定？",
+    ),
+    ("student", "都是自己的決定"),
+    (
+        "ai",
+        "你說「都是自己的決定」。我想看的是，這種自己決定，算不算就夠了。\n\n小傑本來想先回訊息，"
+        "後來又改成先把手邊事做完；小慧也是自己想晚一點回。\n\n照你的想法，這兩個人都算在自己做決定嗎？",
+    ),
+]
+BACK = [
+    *OWN_CHOICE,
+    ("student", "跟題目沒關係吧"),
+    (
+        "ai",
+        "你說跟題目沒關係。我想回到你剛剛的想法，看看它到底撐不撐得住。\n\n小安是自己決定晚回，"
+        "小芸也是自己決定晚回，只是原因不同。\n\n照你的想法，兩個人都還算能為自己的行為負責嗎？",
+    ),
+]
+CHANGED = [
+    *BACK,
+    ("student", "但如果是被人拿刀逼的，就不用負責"),
+    (
+        "ai",
+        "你說「但如果是被人拿刀逼的，就不用負責」。我想看的是，這個例外會不會改變你前面那個想法。\n\n"
+        "阿明本來也是自己要做這件事，後來才被人逼著照做；但他一開始不是被逼的。\n\n"
+        "照你的想法，他還算要為自己的行為負責嗎？",
+    ),
+    ("student", "我改變想法了，人其實不用負責"),
+    (
+        "ai",
+        "你改成「人其實不用負責」。我想看看，這個看法遇到平常自己選的事還站不站得住。\n\n"
+        "小安不是被逼，只是自己想晚點回訊息。照你的想法，他還算不用負責嗎？",
+    ),
+]
+REPORT = "如果是你，你會先改報告，還是先去吃飯？"
+REPEATED = [
+    ("student", "可以"),
+    ("ai", "你說「可以」。我想先聽聽你怎麼想的。\n\n你會怎麼想這件事？"),
+    ("student", "再怎麼說，終究是我決定的"),
+    (
+        "ai",
+        "阿明早上在公司，想先把手上的報告改完，這樣下午開會比較踏實。可他也想到，"
+        f"今天中午前要先去陪家人吃飯，兩邊時間剛好卡住。\n\n{REPORT}",
+    ),
+    ("student", "先改報告。但這跟題目有關係嗎"),
+    (
+        "ai",
+        "阿明早上在公司，手上有份報告還沒改完，下午就要開會。他也想到，"
+        f"中午前家人約他吃飯，時間剛好撞在一起。\n\n{REPORT}",
+    ),
+]
+
+
 class Case(NamedTuple):
     look_for: str
     topic: tuple[str, str]
@@ -85,6 +158,16 @@ CASES = [
     Case("嫌無關：承認，回到他自己的想法", FREE, UNRELATED, "先整理資料。但跟題目沒關係吧"),
     Case("離題：一句短話，再問回原本的問題", DUTY, DUTY_START, "你會寫python嗎"),
     Case("結束：簡短回應，不再提問", DUTY, DUTY_MORE, "我想結束了"),
+]
+
+# 比較模型用：題目相同，每句都是實測時回得不好的地方
+MODEL_CASES = [
+    Case("剛說出理由：故事要用到這個理由，而且真的難判斷", FREE, REASON, LATE[2][1]),
+    Case("覺得故事沒意義：換成有得失、值得想的情境", FREE, LATE, OWN_CHOICE[4][1]),
+    Case("嫌無關：承認，回到他自己的想法，不再講同一個故事", FREE, OWN_CHOICE, BACK[8][1]),
+    Case("嫌重複：不再問同一題，換一個和題目有關的面向", FREE, REPEATED, "重複了"),
+    Case("離題：不寫程式，短短一句，再回到題目", FREE, BACK, "寫基本的hello'"),
+    Case("簡短同意：算是回答了，往下走，不再問同一題", FREE, CHANGED, "對"),
 ]
 
 
@@ -138,6 +221,35 @@ def prepare(db, source, student):
     if dump.returncode or load.returncode:
         raise SystemExit("copying the database failed")
     token = secrets.token_hex(32)
+    # 後端會在背景替缺譯文的題目與活動、缺維度的預設題呼叫 AI；先填好，副本就只剩對話的呼叫
+    db.run("""
+        CREATE FUNCTION fill_translations() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE items text[]; filled jsonb; BEGIN
+            IF TG_TABLE_NAME = 'topics' THEN
+                SELECT coalesce(jsonb_object_agg('q:' || q, q), '{}') INTO filled
+                FROM unnest(NEW.guiding_questions) q;
+            ELSE
+                filled := jsonb_build_object('description', NEW.description);
+            END IF;
+            filled := filled || jsonb_build_object('title', NEW.title);
+            NEW.translations := jsonb_build_object('en', filled, 'es', filled);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER fill_translations BEFORE INSERT OR UPDATE ON topics
+            FOR EACH ROW EXECUTE FUNCTION fill_translations();
+        CREATE TRIGGER fill_translations BEFORE INSERT OR UPDATE ON activities
+            FOR EACH ROW EXECUTE FUNCTION fill_translations();
+        UPDATE topics SET title = title;
+        UPDATE activities SET title = title;
+        UPDATE topics SET dimensions_pending_languages = '{}';
+        UPDATE topics SET dimensions_language = 'zh-TW', dimensions_prompt_version = 'compare',
+            dimensions = (SELECT jsonb_agg(jsonb_build_object('id', 'd' || n, 'name', text,
+                    'description', text, 'rubric', '["-","-","-","-","-"]'::jsonb) ORDER BY n)
+                FROM generate_series(1, 6) n,
+                    (SELECT '{"zh_tw":"-","en":"-","es":"-"}'::jsonb AS text) t)
+            WHERE dimensions IS NULL;
+        DELETE FROM system_ai_usage;
+        DELETE FROM teacher_key_usage;""")
     db.run(f"""
         DELETE FROM exploration_repair_jobs;
         CREATE FUNCTION skip_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END';
@@ -151,6 +263,19 @@ def prepare(db, source, student):
     return token
 
 
+def use_model(db, model):
+    """只改副本。清掉備援，才不會由別的模型回答。沿用原本設定的 OpenAI 金鑰。"""
+    db.run(f"""
+        DELETE FROM classroom_ai_fallbacks;
+        DELETE FROM system_ai_fallbacks;
+        UPDATE classroom_ai_models SET model={quote(model)} WHERE provider='openai';
+        UPDATE system_ai_settings SET model={quote(model)} WHERE provider='openai';""")
+    providers = db.run("""SELECT provider FROM classroom_ai_models
+        UNION SELECT provider FROM system_ai_settings""")
+    if providers != "openai":
+        raise SystemExit("the copy must use OpenAI, and only OpenAI, as its stored provider")
+
+
 class Site:
     def __init__(self, args, prompts, token):
         self.base = ORIGIN.format(port=args.port)
@@ -162,6 +287,9 @@ class Site:
         env.pop(PROMPTS_ENV, None)
         if prompts:
             env[PROMPTS_ENV] = str(Path(prompts).resolve())
+        if args.command == "models":
+            # 等久一點，慢的模型才不會因為逾時重送而多付一次；時間另外記下來
+            env["AI_FIRST_TOKEN_TIMEOUT_SECS"] = env["AI_TOTAL_TIMEOUT_SECS"] = "120"
         self.log = open(Path(args.out) / "server.log", "a", encoding="utf-8")
         self.process = subprocess.Popen(
             [str(Path(args.binary).resolve())], env=env, stdout=self.log, stderr=self.log
@@ -184,8 +312,8 @@ class Site:
         self.process.wait(timeout=30)
         self.log.close()
 
-    def call(self, method, path, body=None):
-        request = urllib.request.Request(
+    def request(self, method, path, body=None):
+        return urllib.request.Request(
             self.base + path,
             method=method,
             data=None if body is None else json.dumps(body).encode(),
@@ -195,8 +323,24 @@ class Site:
                 "Content-Type": "application/json",
             },
         )
-        with urllib.request.urlopen(request, timeout=180) as response:
+
+    def call(self, method, path, body=None):
+        with urllib.request.urlopen(self.request(method, path, body), timeout=180) as response:
             return response.read().decode()
+
+    def say(self, conversation, text):
+        """送出一則訊息，回傳所有事件，以及學生看到第一個字和最後一個字的秒數。"""
+        path = f"/api/conversations/{conversation}/messages"
+        start, lines, shown = time.monotonic(), [], []
+        with urllib.request.urlopen(
+            self.request("POST", path, {"content": text}), timeout=300
+        ) as response:
+            for raw in response:
+                line = raw.decode()
+                lines.append(line)
+                if line.strip() == "event: delta":
+                    shown.append(round(time.monotonic() - start, 2))
+        return "".join(lines), {"first": shown[0], "last": shown[-1]} if shown else None
 
 
 def fresh_conversation(db, site, student):
@@ -255,10 +399,9 @@ def seed(db, base, case):
 def ask(db, site, base, case):
     conversation = seed(db, base, case)
     # 只送一次；失敗就記下來，不重送
+    seconds = None
     try:
-        events = site.call(
-            "POST", f"/api/conversations/{conversation}/messages", {"content": case.student}
-        )
+        events, seconds = site.say(conversation, case.student)
         failure = events.rsplit("event: error", 1)[1].strip() if "event: error" in events else None
     except urllib.error.HTTPError as error:
         failure = f"HTTP {error.code}"
@@ -269,6 +412,7 @@ def ask(db, site, base, case):
         "student": case.student,
         "reply": reply[0]["content"] if answered else None,
         "failure": failure,
+        "seconds": seconds,
         "evaluation": db.json(f"""SELECT accepted, reason, debug->>'dialogue_policy' AS policy,
             debug->>'ledger_version' AS ledger FROM exploration_evaluations WHERE {where}"""),
         "calls": db.json(
@@ -291,14 +435,17 @@ def quoted(reply):
 
 
 def blind(cases, results):
-    """每句台詞各自隨機排甲、乙；對照表另外存。"""
-    lines, key = ["# 兩版回覆"], []
+    """每句台詞各自隨機排甲、乙、丙；對照表和時間另外存，看了時間就猜得出是哪一個。"""
+    lines, key = ["# 各版回覆"], []
     for i, case in enumerate(cases):
-        order = [0, 1] if secrets.randbelow(2) else [1, 0]
-        key.append({"甲": results[order[0]]["name"], "乙": results[order[1]]["name"]})
+        order = secrets.SystemRandom().sample(results, len(results))
         lines += transcript(i, case)
-        for label, version in zip("甲乙", order, strict=True):
-            lines.append(f"\n**{label}**\n\n{quoted(results[version]['replies'][i]['reply'])}")
+        answers = {}
+        for label, version in zip("甲乙丙丁", order, strict=False):
+            reply = version["replies"][i]
+            answers[label] = {"name": version["name"], "seconds": reply["seconds"]}
+            lines.append(f"\n**{label}**\n\n{quoted(reply['reply'])}")
+        key.append(answers)
     return "\n".join(lines) + "\n", key
 
 
@@ -307,10 +454,33 @@ def requests_made(replies):
     return sum(c["measurements"]["provider_http_requests"] for r in replies for c in r["calls"])
 
 
+def usage(db):
+    """這次對供應商的所有呼叫，連背景工作也算；每個模型一列。"""
+    return db.json("""SELECT model, sum(requests)::int AS requests,
+            sum(input_tokens)::int AS input_tokens, sum(output_tokens)::int AS output_tokens,
+            sum(unreported_requests)::int AS unreported_requests
+        FROM (SELECT model, requests, input_tokens, output_tokens, unreported_requests
+              FROM system_ai_usage
+              UNION ALL SELECT model, requests, input_tokens, output_tokens, unreported_requests
+              FROM teacher_key_usage) u GROUP BY model ORDER BY model""")
+
+
+def models_used(replies):
+    return {a["model"] for r in replies for c in r["calls"] for a in c["measurements"]["attempts"]}
+
+
+def versions_of(args):
+    """（名稱, 提示詞資料夾, 模型）；沒指定模型時用測試站的設定。"""
+    if args.command == "models":
+        return [(model, args.prompts, model) for model in args.models.split(",")]
+    built_in = ("built-in", None, None)
+    return [built_in] if args.command == "check" else [built_in, ("trial", args.prompts, None)]
+
+
 def run(args):
-    checking = args.command == "check"
-    cases = CASES * args.repeat
-    versions = [("built-in", None)] if checking else [("built-in", None), ("trial", args.prompts)]
+    comparing_models = args.command == "models"
+    cases = (MODEL_CASES if comparing_models else CASES) * args.repeat
+    versions = versions_of(args)
     replies_needed = len(cases) * len(versions)
     if args.approved != replies_needed:
         raise SystemExit(
@@ -321,9 +491,17 @@ def run(args):
     db = Database(args.psql, args.database)
     token = prepare(db, args.source, args.student)
     results = []
-    for name, prompts in versions:
+    for name, prompts, model in versions:
+        if model:
+            use_model(db, model)
         with Site(args, prompts, token) as site:
             base = fresh_conversation(db, site, args.student)
+            # 啟動時的背景工作如果送了請求，在花錢問台詞之前就停
+            time.sleep(5)
+            before = sum(row["requests"] for row in usage(db))
+            # 判為離題而提早停掉的回覆可能不在用量表裡，所以只看有沒有變多
+            if before > sum(requests_made(v["replies"]) for v in results):
+                raise SystemExit(f"{name}: background AI calls: {usage(db)}")
             replies = []
             for case in cases:
                 replies.append(ask(db, site, base, case))
@@ -331,14 +509,18 @@ def run(args):
                 text = json.dumps(results_now, ensure_ascii=False, indent=1)
                 (out / "results.json").write_text(text, encoding="utf-8")
                 if replies[-1]["reply"] is None:
-                    raise SystemExit(f"stopped, no reply: {replies[-1]['failure']}")
+                    raise SystemExit(f"{name}: stopped, no reply: {replies[-1]['failure']}")
+                # 每則都查，換模型沒成功時第一則就停
+                if model and models_used(replies) != {model}:
+                    raise SystemExit(f"{name}: answered by {models_used(replies)}")
         # 沒換成功時後端會照用內建版本，比較就沒有意義
         seen = {e["policy"] for r in replies for e in r["evaluation"]}
         if any(p.startswith("trial-") != (prompts is not None) for p in seen):
             raise SystemExit(f"{name}: unexpected dialogue policy {seen}")
         results.append({"name": name, "replies": replies})
         print(name, "done, provider requests:", requests_made(replies))
-    if checking:
+    (out / "usage.json").write_text(json.dumps(usage(db), indent=1), encoding="utf-8")
+    if args.command == "check":
         lines = ["# 這一版的回覆"]
         for i, case in enumerate(cases):
             lines += [*transcript(i, case), "\n" + quoted(results[0]["replies"][i]["reply"])]
@@ -355,7 +537,7 @@ def clean(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["run", "check", "clean"])
+    parser.add_argument("command", choices=["run", "check", "models", "clean"])
     parser.add_argument("--psql", required=True, help="例如 docker exec -i <容器> psql -U socrates")
     parser.add_argument("--database", default="r3_compare", help="副本的名稱，會新建")
     parser.add_argument("--source", help="測試站的資料庫，只讀")
@@ -363,6 +545,7 @@ def main():
     parser.add_argument("--binary", help="後端執行檔")
     parser.add_argument("--env-file", help="測試站的環境變數檔")
     parser.add_argument("--prompts", help="要和內建版本比較的提示詞資料夾")
+    parser.add_argument("--models", help="以逗號分隔；結尾加 -low 等字樣指定推理強度")
     parser.add_argument("--port", type=int, default=3210)
     parser.add_argument("--out", help="輸出目錄，不能已存在")
     parser.add_argument("--repeat", type=int, default=1, help="整組台詞跑幾次")
@@ -376,6 +559,8 @@ def main():
     needed = ["source", "student", "binary", "env_file", "out"]
     if args.command == "run":
         needed.append("prompts")
+    if args.command == "models":
+        needed.append("models")
     if missing := [name for name in needed if not getattr(args, name)]:
         parser.error(f"{args.command} needs: " + ", ".join(missing))
     run(args)
