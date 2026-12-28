@@ -61,7 +61,7 @@ export function TopicListField({
   }
 
   return (
-    <fieldset className="space-y-2" aria-describedby={hintId}>
+    <fieldset className="min-w-0 space-y-2" aria-describedby={hintId}>
       <legend className="type-note text-ink">{t('teacher.activities.topicLabel')}</legend>
       <p id={hintId} className="type-note text-ink-soft">
         {lockedCount > 0

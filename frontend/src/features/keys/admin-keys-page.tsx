@@ -87,6 +87,7 @@ export function AdminKeysPage() {
                   ) : null}
                 </div>
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   aria-label={t('adminKeys.delete.label', { email: k.owner_email, provider: k.provider_name, mask: k.mask })}
@@ -118,7 +119,7 @@ export function AdminKeysPage() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={() => void onDelete()}>
               {deleting ? t('adminKeys.delete.deleting') : t('adminKeys.delete.confirm')}
             </Button>
           </AlertDialogFooter>

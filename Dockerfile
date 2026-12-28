@@ -33,7 +33,7 @@ RUN touch src/main.rs src/lib.rs \
     && cargo build --release --locked \
     && chmod 0755 target/release/socrates-chat-backend
 
-# 獨立 stage 下載並驗證 libonnxruntime.so（distroless 執行層沒有 shell、curl 與 unzip）。
+# 獨立 stage 下載並驗證 libonnxruntime.so。
 FROM debian:bookworm-slim AS ort
 # 從 PyPI 官方 wheel 取出 libonnxruntime.so（具固定 SHA256 校驗且相容 Debian bookworm glibc 2.36）。
 ARG ORT_VERSION=1.24.4

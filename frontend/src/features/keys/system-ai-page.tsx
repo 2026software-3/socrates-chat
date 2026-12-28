@@ -110,10 +110,11 @@ export function SystemAiPage() {
         {results[k.id] ? <span className="text-xs">{results[k.id]}</span> : null}
       </div>
       <div className="flex gap-1">
-        <Button variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => requestTest(k)}>
+        <Button type="button" variant="ghost" size="icon" aria-label={t('keys.test.label', { provider: k.provider_name, mask: k.mask })} onClick={() => requestTest(k)}>
           <FlaskConical aria-hidden />
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="icon"
           aria-label={t('keys.replace.label', { provider: k.provider_name, mask: k.mask })}
@@ -126,6 +127,7 @@ export function SystemAiPage() {
           <RefreshCw aria-hidden />
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="icon"
           aria-label={t('keys.delete.label', { provider: k.provider_name, mask: k.mask })}
@@ -333,6 +335,7 @@ export function SystemAiPage() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy !== undefined}>{t('common.cancel')}</AlertDialogCancel>
             <Button
+              type="button"
               variant="destructive"
               disabled={busy !== undefined}
               onClick={() => toDelete && void run('delete', () => api.delete(`${BASE}/keys/${encodeURIComponent(toDelete.id)}`), t('systemAi.deleted'), () => setToDelete(undefined))}

@@ -26,6 +26,7 @@ use crate::{
     catalog::nullable,
     client_ip,
     error::ApiError,
+    input_text::{Lines, MAX_PERSON_NAME_CHARS, clean},
 };
 
 use crate::observability::diagnostics::{self, Failure};
@@ -802,18 +803,11 @@ pub(crate) async fn me(
     Ok(Json(MeResponse::build(&state, cu).await?))
 }
 
-const DISPLAY_NAME_MAX_CHARS: usize = 30;
-
-/// U+2028／U+2029（行／段落分隔，類別 Zl／Zp）不屬於 `is_control`，但同樣會破壞清單排版，一併拒絕。
-fn valid_display_name(name: &str) -> bool {
-    let breaks_layout = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-    name.chars().count() <= DISPLAY_NAME_MAX_CHARS && !name.chars().any(breaks_layout)
-}
-
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct MePatch {
-    /// 沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 30 個字元，不可含控制字元。
+    /// 沒帶＝保留；`null` 或空白字串＝清除（學生恢復匯入姓名，教師與管理者顯示電子郵件）；上限 50 個字元，不可含控制字元。
     #[serde(default, deserialize_with = "nullable")]
+    #[schema(max_length = 50)]
     display_name: Option<Option<String>>,
     /// 介面與之後建立之對話的語言；僅接受 `zh-TW`、`en`、`es`。
     language: Option<String>,
@@ -851,10 +845,14 @@ pub(crate) async fn update_me(
     let name = p
         .display_name
         .map(|n| n.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()));
-    if name.iter().flatten().any(|n| !valid_display_name(n)) {
+    if name
+        .iter()
+        .flatten()
+        .any(|n| clean(n, MAX_PERSON_NAME_CHARS, Lines::Single).is_none())
+    {
         return Err(ApiError::bad_request(
             "invalid_display_name",
-            "顯示名稱最多 30 個字元，且不可包含控制字元",
+            "顯示名稱最多 50 個字元，至少要有一個看得見的字，且不可包含控制字元",
         ));
     }
     if name.is_none() && p.language.is_none() {

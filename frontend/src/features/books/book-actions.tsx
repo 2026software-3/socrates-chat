@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ErrorBlock, LoadingBlock } from '@/components/page'
+import { ErrorBlock, LoadingBlock } from './book-states'
 import { ConfirmDialog, ConfirmFact } from '@/components/vedute/confirm-dialog'
 import { useT } from '@/i18n'
 import { api } from '@/lib/api'

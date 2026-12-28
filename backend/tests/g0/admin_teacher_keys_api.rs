@@ -313,3 +313,25 @@ async fn existing_student_notifications_still_work_for_students(pool: PgPool) {
     let (s, _) = call(&w.app, "GET", "/api/notifications", None, None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test]
+async fn a_key_whose_owner_has_no_email_can_be_deleted_and_is_audited_by_account_id(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "UPDATE users SET email = NULL, student_id = '99999999A', imported_name = '合成' WHERE id = $1",
+    )
+    .bind(w.teacher)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let path = format!("{LIST}/{}", w.key);
+    let (s, _) = call(&w.app, "DELETE", &path, Some(&w.a.admin), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let target: Option<String> = sqlx::query_scalar(
+        "SELECT target_email FROM audit_logs WHERE action = 'teacher_key_deleted'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(target, Some(w.teacher.to_string()));
+}
