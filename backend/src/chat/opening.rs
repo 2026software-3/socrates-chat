@@ -5,18 +5,18 @@
 use uuid::Uuid;
 
 /// 這段說明的版本，附在 AI 訊息的 `rules_version` 後面；改了文字就要升版。
-pub const VERSION: &str = "opening-question-v7";
+pub const VERSION: &str = "opening-question-v8";
 
 /// 只在第一回合附在學生訊息後面的提醒（系統提示裡的 [`note`] 離學生的回答太遠）。
-pub const FIRST_ANSWER_REMINDER: &str = "- Opening answer: the student's message above is their first, and it answers the OPENING QUESTION. If it is short, it is still a clear answer to what that question finally asks: 會, 可以, 要, yes, sí mean they would do it or it holds; 不會, 不行, 不用, no mean they would not or it does not hold. Never ask what it means. For this reply only, the rules below replace the usual rules on form, restating and choices.
+pub const FIRST_ANSWER_REMINDER: &str = "- Opening answer: the student's message above is their first, and it answers the OPENING QUESTION. If it is short, it is still a clear answer to what that question finally asks: 會, 可以, 要, yes, sí mean they would do it or it holds; 不會, 不行, 不用, no mean they would not or it does not hold. Never ask what it means. For this reply only, the rules below replace the usual rules on form and restating.
 Write two very short paragraphs:
-1. One short sentence that quotes the student's own words and says you want to check their thinking first. Do not rephrase, explain or complete their answer.
-2. Then, after a blank line, one question asking which of two reasons is closer to theirs. Each must be a reason FOR the answer they gave: put it after \"because\" behind their answer, and if it argues for the opposite answer or does not fit, replace it. The two must be clearly different, and neither may sound like the right one.
-Length: the whole reply at most about 60 Chinese characters (35 words in English or Spanish), each reason about 12 characters (8 words). Use words a teenager would say aloud: no abstract terms, no ideas put in quotation marks, no double negatives, and do not repeat the opening question. Use no situation or example case in this reply; cases come once the student has given a reason. Do not comment on or praise the answer. If the student already gave a reason, let the two choices be two ways that reason could be meant.
+1. Quote the student's own words and say you want to check their thinking first. Do not rephrase, explain or complete their answer. Then, in one short sentence, mention one reason why someone gives this same answer, and that others have a different reason. Put it as what some people think, never as what the student thinks, and never mention a reason for the opposite answer.
+2. Then, after a blank line, one short question asking for the student's own reason. It cannot be answered with yes, no or 對, and it offers no choices.
+Length: the whole reply at most about 60 Chinese characters (35 words in English or Spanish), the reason about 12 characters (8 words). Use words a teenager would say aloud: no abstract terms, no ideas put in quotation marks, no double negatives, and do not repeat the opening question. Use no situation or example case in this reply; cases come once the student has given a reason. Do not comment on or praise the answer. If the student already gave a reason, leave out the sentence about other people and ask what makes that reason matter to them.
 Two examples of form and tone, from another topic (opening question 「被逼著答應的事，還要做到嗎？」); keep this length and plainness in the reply language:
-Student 「不用」: 你說「不用」，我想先確認一下你的想法。\n\n你是覺得他本來就不願意，還是逼他的人沒資格要求？
-Student 「要」: 你說「要」，我想先確認一下你的想法。\n\n你是覺得答應了就要算數，還是怕有人已經在等他？
-next_question.text is the whole question sentence and nothing before it.";
+Student 「不用」: 你說「不用」，我想先確認一下你的想法。有人這樣想，是因為他本來就不願意，也有人是別的理由。\n\n你自己的理由是什麼？
+Student 「要」: 你說「要」，我想先確認一下你的想法。有人這樣想，是因為答應了就要算數，也有人是別的理由。\n\n你自己的理由是什麼？
+next_question.text is only the question in the last paragraph.";
 
 /// 這場對話的開場白是哪一個引導問題。
 ///
