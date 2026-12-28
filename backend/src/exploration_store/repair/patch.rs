@@ -1,19 +1,26 @@
 use serde_json::Value;
+use std::ops::Range;
 
 // Compare whole sentences only. Never delete negation, words, digits or operators.
-fn folded(s: &str) -> String {
-    let mut out = String::new();
+// Each character keeps the byte range it came from, so a match can be copied exactly.
+pub(super) fn fold_spans(s: &str) -> Vec<(char, Range<usize>)> {
+    let mut out: Vec<(char, Range<usize>)> = Vec::new();
     let mut gap = false;
-    for ch in s.trim().chars() {
+    for (at, ch) in s.char_indices() {
         if ch.is_whitespace() {
             gap = true;
             continue;
         }
-        if gap && ch.is_ascii_alphanumeric() && out.ends_with(|c: char| c.is_ascii_alphanumeric()) {
-            out.push(' ');
+        if gap
+            && ch.is_ascii_alphanumeric()
+            && let Some((last, range)) = out.last()
+            && last.is_ascii_alphanumeric()
+        {
+            let space = range.end..at;
+            out.push((' ', space));
         }
         gap = false;
-        out.push(match ch {
+        let folded = match ch {
             '？' => '?',
             '，' => ',',
             '：' => ':',
@@ -22,9 +29,14 @@ fn folded(s: &str) -> String {
             '「' | '」' | '“' | '”' => '"',
             '『' | '』' | '‘' | '’' => '\'',
             other => other,
-        });
+        };
+        out.push((folded, at..at + ch.len_utf8()));
     }
     out
+}
+
+pub(super) fn folded(s: &str) -> String {
+    fold_spans(s).into_iter().map(|(ch, _)| ch).collect()
 }
 
 pub(super) fn local(raw: &Value, reply: &str) -> Option<Value> {
@@ -321,75 +333,5 @@ mod binding_tests {
         assert_eq!(m, "local_text");
         assert_eq!(v["next_question"]["debt"], "debt:1");
         assert_eq!(v["debt_operations"][1]["question"], "定義是什麼?");
-    }
-}
-
-// Only called for a server-audited wrap without a question and a current snapshot.
-// Preserve all student evidence and all pre-existing debts. Normal validation still runs.
-pub(super) fn without_phantom_question(raw: &Value, reply: &str) -> Option<Value> {
-    if reply.trim().is_empty()
-        || reply.contains(['?', '？', '¿'])
-        || !reply.trim_end().ends_with(['。', '.', '!', '！'])
-        || raw["wrapup_intent"] != "closing"
-        || raw["engagement"] != "answer"
-        || raw["context_incomplete"] != false
-        || raw["relation"] != "related"
-    {
-        return None;
-    }
-    let q = &raw["next_question"];
-    let text = q["text"].as_str()?.trim();
-    if text.is_empty() || reply.contains(text) {
-        return None;
-    }
-    let ops = raw["debt_operations"].as_array()?;
-    let mut v = raw.clone();
-    match ops.as_slice() {
-        [] if q.get("debt")?.is_null() => {}
-        [op] if op["op"] == "OPEN"
-            && op["critical"] == false
-            && op["kind"] != "CORE_CONTRADICTION"
-            && q["debt"] == "debt:0"
-            && q["branch"].is_string()
-            && q["branch"] == op["branch"]
-            && op["question"] == q["text"] =>
-        {
-            v["debt_operations"] = Value::Array(Vec::new());
-        }
-        _ => return None,
-    }
-    v["next_question"] = Value::Null;
-    Some(v)
-}
-
-#[cfg(test)]
-mod wrap_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn strips_only_undelivered_question_and_its_single_noncritical_open() {
-        let mut b = json!({"engagement":"answer","wrapup_intent":"closing","relation":"related",
-            "context_incomplete":false,"events":[{"evidence":"對"}],
-            "next_question":{"text":"為何？","branch":"B1","debt":"debt:0"},
-            "debt_operations":[{"op":"OPEN","kind":"REASON_MISSING","branch":"B1",
-                "question":"為何？","critical":false}]});
-        let fix = |v: &Value| without_phantom_question(v, "已整理。");
-        let v = fix(&b).unwrap();
-        assert_eq!(v["events"], b["events"]);
-        assert!(v["next_question"].is_null());
-        assert_eq!(v["debt_operations"], json!([]));
-        assert!(without_phantom_question(&b, "還有嗎？謝謝。").is_none());
-        b["debt_operations"][0]["critical"] = json!(true);
-        assert!(fix(&b).is_none());
-        b["debt_operations"] = json!([{"op":"RESOLVE"}]);
-        assert!(fix(&b).is_none());
-        b["debt_operations"] = json!([]);
-        b["next_question"]["debt"] = json!("D1");
-        assert!(fix(&b).is_none());
-        b["next_question"]["debt"] = Value::Null;
-        assert!(fix(&b).is_some());
-        b["context_incomplete"] = json!(true);
-        assert!(fix(&b).is_none());
     }
 }

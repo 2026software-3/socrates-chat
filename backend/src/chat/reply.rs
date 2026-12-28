@@ -798,6 +798,10 @@ async fn generate(
 
 // Deterministic control replies are saved before display, just like the fixed
 // off-topic warning. Ordinary model output has already streamed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "保存回覆需要這一回合的完整資料，兩個呼叫端都在本檔"
+)]
 async fn persist_generated(
     state: &AppState,
     conv: &Conversation,
@@ -1369,6 +1373,7 @@ pub(crate) fn ends_with_question(text: &str) -> bool {
     .ends_with(['?', '？'])
 }
 
+#[expect(clippy::too_many_arguments, reason = "保存回覆需要這一回合的完整資料")]
 async fn save_reply(
     state: &AppState,
     conv: &Conversation,
@@ -1398,9 +1403,9 @@ async fn save_reply(
     // 學生明確要求結束整個討論、AI 這回合沒有再提問：這則回覆就是道別，記成 wrap_up，畫面才會給結束按鈕
     // （2026-12-08 規則，2026-12-11 需求方決定動態維度也維持請學生按「結束討論」、不自動結束）。
     // staging 2026-12-09～10 學生要求結束的 21 個動態回合裡，9 個 AI 道別卻沒標 wrap_up，學生看不到按鈕。
-    let question_type = if decision.reply(&conv.language).is_some() {
-        Some("wrap_up".to_owned())
-    } else if local && farewell_to_stop(meta.exploration.as_ref(), text) {
+    let question_type = if decision.reply(&conv.language).is_some()
+        || (local && farewell_to_stop(meta.exploration.as_ref(), text))
+    {
         Some("wrap_up".to_owned())
     } else {
         meta.question_type.clone()

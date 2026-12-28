@@ -2,6 +2,7 @@
 //! out-of-date turn takes the background path. No DB lock spans a model call.
 pub(crate) mod control;
 pub(super) mod dialogue;
+pub(super) mod normalize;
 mod patch;
 mod policy;
 #[cfg(test)]
@@ -29,32 +30,63 @@ pub(super) fn eligible(c: &Context) -> bool {
         && c.prompt_version == LOCAL_PROMPT_VERSION
 }
 
-// The caller already holds the conversation lock. Never erase a retained prefix.
-pub(crate) async fn reset_first_edit(
+/// Editing the student message at `seq`: put the ledger back to what it was before that
+/// message. The caller holds the conversation lock and has already deleted every later
+/// message, which cascades to their evaluations and jobs but not to the stored registry.
+/// Jobs of earlier turns stay queued; they were built on the state restored here.
+pub(crate) async fn rewind(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     seq: i64,
 ) -> Result<(), sqlx::Error> {
     let prior: Option<Json<Registry>> = sqlx::query_scalar(
-        "SELECT s.state FROM exploration_states s WHERE s.conversation_id=$1
-           AND s.repair_enabled AND s.mode='local_active' AND s.prompt_version=$3
-           AND EXISTS (SELECT 1 FROM messages WHERE conversation_id=$1 AND seq=$2 AND role='student')
-           AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=$1 AND seq<$2 AND role='student')
-         FOR UPDATE OF s",
+        "SELECT state FROM exploration_states WHERE conversation_id=$1
+           AND repair_enabled AND mode='local_active' AND prompt_version=$2 FOR UPDATE",
     )
-    .bind(id).bind(seq).bind(LOCAL_PROMPT_VERSION)
-    .fetch_optional(&mut **tx).await?;
+    .bind(id)
+    .bind(LOCAL_PROMPT_VERSION)
+    .fetch_optional(&mut **tx)
+    .await?;
     let Some(Json(old)) = prior else {
         return Ok(());
     };
     if !old.local_autonomy || old.strategy.is_some() || old.strategy_ab.is_some() {
         return Ok(());
     }
-    let mut fresh = Registry::new(old.parameters.clone())
-        .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
-    fresh.local_autonomy = true;
-    sqlx::query("UPDATE exploration_states SET revision=0,state=$2,updated_at=now() WHERE conversation_id=$1")
-        .bind(id).bind(Json(fresh)).execute(&mut **tx).await?;
+    let kept: Option<(i64, Option<Json<Registry>>)> = sqlx::query_as(
+        "SELECT e.revision,e.state_after FROM exploration_evaluations e
+         JOIN messages m ON m.id=e.student_message_id
+         WHERE e.conversation_id=$1 AND e.rule_version=$3 AND m.seq<$2
+         ORDER BY e.revision DESC LIMIT 1",
+    )
+    .bind(id)
+    .bind(seq)
+    .bind(super::local_rule_version(&old))
+    .fetch_optional(&mut **tx)
+    .await?;
+    let restored = match kept {
+        Some((_, Some(Json(snapshot)))) => snapshot,
+        // Saved before snapshots existed: an empty ledger is incomplete, but keeping the
+        // current one would keep facts from messages the student has just removed.
+        unknown => {
+            let mut fresh = Registry::new(old.parameters.clone())
+                .map_err(|_| sqlx::Error::Protocol("invalid rewind parameters".into()))?;
+            fresh.local_autonomy = true;
+            if let Some((revision, _)) = unknown {
+                fresh.revision = revision as u64;
+                fresh.partial = true;
+            }
+            fresh
+        }
+    };
+    sqlx::query(
+        "UPDATE exploration_states SET revision=$2,state=$3,updated_at=now() WHERE conversation_id=$1",
+    )
+    .bind(id)
+    .bind(restored.revision as i64)
+    .bind(Json(restored))
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -118,10 +150,14 @@ impl Mode {
         let mut schema = crate::exploration_structured::reply_schema(
             context.is_some_and(|c| c.registry.strategy.is_some()),
         );
-        if matches!(self, Self::Current)
-            && let Some(c) = context.filter(|c| eligible(c))
-        {
-            policy::constrain(&mut schema.schema, &socratic::ledger(c));
+        if matches!(self, Self::Original) {
+            return schema;
+        }
+        if let Some(c) = context.filter(|c| eligible(c)) {
+            if matches!(self, Self::Current) {
+                policy::constrain(&mut schema.schema, &socratic::ledger(c));
+            }
+            slim(&mut schema.schema, c);
         }
         schema
     }
@@ -146,6 +182,15 @@ impl Mode {
             ));
         }
         parts.turn_state = Some(directive);
+    }
+}
+
+fn slim(schema: &mut Value, c: &Context) {
+    if let Some(exploration) = schema.pointer_mut("/properties/exploration") {
+        policy::slim(
+            exploration,
+            c.registry.parameters.validated_evidence_updates,
+        );
     }
 }
 
@@ -207,7 +252,6 @@ struct Work {
     title: String,
     student: String,
     reply: String,
-    action: Option<String>,
     state: Json<Registry>,
     prompt_version: String,
     writable: bool,
@@ -229,7 +273,7 @@ WITH head AS (
     FROM head WHERE j.id=head.id RETURNING j.*
 )
 SELECT j.*, c.user_id AS owner, c.classroom_id, c.title,
-       m.content AS student, a.content AS reply, a.advance_reason AS action, s.state, s.prompt_version,
+       m.content AS student, a.content AS reply, s.state, s.prompt_version,
        (c.status='active' AND s.repair_enabled AND s.mode='local_active'
         AND m.conversation_id=c.id AND a.conversation_id=c.id
         AND m.role='student' AND a.role='ai' AND m.seq<a.seq
@@ -283,7 +327,9 @@ impl Work {
         }
         let stale = self.initial_reason == "waiting_for_previous"
             || self.base_revision != context.registry.revision as i64;
-        let schema = crate::exploration_structured::reply_schema(false).schema;
+        let mut schema = crate::exploration_structured::reply_schema(false).schema;
+        policy::constrain(&mut schema, &socratic::ledger(context));
+        slim(&mut schema, context);
         let system = format!(
             "R3 ledger repair v1. Return ONLY the exploration object as JSON. \
              The delivered reply is immutable. Never answer the student or add a question. \
@@ -294,7 +340,7 @@ impl Work {
              If evidence is insufficient, mark context_incomplete=true. \
              next_question must reflect the actual delivered question, null if absent. \
              Follow the recording rules below for the already delivered reply.\n{}\nSchema: {}",
-            socratic::recording(context),
+            socratic::managed_recording(context),
             schema["properties"]["exploration"]
         );
         let input = json!({
@@ -374,6 +420,7 @@ async fn finish(
     c: &Context,
     fixed: Option<&Value>,
     method: &str,
+    normalized: &[Value],
 ) -> Db<()> {
     let mut tx = pool.begin().await?;
     // Use the same order as save_reply: conversation, state, job. No external I/O.
@@ -458,7 +505,7 @@ async fn finish(
         (Some(old), Some(new)) => policy::changes(&old.0, new),
         _ => Value::Null,
     };
-    let audit = json!({"repair_method":method,"repair_version":"R3.9.2","repair_paths":paths,
+    let audit = json!({"repair_method":method,"repair_version":normalize::LEDGER_VERSION,"repair_normalization":normalized,"repair_paths":paths,
         "repair_input_revision":job.base_revision,"repair_checked_revision":c.registry.revision,
         "repair_candidate_retained":fixed.is_some_and(|v|v.to_string().len()<=24_000)});
     sqlx::query("UPDATE exploration_evaluations SET debug=coalesce(debug,'{}'::jsonb) || $4::jsonb
@@ -472,7 +519,7 @@ async fn finish(
 /// Process at most one head. Exposed so integration tests can gate the model
 /// and drive two workers with deterministic ordering, without sleeps.
 pub async fn run_one(state: &AppState) -> Db<bool> {
-    let Some(job) = sqlx::query_as::<_, Work>(CLAIM)
+    let Some(mut job) = sqlx::query_as::<_, Work>(CLAIM)
         .bind(Uuid::new_v4())
         .fetch_optional(&state.pool)
         .await?
@@ -481,9 +528,19 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
     };
     let c = job.context();
     if job.initial_reason == control::UNSCORED {
-        finish(&state.pool, &job, &c, None, "r35_control_only").await?;
+        finish(&state.pool, &job, &c, None, "r35_control_only", &[]).await?;
         return Ok(true);
     }
+    // Repairs start from the same normalised copy that validation rejected. The job row and
+    // the audit keep the original.
+    let normalized = match job.original_batch.as_mut() {
+        Some(Json(raw)) if job.base_revision == c.registry.revision as i64 => {
+            let n = normalize::normalize(raw, &c, &job.reply);
+            *raw = n.value;
+            n.changes
+        }
+        _ => Vec::new(),
+    };
     let mut fixed = None;
     let mut method = "no_retry";
     if job.writable && eligible(&c) && !job.attempted {
@@ -491,26 +548,18 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             && let Some(v) = job.original_batch.as_ref()
             && dialogue::review(&v.0, &job.student).is_some()
         {
-            finish(&state.pool, &job, &c, Some(&v.0), "review_original").await?;
-            return Ok(true);
-        }
-        let scope = job.scope(&c);
-        if job.initial_reason == "question_reply_mismatch"
-            && job.action.as_deref() == Some("R392_AI_OFFER")
-            && scope.is_some()
-            && let Some(Json(raw)) = job.original_batch.as_ref()
-            && let Some(candidate) = patch::without_phantom_question(raw, &job.reply)
-        {
             finish(
                 &state.pool,
                 &job,
                 &c,
-                Some(&candidate),
-                "local_wrap_no_question",
+                Some(&v.0),
+                "review_original",
+                &normalized,
             )
             .await?;
             return Ok(true);
         }
+        let scope = job.scope(&c);
         if matches!(
             job.initial_reason.as_str(),
             "question_reply_mismatch" | "missing_question_binding"
@@ -529,9 +578,17 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             if let Some((candidate, method)) =
                 original.and_then(|v| patch::delivered(v, &job.reply, previous))
             {
-                finish(&state.pool, &job, &c, Some(&candidate), method).await?;
+                finish(&state.pool, &job, &c, Some(&candidate), method, &normalized).await?;
             } else {
-                finish(&state.pool, &job, &c, original, "local_ambiguous").await?;
+                finish(
+                    &state.pool,
+                    &job,
+                    &c,
+                    original,
+                    "local_ambiguous",
+                    &normalized,
+                )
+                .await?;
             }
             return Ok(true);
         }
@@ -542,6 +599,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
                 &c,
                 job.original_batch.as_ref().map(|v| &v.0),
                 "no_safe_field",
+                &normalized,
             )
             .await?;
             return Ok(true);
@@ -584,7 +642,7 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             }
         }
     }
-    finish(&state.pool, &job, &c, fixed.as_ref(), method).await?;
+    finish(&state.pool, &job, &c, fixed.as_ref(), method, &normalized).await?;
     Ok(true)
 }
 

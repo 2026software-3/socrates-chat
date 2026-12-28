@@ -1,5 +1,35 @@
 use serde_json::{Value, json};
 
+/// Stop asking the model for values Rust already knows or can derive from the rest of the
+/// batch. `normalize` fills them in before validation, so the stored contract is unchanged.
+pub(super) fn slim(exploration: &mut Value, evidence_links: bool) {
+    drop_fields(
+        exploration,
+        &["schema_version", "progress_class", "major_change"],
+    );
+    if let Some(event) = exploration.pointer_mut("/properties/events/items") {
+        drop_fields(event, &["previous_question_id"]);
+    }
+    if !evidence_links
+        && let Some(ops) = exploration
+            .pointer_mut("/properties/debt_operations/items/anyOf")
+            .and_then(Value::as_array_mut)
+    {
+        for op in ops {
+            drop_fields(op, &["supporting_event", "resolution_reason"]);
+        }
+    }
+}
+
+fn drop_fields(object: &mut Value, names: &[&str]) {
+    if let Some(properties) = object["properties"].as_object_mut() {
+        properties.retain(|name, _| !names.contains(&name.as_str()));
+    }
+    if let Some(required) = object["required"].as_array_mut() {
+        required.retain(|name| !names.iter().any(|n| name == n));
+    }
+}
+
 pub(super) fn constrain(root: &mut Value, ledger: &Value) {
     let Some(lines) = ledger["lines"].as_array() else {
         return;

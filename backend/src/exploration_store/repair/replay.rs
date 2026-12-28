@@ -1,9 +1,11 @@
 // Replay one historical prefix at a time. Never reuse experimental edits as facts.
+#![expect(clippy::print_stdout, reason = "這是在終端機看結果的唯讀診斷工具")]
 use super::*;
 use crate::argument_registry::TurnEvidence;
 use crate::exploration_store::{
     bind_rejected_question, context_complete, honor_offered_close, parse_batch,
 };
+use std::collections::BTreeMap;
 
 #[derive(FromRow)]
 struct Row {
@@ -20,7 +22,20 @@ struct Row {
     initial_reason: Option<String>,
     base_revision: Option<i64>,
     historical: bool,
+    normalized: bool,
 }
+
+/// Rows saved by an earlier version were validated without `normalize`.
+const ROWS: &str = "SELECT e.revision,e.student_message_id,e.ai_message_id,m.content student,a.content reply,
+        coalesce((e.debug->>'previous_question_heard')::boolean,true) heard, e.accepted,e.reason,e.batch,
+        j.original_batch,j.initial_reason,j.base_revision,
+        coalesce((e.debug->>'async_repair')::boolean,false) historical,
+        coalesce(e.debug->>'ledger_version'=$3,false) normalized
+        FROM exploration_evaluations e JOIN messages m ON m.id=e.student_message_id AND m.conversation_id=e.conversation_id
+        JOIN messages a ON a.id=e.ai_message_id AND a.conversation_id=e.conversation_id
+        LEFT JOIN exploration_repair_jobs j ON j.conversation_id=e.conversation_id
+          AND j.student_message_id=e.student_message_id AND j.ai_message_id=e.ai_message_id
+        WHERE e.conversation_id=$1 AND e.rule_version=$2 ORDER BY e.revision";
 
 fn run(c: &Context, row: &Row, v: Option<&Value>, historical: bool) -> (Registry, bool, String) {
     let gate = if row.reason.starts_with("review_") {
@@ -39,6 +54,10 @@ fn run_mapped(
     gate: Option<&'static str>,
 ) -> (Registry, bool, String) {
     let mut next = c.registry.clone();
+    let normalized = v
+        .filter(|_| row.normalized)
+        .map(|raw| normalize::normalize(raw, source, &row.reply).value);
+    let v = normalized.as_ref().or(v);
     let b = if row.reason == control::UNSCORED {
         Err(control::UNSCORED)
     } else if context_complete(&next) {
@@ -118,17 +137,13 @@ async fn historical_read_only() {
     .await
     .unwrap()
     .expect("Missing R3 job. Set R31_JOB to an existing repair id.");
-    let rows:Vec<Row>=sqlx::query_as(
-        "SELECT e.revision,e.student_message_id,e.ai_message_id,m.content student,a.content reply,
-        coalesce((e.debug->>'previous_question_heard')::boolean,true) heard, e.accepted,e.reason,e.batch,
-        j.original_batch,j.initial_reason,j.base_revision,
-        coalesce((e.debug->>'async_repair')::boolean,false) historical
-        FROM exploration_evaluations e JOIN messages m ON m.id=e.student_message_id AND m.conversation_id=e.conversation_id
-        JOIN messages a ON a.id=e.ai_message_id AND a.conversation_id=e.conversation_id
-        LEFT JOIN exploration_repair_jobs j ON j.conversation_id=e.conversation_id
-          AND j.student_message_id=e.student_message_id AND j.ai_message_id=e.ai_message_id
-        WHERE e.conversation_id=$1 AND e.rule_version=$2 ORDER BY e.revision")
-        .bind(id).bind(super::super::local_rule_version(&saved)).fetch_all(&mut *tx).await.unwrap();
+    let rows: Vec<Row> = sqlx::query_as(ROWS)
+        .bind(id)
+        .bind(super::super::local_rule_version(&saved))
+        .bind(normalize::LEDGER_VERSION)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(rows.len() as u64, saved.revision, "incomplete history");
     let mut reg = Registry::new(saved.parameters.clone()).unwrap();
@@ -408,4 +423,241 @@ fn diagnose(c: &Context, row: &Row) {
             println!("  {group}[{i}] {fields}");
         }
     }
+}
+
+/// Before and after `normalize`, on the same saved prefix and with no model call.
+#[derive(Default, Debug)]
+struct Comparison {
+    turns: usize,
+    before: usize,
+    after: usize,
+    /// Accepted before, rejected after. Must stay zero.
+    lost: usize,
+    /// Accepted both times, but the ledger differs.
+    changed: usize,
+    rejected_before: BTreeMap<String, usize>,
+    rejected_after: BTreeMap<String, usize>,
+    rules: BTreeMap<String, usize>,
+}
+
+/// Every turn is judged on what the model sent live, not on what a repair made of it.
+/// `Err` means the saved history cannot be reproduced, so it is not compared.
+fn compare(
+    rows: &mut [Row],
+    parameters: &crate::dialogue_scoring::Parameters,
+    version: &str,
+    total: &mut Comparison,
+) -> Result<(), &'static str> {
+    let mut registry = Registry::new(parameters.clone())?;
+    registry.local_autonomy = true;
+    let mut found = Vec::new();
+    for row in rows {
+        if row.revision != registry.revision as i64 + 1 {
+            return Err("revision gap");
+        }
+        let c = Context {
+            prompt_version: version.to_owned(),
+            registry,
+            student_id: row.student_message_id,
+            student_text: row.student.clone(),
+            previous_question_heard: row.heard,
+        };
+        let saved = row.batch.as_ref().map(|v| &v.0);
+        let (next, ok, reason) = run(&c, row, saved, row.historical);
+        if ok != row.accepted || reason != row.reason {
+            return Err("saved result not reproduced");
+        }
+        // A turn queued behind another repair was recorded without a ledger.
+        let live = match (&row.original_batch, row.base_revision) {
+            (Some(raw), Some(base)) if base == c.registry.revision as i64 => Some(raw.0.clone()),
+            (_, Some(_)) => None,
+            _ => saved.cloned(),
+        };
+        if reason != control::UNSCORED
+            && let Some(raw) = live
+        {
+            let gate = |v: &Value| dialogue::review(v, &row.student);
+            let n = normalize::normalize(&raw, &c, &row.reply);
+            row.normalized = false;
+            let before = run_mapped(&c, &c, row, Some(&raw), false, gate(&raw));
+            let review = gate(&raw).or_else(|| gate(&n.value));
+            let after = run_mapped(&c, &c, row, Some(&n.value), false, review);
+            found.push((before, after, n.changes));
+        }
+        registry = next;
+    }
+    for ((old, was, old_reason), (new, is, new_reason), changes) in found {
+        total.turns += 1;
+        total.before += usize::from(was);
+        total.after += usize::from(is);
+        total.lost += usize::from(was && !is);
+        total.changed += usize::from(was && is && old != new);
+        if !was {
+            *total.rejected_before.entry(old_reason).or_default() += 1;
+        }
+        if !is {
+            *total.rejected_after.entry(new_reason).or_default() += 1;
+        }
+        for change in changes {
+            let rule = change["rule"].as_str().unwrap_or_default().to_owned();
+            *total.rules.entry(rule).or_default() += 1;
+        }
+    }
+    Ok(())
+}
+
+/// `DATABASE_URL=... cargo test --lib before_after_read_only -- --ignored --nocapture`
+/// Prints counts only, never message text.
+#[tokio::test]
+#[ignore = "R3.10 local historical comparison only"]
+async fn before_after_read_only() {
+    let pool = PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let conversations: Vec<(Uuid, Json<Registry>, String)> = sqlx::query_as(
+        "SELECT conversation_id,state,prompt_version FROM exploration_states
+         WHERE repair_enabled AND prompt_version=$1 ORDER BY conversation_id",
+    )
+    .bind(LOCAL_PROMPT_VERSION)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let mut total = Comparison::default();
+    let mut skipped = BTreeMap::<&str, usize>::new();
+    for (id, Json(saved), version) in &conversations {
+        let mut rows: Vec<Row> = sqlx::query_as(ROWS)
+            .bind(id)
+            .bind(super::super::local_rule_version(saved))
+            .bind(normalize::LEDGER_VERSION)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        if let Err(why) = compare(&mut rows, &saved.parameters, version, &mut total) {
+            *skipped.entry(why).or_default() += 1;
+        }
+    }
+    tx.rollback().await.unwrap();
+    println!(
+        "conversations={} skipped={skipped:?}\n{total:#?}",
+        conversations.len()
+    );
+    assert_eq!(total.lost, 0, "normalisation must not reject a valid turn");
+}
+
+/// The failures of the 12/28 log, rebuilt from synthetic text.
+#[test]
+fn synthetic_dialogue_before_and_after() {
+    let base = json!({"schema_version":"addc-events-v0.2","relation":"related","branch_operations":[],
+        "events":[],"debt_operations":[],"progress_class":"NO_PROGRESS","engagement":"answer",
+        "next_question":null,"current_topic_status":"open","wrapup_intent":"none",
+        "major_change":false,"context_incomplete":false});
+    let with = |fields: Value| {
+        let mut b = base.clone();
+        for (k, v) in fields.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        b
+    };
+    let event = |kind: &str, text: &str, quote: &str| json!({"branch":"B1","kind":kind,"proposition":text,"evidence":quote,"previous_question_id":null});
+    let ask = |text: &str| json!({"text":text,"branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+    let mut first = with(json!({
+        "branch_operations":[{"op":"ADD","reference":"NEW1","proposition":"會檢舉","label":"檢舉","evidence":"會檢舉","supersedes":null}],
+        "events":[event("CORE_CLAIM","會檢舉","會檢舉")],
+        "progress_class":"NEW_CORE_OR_MAJOR_BREAKTHROUGH",
+        "next_question":ask("換作是好朋友，你也會檢舉嗎？")}));
+    first["events"][0]["branch"] = json!("NEW1");
+    first["next_question"]["branch"] = json!("NEW1");
+    let turns = [
+        ("我會檢舉", "換作是好朋友，你也會檢舉嗎？", first, true, ""),
+        (
+            "會",
+            "為什麼對朋友也一樣？",
+            with(
+                json!({"events":[event("PREMISE_CLARIFIED","對朋友也會","會檢舉")],
+                "progress_class":"IMPORTANT_CLARIFICATION","next_question":ask("為什麼對朋友也一樣？")}),
+            ),
+            false,
+            "invalid_evidence",
+        ),
+        (
+            "因為公平",
+            "公平對你來說是最重要的。",
+            with(json!({"events":[event("NEW_REASON","公平","因為公平")],
+                "progress_class":"NEW_REASON","next_question":ask("公平是什麼意思？")})),
+            false,
+            "question_reply_mismatch",
+        ),
+        (
+            "大家標準一樣",
+            "標準一樣就夠了嗎？",
+            with(
+                json!({"events":[event("PREMISE_CLARIFIED","標準一樣","大家標準一樣")],
+                "debt_operations":[{"op":"OPEN","branch":"B1","kind":"REASON_MISSING","question":"標準一樣就夠了嗎？",
+                    "evidence":"大家標準一樣","source_event":"event:3","critical":false}],
+                "progress_class":"IMPORTANT_CLARIFICATION","next_question":ask("標準一樣就夠了嗎？")}),
+            ),
+            false,
+            "unknown_source_event",
+        ),
+        (
+            "我不知道",
+            "先停在這裡也可以。",
+            with(
+                json!({"events":[event("NEW_REASON","編造的理由","因為法律規定")],
+                "progress_class":"NEW_REASON"}),
+            ),
+            false,
+            "invalid_evidence",
+        ),
+    ];
+    let mut rows: Vec<Row> = (1..)
+        .zip(turns)
+        .map(
+            |(revision, (student, reply, batch, accepted, reason))| Row {
+                revision,
+                student_message_id: Uuid::new_v4(),
+                ai_message_id: Uuid::new_v4(),
+                student: student.into(),
+                reply: reply.into(),
+                heard: true,
+                accepted,
+                reason: if accepted {
+                    "MODEL_THRESHOLD_REVOKED"
+                } else {
+                    reason
+                }
+                .into(),
+                batch: Some(Json(batch)),
+                original_batch: None,
+                initial_reason: None,
+                base_revision: None,
+                historical: false,
+                normalized: false,
+            },
+        )
+        .collect();
+    let mut total = Comparison::default();
+    compare(
+        &mut rows,
+        &Default::default(),
+        LOCAL_PROMPT_VERSION,
+        &mut total,
+    )
+    .unwrap();
+    assert_eq!(
+        (total.turns, total.before, total.after),
+        (5, 1, 4),
+        "{total:#?}"
+    );
+    assert_eq!((total.lost, total.changed), (0, 0));
+    // Evidence the student never gave is still refused.
+    assert_eq!(
+        total.rejected_after,
+        BTreeMap::from([("invalid_evidence".into(), 1)])
+    );
 }

@@ -287,13 +287,92 @@ pub(crate) fn recording(context: &Context) -> String {
     text
 }
 
+/// R3.10 的記帳說明：伺服器算得出來的欄位不再請模型填（`repair::normalize` 補上）。
+const MANAGED_RECORDING_EDITS: [(&str, &str); 4] = [
+    (
+        "{branch, kind, proposition, evidence, previous_question_id}",
+        "{branch, kind, proposition, evidence}",
+    ),
+    (
+        "previous_question_id is always null: the server links events to the pending question itself. ",
+        "The server links events to the pending question itself. ",
+    ),
+    ("schema_version is the value below; relation", "relation"),
+    (
+        "; major_change only for a new direction, a revised position or a critical contradiction (an ordinary answer is not major); context_incomplete.",
+        "; context_incomplete.",
+    ),
+];
+const PROGRESS_START: &str = "progress_class is the highest class";
+const PROGRESS_END: &str = "when events is empty; ";
+
+fn managed(recording: &str, evidence_links: bool) -> String {
+    let mut text = apply_edits(
+        &apply_edits(recording, &V3_RECORDING_EDITS),
+        &MANAGED_RECORDING_EDITS,
+    );
+    if let Some(start) = text.find(PROGRESS_START)
+        && let Some(end) = text[start..].find(PROGRESS_END)
+    {
+        text.replace_range(start..start + end + PROGRESS_END.len(), "");
+    }
+    if !evidence_links {
+        text = text
+            .replace(
+                "RESOLVE {debt, evidence, supporting_event, resolution_reason}",
+                "RESOLVE {debt, evidence}",
+            )
+            .replace(
+                "; supporting_event and resolution_reason are null unless the evidence-update rule below applies",
+                "",
+            );
+    }
+    text
+}
+
+/// 背景重建帳本用的記帳說明，含開債務的範例。
+pub(crate) fn managed_recording(context: &Context) -> String {
+    let links = context.registry.parameters.validated_evidence_updates;
+    managed(&recording(context), links).replace(
+        &open_and_bind_example(),
+        &without_server_fields(open_and_bind_example()),
+    )
+}
+
+/// 範例 JSON 拿掉同一批由伺服器補上的欄位。
+fn without_server_fields(example: String) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&example) else {
+        return example;
+    };
+    let batch = if value.get("exploration").is_some() {
+        &mut value["exploration"]
+    } else {
+        &mut value
+    };
+    if let Some(fields) = batch.as_object_mut() {
+        fields.retain(|name, _| {
+            !["schema_version", "progress_class", "major_change"].contains(&name.as_str())
+        });
+    }
+    for event in batch["events"].as_array_mut().into_iter().flatten() {
+        if let Some(fields) = event.as_object_mut() {
+            fields.remove("previous_question_id");
+        }
+    }
+    value.to_string()
+}
+
 fn output_format(language: &str) -> String {
+    output_format_with(&output_example(language))
+}
+
+fn output_example(language: &str) -> String {
     let question = match language {
         "es" => "¿Qué tiene que tener una situación para que la llames justa?",
         "en" => "What would a situation need to have for you to call it fair?",
         _ => "一件事要具備什麼，你才會說它公平？",
     };
-    let example = json!({
+    json!({
         "question_type":"clarify","advance":false,
         "exploration":{
             "schema_version":SCHEMA_VERSION,"relation":"related",
@@ -302,7 +381,11 @@ fn output_format(language: &str) -> String {
             "next_question":{"text":question,"branch":null,"debt":null,"opens_topic":false,"pending_label":"definition"},
             "current_topic_status":"open","wrapup_intent":"none","major_change":false,"context_incomplete":false
         }
-    });
+    })
+    .to_string()
+}
+
+fn output_format_with(example: &str) -> String {
     format!(
         "{FORMAT_START}Write the visible reply, then a line with <<<META>>>, then one JSON object (never prose or a JSON-encoded string) with question_type (clarify, reason, counterexample, assumption, perspective or wrap_up), advance:false and exploration, every field present. The example shows the shape only, for a turn with no new evidence; record the real evidence of each turn and never infer NO_PROGRESS from a formatting problem.\nMETA_OBJECT_EXAMPLE\n{example}\nEND_META_OBJECT_EXAMPLE{FORMAT_END}"
     )
@@ -381,7 +464,7 @@ pub(crate) fn dialogue_system(c: &Context, title: &str, language: &str) -> Strin
     if c.registry.parameters.validated_evidence_updates {
         rules.push_str(EVIDENCE_UPDATES);
     }
-    let recording = apply_edits(&rules, &V3_RECORDING_EDITS).replace(
+    let recording = managed(&rules, c.registry.parameters.validated_evidence_updates).replace(
         "a contradiction question (move 1)",
         "a contradiction question",
     );
@@ -397,12 +480,49 @@ Ask directly. When a shift needs context, give one short sentence explaining its
 On summary, preserve the initial view, revisions, reasons and conditions. Distinguish the student's priorities from your scenarios. An unanswered last example is not automatically an unresolved principle. Correct a summary without reopening debate.
 RECORD ONLY AFTER THE VISIBLE REPLY
 The LEDGER is a reference index for metadata only. Never select a question from it. A stored excerpt can omit context. An open item does not prove the student failed to answer. Use the transcript for meaning. Preserve negation, uncertainty and who said what. Use verbatim propositions where possible. Never encode your own challenge as a student claim. Do not manufacture a premise or a conflict to match your question. If an event resolves a conflict, do not use that same event to reopen it. For recording only: without a visible question use next_question=null and never OPEN a debt. Without a pending Q1 never record COUNTEREXAMPLE_ANSWERED or BOUNDARY_CONFIRMED. Each OPEN needs a real same-line source. No events means no event:N references. If a link is uncertain, omit the unsupported operation.
-Unless LEDGER_DELAYED, interpret short replies against the preceding question. A clear on-topic answer is related with context_incomplete=false even when it adds no progress. Reserve context_incomplete for missing context needed to interpret the turn. For every evidence field copy only exact text from this student message, never expand a short answer with words from the question. If no new fact is supported, omit it and use NO_PROGRESS when events are empty.
+Unless LEDGER_DELAYED, interpret short replies against the preceding question. A clear on-topic answer is related with context_incomplete=false even when it adds no progress. Reserve context_incomplete for missing context needed to interpret the turn. For every evidence field copy only exact text from this student message, never expand a short answer with words from the question. If no new fact is supported, omit it and leave events empty.
 {}
 {}"#,
         language_name(language),
         json!({"title":title}),
         recording,
-        output_format(language)
+        output_format_with(&without_server_fields(output_example(language)))
     )
+}
+
+#[cfg(test)]
+mod managed_tests {
+    use super::*;
+
+    #[test]
+    fn every_edit_applies_once_and_server_fields_are_not_requested() {
+        let v3 = apply_edits(RECORDING, &V3_RECORDING_EDITS);
+        for (old, _) in MANAGED_RECORDING_EDITS {
+            assert_eq!(v3.matches(old).count(), 1, "{old}");
+        }
+        let mut c = Context {
+            prompt_version: PROMPT_VERSION.into(),
+            registry: crate::argument_registry::Registry::new(Default::default()).unwrap(),
+            student_id: uuid::Uuid::new_v4(),
+            student_text: String::new(),
+            previous_question_heard: true,
+        };
+        for links in [false, true] {
+            c.registry.parameters.validated_evidence_updates = links;
+            for text in [dialogue_system(&c, "T", "zh-TW"), managed_recording(&c)] {
+                for field in [
+                    "schema_version",
+                    "progress_class",
+                    "major_change",
+                    "previous_question_id",
+                ] {
+                    assert!(!text.contains(field), "{field}");
+                }
+                assert_eq!(text.contains("supporting_event"), links);
+                assert!(text.contains("engagement answer, refusal"));
+            }
+        }
+        // 沒有開啟背景修復的對話，提示逐字不變。
+        assert!(system_text(&c, "T", "zh-TW").contains("progress_class is the highest class"));
+    }
 }

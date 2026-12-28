@@ -263,18 +263,27 @@ async fn write_turn(
     };
     let before = registry.clone();
     let transcript_first = enabled && repair::eligible(context);
+    let normalized = raw
+        .filter(|_| transcript_first)
+        .map(|value| repair::normalize::normalize(value, context, reply));
+    // `raw` stays what the model sent; only validation sees the normalised copy.
+    let checked = normalized.as_ref().map(|n| &n.value).or(raw);
 
     let batch = if control_only {
         Err(repair::control::UNSCORED)
     } else if !context_complete(&context.registry) {
         Err("context_budget_incomplete")
     } else {
-        raw.ok_or("missing_metadata")
+        checked
+            .ok_or("missing_metadata")
             .and_then(|value| parse_batch(context, value))
     };
     let mut result = batch.as_ref().map_err(|e| *e).and_then(|batch| {
         if transcript_first
-            && let Some(code) = raw.and_then(|v| repair::dialogue::review(v, &context.student_text))
+            && let Some(code) = raw
+                .into_iter()
+                .chain(checked)
+                .find_map(|v| repair::dialogue::review(v, &context.student_text))
         {
             return Err(code);
         }
@@ -359,6 +368,10 @@ async fn write_turn(
     if before.local_autonomy && inserted != 0 {
         let mut debug =
             crate::exploration_debug::evaluation(&before, &registry, raw, accepted, &reason);
+        if let Some(n) = &normalized {
+            debug["h"]["progress_class_proposed"] = n.value["progress_class"].clone();
+            debug["normalization"] = serde_json::json!(n.changes);
+        }
         debug["h"]["applied_gain"] = serde_json::json!(
             evaluation
                 .as_ref()
@@ -374,6 +387,7 @@ async fn write_turn(
         }
         if transcript_first {
             debug["dialogue_policy"] = serde_json::json!("R3.4");
+            debug["ledger_version"] = serde_json::json!(repair::normalize::LEDGER_VERSION);
             debug["review_gate"] =
                 serde_json::json!(reason.starts_with("review_").then_some(&reason));
         }
@@ -391,6 +405,11 @@ async fn write_turn(
     }
     sqlx::query("UPDATE exploration_states SET revision=$2,state=$3,updated_at=now() WHERE conversation_id=$1")
         .bind(conversation).bind(revision+1).bind(Json(&registry)).execute(&mut **tx).await?;
+    if transcript_first {
+        // Also refreshed when a regenerated reply rebinds the question of a scored turn.
+        sqlx::query("UPDATE exploration_evaluations SET state_after=$3 WHERE conversation_id=$1 AND student_message_id=$2 AND rule_version=$4")
+            .bind(conversation).bind(context.student_id).bind(Json(&registry)).bind(rule_version).execute(&mut **tx).await?;
+    }
     Ok(if accepted && inserted != 0 {
         Some(registry)
     } else {

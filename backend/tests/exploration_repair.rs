@@ -560,3 +560,186 @@ async fn editing_first_student_restarts_only_that_ledger(pool: PgPool) {
             .unwrap();
     assert_eq!(rows, vec![1]);
 }
+
+async fn edit(f: &Fixture, pool: &PgPool, turn: i64, text: &str) {
+    let id = f.id.parse::<Uuid>().unwrap();
+    let message: Uuid = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE conversation_id=$1 AND role='student' ORDER BY seq OFFSET $2 LIMIT 1",
+    )
+    .bind(id)
+    .bind(turn - 1)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let last: Uuid = sqlx::query_scalar(
+        "SELECT id FROM messages WHERE conversation_id=$1 ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let res = send(
+        &f.app,
+        json_req(
+            "POST",
+            &format!("/api/conversations/{id}/messages/{message}/edit"),
+            Some(&f.actors.student),
+            Some(json!({"content":text,"last_message_id":last})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), axum::http::StatusCode::OK);
+    let events = parse_sse(&text_body(res).await);
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+}
+
+/// A reason on the first line, quoting `text`, followed by the question `ask`.
+fn reason(text: &str, ask: &str) -> Script {
+    let mut b = batch();
+    b["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":text,"evidence":text,"previous_question_id":null}]);
+    b["progress_class"] = json!("NEW_REASON");
+    b["current_topic_status"] = json!("open");
+    b["next_question"] =
+        json!({"text":ask,"branch":"B1","debt":null,"opens_topic":false,"pending_label":null});
+    reply(ask, b)
+}
+
+fn facts(r: &Registry) -> Vec<&str> {
+    r.events.iter().map(|e| e.proposition.as_str()).collect()
+}
+
+#[sqlx::test]
+async fn editing_a_later_turn_restores_the_ledger_before_it(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("equal rules", "Always?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    let before = snapshot(&pool, &f.id).await;
+    f.say("fairness").await;
+    f.say("equal rules").await;
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 3);
+    edit(&f, &pool, 2, "mercy").await;
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+    assert_eq!(r.events[0], before.events[0]);
+    assert_eq!(r.pending_question.unwrap().text, "Mercy for whom?");
+    let rows: Vec<i64> =
+        sqlx::query_scalar("SELECT revision FROM exploration_evaluations ORDER BY revision")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows, [1, 2]);
+}
+
+#[sqlx::test]
+async fn editing_the_latest_turn_does_not_score_it_twice(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            reason("mercy", "Mercy for whom?"),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "mercy"]);
+}
+
+#[sqlx::test]
+async fn editing_after_a_queued_turn_keeps_that_repair(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            invalid(),
+            Script::Reply(vec!["Second?"]),
+            Script::Reply(vec!["Edited?"]),
+            Script::Reply(vec![r#"{"path":"/next_question/debt","value":"debt:0"}"#]),
+            Script::Fail,
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("Yes").await;
+    edit(&f, &pool, 2, "No").await;
+    assert_eq!(snapshot(&pool, &f.id).await.revision, 0);
+    assert!(f.tick().await);
+    assert_eq!(
+        facts(&snapshot(&pool, &f.id).await),
+        ["Prefer pulling"],
+        "the first turn is still repaired"
+    );
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(r.revision, 2);
+    assert_eq!(r.pending_question.unwrap().text, "Edited?");
+}
+
+#[sqlx::test]
+async fn editing_a_turn_saved_without_a_snapshot_keeps_no_deleted_fact(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reason("fairness", "What is fair?"),
+            Script::Reply(vec!["Edited?"]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("fairness").await;
+    sqlx::query("UPDATE exploration_evaluations SET state_after=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    edit(&f, &pool, 2, "mercy").await;
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(r.revision, 1);
+    assert!(r.partial && r.events.is_empty() && r.pending_question.is_none());
+}
+
+#[sqlx::test]
+async fn phantom_question_is_dropped_live_without_a_repair(pool: PgPool) {
+    let mut b = first();
+    b["debt_operations"][0]["critical"] = json!(false);
+    for field in ["schema_version", "progress_class", "major_change"] {
+        b.as_object_mut().unwrap().remove(field);
+    }
+    let f = Fixture::new(pool.clone(), vec![reply("You prefer pulling.", b.clone())]).await;
+    f.say("I prefer pulling").await;
+    assert!(!f.tick().await, "no background repair is needed");
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.events.len(), r.debts.len()), (1, 1, 0));
+    assert!(r.pending_question.is_none());
+    let (stored, debug): (Value, Value) =
+        sqlx::query_as("SELECT batch,debug FROM exploration_evaluations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, b, "what the model sent is kept as it was");
+    assert_eq!(debug["ledger_version"], "R3.10");
+    let rules: Vec<_> = debug["normalization"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rules,
+        ["debt_for_undelivered_question", "question_not_delivered"]
+    );
+}

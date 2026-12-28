@@ -143,7 +143,7 @@ pub struct TurnEvidence<'a> {
     pub previous_question_heard: bool,
 }
 
-fn key(s: &str) -> String {
+pub(crate) fn key(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
