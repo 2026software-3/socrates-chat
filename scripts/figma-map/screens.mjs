@@ -366,9 +366,9 @@ export const pages = [
       {
         name: 'R11 邏輯樹總覽',
         match: /^R11 /,
-        route: '/conversations/:id',
+        route: '/conversations/:id、/conversations/:id/argument-tree',
         feature: 'features/chat/argument-tree-panel.tsx',
-        tests: ['features/chat/argument-tree-panel.test.tsx'],
+        tests: ['features/chat/argument-tree-panel.test.tsx', 'features/chat/argument-tree-page.test.tsx'],
         issue: null,
         old: [/原流程對照/],
         unclear: '邏輯樹沒有列在任何 F-41 頁面 Issue；對話頁的思考脈絡（[02]）屬 #683，成果區的樹狀版待決定。',

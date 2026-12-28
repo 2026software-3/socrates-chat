@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readTree, roundsOf, treeLanguage, type ArgumentNode, type ArgumentTree } from '@/features/chat/argument-tree'
+import { readTree, roundsOf, treeLanguage, type ArgumentNode, type ArgumentTree, type KeyedNode } from '@/features/chat/argument-tree'
 import { makeMessage } from '@/features/chat/test-data'
 
 const ai = (id: string) => makeMessage({ id, role: 'ai' })
@@ -71,12 +71,11 @@ describe('readTree', () => {
       root: node('TREE-C0', [node(odd, [node('TREE-P2')]), node('TREE-P3')]),
       original_root: node('TREE-H0'),
     }))
-    const keys = [
-      result.current.key, result.current.children[0].key, result.current.children[0].children[0].key,
-      result.current.children[1].key, result.original!.key,
-    ]
-    expect(new Set(keys).size).toBe(5)
-    for (const key of keys) expect(key).toMatch(/^[a-z0-9-]+$/)
-    expect(result.current.children[0].id).toBe(odd)
+    const flat = (n: KeyedNode): KeyedNode[] => [n, ...n.children.flatMap(flat)]
+    const nodes = [...flat(result.current), ...flat(result.original!)]
+    expect(nodes).toHaveLength(5)
+    expect(new Set(nodes.map((n) => n.key)).size).toBe(5)
+    for (const { key } of nodes) expect(key).toMatch(/^[a-z0-9-]+$/)
+    expect(nodes.map((n) => n.id)).toContain(odd)
   })
 })

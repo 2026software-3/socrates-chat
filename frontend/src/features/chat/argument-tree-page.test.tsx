@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeDetail, makeMessage } from '@/features/chat/test-data'
 import type { Lang } from '@/i18n/define'
 import { apiError, makeMe, mockMe, renderApp } from '@/test/render'
@@ -30,6 +30,7 @@ function open({ detail = {}, messages, lang }: { detail?: Parameters<typeof make
 }
 
 beforeEach(() => { posts = 0 })
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('argument tree page', () => {
   it('opens a saved result directly without generating it again', async () => {
@@ -69,6 +70,28 @@ describe('argument tree page', () => {
     await userEvent.click(within(alert).getByRole('button', { name: '重試' }))
     expect(await screen.findByText('合成主張：支持使用工具')).toBeInTheDocument()
     expect(posts).toBe(1)
+  })
+
+  it('keeps keyboard focus in the content when the retry button disappears', async () => {
+    mockTree(() => HttpResponse.json(view(posts ? 'pending' : 'failed')))
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: '重試' }))
+    const pending = await screen.findByText('正在整理你的想法')
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toContainElement(pending)
+  })
+
+  it('stops waiting after the polling limit and lets the student check again', async () => {
+    mockTree(() => HttpResponse.json(view('pending')))
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 16 * 60 * 1000))
+    open()
+    expect(await screen.findByText('比平常久一點')).toBeInTheDocument()
+    clock.mockRestore()
+    mockTree(() => HttpResponse.json(ready))
+    await userEvent.click(screen.getByRole('button', { name: '再看一次' }))
+    expect(await screen.findByText('合成主張：支持使用工具')).toBeInTheDocument()
+    expect(posts).toBe(0)
   })
 
   it('explains a reached AI quota without offering a retry', async () => {

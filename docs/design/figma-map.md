@@ -308,7 +308,7 @@ Figma 頁面：[466:702](https://www.figma.com/design/zW14xVQcXF8S5rQuD6YzDM/soc
 | R08 他人查看的檔案 | 尚無路由 | — | — | —（待確認） | 已重畫 |
 | R09 單場對話雷達圖 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx`<br>`chat/radar-chart.test.tsx` | —（待確認） | 已重畫 |
 | R10 單場雷達圖 · 維度說明 | `/conversations/:id` | `chat/radar-panel.tsx` | `chat/radar-panel.test.tsx` | —（待確認） | 已重畫 |
-| R11 邏輯樹總覽 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
+| R11 邏輯樹總覽 | `/conversations/:id`、`/conversations/:id/argument-tree` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx`<br>`chat/argument-tree-page.test.tsx` | —（待確認） | 已重畫，部分狀態尚未重畫 |
 | R12 邏輯樹詳情 | `/conversations/:id` | `chat/argument-tree-panel.tsx` | `chat/argument-tree-panel.test.tsx` | —（待確認） | 已重畫 |
 | R13–R16 AI 學習總結（含產生中、等待、失敗） | `/conversations/:id`（結束後的總結區塊） | `chat/summary-panel.tsx` | `chat/conversation-page.test.tsx` | #686 | 已重畫，部分狀態尚未重畫 |
 
