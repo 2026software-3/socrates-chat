@@ -743,3 +743,75 @@ async fn phantom_question_is_dropped_live_without_a_repair(pool: PgPool) {
         ["debt_for_undelivered_question", "question_not_delivered"]
     );
 }
+
+/// One NEW_REASON on the first line with the given quote, as a background rebuild returns it.
+fn rebuilt(quote: &str) -> Value {
+    let mut b = batch();
+    b["events"] = json!([{"branch":"B1","kind":"NEW_REASON","proposition":quote,"evidence":quote}]);
+    b["progress_class"] = json!("NEW_REASON");
+    b
+}
+
+async fn quotes_an_earlier_message(pool: &PgPool, repair: Script) -> Fixture {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("You fear harm.", rebuilt("prefer pulling")),
+            repair,
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("whether others get hurt").await;
+    f
+}
+
+#[sqlx::test]
+async fn quoting_an_earlier_message_is_recorded_again_from_this_one(pool: PgPool) {
+    let answer = rebuilt("others get hurt");
+    let f = quotes_an_earlier_message(&pool, Script::Reply(vec![fixed(answer)])).await;
+    let reason: String = sqlx::query_scalar("SELECT initial_reason FROM exploration_repair_jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reason, "evidence_from_earlier_message");
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "others get hurt"]);
+    let requests = f.ai.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let input: Value = serde_json::from_str(&requests[2].messages[0].content).unwrap();
+    assert!(input["rejected"].is_null(), "the wrong quote is not shown");
+}
+
+#[sqlx::test]
+async fn an_earlier_quote_is_never_credited_even_after_a_repair(pool: PgPool) {
+    let answer = rebuilt("prefer pulling");
+    let f = quotes_an_earlier_message(&pool, Script::Reply(vec![fixed(answer)])).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+}
+
+#[sqlx::test]
+async fn invented_evidence_is_still_rejected_without_a_repair(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply("Why?", first()),
+            reply("I see.", rebuilt("the law says so")),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("whether others get hurt").await;
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!(f.ai.request_count(), 2);
+}

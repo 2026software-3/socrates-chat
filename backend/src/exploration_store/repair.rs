@@ -90,6 +90,37 @@ pub(crate) async fn rewind(
     Ok(())
 }
 
+/// The quote is the student's, but from a message before this one. That is a wrong reference,
+/// not missing evidence: the turn is recorded again from the current message, and validation
+/// still only credits words of that message.
+pub(super) const EARLIER_EVIDENCE: &str = "evidence_from_earlier_message";
+
+/// Every quote missing from the current message is an exact quote of an earlier one.
+pub(super) async fn quotes_earlier_messages(
+    tx: &mut Tx<'_>,
+    conversation: Uuid,
+    c: &Context,
+    batch: &Value,
+) -> Db<bool> {
+    let quotes: Vec<&str> = normalize::evidence(batch)
+        .filter(|quote| !c.student_text.contains(quote))
+        .collect();
+    if quotes.is_empty() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM unnest($3::text[]) AS q(quote) WHERE NOT EXISTS (
+            SELECT 1 FROM messages m WHERE m.conversation_id=$1 AND m.role='student'
+              AND m.seq < (SELECT seq FROM messages WHERE id=$2)
+              AND position(q.quote IN m.content) > 0))",
+    )
+    .bind(conversation)
+    .bind(c.student_id)
+    .bind(quotes)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 // Do not ask a second model to "correct" an explicit refusal, an unrelated
 // message, an unsupported conclusion, or a lack of evidence.
 pub(super) fn retryable(reason: &str) -> bool {
@@ -115,6 +146,7 @@ pub(super) fn retryable(reason: &str) -> bool {
             | "unasked_question"
             | "untracked_visible_question"
             | "missing_resolution_reason"
+            | EARLIER_EVIDENCE
     )
 }
 
@@ -308,6 +340,7 @@ impl Work {
                     | "schema_version"
                     | "metadata_too_large"
                     | "operation_limit"
+                    | EARLIER_EVIDENCE
             )
         {
             return None;
@@ -349,7 +382,7 @@ impl Work {
             "student_text": self.student,
             "delivered_reply": self.reply,
             "reason": self.initial_reason,
-            "rejected": if stale { None } else { self.original_batch.as_ref().map(|v| &v.0) }
+            "rejected": if stale || self.initial_reason == EARLIER_EVIDENCE { None } else { self.original_batch.as_ref().map(|v| &v.0) }
         });
         AiRequest {
             system,

@@ -308,12 +308,19 @@ async fn write_turn(
             evaluation.reason = registry.reason.clone();
         }
     }
-    let reason = result
+    let mut reason = result
         .as_ref()
         .map(|e| e.reason.as_str())
         .unwrap_or_else(|e| *e)
         .to_string();
     let accepted = result.is_ok();
+    if managed
+        && reason == "invalid_evidence"
+        && let Some(value) = checked
+        && repair::quotes_earlier_messages(tx, conversation, context, value).await?
+    {
+        reason = repair::EARLIER_EVIDENCE.into();
+    }
     if managed && !accepted && repair::retryable(&reason) {
         let already_saved: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM exploration_evaluations

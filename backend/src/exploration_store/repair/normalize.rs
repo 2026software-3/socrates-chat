@@ -90,6 +90,14 @@ fn objects<'a>(b: &'a mut Value, group: &str) -> impl Iterator<Item = &'a mut Va
         .filter(|v| v.is_object())
 }
 
+/// Every quote in the batch, in order.
+pub(super) fn evidence(b: &Value) -> impl Iterator<Item = &str> {
+    ["branch_operations", "events", "debt_operations"]
+        .into_iter()
+        .flat_map(|group| list(b, group))
+        .filter_map(|item| item["evidence"].as_str())
+}
+
 fn list<'a>(b: &'a Value, group: &str) -> &'a [Value] {
     b[group].as_array().map(Vec::as_slice).unwrap_or_default()
 }
