@@ -131,6 +131,7 @@ async fn main() -> ExitCode {
         state = state.with_voice_engine(engine);
     }
     state.spawn_housekeeping();
+    socrates_chat_backend::exploration_store::repair::spawn(&state);
     socrates_chat_backend::catalog::topic_translations::spawn_worker(&state);
     service_monitor::spawn(&state);
     match complaints::requeue_stale(&state).await {
