@@ -42,7 +42,7 @@ export type KeyedNode = Omit<ArgumentNode, 'children'> & {
   key: string
   /** 只有根節點有值。 */
   root?: RootName
-  /** 往上每一層都是理由，直接支撐目前的主張。 */
+  /** 往上每一層都是「支持」關係，一路支撐目前的主張。 */
   supports: boolean
   children: KeyedNode[]
 }
@@ -50,7 +50,7 @@ export type KeyedNode = Omit<ArgumentNode, 'children'> & {
 function withKeys(node: ArgumentNode, key: string, supports: boolean, root?: RootName): KeyedNode {
   return {
     ...node, key, root, supports,
-    children: node.children.map((child, index) => withKeys(child, `${key}-${index}`, supports && child.kind === 'premise')),
+    children: node.children.map((child, index) => withKeys(child, `${key}-${index}`, supports && child.relation === 'support')),
   }
 }
 

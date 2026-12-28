@@ -117,6 +117,14 @@ describe('argument tree list', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
+  it('follows support through a subordinate claim, but not past an objection', async () => {
+    const claim: ArgumentNode = { ...node('claim', '所以工具應該開放', 2, [node('premise', '大家都用得到', 2)]), parent: 'TREE-parent', relation: 'support' }
+    show(treeOf(node('claim', '支持使用工具', 1, [claim, node('rebuttal', '可能會依賴', 2, [node('premise', '同學已經依賴', 2)])])))
+    await lens('什麼支撐我的主張')
+    expect(matched()).toEqual(['支持使用工具', '所以工具應該開放', '大家都用得到'])
+    expect(screen.getByRole('status')).toHaveTextContent('符合的想法：3')
+  })
+
   it('says so when nothing fits what the student wants to look at', async () => {
     show(treeOf(node('claim', '支持使用工具', 1, [node('premise', '節省時間', 1)])))
     await lens('還沒想清楚的')
