@@ -13768,7 +13768,7 @@
           "parts"
         ],
         "summary": "儲存一套造型",
-        "description": "整套取代，只能穿戴已擁有的部件。被拒絕時原造型不變。",
+        "description": "整套取代，只能穿戴已擁有的部件；儲存後這一套就是使用中。被拒絕時原造型與使用中的都不變。",
         "operationId": "save",
         "parameters": [
           {

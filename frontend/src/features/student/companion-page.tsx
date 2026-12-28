@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
-import { Check, CircleCheck, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
+import { Check, LogOut, Pencil, Plus, Shirt, Store, X } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page'
 import { Alert } from '@/components/vedute/alert'
@@ -9,7 +9,6 @@ import { partImage } from '@/components/vedute/companion/part-images'
 import { slots, type Outfit, type Slot } from '@/components/vedute/companion/parts-index'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { Skeleton, SkeletonRegion } from '@/components/vedute/skeleton'
-import { StatusChip } from '@/components/vedute/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/vedute/tabs'
 import { Toast, type ToastNotification } from '@/components/vedute/toast'
 import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
@@ -56,11 +55,9 @@ export function CompanionPage({ dressing = false }: { dressing?: boolean }) {
 }
 
 /** The outfit tabs with the page's actions beside them; everything about the chosen outfit is in the one panel. */
-function LookTabs({ ref, look, active, onLook, actions, children }: {
+function LookTabs({ ref, look, onLook, actions, children }: {
   ref?: Ref<HTMLDivElement>
   look: number
-  /** The outfit to mark as in use, where the page shows it. */
-  active?: number
   onLook: (look: number) => void
   actions: ReactNode
   children: ReactNode
@@ -71,12 +68,7 @@ function LookTabs({ ref, look, active, onLook, actions, children }: {
       <div className="flex flex-col items-center gap-3 md:flex-row md:flex-wrap md:justify-between">
         <TabsList aria-label={t('companion.looks')}>
           {outfitNumbers.map((number) => (
-            // On a phone the mark goes under the name, so three long names still fit beside each other.
-            <TabsTrigger key={number} value={String(number)} 
-              className={active === undefined ? undefined : 'flex-col justify-start gap-1 self-stretch md:flex-row md:justify-center md:gap-1.5'}>
-              {t('companion.look', { number })}
-              {number === active && <>{' '}<StatusChip tone="active">{t('companion.active')}</StatusChip></>}
-            </TabsTrigger>
+            <TabsTrigger key={number} value={String(number)}>{t('companion.look', { number })}</TabsTrigger>
           ))}
         </TabsList>
         <div className="flex flex-wrap justify-center gap-2 md:ml-auto">{actions}</div>
@@ -86,42 +78,42 @@ function LookTabs({ ref, look, active, onLook, actions, children }: {
   )
 }
 
+/** Choosing an outfit is wearing it, so the chosen tab is always the one shown elsewhere. */
 function Looks({ outfits, parts }: { outfits: OutfitView[]; parts: PartView[] }) {
   const { t, lang } = useI18n()
-  const [params, setParams] = useSearchParams()
-  /** The outfit put in use here, until the page is opened again. */
-  const [chosen, setChosen] = useState<number>()
-  const active = chosen ?? activeNumber(outfits)
-  const look = lookFrom(params, active)
+  const [look, setLook] = useState(() => activeNumber(outfits))
   const outfit = wearable(outfits.find(({ number }) => number === look) ?? bare, parts)
-  const [activating, setActivating] = useState(false)
   const [notification, setNotification] = useState<ToastNotification | null>(null)
   const ids = useRef(0)
+  /** Quick choices go out one at a time and only the last counts, so an earlier answer cannot win. */
+  const wearing = useRef({ worn: look, wanted: look, sending: false })
 
-  async function activate() {
-    setActivating(true)
+  async function wear(next: number) {
+    const state = wearing.current
+    state.wanted = next
+    setLook(next)
     setNotification(null)
+    if (state.sending) return
+    state.sending = true
     try {
-      await api.put(`/api/outfits/${look}/active`)
-      setChosen(look)
-      setNotification({ id: ++ids.current, kind: 'success', message: t('companion.activated', { number: look }) })
+      while (state.worn !== state.wanted) {
+        const number = state.wanted
+        await api.put(`/api/outfits/${number}/active`)
+        state.worn = number
+      }
+      setNotification({ id: ++ids.current, kind: 'success', message: t('companion.changed', { number: state.worn }) })
     } catch (error) {
+      state.wanted = state.worn
+      setLook(state.worn)
       setNotification({ id: ++ids.current, kind: 'error', message: failureText(t, error) })
     } finally {
-      setActivating(false)
+      state.sending = false
     }
   }
 
   return (
-    <LookTabs look={look} active={active} onLook={(next) => setParams({ look: String(next) }, { replace: true })}
-      actions={(
-        <>
-          <Button variant="quiet" disabled={activating || look === active} onClick={() => void activate()}>
-            <CircleCheck aria-hidden="true" />{t('companion.activate')}
-          </Button>
-          <Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>
-        </>
-      )}>
+    <LookTabs look={look} onLook={(next) => void wear(next)}
+      actions={<Button asChild><Link to={`/companion/dress?look=${look}`}>{t('companion.edit')}<Pencil aria-hidden="true" /></Link></Button>}>
       <Companion outfit={outfit} className={figure} />
       <ul aria-label={t('companion.worn')} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         {slots.map((slot) => {
@@ -218,7 +210,7 @@ function DressingRoom({ outfits, parts, reloadParts }: { outfits: OutfitView[]; 
     setLeaving(to)
   }
 
-  const exit = `/companion?look=${look}`
+  const exit = '/companion'
   return (
     <>
       <LookTabs ref={panel} look={look}

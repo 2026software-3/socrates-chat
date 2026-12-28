@@ -74,18 +74,21 @@ async fn saved_outfit_is_kept_and_the_others_do_not_change(pool: PgPool) {
 
     let body =
         json!({"clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
-    let saved = json!({"number": 2, "active": false, "clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
+    let saved = json!({"number": 2, "active": true, "clothes": "robe_classic", "shoes": null, "accessory": "round", "hat": "straw_hat"});
     let res = save(&app, Some(&a.student), "2", body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(json_body(res).await, saved);
+    // 儲存的那套成為使用中，其他兩套的穿戴不變
+    let mut first = default_outfit(1);
+    first["active"] = json!(false);
     assert_eq!(
         outfits(&app, &a.student).await,
-        json!([default_outfit(1), saved, default_outfit(3)])
+        json!([first, saved, default_outfit(3)])
     );
 
     // 再存一次就取代；四類都可以空著
     let body = json!({"clothes": null, "shoes": null, "accessory": null, "hat": null});
-    let empty = json!({"number": 2, "active": false, "clothes": null, "shoes": null, "accessory": null, "hat": null});
+    let empty = json!({"number": 2, "active": true, "clothes": null, "shoes": null, "accessory": null, "hat": null});
     let res = save(&app, Some(&a.student), "2", body).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(outfits(&app, &a.student).await[1], empty);
@@ -248,21 +251,21 @@ async fn chosen_outfit_replaces_the_active_one_and_stays_after_signing_in_again(
 }
 
 #[sqlx::test]
-async fn saving_the_active_outfit_changes_its_parts_and_keeps_it_active(pool: PgPool) {
+async fn saving_an_outfit_puts_it_on_and_a_refused_one_does_not(pool: PgPool) {
     let app = test_app(pool);
     let a = seed_actors(&app).await;
-    let res = activate(&app, Some(&a.student), "2").await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
     let body = json!({"clothes": null, "shoes": "sandals", "accessory": "round", "hat": null});
     let saved = json!({"number": 2, "active": true, "clothes": null, "shoes": "sandals", "accessory": "round", "hat": null});
-    let res = save(&app, Some(&a.student), "2", body.clone()).await;
+    let res = save(&app, Some(&a.student), "2", body).await;
     assert_eq!(json_body(res).await, saved);
     assert_eq!(outfits(&app, &a.student).await[1], saved);
+    assert_eq!(active(&app, &a.student).await, [false, true, false]);
 
-    // 儲存別套不會改變使用中的
-    let res = save(&app, Some(&a.student), "3", body).await;
-    assert_eq!(json_body(res).await["active"], false);
+    // 尚未擁有的部件不能儲存，也不會換上那一套
+    let refused = json!({"clothes": null, "shoes": null, "accessory": null, "hat": "straw_hat"});
+    let res = save(&app, Some(&a.student), "3", refused).await;
+    assert_json_error(res, StatusCode::CONFLICT, "part_not_owned").await;
     assert_eq!(active(&app, &a.student).await, [false, true, false]);
 }
 

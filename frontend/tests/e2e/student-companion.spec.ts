@@ -70,11 +70,11 @@ test('dresses, saves and still sees the outfit after reloading', async ({ page, 
   await expectScreenshot(page, 'student-dressing.png')
 
   await save.click()
-  await expect(page.locator('.vedute-toast')).toHaveText('造型 1 已儲存。')
+  await expect(page.locator('.vedute-toast')).toHaveText('造型 1 已儲存並換上。')
   await expect(page.getByText('尚未儲存')).toHaveCount(0)
   await expectNoA11yViolations(page)
   await page.getByRole('link', { name: '退出' }).click()
-  await expect(page).toHaveURL(/\/companion\?look=1$/)
+  await expect(page).toHaveURL(/\/companion$/)
   await page.reload()
   await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').first()).toHaveText('衣服休閒西裝')
 })
@@ -116,40 +116,29 @@ test('shows a read error and recovers with retry', async ({ page, loginAs }, tes
   await expect(page.getByRole('list', { name: '目前穿戴' })).toBeVisible()
 })
 
-test('puts another outfit in use and opens it first from then on', async ({ page, loginAs }, testInfo) => {
+test('puts on the chosen outfit and opens it first from then on', async ({ page, loginAs }, testInfo) => {
   await start(page, 'shop')
   await loginAs('student')
   await openCompanion(page, testInfo.project.name)
   await figureReady(page)
-  const activate = page.getByRole('button', { name: '設為使用中' })
-  await expect(page.getByRole('tab', { name: '造型 1 使用中' })).toBeVisible()
-  await expect(activate).toBeDisabled()
-
   await page.getByRole('tab', { name: '造型 2' }).click()
-  await activate.click()
-  await expect(page.locator('.vedute-toast')).toHaveText('造型 2 已設為使用中。')
-  await expect(page.getByRole('tab', { name: '造型 2 使用中' })).toBeVisible()
-  await expect(page.getByText('使用中', { exact: true })).toHaveCount(1)
-  await expect(activate).toBeDisabled()
-  await page.mouse.move(0, 0)
+  await expect(page.locator('.vedute-toast')).toHaveText('已換上造型 2。')
   await expectNoA11yViolations(page)
-  await expectScreenshot(page, 'student-companion-activated.png')
 
   await openCompanion(page, testInfo.project.name)
-  await expect(page.getByRole('tab', { name: '造型 2 使用中' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('link', { name: '換裝', exact: true }).click()
   await expect(page).toHaveURL(/\/companion\/dress$/)
   await expect(page.getByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
 })
 
-test('keeps the outfit in use when the change fails', async ({ page, loginAs }, testInfo) => {
+test('goes back to the outfit in use when the change fails', async ({ page, loginAs }, testInfo) => {
   await start(page, 'save-error')
   await loginAs('student')
   await openCompanion(page, testInfo.project.name)
   await page.getByRole('tab', { name: '造型 3' }).click()
-  await page.getByRole('button', { name: '設為使用中' }).click()
   await expect(page.locator('.vedute-toast')).toContainText('e2e-outfit-active')
-  await expect(page.getByRole('tab', { name: '造型 1 使用中' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '造型 1' })).toHaveAttribute('aria-selected', 'true')
   await expectNoA11yViolations(page)
 })
 
@@ -159,20 +148,6 @@ async function useLanguage(page: Page, value: 'en' | 'es') {
   await page.getByLabel('語言', { exact: true }).selectOption(value)
   await expect(page.locator('html')).toHaveAttribute('lang', value)
   await page.keyboard.press('Escape')
-}
-
-for (const [lang, inUse, choose] of [['en', 'In use', 'Use this outfit'], ['es', 'En uso', 'Usar atuendo']] as const) {
-  test(`fits the mark and the buttons on the page in ${lang}`, async ({ page, loginAs }, testInfo) => {
-    await start(page, 'shop')
-    await loginAs('student')
-    await openCompanion(page, testInfo.project.name)
-    await useLanguage(page, lang)
-    const mark = page.getByText(inUse, { exact: true })
-    await expect(mark).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: choose })).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('main').getByRole('tab').last()).toBeInViewport({ ratio: 1 })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
-  })
 }
 
 test('keeps the Spanish category tabs inside the frame and shows the chosen one in full', async ({ page, loginAs }, testInfo) => {

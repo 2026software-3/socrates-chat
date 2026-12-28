@@ -57,9 +57,8 @@ export const studentShopHandlers = [
       return HttpResponse.json({ error: { code: 'internal', request_id: 'e2e-outfit-save' } }, { status: 500 })
     }
     const number = Number(params.number)
-    const active = outfits().some((other) => other.number === number && other.active)
-    const outfit = { number, active, ...await request.json() as Omit<Outfit, 'number' | 'active'> }
-    sessionStorage.setItem(SAVED, JSON.stringify(outfits().map((other) => other.number === outfit.number ? outfit : other)))
+    const outfit = { number, active: true, ...await request.json() as Omit<Outfit, 'number' | 'active'> }
+    sessionStorage.setItem(SAVED, JSON.stringify(outfits().map((other) => other.number === number ? outfit : { ...other, active: false })))
     return HttpResponse.json(outfit)
   }),
   http.put('/api/outfits/:number/active', ({ params }) => {

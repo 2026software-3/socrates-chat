@@ -134,7 +134,7 @@ pub(crate) async fn list(
     Ok(Json(outfits.collect()))
 }
 
-#[utoipa::path(put, path = "/api/outfits/{number}", tag = "parts", summary = "儲存一套造型", description = "整套取代，只能穿戴已擁有的部件。被拒絕時原造型不變。", params(("number" = i16, Path, description = "第幾套造型（1 到 3）")), request_body = OutfitUpdate, responses((status = 200, body = OutfitView), (status = 400, description = "invalid_part：部件不存在或類別不符", body = crate::error::ErrorBody), (status = 409, description = "part_not_owned：尚未擁有部件", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：四類都要提供，不穿戴的給 null", body = crate::error::ErrorBody)))]
+#[utoipa::path(put, path = "/api/outfits/{number}", tag = "parts", summary = "儲存一套造型", description = "整套取代，只能穿戴已擁有的部件；儲存後這一套就是使用中。被拒絕時原造型與使用中的都不變。", params(("number" = i16, Path, description = "第幾套造型（1 到 3）")), request_body = OutfitUpdate, responses((status = 200, body = OutfitView), (status = 400, description = "invalid_part：部件不存在或類別不符", body = crate::error::ErrorBody), (status = 409, description = "part_not_owned：尚未擁有部件", body = crate::error::ErrorBody), (status = 422, description = "invalid_body：四類都要提供，不穿戴的給 null", body = crate::error::ErrorBody)))]
 pub(crate) async fn save(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
@@ -156,13 +156,13 @@ pub(crate) async fn save(
         }
     }
     let saved = sqlx::query_as(
-        "INSERT INTO student_outfits (user_id, number, clothes, shoes, accessory, hat)
+        "WITH worn AS (UPDATE users SET active_outfit=$2 WHERE id=$1)
+         INSERT INTO student_outfits (user_id, number, clothes, shoes, accessory, hat)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (user_id, number) DO UPDATE
          SET clothes=EXCLUDED.clothes, shoes=EXCLUDED.shoes, accessory=EXCLUDED.accessory,
              hat=EXCLUDED.hat, updated_at=now()
-         RETURNING number, number=(SELECT active_outfit FROM users WHERE id=$1) AS active,
-             clothes, shoes, accessory, hat",
+         RETURNING number, true AS active, clothes, shoes, accessory, hat",
     )
     .bind(cu.user.id)
     .bind(number)

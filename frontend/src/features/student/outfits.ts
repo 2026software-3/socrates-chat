@@ -7,7 +7,7 @@ export type OutfitView = Outfit & { number: number; active: boolean }
 export const outfitNumbers = [1, 2, 3]
 export const bare: Outfit = { clothes: null, shoes: null, accessory: null, hat: null }
 
-/** `?look=2` in the address, so 編輯 and 退出 stay on the same outfit; without it, the outfit in use. */
+/** `?look=2` in the address, the outfit to edit; without it, the one in use. */
 export function lookFrom(params: URLSearchParams, active: number) {
   const look = Number(params.get('look'))
   return outfitNumbers.includes(look) ? look : active

@@ -36,6 +36,7 @@ function backend(changes?: Parameters<typeof outfits>[0]) {
       const number = Number(params.number)
       const body = await request.json() as Worn
       requests.push({ number, body })
+      for (const outfit of saved) outfit.active = outfit.number === number
       saved[number - 1] = { ...saved[number - 1], ...body } as (typeof saved)[number]
       return HttpResponse.json(saved[number - 1])
     }),
@@ -94,69 +95,85 @@ describe('my outfits', () => {
 })
 
 describe('the outfit in use', () => {
-  const activate = () => screen.getByRole('button', { name: '設為使用中' })
-  const tabNames = () => within(screen.getByRole('tablist', { name: '我的造型' })).getAllByRole('tab').map((item) => item.textContent)
+  const chosen = () => within(screen.getByRole('tablist', { name: '我的造型' })).getByRole('tab', { selected: true }).textContent
 
-  it('starts with outfit 1 and moves the mark to the one the student chooses', async () => {
+  it('starts with outfit 1 and puts on the one the student chooses', async () => {
     backend()
     const { unmount } = renderApp(null, { route: '/companion' })
-    expect(await screen.findByRole('button', { name: '設為使用中' })).toBeDisabled()
-    expect(tabNames()).toEqual(['造型 1 使用中', '造型 2', '造型 3'])
+    expect(await screen.findByRole('tab', { name: '造型 1' })).toHaveAttribute('aria-selected', 'true')
 
     await tab('造型 2')
-    await userEvent.click(activate())
-    await waitFor(() => expect(tabNames()).toEqual(['造型 1', '造型 2 使用中', '造型 3']))
-    expect(toast()).toContain('造型 2 已設為使用中。')
-    expect(activate()).toBeDisabled()
+    await waitFor(() => expect(toast()).toContain('已換上造型 2。'))
+    expect(chosen()).toBe('造型 2')
 
     unmount()
     renderApp(null, { route: '/companion' })
-    expect(await screen.findByRole('tab', { name: '造型 2 使用中' })).toHaveAttribute('aria-selected', 'true')
-  })
-
-  it('opens first on both pages unless the address names another outfit', async () => {
-    backend()
-    renderApp(null, { route: '/companion' })
-    await userEvent.click(await screen.findByRole('tab', { name: '造型 3' }))
-    await userEvent.click(activate())
-    await screen.findByRole('tab', { name: '造型 3 使用中' })
-
-    // 停在同一頁，從側欄回到沒有指定造型的網址
-    await tab('造型 1')
-    await userEvent.click(within(screen.getByRole('navigation', { name: '主導覽' })).getByRole('link', { name: /我的蘇格拉底/ }))
-    expect(await screen.findByRole('tab', { name: '造型 3 使用中' })).toHaveAttribute('aria-selected', 'true')
-    await userEvent.click(screen.getByRole('link', { name: '換裝' }))
-    expect(await screen.findByRole('tab', { name: '造型 3' })).toHaveAttribute('aria-selected', 'true')
-    await userEvent.click(screen.getByRole('link', { name: '我的造型' }))
-    expect(await screen.findByRole('tab', { name: '造型 3 使用中' })).toHaveAttribute('aria-selected', 'true')
-  })
-
-  it('follows the address when it names an outfit', async () => {
-    backend()
-    renderApp(null, { route: '/companion/dress?look=2' })
     expect(await screen.findByRole('tab', { name: '造型 2' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('shows what was just saved to it', async () => {
+  it('opens first in the dressing room unless the address names another outfit', async () => {
+    backend()
+    const { unmount } = renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 3' }))
+    await waitFor(() => expect(toast()).toContain('已換上造型 3。'))
+    await userEvent.click(screen.getByRole('link', { name: '換裝' }))
+    await screen.findByRole('button', { name: '儲存' })
+    expect(chosen()).toBe('造型 3')
+
+    unmount()
+    renderApp(null, { route: '/companion/dress?look=2' })
+    await screen.findByRole('button', { name: '儲存' })
+    expect(chosen()).toBe('造型 2')
+  })
+
+  it('puts on an outfit when it is saved, but not when it is only looked at while dressing', async () => {
     backend()
     renderApp(null, { route: '/companion/dress' })
     await screen.findByRole('region', { name: '古典長袍' })
+    await tab('造型 3')
+    await userEvent.click(screen.getByRole('link', { name: '退出' }))
+    await screen.findByRole('list', { name: '目前穿戴' })
+    expect(chosen()).toBe('造型 1')
+
+    await userEvent.click(screen.getByRole('link', { name: '換裝' }))
+    await screen.findByRole('region', { name: '古典長袍' })
+    await tab('造型 2')
     await press('古典長袍', '卸下')
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(toast()).toContain('造型 1 已儲存。'))
+    await waitFor(() => expect(toast()).toContain('造型 2 已儲存並換上。'))
     await userEvent.click(screen.getByRole('link', { name: '我的造型' }))
     await waitFor(() => expect(within(screen.getByRole('list', { name: '目前穿戴' })).getAllByRole('listitem')[0]).toHaveTextContent('衣服未穿戴'))
-    expect(tabNames()).toEqual(['造型 1 使用中', '造型 2', '造型 3'])
+    expect(chosen()).toBe('造型 2')
   })
 
-  it('keeps the previous outfit in use and shows the report code when the change fails', async () => {
+  it('sends quick choices one at a time and ends on the last one', async () => {
+    backend()
+    const sent: number[] = []
+    let answer = () => {}
+    server.use(http.put('/api/outfits/:number/active', async ({ params }) => {
+      sent.push(Number(params.number))
+      if (sent.length === 1) await new Promise<void>((resolve) => { answer = resolve })
+      return new HttpResponse(null, { status: 204 })
+    }))
+    renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 2' }))
+    await waitFor(() => expect(sent).toEqual([2]))
+    await tab('造型 1')
+    await tab('造型 3')
+    expect(sent).toEqual([2])
+    answer()
+    await waitFor(() => expect(toast()).toContain('已換上造型 3。'))
+    expect(sent).toEqual([2, 3])
+    expect(chosen()).toBe('造型 3')
+  })
+
+  it('goes back to the outfit still in use and shows the report code when the change fails', async () => {
     backend()
     server.use(http.put('/api/outfits/2/active', () => apiError(500, 'internal', 'req-active')))
-    renderApp(null, { route: '/companion?look=2' })
-    await userEvent.click(await screen.findByRole('button', { name: '設為使用中' }))
+    renderApp(null, { route: '/companion' })
+    await userEvent.click(await screen.findByRole('tab', { name: '造型 2' }))
     await waitFor(() => expect(toast()).toContain('req-active'))
-    expect(tabNames()).toEqual(['造型 1 使用中', '造型 2', '造型 3'])
-    expect(activate()).toBeEnabled()
+    expect(chosen()).toBe('造型 1')
   })
 })
 
@@ -176,7 +193,7 @@ describe('dressing', () => {
     await waitFor(() => expect(lastWorn()).toEqual({ ...plain, accessory: 'hoop' }))
 
     await userEvent.click(screen.getByRole('button', { name: '儲存' }))
-    await waitFor(() => expect(toast()).toContain('造型 1 已儲存。'))
+    await waitFor(() => expect(toast()).toContain('造型 1 已儲存並換上。'))
     expect(requests).toEqual([{ number: 1, body: { ...plain, accessory: 'hoop' } }])
     expect(screen.getByRole('button', { name: '儲存' })).toBeDisabled()
     expect(screen.queryByText('尚未儲存')).not.toBeInTheDocument()
