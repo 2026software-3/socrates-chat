@@ -15,8 +15,8 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 struct Row {
     strategy_policy: Option<socrates_chat_backend::exploration_strategy::Policy>,
-    #[serde(default)]
-    local_active: bool,
+    #[serde(default, alias = "local_active")]
+    dynamic: bool,
     prompt_version: Option<String>,
     conversation_id: String,
     group_id: String,
@@ -69,7 +69,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if row
                 .strategy_policy
                 .as_ref()
-                .is_some_and(|p| !row.local_active || !p.valid())
+                .is_some_and(|p| !row.dynamic || !p.valid())
             {
                 return Err("invalid replay strategy policy".into());
             }
@@ -77,10 +77,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .strategy_policy
                 .map(socrates_chat_backend::exploration_strategy::State::new);
         }
-        if entry.1 != 0 && entry.0.local_autonomy != row.local_active {
+        if entry.1 != 0 && entry.0.local_autonomy != row.dynamic {
             return Err(format!("mixed replay modes at row {}", line_no + 1).into());
         }
-        entry.0.local_autonomy = row.local_active;
+        entry.0.local_autonomy = row.dynamic;
         entry.1 = row.turn_index;
         if let Some(revision) = row.previous_state_revision {
             if revision < entry.0.revision || revision >= i64::MAX as u64 {
@@ -157,8 +157,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             json!({"conversation_id":row.conversation_id,"group_id":row.group_id,"topic_group":row.topic_group,"language":row.language,
             "turn_index":row.turn_index,"accepted":accepted,"scores":entry.0.scores,"progress":progress,"progress_observed":progress_observed,"candidate":entry.0.candidate,"reason":reason,
             "human_action":row.human_action,"ready_interval":row.ready_interval,"stop_interval":row.stop_interval,
-            "rule_version":if row.local_active {exploration_store::local_rule_version(&entry.0)} else {"addc-v0.2"},"parameter_version":parameters.version,
-            "mode":if row.local_active {"local_active"} else {"shadow"},"mathematics":socrates_chat_backend::exploration_debug::mathematics(&entry.0)})
+            "rule_version":if row.dynamic {exploration_store::local_rule_version(&entry.0)} else {"addc-v0.2"},"parameter_version":parameters.version,
+            "mode":if row.dynamic {"dynamic"} else {"shadow"},"mathematics":socrates_chat_backend::exploration_debug::mathematics(&entry.0)})
         );
     }
     Ok(())

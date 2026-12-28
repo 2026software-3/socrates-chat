@@ -1,22 +1,18 @@
 //! - AES-256-GCM（AEAD），每次加密產生新的 96 位元 nonce，密文格式為 `nonce || ciphertext+tag`。
 //! - 加密金鑰由環境變數 `TEACHER_KEY_ENCRYPTION_KEYS` 提供，格式 `id:base64(32 位元組)`，多把以逗號分隔；
 //!   **第一把用來加密新 key，其餘只用來解密舊資料**。輪替＝在最前面加一把新金鑰；舊 key 在下次更換時才改用新金鑰。
-//! - 重複偵測用的指紋是 key 的 SHA-256：API key 熵很高，不需要加鹽，也不依賴加密金鑰，所以輪替不影響重複偵測。
-
-// aes-gcm 0.10 的 `from_slice` 已標為棄用（建議升級 generic-array 1.x），但該版本尚未被 aes-gcm 採用。
-#![allow(deprecated)]
+//! - 重複偵測用的指紋是 key 的 SHA-256，不依賴加密金鑰，所以輪替不影響重複偵測。
 
 use std::fmt;
 
 use aes_gcm::{
-    Aes256Gcm, Key, Nonce,
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    Aes256Gcm, Nonce,
+    aead::{Aead, Generate, KeyInit},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 const NONCE_LEN: usize = 12;
-const KEY_LEN: usize = 32;
 
 /// 加密後的結果：用哪把加密金鑰，與要存進資料庫的位元組。
 pub struct Sealed {
@@ -67,13 +63,9 @@ impl KeyCipher {
             let bytes = STANDARD
                 .decode(b64.trim())
                 .map_err(|_| CipherConfigError("key is not valid base64"))?;
-            if bytes.len() != KEY_LEN {
-                return Err(CipherConfigError("key must be 32 bytes"));
-            }
-            keys.push((
-                id.to_owned(),
-                Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&bytes)),
-            ));
+            let cipher = Aes256Gcm::new_from_slice(&bytes)
+                .map_err(|_| CipherConfigError("key must be 32 bytes"))?;
+            keys.push((id.to_owned(), cipher));
         }
         if keys.is_empty() {
             return Err(CipherConfigError("no keys"));
@@ -83,7 +75,7 @@ impl KeyCipher {
 
     pub fn encrypt(&self, plaintext: &str) -> Sealed {
         let (key_id, cipher) = &self.keys[0];
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let nonce = Nonce::generate();
         let mut out = nonce.to_vec();
         // AES-GCM 加密只在明文超過 2^36 位元組時失敗；API key 遠小於此。
         out.extend(
@@ -103,12 +95,9 @@ impl KeyCipher {
             .iter()
             .find(|(id, _)| id == key_id)
             .ok_or(DecryptError)?;
-        if data.len() <= NONCE_LEN {
-            return Err(DecryptError);
-        }
-        let (nonce, body) = data.split_at(NONCE_LEN);
+        let (nonce, body) = data.split_first_chunk::<NONCE_LEN>().ok_or(DecryptError)?;
         let plain = cipher
-            .decrypt(Nonce::from_slice(nonce), body)
+            .decrypt(nonce.into(), body)
             .map_err(|_| DecryptError)?;
         String::from_utf8(plain).map_err(|_| DecryptError)
     }
@@ -126,5 +115,33 @@ pub fn mask(key: &str) -> String {
         format!("…{}", chars[chars.len() - 4..].iter().collect::<String>())
     } else {
         "…".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEYS: &str = "k1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+    /// 資料庫裡的教師 key 是 aes-gcm 0.10.3 加密的；這筆密文由該版本的 `KeyCipher::encrypt` 產生。
+    #[test]
+    fn keys_sealed_by_aes_gcm_0_10_still_open() {
+        let sealed = STANDARD
+            .decode("XRnR84p9NVAmJ8d2dh9TK13B6d5BrXb+QwqJ+1zC+pXWY62qhiinS0neO7YP8QY3y7H8ZnO1xpO1bA6ivpvH")
+            .unwrap();
+        let cipher = KeyCipher::parse(KEYS).unwrap();
+        assert_eq!(
+            cipher.decrypt("k1", &sealed),
+            Ok("sk-synthetic-sealed-by-aes-gcm-0.10".to_owned())
+        );
+    }
+
+    #[test]
+    fn truncated_ciphertext_is_a_decrypt_error() {
+        let cipher = KeyCipher::parse(KEYS).unwrap();
+        for len in [0, NONCE_LEN - 1, NONCE_LEN, NONCE_LEN + 15] {
+            assert_eq!(cipher.decrypt("k1", &vec![0; len]), Err(DecryptError));
+        }
     }
 }

@@ -45,7 +45,7 @@ def build_sql(
 WITH conv AS (
   SELECT c.id, c.status, c.turn_count, {arm} AS arm, s.state->'strategy' AS final_strategy
   FROM exploration_states s JOIN conversations c ON c.id = s.conversation_id
-  WHERE s.mode = 'local_active'
+  WHERE s.mode = 'dynamic'
     AND s.parameter_version = {literal(parameter_version)}
     AND c.created_at >= {literal(since)}::timestamptz
     AND (({has_strategy} AND s.prompt_version = {literal(strategy_prompt)})

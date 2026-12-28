@@ -5,11 +5,11 @@ import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { ConfirmDialog } from '@/components/vedute/confirm-dialog'
 import { DialogueBubble, DialogueInput } from '@/components/vedute/dialogue'
+import { LengthNote } from '@/components/vedute/length-note'
 import { MessageEditContext, type MessageEdit } from '@/features/chat/message-edit-context'
 import { errorText, useT } from '@/i18n'
 import { isApiError } from '@/lib/api'
-
-const MAX_LENGTH = 4000
+import { LIMITS, overLimit } from '@/lib/limits'
 
 const PlainText: TextMessagePartComponent = ({ text }) => <p className="break-words whitespace-pre-wrap">{text}</p>
 
@@ -44,7 +44,7 @@ export function StudentMessage({ locked }: { locked: boolean }) {
   return (
     <MessagePrimitive.Root data-role="student" className="flex items-center justify-end gap-1">
       {editable && edit ? (
-        <Button ref={trigger} variant="icon" className="vedute-dialogue-edit" aria-label={t('chat.edit.button')}
+        <Button ref={trigger} variant="icon" className="vedute-dialogue-edit mt-6" aria-label={t('chat.edit.button')}
           disabled={locked || (edit.editingId !== null && edit.editingId !== id)}
           onClick={() => edit.setEditingId(id)}>
           <Pencil aria-hidden />
@@ -69,6 +69,7 @@ function EditForm({ edit, id, locked, onCancel }: {
   const input = useRef<HTMLTextAreaElement>(null)
   const hintId = useId()
   const blank = draft.trim() === ''
+  const tooLong = overLimit(draft, LIMITS.message)
 
   useEffect(() => {
     const el = input.current
@@ -89,7 +90,7 @@ function EditForm({ edit, id, locked, onCancel }: {
   }
 
   function requestSend() {
-    if (blank || pending || locked) return
+    if (blank || tooLong || pending || locked) return
     setError(undefined)
     if (edit.needsConfirm(id)) setConfirming(true)
     else void send()
@@ -119,8 +120,9 @@ function EditForm({ edit, id, locked, onCancel }: {
           <ComposerPrimitive.Input ref={input} aria-label={t('chat.edit.inputLabel')} aria-describedby={hintId}
             value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown}
             submitMode="none" cancelOnEscape={false} addAttachmentOnPaste={false}
-            maxLength={MAX_LENGTH} rows={1} readOnly={pending} />
+            aria-invalid={tooLong || undefined} rows={1} readOnly={pending} />
         </DialogueInput>
+        <LengthNote value={draft} limit={LIMITS.message} />
         <p id={hintId} className="type-note text-ink-soft">{t('chat.edit.hint')}</p>
         {error !== undefined ? (
           <Alert kind="error" aria-live="assertive">
@@ -134,7 +136,7 @@ function EditForm({ edit, id, locked, onCancel }: {
           <Button variant="quiet" aria-label={t('chat.edit.cancel')} disabled={pending} onClick={onCancel}>
             {t('common.cancel')}
           </Button>
-          <Button type="submit" variant="primary" disabled={blank || pending || locked}>
+          <Button type="submit" variant="primary" disabled={blank || tooLong || pending || locked}>
             {pending ? t('chat.edit.submitting') : t('chat.edit.submit')}
           </Button>
         </div>

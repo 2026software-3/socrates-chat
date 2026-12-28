@@ -139,6 +139,11 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
     ("POST", "/api/conversations/{id}/radar/retry", Exempt(OWN)),
     (
         "POST",
+        "/api/conversations/{id}/recommendations",
+        Exempt(OWN),
+    ),
+    (
+        "POST",
         "/api/conversations/{id}/recommendations/retry",
         Exempt(OWN),
     ),
@@ -147,6 +152,8 @@ const DECISIONS: &[(&str, &str, Decision)] = &[
     ("POST", "/api/voice/transcribe", Exempt(OWN)),
     ("POST", "/api/notifications/{id}/read", Exempt(OWN)),
     ("POST", "/api/parts/{id}/purchase", Exempt(OWN)),
+    ("PUT", "/api/outfits/{number}", Exempt(OWN)),
+    ("PUT", "/api/outfits/{number}/active", Exempt(OWN)),
     ("POST", "/api/tasks/{id}/claim", Exempt(OWN)),
     ("POST", "/api/summaries/{id}/translation", Exempt(PENDING)),
     // 客訴

@@ -164,12 +164,12 @@ pub(crate) async fn active(
              WHERE c.user_id = $1
                AND c.generating_since > now() - make_interval(secs => $4)
             UNION ALL
-            SELECT 'summary_translation', 'pending', c.id,
-                   s.completed_at, NULL, false, s.completed_at
+            SELECT 'summary_translation', CASE WHEN t.stance IS NULL THEN 'pending' ELSE 'ready' END,
+                   c.id, COALESCE(t.started_at, t.completed_at), t.completed_at, false, t.completed_at
               FROM summaries s JOIN conversations c ON c.id = s.conversation_id
+              JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
              WHERE c.user_id = $1 AND s.status = 'ready' AND c.language <> $2
-               AND NOT EXISTS (SELECT 1 FROM summary_translations t
-                                WHERE t.conversation_id = s.conversation_id AND t.language = $2)
+               AND (t.stance IS NOT NULL OR ($6 AND t.started_at IS NOT NULL))
          ) j
          WHERE status = 'pending' OR touched > now() - make_interval(secs => $3)
          ORDER BY started_at DESC, kind, conversation_id
@@ -180,6 +180,7 @@ pub(crate) async fn active(
     .bind(RECENT_SECS as f64)
     .bind(REPLY_STALE_SECS as f64)
     .bind(LIMIT)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_all(&state.pool)
     .await?;
     let background: Vec<BackgroundRow> = sqlx::query_as(

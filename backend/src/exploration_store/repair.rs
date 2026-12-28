@@ -43,7 +43,7 @@ pub(crate) async fn rewind(
 ) -> Result<(), sqlx::Error> {
     let prior: Option<Json<Registry>> = sqlx::query_scalar(
         "SELECT state FROM exploration_states WHERE conversation_id=$1
-           AND repair_enabled AND mode='local_active' AND prompt_version=$2 FOR UPDATE",
+           AND repair_enabled AND mode='dynamic' AND prompt_version=$2 FOR UPDATE",
     )
     .bind(id)
     .bind(LOCAL_PROMPT_VERSION)
@@ -481,7 +481,7 @@ SELECT j.*, c.user_id AS owner, c.classroom_id, c.title,
             SELECT COALESCE(t.translations -> c.language ->> ('q:' || question), question)
             FROM unnest(t.guiding_questions) WITH ORDINALITY AS q(question, pos) ORDER BY pos)
         FROM topics t WHERE t.id = c.topic_id), '{}') AS guiding_questions, s.state, s.prompt_version,
-       (c.status='active' AND s.repair_enabled AND s.mode='local_active'
+       (c.status='active' AND s.repair_enabled AND s.mode='dynamic'
         AND m.conversation_id=c.id AND a.conversation_id=c.id
         AND m.role='student' AND a.role='ai' AND m.seq<a.seq
         AND (c.classroom_id IS NULL OR EXISTS (
@@ -719,7 +719,7 @@ async fn finish(
     }
     let version: Option<i64> = sqlx::query_scalar(
         "SELECT revision FROM exploration_states WHERE conversation_id=$1
-         AND repair_enabled AND mode='local_active' AND prompt_version=$2 AND rule_version=$3 FOR UPDATE",
+         AND repair_enabled AND mode='dynamic' AND prompt_version=$2 AND rule_version=$3 FOR UPDATE",
     )
     .bind(job.conversation_id)
     .bind(&c.prompt_version)

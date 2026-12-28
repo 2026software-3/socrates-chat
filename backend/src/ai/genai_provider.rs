@@ -13,10 +13,13 @@ use futures_util::StreamExt;
 pub use genai::adapter::AdapterKind;
 use genai::{
     ModelIden, ModelSpec, ServiceTarget,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, JsonSpec, Usage},
+    chat::{
+        ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, JsonSpec, ReasoningEffort, Usage,
+    },
     resolver::{AuthData, Endpoint},
     webc,
 };
+use serde_json::json;
 
 use crate::{
     ai::{
@@ -28,10 +31,10 @@ use crate::{
 
 /// 串流時能用 JSON schema 強制回覆格式的供應商（依各家文件）：
 /// OpenAI、xAI、Mistral 走 Chat Completions 的 `response_format: json_schema`；
-/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。
+/// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。OpenRouter 只有部分模型支援，
+/// 所以儲存前會實際測試（[`is_gateway`]）。
 ///
-/// 不納入：Groq（文件寫明結構化輸出不支援串流）、DeepSeek（`response_format` 只有 `json_object`，
-/// 不是 schema）、Together 與 Fireworks（文件沒說明串流下的行為）。這些維持分隔標記格式。
+/// Groq、DeepSeek、Together、Fireworks 與 Nebius 維持分隔標記格式。
 ///
 /// 支援與否有的看模型（Anthropic、Mistral 的少數模型）。模型不接受時請求會被 400／422 拒絕，
 /// 或收下了卻沒照格式回；兩種情況 `reply::generate` 都會改用分隔標記格式重送。
@@ -43,7 +46,14 @@ pub fn adapter_supports_structured_chat(adapter: AdapterKind) -> bool {
             | AdapterKind::Anthropic
             | AdapterKind::Xai
             | AdapterKind::Mistral
+            | AdapterKind::OpenRouter
     )
+}
+
+/// 轉接供應商：自己不執行模型，把對話再轉給其他公司。每個模型背後的公司與支援的功能都不同，
+/// 所以只收串流時能照 JSON schema 回覆的模型，每次請求也限制能轉給誰（見 [`AiTarget::options`]）。
+pub fn is_gateway(adapter: AdapterKind) -> bool {
+    matches!(adapter, AdapterKind::OpenRouter)
 }
 
 #[derive(Clone)]
@@ -72,6 +82,41 @@ impl AiTarget {
     /// 這個目標的供應商串流時能不能用 JSON schema 強制格式，見 [`adapter_supports_structured_chat`]。
     pub fn supports_structured_chat(&self) -> bool {
         adapter_supports_structured_chat(self.adapter)
+    }
+
+    /// 把 genai 的錯誤轉成 [`AiError`]，並套用轉接供應商自己的錯誤格式。
+    fn error(&self, error: &genai::Error) -> AiError {
+        let mut classified = classify(error);
+        if is_gateway(self.adapter) {
+            // 開始產生後才發生的錯誤是 HTTP 200，狀態碼寫在事件的 `code`
+            if let genai::Error::ChatResponse { body, .. } = error
+                && let Some(status) = body["code"].as_u64().and_then(|c| u16::try_from(c).ok())
+            {
+                classified =
+                    AiError::classified(status_class(status, None)).with_http_status(status);
+            }
+            // 無效的 key 是 401；403 是這一則內容被審核或帳號規則擋下
+            if classified.http_status == Some(403) {
+                classified.class = Failure::ServiceError;
+            }
+        }
+        classified.with_model(&self.model)
+    }
+
+    fn options(&self) -> ChatOptions {
+        let mut options = ChatOptions::default().with_capture_usage(true);
+        if is_gateway(self.adapter) {
+            // 只轉給支援請求中所有參數（含 JSON schema）、而且不收集資料的公司；沒有符合的就回錯誤
+            options = options.with_extra_body(json!({
+                "provider": {"require_parameters": true, "data_collection": "deny"}
+            }));
+        }
+        if matches!(self.adapter, AdapterKind::OpenRouter | AdapterKind::Nebius) {
+            // genai 會把模型名稱結尾的 `-max`、`-high` 等拆成推理強度，但這兩家的模型 ID 本來就可能這樣結尾
+            // （例如 `qwen/qwen3-max`）。指定 token 預算時不拆名稱，而 Chat Completions 也不會送出這個值。
+            options = options.with_reasoning_effort(ReasoningEffort::Budget(0));
+        }
+        options
     }
 
     fn service_target(&self) -> ServiceTarget {
@@ -170,11 +215,11 @@ impl GenaiProvider {
             })
             .collect();
         let chat_req = ChatRequest::new(messages).with_system(req.system);
-        let mut options = ChatOptions::default().with_capture_usage(true);
+        let mut options = self.target.options();
         if let Some(schema) = schema {
             options = options.with_response_format(JsonSpec::new(schema.name, schema.schema));
         }
-        let model = self.target.model.clone();
+        let target = self.target.clone();
 
         let response = self
             .client
@@ -184,12 +229,12 @@ impl GenaiProvider {
                 Some(&options),
             )
             .await
-            .map_err(|e| classify(&e).with_model(&model))?;
+            .map_err(|e| self.target.error(&e))?;
 
         let usage = self.usage.clone();
         let stream = response.stream.filter_map(move |event| {
             let usage = usage.clone();
-            let model = model.clone();
+            let target = target.clone();
             let trace = trace.clone();
             async move {
                 match event {
@@ -206,7 +251,7 @@ impl GenaiProvider {
                         None
                     }
                     Ok(_) => None,
-                    Err(e) => Some(Err(classify(&e).with_model(&model))),
+                    Err(e) => Some(Err(target.error(&e))),
                 }
             }
         });
@@ -242,15 +287,15 @@ impl AiProvider for GenaiProvider {
             && crate::books::recommendations::low_selection_effort(&req, &self.target.model);
         let chat_req = ChatRequest::new(vec![ChatMessage::user(req.input.to_string())])
             .with_system(req.system);
-        let options = ChatOptions::default()
-            .with_capture_usage(true)
+        let options = self
+            .target
+            .options()
             .with_response_format(JsonSpec::new(req.name, req.schema));
         let options = if low {
-            options.with_reasoning_effort(genai::chat::ReasoningEffort::Low)
+            options.with_reasoning_effort(ReasoningEffort::Low)
         } else {
             options
         };
-        let model = self.target.model.clone();
 
         let response = self
             .client
@@ -260,7 +305,7 @@ impl AiProvider for GenaiProvider {
                 Some(&options),
             )
             .await
-            .map_err(|e| classify(&e).with_model(&model))?;
+            .map_err(|e| self.target.error(&e))?;
 
         *self.usage.lock().expect("usage lock poisoned") = TokenUsage::from(&response.usage);
         if let Some(t) = &trace {
@@ -333,6 +378,7 @@ fn classify(error: &genai::Error) -> AiError {
         | genai::Error::ChatResponseGeneration { .. }
         | genai::Error::InvalidJsonResponseElement { .. }
         | genai::Error::StreamParse { .. }
+        | genai::Error::StreamResponseNotSse { .. }
         | genai::Error::JsonValueExt(_)
         | genai::Error::SerdeJson(_) => Failure::InvalidOutput,
         _ => Failure::ServiceError,

@@ -7,7 +7,7 @@ use socrates_chat_backend::{argument_registry::Registry, chat::opening};
 use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
-/// 只開指定教室，不開 local-active：模擬 staging 的設定。
+/// 只開指定教室，不開 dynamic-experiment：模擬 staging 的設定。
 fn config(classrooms: Vec<Uuid>) -> socrates_chat_backend::config::Config {
     let mut c = test_config();
     c.exploration_active_classrooms = classrooms;
@@ -53,7 +53,7 @@ async fn only_new_conversations_in_listed_classrooms_become_dynamic(pool: PgPool
     let (mode, _) = state_row(&pool, &id)
         .await
         .expect("listed classroom is dynamic");
-    assert_eq!(mode, "local_active");
+    assert_eq!(mode, "dynamic");
 
     let other = test_app_with_config(
         pool.clone(),
@@ -414,7 +414,7 @@ fn dynamic_all_config() -> socrates_chat_backend::config::Config {
 }
 
 /// 個人練習（沒有教室）的對話，與 `start_conversation` 相同方式建立但不指定活動。
-/// 題目用 `seed_topic` 直接寫入：經 API 建立題目會呼叫 AI 產生維度，用掉 FakeAi 的腳本回覆。
+/// 題目用 `seed_topic` 直接寫入。
 async fn personal_practice_conversation(app: &axum::Router, a: &Actors) -> String {
     let topic = seed_topic("說謊可以嗎").await;
     let res = send(
@@ -442,12 +442,12 @@ async fn dynamic_all_makes_every_new_conversation_dynamic_including_personal_pra
     let (mode, _) = state_row(&pool, &in_classroom)
         .await
         .expect("classroom conversation is dynamic");
-    assert_eq!(mode, "local_active");
+    assert_eq!(mode, "dynamic");
     let personal = personal_practice_conversation(&app, &a).await;
     let (mode, _) = state_row(&pool, &personal)
         .await
         .expect("personal practice is dynamic too");
-    assert_eq!(mode, "local_active");
+    assert_eq!(mode, "dynamic");
 }
 
 /// 動態個人練習的一回合能正常串流，並更新探索狀態。

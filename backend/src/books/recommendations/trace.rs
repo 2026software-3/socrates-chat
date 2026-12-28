@@ -13,10 +13,13 @@ use uuid::Uuid;
 use super::{Edition, Recommendation, store};
 
 tokio::task_local! { static ACTIVE: RefCell<Option<Recorder>>; }
+tokio::task_local! { pub(super) static PROPOSAL_INDEX: usize; }
+
 struct Recorder {
     file: Option<File>,
     start: Instant,
     sequence: u64,
+    details: Vec<usize>,
 }
 
 fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
@@ -52,12 +55,12 @@ fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
         file: Some(options.open(path)?),
         start: Instant::now(),
         sequence: 0,
+        details: Vec::new(),
     })
 }
 
 /// Only allowlisted metadata is passed here; additionally mask recognized PII and bound strings.
-/// A whole UUID is an identifier, never personal data; masking it would drop run ids whose
-/// digit runs happen to look like a phone number.
+/// Whole UUIDs are not masked.
 fn sanitize(value: &mut Value) {
     match value {
         Value::String(s) if Uuid::try_parse(s).is_ok() => {}
@@ -80,6 +83,72 @@ pub(crate) fn enabled() -> bool {
     ACTIVE
         .try_with(|r| r.borrow().as_ref().is_some_and(|r| r.file.is_some()))
         .unwrap_or(false)
+}
+
+/// Durations may overlap. An unfinished provider request was dropped (e.g. outer timeout).
+pub(crate) struct Timer {
+    start: Option<Instant>,
+    name: &'static str,
+    provider: Option<&'static str>,
+    outcome: &'static str,
+}
+
+pub(crate) fn stage(name: &'static str) -> Timer {
+    Timer {
+        start: enabled().then(Instant::now),
+        name,
+        provider: None,
+        outcome: "cancelled",
+    }
+}
+
+impl Timer {
+    pub(crate) fn request(provider: &'static str, operation: &'static str) -> Self {
+        let mut timer = stage(operation);
+        timer.provider = Some(provider);
+        timer
+    }
+
+    pub(crate) fn finish(mut self, success: bool) {
+        self.outcome = if success { "ok" } else { "error" };
+    }
+}
+
+pub(super) fn register_proposals(count: usize) {
+    let _ = ACTIVE.try_with(|active| {
+        if let Some(r) = active.borrow_mut().as_mut() {
+            r.details.resize(count, 0);
+        }
+    });
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        if let Some(start) = self.start {
+            let ms = start.elapsed().as_millis();
+            if self.provider == Some("google_books")
+                && self.name == "detail"
+                && let Ok(i) = PROPOSAL_INDEX.try_with(|i| *i)
+            {
+                let _ = ACTIVE.try_with(|active| {
+                    if let Some(count) = active
+                        .borrow_mut()
+                        .as_mut()
+                        .and_then(|r| r.details.get_mut(i))
+                    {
+                        *count += 1;
+                    }
+                });
+            }
+            match self.provider {
+                Some(provider) => record(
+                    "provider_request",
+                    json!({"provider":provider,"operation":self.name,"proposal_index":PROPOSAL_INDEX.try_with(|i|*i).ok(),"duration_ms":ms,"outcome":self.outcome}),
+                ),
+                None => record("stage", json!({"name":self.name,"duration_ms":ms})),
+            }
+        }
+    }
 }
 
 pub(crate) fn record(event: &'static str, mut data: Value) {
@@ -116,6 +185,8 @@ pub(super) async fn scope(
     ACTIVE.scope(RefCell::new(recorder), async {
         record("run_start",json!({"schema_version":1,"conversation_id":id,"attempt":attempt,"rules_version":super::RULES_VERSION}));
         future.await;
+        let counts=ACTIVE.with(|a|a.borrow_mut().as_mut().map(|r|std::mem::take(&mut r.details)));
+        if let Some(counts)=counts {record("google_usage_by_proposal",json!({"detail_requests":counts}));}
         record("run_end",json!({}));
     }).await;
 }

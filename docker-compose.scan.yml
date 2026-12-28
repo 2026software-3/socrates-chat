@@ -90,7 +90,6 @@ services:
       - voice_models_scan:/models
       - ./docker/staging/fetch-voice-models.sh:/fetch-voice-models.sh:ro
 
-  # 刻意不 depends_on app：app 尚未就緒或重啟時代理仍維持存活並回停機頁（S-16）。
   proxy:
     image: vicanso/pingap:0.16.2
     command: ["pingap", "-c", "/opt/pingap/pingap.toml"]
@@ -107,10 +106,10 @@ services:
       - "127.0.0.1:${SCAN_PROXY_PORT:-3080}:80"
     networks:
       - edge
-    # 固定位址直接寫進 /etc/hosts，不查 Docker DNS：代理比 app 早啟動時，查不到的結果會被快取，app 就緒後仍有一段時間連不上（S-16）。
+    # 固定位址直接寫進 /etc/hosts（S-16）。
     extra_hosts:
       app: *app_ip
-    # 映像沒有 wget／curl，用 bash 內建的 TCP 連線打 /proxy-health
+    # 用 bash 內建的 TCP 連線打 /proxy-health
     healthcheck:
       test:
         - "CMD"

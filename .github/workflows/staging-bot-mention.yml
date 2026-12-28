@@ -1,7 +1,7 @@
 name: Staging bot mention
 
 # 透過在 PR 或衝突 issue 留言 @socrates-staging-sync[bot]（或 @socrates-staging-sync）觸發同步或發布 PR。
-# 為什麼放在 main：issue_comment 只會執行預設分支上的 workflow；權限檢查在 parse job 內完成後才進入 staging-sync environment。
+# 權限檢查在 parse job 內完成後才進入 staging-sync environment。
 on:
   issue_comment:
     types: [created]
@@ -118,7 +118,7 @@ jobs:
     name: Sync main into staging (mention)
     needs: parse
     if: needs.parse.outputs.action == 'sync' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
-    # 這個 environment 只用來保管私鑰，不是部署：不建立 deployment 紀錄，Deployments 頁才只剩真正的部署
+    # 這個 environment 只用來保管私鑰
     environment:
       name: staging-sync
       deployment: false
@@ -220,7 +220,7 @@ jobs:
     name: Open or recreate staging to production PR (mention)
     needs: parse
     if: needs.parse.outputs.action == 'promote' && github.ref == 'refs/heads/main' && vars.STAGING_SYNC_CLIENT_ID != ''
-    # 這個 environment 只用來保管私鑰，不是部署：不建立 deployment 紀錄，Deployments 頁才只剩真正的部署
+    # 這個 environment 只用來保管私鑰
     environment:
       name: staging-sync
       deployment: false

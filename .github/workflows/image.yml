@@ -74,11 +74,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         if: env.PUBLISH == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -107,7 +107,7 @@ jobs:
 
       - name: Build distroless image for smoke test
         if: steps.reuse.outputs.digest == ''
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -117,7 +117,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
-          # PR 只讀不寫：每個 PR 各存一份中間層會吃掉大半 cache 額度，而原始碼一改那些層就失效
+          # PR 只讀不寫
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
       # 之後只推送這個 ID，測試途中 tag 被移動也不會換掉要發布的映像
@@ -157,7 +157,6 @@ jobs:
           fi
 
           # 語音引擎要真的啟用：確認執行中的 app 行程已載入 ONNX Runtime。
-          # 只看 /ready 不夠，VOICE_VAD_MODEL 沒帶進容器時 app 一樣會就緒。
           app_pid=$(docker inspect -f '{{.State.Pid}}' "$(docker compose -f docker-compose.scan.yml ps -q app)")
           if ! sudo grep -q 'libonnxruntime\.so' "/proc/$app_pid/maps"; then
             echo "::error::app did not load ONNX Runtime; the voice engine is not enabled"
@@ -210,7 +209,7 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.scan.yml down -v
 
-      # 掃描器只拿到映像的 tar 檔，不給 Docker socket：它碰不到要發布的映像與登入資訊
+      # 掃描器只拿到映像的 tar 檔
       - name: Export the image for scanning
         env:
           IMAGE_ID: ${{ steps.tested.outputs.id }}
@@ -236,7 +235,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-      # 沿用的映像在建置時已擋過一次；之後才公布的漏洞只警告，不擋正式部署（要更新就在 staging 以 rebuild 重建）
+      # 沿用的映像：建置之後才公布的漏洞只警告，不擋正式部署（要更新就在 staging 以 rebuild 重建）
       - name: Fail on HIGH and CRITICAL vulnerabilities with a fix
         env:
           REUSED: ${{ steps.reuse.outputs.digest }}

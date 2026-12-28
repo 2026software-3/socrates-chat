@@ -21,10 +21,11 @@ import './dialogue.css'
 import type { RealtimeHost } from '@/features/chat/voice/realtime/use-realtime-voice'
 import { VoiceControls, type ReplayControl } from '@/features/chat/voice/voice-controls'
 import type { RecognitionSource } from '@/features/chat/voice/recognizer'
+import { LengthNote } from '@/components/vedute/length-note'
 import { errorText, useT } from '@/i18n'
+import { LIMITS, overLimit } from '@/lib/limits'
 import { ApiError } from '@/lib/api'
 
-const MAX_LENGTH = 4000
 
 export function ChatThread({
   opening,
@@ -93,9 +94,9 @@ export function ChatThread({
           ? 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 pb-3 lg:px-6 lg:py-5'
           : 'dialogue-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3.5 py-3 lg:px-6 lg:py-5'}
       >
-        <div className="dialogue-thread-messages flex flex-col gap-2">
+        <div className="dialogue-thread-messages flex flex-col gap-4">
           <div data-testid="opening" className="flex flex-col items-start">
-            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')}>
+            <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} guide="opening">
               <p className="whitespace-pre-wrap">{opening}</p>
             </DialogueBubble>
           </div>
@@ -169,7 +170,7 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
       className="flex flex-col items-start gap-1"
     >
       {/* 重播比照學生訊息的編輯鈕放在氣泡側邊，一直顯示，切換語音模式時版面不位移（2026-12-20） */}
-      <div className="flex max-w-full items-center gap-1">
+      <div className="flex w-full items-center gap-1">
         {hasText || (active && running) ? (
           <DialogueBubble speaker="socrates" label={t('chat.thread.ai')} currentLabel={current
             ? t(active ? 'chat.design.awaitingAnswer' : 'chat.end.unanswered') : undefined}>
@@ -182,12 +183,12 @@ function AiMessage({ id, active, replay, replayLocked, presentation, animateInk,
         {replay && hasText && !running && status === 'complete' ? (
           replay.playing === id ? (
             // 正在重播這則：同一個位置換成停止鈕，文字模式也停得掉（#1025）
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.stopSpeaking')} onClick={replay.stop}>
               <VolumeX aria-hidden />
             </VeduteButton>
           ) : (
             // 有回覆在串流、或語音對話正在進行時停用，舊訊息的重播不會打斷新回覆
-            <VeduteButton variant="icon" className="vedute-dialogue-edit shrink-0" aria-label={t('voice.replay')}
+            <VeduteButton variant="icon" className="vedute-dialogue-edit mt-6 shrink-0" aria-label={t('voice.replay')}
               disabled={replayLocked || replay.locked} onClick={() => replay.play(id, fullText)}>
               <Volume2 aria-hidden />
             </VeduteButton>
@@ -234,7 +235,7 @@ function PendingReply() {
   return (
     <Alert role="status">
       <AlertTitle>{t('chat.pending.title')}</AlertTitle>
-      <Button variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
+      <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => aui.thread().startRun({ parentId: lastUserId })}>
         <RefreshCw aria-hidden />
         {t('chat.thread.retry')}
       </Button>
@@ -267,18 +268,23 @@ function ChatComposer({
     return last?.role === 'assistant' && last.status?.type === 'incomplete' && last.status.reason === 'error'
   })
   const disabled = externalDisabled || lastFailed
+  const draft = useAuiState((s) => s.composer.text)
+  const tooLong = overLimit(draft, LIMITS.message)
+  const sendLocked = disabled || running || tooLong
   const inputProps = {
     'aria-label': t('chat.thread.inputLabel'),
     placeholder: t(running ? 'chat.design.replyPlaceholder' : 'chat.thread.placeholder'),
-    maxLength: MAX_LENGTH, rows: 1, disabled: disabled || running,
+    // 過長時 Enter 也不送出；內容保留給學生縮短
+    submitMode: tooLong ? 'none' as const : undefined, 'aria-invalid': tooLong || undefined, rows: 1, disabled: disabled || running,
   }
   return (
-    <ComposerPrimitive.Root className="flex flex-col gap-2">
+    <ComposerPrimitive.Root data-guide="composer" className="flex flex-col gap-2">
       {lastFailed ? (
         <p role="status" className="text-muted-foreground w-full text-sm">
           {t('chat.thread.retryFirst')}
         </p>
       ) : null}
+      <LengthNote value={draft} limit={LIMITS.message} />
       <VoiceControls
         language={language}
         onSource={onVoiceSource}
@@ -290,8 +296,8 @@ function ChatComposer({
         textComposer={{
           input: <DialogueInput><ComposerPrimitive.Input {...inputProps} /></DialogueInput>,
           sendButton: <ComposerPrimitive.Send asChild>
-            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={disabled || running ? '' : undefined}
-              {...(disabled || running ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
+            <VeduteButton variant="icon" type="submit" className="vedute-dialogue-send" aria-label={t('chat.thread.send')} data-locked={sendLocked ? '' : undefined}
+              {...(sendLocked ? { disabled: true } : {})}><ArrowUp aria-hidden /></VeduteButton>
           </ComposerPrimitive.Send>,
         }}
       />

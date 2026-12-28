@@ -26,6 +26,11 @@ npm run test:e2e        # Playwright：點擊測試、截圖、axe（本機瀏�
 npm run test:e2e:linux  # 同上，但在官方 Playwright Docker image 裡跑（與 CI 相同，比對進版控的基準截圖）
 ```
 
+啟動開發伺服器後，可直接開啟 [Vedute 元件總覽](http://localhost:5173/__design)，免登入。
+頁面使用合成資料，切換預覽角色或操作殼層連結只會改變示例。執行
+`npm run test:e2e:linux -- vedute-components` 比對三種寬度的基準截圖。
+正式建置若包含 `/__design` 路徑或 `src/design/` 模組，Vite 會讓建置失敗。
+
 後端 API 說明見 [`docs/api/api-reference.md`](../docs/api/api-reference.md)。
 
 ## 目錄慣例

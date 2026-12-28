@@ -15,10 +15,9 @@ use crate::{
 };
 
 /// 每個來源 IP 一次最多可連續送出幾個登入請求。
-/// 刻意不低於一個班的人數：校園 NAT 後整班同時登入不能被誤擋。
 pub const DEFAULT_BURST: u32 = 60;
 /// 額度回補的間隔。登入每次都要做一次 Argon2 雜湊，持續的洪水主要耗 CPU，
-/// 所以收緊的是持續速率而不是瞬間額度。
+/// 所以收緊持續速率。
 pub const DEFAULT_REPLENISH: Duration = Duration::from_secs(3);
 const CLEANUP_EVERY: Duration = Duration::from_secs(60);
 

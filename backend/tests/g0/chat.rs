@@ -100,8 +100,33 @@ async fn student_starts_conversation_from_published_activity(pool: PgPool) {
     let c = json_body(res).await;
     assert_eq!(c["title"], "電車難題");
     assert_eq!(c["status"], "active");
-    assert_eq!(c["stage"], 1);
     assert_eq!(c["turn_count"], 0);
+}
+
+#[sqlx::test]
+async fn conversation_responses_omit_the_internal_stage(pool: PgPool) {
+    let app = test_app(pool);
+    let a = seed_actors(&app).await;
+    let act = published_activity(&app, &a.teacher, &a.classroom).await;
+    let res = send(
+        &app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"activity_id": act})),
+        ),
+    )
+    .await;
+    let created = json_body(res).await;
+    let id = created["id"].as_str().unwrap();
+    let detail_path = format!("/api/conversations/{id}");
+    let detail = json_body(send(&app, get(&detail_path, Some(&a.student))).await).await;
+    let list = json_body(send(&app, get("/api/conversations", Some(&a.student))).await).await;
+    for conversation in [&created, &detail, &list["items"][0]] {
+        assert_eq!(conversation["id"], id);
+        assert!(conversation.get("stage").is_none(), "{conversation}");
+    }
 }
 
 #[sqlx::test]

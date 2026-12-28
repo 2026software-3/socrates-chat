@@ -94,13 +94,14 @@ commit 前跑 fmt、clippy 與改到部分的測試（例如 `cargo test --test 
 3. **最小實作。** 只加入讓測試通過所需的程式，再在本 Issue 範圍內整理。
 4. **測試不能靠時間。** 後端測試（`backend/tests` 的整合測試與 `backend/src` 的單元測試）不用固定睡眠、耗時斷言、連線池取用計數，也不用不到 1 秒的逾時去等預期成功的結果；改等明確事件或輪詢實際結果（`backend/tests/common/mod.rs` 的 `wait_until_*`），預期成功的路徑逾時留足餘裕。CI 的 `Test flake lint` 會擋，規則見 `scripts/test-flake-lint/README.md`。
 5. **AI 行為測試。** 使用固定情境與行為評分準則，例如是否追問理由、是否避免代答、是否恰當收斂；不要求輸出逐字相同。需記錄提示或規則版本。
-6. **改動聚焦在該 Issue。** 為了完成它而需要的重構可以一起做；無關的問題記在 PR 或另開 PR，不混在一起。
+6. **被糾正過的寫法不要再寫。** 審查、事後修正或需求方指出過的錯誤寫法收在 `scripts/pattern-lint/`（後端、workflow、Dockerfile）、`frontend/scripts/frontend-lint/corrected.mjs`（前端）與 `backend/clippy.toml`，CI 會擋，照錯誤訊息的寫法修正。之後再有寫法被糾正、而且能從程式碼看出來時，在同一個 PR 加上規則與測試；做法見 `scripts/pattern-lint/README.md`。
+7. **改動聚焦在該 Issue。** 為了完成它而需要的重構可以一起做；無關的問題記在 PR 或另開 PR，不混在一起。
 
 ## 前端與設計
 
 前端改動（`frontend/`）在上述流程之外，再遵守以下規則。工具安裝、Figma MCP 與指令範本見 [`docs/guides/agent-setup.md`](docs/guides/agent-setup.md)。
 
-- **設計依據分工**（[`DESIGN.md`](DESIGN.md)「設計依據分工」）：版面、文字樣式、元件與狀態、各頁內容、RWD 看 `DESIGN.md`＋Figma（文字規則以 DESIGN.md 為準，畫面以 Figma 為準）；動畫與材質看 HTML 原型（[入口](prototypes/b-roman-forum/vedute.html)、[內頁](prototypes/c-interior/index.html)），數值直接從原型取。載入狀態一律用 skeleton，AI 回覆用思考中閃光＋逐字產出。幾份之間不一致時先照上述分工選一份實作，在 PR 標「待設計確認」並列出差異，由設計負責人定案。
+- **設計依據分工**（[`DESIGN.md`](DESIGN.md)「設計依據分工」）：版面、文字樣式、元件與狀態、各頁內容、RWD 看 `DESIGN.md`＋Figma（文字規則以 DESIGN.md 為準，畫面以 Figma 為準）；動畫與材質看 HTML 原型（[入口](prototypes/e-entry/11-agora/index.html)、[內頁](prototypes/c-interior/index.html)），數值直接從原型取。載入狀態一律用 skeleton，AI 回覆用思考中閃光＋逐字產出。幾份之間不一致時先照上述分工選一份實作，在 PR 標「待設計確認」並列出差異，由設計負責人定案。
 - **Figma**：檔案 `zW14xVQcXF8S5rQuD6YzDM`，用 Figma MCP 讀指定節點與變數，不要看截圖猜樣式。路由、功能目錄、測試與節點的對照見 [`docs/design/figma-map.md`](docs/design/figma-map.md)（由 `scripts/figma-map/` 產生，不要手改）。
 - **只用 token 與 Vedute 元件**：顏色、字級、間距只用 `frontend/src/styles/tokens.css` 的 token 與 `type-*` 文字樣式；功能頁只用 `src/components/vedute/` 的元件。不寫原始色碼、任意值（如 `text-[13px]`、`bg-[#...]`），不手改 `src/components/ui/`（shadcn 產生的程式碼）。這些規則由 `npm run lint` 裡的設計 lint（`frontend/scripts/design-lint.ts`）檢查，照錯誤訊息的寫法修正；`design-lint-allowlist.json` 只能縮小，不要加條目。
 - **驗收清單**（PR 範本有對應勾選）：

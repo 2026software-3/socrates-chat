@@ -23,6 +23,22 @@ fn keys(proposal: &Proposal) -> (String, String) {
 
 // Query the indexed titles using legacy spellings. Keep the entire subtitle.
 fn title_variants(title: &str) -> Vec<String> {
+    // Match legacy keys in either width, without dropping the edition label.
+    let mut variants = colon_variants(title);
+    if title.contains(['(', '（', ')', '）']) {
+        for (left, right) in [("(", ")"), ("（", "）")] {
+            let variant = title.replace(['(', '（'], left).replace([')', '）'], right);
+            if variant != title {
+                variants.extend(colon_variants(&variant));
+            }
+        }
+    }
+    variants.sort_unstable();
+    variants.dedup();
+    variants
+}
+
+fn colon_variants(title: &str) -> Vec<String> {
     let Some((main, sub)) = title.split_once([':', '：']) else {
         return vec![title.to_owned()];
     };
@@ -42,7 +58,10 @@ fn title_variants(title: &str) -> Vec<String> {
 }
 
 fn author_key(name: &str) -> String {
-    name.replace(['・', '．', '‧', '•'], "·")
+    name.replace('’', "'")
+        .replace('（', "(")
+        .replace('）', ")")
+        .replace(['・', '．', '‧', '•'], "·")
         .split('·')
         .map(str::trim)
         .collect::<Vec<_>>()
@@ -63,6 +82,10 @@ pub(super) fn attested_latin_author(verified: &str, api: &str) -> bool {
         .is_some_and(|(_, latin)| latin == normalize(api))
 }
 
+pub(super) fn local_credit(name: &str) -> Option<&str> {
+    bilingual_name(name).map(|(local, _)| local)
+}
+
 fn bilingual_name(stored: &str) -> Option<(&str, &str)> {
     let (local, latin) = stored.strip_suffix([')', '）'])?.split_once(['(', '（'])?;
     bilingual_parts(local, latin)
@@ -74,7 +97,7 @@ fn bilingual_parts<'a>(local: &'a str, latin: &'a str) -> Option<(&'a str, &'a s
     (local.chars().any(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
         && local
             .chars()
-            .all(|c| matches!(c, '\u{3400}'..='\u{9fff}' | '·' | ' '))
+            .all(|c| matches!(c, '\u{3400}'..='\u{9fff}' | '·' | '・' | '•' | '．' | ' '))
         && latin.split_whitespace().count() >= 2
         && latin
             .chars()
@@ -146,6 +169,67 @@ fn edition_author(names: &str, query: &str) -> bool {
     false
 }
 
+// Keep normalized, full public credits attached to this particular edition.
+// Legacy rows still support direct lookup from their saved bibliographic fields.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AuthorAlias {
+    edition: String,
+    names: [String; 2],
+}
+
+fn confirmed_aliases(
+    resolution: &Resolution,
+    editions: &[RecommendationEdition],
+) -> Vec<AuthorAlias> {
+    let mut result = Vec::new();
+    for edition in editions {
+        let book = &edition.book;
+        let credit = author_key(&normalize(book.authors.as_deref().unwrap_or_default()));
+        let verified = author_key(&normalize(&resolution.proposal.author));
+        let pair = bilingual_name(&credit)
+            .or_else(|| {
+                credit
+                    .split_once([';', '；', ',', '，'])
+                    .and_then(|(a, b)| bilingual_parts(a, b))
+            })
+            .or_else(|| {
+                // Separate sources may attest one name each. Never manufacture
+                // an alias from an unverified proposal or from a surname.
+                resolution.evidence.as_ref()?;
+                bilingual_name(&verified)
+                    .or_else(|| bilingual_parts(&verified, &credit))
+                    .or_else(|| bilingual_parts(&credit, &verified))
+            });
+        if let Some((local, latin)) = pair
+            && local
+                .chars()
+                .filter(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+                .count()
+                >= 3
+            && !["译", "编者", "主编", "绘者"]
+                .iter()
+                .any(|role| local.contains(role))
+            && [local, latin].iter().all(|name| {
+                Proposal {
+                    title: book.title.clone(),
+                    author: (*name).to_owned(),
+                    ..Default::default()
+                }
+                .query()
+                .is_ok()
+            })
+        {
+            for key in crate::books::verifications::edition_keys(std::slice::from_ref(edition)) {
+                result.push(AuthorAlias {
+                    edition: key,
+                    names: [local.to_owned(), latin.to_owned()],
+                });
+            }
+        }
+    }
+    result
+}
+
 #[derive(sqlx::FromRow)]
 struct StoredIdentity {
     title_key: String,
@@ -154,6 +238,8 @@ struct StoredIdentity {
     verified_author_key: String,
     conflicted: bool,
     identities: Vec<String>,
+    #[sqlx(json)]
+    author_aliases: Vec<AuthorAlias>,
     #[sqlx(flatten)]
     entry: Identity,
 }
@@ -163,9 +249,13 @@ pub(super) async fn find(
     language: &str,
     proposal: &Proposal,
 ) -> Result<Option<Identity>, sqlx::Error> {
+    let _lookup = super::trace::stage("knowledge_read");
     let (title, author) = keys(proposal);
     let titles = title_variants(&title);
     let author = author_key(&author);
+    // A missing subtitle is a lookup hint only. Never erase two
+    // different subtitles or infer an author from a surname.
+    let main = title.split([':', '：']).next().unwrap_or_default().trim();
     let mut aliases = titles.clone();
     aliases.extend(titles.iter().map(hanconv::s2t));
     // Preserve the source spelling too. A traditional-to-simplified round
@@ -179,19 +269,25 @@ pub(super) async fn find(
     aliases.extend(title_variants(&spelling));
     let rows = sqlx::query_as::<_, StoredIdentity>(
         "SELECT title_key,author_key,verified_title_key,verified_author_key,conflicted,
-                identities,name,editions FROM external_book_knowledge
-         WHERE language=$2 AND (title_key=ANY($1) OR verified_title_key=ANY($1) OR edition_titles && $3)
+                identities,name,editions,coalesce(name->'author_aliases','[]'::jsonb) AS author_aliases FROM external_book_knowledge
+         WHERE language=$2 AND (title_key=ANY($1) OR verified_title_key=ANY($1) OR edition_titles && $3
+            OR btrim(split_part(replace(verified_title_key,'：',':'),':',1))=$4)
          ORDER BY verified_at DESC, title_key, author_key",
     )
     .bind(&titles)
     .bind(language)
     .bind(aliases)
+    .bind(main)
     .fetch_all(pool)
     .await?;
     let mut found: Option<StoredIdentity> = None;
     for mut row in rows {
         let original = titles.contains(&row.title_key);
         let verified = titles.contains(&row.verified_title_key);
+        let omitted_subtitle = !verified
+            && (title.contains([':', '：']) != row.verified_title_key.contains([':', '：']))
+            && super::selection::title_matches(&title, &row.verified_title_key)
+            && !super::selection::derivative(&title, &row.verified_title_key);
         let known_author = author_match(&row.verified_author_key, &author);
         let direct = original && author_match(&row.author_key, &author) || verified && known_author;
         if !direct
@@ -205,12 +301,29 @@ pub(super) async fn find(
         // that actually attest this spelling, even for multi-edition records.
         row.entry.editions.retain(|edition| {
             let book = &edition.book;
-            let alias = (original || verified || titles.contains(&normalize(&book.title)))
-                && (known_author
-                    || book
-                        .authors
-                        .as_deref()
-                        .is_some_and(|names| edition_author(names, &author)));
+            let partial = omitted_subtitle
+                && super::selection::title_matches(&proposal.title, &book.title)
+                && !super::selection::derivative(&proposal.title, &book.title)
+                && (author.split_whitespace().count() >= 2
+                    || author
+                        .chars()
+                        .filter(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+                        .count()
+                        >= 3);
+            let alias =
+                (original || verified || partial || titles.contains(&normalize(&book.title)))
+                    && (known_author
+                        || row.author_aliases.iter().any(|alias| {
+                            alias.names.contains(&author)
+                                && crate::books::verifications::edition_keys(std::slice::from_ref(
+                                    edition,
+                                ))
+                                .contains(&alias.edition)
+                        })
+                        || book
+                            .authors
+                            .as_deref()
+                            .is_some_and(|names| edition_author(names, &author)));
             (direct || alias)
                 && matches!(book.source.as_str(), "Google Books" | "Open Library")
                 && !book.source_id.trim().is_empty()
@@ -256,12 +369,19 @@ pub(super) async fn remember(
 ) -> Result<(), sqlx::Error> {
     let (title, author) = keys(proposal);
     let (verified_title, verified_author) = keys(&resolution.proposal);
+    let aliases = confirmed_aliases(resolution, editions);
     sqlx::query(
         "INSERT INTO external_book_knowledge
         (title_key,author_key,verified_title_key,verified_author_key,language,name,editions,identities)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (title_key,author_key,language) DO UPDATE SET conflicted=true
-        WHERE NOT (external_book_knowledge.identities && EXCLUDED.identities)",
+        VALUES ($1,$2,$3,$4,$5,$6::jsonb || jsonb_build_object('author_aliases',$9::jsonb),$7,$8)
+        ON CONFLICT (title_key,author_key,language) DO UPDATE SET
+            conflicted = external_book_knowledge.conflicted OR NOT (external_book_knowledge.identities && EXCLUDED.identities),
+            name = CASE WHEN external_book_knowledge.identities && EXCLUDED.identities THEN
+                jsonb_set(external_book_knowledge.name,'{author_aliases}',
+                    (SELECT COALESCE(jsonb_agg(DISTINCT a),'[]'::jsonb)
+                       FROM jsonb_array_elements(COALESCE(external_book_knowledge.name->'author_aliases','[]'::jsonb)
+                            || (EXCLUDED.name->'author_aliases')) AS a))
+                ELSE external_book_knowledge.name END",
     )
     .bind(title)
     .bind(author)
@@ -271,6 +391,7 @@ pub(super) async fn remember(
     .bind(Json(resolution.shared_name()))
     .bind(Json(editions))
     .bind(crate::books::verifications::edition_keys(editions))
+    .bind(Json(aliases))
     .execute(pool)
     .await?;
     Ok(())
@@ -308,10 +429,12 @@ mod tests {
         let original = Proposal {
             title: "正義：合成討論".into(),
             author: "合成作者".into(),
+            ..Default::default()
         };
         let verified = Proposal {
             title: "正義: 合成討論【台灣新版】".into(),
             author: "合成作者, Synthetic Author".into(),
+            ..Default::default()
         };
         let edition = RecommendationEdition {
             work_id: None,
@@ -350,6 +473,7 @@ mod tests {
         let proposal = Proposal {
             title: "正義".into(),
             author: "合成作者".into(),
+            ..Default::default()
         };
         let edition = |id: &str, name: &str| RecommendationEdition {
             work_id: None,
@@ -377,6 +501,7 @@ mod tests {
         let mut query = Proposal {
             title: "正義: 版本1".into(),
             author: "Second Author".into(),
+            ..Default::default()
         };
         assert!(find(&pool, "zh-TW", &query).await.unwrap().is_none());
         query.author = "First Author".into();
@@ -390,6 +515,7 @@ mod tests {
         let original = Proposal {
             title: "正義：一場思辨之旅".into(),
             author: "邁可・桑德爾（Michael J. Sandel）".into(),
+            ..Default::default()
         };
         let edition = RecommendationEdition {
             work_id: None,
@@ -417,14 +543,29 @@ mod tests {
         let mut q = Proposal {
             title: "《正義: 一場思辨之旅》".into(),
             author: String::new(),
+            ..Default::default()
         };
-        for author in ["邁可．桑德爾", "迈可·桑德尔", "Michael J. Sandel"] {
+        for author in [
+            "邁可．桑德爾",
+            "迈可·桑德尔",
+            "Michael J. Sandel",
+            "邁可・桑德爾(Michael J. Sandel)",
+        ] {
             q.author = author.into();
             assert!(
                 find(&pool, "zh-TW", &q).await.unwrap().is_some(),
                 "{author}"
             );
         }
+        let mut short = q.clone();
+        short.title = "正義".into();
+        short.author = "Michael J. Sandel".into();
+        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_some());
+        short.author = "Sandel".into();
+        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
+        short.author = "Michael J. Sandel".into();
+        short.title = "正義：另一個副標".into();
+        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
         for author in ["桑德爾", "Sandel", "另一位作者"] {
             q.author = author.into();
             assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
@@ -442,6 +583,8 @@ mod tests {
         .await
         .unwrap();
         assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
+        short.title = "正義".into();
+        assert!(find(&pool, "zh-TW", &short).await.unwrap().is_none());
         q.title = "正義：別的作品".into();
         assert!(find(&pool, "zh-TW", &q).await.unwrap().is_none());
     }
@@ -451,6 +594,7 @@ mod tests {
         let proposal = Proposal {
             title: "《正義》".into(),
             author: "A B".into(),
+            ..Default::default()
         };
         let res = Resolution::original(proposal.clone());
         let edition = |isbn: &str| RecommendationEdition {
@@ -470,9 +614,27 @@ mod tests {
         remember(&pool, "zh-TW", &proposal, &res, &[edition("9780306406157")])
             .await
             .unwrap();
+        let mut alternate = proposal.clone();
+        alternate.title = "正義（第二版）".into();
+        let mut revised = edition("9780140449334");
+        revised.book.title = alternate.title.clone();
+        remember(
+            &pool,
+            "zh-TW",
+            &alternate,
+            &Resolution::original(alternate.clone()),
+            &[revised],
+        )
+        .await
+        .unwrap();
+        alternate.title = "正義(第二版)".into();
+        assert!(find(&pool, "zh-TW", &alternate).await.unwrap().is_some());
+        alternate.title = "正義(第三版)".into();
+        assert!(find(&pool, "zh-TW", &alternate).await.unwrap().is_none());
         let mut other = Proposal {
             title: "正义".into(),
             author: "a  b".into(),
+            ..Default::default()
         };
         assert!(find(&pool, "zh-TW", &other).await.unwrap().is_some());
         assert!(find(&pool, "es", &other).await.unwrap().is_none());

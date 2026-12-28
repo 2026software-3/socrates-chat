@@ -46,6 +46,8 @@ describe('app shell', () => {
     renderApp(null, { route: '/' })
     expect(await screen.findByRole('heading', { name: '尚未開通' })).toBeInTheDocument()
     expect(screen.getByText('目前登入的帳號：outsider@example.com')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByText('蘇格拉底・教室')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('combobox', { name: '語言' })).toHaveValue('zh-TW')
     expect(screen.queryByRole('navigation', { name: '主導覽' })).not.toBeInTheDocument()
   })
 
@@ -132,7 +134,7 @@ describe('app shell', () => {
     expect(within(nav).getByRole('link', { name: /個人練習/ })).toHaveAttribute('href', '/practice')
     expect(within(nav).getByRole('link', { name: /我的對話/ })).toHaveAttribute('href', '/conversations')
     expect(within(nav).getByRole('link', { name: /點數與任務/ })).toHaveAttribute('href', '/tasks')
-    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/parts')
+    expect(within(nav).getByRole('link', { name: /我的蘇格拉底/ })).toHaveAttribute('href', '/companion')
     expect(within(nav).getByRole('link', { name: /個人檔案/ })).toHaveAttribute('href', '/account')
     expect(within(nav).queryByRole('link', { name: /學生帳號/ })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: /教師管理/ })).not.toBeInTheDocument()

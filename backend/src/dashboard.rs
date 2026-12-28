@@ -30,7 +30,6 @@ pub(crate) struct RecentRow {
     title: String,
     title_pending: bool,
     ended_at: Option<DateTime<Utc>>,
-    stage: i16,
     turn_count: i32,
     stance: Option<String>,
     /// 學生最終主張的一句短句（AI 寫的，暫定）
@@ -102,7 +101,7 @@ pub(crate) async fn personal(
             "SELECT c.id AS conversation_id,
                     COALESCE(t.translations -> ($2::text) ->> 'title', c.title) AS title,
                     ($2 <> 'zh-TW' AND t.id IS NOT NULL AND t.translations -> ($2::text) ->> 'title' IS NULL) AS title_pending,
-                    c.ended_at, c.stage, c.turn_count,
+                    c.ended_at, c.turn_count,
                     s.stance, s.claim
              FROM summaries s JOIN conversations c ON c.id = s.conversation_id
              LEFT JOIN topics t ON t.id = c.topic_id

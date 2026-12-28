@@ -6,7 +6,8 @@ use axum::{
     routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgPool};
+use uuid::Uuid;
 
 use crate::{
     AppState, achievements,
@@ -27,7 +28,7 @@ pub fn routes() -> Router<AppState> {
 /// 同類排序為 1 的部件免費，所有學生預設擁有；不寫帳本，所以不算解鎖（S-07.1）。
 const FREE_SORT_ORDER: i32 = 1;
 
-#[derive(Clone, Copy, Debug, sqlx::Type, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub(crate) enum PartCategory {
@@ -54,8 +55,8 @@ pub(crate) struct Part {
 #[derive(FromRow, Serialize, utoipa::ToSchema)]
 pub(crate) struct PartView {
     /// 前端以識別碼對應縮圖與 3D 部件
-    id: String,
-    category: PartCategory,
+    pub(crate) id: String,
+    pub(crate) category: PartCategory,
     /// 同類中的固定順序，從 1 開始；1 是所有學生預設擁有的免費部件
     sort_order: i32,
     name_zh_tw: String,
@@ -63,12 +64,16 @@ pub(crate) struct PartView {
     name_es: String,
     price: i32,
     enabled: bool,
-    owned: bool,
+    pub(crate) owned: bool,
 }
+
+/// 部件價格上限（點）。
+const MAX_PART_PRICE: i32 = 10_000;
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PartUpdate {
+    #[schema(minimum = 0, maximum = 10000)]
     price: i32,
     enabled: bool,
 }
@@ -81,30 +86,32 @@ pub(crate) struct PurchaseRequest {
     expected_price: i32,
 }
 
+/// 全部部件與這位學生是否擁有，含已停用的；擁有的判定只寫在這裡。
+pub(crate) async fn parts_for(pool: &PgPool, user_id: Uuid) -> Result<Vec<PartView>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.*, p.sort_order=$2 OR EXISTS (
+             SELECT 1 FROM point_ledger l WHERE l.user_id=$1 AND l.source_type='purchase' AND l.source_id=p.id
+         ) AS owned
+         FROM store_parts p
+         ORDER BY array_position(ARRAY['clothes', 'shoes', 'accessory', 'hat'], category), sort_order",
+    )
+    .bind(user_id)
+    .bind(FREE_SORT_ORDER)
+    .fetch_all(pool)
+    .await
+}
+
 #[utoipa::path(get, path = "/api/parts", tag = "parts", summary = "可兌換及已擁有的部件", description = "依類別（衣服、鞋子、配件、帽子）與同類排序列出。每類第一件免費，所有學生預設擁有。", responses((status = 200, body = [PartView])))]
 pub(crate) async fn list(
     RequireStudent(cu): RequireStudent,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<PartView>>, ApiError> {
-    let rows = sqlx::query_as(
-        "SELECT * FROM (
-             SELECT p.*, p.sort_order=$2 OR EXISTS (
-                 SELECT 1 FROM point_ledger l WHERE l.user_id=$1 AND l.source_type='purchase' AND l.source_id=p.id
-             ) AS owned
-             FROM store_parts p
-         ) p
-         WHERE enabled OR owned
-         ORDER BY array_position(ARRAY['clothes', 'shoes', 'accessory', 'hat'], category), sort_order",
-    )
-    .bind(cu.user.id)
-    .bind(FREE_SORT_ORDER)
-    .fetch_all(&state.pool)
-    .await?;
+    let mut rows = parts_for(&state.pool, cu.user.id).await?;
+    rows.retain(|part| part.enabled || part.owned);
     Ok(Json(rows))
 }
 
-/// 只有本文是空的才算沒有確認價格。不用 `Option<Json<_>>`：
-/// 它在缺少 Content-Type 時會略過本文，照新價格扣點。
+/// 只有本文是空的才算沒有確認價格。
 fn confirmed_price(body: &[u8]) -> Result<Option<i32>, ApiError> {
     if body.is_empty() {
         return Ok(None);
@@ -199,15 +206,18 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     Json(body): Json<PartUpdate>,
 ) -> Result<Json<Part>, ApiError> {
-    if body.price < 0 {
-        return Err(ApiError::bad_request("invalid_request", "價格不可為負"));
-    }
     let mut tx = state.pool.begin().await?;
     let old: Part = sqlx::query_as("SELECT * FROM store_parts WHERE id=$1 FOR UPDATE")
         .bind(&id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    if body.price != old.price && !(0..=MAX_PART_PRICE).contains(&body.price) {
+        return Err(ApiError::bad_request(
+            "invalid_part_price",
+            "價格必須介於 0 到 10,000",
+        ));
+    }
     let new: Part =
         sqlx::query_as("UPDATE store_parts SET price=$2, enabled=$3 WHERE id=$1 RETURNING *")
             .bind(&id)

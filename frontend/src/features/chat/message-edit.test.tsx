@@ -22,7 +22,7 @@ function sse(...frames: string[]) {
 }
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
 const doneFrame = (over: Partial<StreamDone> = {}) =>
-  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'clarify', stage: 1, suggest_end: false, ...over })}\n\n`
+  `event: done\ndata: ${JSON.stringify({ message_id: 'ai-new', question_type: 'clarify', suggest_end: false, ...over })}\n\n`
 const errorFrame = (code: string) => `event: error\ndata: ${JSON.stringify({ code })}\n\n`
 const editedFrame = (id: string, content: string) =>
   `event: message\ndata: ${JSON.stringify({ ...makeMessage({ id, content }), auto_ended: false })}\n\n`
@@ -160,6 +160,19 @@ describe('message edit: edit mode', () => {
     expect(screen.queryByText('改到一半')).not.toBeInTheDocument()
     expect(screen.getByText('第二個追問')).toBeInTheDocument()
     expect(calls).toHaveLength(0)
+  })
+
+  it('does not send an edit over 4000 characters', async () => {
+    mockDetail(makeDetail({}, history))
+    const calls = mockEdit()
+    renderPage()
+    const input = await startEditing('第一個回答')
+    await userEvent.clear(input)
+    await userEvent.paste('字'.repeat(4001))
+    expect(screen.getByText('目前 4001 字，最多 4000 字，請縮短後再送出。')).toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    expect(calls).toHaveLength(0)
+    expect(input).toHaveValue('字'.repeat(4001))
   })
 
   it('Escape also cancels editing', async () => {

@@ -2,12 +2,12 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use futures_util::{FutureExt, future::BoxFuture};
 use openidconnect::core::{CoreClient, CoreProviderMetadata, CoreResponseType};
-use openidconnect::reqwest;
 use openidconnect::{
-    AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet,
-    EndpointNotSet, EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    RedirectUrl, Scope, TokenResponse,
+    AsyncHttpClient, AuthenticationFlow, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
+    EndpointMaybeSet, EndpointNotSet, EndpointSet, HttpClientError, HttpRequest, HttpResponse,
+    IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenResponse,
 };
 use openidconnect::{ClaimsVerificationError, DiscoveryError};
 
@@ -59,6 +59,28 @@ type GoogleClient = CoreClient<
     EndpointMaybeSet,
 >;
 
+/// openidconnect 內建的轉接只支援 reqwest 0.12，所以自行轉到本專案的 reqwest。
+struct OidcHttp(reqwest::Client);
+
+impl<'c> AsyncHttpClient<'c> for OidcHttp {
+    type Error = HttpClientError<reqwest::Error>;
+    type Future = BoxFuture<'c, Result<HttpResponse, Self::Error>>;
+
+    fn call(&'c self, request: HttpRequest) -> Self::Future {
+        async move {
+            let request = request.try_into().map_err(Box::new)?;
+            let response = self.0.execute(request).await.map_err(Box::new)?;
+            let (status, headers) = (response.status(), response.headers().clone());
+            let body = response.bytes().await.map_err(Box::new)?;
+            let mut converted = HttpResponse::new(body.into());
+            *converted.status_mut() = status;
+            *converted.headers_mut() = headers;
+            Ok(converted)
+        }
+        .boxed()
+    }
+}
+
 /// Google 登入。OIDC discovery 延到第一次使用時才做，Google 暫時連不上不會擋住服務啟動；
 /// Google 輪替簽章金鑰後，驗章失敗時重新抓取。
 pub struct GoogleIdentity {
@@ -66,7 +88,7 @@ pub struct GoogleIdentity {
     client_id: ClientId,
     client_secret: ClientSecret,
     redirect_url: RedirectUrl,
-    http: reqwest::Client,
+    http: OidcHttp,
     cached: RwLock<Option<Arc<GoogleClient>>>,
     /// 同時間只讓一個 discovery 進行；值是上次失敗的時間。
     discovery: tokio::sync::Mutex<Option<Instant>>,
@@ -80,7 +102,6 @@ impl GoogleIdentity {
         client_secret: &str,
         redirect_url: &str,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        // 不跟隨轉址，避免 SSRF
         let http = reqwest::ClientBuilder::new()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)
@@ -90,7 +111,7 @@ impl GoogleIdentity {
             client_id: ClientId::new(client_id.to_string()),
             client_secret: ClientSecret::new(client_secret.to_string()),
             redirect_url: RedirectUrl::new(redirect_url.to_string())?,
-            http,
+            http: OidcHttp(http),
             cached: RwLock::default(),
             discovery: Default::default(),
             cooldown: DISCOVERY_COOLDOWN,
@@ -398,7 +419,7 @@ mod tests {
                 client_secret: ClientSecret::new(client_secret.clone()),
                 redirect_url: RedirectUrl::new("https://app.test/api/auth/google/callback".into())
                     .unwrap(),
-                http,
+                http: OidcHttp(http),
                 cached: RwLock::new(Some(Arc::new(client))),
                 discovery: Default::default(),
                 cooldown: DISCOVERY_COOLDOWN,
@@ -650,7 +671,7 @@ mod tests {
         )
         .unwrap();
         provider.issuer = IssuerUrl::new(issuer.url.clone()).unwrap();
-        provider.http = reqwest::ClientBuilder::new().no_proxy().build().unwrap();
+        provider.http = OidcHttp(reqwest::ClientBuilder::new().no_proxy().build().unwrap());
         provider.cooldown = cooldown;
         provider
     }

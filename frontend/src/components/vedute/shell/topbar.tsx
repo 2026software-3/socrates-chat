@@ -2,11 +2,13 @@ import { useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, Menu } from 'lucide-react'
 import { Button } from '@/components/vedute/button'
+import { PointsBalance } from '@/components/vedute/points-balance'
 import { useI18n } from '@/i18n'
 import type { Lang } from '@/i18n/define'
 import type { Me } from '@/lib/types'
+import { SCHOOL, sites } from '../entry/plan'
 import { AccountMenu } from './account-menu'
-import { BUILDINGS, ROLE_HOME, type ShellArea, type ShellRole } from './areas'
+import { ROLE_HOME, type ShellArea, type ShellRole } from './areas'
 import { CarvedInscription } from './carved-inscription'
 
 export type TopbarProps = {
@@ -45,11 +47,11 @@ export function Topbar({
 
   const name = me.display_name ?? me.email ?? ''
   const initial = [...name][0]?.toUpperCase() ?? '?'
-  const building = area ? BUILDINGS[area.building] : undefined
+  const building = area ? sites[area.building] : undefined
   const areaLabel = area ? t(area.labelKey) : ''
 
   return (
-    <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-ink bg-paper px-4 md:px-6">
+    <header data-guide-shell="top" className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-ink bg-paper px-4 md:px-6">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
         <Button
           ref={menuButtonRef}
@@ -68,8 +70,8 @@ export function Topbar({
           className="hidden items-baseline gap-2.5 text-ink no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk md:inline-flex"
         >
           <span className="type-h3 whitespace-nowrap">{t('shell.brand')}</span>
-          <span aria-hidden="true" className="vedute-brand-latin hidden text-ink-soft lg:inline">
-            Schola Socratica
+          <span aria-hidden="true" className="vedute-brand-greek hidden text-ink-soft xl:inline">
+            {SCHOOL}
           </span>
         </Link>
       </div>
@@ -89,7 +91,7 @@ export function Topbar({
             className="pointer-events-auto inline-flex min-h-11 cursor-pointer items-center gap-1 bg-transparent p-0 text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-chalk md:hidden"
           >
             <span className="sr-only">{t('shell.plan.openLocation', { label: areaLabel })}</span>
-            <CarvedInscription text={building.latin} animateKey={`${role}-${area.building}`} variant="topbar" />
+            <CarvedInscription text={building.la} animateKey={`${role}-${area.building}`} variant="topbar" />
             <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-chalk-deep" />
           </button>
 
@@ -97,7 +99,7 @@ export function Topbar({
             <span aria-hidden="true" className="vedute-pin inline-grid shrink-0 place-items-center">
               {area.numeral}
             </span>
-            <CarvedInscription text={building.latin} animateKey={`${role}-${area.building}`} variant="topbar" />
+            <CarvedInscription text={building.la} animateKey={`${role}-${area.building}`} variant="topbar" />
             <span className="vedute-topbar-area-label type-note hidden whitespace-nowrap text-ink-soft lg:inline">{areaLabel}</span>
           </div>
         </div>
@@ -107,7 +109,7 @@ export function Topbar({
         {role === 'student' && points !== undefined && points !== null && (
           <div className="hidden items-baseline gap-1.5 whitespace-nowrap md:inline-flex">
             <span className="type-note text-ink-soft">{t('shell.points.label')}</span>
-            <span className="type-body-strong text-ochra tabular-nums">{points.toLocaleString(lang)}</span>
+            <span className="type-body-strong text-ochra tabular-nums"><PointsBalance value={points} format={(value) => value.toLocaleString(lang)} /></span>
           </div>
         )}
 

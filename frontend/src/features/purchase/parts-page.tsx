@@ -15,14 +15,13 @@ import { errorText, useI18n } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
 import { useFetch } from '@/lib/use-fetch'
 
-import { partName, type PartView } from './part'
+import { categoryLabels, partName, type PartView } from '@/components/vedute/companion/part'
 import './parts.css'
 
 const grid = 'grid grid-cols-2 gap-3 xl:grid-cols-3'
 const card = 'vedute-part flex min-w-0 flex-col items-center gap-2 rounded-xs border p-3 text-center'
 const figure = 'h-80 w-full md:h-100 lg:h-136'
-const categoryLabels = { clothes: 'companion.clothes', shoes: 'companion.shoes', accessory: 'companion.accessories', hat: 'companion.hats' } as const
-const slot = 'type-body-strong mt-auto flex min-h-11 w-full items-center justify-center gap-2 px-3'
+const slot = 'type-body-strong flex min-h-11 w-full items-center justify-center gap-2 px-3'
 
 /**
  * 每張卡片的版面相同：縮圖、名稱、試穿＋底部 44 高的一格。能兌換的一律是寫著所需點數的解鎖鈕，
@@ -54,9 +53,9 @@ function PartCard({ part, name, price, disabled, buying, unlocked, trying, onTry
       <div className="vedute-part-frame relative grid aspect-square w-full max-w-40 place-items-center">
         {image && <img src={image} alt="" width={512} height={512} className="vedute-part-picture relative size-full object-contain" />}
       </div>
-      <h3 id={titleId} className={`type-body-strong wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
+      <h3 id={titleId} className={`type-body-strong mb-auto wrap-anywhere ${part.owned ? 'text-aerugo' : ''}`}>{name}</h3>
       {isPart(part.category, part.id) && (
-        <Button variant="quiet" className="mt-auto w-full" aria-describedby={titleId} onClick={onTry}>
+        <Button variant="quiet" className="w-full" aria-describedby={titleId} onClick={onTry}>
           {trying ? <>{t('companion.remove')}<X aria-hidden="true" /></> : <>{t('parts.tryOn')}<Shirt aria-hidden="true" /></>}
         </Button>
       )}
@@ -65,7 +64,7 @@ function PartCard({ part, name, price, disabled, buying, unlocked, trying, onTry
       ) : !part.enabled ? (
         <p className={`${slot} border border-ink-faint bg-paper-deep text-ink-soft`}>{t('parts.retired')}</p>
       ) : (
-        <Button className="mt-auto w-full tabular-nums" disabled={disabled} onClick={onBuy}
+        <Button className="w-full tabular-nums" disabled={disabled} onClick={onBuy}
           aria-label={buying ? undefined : t('parts.unlockFor', { points: price })}>
           {buying ? t('parts.buying') : price}<Coins aria-hidden="true" />
         </Button>
@@ -186,7 +185,6 @@ export function PartsPage() {
   } else if (code === 'insufficient_points' && currentPart && changedPrice) {
     purchaseMessage = t('parts.changedPrice', { points: numbers.format(currentPart.price) })
   }
-  // 點數不足、已擁有、已停用這類預期中的結果學生看得懂，不需要回報，所以不顯示錯誤代碼；
   // 伺服器或網路問題才附上代碼，方便回報時查詢。
   const expected = isApiError(failure) && failure.status < 500
   if (isApiError(failure) && failure.requestId && !expected) {
@@ -210,7 +208,7 @@ export function PartsPage() {
           ) : (
             <CompanionStill alt={t('companion.base')} className={figure} />
           )}
-          {/* 平板與桌機先留好一行說明與按鈕的高度，開始、結束試穿時版面不變；手機不留，免得角色下方空一塊。 */}
+          {/* 平板與桌機先留好一行說明與按鈕的高度，開始、結束試穿時版面不變；手機不留。 */}
           <div className={`flex flex-col items-center gap-3 md:mt-3 md:min-h-20 ${triedParts.length ? 'mt-3' : ''}`}>
             <p className="type-note text-center text-ink-soft" aria-live="polite">
               {triedParts.length > 0 && t('parts.trying', { parts: new Intl.ListFormat(lang).format(triedParts.map((part) => partName(part, lang))) })}

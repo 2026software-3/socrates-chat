@@ -26,6 +26,12 @@ const names = {
   es: ['Diálogo diario', 'Una pregunta más', 'Práctica personal', 'Diálogo semanal', 'Pensamiento constante', 'Nuevos temas', 'Tiempo de práctica', 'Hábito diario'],
 } as const
 
+// Vite may inline small SVGs, so compare with the imported asset instead of a file name.
+async function iconOf(id: string) {
+  const asset = await import(`../../assets/task-icons/${id}.svg`) as { default: string }
+  return asset.default
+}
+
 describe('tasks', () => {
   beforeEach(() => { mockMe(makeMe({ student: true })) })
 
@@ -64,6 +70,30 @@ describe('tasks', () => {
     ])
   })
 
+  it('shows the decorative icon of each task in every state', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json(allTasks.map((task, index) => (
+      { ...task, period_start: '2026-12-21', progress: index % 3 ? task.goal : 0, claimed: index % 3 === 2 }
+    )))))
+    renderApp(null, { route: '/tasks' })
+
+    await screen.findByText('每日對話')
+    const cards = screen.getAllByRole('article')
+    expect(cards).toHaveLength(allTasks.length)
+    expect(cards.map((card) => within(card).getByRole('presentation').getAttribute('src')))
+      .toEqual(await Promise.all(allTasks.map((task) => iconOf(task.id))))
+    expect(new Set(cards.map((card) => within(card).getByRole('presentation').getAttribute('src'))).size).toBe(allTasks.length)
+  })
+
+  it('shows icons in single-column groups and none for a task it does not know', async () => {
+    server.use(http.get('/api/tasks', () => HttpResponse.json([tasks[0], { ...tasks[0], id: 'daily_new' }])))
+    renderApp(null, { route: '/tasks' })
+
+    const [known, unknown] = await screen.findAllByRole('article')
+    expect(within(known!).getByRole('presentation')).toHaveAttribute('src', await iconOf('daily_dialogue'))
+    expect(within(unknown!).getByRole('heading', { name: '每日任務' })).toBeInTheDocument()
+    expect(within(unknown!).queryByRole('presentation')).not.toBeInTheDocument()
+  })
+
   it('caps the displayed progress at the goal and keeps the reward claimable', async () => {
     server.use(http.get('/api/tasks', () => HttpResponse.json([{ ...tasks[0], progress: 3 }])))
     renderApp(null, { route: '/tasks' })
@@ -72,20 +102,12 @@ describe('tasks', () => {
     expect(screen.getByRole('button', { name: '領取獎勵' })).toBeEnabled()
   })
 
-  it('hides the screens that have no data yet', async () => {
+  it('offers the tasks, the achievements and the points history', async () => {
     server.use(http.get('/api/tasks', () => HttpResponse.json(tasks)))
     renderApp(null, { route: '/tasks' })
 
     expect(await screen.findByRole('region', { name: '每日任務' })).toBeInTheDocument()
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
-  })
-
-  it('does not serve the companion screens by URL', async () => {
-    renderApp(null, { route: '/companion' })
-
-    expect(await screen.findByRole('navigation', { name: '主導覽' })).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: '蘇格拉底預設造型' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['任務', '成就', '紀錄'])
   })
 
   it('refreshes the existing balance and announces the reward after claiming', async () => {

@@ -182,7 +182,7 @@ describe('學生推薦書單線稿', () => {
     expect(await screen.findByText('合成繁中版本')).toBeInTheDocument()
     expect(screen.getByText('Synthetic English edition')).toBeInTheDocument()
     expect(screen.getByText('語言未提供')).toBeInTheDocument()
-    expect(screen.getByText('en')).toBeInTheDocument()
+    expect(screen.getByText('英文')).toBeInTheDocument()
     expect(screen.getByText('1999')).toBeInTheDocument()
     expect(screen.getAllByText(book.reason)).toHaveLength(1)
     expect(screen.getByText('教師書單')).toBeInTheDocument()
@@ -287,4 +287,54 @@ describe('學生推薦書單線稿', () => {
     expect(screen.queryByText('合成書目：選擇與責任')).not.toBeInTheDocument()
     expect(retry).not.toHaveBeenCalled()
   })
+})
+
+it('先顯示教師書單，學生按下按鈕才生成，等待期間仍可讀取書單', async () => {
+  const user = userEvent.setup()
+  mockMe(makeMe({ student: true }))
+  const reference = {
+    work_id: '00000000-0000-4000-8000-000000000001', source: 'teacher_list' as const,
+    editions: [{ ...recommendationReady.recommendations[0]!.editions[0]!, title: '合成參考書' }],
+  }
+  let result: RecommendationView = { ...empty, status: 'not_started', teacher_reference_list: [reference] }
+  const start = vi.fn(() => {
+    result = { ...result, status: 'pending' }
+    return HttpResponse.json(result, { status: 202 })
+  })
+  server.use(
+    http.get('/api/conversations/c1/recommendations', () => HttpResponse.json(result)),
+    http.post('/api/conversations/c1/recommendations', start),
+  )
+  renderApp(<RecommendationsPanel conversationId="c1" pollMs={30} />)
+  const button = await screen.findByRole('button', { name: '生成個人化推薦' })
+  expect(screen.getByText('合成參考書')).toBeVisible()
+  expect(start).not.toHaveBeenCalled()
+  await user.dblClick(button)
+  expect(await screen.findByText(/可以先離開/)).toBeVisible()
+  expect(screen.getByText('合成參考書')).toBeVisible()
+  result = recommendationReady
+  expect(await screen.findByText('合成書目：選擇與責任')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '生成個人化推薦' })).toBeNull()
+  expect(start).toHaveBeenCalledTimes(1)
+})
+
+it('沒有教師書單仍能生成，另一分頁已完成時讀取原結果', async () => {
+  const user = userEvent.setup()
+  mockMe(makeMe({ student: true }))
+  let result: RecommendationView = { ...empty, status: 'not_started' }
+  const start = vi.fn(() => {
+    result = recommendationReady
+    return apiError(409, 'recommendation_not_startable')
+  })
+  server.use(
+    http.get('/api/conversations/c1/recommendations', () => HttpResponse.json(result)),
+    http.post('/api/conversations/c1/recommendations', start),
+  )
+  renderApp(<RecommendationsPanel conversationId="c1" />)
+  const button = await screen.findByRole('button', { name: '生成個人化推薦' })
+  expect(screen.queryByText('教師參考書單')).toBeNull()
+  await user.click(button)
+  expect(await screen.findByText('合成書目：選擇與責任')).toBeVisible()
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('button')).toBeNull()
 })

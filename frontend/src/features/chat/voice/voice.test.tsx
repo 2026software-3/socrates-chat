@@ -525,7 +525,7 @@ const sse = (...frames: string[]) =>
     { headers: { 'Content-Type': 'text/event-stream' } },
   )
 const delta = (text: string) => `event: delta\ndata: ${JSON.stringify({ text })}\n\n`
-const done = `event: done\ndata: ${JSON.stringify({ message_id: 'ai-1', question_type: null, stage: 1, suggest_end: false })}\n\n`
+const done = `event: done\ndata: ${JSON.stringify({ message_id: 'ai-1', question_type: null, suggest_end: false })}\n\n`
 
 type Posted = { content: string; source: string }
 

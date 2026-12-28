@@ -12,7 +12,8 @@ use std::{
 use axum::extract::ws::{Message as ClientFrame, WebSocket};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
-use rustls::{ClientConfig, RootCertStore};
+use rustls::ClientConfig;
+use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
 use tokio::{net::TcpStream, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_tungstenite::{
@@ -69,20 +70,17 @@ fn funnel_stage_for(event_type: &str) -> Option<&'static str> {
     }
 }
 
-/// 連 `wss://` 節點用的 TLS 設定。相依樹同時啟用 rustls 的 ring 與 aws-lc-rs，沒有唯一的預設
-/// provider（讓套件自己挑會 panic），所以明指 ring；信任的根憑證與健康探測（reqwest）一致。
+/// 連 `wss://` 節點用的 TLS 設定：與健康探測（reqwest）一樣信任系統根憑證，
+/// 否則節點可能探測正常卻連不上。
 fn tls_connector() -> Option<Connector> {
     static CONFIG: LazyLock<Option<Arc<ClientConfig>>> = LazyLock::new(|| {
-        let roots = RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let builder = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
+            .ok()?
+            .with_platform_verifier()
             .ok()?;
-        Some(Arc::new(
-            builder.with_root_certificates(roots).with_no_client_auth(),
-        ))
+        Some(Arc::new(builder.with_no_client_auth()))
     });
     CONFIG.clone().map(Connector::Rustls)
 }
@@ -225,6 +223,16 @@ struct Relay {
     pending: Vec<String>,
 }
 
+// S-21 permits repeated playback updates even after reply.done. Once the next
+// reply starts, recording progress by conversation would modify the wrong turn.
+fn apply_heard(latest: Option<u32>, reply: u32, chars: usize, unheard: &mut bool) -> bool {
+    if latest != Some(reply) {
+        return false;
+    }
+    *unheard = chars == 0;
+    true
+}
+
 impl Relay {
     async fn browser(&mut self, value: Value) -> bool {
         send_json(&mut self.to_client, value).await.is_ok()
@@ -282,8 +290,15 @@ impl Relay {
 
     /// 學生聽到的字數：記進對話，並決定下一句是否要併進上一則。
     async fn heard(&mut self, reply_id: u32, chars: usize) -> bool {
+        if !apply_heard(
+            self.last_node_reply,
+            reply_id,
+            chars,
+            &mut self.last_reply_unheard,
+        ) {
+            return true;
+        }
         record_heard(&self.state, self.conv_id, chars).await;
-        self.last_reply_unheard = chars == 0;
         let finishing = self
             .active
             .as_ref()
@@ -861,6 +876,21 @@ mod tests {
         voice::service_nodes::Kind,
     };
     use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn heard_reports_follow_the_latest_reply_even_after_playback_ends() {
+        let mut unheard = false;
+        assert!(apply_heard(Some(1), 1, 0, &mut unheard));
+        assert!(unheard);
+        assert!(apply_heard(Some(1), 1, 8, &mut unheard));
+        assert!(!unheard);
+        assert!(!apply_heard(Some(2), 1, 0, &mut unheard));
+        assert!(!unheard);
+        assert!(!apply_heard(None, 1, 0, &mut unheard));
+        assert!(!apply_heard(Some(2), 3, 0, &mut unheard));
+        assert!(apply_heard(Some(2), 2, 0, &mut unheard));
+        assert!(unheard);
+    }
 
     #[test]
     fn the_node_events_that_count_toward_the_funnel_map_to_their_stages() {

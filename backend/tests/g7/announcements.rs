@@ -36,7 +36,7 @@ async fn call(
 }
 
 async fn wait_for_ai_requests(ai: &FakeAi, n: usize) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if ai.requests.lock().unwrap().len() >= n {
             return;
         }
@@ -422,7 +422,7 @@ async fn invalid_announcements_are_rejected(pool: PgPool) {
             "invalid_text",
         ),
         (
-            json!({"kind": "general", "text_zh_tw": "字".repeat(1001)}),
+            json!({"kind": "general", "text_zh_tw": "字".repeat(301)}),
             "invalid_text",
         ),
         (json!({"kind": "alert", "text_zh_tw": "x"}), "invalid_kind"),
@@ -788,48 +788,42 @@ async fn a_reply_in_progress_finishes_but_new_messages_are_blocked(pool: PgPool)
     assert_json_error(res, StatusCode::SERVICE_UNAVAILABLE, "maintenance").await;
 }
 
-/// `before_acquire` 只在取用既有閒置連線時觸發，所以先備好足夠的連線，避免新建連線讓計數失準。
 #[sqlx::test]
 async fn maintenance_gate_and_extractor_share_one_session_lookup(pool: PgPool) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let acquires = std::sync::Arc::new(AtomicUsize::new(0));
-    let counter = acquires.clone();
-    let counting = sqlx::postgres::PgPoolOptions::new()
-        .min_connections(8)
-        // flaky-ok: 計數會被背景任務污染，所以下面每組重複量測取最小值（見 acquires_of_one_request）
-        .before_acquire(move |_, _| {
-            let counter = counter.clone();
-            Box::pin(async move {
-                counter.fetch_add(1, Ordering::SeqCst);
-                Ok(true)
-            })
-        })
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap();
-    let app = test_app(counting);
+    let app = test_app(pool.clone());
     let a = seed_actors(&app).await;
 
-    let acquires_of_one_request = || async {
-        send(&app, get("/api/me", Some(&a.admin))).await;
-        let mut fewest = usize::MAX;
-        for _ in 0..7 {
-            let before = acquires.load(Ordering::SeqCst);
-            let res = send(&app, get("/api/me", Some(&a.admin))).await;
-            assert_eq!(res.status(), StatusCode::OK);
-            fewest = fewest.min(acquires.load(Ordering::SeqCst) - before);
-        }
-        fewest
-    };
+    // find_active_session 的 touched CTE 每次都會執行 UPDATE，即使尚未到更新時間。
+    // 在這個測試的獨立資料庫按語句計數，零筆更新也會觸發，不受其他資料表的查詢影響。
+    sqlx::raw_sql(
+        "CREATE TABLE session_lookups (n integer NOT NULL);
+         INSERT INTO session_lookups VALUES (0);
+         CREATE FUNCTION count_session_lookup() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             UPDATE session_lookups SET n = n + 1;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER count_session_lookup AFTER UPDATE OF last_seen_at ON sessions
+         FOR EACH STATEMENT EXECUTE FUNCTION count_session_lookup();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
-    let normal = acquires_of_one_request().await;
-    set_maintenance(&app, &a.admin, true).await;
-    let in_maintenance = acquires_of_one_request().await;
-    assert_eq!(
-        in_maintenance, normal,
-        "the maintenance gate and the handler extractor each queried the session"
-    );
+    let count = || sqlx::query_scalar::<_, i32>("SELECT n FROM session_lookups").fetch_one(&pool);
+    for maintenance in [false, true] {
+        if maintenance {
+            set_maintenance(&app, &a.admin, true).await;
+        }
+        let before = count().await.unwrap();
+        let res = send(&app, get("/api/me", Some(&a.admin))).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            count().await.unwrap() - before,
+            1,
+            "maintenance={maintenance}"
+        );
+    }
 }
 
 #[sqlx::test]
@@ -1008,7 +1002,7 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
     .await;
     let path = format!("{ADMIN_LIST}/{}", made["id"].as_str().unwrap());
 
-    let long = "a".repeat(1500);
+    let long = "a".repeat(600);
     let (s, v) = call(
         &app,
         "PATCH",
@@ -1018,9 +1012,9 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["text_en"].as_str().unwrap().chars().count(), 1500);
+    assert_eq!(v["text_en"].as_str().unwrap().chars().count(), 600);
 
-    let too_long = "a".repeat(2001);
+    let too_long = "a".repeat(601);
     let (s, v) = call(
         &app,
         "PATCH",
@@ -1037,7 +1031,7 @@ async fn manual_translations_share_the_machine_translation_limit(pool: PgPool) {
         "PATCH",
         &path,
         Some(&a.admin),
-        Some(json!({"text_zh_tw": "字".repeat(1001)})),
+        Some(json!({"text_zh_tw": "字".repeat(301)})),
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

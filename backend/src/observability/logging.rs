@@ -99,10 +99,18 @@ fn ensure_test_interest_subscriber() {
 
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "單元測試程序唯一的全域 subscriber"
+        )]
         let _ = tracing::subscriber::set_global_default(TestInterestSubscriber);
     });
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "正式程式的全域 subscriber 由這裡安裝"
+)]
 pub fn init_from_env() -> Result<(), ConfigError> {
     let format = LogFormat::parse(std::env::var("LOG_FORMAT").ok().as_deref())?;
     let span_events = parse_span_events(std::env::var("LOG_SPAN_EVENTS").ok().as_deref())?;
@@ -136,8 +144,7 @@ pub fn init_from_env() -> Result<(), ConfigError> {
     Ok(())
 }
 
-/// 安裝 panic hook：只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**，
-/// 避免意外把敏感字串寫入日誌。重複呼叫不會疊加多層 hook。
+/// 安裝 panic hook：只記原始碼位置（檔案、行號、欄號）與執行緒名稱，**不記 panic 訊息內容**。重複呼叫不會疊加多層 hook。
 pub fn install_panic_hook() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {

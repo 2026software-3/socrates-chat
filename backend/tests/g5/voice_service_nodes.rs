@@ -107,6 +107,44 @@ async fn only_admins_can_use_the_service_node_api(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn node_urls_are_stored_in_their_normalized_form(pool: PgPool) {
+    let r = rig(pool, test_config());
+    let a = seed_actors(&r.app).await;
+    for (i, (kind, raw, stored)) in [
+        ("asr", "HTTP://10.0.0.5:8101/v1", "http://10.0.0.5:8101/v1"),
+        ("tts", "Https://Tts.Internal/v1", "https://tts.internal/v1"),
+        ("tts", "http:localhost/v1", "http://localhost/v1"),
+        ("asr", r"http:\\localhost\v1", "http://localhost/v1"),
+        (
+            "session",
+            "HTTP://100.64.0.5:8300",
+            "http://100.64.0.5:8300/",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let created = add(&r, &a.admin, &format!("new{i}"), kind, raw).await;
+        assert_eq!(created["url"], stored, "{raw}");
+
+        let other = add(&r, &a.admin, &format!("old{i}"), kind, "https://h/v1").await;
+        let id = other["id"].as_str().unwrap();
+        let res = send(
+            &r.app,
+            json_req(
+                "PATCH",
+                &format!("{NODES}/{id}"),
+                Some(&a.admin),
+                Some(json!({"url": raw})),
+            ),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{raw}");
+        assert_eq!(json_body(res).await["url"], stored, "{raw}");
+    }
+}
+
+#[sqlx::test]
 async fn a_node_can_be_added_edited_and_removed(pool: PgPool) {
     let r = rig(pool, test_config());
     let a = seed_actors(&r.app).await;
@@ -510,7 +548,7 @@ async fn a_busy_node_is_skipped_for_an_idle_one(pool: PgPool) {
 }
 
 /// 連不上的網址。socket 綁定但不 listen，持有到測試結束：連線一律被拒，平行的測試
-/// 也拿不到這個埠（綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠）。
+/// 也拿不到這個埠。
 struct DeadUrl {
     _reserved: tokio::net::TcpSocket,
     url: String,
@@ -1118,7 +1156,7 @@ async fn a_session_node_needs_https_outside_loopback_and_the_tailnet(pool: PgPoo
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(url.0, "http://100.64.0.5:8300");
+    assert_eq!(url.0, node["url"]);
 }
 
 #[sqlx::test]

@@ -84,7 +84,7 @@ export type ConversationStatus = 'active' | 'ended'
 export type Conversation = {
   title_pending?: boolean
   id: string
-  /** 這位學生的第幾場對話（「TAV.」版號），建立後不變 */
+  /** 這位學生的第幾場對話（「ΠΙΝ.」版號），建立後不變 */
   conversation_number: number
   activity_id: string | null
   activity_title: string | null
@@ -93,7 +93,6 @@ export type Conversation = {
   description: string
   language: string
   status: ConversationStatus
-  stage: 1 | 2 | 3
   turn_count: number
   converge_ready: boolean
   created_at: string
@@ -151,7 +150,7 @@ export type BookRecommendation = RecommendationReference & {
   question: string
 }
 export type RecommendationView = {
-  status: 'waiting_for_summary' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
+  status: 'waiting_for_summary' | 'not_started' | 'unavailable' | 'pending' | 'ready' | 'no_results' | 'failed' | 'interrupted'
   recommendations: BookRecommendation[]
   teacher_reference_list: RecommendationReference[]
   error_code: string | null
@@ -160,6 +159,9 @@ export type RecommendationView = {
 }
 
 export type SummaryView = {
+  starting_point?: string | null
+  key_question?: string | null
+  take_away_question?: string | null
   status: SummaryStatus
   stance: string | null
   reasons: string | null
@@ -293,7 +295,6 @@ export type PersonalDashboard = {
     title: string
     title_pending?: boolean
     ended_at: string | null
-    stage: 1 | 2 | 3
     turn_count: number
     stance: string | null
     claim: string | null
@@ -339,6 +340,8 @@ export type ImportErrorReason = 'missing_fields' | 'invalid_format'
 export type RosterImportResult = {
   added: number
   existing: number
+  /** 格式錯誤的總筆數；`invalid` 只列前 20 筆 */
+  errors: number
   invalid: { line: number; reason: ImportErrorReason }[]
   credentials?: { student_number: string; temporary_password: string }[]
 }
@@ -346,7 +349,6 @@ export type RosterImportResult = {
 export type StreamDone = {
   message_id: string
   question_type: string | null
-  stage: 1 | 2 | 3
   suggest_end: boolean
   ended?: boolean
 }
@@ -364,7 +366,12 @@ export type AiUsage = {
 
 export type KeyStatus = 'ok' | 'invalid' | 'rate_limited' | 'quota_exhausted'
 
-export type AiProvider = { id: string; name: string }
+export type AiProvider = {
+  id: string
+  name: string
+  /** 轉接供應商：對話會再轉給實際執行模型的其他公司 */
+  gateway: boolean
+}
 
 export type ModelList = { provider: string; status: 'ok' | 'no_key' | 'unavailable'; models: string[] }
 

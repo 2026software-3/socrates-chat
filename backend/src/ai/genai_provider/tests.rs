@@ -437,8 +437,12 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{family:?}"
         );
     }
-    // xAI 與 Mistral 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
-    for adapter in [AdapterKind::Xai, AdapterKind::Mistral] {
+    // xAI、Mistral 與 OpenRouter 走 OpenAI 相容的 Chat Completions，送出的也是 `json_schema`
+    for adapter in [
+        AdapterKind::Xai,
+        AdapterKind::Mistral,
+        AdapterKind::OpenRouter,
+    ] {
         let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
         let p = GenaiClient::new()
             .unwrap()
@@ -461,15 +465,126 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{adapter:?}: {body}"
         );
     }
-    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks（文件沒說明串流）
-    // 維持分隔標記格式
+    // Groq、DeepSeek、Together、Fireworks、Nebius 維持分隔標記格式
     for adapter in [
         AdapterKind::Groq,
         AdapterKind::DeepSeek,
         AdapterKind::Together,
         AdapterKind::Fireworks,
+        AdapterKind::Nebius,
     ] {
         assert!(!adapter_supports_structured_chat(adapter), "{adapter:?}");
+    }
+}
+
+fn openai_compatible(adapter: AdapterKind, endpoint: &str, model: &str) -> GenaiProvider {
+    GenaiClient::new()
+        .unwrap()
+        .provider(AiTarget::new(adapter, endpoint, model, KEY))
+}
+
+/// 沒有 schema 的串流、有 schema 的串流與 JSON 請求，都只轉給支援所有參數且不收集資料的公司。
+#[tokio::test]
+async fn every_openrouter_request_limits_who_the_conversation_is_passed_on_to() {
+    let limits = json!({"require_parameters": true, "data_collection": "deny"});
+    let sent =
+        |seen: &Requests| -> Value { serde_json::from_str(&seen.lock().unwrap()[0].body).unwrap() };
+    let stream = || Reply::stream(Family::OpenAi.stream_body(false));
+
+    let (endpoint, seen) = spawn(stream()).await;
+    drain(&openai_compatible(
+        AdapterKind::OpenRouter,
+        &endpoint,
+        MODEL,
+    ))
+    .await;
+    assert_eq!(sent(&seen)["provider"], limits);
+
+    let (endpoint, seen) = spawn(stream()).await;
+    let p = openai_compatible(AdapterKind::OpenRouter, &endpoint, MODEL);
+    let _: Vec<_> = p
+        .stream_chat_structured(chat_request(), reply_schema())
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(sent(&seen)["provider"], limits);
+    assert_eq!(sent(&seen)["response_format"]["type"], "json_schema");
+
+    let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
+    openai_compatible(AdapterKind::OpenRouter, &endpoint, MODEL)
+        .complete_json(json_request())
+        .await
+        .unwrap();
+    assert_eq!(sent(&seen)["provider"], limits);
+
+    for adapter in [AdapterKind::OpenAI, AdapterKind::Nebius] {
+        let (endpoint, seen) = spawn(stream()).await;
+        drain(&openai_compatible(adapter, &endpoint, MODEL)).await;
+        assert!(sent(&seen).get("provider").is_none(), "{adapter:?}");
+    }
+}
+
+#[tokio::test]
+async fn model_ids_ending_like_a_reasoning_effort_are_sent_unchanged() {
+    for adapter in [AdapterKind::OpenRouter, AdapterKind::Nebius] {
+        for model in ["qwen/qwen3-max", "openai/o4-mini-high"] {
+            let (endpoint, seen) = spawn(Reply::stream(Family::OpenAi.stream_body(false))).await;
+            drain(&openai_compatible(adapter, &endpoint, model)).await;
+            let body: Value = serde_json::from_str(&seen.lock().unwrap()[0].body).unwrap();
+            assert_eq!(body["model"], model, "{adapter:?}");
+            assert!(
+                body.get("reasoning_effort").is_none(),
+                "{adapter:?}: {body}"
+            );
+        }
+    }
+}
+
+/// OpenRouter 的 403 是這一則內容被擋，不是 key 失效：不能讓一位學生的訊息停用整間教室的 key。
+#[tokio::test]
+async fn an_openrouter_403_does_not_count_as_an_invalid_key() {
+    let failed = async |adapter, status| {
+        let (endpoint, _) = spawn(Reply::failure(status, vec![], "{}".into())).await;
+        let (_, error) = drain(&openai_compatible(adapter, &endpoint, MODEL)).await;
+        error.unwrap().class
+    };
+    assert_eq!(
+        failed(AdapterKind::OpenRouter, 403).await,
+        Failure::ServiceError
+    );
+    assert_eq!(
+        failed(AdapterKind::OpenRouter, 401).await,
+        Failure::InvalidKey
+    );
+    assert_eq!(failed(AdapterKind::OpenAI, 403).await, Failure::InvalidKey);
+}
+
+/// OpenRouter 開始產生後才出錯時是 HTTP 200，狀態碼在事件裡。
+#[tokio::test]
+async fn openrouter_errors_inside_a_stream_keep_their_status() {
+    for (code, class) in [
+        (429, Failure::RateLimited),
+        (402, Failure::QuotaExceeded),
+        (403, Failure::ServiceError),
+        (502, Failure::ServiceError),
+    ] {
+        let event = sse(
+            None,
+            json!({"id":"c","error":{"code":code,"message":PROVIDER_BODY},
+                "choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}),
+        );
+        let (endpoint, _) = spawn(Reply::stream(event)).await;
+        let (_, error) = drain(&openai_compatible(
+            AdapterKind::OpenRouter,
+            &endpoint,
+            MODEL,
+        ))
+        .await;
+        let error = error.unwrap();
+        assert_eq!(error.class, class, "{code}");
+        assert_eq!(error.http_status(), Some(code), "{code}");
+        assert_clean(&error, &code.to_string());
     }
 }
 
@@ -517,6 +632,20 @@ async fn a_successful_reply_without_usable_text_is_invalid_output() {
             .complete_json(json_request())
             .await
             .expect_err("no text must not be a success");
+        assert_eq!(error.class, Failure::InvalidOutput, "{family:?}");
+        assert_clean(&error, &format!("{family:?}"));
+    }
+}
+
+/// 閘道對串流請求回 200 但內容不是 SSE（例如錯誤頁）：是失敗，不是沒有內容的成功。
+#[tokio::test]
+async fn a_stream_answered_with_something_other_than_sse_is_invalid_output() {
+    for family in FAMILIES {
+        let body = json!({"unexpected": PROVIDER_BODY}).to_string();
+        let (endpoint, _) = spawn(Reply::json(body)).await;
+        let (text, error) = drain(&provider(family, &endpoint)).await;
+        assert_eq!(text, "", "{family:?}");
+        let error = error.unwrap_or_else(|| panic!("{family:?}: looked like an empty reply"));
         assert_eq!(error.class, Failure::InvalidOutput, "{family:?}");
         assert_clean(&error, &format!("{family:?}"));
     }
@@ -671,7 +800,6 @@ async fn rate_limit_details_keep_only_the_fixed_code_and_remaining_counts() {
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_connection_failure() {
     // 綁定但不 listen，並持有到測試結束：連線一律被拒，平行的測試也拿不到這個埠。
-    // 綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠，連線就會意外成功。
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let endpoint = format!("http://{}/api/v1/", reserved.local_addr().unwrap());
@@ -753,7 +881,7 @@ async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
             .complete_json(json_request())
             .await;
 
-        // 這裡只檢查日誌不洩漏，不看第一段是否送達，所以直接放行、不必等文字
+        // 這裡只檢查日誌不洩漏
         let gate = Arc::new(tokio::sync::Notify::new());
         gate.notify_one();
         let (endpoint, _) = spawn(Reply::StreamThenAbort(
@@ -788,7 +916,7 @@ async fn local_request_trace_gets_provider_usage_without_reading_shared_last_usa
 }
 
 #[tokio::test]
-async fn selection_effort_is_low_only_for_luna_initial_selection() {
+async fn luna_uses_low_effort_for_initial_selection_proposals_and_verification() {
     let (endpoint, seen) = spawn(Reply::json(Family::OpenAi.json_body(JSON_TEXT))).await;
     let client = GenaiClient::new().unwrap();
     let name = "book_recommendations";
@@ -799,7 +927,10 @@ async fn selection_effort_is_low_only_for_luna_initial_selection() {
         (luna, name, "external", false, Some("low")),
         (luna, name, "external", true, None),
         (MODEL, name, "external", false, None),
-        (luna, name, "proposals", false, None),
+        (luna, name, "proposals", false, Some("low")),
+        (MODEL, name, "proposals", false, None),
+        (luna, "book_verification", "", false, Some("low")),
+        (MODEL, "book_verification", "", false, None),
         (luna, "book_recommendation_reasons", "writing", false, None),
         (luna, "unrelated", "catalog", false, None),
         (MODEL, name, "catalog", false, None),

@@ -1,0 +1,49 @@
+@reference '../../../index.css';
+
+.vedute-guide-scrim {
+  animation: vedute-guide-fade 250ms ease both;
+}
+
+.vedute-guide-rim {
+  fill: none;
+  stroke: var(--color-chalk);
+  stroke-width: 2;
+  stroke-dasharray: 1;
+  animation: vedute-guide-draw 700ms var(--vedute-ease) both;
+}
+
+/* 沿用 Toast 的紙條：紙底、墨框、內側淡墨版痕線，沒有投影。 */
+.vedute-guide-card {
+  @apply fixed top-0 left-0 z-50 overflow-y-auto rounded-sm border-ink bg-paper px-5 pt-4 pb-4.5 text-ink outline-none;
+  max-height: calc(100dvh - --spacing(8));
+  border-width: var(--stroke-emphasis);
+  box-shadow: inset 0 0 0 --spacing(0.75) var(--color-paper), inset 0 0 0 --spacing(1) var(--color-ink-faint);
+  animation: vedute-guide-fade 250ms ease 100ms both;
+}
+
+.vedute-guide-actions {
+  @apply mt-3.5 flex items-center gap-2;
+}
+
+/* 「略過」沒有框，文字對齊字卡內文左緣 */
+.vedute-guide-actions > [data-vedute-variant='ghost'] {
+  @apply -ml-4 text-ink-soft;
+}
+
+@media (width < 22.5rem) {
+  .vedute-guide-actions { @apply gap-1; }
+  .vedute-guide-actions > .vedute-button { @apply px-3; }
+  .vedute-guide-actions > [data-vedute-variant='ghost'] { @apply -ml-3; }
+  .vedute-guide-actions svg { @apply hidden; }
+}
+
+[data-guide-rest]:focus {
+  outline: none;
+}
+
+@keyframes vedute-guide-fade { from { opacity: 0; } }
+@keyframes vedute-guide-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .vedute-guide-scrim, .vedute-guide-rim, .vedute-guide-card { animation: none; }
+}
