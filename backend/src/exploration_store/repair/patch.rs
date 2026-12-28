@@ -221,8 +221,7 @@ pub(super) fn delivered(
     previous: Option<&str>,
 ) -> Option<(Value, &'static str)> {
     let text = reply.trim();
-    if !text.ends_with(['?', '？'])
-        || text.matches(['?', '？']).count() != 1
+    if !text.contains(['?', '？'])
         || text.chars().count() > 500
         || !text.chars().any(char::is_alphanumeric)
     {
@@ -237,10 +236,7 @@ pub(super) fn delivered(
         .filter(|(_, op)| op["op"] == "OPEN")
         .collect();
     let mut next = raw.clone();
-    // Only a directly referenced, same-line, single OPEN can be removed.
-    // No other operation can refer to a newly opened debt by index.
     let linked = match opens.as_slice() {
-        [] => None,
         [(i, op)]
             if q["debt"].as_str() == Some(format!("debt:{i}").as_str())
                 && q["branch"].is_string()
@@ -248,9 +244,13 @@ pub(super) fn delivered(
         {
             Some(*i)
         }
-        _ => return None,
+        _ => None,
     };
-    if !repeated && let Some(v) = local(raw, reply) {
+    let one = text.ends_with(['?', '？']) && text.matches(['?', '？']).count() == 1;
+    if one
+        && !repeated
+        && let Some(v) = local(raw, reply)
+    {
         if let Some(i) = linked {
             let question = ops[i]["question"].as_str()?;
             let matches =
@@ -264,9 +264,12 @@ pub(super) fn delivered(
             return Some((v, "local_text"));
         }
     }
-    if let Some(i) = linked {
-        next["debt_operations"].as_array_mut()?.remove(i);
-    }
+    // The reply asked something else than the metadata says. Whatever the metadata opened for its
+    // own wording goes; what the student said stays. Only next_question, replaced below, can
+    // refer to a new debt by index.
+    next["debt_operations"]
+        .as_array_mut()?
+        .retain(|op| op["op"] != "OPEN");
     next["next_question"] = serde_json::json!({"text":text,"branch":null,"debt":null,
         "opens_topic":false,"pending_label":"unclassified"});
     Some((
@@ -309,13 +312,22 @@ mod binding_tests {
     #[test]
     fn ambiguous_binding_not_guessed() {
         let mut b = input();
-        for reply in ["好。", "哪個？誰？", "？"] {
+        for reply in ["好。", "？"] {
             assert!(delivered(&b, reply, None).is_none());
         }
+        let unbound = |b: &Value, reply: &str| {
+            let (v, method) = delivered(b, reply, None).unwrap();
+            assert_eq!(method, "local_unbound");
+            assert_eq!(v["events"], b["events"]);
+            assert_eq!(v["next_question"]["text"], reply);
+            assert!(v["next_question"]["branch"].is_null() && v["next_question"]["debt"].is_null());
+            v["debt_operations"].as_array().unwrap().len()
+        };
+        assert_eq!(unbound(&b, "哪個？誰？"), 1);
         b["next_question"]["branch"] = json!("B2");
-        assert!(delivered(&b, "真的嗎？", None).is_none());
+        assert_eq!(unbound(&b, "真的嗎？"), 1);
         b["debt_operations"][0]["op"] = json!("OPEN");
-        assert!(delivered(&b, "真的嗎？", None).is_none());
+        assert_eq!(unbound(&b, "真的嗎？"), 0);
     }
     #[test]
     fn existing_debt_never_resolved_by_repair() {

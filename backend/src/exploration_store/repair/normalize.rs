@@ -1,4 +1,4 @@
-//! R3.13. Deterministic normalisation of one metadata batch, run before validation.
+//! R3.14. Deterministic normalisation of one metadata batch, run before validation.
 //!
 //! Only facts Rust can check are used: the student's exact text, the delivered reply and
 //! the ledger before this turn. Nothing here decides what the student meant. When more than
@@ -16,7 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 
 /// Recorded with every managed evaluation so results before and after are never mixed.
-pub(crate) const LEDGER_VERSION: &str = "R3.13";
+pub(crate) const LEDGER_VERSION: &str = "R3.14";
 /// A longer message is not a short answer: the model must quote part of it exactly.
 const SHORT_ANSWER_CHARS: usize = 12;
 const NEGATIONS: &str = "不沒没別别未無无非";
@@ -424,6 +424,62 @@ pub(super) fn without_question(b: &Value) -> Option<Value> {
     Some(b)
 }
 
+/// What a background recording may do to the claims the ledger holds. Seeing them does not stop a
+/// model from replacing a position with its exception, so the position stays unless the answer
+/// names the words that take it back, and records them as a position (not as a reason, a premise
+/// or an answer about one case). What the student said this turn is kept either way.
+pub(super) fn keep_claims(answer: &Value, student: &str) -> (Value, Vec<Value>) {
+    let mut out = Normalized {
+        value: answer.clone(),
+        changes: Vec::new(),
+    };
+    let taken_back = out
+        .value
+        .as_object_mut()
+        .and_then(|fields| fields.remove("taken_back"));
+    let named = taken_back
+        .as_ref()
+        .and_then(Value::as_str)
+        .is_some_and(|quote| !quote.trim().is_empty() && student.contains(quote));
+    let events = list(&out.value, "events").to_vec();
+    let Some(ops) = out
+        .value
+        .get_mut("branch_operations")
+        .and_then(Value::as_array_mut)
+    else {
+        return (out.value, out.changes);
+    };
+    let mut changes = Vec::new();
+    let mut at = 0;
+    ops.retain_mut(|op| {
+        let path = format!("/branch_operations/{at}");
+        at += 1;
+        let adds = op["op"] == "ADD";
+        if adds && op["supersedes"].is_null() {
+            return true;
+        }
+        let line = if adds {
+            &op["reference"]
+        } else {
+            &op["branch"]
+        };
+        let mut said = events.iter().filter(|e| e["branch"] == *line).peekable();
+        let stated = said.peek().is_some() || op["op"] == "RETRACT";
+        let position =
+            said.all(|e| e["kind"] == "CORE_CLAIM" || e["kind"] == "CONTRADICTION_RESOLVED");
+        if named && stated && position && op["op"] != "MERGE" {
+            return true;
+        }
+        changes.push(json!({"rule":"claim_kept","path":path}));
+        if adds {
+            op["supersedes"] = Value::Null;
+        }
+        adds
+    });
+    out.changes = changes;
+    (out.value, out.changes)
+}
+
 /// A reason also added as a line of its own, with the same words and the same quote and nothing
 /// recorded on it. The event already holds the fact, and an empty line would cost the turn.
 fn lines_repeating_an_event(out: &mut Normalized) {
@@ -674,6 +730,9 @@ fn source_event(b: &Value, ledger: &Registry, i: usize) -> Source {
     {
         return Source::Bind(stored);
     }
+    // "event:N" names an event of this turn. A turn without events has none, and a question about
+    // nothing the student just said is not worth the turn.
+    let absent = list(b, "events").is_empty() && index(&op["source_event"], "event:").is_some();
     // Nothing on this line could ever be the source, so no other reference would be valid
     // either. Merging lines moves events between them: leave that to validation.
     let impossible = here.is_empty()
@@ -681,7 +740,7 @@ fn source_event(b: &Value, ledger: &Registry, i: usize) -> Source {
         && !list(b, "branch_operations")
             .iter()
             .any(|op| op["op"] == "MERGE");
-    if impossible && !is_critical(op) {
+    if (absent || impossible) && !is_critical(op) {
         Source::Omit
     } else {
         Source::Keep
@@ -1016,6 +1075,12 @@ mod tests {
         assert_eq!(n.value["next_question"]["text"], "為什麼？");
         b["debt_operations"][0]["kind"] = json!("CORE_CONTRADICTION");
         assert!(normalize(&b, &c).changes.is_empty());
+        // The line has older facts, but "event:0" names one of this turn, and there is none.
+        let c = second_turn("你最看重哪一點？", "對");
+        b["debt_operations"] = json!([open("event:0")]);
+        b["debt_operations"][0]["branch"] = json!("B1");
+        b["debt_operations"][0]["evidence"] = json!("對");
+        assert_eq!(rules(&normalize(&b, &c)), ["debt_without_source"]);
     }
 
     #[test]
@@ -1258,6 +1323,40 @@ mod tests {
                 assert_eq!(r, c.registry);
             }
         }
+    }
+
+    /// A rebuild sees the claims, and still may not trade one for its exception.
+    #[test]
+    fn no_operation_retires_a_claim_without_the_words_for_it() {
+        let quote = "被逼的就不用負責";
+        let ops = [
+            json!({"op":"UPDATE","branch":"B1"}),
+            json!({"op":"REVISE","branch":"B1","invalidate_events":["E1","E2"]}),
+            json!({"op":"RETRACT","branch":"B1"}),
+            json!({"op":"MERGE","branch":"B1","into":"B2"}),
+        ];
+        for op in ops {
+            let mut b = json!({"events":[{"branch":"B1","kind":"COUNTEREXAMPLE_ANSWERED",
+                "evidence":quote,"proposition":quote}],"branch_operations":[op],"taken_back":quote});
+            let (kept, changes) = keep_claims(&b, quote);
+            assert_eq!(kept["branch_operations"], json!([]), "{op}");
+            assert_eq!(kept["events"], b["events"]);
+            assert_eq!(changes.len(), 1);
+            assert!(kept.get("taken_back").is_none());
+            b["events"][0]["kind"] = json!("CORE_CLAIM");
+            b["taken_back"] = Value::Null;
+            assert_eq!(keep_claims(&b, quote).0["branch_operations"], json!([]));
+        }
+        let mut b = json!({"events":[{"branch":"NEW1","kind":"CORE_CLAIM"}],"taken_back":null,
+            "branch_operations":[{"op":"ADD","reference":"NEW1","supersedes":"B1"}]});
+        let kept = keep_claims(&b, quote).0;
+        assert_eq!(kept["branch_operations"][0]["op"], "ADD");
+        assert!(kept["branch_operations"][0]["supersedes"].is_null());
+        b["taken_back"] = json!(quote);
+        assert_eq!(
+            keep_claims(&b, quote).0["branch_operations"],
+            b["branch_operations"]
+        );
     }
 
     #[test]

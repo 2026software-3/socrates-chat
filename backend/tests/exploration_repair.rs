@@ -754,7 +754,7 @@ async fn keeps_the_evidence(pool: PgPool, repair: Script) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(debug["ledger_version"], "R3.13");
+    assert_eq!(debug["ledger_version"], "R3.14");
     assert_eq!(debug["repair_method"], "question_unconfirmed");
     assert_eq!(f.ai.request_count(), 2);
 }
@@ -913,11 +913,10 @@ async fn adds_an_exception(pool: &PgPool, live: Value, repair: Value) -> Fixture
 
 #[sqlx::test]
 async fn an_exception_does_not_replace_the_claim_unseen(pool: PgPool) {
-    let whole = "Prefer pulling, except by accident";
     let f = adds_an_exception(
         &pool,
         exception("UPDATE", "Accidents are fine", json!(null)),
-        exception("REVISE", whole, json!(["E1"])),
+        exception("REVISE", "Accidents are fine", json!(["E1"])),
     )
     .await;
     assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
@@ -928,9 +927,9 @@ async fn an_exception_does_not_replace_the_claim_unseen(pool: PgPool) {
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
-    assert_eq!(r.branches[0].proposition, whole);
-    let active: Vec<_> = r.events.iter().map(|e| e.active).collect();
-    assert_eq!(active, [false, true]);
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
+    assert!(r.events.iter().all(|e| e.active));
+    assert_eq!(facts(&r), ["Prefer pulling", "accidents are fine"]);
     let requests = f.ai.requests.lock().unwrap();
     let input: Value = serde_json::from_str(&requests[2].messages[0].content).unwrap();
     assert_eq!(input["LEDGER"]["lines"][0]["claim"], "Prefer pulling");
@@ -944,9 +943,9 @@ async fn a_rebuild_may_not_overwrite_the_claim_either(pool: PgPool) {
     assert!(f.tick().await);
     assert!(!f.tick().await);
     let r = snapshot(&pool, &f.id).await;
-    assert_eq!((r.revision, r.rejected_turns), (2, 1));
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
     assert_eq!(r.branches[0].proposition, "Prefer pulling");
-    assert_eq!(facts(&r), ["Prefer pulling"]);
+    assert_eq!(facts(&r), ["Prefer pulling", "accidents are fine"]);
 }
 
 #[sqlx::test]
@@ -961,7 +960,7 @@ async fn taking_back_an_unknown_event_is_recorded_again(pool: PgPool) {
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
-    assert!(!r.events[0].active);
+    assert!(r.events[0].active);
 }
 
 #[sqlx::test]
@@ -1094,13 +1093,12 @@ async fn evaluations_record_which_dialogue_style_was_used(pool: PgPool) {
 async fn a_field_patch_may_not_overwrite_the_claim(pool: PgPool) {
     let mut unknown = exception("REVISE", "Accidents are fine", json!([]));
     unknown["branch_operations"][0]["branch"] = json!("B9");
-    let whole = "Prefer pulling, except by accident";
-    let f = adds_an_exception(&pool, unknown, exception("REVISE", whole, json!(["E1"]))).await;
+    let f = adds_an_exception(&pool, unknown, rebuilt("accidents are fine")).await;
     assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
-    assert_eq!(r.branches[0].proposition, whole);
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
     let requests = f.ai.requests.lock().unwrap();
     assert!(
         !requests[2].messages[0].content.contains("allowed_paths"),
@@ -1175,8 +1173,34 @@ async fn one_quote_for_two_facts_twice_is_final(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_unknown_event_twice_is_final(pool: PgPool) {
-    fails_twice(pool, exception("REVISE", "Prefer pulling", json!(["E8"]))).await;
+async fn taking_back_an_unknown_event_twice_keeps_only_the_statement(pool: PgPool) {
+    let bad = exception("REVISE", "Prefer pulling", json!(["E8"]));
+    let f = adds_an_exception(&pool, bad.clone(), bad).await;
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(facts(&r), ["Prefer pulling", "accidents are fine"]);
+    assert!(r.events.iter().all(|e| e.active));
+    assert_eq!(f.ai.request_count(), 3);
+}
+
+/// Without a usable second recording the first one counts, minus the change of the claim.
+#[sqlx::test]
+async fn a_failed_rebuild_keeps_the_statement_and_the_claim(pool: PgPool) {
+    let live = exception("REVISE", "Accidents are fine", json!(["E1"]));
+    let f = Fixture::new(
+        pool.clone(),
+        vec![reply("Why?", first()), reply("I see.", live), Script::Fail],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("accidents are fine").await;
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
+    assert_eq!(facts(&r), ["Prefer pulling", "accidents are fine"]);
 }
 
 /// R3 會換掉整份系統提示與每回合狀態；開場白和第一回合的提醒要在那之後才附上。
@@ -1286,14 +1310,14 @@ async fn an_exception_does_not_supersede_the_claim_unseen(pool: PgPool) {
     replaces["branch_operations"] = json!([{"op":"ADD","reference":"NEW1","proposition":"Accidents are fine",
         "label":"Exception","evidence":"accidents are fine","supersedes":"B1"}]);
     let whole = "Prefer pulling, except by accident";
-    let f = adds_an_exception(&pool, replaces, exception("REVISE", whole, json!([]))).await;
+    let f = adds_an_exception(&pool, replaces, exception("RETRACT", whole, json!([]))).await;
     assert_eq!(first_reason(&pool).await, "claim_changed_without_view");
     assert!(f.tick().await);
     let r = snapshot(&pool, &f.id).await;
     assert_eq!((r.revision, r.rejected_turns), (2, 0));
     assert_eq!(r.branches.len(), 1);
     assert_eq!(r.branches[0].status, "active");
-    assert_eq!(r.branches[0].proposition, whole);
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
 }
 
 #[sqlx::test]
@@ -1354,4 +1378,63 @@ async fn a_bare_answer_earns_nothing(pool: PgPool) {
     let r = answers_no(&pool, "No.", "no").await;
     assert_eq!((r.revision, r.rejected_turns), (2, 1));
     assert_eq!(facts(&r), ["Prefer pulling"]);
+}
+
+/// The question in the metadata leaves out half of the one that was asked, and names the debt
+/// it opens "D1" instead of "debt:0".
+#[sqlx::test]
+async fn a_shortened_question_never_costs_what_the_student_said(pool: PgPool) {
+    let mut b = first();
+    b["next_question"]["text"] = json!("One is forced. Is it the same?");
+    b["next_question"]["debt"] = json!("D1");
+    b["debt_operations"][0]["question"] = json!("One is forced. Is it the same?");
+    b["debt_operations"][0]["critical"] = json!(true);
+    let asked = "One is forced, the other is not. Is it the same?";
+    let f = Fixture::new(pool.clone(), vec![reply(asked, b)]).await;
+    f.say("I prefer pulling").await;
+    assert_eq!(first_reason(&pool).await, "question_reply_mismatch");
+    assert!(f.tick().await);
+    assert!(!f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(
+        (r.revision, r.rejected_turns, f.ai.request_count()),
+        (1, 0, 1)
+    );
+    assert_eq!(facts(&r), ["Prefer pulling"]);
+    assert!(r.debts.is_empty());
+    assert_eq!(r.pending_question.unwrap().text, asked);
+}
+
+/// Only words of the student that take a position back may change it.
+async fn changes_position(pool: &PgPool, taken_back: Value, kind: &str) -> Registry {
+    let mut b = exception("REVISE", "Accidents are fine", json!(["E1"]));
+    b["events"][0]["kind"] = json!(kind);
+    b["taken_back"] = taken_back;
+    let live = exception("UPDATE", "Accidents are fine", json!(null));
+    let f = adds_an_exception(pool, live, b).await;
+    assert!(f.tick().await);
+    let r = snapshot(pool, &f.id).await;
+    assert_eq!((r.revision, r.rejected_turns), (2, 0));
+    r
+}
+
+#[sqlx::test]
+async fn a_position_the_student_takes_back_is_changed(pool: PgPool) {
+    let r = changes_position(&pool, json!("accidents are fine"), "CORE_CLAIM").await;
+    assert_eq!(r.branches[0].proposition, "Accidents are fine");
+    assert!(!r.events[0].active);
+}
+
+#[sqlx::test]
+async fn taking_back_needs_the_words_of_the_student(pool: PgPool) {
+    let r = changes_position(&pool, json!("I changed my mind"), "CORE_CLAIM").await;
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
+    assert!(r.events[0].active);
+}
+
+#[sqlx::test]
+async fn a_new_reason_takes_nothing_back(pool: PgPool) {
+    let r = changes_position(&pool, json!("accidents are fine"), "NEW_REASON").await;
+    assert_eq!(r.branches[0].proposition, "Prefer pulling");
+    assert!(r.events[0].active);
 }
