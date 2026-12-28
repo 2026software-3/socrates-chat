@@ -583,10 +583,7 @@ fn proposal_modes_have_distinct_instructions_and_keep_privacy_constraints() {
             "challenges and extensions",
         ),
     ] {
-        let prompt = PROMPT.replace(
-            "{{PROPOSAL_RULE}}",
-            mode.instruction(phase == Phase::Proposals),
-        );
+        let prompt = selection_prompt(phase, mode);
         assert!(prompt.contains(expected));
         assert!(prompt.contains("Never copy student identity"));
         assert_ne!(prompt, requests[0].request.system);
@@ -713,7 +710,12 @@ fn default_proposals_run_separately_from_catalog_selection() {
         mode.instruction(false)
             .contains("Select catalog books only")
     );
-    assert!(mode.instruction(true).contains("Independently propose"));
+    let proposal = selection_prompt(Phase::Proposals, mode);
+    assert!(proposal.contains("Independently propose 2–5"));
+    assert!(!proposal.contains("identity_review"));
+    assert!(proposal.contains("Never copy student identity"));
+    assert!(proposal.contains("cap generic topic-only matches at 59"));
+    assert!(proposal.len() < PROMPT.len());
     assert_eq!("active".parse(), Ok(ProposalMode::Active));
 }
 
@@ -847,6 +849,8 @@ fn shortlisted_passages_keep_qualifications_roles_and_book_identity_after_rankin
         let context = json!({"language":lang,"dialogue":[{"role":"assistant","content":assistant},{"role":"student","content":reply}]});
         let req = writing_request(&context, &writing_candidates(&books)).unwrap();
         assert_eq!(req.input["context"], context);
+        assert!(req.input["candidates"][0].get("verification").is_none());
+        assert!(req.input["candidates"][0].get("isbn").is_none());
         assert_eq!(req.input["candidates"][0]["title"], "B");
         assert_eq!(req.input["candidates"][0]["description"], offered[1][1]);
         assert!(offered[1][1].contains(claim));

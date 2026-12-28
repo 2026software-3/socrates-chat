@@ -16,20 +16,13 @@ def patch(file, old, new):
     path.write_text(text.replace(old, new))
 
 
-# Production now uses B. Restore the old base before injecting the experiment
-# switch so that A stays on v30 and B/C receive the instructions exactly once.
-prompt = root / "selection_prompt.txt"
-suffix = "\n" + (root / "focus.txt").read_text()
-original = prompt.read_text()
-if not original.endswith(suffix):
-    raise ValueError("B selection policy changed")
-prompt.write_text(original.removesuffix(suffix))
+# Remove the shared focus rule for the control only, including independent proposals.
 patch(
     "selection.rs",
-    "system: PROMPT.replace(",
-    """system: (if matches!(std::env::var("ARM").as_deref(), Ok("B"|"C")) {
-    format!("{}\\n{}",PROMPT,include_str!("focus.txt"))
-} else { PROMPT.to_owned() }).replace(""",
+    'let focus = include_str!("focus.txt");',
+    """let focus = if matches!(std::env::var("ARM").as_deref(), Ok("B"|"C")) {
+        include_str!("focus.txt")
+    } else { "" };""",
 )
 patch(
     "embedding.rs",

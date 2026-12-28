@@ -1,5 +1,5 @@
 use crate::books::sources::search_key;
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -270,6 +270,20 @@ pub(super) fn external_candidates(
 }
 
 const PROMPT: &str = include_str!("selection_prompt.txt");
+
+fn selection_prompt(phase: Phase, mode: ProposalMode) -> String {
+    let independent = phase == Phase::Proposals;
+    let template = if independent {
+        include_str!("proposal_prompt.txt")
+    } else {
+        PROMPT
+    };
+    let focus = include_str!("focus.txt");
+    format!(
+        "{}\n{focus}",
+        template.replace("{{PROPOSAL_RULE}}", mode.instruction(independent))
+    )
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -966,10 +980,7 @@ fn make_request(
     }
     Ok(StructuredRequest {
         name: "book_recommendations".into(),
-        system: PROMPT.replace(
-            "{{PROPOSAL_RULE}}",
-            mode.instruction(phase == Phase::Proposals),
-        ),
+        system: selection_prompt(phase, mode),
         input,
         schema: json!({
             "type": "object", "additionalProperties": false,
@@ -1315,7 +1326,24 @@ fn writing_request(
     let max_input = MAX_INPUT_BYTES + context["dialogue"].to_string().len();
     let mut input = json!({"phase":"writing","context":context});
     for limit in CONTENT_LIMITS {
-        input["candidates"] = json!(candidate_input(candidates, limit));
+        let mut books = candidate_input(candidates, limit);
+        for book in &mut books {
+            // The shortlist is final. Keep reading evidence, not identity checks or ranking flags.
+            if let Some(fields) = book.as_object_mut() {
+                fields.retain(|key, value| {
+                    !value.is_null()
+                        && matches!(
+                            key.as_str(),
+                            "id" | "title"
+                                | "authors"
+                                | "description"
+                                | "teacher_note"
+                                | "web_content"
+                        )
+                });
+            }
+        }
+        input["candidates"] = Value::Array(books);
         if input.to_string().len() <= max_input {
             return Ok(StructuredRequest {
                 name: "book_recommendation_reasons".into(),
@@ -2177,7 +2205,7 @@ pub(super) async fn generate(
     state: &AppState,
     source: &Source,
     turns: &[ChatTurn],
-    local: &[Candidate],
+    candidates: &mut Vec<Candidate>,
 ) -> Result<Vec<Recommendation>, &'static str> {
     let mode = state.config.book_proposal_mode;
     let lookup = state.config.book_lookup_mode;
@@ -2185,7 +2213,16 @@ pub(super) async fn generate(
         "external_modes",
         json!({"proposal":format!("{mode:?}"),"lookup":format!("{lookup:?}")}),
     );
+    // Both branches need the same shortlist, but independent nominations only need
+    // the dialogue. Share one in-task future so either branch can finish filtering.
+    let shortlist = async move {
+        let _filter = trace::stage("embedding_filter");
+        super::embedding::filter(state, source, turns, candidates).await;
+        &*candidates
+    }
+    .shared();
     let catalog = async {
+        let local = shortlist.clone().await;
         let _catalog = trace::stage("catalog_selection");
         choose(state, source, turns, local, false).await
     };
@@ -2195,7 +2232,7 @@ pub(super) async fn generate(
     let (mut results, (external, failure)) = if mode == ProposalMode::Parallel {
         let lookup = async {
             let nominations = independent_proposals(state, source, turns).await;
-            external_books(state, source, turns, local, nominations).await
+            external_books(state, source, turns, shortlist.clone().await, nominations).await
         };
         let ((books, _, _), external) = tokio::try_join!(catalog, lookup)?;
         (books, external)
@@ -2206,7 +2243,7 @@ pub(super) async fn generate(
         }
         (
             books,
-            external_books(state, source, turns, local, nominations).await?,
+            external_books(state, source, turns, shortlist.await, nominations).await?,
         )
     };
     if results.is_empty()

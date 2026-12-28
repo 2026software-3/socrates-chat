@@ -37,17 +37,18 @@ use crate::{
 use selection::{Candidate, INVALID_OUTPUT};
 use store::Snapshot;
 
-const RULES_VERSION: &str = "book-recommendations-v31";
+const RULES_VERSION: &str = "book-recommendations-v32";
 const INTERRUPTED: &str = "recommendation_interrupted";
 const BOOKKEEPING_FAILED: &str = "recommendation_unavailable";
 
-// Decide per target, including failover. Leave final writing and other models alone.
+// Decide per target, including failover. Other models keep their defaults.
 pub(crate) fn low_selection_effort(req: &crate::ai::StructuredRequest, model: &str) -> bool {
     if model != "gpt-6-luna" {
         return false;
     }
     match req.name.as_str() {
         "book_verification" => true,
+        "book_recommendation_reasons" => req.input["phase"] == "writing",
         "book_recommendations" => match req.input["phase"].as_str() {
             Some("proposals") => true,
             Some("catalog" | "external") => req.input["content_search_complete"] == false,
@@ -466,9 +467,6 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
     drop(prepare);
     let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut generation = std::pin::pin!(async {
-        let filter = trace::stage("embedding_filter");
-        embedding::filter(state, &source, &turns, &mut candidates).await;
-        drop(filter);
         let routing = trace::stage("search_key_routing");
         let plan = super::search_keys::Plan::load(state, None, source.classroom_id).await;
         let mut scoped = state.clone();
@@ -481,7 +479,7 @@ async fn run(state: &AppState, id: Uuid, attempt: i64) -> Result<(), sqlx::Error
         drop(routing);
         plan.run(super::sources::with_volume_cache(
             Some(&state.pool),
-            selection::generate(&scoped, &source, &turns, &candidates),
+            selection::generate(&scoped, &source, &turns, &mut candidates),
         ))
         .await
     });
