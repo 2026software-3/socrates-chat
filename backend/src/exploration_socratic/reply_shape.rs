@@ -10,6 +10,7 @@
 //!
 //! 2026-12-28 盲選：G6.2 還沒檢驗學生的理由就跳到責任，也常只換人物不換條件。G6.3 先檢驗理由本身，
 //! 再接回題目；故事只是工具，不必每回合都有。
+//! 需求方實測 G6.2 配 gpt-5.4 後補充：學生已確認的標準要施壓而不是再確認，前後答案不一致時先擺在一起問。
 
 use super::prompts::{File, Prompts};
 
@@ -134,12 +135,13 @@ mod tests {
     fn a_question_changes_a_condition_of_the_students_reason() {
         assert_rules(&[
             "Test the reason itself first",
-            "Two sensible people could judge it differently",
+            "This comes before any new case, at most twice",
+            "a case that only confirms it again is wasted",
+            "Do not begin or ask in the same way as in your last reply",
             "New people or a new scene with the same condition is the same question",
             "never swap it for another unnoticed",
             "Not what the student would do",
             "a bare \"yes\", covers only that case",
-            "at most twice",
         ]);
     }
 

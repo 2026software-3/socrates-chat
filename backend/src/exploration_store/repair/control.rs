@@ -135,7 +135,7 @@ mod tests {
             let note = instruction(&Prompts::built_in(), language, &[]);
             for rule in [
                 "that closes the question, never the discussion",
-                "ask about a condition of their idea not touched yet",
+                "press on their idea from a side not touched yet",
                 "drop that story and its people for good",
                 "Do not ask it again; change a condition",
                 "only repeat a word of yours with a question mark",

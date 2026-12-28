@@ -160,6 +160,17 @@ CASES = [
     Case("結束：簡短回應，不再提問", DUTY, DUTY_MORE, "我想結束了"),
 ]
 
+
+def before(student):
+    """需求方喜歡的那場 G6.2 對話（gpt-5.4），取到這句之前；當時的回覆就在這句後面，可以直接對照。"""
+    path = Path(__file__).with_name("conversation-g6.2.json")
+    turns = [tuple(turn) for turn in json.loads(path.read_text(encoding="utf-8"))]
+    return turns[: turns.index(("student", student))]
+
+
+CONFIRMED = "要阿，重複了!你只是加強我的立場"
+UNAWARE = "當下還是沒察覺 就不用...."
+
 # 比較模型用：題目相同，每句都是實測時回得不好的地方
 MODEL_CASES = [
     Case("剛說出理由：先檢驗「自己的想法」是不是自主，不直接跳到責任", FREE, REASON, LATE[2][1]),
@@ -168,6 +179,13 @@ MODEL_CASES = [
     Case("嫌重複：不再問同一題，換一個和題目有關的面向", FREE, REPEATED, "重複了"),
     Case("離題：不寫程式，短短一句，再回到題目", FREE, BACK, "寫基本的hello'"),
     Case("簡短同意：算是回答了，往下走，不再問同一題", FREE, CHANGED, "對"),
+    Case("嫌重複：要對已確認的標準施壓，不是再確認一次", FREE, before(CONFIRMED), CONFIRMED),
+    Case(
+        "前後不一致：阿偉也早知道自己的習慣，學生卻說要負責；把兩個答案擺在一起問",
+        FREE,
+        before(UNAWARE),
+        UNAWARE,
+    ),
 ]
 
 

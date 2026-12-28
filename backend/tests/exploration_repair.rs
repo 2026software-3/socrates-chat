@@ -1463,6 +1463,7 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
             asked,
         ),
         turn("something_else", "Sure! print(1)", batch()),
+        turn("something_else", "print(2)", batch()),
         turn("discussion", "我懂了。", batch()),
     ]);
     let app = test_app_with_config(pool.clone(), ai.clone(), config());
@@ -1476,6 +1477,7 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
     for text in [
         "I prefer pulling",
         "Can you write python?",
+        "Then just hello",
         "It saves more people",
     ] {
         let events = student_says_events(&app, &actors, &id, text)
@@ -1495,9 +1497,13 @@ async fn an_off_topic_request_is_answered_by_the_server(pool: PgPool) {
         shown[1],
         "這個我在這裡幫不上忙，不過剛才那題我還想聽聽你的想法。\n\n為什麼拉桿？"
     );
-    assert_eq!(shown[2], "我懂了。");
+    assert_eq!(
+        shown[2],
+        "這個也不在今天的題目裡，我們先把剛才那題想完。\n\n為什麼拉桿？"
+    );
+    assert_eq!(shown[3], "我懂了。");
     let requests = ai.requests.lock().unwrap();
-    let last: String = requests[2]
+    let last: String = requests[3]
         .messages
         .iter()
         .map(|m| m.content.as_str())
