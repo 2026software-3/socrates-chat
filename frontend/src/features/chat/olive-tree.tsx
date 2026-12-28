@@ -1,11 +1,11 @@
 import { memo } from 'react'
 import type { Foliage } from '@/features/chat/olive-drawing'
-import type { Branch, Scene } from '@/features/chat/olive-scene'
+import type { Branch, Drawing } from '@/features/chat/olive-scene'
 
 const WOOD: Record<Branch['wood'], string> = { branch: 'fill-paper-lit', root: 'fill-paper', scenario: 'fill-surface' }
 
 /** 依資料畫出的橄欖樹。只是裝飾：意思都寫在卡片上。 */
-export const OliveTree = memo(function OliveTree({ scene }: { scene: Scene }) {
+export const OliveTree = memo(function OliveTree({ scene }: { scene: Drawing }) {
   const [x, y] = scene.origin
   return (
     <svg aria-hidden="true" width={scene.width} height={scene.height} className="pointer-events-none absolute inset-0 fill-none">
