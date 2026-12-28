@@ -30,29 +30,19 @@ import { useAuth } from '@/auth/auth-context'
 import { useClassroomsBase } from '@/features/classrooms/use-base'
 import { ResetPasswordDialog, type ResetTarget } from '@/features/admin/reset-password-dialog'
 import { CorrectStudentNumberDialog } from './correct-student-number-dialog'
+import { useRosterImport, type RosterImportOptions } from './use-roster-import'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { errorText, useT } from '@/i18n'
 import { api, isApiError } from '@/lib/api'
-import type { Classroom, RosterImportResult, StudentPage, StudentRow } from '@/lib/types'
+import type { Classroom, StudentPage, StudentRow } from '@/lib/types'
 import { useFetch, usePagedFetch } from '@/lib/use-fetch'
 
 /** 匯入表單：貼上文字或載入檔案內容到文字框（檔案本身不上傳）。Figma E04：放在彈出視窗，標題與說明由視窗提供。 */
-function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCredentials }: {
-  classroomId: string
-  readOnly: boolean
-  onImported: () => void
-  onPendingChange: (pending: boolean) => void
-  /** 出現只顯示這一次的臨時密碼時呼叫。 */
-  onCredentials: () => void
-}) {
+function ImportPanel(props: RosterImportOptions) {
   const t = useT()
-  const [text, setText] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string>()
-  const [result, setResult] = useState<RosterImportResult>()
-  // 臨時密碼只回傳一次：同一視窗內連續匯入時逐批累積，不隨下一次匯入清掉
-  const [credentials, setCredentials] = useState<NonNullable<RosterImportResult['credentials']>>([])
-  const busy = useRef(false)
+  const { readOnly } = props
+  const { draft, edit, readFile, submit, pending, error, result, credentials } = useRosterImport(props)
+  const fileInput = useRef<HTMLInputElement>(null)
   const { isCopied, copyToClipboard } = useCopyToClipboard()
 
   // 複製後又匯入新的一批時，剪貼簿不含新密碼，不能再顯示「已複製」
@@ -64,52 +54,6 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
 
   const copyLabel = t(isCopied && copiedCount === credentials.length ? 'teacher.roster.credsCopied' : 'teacher.roster.credsCopyAll')
 
-  async function onFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file || readOnly) return
-    try {
-      setText(await file.text())
-      setError(undefined)
-    } catch {
-      setError(t('teacher.roster.fileFailed'))
-    }
-  }
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    if (busy.current || readOnly) return
-    if (!text.trim()) {
-      setError(t('teacher.roster.textRequired'))
-      return
-    }
-    busy.current = true
-    setPending(true)
-    onPendingChange(true)
-    setError(undefined)
-    setResult(undefined)
-    try {
-      const r = await api.post<RosterImportResult>(`/api/classrooms/${classroomId}/roster/import`, {
-        text,
-      })
-      setResult(r)
-      const created = r.credentials ?? []
-      if (created.length > 0) {
-        setCredentials((previous) => [...previous, ...created])
-        onCredentials()
-      }
-      setText('')
-      onImported()
-    } catch (err) {
-      setError(errorText(t, err))
-    } finally {
-      busy.current = false
-      setPending(false)
-      onPendingChange(false)
-    }
-  }
-
-  const fileInput = useRef<HTMLInputElement>(null)
-  const [fileName, setFileName] = useState<string>()
   // Figma E04：彈出視窗內用 Vedute 欄位，「瀏覽檔案」按鈕代替原生檔案欄，「匯入」靠右
   const dialogFields = (
     <>
@@ -119,8 +63,8 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
         disabled={readOnly}
         rows={6}
         placeholder={t('teacher.roster.textPlaceholder')}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
+        value={draft.text}
+        onChange={(e) => edit(e.target.value)}
         spellCheck={false}
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -133,13 +77,17 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
           aria-label={t('teacher.roster.fileLabel')}
           disabled={readOnly}
           accept=".csv,.txt,text/csv,text/plain"
-          onChange={(e) => { setFileName(e.target.files?.[0]?.name); void onFile(e) }}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void readFile(file)
+          }}
         />
         <VeduteButton variant="quiet" disabled={readOnly} aria-describedby="roster-file-name" onClick={() => fileInput.current?.click()}>
           <CloudUpload aria-hidden="true" />
           {t('teacher.roster.browseFile')}
         </VeduteButton>
-        <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{fileName ?? t('teacher.roster.noFile')}</span>
+        <span id="roster-file-name" className="type-note min-w-0 wrap-anywhere text-ink-soft">{draft.fileName ?? t('teacher.roster.noFile')}</span>
       </div>
     </>
   )
@@ -149,7 +97,7 @@ function ImportPanel({ classroomId, readOnly, onImported, onPendingChange, onCre
           {dialogFields}
           {error ? <VeduteAlert kind="error">{error}</VeduteAlert> : null}
           <div className="flex justify-end">
-            <VeduteButton type="submit" disabled={pending || readOnly}>
+            <VeduteButton type="submit" disabled={pending || draft.reading || readOnly}>
               {readOnly ? <LockKeyhole aria-hidden="true" /> : null}
               {pending ? t('teacher.working') : t('teacher.roster.importButton')}
               <CloudUpload aria-hidden="true" />
