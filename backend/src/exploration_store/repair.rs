@@ -112,6 +112,9 @@ const BARE_PROPOSITION: &str = "proposition_without_content";
 const ANSWER_ELSEWHERE: &str = "answer_on_another_line";
 /// The reply seems to ask for something without a question mark, and nothing was recorded.
 const UNRECORDED_REQUEST: &str = "unrecorded_request";
+/// The whole message is a short answer such as "可以" or "後者", and nothing was recorded. It may
+/// carry a position or a choice, or only a nod: that depends on what was asked.
+const UNRECORDED_ANSWER: &str = "unrecorded_answer";
 
 /// Every operation is listed, so a new one cannot be added without deciding this. A rebuild
 /// has seen the claims and may change them, but not through UPDATE, which leaves every earlier
@@ -190,6 +193,7 @@ pub(super) fn apply(
 ) -> Result<Evaluation, &'static str> {
     let before = registry.clone();
     let reply = turn.reply_text;
+    let student = turn.student_text;
     let outcome = registry.apply(batch, turn);
     if !guarded {
         return outcome;
@@ -214,6 +218,14 @@ pub(super) fn apply(
         && normalize::starts_a_request(reply)
     {
         UNRECORDED_REQUEST
+    } else if live
+        && outcome.is_ok()
+        && batch.events.is_empty()
+        && batch.wrapup_intent == Wrapup::None
+        && !matches!(batch.engagement, Engagement::End | Engagement::Refusal)
+        && normalize::is_bare_answer(student)
+    {
+        UNRECORDED_ANSWER
     } else {
         return outcome;
     };
@@ -294,6 +306,7 @@ pub(super) fn retryable(reason: &str) -> bool {
             | "branch_without_student_claim"
             | ANSWER_ELSEWHERE
             | UNRECORDED_REQUEST
+            | UNRECORDED_ANSWER
     )
 }
 
@@ -512,6 +525,7 @@ impl Work {
                     | "branch_without_student_claim"
                     | ANSWER_ELSEWHERE
                     | UNRECORDED_REQUEST
+                    | UNRECORDED_ANSWER
             )
             || self.question_unclear()
         {
@@ -535,7 +549,7 @@ impl Work {
             || !(self.question_unclear()
                 || matches!(
                     self.initial_reason.as_str(),
-                    UNRECORDED_REQUEST | CLAIM_CHANGED
+                    UNRECORDED_REQUEST | UNRECORDED_ANSWER | CLAIM_CHANGED
                 ))
         {
             return None;
@@ -557,10 +571,10 @@ impl Work {
             return None;
         }
         let original = &self.original_batch.as_ref()?.0;
-        let first = if self.initial_reason == CLAIM_CHANGED {
-            normalize::keep_claims(original, &c.student_text).0
-        } else {
-            normalize::without_question(original)?
+        let first = match self.initial_reason.as_str() {
+            CLAIM_CHANGED => normalize::keep_claims(original, &c.student_text).0,
+            UNRECORDED_ANSWER => original.clone(),
+            _ => normalize::without_question(original)?,
         };
         accepted(&first, Origin::Patched).then_some(first)
     }
@@ -598,7 +612,7 @@ impl Work {
             "student_text": self.student,
             "delivered_reply": self.reply,
             "reason": self.initial_reason,
-            "rejected": if stale || matches!(self.initial_reason.as_str(), EARLIER_EVIDENCE | CLAIM_CHANGED | ANSWER_ELSEWHERE) { None } else { self.original_batch.as_ref().map(|v| &v.0) }
+            "rejected": if stale || matches!(self.initial_reason.as_str(), EARLIER_EVIDENCE | CLAIM_CHANGED | ANSWER_ELSEWHERE | UNRECORDED_ANSWER) { None } else { self.original_batch.as_ref().map(|v| &v.0) }
         });
         AiRequest {
             system,
@@ -896,10 +910,10 @@ pub async fn run_one(state: &AppState) -> Db<bool> {
             }
             if let Some(first) = job.unless_confirmed(&c, fixed.as_ref()) {
                 fixed = Some(first);
-                method = if job.initial_reason == CLAIM_CHANGED {
-                    "claim_kept"
-                } else {
-                    "question_unconfirmed"
+                method = match job.initial_reason.as_str() {
+                    CLAIM_CHANGED => "claim_kept",
+                    UNRECORDED_ANSWER => "answer_unconfirmed",
+                    _ => "question_unconfirmed",
                 };
             }
             // Do not turn an invalid patch into an unrelated missing_metadata diagnosis.
