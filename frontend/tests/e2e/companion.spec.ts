@@ -53,6 +53,14 @@ test('wears boots with the graduation cap and the straw hat', async ({ page }) =
   await expectScreenshot(page, 'companion-straw-hat.png')
 })
 
+test('wears the Lunar New Year parts', async ({ page }) => {
+  await page.goto('/__design/companion')
+  await page.getByRole('slider', { name: /蘇格拉底/ }).waitFor()
+  await wear(page, { 衣服: 'lunar_gown', 鞋子: 'embroidered_shoes', 配件: 'round', 帽子: 'fortune_hat' })
+  await expectNoA11yViolations(page)
+  await expectScreenshot(page, 'companion-lunar-new-year.png')
+})
+
 test('shows a still picture without WebGL 2', async ({ page }) => {
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null
