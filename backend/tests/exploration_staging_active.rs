@@ -554,6 +554,17 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
                 "the opening stays out of the transcript"
             );
         }
+        // 只回「不行」時，模型會去懷疑題目的前提或反問「不行」指什麼；第一回合在學生訊息後面再提醒一次
+        let reminder = opening::FIRST_ANSWER_REMINDER;
+        let last = |i: usize| requests[i].messages.last().unwrap().content.as_str();
+        assert!(last(0).starts_with("我覺得不算") && last(0).contains(reminder));
+        assert!(
+            requests[1]
+                .messages
+                .iter()
+                .all(|m| !m.content.contains(reminder)),
+            "later turns answer the AI's own question, not the opening one"
+        );
         assert_eq!(
             requests[0].system, requests[1].system,
             "the system prompt stays identical so providers can cache it"
@@ -567,7 +578,7 @@ async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPoo
     .await
     .unwrap();
     assert!(
-        versions.iter().all(|v| v.ends_with("+opening-question-v1")),
+        versions.iter().all(|v| v.ends_with("+opening-question-v2")),
         "{versions:?}"
     );
 }

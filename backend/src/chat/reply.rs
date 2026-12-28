@@ -600,7 +600,18 @@ async fn generate(
                     req.system = crate::exploration_store::structured_transport(&req.system);
                 }
                 if let Some(turn_state) = &parts.turn_state {
-                    crate::exploration_store::attach_turn_state(&mut req, turn_state, &note_tag);
+                    // AI 還沒回覆過：學生這一則是在回答開場白
+                    let first_answer = !conv.guiding_questions.is_empty()
+                        && !history.iter().any(|m| m.role == ChatRole::Assistant);
+                    let turn_state = if first_answer {
+                        format!(
+                            "{turn_state}\n\n{}",
+                            crate::chat::opening::FIRST_ANSWER_REMINDER
+                        )
+                    } else {
+                        turn_state.clone()
+                    };
+                    crate::exploration_store::attach_turn_state(&mut req, &turn_state, &note_tag);
                 }
             } else {
                 req.system
