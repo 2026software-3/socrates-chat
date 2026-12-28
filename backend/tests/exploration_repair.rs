@@ -1203,3 +1203,54 @@ async fn the_opening_question_survives_the_managed_prompt(pool: PgPool) {
     assert!(last(0).contains(opening::FIRST_ANSWER_REMINDER));
     assert!(!last(1).contains(opening::FIRST_ANSWER_REMINDER));
 }
+
+/// 「前者」 only means something next to the options it chooses from.
+#[sqlx::test]
+async fn a_rebuild_sees_the_options_a_short_answer_refers_to(pool: PgPool) {
+    let options = "Is it that harm matters, or that rules matter? Which is closer?";
+    let mut asked = first();
+    asked["next_question"]["text"] = json!("Which is closer?");
+    let mut chosen = rebuilt("the former");
+    chosen["events"][0]["proposition"] = json!("Harm matters");
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            reply(options, asked),
+            reply("I see.", rebuilt("prefer pulling")),
+            Script::Reply(vec![fixed(chosen)]),
+        ],
+    )
+    .await;
+    f.say("I prefer pulling").await;
+    f.say("the former").await;
+    assert!(f.tick().await);
+    let r = snapshot(&pool, &f.id).await;
+    assert_eq!(facts(&r), ["Prefer pulling", "Harm matters"]);
+    assert_eq!(r.events[1].evidence, "the former");
+    let requests = f.ai.requests.lock().unwrap();
+    let input: Value = serde_json::from_str(&requests[2].messages[0].content).unwrap();
+    assert_eq!(input["previous_reply"], options);
+}
+
+/// 第一句之前沒有 AI 訊息；背景重記要拿到畫面上的開場白，才知道短回答在回答什麼。
+#[sqlx::test]
+async fn a_rebuild_of_the_first_turn_sees_the_opening_question(pool: PgPool) {
+    let f = Fixture::new(
+        pool.clone(),
+        vec![
+            Script::Reply(vec!["Why?"]),
+            Script::Reply(vec![fixed(first())]),
+        ],
+    )
+    .await;
+    sqlx::query("UPDATE topics SET guiding_questions=$1")
+        .bind(vec!["Would you pull the lever?".to_owned()])
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.say("I prefer pulling").await;
+    assert!(f.tick().await);
+    let requests = f.ai.requests.lock().unwrap();
+    let input: Value = serde_json::from_str(&requests[1].messages[0].content).unwrap();
+    assert_eq!(input["previous_reply"], "Would you pull the lever?");
+}

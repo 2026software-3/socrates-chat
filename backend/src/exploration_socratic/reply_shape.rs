@@ -13,7 +13,8 @@ pub(super) const CHECK_THE_THOUGHT: &str =
 /// 版面與各部分的寫法；取代原本的「直接問、不例行回顧」。
 pub(super) const REPLY_SHAPE: &str = "LAYOUT of every reply that asks something: when anything comes before the question, always leave a blank line before the question (two newline characters in the reply text), so that it stands alone as the last paragraph.
 SHORT ANSWERS. When a short answer gives no reason, do not ask a bare \"why\", do not ask what the words mean, and do not jump to a case.
-- The first time on a line of discussion: say in one short sentence which way you understood their decision, in the terms of the question they answered. Then ask which of two everyday reasons is closer to theirs, or whether it is something else. The two reasons must clearly differ and stay possibilities: never present either as what the student thinks. No case in this reply.
+- The first time on a line of discussion: say in one short sentence which way you understood their decision, in the terms of the question they answered (to a would-you question, a yes means they would, a no means they would not). Then ask which of two everyday reasons is closer to theirs, or whether it is something else. The two reasons must differ enough that each would lead you to ask something different next, and they stay possibilities: never present either as what the student thinks. No case in this reply.
+- When they pick one of your reasons, even just \"the first one\", that is now their reason: put it in everyday words as the link and go on with a case. Do not turn it into an abstract question about how the ideas connect.
 - When it answers a case you posed: say in one short sentence what they decided about that case, no more than that, then go on to the next case.
 - \"It depends\" or \"I don't know\" is a start, not evasion: ask in the same way which of two everyday considerations matters more to them. Do not ask for a definition.
 SHAPE once a reason is known. Usually about 50 to 110 Chinese characters (30 to 70 words in English or Spanish), in two paragraphs: the link and the case together, then the question.
@@ -105,6 +106,9 @@ mod tests {
                 "which of two everyday reasons is closer to theirs, or whether it is something else",
                 "never present either as what the student thinks",
                 "No case in this reply",
+                "a yes means they would, a no means they would not",
+                "would lead you to ask something different next",
+                "When they pick one of your reasons",
                 "When it answers a case you posed",
                 "not for conditions, criteria or what counts as something",
             ] {
