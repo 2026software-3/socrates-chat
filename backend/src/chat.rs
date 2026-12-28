@@ -115,7 +115,7 @@ macro_rules! conversation_columns {
     };
 }
 
-/// 列表與單場共用的欄位；不讀題目的引導問題（列表不輸出，省掉每列一次子查詢）。
+/// 列表與單場共用的欄位；不讀題目的引導問題。
 macro_rules! conversation_select {
     ($tail:literal) => {
         concat!(
@@ -855,7 +855,7 @@ pub(crate) async fn submit_message(
         summary::spawn_generation(state.clone(), id, 1);
         return Ok(Submitted::Ended(first));
     }
-    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE；其餘欄位建立後不變，不必重新查詢
+    // 回合數、階段與這一回合的語言取自上面鎖住該列的 UPDATE
     conversation.turn_count = turn;
     conversation.stage = stage;
     conversation.language = language;
@@ -954,7 +954,7 @@ async fn claim_answered_turn(
     id: Uuid,
     new: NewTurn<'_>,
 ) -> Result<Option<Claimed>, ApiError> {
-    // 達回合上限時不產生回覆，所以不 claim，讓後面的結束對話可以進行
+    // 達回合上限時不 claim
     let turn: Option<TurnState> = sqlx::query_as(concat!(
         "UPDATE conversations SET turn_count = turn_count + 1,
                 language = COALESCE($4, language),

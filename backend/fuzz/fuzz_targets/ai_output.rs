@@ -82,7 +82,7 @@ fn same_when_split(body: &str, chunks: &[&str], structured: bool) {
 /// 照格式輸出時，畫面上的文字要等於 JSON 裡 `reply` 的值。
 fn json_reply(body: &str, chunks: &[&str]) {
     same_when_split(body, chunks, true);
-    // 欄位重複時兩邊取的不是同一個，不比
+    // 欄位重複時不比
     if body.matches("reply").count() == 1
         && let Ok(Value::Object(fields)) = serde_json::from_str(body)
         && let Some(Value::String(reply)) = fields.get("reply")
@@ -92,7 +92,7 @@ fn json_reply(body: &str, chunks: &[&str]) {
 }
 
 fn filter(body: &str, chunks: &[&str]) {
-    // 太長的括號不等它閉合就放行（`MAX_HELD_SPAN`），是已知的取捨，不比
+    // 太長的括號（`MAX_HELD_SPAN`）不比
     let too_long = |(i, _)| {
         body[i..]
             .chars()

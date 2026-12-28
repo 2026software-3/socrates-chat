@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { Check } from 'lucide-react'
+import { Check, KeyRound } from 'lucide-react'
 import { useAuth } from '@/auth/auth-context'
-import { AuthFrame } from '@/components/auth-frame'
+import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
 import { Alert } from '@/components/vedute/alert'
 import { Button } from '@/components/vedute/button'
 import { Field } from '@/components/vedute/field'
@@ -35,11 +35,8 @@ export function ChangePasswordPage() {
 
   return (
     <AuthFrame>
-      <section aria-labelledby="pw-title" className="flex w-full max-w-105 flex-col gap-6 border border-ink bg-surface px-6 py-7">
-        <div className="flex flex-col gap-2">
-          <h1 id="pw-title" className="type-h2">{t('password.title')}</h1>
-          <p className="type-body text-ink-soft">{t('password.intro')}</p>
-        </div>
+      <AuthCard aria-labelledby="pw-title">
+        <AuthHeading id="pw-title" icon={KeyRound} gesture="rock" title={t('password.title')}>{t('password.intro')}</AuthHeading>
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
           {mismatch || error ? (
             <Alert kind="error" id="pw-error">{mismatch ? t('password.mismatch') : errorText(t, error)}</Alert>
@@ -81,7 +78,7 @@ export function ChangePasswordPage() {
             <Check aria-hidden="true" />
           </Button>
         </form>
-      </section>
+      </AuthCard>
     </AuthFrame>
   )
 }

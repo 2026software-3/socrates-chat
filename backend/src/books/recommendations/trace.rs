@@ -60,8 +60,7 @@ fn open(dir: &Path, conversation: Uuid, attempt: i64) -> io::Result<Recorder> {
 }
 
 /// Only allowlisted metadata is passed here; additionally mask recognized PII and bound strings.
-/// A whole UUID is an identifier, never personal data; masking it would drop run ids whose
-/// digit runs happen to look like a phone number.
+/// Whole UUIDs are not masked.
 fn sanitize(value: &mut Value) {
     match value {
         Value::String(s) if Uuid::try_parse(s).is_ok() => {}

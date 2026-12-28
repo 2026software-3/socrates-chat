@@ -1,7 +1,8 @@
+import { RotateCw, Wrench } from 'lucide-react'
 import { Link } from 'react-router'
 import { useAuth } from '@/auth/auth-context'
-import { AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
-import { Button } from '@/components/ui/button'
+import { AuthActions, AuthCard, AuthFrame, AuthHeading } from '@/components/auth-frame'
+import { Button } from '@/components/vedute/button'
 import { useT } from '@/i18n'
 import { usePolling } from '@/lib/use-polling'
 import { AnnouncementBanners } from './announcement-banner'
@@ -18,18 +19,19 @@ export function MaintenancePage() {
 
   return (
     <AuthFrame>
-      <div className="flex w-full max-w-[400px] flex-col gap-4">
-        {data ? <AnnouncementBanners items={data.announcements} dismissible={false} /> : null}
-        <AuthCard aria-labelledby="maintenance-title">
-          <AuthHeading id="maintenance-title" title={t('maintenance.title')} description={t('maintenance.body')} />
-          <Button size="lg" className="w-full" onClick={() => void auth.refresh()}>
+      {data ? <AnnouncementBanners items={data.announcements} dismissible={false} /> : null}
+      <AuthCard aria-labelledby="maintenance-title">
+        <AuthHeading id="maintenance-title" icon={Wrench} gesture="rock" title={t('maintenance.title')}>{t('maintenance.body')}</AuthHeading>
+        <AuthActions>
+          <Button onClick={() => void auth.refresh()}>
             {t('maintenance.recheck')}
+            <RotateCw aria-hidden="true" />
           </Button>
-          <Link to="/login" className="text-muted-foreground text-center text-sm underline underline-offset-4">
-            {t('maintenance.adminLogin')}
-          </Link>
-        </AuthCard>
-      </div>
+          <Button asChild variant="link" className="px-0!">
+            <Link to="/login">{t('maintenance.adminLogin')}</Link>
+          </Button>
+        </AuthActions>
+      </AuthCard>
     </AuthFrame>
   )
 }

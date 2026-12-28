@@ -414,7 +414,7 @@ fn dynamic_all_config() -> socrates_chat_backend::config::Config {
 }
 
 /// 個人練習（沒有教室）的對話，與 `start_conversation` 相同方式建立但不指定活動。
-/// 題目用 `seed_topic` 直接寫入：經 API 建立題目會呼叫 AI 產生維度，用掉 FakeAi 的腳本回覆。
+/// 題目用 `seed_topic` 直接寫入。
 async fn personal_practice_conversation(app: &axum::Router, a: &Actors) -> String {
     let topic = seed_topic("說謊可以嗎").await;
     let res = send(

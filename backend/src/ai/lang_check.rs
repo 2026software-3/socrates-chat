@@ -11,7 +11,7 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use lingua::{Language, LanguageDetector, LanguageDetectorBuilder};
 
-/// 少於這個單位數不判斷：短句偵測不可靠（`No` 在英文與西班牙文都成立）。
+/// 少於這個單位數不判斷。
 pub const MIN_UNITS: usize = 4;
 
 /// 在 OpenCC 簡轉繁字表（`STCharacters.txt`，Apache-2.0）中以自己為繁體候選之一的字，繁體文字裡也是
@@ -853,7 +853,7 @@ mod tests {
         m.push("謝謝。");
         assert_eq!(m.finish().passed, "謝謝。");
 
-        // 拼音文字的短句偵測不可靠，仍然不判斷
+        // 拼音文字的短句仍然不判斷
         let mut m = Monitor::new("en", settings());
         m.push(EN);
         m.push(" ¿No?");

@@ -1,9 +1,9 @@
 name: Project status
 
-# GITHUB_TOKEN cannot write org Projects, so this needs the PROJECT_TOKEN secret
+# This needs the PROJECT_TOKEN secret
 # (fine-grained PAT or GitHub App token with org "Projects: read and write", plus repo "Issues: read").
 #
-# pull_request_target (not pull_request) so PRs from branches and forks can use the secret.
+# pull_request_target so PRs from branches and forks can use the secret.
 # This is safe only because the job never checks out or runs PR code: it reads the base-branch script
 # and passes it numbers and enum values, nothing taken from PR titles, bodies or branch names.
 on:
