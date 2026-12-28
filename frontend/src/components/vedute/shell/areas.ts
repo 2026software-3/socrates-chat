@@ -182,12 +182,6 @@ export const ROLE_HOME: Record<ShellRole, string> = {
   admin: '/admin',
 }
 
-export const ROLE_FOOTNOTE_KEY: Record<ShellRole, MessageKey> = {
-  student: 'shell.foot.student',
-  teacher: 'shell.foot.teacher',
-  admin: 'shell.foot.admin',
-}
-
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
 }

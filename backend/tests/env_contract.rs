@@ -50,7 +50,9 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("DATABASE_MAX_CONNECTIONS", EnvKind::Config),
     ("DEMO_MODE", EnvKind::Config),
     ("EXPLORATION_ACTIVE_CLASSROOMS", EnvKind::Config),
+    ("EXPLORATION_ASYNC_REPAIR", EnvKind::Config),
     ("EXPLORATION_DYNAMIC_ALL", EnvKind::Config),
+    ("EXPLORATION_LEDGER_MODEL", EnvKind::Config),
     ("EXPLORATION_MODE", EnvKind::Config),
     ("EXPLORATION_PARAMETERS_JSON", EnvKind::Config),
     ("EXPLORATION_STAGING_UNLOCK", EnvKind::Config),
@@ -158,6 +160,8 @@ const ENV_MANIFEST: &[(&str, EnvKind)] = &[
     ("OPENAI_FALLBACK_MODELS", EnvKind::OfflineOrRetired),
     ("OPENAI_MODEL", EnvKind::OfflineOrRetired),
     ("OPENAI_REASONING_EFFORT", EnvKind::OfflineOrRetired),
+    ("PARAMETERS", EnvKind::OfflineOrRetired),
+    ("R31_JOB", EnvKind::OfflineOrRetired),
 ];
 
 /// `.env.example` 中屬於 compose／外圍工具／離線評審、但後端執行期不會直接讀取的變數。

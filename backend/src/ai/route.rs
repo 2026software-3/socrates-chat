@@ -238,6 +238,29 @@ impl AppState {
         classroom: Option<Uuid>,
         conversation: Option<Uuid>,
     ) -> Result<Route, AiError> {
+        self.conversation_route(classroom, conversation, None).await
+    }
+
+    /// 帳本背景重記用的 AI：同一間教室、同一位教師的 key，可以改用較小的模型
+    /// （`Config::exploration_ledger_model`；沒設定就和回覆相同）。沒有教室或過渡中的教室沿用系統 AI。
+    /// 有自己的模型時不帶對話，它失敗換用備援才不會讓學生的對話也跟著換模型。
+    pub(crate) async fn ai_for_ledger(
+        &self,
+        classroom: Option<Uuid>,
+        conversation: Uuid,
+    ) -> Result<Route, AiError> {
+        let model = self.config.exploration_ledger_model.as_deref();
+        let conversation = model.is_none().then_some(conversation);
+        self.conversation_route(classroom, conversation, model)
+            .await
+    }
+
+    async fn conversation_route(
+        &self,
+        classroom: Option<Uuid>,
+        conversation: Option<Uuid>,
+        primary_override: Option<&str>,
+    ) -> Result<Route, AiError> {
         let Some(classroom) = classroom.filter(|_| self.config.classroom_ai_routing) else {
             return Ok(self.system_route().await);
         };
@@ -263,9 +286,12 @@ impl AppState {
             .teacher_key_cipher
             .as_deref()
             .ok_or_else(|| unavailable(classroom, "key_encryption_not_configured"))?;
-        let (primary, fallbacks) = row
+        let (mut primary, fallbacks) = row
             .into_models()
             .ok_or_else(|| unavailable(classroom, "model_not_configured"))?;
+        if let Some(model) = primary_override {
+            primary.model = model.to_owned();
+        }
         // 同一場對話已換用備援就從那個位置開始，不跳回主模型
         // 但只黏 `FALLBACK_STICKY`：過了就重新從主模型開始，主模型的 key 恢復後對話不會永遠卡在備援。
         let mut models = Vec::with_capacity(1 + fallbacks.len());
