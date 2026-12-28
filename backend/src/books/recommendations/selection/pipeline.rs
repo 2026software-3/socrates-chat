@@ -12,9 +12,9 @@ use crate::{
     AppState,
     ai::{ChatTurn, StructuredRequest},
     books::{
-        collapse_lower,
         sources::{
             BookSourceError, GoogleBatch, GoogleTail, RecommendationEdition, RecommendationSource,
+            search_key as collapse_lower,
         },
         verifications::{Identity, Key as VerificationKey, Status as VerificationStatus},
     },

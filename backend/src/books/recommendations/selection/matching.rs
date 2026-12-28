@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::books::{collapse_lower, sources::BookCandidate};
+use crate::books::sources::{BookCandidate, search_key as collapse_lower};
 
 use super::super::{knowledge, trace, verification::Resolution};
 use super::INVALID_OUTPUT;

@@ -1,6 +1,7 @@
 //! Durable public edition evidence. Never reuse a previous student's selection.
 use super::{selection::Proposal, verification::Resolution};
-use crate::books::{collapse_lower, sources::RecommendationEdition, verifications::Identity};
+use crate::books::sources::{RecommendationEdition, search_key as collapse_lower};
+use crate::books::verifications::Identity;
 use sqlx::{PgPool, types::Json};
 
 fn normalize(s: &str) -> String {
