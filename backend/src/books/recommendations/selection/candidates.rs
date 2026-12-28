@@ -29,16 +29,17 @@ impl Edition {
 }
 
 #[derive(Clone)]
-pub(in crate::books::recommendations) struct Candidate {
-    pub(in crate::books::recommendations) work_id: Option<Uuid>,
-    pub(in crate::books::recommendations) category: RecommendationCategory,
-    pub(in crate::books::recommendations) teacher_recommended: bool,
-    pub(in crate::books::recommendations) editions: Vec<Edition>,
-    pub(super) identity_review: bool,
-    pub(super) proposal: Option<Proposal>,
-    pub(super) verification: Option<Value>,
-    pub(super) source_editions: Vec<RecommendationEdition>,
-    pub(in crate::books::recommendations) web_content: Vec<WebBookPage>,
+#[doc(hidden)]
+pub struct Candidate {
+    pub work_id: Option<Uuid>,
+    pub category: RecommendationCategory,
+    pub teacher_recommended: bool,
+    pub editions: Vec<Edition>,
+    pub identity_review: bool,
+    pub proposal: Option<Proposal>,
+    pub verification: Option<Value>,
+    pub source_editions: Vec<RecommendationEdition>,
+    pub web_content: Vec<WebBookPage>,
 }
 
 impl Candidate {
@@ -91,7 +92,8 @@ fn prefer_native_editions(editions: &mut Vec<Edition>, language: &str) {
     }
 }
 
-pub(super) fn finalize(mut books: Vec<Recommendation>, language: &str) -> Vec<Recommendation> {
+#[doc(hidden)]
+pub fn finalize(mut books: Vec<Recommendation>, language: &str) -> Vec<Recommendation> {
     // Apply language preference to the complete relevant selection, before the five-work
     // limit: neither teacher priority nor English external books may displace native books.
     if books
@@ -214,7 +216,8 @@ pub(super) fn source_mentions_title(candidate: &Candidate, title: &str) -> bool 
             .is_some_and(|d| book_key(d).contains(title))
 }
 
-pub(super) fn writing_candidates(books: &[Recommendation]) -> Vec<Candidate> {
+#[doc(hidden)]
+pub fn writing_candidates(books: &[Recommendation]) -> Vec<Candidate> {
     books
         .iter()
         .map(|book| Candidate {

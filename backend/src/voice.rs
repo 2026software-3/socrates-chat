@@ -5,7 +5,8 @@ pub(crate) mod admin_nodes;
 pub(crate) mod admin_service_nodes;
 pub mod cascade;
 pub(crate) mod node_health;
-pub(crate) mod node_relay;
+#[doc(hidden)]
+pub mod node_relay;
 pub mod nodes;
 pub mod orchestrator;
 pub mod sentence;

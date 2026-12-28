@@ -3,10 +3,9 @@ mod cache;
 mod google;
 mod openlibrary;
 mod parse;
-#[cfg(test)]
-mod tests;
 
-pub(super) use cache::with_volume_cache;
+#[doc(hidden)]
+pub use cache::{search_cell, volume_cell, with_volume_cache};
 pub(super) use google::classify_google_error;
 pub use parse::isbn13;
 pub(super) use parse::{ol_key, valid_google_id};
