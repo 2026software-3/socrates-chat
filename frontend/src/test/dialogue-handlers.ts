@@ -1,6 +1,6 @@
 import { delay, http, HttpResponse } from 'msw'
 import { makeDetail, makeMessage, makeRadar, makeSummary } from '@/features/chat/test-data'
-import type { ArgumentNode } from '@/features/chat/argument-tree-panel'
+import type { ArgumentNode } from '@/features/chat/argument-tree'
 import { recommendationReady } from './recommendations-data'
 
 const encoder = new TextEncoder()
@@ -105,10 +105,10 @@ export const dialogueHandlers = [
     const title = scenario === 'long' ? '合成主題：'.concat('如何在彼此衝突的責任、結果與公共利益之間作出可向他人解釋的選擇？'.repeat(2))
       : language === 'es' ? 'El dilema del tranvía' : language === 'en' ? 'The trolley problem' : '電車難題'
     const messages = scenario === 'alignment' ? alignmentMessages
-      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
+      : scenario === 'shift' ? shiftMessages : scenario === 'empty' ? [] : scenario === 'tree-empty' ? initialMessages.slice(0, 1) : scenario === 'long' ? history : scenario === 'wrap' ? history.slice(0, 38)
       : scenario === 'ended-elsewhere' && sessionStorage.getItem('dialogue-ended-elsewhere') === 'ended' ? endedElsewhere : initialMessages
     const id = `dialogue-${scenario}`
-    const ended = scenario === 'shift' || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
+    const ended = scenario === 'shift' || scenario.startsWith('tree-') || (endPreviews.includes(id) && sessionStorage.getItem(id) === 'ended')
     if (ended && scenario === 'detail-retry' && !sessionStorage.getItem('detail-failed')) {
       sessionStorage.setItem('detail-failed', '1')
       return HttpResponse.json({ error: { code: 'internal', request_id: 'detail-e2e' } }, { status: 500 })
@@ -125,6 +125,15 @@ export const dialogueHandlers = [
       ...(showResults ? { classroom_name: '合成 A 班', conversation_number: 3 } : {}),
       converge_ready: scenario === 'wrap',
     }, messages))
+  }),
+  http.get('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => HttpResponse.json({
+    status: params.state === 'quota' ? 'missing' : params.state === 'failed' && !sessionStorage.getItem('tree-retried') ? 'failed' : 'pending',
+    tree: null, prompt_version: null, completed_at: null,
+  })),
+  http.post('/api/conversations/dialogue-tree-:state/argument-tree', ({ params }) => {
+    if (params.state === 'quota') return HttpResponse.json({ error: { code: 'ai_usage_exceeded', request_id: 'dialogue-e2e' } }, { status: 429 })
+    sessionStorage.setItem('tree-retried', '1')
+    return HttpResponse.json({ status: 'pending', tree: null, prompt_version: null, completed_at: null }, { status: 202 })
   }),
   ...endPreviews.flatMap((id) => {
     const path = `/api/conversations/${id}`

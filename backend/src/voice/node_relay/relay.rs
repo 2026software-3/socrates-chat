@@ -615,6 +615,9 @@ pub(crate) async fn run(
 
     let (to_node, mut from_node) = socket.split();
     let (mut to_client, mut from_client) = client.split();
+    // 重連時對話最後一則可能還沒有回覆：下一句要併進去。
+    // 要在 accepted 之前查：之後才從文字端送出的訊息不算。
+    let last_reply_unheard = ends_with_unanswered_student(&state.pool, conv_id).await;
     if send_json(
         &mut to_client,
         json!({"type": "sglang.input_audio.accepted"}),
@@ -639,8 +642,7 @@ pub(crate) async fn run(
         last_item_id: None,
         last_node_reply: None,
         next_node_reply: 1,
-        // 重連時對話最後一則可能還沒有回覆：下一句要併進去
-        last_reply_unheard: ends_with_unanswered_student(&state.pool, conv_id).await,
+        last_reply_unheard,
         pending: Vec::new(),
     };
 

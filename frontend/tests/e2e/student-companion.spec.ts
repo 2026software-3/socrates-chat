@@ -171,6 +171,7 @@ test('asks before leaving unsaved changes by any way out and puts focus back', a
   await dialog.getByRole('button', { name: '不儲存' }).click()
   await expect(page).toHaveURL(/\/companion(\?look=1)?$/)
   await expect(page.getByRole('list', { name: '目前穿戴' }).getByRole('listitem').first()).toHaveText('衣服古典長袍')
+  await page.evaluate(() => window.scrollTo(0, 0)) // 返回時還原的捲動位置會讓「編輯」被頁首蓋住一半
   await expectNoA11yViolations(page)
 })
 
