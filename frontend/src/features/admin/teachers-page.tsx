@@ -169,6 +169,7 @@ export function TeachersPage() {
                   <span className="min-w-0 break-all text-sm">{e}</span>
                   <div className="flex shrink-0">
                     <Button
+                      type="button"
                       variant="ghost"
                       size="icon"
                       aria-label={t('admin.reset.resetPassword', { email: e })}
@@ -177,6 +178,7 @@ export function TeachersPage() {
                       <KeyRound aria-hidden />
                     </Button>
                     <Button
+                      type="button"
                       variant="ghost"
                       size="icon"
                       aria-label={t('admin.teachers.remove', { email: e })}
@@ -208,7 +210,7 @@ export function TeachersPage() {
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removing}>{t('common.cancel')}</AlertDialogCancel>
-            <Button variant="destructive" disabled={removing} onClick={onRemove}>
+            <Button type="button" variant="destructive" disabled={removing} onClick={onRemove}>
               {removing ? t('admin.teachers.removing') : t('admin.teachers.removeConfirm')}
             </Button>
           </AlertDialogFooter>

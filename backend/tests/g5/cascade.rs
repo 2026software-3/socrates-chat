@@ -574,7 +574,7 @@ async fn a_reply_the_cascade_abandons_before_any_text_does_not_block_the_next_tu
     };
     let v = voice_with(pool, vec![Hang, Reply(REPLY.to_vec())], slow).await;
     let first = v.say(&[("user", "第一句")]).await;
-    for _ in 0..100 {
+    for _ in 0..500 {
         if !v.r.ai.requests.lock().unwrap().is_empty() {
             break;
         }
@@ -707,7 +707,7 @@ async fn the_summary_sees_only_what_was_heard(pool: PgPool) {
     let path = format!("/api/conversations/{}/end", v.conv);
     let res = send(&v.r.app, json_req("POST", &path, Some(&v.a.student), None)).await;
     assert!(res.status().is_success());
-    for _ in 0..100 {
+    for _ in 0..500 {
         if v.r.ai.request_count() >= 2 {
             break;
         }

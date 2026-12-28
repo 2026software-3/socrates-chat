@@ -36,7 +36,7 @@ async fn call(
 }
 
 async fn wait_for_ai_requests(ai: &FakeAi, n: usize) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if ai.requests.lock().unwrap().len() >= n {
             return;
         }

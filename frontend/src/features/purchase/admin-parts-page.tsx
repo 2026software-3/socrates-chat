@@ -28,7 +28,7 @@ function PartForm({ part, reload }: { part: Part; reload: () => void }) {
     <Label htmlFor={`${part.id}-price`}>{t('parts.priceLabel')}</Label>
     <Input id={`${part.id}-price`} type="number" min="0" max={Math.max(LIMITS.partPrice, part.price)} step="1" required value={price} onChange={(e) => setPrice(e.target.value)} />
     <label className="flex items-center gap-2"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{t('parts.enabled')}</label>
-    <Button disabled={busy}>{t('common.save')}</Button>
+    <Button type="submit" disabled={busy}>{t('common.save')}</Button>
     {saved ? <p role="status">{t('parts.saved')}</p> : null}
     {error ? <ErrorBlock error={error} onRetry={() => setError(undefined)} /> : null}
   </form>
