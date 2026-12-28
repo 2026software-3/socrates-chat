@@ -465,8 +465,7 @@ async fn structured_streaming_sends_the_schema_only_when_asked_and_only_to_provi
             "{adapter:?}: {body}"
         );
     }
-    // Groq（結構化輸出不支援串流）、DeepSeek（沒有 json_schema）、Together、Fireworks、Nebius（文件沒說明串流）
-    // 維持分隔標記格式
+    // Groq、DeepSeek、Together、Fireworks、Nebius 維持分隔標記格式
     for adapter in [
         AdapterKind::Groq,
         AdapterKind::DeepSeek,
@@ -801,7 +800,6 @@ async fn rate_limit_details_keep_only_the_fixed_code_and_remaining_counts() {
 #[tokio::test]
 async fn an_unreachable_endpoint_is_a_connection_failure() {
     // 綁定但不 listen，並持有到測試結束：連線一律被拒，平行的測試也拿不到這個埠。
-    // 綁完就放掉的話，別的假伺服器可能剛好拿到同一個埠，連線就會意外成功。
     let reserved = tokio::net::TcpSocket::new_v4().unwrap();
     reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let endpoint = format!("http://{}/api/v1/", reserved.local_addr().unwrap());
@@ -994,7 +992,7 @@ async fn logs_never_contain_keys_prompts_conversation_or_provider_bodies() {
             .complete_json(json_request())
             .await;
 
-        // 這裡只檢查日誌不洩漏，不看第一段是否送達，所以直接放行、不必等文字
+        // 這裡只檢查日誌不洩漏
         let gate = Arc::new(tokio::sync::Notify::new());
         gate.notify_one();
         let (endpoint, _) = spawn(Reply::StreamThenAbort(

@@ -30,7 +30,7 @@ use crate::{
     auth::{RequireStudent, RequireTeacher},
     chat::{Message, load_messages, owned_conversation},
     classrooms::{ClassroomFilter, filtered_classroom},
-    error::{ApiError, db_error_class},
+    error::{ApiError, db_error_class, log_db_failure},
     observability::diagnostics::{self, AiActivity},
     pagination::{self, DbTime, Page, Pagination},
     points,
@@ -159,14 +159,17 @@ pub fn spawn_generation(state: AppState, id: Uuid, attempt: i32) {
                     Ok(false) => job_metric.finish("failed"),
                     Err(e) => {
                         tracing::error!(class = %db_error_class(&e), "summary generation bookkeeping failed");
-                        let _ = sqlx::query(
-                            "UPDATE summaries SET status = 'failed', completed_at = now()
+                        log_db_failure(
+                            sqlx::query(
+                                "UPDATE summaries SET status = 'failed', completed_at = now()
                          WHERE conversation_id = $1 AND attempt = $2 AND status = 'pending'",
-                        )
-                        .bind(id)
-                        .bind(attempt)
-                        .execute(&state.pool)
-                        .await;
+                            )
+                            .bind(id)
+                            .bind(attempt)
+                            .execute(&state.pool)
+                            .await,
+                            "mark summary failed",
+                        );
                         job_metric.finish("failed");
                     }
                 }
@@ -190,6 +193,8 @@ async fn on_conversation_completed(
         points::Source::Conversation,
         &source_id,
     );
+    // 入帳會鎖學生，要先鎖成就目錄，與成就回溯的順序一致。
+    crate::achievements::lock_catalog_for_event(tx).await?;
     points::record(tx, &entry).await?;
     crate::achievements::record_completed_conversation_in_tx(tx, owner, id, Utc::now()).await?;
     Ok(())
@@ -364,7 +369,7 @@ async fn generate(state: &AppState, id: Uuid, attempt: i32) -> Result<bool, sqlx
                 crate::radar::spawn_claimed(state.clone(), id, claimed);
             }
             // 主張分組以活動內的題目為單位（S-04.7）：個人練習沒有活動，不分組。盡力而為，失敗不影響總結。
-            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群，所以不排除。
+            // 動態維度對話與舊對話用同一份總結提示與 `claim` 欄位，要和同活動的舊對話分進同一組群。
             if let (Some(claim), Some(activity)) = (s.claim.as_deref(), activity_id) {
                 crate::summary::claims::assign_group(state, id, activity, &title, claim).await;
             }
@@ -415,7 +420,7 @@ pub struct SummaryView {
     /// 學生最終主張的一句短句（暫定）
     pub claim: Option<String>,
     /// 思考軌跡的起點：學生最初的想法（AI 改寫）。舊總結、AI 沒給或對話太短時為 null。
-    /// 維持對話語言、不翻譯（翻譯請求不得帶對話原文，S-12.1），`translation` 不含此欄
+    /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
     pub starting_point: Option<String>,
     /// 思考軌跡的關鍵追問：這場對話裡蘇格拉底真的問過的一句，對話原句。為 null 的情況同 `starting_point`。
     /// 維持對話語言、不翻譯（S-12.1），`translation` 不含此欄
@@ -436,7 +441,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
+                ($3 AND s.status = 'ready' AND c.language <> $2 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          LEFT JOIN summary_translations t ON t.conversation_id = s.conversation_id AND t.language = $2
@@ -444,6 +449,7 @@ async fn view(state: &AppState, id: Uuid, language: &str) -> Result<SummaryView,
     )
         .bind(id)
         .bind(language)
+        .bind(state.config.summary_translation_retry_secs.is_some())
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(ApiError::not_found)
@@ -594,7 +600,7 @@ pub struct SummaryTranslation {
 ///
 /// 翻譯是背景工作（S-20）：同語言與已保存的譯文立即回 200；否則登記工作回 202，翻譯與保存在背景完成，
 /// 切頁不會中斷。完成後再呼叫一次同一個端點，就會以 200 拿到保存的譯文。
-/// 已有進行中的同一翻譯時回 202 與那一筆工作（此端點的 200 是譯文，所以不用 200）。
+/// 已有進行中的同一翻譯時回 202 與那一筆工作。
 #[utoipa::path(
     post,
     path = "/api/summaries/{id}/translation",
@@ -728,7 +734,11 @@ async fn run_translation(state: AppState, task: TranslateTask) {
         "summary_translation",
         async {
             let job_metric = state.metrics.track_background_job("summary_translation");
-            let _ = job_store::mark_running(&state.pool, task.job).await;
+            if !job_store::try_start(&state.pool, task.job).await {
+                state.translation_limit.refund(task.user, task.slot);
+                job_metric.finish("failed");
+                return;
+            }
             let outcome = translate_and_store(&state, &task).await;
             let status = if outcome.is_ok() { "ok" } else { "failed" };
             let finished = match outcome {
@@ -778,11 +788,12 @@ async fn translate_and_store(state: &AppState, task: &TranslateTask) -> Result<(
         translation
     };
     sqlx::query(
-        "INSERT INTO summary_translations (conversation_id, language, stance, reasons)
-         SELECT conversation_id, $2, $3, $4 FROM summaries
+        "INSERT INTO summary_translations (conversation_id, language, stance, reasons, completed_at)
+         SELECT conversation_id, $2, $3, $4, clock_timestamp() FROM summaries
          WHERE conversation_id = $1 AND status = 'ready'
          ON CONFLICT (conversation_id, language) DO UPDATE
-         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL
+         SET stance = EXCLUDED.stance, reasons = EXCLUDED.reasons, attempt_token = NULL,
+             completed_at = EXCLUDED.completed_at
          WHERE summary_translations.stance IS NULL",
     )
     .bind(task.conversation)
@@ -1030,7 +1041,7 @@ pub(crate) async fn list(
                 CASE WHEN t.stance IS NOT NULL THEN
                     jsonb_build_object('language', t.language, 'stance', t.stance, 'reasons', t.reasons)
                 END AS translation,
-                (NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
+                ($13 AND NOT $1 AND c.language <> $11 AND t.stance IS NULL) AS translation_pending
          FROM summaries s
          JOIN conversations c ON c.id = s.conversation_id
          JOIN classrooms cl ON cl.id = c.classroom_id AND ($1 OR cl.created_by = $2)
@@ -1070,6 +1081,7 @@ pub(crate) async fn list(
     .bind((limit + 1) as i64)
     .bind(&cu.user.language)
     .bind(language)
+    .bind(state.config.summary_translation_retry_secs.is_some())
     .fetch_all(&state.pool)
     .await?;
     // 管理者身分優先：總結屬敏感欄位，管理者一律看到遮蔽內容（S-02.2），

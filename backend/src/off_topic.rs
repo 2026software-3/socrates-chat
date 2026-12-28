@@ -333,7 +333,7 @@ pub(crate) async fn check_at_turn_limit(
     let Some(settings) = &state.config.off_topic else {
         return Ok(None);
     };
-    // 已有回覆進行中時這次送出會被拒絕，不必先花一次 AI 呼叫
+    // 已有回覆進行中時這次送出會被拒絕
     let at_limit: bool = sqlx::query_scalar(concat!(
         "SELECT EXISTS (
              SELECT 1 FROM conversations c
@@ -358,7 +358,7 @@ pub(crate) async fn check_at_turn_limit(
         let mut conn = state.pool.acquire().await?;
         crate::classrooms::writable_conversation(&mut conn, user, id).await?
     };
-    // 額度用完的人不能靠這條路徑一直觸發 AI 呼叫；沒有額度就不檢查，照原規則結束對話
+    // 沒有額度就不檢查，照原規則結束對話
     let Ok(slot) = state.charge_ai(user) else {
         return Ok(None);
     };

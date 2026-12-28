@@ -21,7 +21,6 @@ fuzz_target!(
         let (Some(cookie), Some(uri)) = (ENV.cookie(role), api_uri(&ENV.fill(target))) else {
             return Corpus::Reject;
         };
-        // 測試環境沒有設定語音服務，這個端點依設計回 503
         if uri.path().ends_with("/voice") {
             return Corpus::Reject;
         }

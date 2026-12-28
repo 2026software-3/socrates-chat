@@ -12,7 +12,7 @@ export function Meta({ icon: Icon, label, value, variant = 'field' }: MetaProps)
       <Icon className="shrink-0 self-center" size={variant === 'bibliographic' ? 14 : 16}
         strokeWidth={1.5} absoluteStrokeWidth aria-hidden="true" />
       {label && <span className="shrink-0">{label}</span>}
-      <span className="min-w-0 wrap-break-word">{value}</span>
+      <span className="min-w-0 wrap-anywhere">{value}</span>
     </span>
   )
 }

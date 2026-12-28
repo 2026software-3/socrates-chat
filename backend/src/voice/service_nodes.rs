@@ -1,7 +1,7 @@
 //! 語音服務節點（S-19.1）：Rust 直接協調語音（`voice_orchestrator`）用的 ASR／TTS 節點池。
 //!
 //! 節點＝環境變數（`VOICE_ASR_URL`、`VOICE_TTS_URL`，各自固定存在的「環境節點」）加上管理頁登錄的節點
-//! （表 `voice_service_nodes`）。ASR／TTS 是無狀態 HTTP 服務，所以不綁場次：**每次請求**挑一個
+//! （表 `voice_service_nodes`）。**每次請求**挑一個
 //! `active` 且健康、進行中請求最少的節點，失敗就換另一個重試一次。
 //! 健康狀態與進行中的請求數都在記憶體，重啟後歸零。
 
@@ -596,7 +596,7 @@ async fn probe(kind: Kind, url: &str, insecure_http: bool) -> bool {
     }
     match kind {
         Kind::Asr | Kind::Tts => true,
-        // 語音節點要宣告相容的協定版本；版本不合視為不健康，而不是之後才靜默壞掉
+        // 語音節點要宣告相容的協定版本；版本不合視為不健康
         Kind::Session => res
             .json::<serde_json::Value>()
             .await
@@ -617,7 +617,7 @@ pub fn spawn(state: &AppState) {
 }
 
 /// 對池子裡的節點發請求：挑節點、呼叫；節點出錯就排除它、換另一個重試一次，請求本身被拒（4xx）則直接回錯。
-/// 成功重置節點的連續失敗數；怎樣才計入失敗見下方（避免使用者輸入汙染共用的健康狀態）。
+/// 成功重置節點的連續失敗數；怎樣才計入失敗見下方。
 ///
 /// 兩次都失敗時回傳**最後一次的錯誤類別**（`ServerError` 或 `Unreachable`，沒有任何節點可用算 `Unreachable`），
 /// 讓上層分得出「值得再試」（暫時性）與「再試也沒用」（`Failed`，請求本身被拒）。
@@ -635,7 +635,7 @@ where
     let mut last = VoiceBackendError::Unreachable;
     for _ in 0..2 {
         let Some((node, _in_flight)) = nodes.claim(pool, kind, &tried).await else {
-            // 第一次就沒有節點才算 no_node；重試時沒有別的節點可換只是沒得重試
+            // 第一次就沒有節點才算 no_node
             if tried.is_empty() {
                 nodes.record_request(kind, "no_node");
             }
@@ -647,7 +647,7 @@ where
                 nodes.record_probe(node.key(), true);
                 return Ok(value);
             }
-            // 請求本身有問題（4xx）：換節點也一樣，不重試，也不怪節點
+            // 請求本身有問題（4xx）：不重試，也不計入節點的失敗
             Err(VoiceBackendError::Failed) => {
                 nodes.record_request(kind, "client_error");
                 return Err(VoiceBackendError::Failed);
@@ -661,8 +661,7 @@ where
                         "server_error"
                     },
                 );
-                // 只有「連不上」計入節點的連續失敗：5xx 與逾時可能是學生的輸入造成，
-                // 若計入，一個人送壞請求就能把共用節點推到不健康。節點是否壞了由背景探測判斷。
+                // 只有「連不上」計入節點的連續失敗；節點是否壞了由背景探測判斷。
                 if err == VoiceBackendError::Unreachable {
                     nodes.record_probe(node.key(), false);
                 }

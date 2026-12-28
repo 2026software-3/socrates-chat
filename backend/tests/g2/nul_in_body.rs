@@ -33,28 +33,67 @@ async fn json_text_with_nul_is_a_bad_request(pool: PgPool) {
     let topic_path = format!("/api/topics/{topic}");
     let activity_path = format!("/api/activities/{activity}");
     let book_path = format!("/api/books/{book}");
-    for (method, path, body) in [
-        ("POST", "/api/classrooms", json!({"name": NUL_TEXT})),
-        ("PATCH", &classroom_path, json!({"name": NUL_TEXT})),
-        ("POST", "/api/topics", json!({"title": NUL_TEXT})),
+    // 有自己檢查的欄位回自己的錯誤碼（S-22），其餘由資料庫錯誤統一轉成 bad_request
+    for (method, path, body, code) in [
+        (
+            "POST",
+            "/api/classrooms",
+            json!({"name": NUL_TEXT}),
+            "invalid_classroom_name",
+        ),
+        (
+            "PATCH",
+            &classroom_path,
+            json!({"name": NUL_TEXT}),
+            "invalid_classroom_name",
+        ),
+        (
+            "POST",
+            "/api/topics",
+            json!({"title": NUL_TEXT}),
+            "invalid_title",
+        ),
         (
             "POST",
             "/api/topics",
             json!({"title": "題目", "guiding_questions": [NUL_TEXT]}),
+            "invalid_guiding_questions",
         ),
-        ("PATCH", &topic_path, json!({"title": NUL_TEXT})),
-        ("PATCH", &topic_path, json!({"description": NUL_TEXT})),
+        (
+            "PATCH",
+            &topic_path,
+            json!({"title": NUL_TEXT}),
+            "invalid_title",
+        ),
+        (
+            "PATCH",
+            &topic_path,
+            json!({"description": NUL_TEXT}),
+            "invalid_activity_description",
+        ),
         (
             "POST",
             "/api/activities",
             json!({"title": NUL_TEXT, "topic_ids": [topic], "classroom_id": a.classroom}),
+            "invalid_title",
         ),
-        ("PATCH", &activity_path, json!({"title": NUL_TEXT})),
-        ("POST", "/api/books", json!({"title": NUL_TEXT})),
+        (
+            "PATCH",
+            &activity_path,
+            json!({"title": NUL_TEXT}),
+            "invalid_title",
+        ),
+        (
+            "POST",
+            "/api/books",
+            json!({"title": NUL_TEXT}),
+            "bad_request",
+        ),
         (
             "PUT",
             &book_path,
             json!({"title": "書名", "description": NUL_TEXT}),
+            "bad_request",
         ),
     ] {
         let res = send(
@@ -69,7 +108,7 @@ async fn json_text_with_nul_is_a_bad_request(pool: PgPool) {
         );
         assert_eq!(
             json_body(res).await["error"]["code"],
-            "bad_request",
+            code,
             "{method} {path} {body}"
         );
     }

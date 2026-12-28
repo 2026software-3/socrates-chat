@@ -1,3 +1,4 @@
+import { ApiError } from '@/lib/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PollStore, type PollSpec } from '@/lib/poll-store'
 
@@ -22,6 +23,41 @@ function spec(results: [Job | Error, ...(Job | Error)[]], extra: Partial<PollSpe
 describe('PollStore', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('backs off on transient errors and clears stale state on recovery', async () => {
+    const store = new PollStore()
+    const offline = new ApiError(0, 'network', '')
+    const s = spec([{ status: 'pending' }, offline, new ApiError(503, 'offline', ''), { status: 'ready' }], { retryTransient: true })
+    store.watch('k', s)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(store.get('k')).toMatchObject({ data: { status: 'pending' }, polling: true, error: offline })
+    await vi.advanceTimersByTimeAsync(299)
+    expect(s.calls).toBe(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(store.get('k')).toMatchObject({ data: { status: 'ready' }, polling: false, error: undefined })
+  })
+
+  it('resumes a disconnected request without resetting its deadline or duplicating timers', async () => {
+    const store = new PollStore()
+    const s = spec([new ApiError(0, 'network', '')], { retryTransient: true, maxMs: 150 })
+    store.watch('k', s)
+    await vi.advanceTimersByTimeAsync(80)
+    store.resumeInterrupted()
+    store.resumeInterrupted()
+    await vi.advanceTimersByTimeAsync(70)
+    expect(store.get('k')).toMatchObject({ polling: false, timedOut: true })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(s.calls).toBe(3)
+  })
+
+  it('does not retry forbidden requests', async () => {
+    const store = new PollStore()
+    const s = spec([new ApiError(403, 'forbidden', '')], { retryTransient: true })
+    store.watch('k', s)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(store.get('k').polling).toBe(false)
+    expect(s.calls).toBe(1)
+  })
 
   it('polls until the job is done, then stops', async () => {
     const store = new PollStore()

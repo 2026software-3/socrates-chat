@@ -102,7 +102,6 @@ impl GoogleIdentity {
         client_secret: &str,
         redirect_url: &str,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        // 不跟隨轉址，避免 SSRF
         let http = reqwest::ClientBuilder::new()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)

@@ -3,7 +3,7 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
-use socrates_chat_backend::argument_registry::Registry;
+use socrates_chat_backend::{argument_registry::Registry, chat::opening};
 use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
@@ -317,80 +317,6 @@ async fn research_parameters_let_staging_classrooms_resolve_debts_with_evidence(
     }
 }
 
-fn dynamic_all_config() -> socrates_chat_backend::config::Config {
-    let mut c = test_config();
-    c.exploration_dynamic_all = true;
-    c
-}
-
-/// 個人練習（沒有教室）的對話，與 `start_conversation` 相同方式建立但不指定活動。
-/// 題目用 `seed_topic` 直接寫入：經 API 建立題目會呼叫 AI 產生維度，用掉 FakeAi 的腳本回覆。
-async fn personal_practice_conversation(app: &axum::Router, a: &Actors) -> String {
-    let topic = seed_topic("說謊可以嗎").await;
-    let res = send(
-        app,
-        json_req(
-            "POST",
-            "/api/conversations",
-            Some(&a.student),
-            Some(json!({"topic_id": topic})),
-        ),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::CREATED);
-    json_body(res).await["id"].as_str().unwrap().to_string()
-}
-
-/// `EXPLORATION_DYNAMIC_ALL=true`：不限教室，個人練習的新對話也走動態維度。
-#[sqlx::test]
-async fn dynamic_all_makes_every_new_conversation_dynamic_including_personal_practice(
-    pool: PgPool,
-) {
-    let a = actors(&pool).await;
-    let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), dynamic_all_config());
-    let in_classroom = start_conversation(&app, &a).await;
-    let (mode, _) = state_row(&pool, &in_classroom)
-        .await
-        .expect("classroom conversation is dynamic");
-    assert_eq!(mode, "dynamic");
-    let personal = personal_practice_conversation(&app, &a).await;
-    let (mode, _) = state_row(&pool, &personal)
-        .await
-        .expect("personal practice is dynamic too");
-    assert_eq!(mode, "dynamic");
-}
-
-/// 動態個人練習的一回合能正常串流，並更新探索狀態。
-#[sqlx::test]
-async fn dynamic_all_personal_practice_turn_streams_and_updates_exploration(pool: PgPool) {
-    let a = actors(&pool).await;
-    let mut exploration = first();
-    exploration["next_question"]["text"] = json!("你為什麼比較偏好拉桿？");
-    let body = json!({"reply":"你為什麼比較偏好拉桿？","question_type":"reason","exploration":exploration}).to_string();
-    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(body.into_boxed_str())])]);
-    let app = test_app_with_config(pool.clone(), ai, dynamic_all_config());
-    let personal = personal_practice_conversation(&app, &a).await;
-    let (status, events) = student_says_events(&app, &a, &personal, "I prefer pulling").await;
-    assert_eq!(status, StatusCode::OK);
-    let events = events.unwrap();
-    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
-    let (_, Json(r)) = state_row(&pool, &personal).await.expect("dynamic state");
-    assert_eq!(r.branches.len(), 1, "exploration metadata was applied");
-}
-
-/// 關閉時個人練習維持原規則：沒有探索狀態。
-#[sqlx::test]
-async fn personal_practice_stays_legacy_without_dynamic_all(pool: PgPool) {
-    let a = actors(&pool).await;
-    let app = test_app_with_config(
-        pool.clone(),
-        FakeAi::with(vec![]),
-        config(vec![Uuid::new_v4()]),
-    );
-    let personal = personal_practice_conversation(&app, &a).await;
-    assert!(state_row(&pool, &personal).await.is_none());
-}
-
 /// 學生要求結束整個討論時的一回合：AI 回覆 `reply`、題型 `question_type`，分析標 `engagement: end`、不再提問。
 async fn stop_request_turn(pool: &PgPool, reply: &str, question_type: &str) -> (String, Value) {
     let a = actors(pool).await;
@@ -478,5 +404,230 @@ async fn a_stop_request_answered_with_a_question_keeps_its_type(pool: PgPool) {
     assert_eq!(
         stored_question_type(&pool, &id).await.as_deref(),
         Some("reason")
+    );
+}
+
+fn dynamic_all_config() -> socrates_chat_backend::config::Config {
+    let mut c = test_config();
+    c.exploration_dynamic_all = true;
+    c
+}
+
+/// 個人練習（沒有教室）的對話，與 `start_conversation` 相同方式建立但不指定活動。
+/// 題目用 `seed_topic` 直接寫入。
+async fn personal_practice_conversation(app: &axum::Router, a: &Actors) -> String {
+    let topic = seed_topic("說謊可以嗎").await;
+    let res = send(
+        app,
+        json_req(
+            "POST",
+            "/api/conversations",
+            Some(&a.student),
+            Some(json!({"topic_id": topic})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    json_body(res).await["id"].as_str().unwrap().to_string()
+}
+
+/// `EXPLORATION_DYNAMIC_ALL=true`：不限教室，個人練習的新對話也走動態維度。
+#[sqlx::test]
+async fn dynamic_all_makes_every_new_conversation_dynamic_including_personal_practice(
+    pool: PgPool,
+) {
+    let a = actors(&pool).await;
+    let app = test_app_with_config(pool.clone(), FakeAi::with(vec![]), dynamic_all_config());
+    let in_classroom = start_conversation(&app, &a).await;
+    let (mode, _) = state_row(&pool, &in_classroom)
+        .await
+        .expect("classroom conversation is dynamic");
+    assert_eq!(mode, "dynamic");
+    let personal = personal_practice_conversation(&app, &a).await;
+    let (mode, _) = state_row(&pool, &personal)
+        .await
+        .expect("personal practice is dynamic too");
+    assert_eq!(mode, "dynamic");
+}
+
+/// 動態個人練習的一回合能正常串流，並更新探索狀態。
+#[sqlx::test]
+async fn dynamic_all_personal_practice_turn_streams_and_updates_exploration(pool: PgPool) {
+    let a = actors(&pool).await;
+    let mut exploration = first();
+    exploration["next_question"]["text"] = json!("你為什麼比較偏好拉桿？");
+    let body = json!({"reply":"你為什麼比較偏好拉桿？","question_type":"reason","exploration":exploration}).to_string();
+    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(body.into_boxed_str())])]);
+    let app = test_app_with_config(pool.clone(), ai, dynamic_all_config());
+    let personal = personal_practice_conversation(&app, &a).await;
+    let (status, events) = student_says_events(&app, &a, &personal, "I prefer pulling").await;
+    assert_eq!(status, StatusCode::OK);
+    let events = events.unwrap();
+    assert_eq!(events.last().unwrap().0, "done", "{events:?}");
+    let (_, Json(r)) = state_row(&pool, &personal).await.expect("dynamic state");
+    assert_eq!(r.branches.len(), 1, "exploration metadata was applied");
+}
+
+/// 關閉時個人練習維持原規則：沒有探索狀態。
+#[sqlx::test]
+async fn personal_practice_stays_legacy_without_dynamic_all(pool: PgPool) {
+    let a = actors(&pool).await;
+    let app = test_app_with_config(
+        pool.clone(),
+        FakeAi::with(vec![]),
+        config(vec![Uuid::new_v4()]),
+    );
+    let personal = personal_practice_conversation(&app, &a).await;
+    assert!(state_row(&pool, &personal).await.is_none());
+}
+
+/// 建立有引導問題的題目與活動，開一場動態維度對話，回傳對話 ID。
+/// 題目由另一個 app 建立，背景產生題目維度的 AI 呼叫才不會用掉 `app` 的劇本。
+async fn conversation_with_questions(
+    pool: &PgPool,
+    app: &axum::Router,
+    a: &Actors,
+    questions: Value,
+) -> String {
+    let setup = test_app(pool.clone());
+    let res = send(
+        &setup,
+        json_req(
+            "POST",
+            "/api/topics",
+            Some(&a.teacher),
+            Some(json!({"title": "自由意志", "guiding_questions": questions})),
+        ),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let topic = json_body(res).await["id"].as_str().unwrap().to_owned();
+    let activity = publish_activity(&setup, a, "活動", &topic).await;
+    start_from_activity(app, &a.student, &activity).await
+}
+
+/// 開場白只在畫面上，不在訊息紀錄裡；AI 要從系統提示知道學生正在回答哪一題，而且只有那一題。
+#[sqlx::test]
+async fn the_opening_question_on_screen_reaches_the_model_every_turn(pool: PgPool) {
+    let a = actors(&pool).await;
+    let reply = |text: &str| {
+        json!({"reply":text,"question_type":"reason","exploration":batch()}).to_string()
+    };
+    let ai = FakeAi::structured(vec![
+        Script::Reply(vec![Box::leak(reply("為什麼？").into_boxed_str())]),
+        Script::Reply(vec![Box::leak(reply("怎麼說？").into_boxed_str())]),
+    ]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let questions = [
+        "第一個引導問題？",
+        "第二個引導問題？",
+        "第三個「引導」問題？",
+    ];
+    let id = conversation_with_questions(&pool, &app, &a, json!(questions)).await;
+    for text in ["我覺得不算", "因為是習慣"] {
+        let (status, _) = student_says_events(&app, &a, &id, text).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let shown = opening::pick(id.parse().unwrap(), &questions.map(String::from))
+        .unwrap()
+        .to_owned();
+    {
+        let requests = ai.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert!(request.system.contains("OPENING QUESTION"));
+            for question in questions {
+                assert_eq!(
+                    request.system.contains(question),
+                    question == shown,
+                    "only the question on screen is described as asked: {question}"
+                );
+            }
+            assert_eq!(
+                request.messages[0].role,
+                socrates_chat_backend::ai::ChatRole::User,
+                "the opening stays out of the transcript"
+            );
+        }
+        assert_eq!(
+            requests[0].system, requests[1].system,
+            "the system prompt stays identical so providers can cache it"
+        );
+    }
+    let versions: Vec<String> = sqlx::query_scalar(
+        "SELECT rules_version FROM messages WHERE conversation_id=$1 AND role='ai' ORDER BY seq",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        versions.iter().all(|v| v.ends_with("+opening-question-v1")),
+        "{versions:?}"
+    );
+}
+
+/// 沒有引導問題的題目：AI 只依標題，提示與版本都不提開場白。
+#[sqlx::test]
+async fn topics_without_guiding_questions_add_no_opening_note(pool: PgPool) {
+    let a = actors(&pool).await;
+    let body = json!({"reply":"為什麼？","question_type":"reason","exploration":batch()});
+    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(
+        body.to_string().into_boxed_str(),
+    )])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = conversation_with_questions(&pool, &app, &a, json!([])).await;
+    let (status, _) = student_says_events(&app, &a, &id, "我覺得不算").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !ai.requests.lock().unwrap()[0]
+            .system
+            .contains("OPENING QUESTION")
+    );
+    let version: String = sqlx::query_scalar(
+        "SELECT rules_version FROM messages WHERE conversation_id=$1 AND role='ai'",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!version.contains("opening-question"), "{version}");
+}
+
+/// v2 以前的提示建立的對話照原文字，不加開場白說明。
+#[sqlx::test]
+async fn older_prompt_versions_keep_their_text_without_the_opening_note(pool: PgPool) {
+    let a = actors(&pool).await;
+    let body = json!({"reply":"為什麼？","question_type":"reason","exploration":batch()});
+    let ai = FakeAi::structured(vec![Script::Reply(vec![Box::leak(
+        body.to_string().into_boxed_str(),
+    )])]);
+    let app = test_app_with_config(
+        pool.clone(),
+        ai.clone(),
+        config(vec![a.classroom.parse().unwrap()]),
+    );
+    let id = conversation_with_questions(&pool, &app, &a, json!(["第一個引導問題？"])).await;
+    sqlx::query("UPDATE exploration_states SET prompt_version=$2 WHERE conversation_id=$1")
+        .bind(id.parse::<Uuid>().unwrap())
+        .bind(socrates_chat_backend::exploration_store::SOCRATIC_V2_LOCAL_PROMPT_VERSION)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = student_says_events(&app, &a, &id, "我覺得不算").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !ai.requests.lock().unwrap()[0]
+            .system
+            .contains("OPENING QUESTION")
     );
 }

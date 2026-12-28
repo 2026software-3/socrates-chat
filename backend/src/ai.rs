@@ -134,7 +134,7 @@ pub struct AiRequest {
 
 const SCHEMA_IGNORED: &str = "schema_ignored";
 
-/// 外部 AI 服務錯誤。不帶內部細節，避免被帶到回應或日誌（S-08.1）。
+/// 外部 AI 服務錯誤。不帶內部細節（S-08.1）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiError {
     pub(crate) class: crate::observability::diagnostics::Failure,
@@ -239,7 +239,6 @@ impl AiError {
     }
 
     /// 供應商不接受 JSON schema：請求本身被拒絕，或收下了卻沒照格式回。
-    /// 其他 4xx 是金鑰、額度或限流，不是格式問題。
     pub(crate) fn rejects_schema(&self) -> bool {
         matches!(self.http_status, Some(400 | 422)) || self.is_schema_ignored()
     }
@@ -339,7 +338,7 @@ impl AiError {
         self.ratelimit_remaining_tokens
     }
 
-    /// 記下供應商的固定錯誤代碼與剩餘額度；代碼不像固定代碼（含空白、過長等）就不記，避免帶出本文。
+    /// 記下供應商的固定錯誤代碼與剩餘額度；代碼不像固定代碼（含空白、過長等）就不記。
     pub(crate) fn with_rate_limit_details(
         mut self,
         code: Option<&str>,
@@ -1255,7 +1254,7 @@ const MAX_KEY_WAIT: Duration = Duration::from_secs(30);
 enum SendFailure {
     /// 這個模型被限流：每次失敗都是 429，或它的 key 在先前的 429 之後還在冷卻中。可以換備援模型。
     RateLimited(AiError),
-    /// 其他原因（連線失敗、5xx、key 被拒絕、請求本身有誤）。換模型無濟於事，不換。
+    /// 其他原因（連線失敗、5xx、key 被拒絕、請求本身有誤）。不換模型。
     Failed(AiError),
 }
 
@@ -1323,7 +1322,7 @@ impl OpenAiProvider {
 
     /// 對一個模型送出請求並回傳成功的回應；429 與 401/402/403 讓該 key 冷卻後換下一把重試，5xx 也換下一把
     /// （但每把 key 在一次請求中最多試一次，避免對故障的供應商連續猛打）。
-    /// 只在尚未開始串流時重試，串流開始後的失敗不會重送（已有部分文字給了學生）。
+    /// 只在尚未開始串流時重試，串流開始後的失敗不會重送。
     async fn send_with_failover(
         &self,
         keys: &KeyPool,
@@ -1334,7 +1333,7 @@ impl OpenAiProvider {
         let mut server_errored: Vec<usize> = Vec::new();
         let mut attempts = 0;
         // 到目前為止的失敗是否全是 429。還沒送出請求就沒有 key 可用時，要看冷卻的原因：
-        // 是先前的 429 才算限流；key 被拒絕（401/402/403）換模型也沒用
+        // 是先前的 429 才算限流
         let mut only_rate_limited = keys.usable_count() > 0 || keys.has_rate_limited_key();
         let mut last_error = AiError::classified(if only_rate_limited {
             crate::observability::diagnostics::Failure::RateLimited
@@ -1409,7 +1408,7 @@ pub enum SseItem {
     },
     Ignore,
     /// 串流內的錯誤區塊（HTTP 已回 200，內容卻是 `error`）。`capacity` 表示容量或限流類的錯誤
-    /// （429、gRPC 的 ResourceExhausted），換一個模型有機會成功；其他錯誤換模型沒有幫助。
+    /// （429、gRPC 的 ResourceExhausted），換一個模型有機會成功。
     /// 供應商的錯誤文字不保留，也不寫入日誌。
     Error {
         /// 容量或限流類：還沒送出內容時可以換備援模型
@@ -1651,7 +1650,7 @@ impl OpenAiProvider {
                             return;
                         }
                         Pump::CapacityBeforeContent => {
-                            // 呼叫端已經放棄（例如首字逾時後重試）：不要再替沒人讀的回覆消耗備援額度
+                            // 呼叫端已經放棄（例如首字逾時後重試）
                             if tx.is_closed() {
                                 return;
                             }
@@ -1873,8 +1872,6 @@ pub async fn collect(
 }
 
 /// 背景用途（總結、主張分組）的 `collect`：只套用完整回覆上限，不套用首個 token 逾時。
-/// 推理模型常先推理數十秒才輸出正文，背景工作沒有人在畫面前等第一個字，
-/// 套用首字逾時只會讓它無故失敗。
 pub async fn collect_background(
     ai: &dyn AiProvider,
     req: AiRequest,
@@ -1947,7 +1944,7 @@ fn clip_units(s: &str, max: usize) -> Option<String> {
 
 const MAX_SUMMARY_FIELD_CHARS: usize = 2000;
 /// 翻譯後單一欄位的長度上限（字元）：中文翻成拉丁字母常變長數倍，所以是原上限的 4 倍。
-/// 超過就視為失敗，而不是悄悄截斷。
+/// 超過就視為失敗。
 const MAX_TRANSLATED_FIELD_CHARS: usize = 4 * MAX_SUMMARY_FIELD_CHARS;
 /// 一句主張的長度上限（單位：中文字或詞，見 `clip_units`）。
 const MAX_CLAIM_CHARS: usize = 60;
@@ -2140,7 +2137,7 @@ pub struct Summary {
 impl Summary {
     /// 對照對話檢查：關鍵追問必須是引導者真的問過的原句，否則為空。起點與帶走的問題照抄任何一方的話
     /// （含夠長的片段）時為空，這是品質把關：提示要求起點用自己的話改寫、帶走的問題是新問題。
-    /// 三欄都不送翻譯（S-12.1），所以不靠這項檢查擋原文外送。
+    /// 三欄都不送翻譯（S-12.1）。
     pub fn check_questions(mut self, turns: &[ChatTurn]) -> Self {
         self.key_question = self.key_question.and_then(|q| {
             let unquoted = q.trim_matches(['「', '」', '"', '“', '”', '«', '»']);
@@ -2155,9 +2152,7 @@ impl Summary {
     }
 }
 
-/// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組，
-/// 不交給 AI：交給 AI 時它會被併進最接近的實質主張群（staging 2026-12-08：三位只回「都可以」或附和引導者的學生，
-/// 被歸進「先自己想，再讓 AI 修飾」）。
+/// 學生從頭到尾沒有說出自己的立場時，總結的主張寫這句固定字（依對話語言）。教師端分組直接把它歸進同名群組。
 const NO_CLEAR_CLAIM: [(&str, &str); 3] = [
     ("zh-TW", "未明確表態"),
     ("en", "No clear position"),

@@ -34,8 +34,7 @@ use crate::{
 /// Gemini 走 `responseJsonSchema`；Anthropic 走 `output_config.format`。OpenRouter 只有部分模型支援，
 /// 所以儲存前會實際測試（[`is_gateway`]）。
 ///
-/// 不納入：Groq（文件寫明結構化輸出不支援串流）、DeepSeek（`response_format` 只有 `json_object`，
-/// 不是 schema）、Together、Fireworks 與 Nebius（文件沒說明串流下的行為）。這些維持分隔標記格式。
+/// Groq、DeepSeek、Together、Fireworks 與 Nebius 維持分隔標記格式。
 ///
 /// 支援與否有的看模型（Anthropic、Mistral 的少數模型）。模型不接受時請求會被 400／422 拒絕，
 /// 或收下了卻沒照格式回；兩種情況 `reply::generate` 都會改用分隔標記格式重送。
@@ -96,7 +95,7 @@ impl AiTarget {
                 classified =
                     AiError::classified(status_class(status, None)).with_http_status(status);
             }
-            // 無效的 key 是 401；403 是這一則內容被審核或帳號規則擋下，不能因此停用整把 key
+            // 無效的 key 是 401；403 是這一則內容被審核或帳號規則擋下
             if classified.http_status == Some(403) {
                 classified.class = Failure::ServiceError;
             }

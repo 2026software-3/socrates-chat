@@ -115,7 +115,7 @@ export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () =>
         <AlertDescription>{t('common.requestId', { id: error.requestId })}</AlertDescription>
       ) : null}
       {onRetry ? (
-        <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
+        <Button type="button" variant="outline" size="sm" className="mt-2" onClick={onRetry}>
           {t('common.retry')}
         </Button>
       ) : null}

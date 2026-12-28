@@ -19,7 +19,6 @@ select = [
   "RUF",            # ruff 自訂規則（含多餘的 noqa）
 ]
 ignore = [
-  # 註解、字串、docstring 都是繁體中文，全形標點（，、：）不是易混淆字元。
   "RUF001", "RUF002", "RUF003",
 ]
 
