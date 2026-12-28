@@ -59,7 +59,7 @@ pub fn scrub_visible(text: &str) -> String {
 }
 
 /// 括號最長暫存長度（字元）；超過就不再等它閉合，直接放行。
-pub(super) const MAX_HELD_SPAN: usize = 80;
+const MAX_HELD_SPAN: usize = 80;
 
 /// 串流版 [`scrub_visible`]：代號或標註可能被切在兩個 chunk 之間，所以把結尾「可能還沒寫完」的部分
 /// 先留著，等下一段或 [`ReplyFilter::finish`] 再處理。每段送出的文字合起來等於整段 `scrub_visible`，
@@ -146,5 +146,133 @@ fn bare_id_cut(text: &str, after_word: bool) -> usize {
             h.strip_suffix([' ', '\t']).unwrap_or(h).len()
         }
         _ => head.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrub_removes_the_code_from_the_staging_reply_that_leaked_d3() {
+        let leaked =
+            "你會接受像要求標註AI貢獻並說明修改痕跡（d3）這類條件，以平衡接軌未來與學習成效嗎？";
+        assert_eq!(
+            scrub_visible(leaked),
+            "你會接受像要求標註AI貢獻並說明修改痕跡這類條件，以平衡接軌未來與學習成效嗎？"
+        );
+    }
+
+    #[test]
+    fn scrub_removes_keyword_annotations_in_any_bracket_and_language() {
+        for (input, expected) in [
+            (
+                "我聽到你主張AI代寫（關鍵詞：接軌未來、AI代寫）。你認為呢？",
+                "我聽到你主張AI代寫。你認為呢？",
+            ),
+            ("你說「可以」(關鍵字: 作業) 對嗎？", "你說「可以」 對嗎？"),
+            (
+                "You said yes (keywords: tools, homework). Why?",
+                "You said yes. Why?",
+            ),
+            (
+                "Dijiste que sí (Palabras clave: tareas). ¿Por qué?",
+                "Dijiste que sí. ¿Por qué?",
+            ),
+            (
+                "也可能是（d1、d3 和 d5）這些情況嗎？",
+                "也可能是這些情況嗎？",
+            ),
+        ] {
+            assert_eq!(scrub_visible(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn scrub_removes_bare_ids_only_when_they_stand_alone() {
+        assert_eq!(scrub_visible("維度d3這件事"), "維度這件事");
+        assert_eq!(scrub_visible("先談 d2，再談 d4。"), "先談，再談。");
+        for untouched in ["d7", "d33", "id3", "d0", "forward3", "D3 database"] {
+            assert_eq!(scrub_visible(untouched), untouched);
+        }
+    }
+
+    #[test]
+    fn scrub_keeps_ordinary_brackets_and_text() {
+        for text in [
+            "你覺得（例如考試時）可以用AI嗎？",
+            "What (for example, an exam) about AI?",
+            "你認為 AI 的角色是什麼？",
+            "（關鍵時刻）要怎麼處理？",
+        ] {
+            assert_eq!(scrub_visible(text), text);
+        }
+    }
+
+    fn stream(chunks: &[&str]) -> String {
+        let mut filter = ReplyFilter::default();
+        let mut out = String::new();
+        for chunk in chunks {
+            out.push_str(&filter.push(chunk));
+        }
+        out.push_str(&filter.finish());
+        out
+    }
+
+    #[test]
+    fn reply_filter_handles_codes_and_annotations_split_across_chunks() {
+        assert_eq!(stream(&["修改痕跡（d", "3）這類條件"]), "修改痕跡這類條件");
+        assert_eq!(stream(&["修改痕跡（", "d3", "）這類"]), "修改痕跡這類");
+        assert_eq!(stream(&["接受 d", "3 這類"]), "接受 這類");
+        assert_eq!(stream(&["接受 ", "d3", " 這類"]), "接受 這類");
+        assert_eq!(
+            stream(&["代寫（關鍵", "詞：接軌、", "AI）。", "你呢？"]),
+            "代寫。你呢？"
+        );
+        assert_eq!(stream(&["a d", "33 b"]), "a d33 b");
+        assert_eq!(stream(&["a d"]), "a d");
+        assert_eq!(stream(&["a d3"]), "a");
+    }
+
+    #[test]
+    fn reply_filter_streams_plain_text_without_holding_it_back() {
+        let mut filter = ReplyFilter::default();
+        assert_eq!(filter.push("你覺得"), "你覺得");
+        assert_eq!(filter.push("為什麼？"), "為什麼？");
+        assert_eq!(filter.push("（"), "");
+        assert_eq!(filter.push("例如考試）"), "（例如考試）");
+        assert_eq!(filter.finish(), "");
+    }
+
+    #[test]
+    fn reply_filter_gives_up_on_a_bracket_that_never_closes() {
+        let long = "x".repeat(MAX_HELD_SPAN + 5);
+        let mut filter = ReplyFilter::default();
+        let out = filter.push(&format!("（{long}"));
+        assert!(out.contains(&long), "{out}");
+    }
+
+    #[test]
+    fn reply_filter_equals_whole_text_scrub_for_every_split_point() {
+        for text in [
+            "我聽到你說要標註（關鍵詞：標註、課程）。像（d3）這類條件，d2 與 d4 呢？例如（考試）可以嗎？",
+            // 以下由 fuzzing 找到：標註裡還有括號、代號前後緊接英數字
+            "你說（關鍵詞：AI（人工智慧）、課程）對嗎？",
+            "看（例如 (keywords: exam) 這題",
+            "型號 Ad3 與 d3（關鍵詞：公平）3 不是代號",
+        ] {
+            let whole = scrub_visible(text);
+            let indices: Vec<usize> = text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain([text.len()])
+                .collect();
+            for &a in &indices {
+                for &b in indices.iter().filter(|&&b| b >= a) {
+                    let pieces = [&text[..a], &text[a..b], &text[b..]];
+                    assert_eq!(stream(&pieces), whole, "split at {a}/{b}");
+                }
+            }
+        }
     }
 }
