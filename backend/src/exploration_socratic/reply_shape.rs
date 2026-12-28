@@ -9,7 +9,7 @@
 //! 起因是例句示範了那種選擇題，又禁止在故事前說任何話。G6.2 改成每題都問題目裡的那個判斷。
 //!
 //! 2026-12-28 盲選：G6.2 還沒檢驗學生的理由就跳到責任，也常只換人物不換條件。G6.3 先檢驗理由本身，
-//! 再接回題目；故事只是工具，不必每回合都有。
+//! 再接回題目。
 //! 需求方實測 G6.2 配 gpt-5.4 後補充：學生已確認的標準要施壓而不是再確認，前後答案不一致時先擺在一起問。
 
 use super::prompts::{File, Prompts};
@@ -137,7 +137,6 @@ mod tests {
             "Test the reason itself first",
             "This comes before any new case, at most twice",
             "a case that only confirms it again is wasted",
-            "Do not begin or ask in the same way as in your last reply",
             "New people or a new scene with the same condition is the same question",
             "never swap it for another unnoticed",
             "Not what the student would do",
@@ -145,10 +144,17 @@ mod tests {
         ]);
     }
 
+    /// 需求方 2026-12-28：「我真的很喜歡 表示理解/詢問是否誤解、闡述策略、舉例提問 的策略」。
     /// G6.1 拿掉說明後，學生不知道為什麼要問這個。
     #[test]
     fn every_question_comes_with_its_purpose() {
-        assert_rules(&["says what you want to find out about it"]);
+        assert_rules(&[
+            "1. Understanding: one short sentence with their idea in their own words",
+            "say how you read it so that they can correct you",
+            "2. Purpose: one short sentence",
+            "3. Example and question",
+            "Leave the example out only when",
+        ]);
     }
 
     #[test]
