@@ -50,7 +50,7 @@ const MAX_PENDING_WRITES: usize = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const DETAIL_SPAN_LIMIT: i64 = 500;
 const PAGE_RESOURCE: &str = "admin_traces";
-/// 這些路由的請求量大又沒有診斷價值，連隨機取樣與慢請求都不收。
+/// 這些路由連隨機取樣與慢請求都不收。
 #[inline]
 pub(crate) fn is_ignored_route(route: &str) -> bool {
     matches!(route, "/health" | "/ready" | "/api/admin/metrics")

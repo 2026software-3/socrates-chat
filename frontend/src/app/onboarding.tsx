@@ -68,7 +68,7 @@ type Phase = 'idle' | 'armed' | 'running' | 'talking'
 
 /**
  * 學生的首次使用指引（docs/specs/decisions.md「首次使用指引」）。
- * 完成不另外記錄：有對話就不是首次。`replay` 從第 1 步重播，只有學生畫面才有。
+ * 有對話就不是首次。`replay` 從第 1 步重播，只有學生畫面才有。
  */
 export function useOnboarding(me: Me, isStudentShell: boolean): { replay?: () => void; guide: ReactNode } {
   const t = useT()

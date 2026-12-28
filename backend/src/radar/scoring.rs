@@ -25,8 +25,7 @@ pub struct Dimension {
     pub rubric: [String; 5],
 }
 
-/// Why a model answer was refused. Deliberately carries no text: the answer may echo the
-/// conversation, and this value ends up in logs.
+/// Why a model answer was refused. Carries no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
     /// Not exactly one JSON object.

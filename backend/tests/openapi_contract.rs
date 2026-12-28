@@ -608,7 +608,7 @@ mod snapshot {
             &std::fs::read_to_string(&path).expect("缺少 docs/api/openapi.json 快照"),
         )
         .expect("快照不是合法 JSON");
-        // `info.version` 來自 Cargo.toml；改版本號不是 API 變動，不該讓這個測試失敗
+        // `info.version` 不納入比對
         for document in [&mut committed, &mut actual] {
             document["info"]["version"] = serde_json::Value::Null;
         }

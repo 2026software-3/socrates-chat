@@ -335,8 +335,7 @@ Keep dimension IDs, JSON field names and bracketed annotations such as （關鍵
     note
 }
 
-/// 原收斂條件與六維都已完成（題目沒有維度時只看收斂）：要模型這回合就收尾。只寫在系統提示裡時，
-/// 長串一問一答的歷史會蓋過它（staging 2026-12-08 語音實測，完成後又追問 21 回合），所以放在學生訊息後。
+/// 原收斂條件與六維都已完成（題目沒有維度時只看收斂）：要模型這回合就收尾。放在學生訊息後。
 /// 收尾回覆會讓對話自動結束，因此不能再請學生按結束按鈕。
 pub fn closing_note(language: &str) -> &'static str {
     match language {
@@ -477,8 +476,7 @@ fn last_question(reply: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(MAX_CHARS).collect())
 }
 
-/// 學生敷衍回覆時附在這一回合請求裡的提醒（不寫進紀錄）。只寫在系統提示裡沒有作用：模型照抄自己的上一則，
-/// 所以放在學生訊息後，並引出上一個問題要它丟掉。
+/// 學生敷衍回覆時附在這一回合請求裡的提醒（不寫進紀錄）。放在學生訊息後，並引出上一個問題要它丟掉。
 pub fn vague_reply_note(language: &str, student: &str, previous_ai: &str) -> Option<String> {
     if !is_perfunctory(student) && !is_deferring(student) {
         return None;
@@ -752,8 +750,7 @@ mod tests {
         assert_eq!(STRUCTURED_VERSION, "dialogue-dimensions-v26");
     }
 
-    /// 2026-12 五輪實測（外部評估 5/10）：AI 每回合先複述學生的話，五題有四題是是非題或二選一，
-    /// 也沒有挑戰核心假設。提示不再要求「先承接」，改成直接用開放式問題檢驗學生自己的原則。
+    /// 提示用開放式問題檢驗學生自己的原則。
     #[test]
     fn the_prompt_asks_open_questions_and_does_not_require_a_restating_opener() {
         let required = [
@@ -837,7 +834,7 @@ mod tests {
         }
     }
 
-    /// 覆蓋提醒也不能再叫模型先承接學生的回答（會把複述開場帶回來），追問用開放句型。
+    /// 覆蓋提醒不叫模型先承接學生的回答，追問用開放句型。
     #[test]
     fn the_coverage_reminder_does_not_bring_back_the_acknowledgement_opener() {
         let dimensions = six_dimensions();
@@ -849,9 +846,7 @@ mod tests {
         }
     }
 
-    /// 第 3 階段只用一句規則。#895 加的嚴格條件（只回應一個不算收斂等）讓 `gpt-5.4-mini` 在該收斂時
-    /// 幾乎不回 `advance=true`：同一段歷史重放，應收斂點從 75–85% 掉到 10%。代價是敷衍回答也可能被判收斂
-    /// （同一重放 30–50%）；問句式的 `wrap_up` 仍由後端擋下。
+    /// 第 3 階段只用一句規則；問句式的 `wrap_up` 由後端擋下。
     #[test]
     fn stage_three_is_one_rule_so_the_model_can_still_converge() {
         let wording = [
@@ -890,7 +885,7 @@ mod tests {
         }
     }
 
-    /// 回歸（staging 6da507dd）：學生一直只回「嗯」「對」，AI 反覆問同一件事。只改系統提示無效（重放照抄上一則），
+    /// 回歸（staging 6da507dd）：學生一直只回「嗯」「對」，AI 反覆問同一件事。
     /// 要在學生訊息後附提醒並引出上一個問題。
     #[test]
     fn a_perfunctory_reply_asks_for_a_new_scenario_and_quotes_the_question_to_drop() {

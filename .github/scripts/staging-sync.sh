@@ -3,8 +3,7 @@
 # otherwise main stays "not merged" and the next run would try the same commits again.
 # $SYNC_BRANCH is owned by this script and rebuilt every run, so it is updated with --force-with-lease.
 #
-# Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; it must not be GITHUB_TOKEN,
-#        whose pushes and PRs do not trigger CI), REPO (owner/name),
+# Env: GH_TOKEN (GitHub App token: contents + pull-requests + issues write; not GITHUB_TOKEN), REPO (owner/name),
 #      MAIN_BRANCH (main), STAGING_BRANCH (deploy/msi-cubi-staging), SYNC_BRANCH (auto/main-into-staging),
 #      AUTO_MERGE (true|false, default false), RECREATE_PR (true|false, default false),
 #      DRY_RUN (true|false, default false), RESULT_FILE (optional path to write key=value results),
@@ -83,7 +82,7 @@ if ! git -c user.name="$BOT_NAME" -c user.email="$BOT_EMAIL" merge --no-ff --no-
   fi
   git merge --abort
   echo "::warning::main 合進 $STAGING_BRANCH 有衝突：${conflicts[*]}"
-  # Every push to main runs this, so an unchanged set of conflicting files must not ping the maintainer again.
+  # An unchanged set of conflicting files does not ping the maintainer again.
   signature="<!-- staging-sync-conflicts: $(IFS=,; echo "${conflicts[*]}") -->"
   {
     echo "@$NOTIFY 每晚同步 \`$MAIN_BRANCH\`（\`${main_sha:0:7}\`）到 \`$STAGING_BRANCH\`（\`${staging_sha:0:7}\`）時有衝突，自動同步已暫停，需要人工合併。"
@@ -135,8 +134,7 @@ fi
   echo "- 關閉此 PR 並重新開一張新的：\`@${BOT_SLUG} recreate\`"
 } >"$WORK/body.md"
 
-# Push only when the result differs from what the remote branch already holds (a merge commit's hash
-# changes on every run, so compare the tree and the staging parent instead).
+# Push only when the result differs from what the remote branch already holds: compare the tree and the staging parent.
 remote_ref="refs/remotes/origin/$SYNC_BRANCH"
 if [[ "$RECREATE_PR" != true ]] &&
   git rev-parse -q --verify "$remote_ref" >/dev/null &&

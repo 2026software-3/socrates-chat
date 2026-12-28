@@ -101,8 +101,7 @@ fn local_prompt_layers(context: &Context, title: &str, language: &str) -> String
     )
 }
 
-/// v0.2.11 的提問方式（比照維度對話 v23／v24 的提問規則，2026-12-20）。staging 外部評估指出每回合都先複述
-/// 學生的話、多為封閉式問句、沒挑戰核心假設；這裡不再要求先承接，改成第一句就是開放式問題，並從學生自己的原則
+/// v0.2.11 的提問方式（比照維度對話 v23／v24 的提問規則，2026-12-20）。第一句就是開放式問題，並從學生自己的原則
 /// 推出反例。收尾（不提問）的回覆照收尾規則，不受這段限制。
 const OPEN_QUESTION_STYLE: &str = "in 1-3 sentences. Do not open by restating or summarizing what the student just said (they know what they said): your first sentence must already be the question, or a conditional that sets it up (for example 'By the criterion you just gave, what follows...?'); never start with a statement describing what the student thinks ('You think...', 'You see X as...'), and do not start consecutive replies with the same pattern; if you refer to their words, quote only the key phrase inside the question. Ask ONE open question at a time that makes the student produce a reason, a criterion, an example or a judgement on a new case. No yes/no questions (is it, would you, can you, do you...), no forced 'A or B' choices, no answer hidden inside the question, and never ask what the student has already answered. Each turn pick the single most testable point in what they said (a vague term, a hidden premise, a jump from reason to conclusion, a consequence of their own principle). When the student voices a doubt, admits a weakness, or says two things that pull against each other, make your next question follow that exact point (set their own words side by side and ask how both can hold) instead of changing the subject. Build counterexamples and hypotheticals out of the student's own principle so that it has to face a hard case. These questioning rules apply to replies that ask a question; a closing reply follows the closing rules.";
 

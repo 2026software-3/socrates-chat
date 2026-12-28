@@ -255,7 +255,7 @@ export async function createVeduta(canvas, { reach = null, doors = false, route 
   }
   const FULL = 4.72 - 0.2 // 模型的身高（腳底在 0.2）
   const placeMan = () => { const s = man.h / FULL; man.body.position.set(man.x, man.y - 0.2 * s, man.z); man.body.scale.setScalar(Math.max(s, 1e-4)); man.body.rotation.set(0, man.ry, man.rz); return s }
-  // 只畫他站的那一塊方形，不必整個畫面都做反鋸齒
+  // 只畫他站的那一塊方形
   // 俯視時投影高度變短，改用實際大小，頭和腳才不會被切掉
   const boxMan = () => { const a = project(man.x, man.y, man.z), b = project(man.x, man.y + man.h, man.z), d = camera.position.distanceTo(v3.set(man.x, man.y + man.h / 2, man.z)), n = Math.max(40, Math.abs(a.y - b.y) * 1.22, man.h * H / (2 * Math.tan(camera.fov * Math.PI / 360) * d) * 1.22); return { x: (a.x + b.x) / 2 - n / 2, y: (a.y + b.y) / 2 - n / 2, n } }
   const drawMan = (s, box) => { // 把鏡頭換算到角色的尺寸，遠近裁切等比例放大，深度就和場景一致
